@@ -62,8 +62,8 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 		registered[h] = true
 	}
 	want := []domain.ReviewerHarness{
-		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerCopilot,
-		domain.ReviewerGrok, domain.ReviewerDeepSeek, domain.ReviewerKimi, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
+		domain.ReviewerClaudeCode, domain.ReviewerCodex,
+		domain.ReviewerDeepSeek, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
 	}
 	if len(registered) != len(want) {
 		t.Fatalf("registered reviewers = %d, want supported set of %d", len(registered), len(want))
@@ -88,7 +88,7 @@ func TestNewResolverResolvesShippedReviewers(t *testing.T) {
 	if _, ok := resolver.Reviewer("nope"); ok {
 		t.Error("resolver returned an adapter for an unknown harness")
 	}
-	for _, removed := range []domain.ReviewerHarness{"continue", "goose", "vibe", "qwen"} {
+	for _, removed := range []domain.ReviewerHarness{"continue", "goose", "vibe"} {
 		if _, ok := resolver.Reviewer(removed); ok {
 			t.Errorf("resolver returned removed reviewer %q", removed)
 		}
@@ -111,7 +111,7 @@ func TestResolverInvalidatesOneReviewersBinary(t *testing.T) {
 	}}
 
 	resolver.InvalidateBinaryResolution(domain.HarnessCodex)
-	resolver.InvalidateBinaryResolution(domain.HarnessQwen)
+	resolver.InvalidateBinaryResolution("unknown")
 
 	if codex.invalidated != 1 || claude.invalidated != 0 {
 		t.Fatalf("invalidations codex=%d claude=%d, want 1 and 0", codex.invalidated, claude.invalidated)
@@ -121,7 +121,7 @@ func TestResolverInvalidatesOneReviewersBinary(t *testing.T) {
 // Every reviewer built on a caching worker plugin forwards the invalidation.
 func TestCachingReviewersForwardBinaryInvalidation(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{
-		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerCopilot, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
+		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
 	} {
 		resolver, err := NewResolver()
 		if err != nil {

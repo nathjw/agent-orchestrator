@@ -61,23 +61,10 @@ type OpenShellTerminalInput struct {
 	Rows int `json:"rows,omitempty"`
 }
 
-// InitialInputReadyState describes a terminal state relevant to the command's
-// initial input. SkipInput marks a state where the requested action is already
-// open, so the command should not be sent. SubmitReadyText can require a
-// completion marker before submitting a RawPrefix.
-type InitialInputReadyState struct {
-	Text            string
-	RawPrefix       string
-	SubmitReadyText string
-	SkipInput       bool
-}
-
 // OpenCommandTerminalInput is a daemon-trusted command terminal request. It
 // is intentionally separate from OpenShellTerminalInput: public callers may
 // open only the user's login shell, while backend callers provide a reviewed
-// command. InitialInput and InitialInputReadyStates are private backend-only
-// values from the reviewed auth registry; the input is sent only after the
-// harness renders one of its known editor-ready states.
+// command.
 type OpenCommandTerminalInput struct {
 	// Owner is a trusted workflow identity, independent of the editable title.
 	// It is persisted so the workflow can reconcile commands after a restart.
@@ -85,16 +72,10 @@ type OpenCommandTerminalInput struct {
 	Argv  []string
 	// HideFromList keeps a daemon-owned guided login PTY out of the user's
 	// terminal drawer. The auth service still owns and closes its handle.
-	HideFromList            bool
-	Env                     map[string]string
-	WorkingDir              string
-	Title                   string
-	InitialInput            string
-	InitialInputReadyStates []InitialInputReadyState
-	// SendInitialInputOnReadyTimeout sends InitialInput once the ready wait
-	// expires without a marker, provided the terminal is still alive. Only for
-	// harnesses whose input is harmless at any point after startup.
-	SendInitialInputOnReadyTimeout bool
+	HideFromList bool
+	Env          map[string]string
+	WorkingDir   string
+	Title        string
 }
 
 // RunCueCommandInput is the trusted, project-scoped command request

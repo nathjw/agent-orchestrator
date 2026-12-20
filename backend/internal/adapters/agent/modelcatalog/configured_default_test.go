@@ -27,8 +27,7 @@ func isolateHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT",
-		"COPILOT_HOME", "COPILOT_MODEL"} {
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT"} {
 		t.Setenv(key, "")
 	}
 	managed := openCodeManagedConfigDirs
@@ -108,17 +107,17 @@ func TestConfiguredDefaultUnresolvedWhenAnySeedRefHoldsConfig(t *testing.T) {
 	setup := func(t *testing.T) (gitRepo, string) {
 		t.Helper()
 		home := isolateHome(t)
-		writeConfig(t, filepath.Join(home, ".copilot", "settings.json"), `{"model": "user"}`)
+		writeConfig(t, filepath.Join(home, ".config", "opencode", "opencode.json"), `{"model": "user"}`)
 		repo := newGitRepo(t)
 		repo.git("branch", "-M", "main")
-		return repo, filepath.Join(repo.dir, ".github", "copilot", "settings.json")
+		return repo, filepath.Join(repo.dir, "opencode.json")
 	}
 	// commitOnBranch commits the config on branch and returns to main, whose
 	// tree and working copy have none.
 	commitOnBranch := func(repo gitRepo, config, branch string) {
 		repo.git("checkout", "-q", "-b", branch)
 		writeConfig(repo.t, config, `{"model": "branch"}`)
-		repo.git("add", ".github/copilot/settings.json")
+		repo.git("add", "opencode.json")
 		repo.commit("branch config")
 		repo.git("checkout", "-q", "main")
 		if _, err := os.Stat(config); !os.IsNotExist(err) {
@@ -128,16 +127,16 @@ func TestConfiguredDefaultUnresolvedWhenAnySeedRefHoldsConfig(t *testing.T) {
 
 	t.Run("local branch attached by git worktree add", func(t *testing.T) {
 		repo, config := setup(t)
-		if got := configuredDefaultModel("copilot", repo.dir, nil); got != "user" {
+		if got := configuredDefaultModel("opencode", repo.dir, nil); got != "user" {
 			t.Fatalf("no config on any ref = %q, want user", got)
 		}
 		commitOnBranch(repo, config, "feature")
 		worktree := filepath.Join(t.TempDir(), "wt")
 		repo.git("worktree", "add", "-q", worktree, "feature")
-		if _, err := os.Stat(filepath.Join(worktree, ".github", "copilot", "settings.json")); err != nil {
+		if _, err := os.Stat(filepath.Join(worktree, "opencode.json")); err != nil {
 			t.Fatalf("session worktree should hold the branch config: %v", err)
 		}
-		if got := configuredDefaultModel("copilot", repo.dir, nil); got != "" {
+		if got := configuredDefaultModel("opencode", repo.dir, nil); got != "" {
 			t.Errorf("config only on a local branch = %q, want unresolved", got)
 		}
 	})
@@ -147,7 +146,7 @@ func TestConfiguredDefaultUnresolvedWhenAnySeedRefHoldsConfig(t *testing.T) {
 		commitOnBranch(repo, config, "feature")
 		repo.git("update-ref", "refs/remotes/origin/feature", "feature")
 		repo.git("branch", "-q", "-D", "feature")
-		if got := configuredDefaultModel("copilot", repo.dir, nil); got != "" {
+		if got := configuredDefaultModel("opencode", repo.dir, nil); got != "" {
 			t.Errorf("config only on a remote branch = %q, want unresolved", got)
 		}
 	})
@@ -157,7 +156,7 @@ func TestConfiguredDefaultUnresolvedWhenAnySeedRefHoldsConfig(t *testing.T) {
 		commitOnBranch(repo, config, "feature")
 		repo.git("tag", "v1", "feature")
 		repo.git("branch", "-q", "-D", "feature")
-		if got := configuredDefaultModel("copilot", repo.dir, nil); got != "" {
+		if got := configuredDefaultModel("opencode", repo.dir, nil); got != "" {
 			t.Errorf("config only on a tag = %q, want unresolved", got)
 		}
 	})
@@ -196,90 +195,8 @@ func TestConfiguredDefaultModelSources(t *testing.T) {
 	isolateHome(t)
 	workDir := newGitRepo(t).dir
 
-	copilotHome := t.TempDir()
-	copilotEnv := map[string]string{"COPILOT_HOME": copilotHome}
-	// Legacy config.json is managed state, not the user's model choice.
-	writeConfig(t, filepath.Join(copilotHome, "config.json"), `{"model": "stale-legacy-model"}`)
-	if got := configuredDefaultModel("copilot", workDir, copilotEnv); got != "" {
-		t.Errorf("copilot must ignore legacy config.json, got %q", got)
-	}
-	writeConfig(t, filepath.Join(copilotHome, "settings.json"), `{"model": "gpt-5.4"}`)
-	if got := configuredDefaultModel("copilot", workDir, copilotEnv); got != "gpt-5.4" {
-		t.Errorf("copilot user settings = %q, want gpt-5.4", got)
-	}
-	copilotEnv["COPILOT_MODEL"] = "gpt-5.5"
-	if got := configuredDefaultModel("copilot", workDir, copilotEnv); got != "gpt-5.5" {
-		t.Errorf("COPILOT_MODEL must override settings files, got %q", got)
-	}
-
-	if got := configuredDefaultModel("docker-agent", workDir, nil); got != "" {
+	if got := configuredDefaultModel("codex", workDir, nil); got != "" {
 		t.Errorf("agent without a config source = %q, want empty", got)
-	}
-}
-
-// Repository config is never read: the launch worktree's copy is chosen per
-// session and can differ from the checkout's. Wherever the repository may
-// hold one, the default stays unresolved; an env override still wins.
-func TestConfiguredDefaultUnresolvedWhenRepositoryMayHoldConfig(t *testing.T) {
-	for _, tc := range []struct {
-		agentID, file, content string
-		userConfig             func(home string) (path, content string)
-		env                    string
-	}{
-		{
-			agentID: "copilot", file: ".github/copilot/settings.json", content: `{"model": "repo"}`,
-			userConfig: func(home string) (string, string) {
-				return filepath.Join(home, ".copilot", "settings.json"), `{"model": "user"}`
-			},
-			env: "COPILOT_MODEL",
-		},
-		{
-			agentID: "copilot", file: ".github/copilot/settings.local.json", content: `{"model": "local"}`,
-			userConfig: func(home string) (string, string) {
-				return filepath.Join(home, ".copilot", "settings.json"), `{"model": "user"}`
-			},
-			env: "COPILOT_MODEL",
-		},
-	} {
-		t.Run(tc.agentID+" "+tc.file, func(t *testing.T) {
-			home := isolateHome(t)
-			path, content := tc.userConfig(home)
-			writeConfig(t, path, content)
-			repo := newGitRepo(t)
-			sub := filepath.Join(repo.dir, "pkg")
-			if err := os.MkdirAll(sub, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if got := configuredDefaultModel(tc.agentID, sub, nil); got != "user" {
-				t.Fatalf("no repository config = %q, want user", got)
-			}
-
-			// Untracked, staged, or committed: the checkout copy may not be the
-			// launch worktree's, so the default is unresolved in every state.
-			repoFile := filepath.Join(repo.dir, filepath.FromSlash(tc.file))
-			writeConfig(t, repoFile, tc.content)
-			if got := configuredDefaultModel(tc.agentID, sub, nil); got != "" {
-				t.Errorf("untracked repository config = %q, want unresolved", got)
-			}
-			repo.git("add", "-f", tc.file)
-			if got := configuredDefaultModel(tc.agentID, sub, nil); got != "" {
-				t.Errorf("staged repository config = %q, want unresolved", got)
-			}
-			repo.commit("config")
-			// Deleted locally but still committed: a worktree seeded from HEAD
-			// would contain it.
-			if err := os.Remove(repoFile); err != nil {
-				t.Fatal(err)
-			}
-			if got := configuredDefaultModel(tc.agentID, sub, nil); got != "" {
-				t.Errorf("committed but locally deleted config = %q, want unresolved", got)
-			}
-			if tc.env != "" {
-				if got := configuredDefaultModel(tc.agentID, sub, map[string]string{tc.env: "env"}); got != "env" {
-					t.Errorf("%s over repository config = %q, want env", tc.env, got)
-				}
-			}
-		})
 	}
 }
 
@@ -288,21 +205,21 @@ func TestConfiguredDefaultUnresolvedWhenRepositoryMayHoldConfig(t *testing.T) {
 // carries it even when the checkout has deleted it.
 func TestConfiguredDefaultMatchesActualWorktree(t *testing.T) {
 	home := isolateHome(t)
-	writeConfig(t, filepath.Join(home, ".copilot", "settings.json"), `{"model": "user"}`)
+	writeConfig(t, filepath.Join(home, ".config", "opencode", "opencode.json"), `{"model": "user"}`)
 	repo := newGitRepo(t)
-	writeConfig(t, filepath.Join(repo.dir, ".github", "copilot", "settings.json"), `{"model": "repo"}`)
-	repo.git("add", ".github/copilot/settings.json")
+	writeConfig(t, filepath.Join(repo.dir, "opencode.json"), `{"model": "repo"}`)
+	repo.git("add", "opencode.json")
 	repo.commit("config")
-	if err := os.Remove(filepath.Join(repo.dir, ".github", "copilot", "settings.json")); err != nil {
+	if err := os.Remove(filepath.Join(repo.dir, "opencode.json")); err != nil {
 		t.Fatal(err)
 	}
 	worktree := filepath.Join(t.TempDir(), "wt")
 	repo.git("worktree", "add", "-q", "-b", "session", worktree, "HEAD")
-	if _, err := os.Stat(filepath.Join(worktree, ".github", "copilot", "settings.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(worktree, "opencode.json")); err != nil {
 		t.Fatalf("worktree should contain the committed config: %v", err)
 	}
 	// The session would run "repo", so "user" must not be shown as default.
-	if got := configuredDefaultModel("copilot", repo.dir, nil); got != "" {
+	if got := configuredDefaultModel("opencode", repo.dir, nil); got != "" {
 		t.Errorf("default with config in the launch worktree = %q, want unresolved", got)
 	}
 }

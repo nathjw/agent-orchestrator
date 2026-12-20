@@ -622,7 +622,7 @@ func TestCollectorIgnoresIneligibleHooks(t *testing.T) {
 	}{
 		{"terminated session", "process-exited", domain.HarnessClaudeCode, domain.ActivityIdle, true, true},
 		{"terminal recovery without source", "process-exited", domain.HarnessClaudeCode, domain.ActivityExited, false, false},
-		{"unsupported harness", "post-tool-use", domain.HarnessCopilot, domain.ActivityIdle, false, false},
+		{"unsupported harness", "post-tool-use", domain.HarnessOpenCodeV2, domain.ActivityIdle, false, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1122,7 +1122,7 @@ func TestCollectorBackfillsOnlyNonTerminatedSupportedSessions(t *testing.T) {
 	store := collectorTestStore(t)
 	active := collectorTestSession(t, store, domain.HarnessClaudeCode, "active-native", false)
 	_ = collectorTestSession(t, store, domain.HarnessClaudeCode, "terminated-native", true)
-	_ = collectorTestSession(t, store, domain.HarnessCopilot, "unsupported-native", false)
+	_ = collectorTestSession(t, store, domain.HarnessOpenCodeV2, "unsupported-native", false)
 	root := filepath.Join(t.TempDir(), "projects")
 	path := filepath.Join(root, "workspace", "active-native.jsonl")
 	mustNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -1870,171 +1870,21 @@ func TestDiscoverCodexPathRequiresConfiguredRoots(t *testing.T) {
 	}
 }
 
-func TestDefaultSourceRootsIncludesManagedKimiHome(t *testing.T) {
-	home := t.TempDir()
-	dataDir := filepath.Join(home, ".ao", "data")
-	t.Setenv("HOME", home)
-	t.Setenv("CODEX_HOME", "")
-
-	got, err := DefaultSourceRoots(context.Background(), dataDir)
-	mustNoError(t, err)
-	if got.KimiHome != filepath.Join(dataDir, "kimi") {
-		t.Fatalf("Kimi home = %q, want %q", got.KimiHome, filepath.Join(dataDir, "kimi"))
-	}
-}
-
 func TestDefaultSourceRootsFollowsClaudeConfigDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	got, err := DefaultSourceRoots(context.Background(), "")
+	got, err := DefaultSourceRoots(context.Background())
 	mustNoError(t, err)
 	if want := filepath.Join(home, ".claude", "projects"); got.ClaudeProjects != want {
 		t.Fatalf("Claude projects = %q, want %q", got.ClaudeProjects, want)
 	}
 	custom := filepath.Join(home, "claude-config")
 	t.Setenv("CLAUDE_CONFIG_DIR", custom)
-	got, err = DefaultSourceRoots(context.Background(), "")
+	got, err = DefaultSourceRoots(context.Background())
 	mustNoError(t, err)
 	if want := filepath.Join(custom, "projects"); got.ClaudeProjects != want {
 		t.Fatalf("Claude projects with CLAUDE_CONFIG_DIR = %q, want %q", got.ClaudeProjects, want)
-	}
-}
-
-func TestCollectorDiscoversKimiWireSourcesFromSessionIndex(t *testing.T) {
-	const nativeID = "kimi-session-1"
-	store := collectorTestStore(t)
-	session := collectorTestSession(t, store, domain.HarnessKimi, nativeID, false)
-	home := t.TempDir()
-	sessionDir := filepath.Join(home, "sessions", "wd_agent-orchestrator", nativeID)
-	mainPath := filepath.Join(sessionDir, "agents", "main", "wire.jsonl")
-	childPath := filepath.Join(sessionDir, "agents", "researcher", "wire.jsonl")
-	writeUsageFixture(t, mainPath, "{}\n")
-	writeUsageFixture(t, childPath, "{}\n")
-	writeUsageFixture(t, filepath.Join(home, "session_index.jsonl"),
-		fmt.Sprintf(`{"sessionId":%q,"sessionDir":%q,"workDir":"/repo"}`+"\n", nativeID, sessionDir))
-	collector := NewCollector(store, SourceRoots{KimiHome: home}, nil)
-
-	mustNoError(t, collector.RecordHook(context.Background(), session.ID, HookSignal{
-		Harness: domain.HarnessKimi, Event: "session-start", NativeSessionID: nativeID,
-	}))
-	bindings, err := store.ListUsageBindingsForSession(context.Background(), session.ID)
-	if err != nil || len(bindings) != 1 {
-		t.Fatalf("bindings=%+v err=%v", bindings, err)
-	}
-	sources, err := store.ListUsageSourcesForBinding(context.Background(), bindings[0].ID)
-	if err != nil || len(sources) != 2 {
-		t.Fatalf("sources=%+v err=%v", sources, err)
-	}
-	pathsBySubagent := make(map[string]string, len(sources))
-	for _, source := range sources {
-		if source.Kind != domain.UsageSourceKimiWire || source.NativeSessionID != nativeID {
-			t.Fatalf("source=%+v", source)
-		}
-		pathsBySubagent[source.SubagentID] = source.ArtifactPath
-	}
-	if pathsBySubagent[""] != canonicalUsagePath(t, mainPath) ||
-		pathsBySubagent["researcher"] != canonicalUsagePath(t, childPath) {
-		t.Fatalf("paths by subagent = %+v", pathsBySubagent)
-	}
-}
-
-// TestCollectorReconcileDiscoversKimiChildCreatedAfterStart catches dropping
-// child agents that appear after the initial Kimi source scan.
-func TestCollectorReconcileDiscoversKimiChildCreatedAfterStart(t *testing.T) {
-	const nativeID = "kimi-session-late-child"
-	store := collectorTestStore(t)
-	session := collectorTestSession(t, store, domain.HarnessKimi, nativeID, false)
-	home := t.TempDir()
-	sessionDir := filepath.Join(home, "sessions", "wd_agent-orchestrator", nativeID)
-	mainPath := filepath.Join(sessionDir, "agents", "main", "wire.jsonl")
-	childPath := filepath.Join(sessionDir, "agents", "researcher", "wire.jsonl")
-	writeUsageFixture(t, mainPath, "{}\n")
-	writeUsageFixture(t, filepath.Join(home, "session_index.jsonl"),
-		fmt.Sprintf(`{"sessionId":%q,"sessionDir":%q,"workDir":"/repo"}`+"\n", nativeID, sessionDir))
-	collector := NewCollector(store, SourceRoots{KimiHome: home}, nil)
-
-	mustNoError(t, collector.RecordHook(context.Background(), session.ID, HookSignal{
-		Harness: domain.HarnessKimi, Event: "session-start", NativeSessionID: nativeID,
-	}))
-	writeUsageFixture(t, childPath, "{}\n")
-	mustNoError(t, collector.ReconcileSources(context.Background(), 8))
-
-	bindings, err := store.ListUsageBindingsForSession(context.Background(), session.ID)
-	if err != nil || len(bindings) != 1 {
-		t.Fatalf("bindings=%+v err=%v", bindings, err)
-	}
-	sources, err := store.ListUsageSourcesForBinding(context.Background(), bindings[0].ID)
-	if err != nil || len(sources) != 2 {
-		t.Fatalf("sources=%+v err=%v, want main and late child", sources, err)
-	}
-	subagents := map[string]bool{}
-	for _, source := range sources {
-		subagents[source.SubagentID] = true
-	}
-	if !subagents[""] || !subagents["researcher"] {
-		t.Fatalf("sources=%+v, want main and researcher", sources)
-	}
-}
-
-func TestDiscoverKimiPathRejectsUntrustedIndexRecords(t *testing.T) {
-	const nativeID = "kimi-session-untrusted"
-	tests := []struct {
-		name  string
-		setup func(t *testing.T, home string) string
-	}{
-		{
-			name: "absolute path outside sessions root",
-			setup: func(t *testing.T, home string) string {
-				t.Helper()
-				outside := filepath.Join(t.TempDir(), nativeID)
-				writeUsageFixture(t, filepath.Join(outside, "agents", "main", "wire.jsonl"), "{}\n")
-				return fmt.Sprintf(`{"sessionId":%q,"sessionDir":%q}`+"\n", nativeID, outside)
-			},
-		},
-		{
-			name: "symlink escape",
-			setup: func(t *testing.T, home string) string {
-				t.Helper()
-				outside := filepath.Join(t.TempDir(), nativeID)
-				writeUsageFixture(t, filepath.Join(outside, "agents", "main", "wire.jsonl"), "{}\n")
-				link := filepath.Join(home, "sessions", nativeID)
-				mustNoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
-				if err := os.Symlink(outside, link); err != nil {
-					t.Skipf("symlink unavailable: %v", err)
-				}
-				return fmt.Sprintf(`{"sessionId":%q,"sessionDir":%q}`+"\n", nativeID, link)
-			},
-		},
-		{
-			name: "deleted latest record",
-			setup: func(t *testing.T, home string) string {
-				t.Helper()
-				sessionDir := filepath.Join(home, "sessions", nativeID)
-				writeUsageFixture(t, filepath.Join(sessionDir, "agents", "main", "wire.jsonl"), "{}\n")
-				return fmt.Sprintf(`{"sessionId":%q,"sessionDir":%q}`+"\n"+`{"sessionId":%q,"sessionDir":%q,"deleted":true}`+"\n", nativeID, sessionDir, nativeID, sessionDir)
-			},
-		},
-		{
-			name: "malformed index",
-			setup: func(t *testing.T, _ string) string {
-				t.Helper()
-				return `{"sessionId":` + "\n"
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			home := t.TempDir()
-			writeUsageFixture(t, filepath.Join(home, "session_index.jsonl"), tt.setup(t, home))
-			collector := NewCollector(collectorTestStore(t), SourceRoots{KimiHome: home}, nil)
-
-			path, err := collector.discoverKimiPath(context.Background(), nativeID)
-			mustNoError(t, err)
-			if path != "" {
-				t.Fatalf("untrusted index record discovered %q", path)
-			}
-		})
 	}
 }
 
@@ -2046,12 +1896,9 @@ func TestSourceKindForHarness(t *testing.T) {
 	}{
 		{harness: domain.HarnessClaudeCode, want: domain.UsageSourceClaudeMain, ok: true},
 		{harness: domain.HarnessCodex, want: domain.UsageSourceCodexRollout, ok: true},
-		{harness: domain.HarnessKimi, want: domain.UsageSourceKimiWire, ok: true},
-		{harness: domain.HarnessQwen, want: domain.UsageSourceQwenMonthly, ok: true},
 		{harness: domain.HarnessOpenCode, want: domain.UsageSourceOpenCodeDB, ok: true},
-		{harness: domain.HarnessGrok, want: domain.UsageSourceGrokUsage, ok: true},
 		{harness: domain.HarnessDeepSeek, want: domain.UsageSourceDeepSeekSession, ok: true},
-		{harness: domain.HarnessCopilot, ok: false},
+		{harness: domain.HarnessOpenCodeV2, ok: false},
 	}
 	for _, tt := range tests {
 		got, ok := sourceKindForHarness(tt.harness)
@@ -2066,7 +1913,7 @@ func TestDiscoverClaudePathRejectsGlobMetadata(t *testing.T) {
 	writeUsageFixture(t, filepath.Join(root, "project", "native-session.jsonl"), "{}\n")
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*", "")
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*")
 	mustNoError(t, err)
 	if path != "" {
 		t.Fatalf("invalid Claude native ID discovered %q", path)

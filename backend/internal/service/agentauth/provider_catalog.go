@@ -50,6 +50,7 @@ var providerCatalogs = map[string]providerCatalog{
 
 var (
 	catalogProviderID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	providerModelID   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
 	// A variable that holds the key itself, not a region, account, or URL.
 	catalogKeyVariable = regexp.MustCompile(`^[A-Z][A-Z0-9_]*(_API_KEY|_APIKEY|_KEY|_TOKEN)$`)
 )

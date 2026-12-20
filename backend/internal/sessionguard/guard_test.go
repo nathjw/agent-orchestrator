@@ -318,7 +318,7 @@ func TestGuard_TUIWithoutStartupCapabilityAllowsDelivery(t *testing.T) {
 	msgr := &fakeMessenger{}
 	rec := domain.SessionRecord{
 		ID:       "s1",
-		Harness:  domain.HarnessQwen,
+		Harness:  domain.HarnessOpenCode,
 		Mode:     domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 	}
@@ -469,14 +469,14 @@ func TestGuard_DeliverUnderMutationBypassesInputGateButKeepsSafetyChecks(t *test
 func TestGuard_DeliverUnderMutationCheckedRunsGenerationProofBeforePaneWrite(t *testing.T) {
 	messenger := &fakeMessenger{}
 	rec := record(domain.ActivityWaitingInput, false)
-	rec.Harness = domain.HarnessGrok
+	rec.Harness = domain.HarnessOpenCode
 	g := New(&fakeStore{rec: rec, ok: true}, messenger, nil)
 	g.SetInputLease(fixedInputLease(false))
 	staleGeneration := errors.New("target generation changed")
 
 	got, err := g.DeliverUnderMutationChecked(context.Background(), "s1", "continuation", func(_ context.Context, current domain.SessionRecord) error {
-		if current.Harness != domain.HarnessGrok {
-			t.Fatalf("pre-write harness = %q, want grok", current.Harness)
+		if current.Harness != domain.HarnessOpenCode {
+			t.Fatalf("pre-write harness = %q, want opencode", current.Harness)
 		}
 		return staleGeneration
 	})
@@ -543,7 +543,7 @@ func TestGuard_CoordinationUnderMutationRechecksActivityAndBypassesInputGate(t *
 
 func TestGuard_CoordinationUnderMutationCheckedRejectsBeforeRuntimeWrite(t *testing.T) {
 	rec := record(domain.ActivityIdle, false)
-	rec.Harness = domain.HarnessKimi
+	rec.Harness = domain.HarnessDeepSeek
 	messenger := &fakeMessenger{}
 	g := New(&fakeStore{rec: rec, ok: true}, messenger, nil)
 	g.SetInputLease(fixedInputLease(false))

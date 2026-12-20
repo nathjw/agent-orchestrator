@@ -25,7 +25,7 @@ func TestChatHandoffTurnsCreditEachProviderAndKeepRequestsSentThroughAO(t *testi
 		{ID: "t1", BranchID: "root", State: domain.TurnStateCompleted},
 		{ID: "t2", BranchID: "b-claude", State: domain.TurnStateCompleted},
 		{ID: "t3", BranchID: "b-claude", State: domain.TurnStateCompleted},
-		{ID: "t4", BranchID: "b-qwen", State: domain.TurnStateCompleted},
+		{ID: "t4", BranchID: "b-opencode", State: domain.TurnStateCompleted},
 		// An edit's branch has no marker of its own.
 		{ID: "t5", BranchID: "b-edited", State: domain.TurnStateCompleted},
 	}
@@ -37,22 +37,22 @@ func TestChatHandoffTurnsCreditEachProviderAndKeepRequestsSentThroughAO(t *testi
 		message(6, "t3", domain.MessageRoleUser, domain.MessageOriginDaemon, "review batch from the daemon"),
 		message(7, "t3", domain.MessageRoleAssistant, domain.MessageOriginProvider, "claude handled the review"),
 		message(9, "t4", domain.MessageRoleUser, domain.MessageOriginHuman, "typed after the second switch"),
-		message(10, "t4", domain.MessageRoleAssistant, domain.MessageOriginProvider, "qwen answered"),
+		message(10, "t4", domain.MessageRoleAssistant, domain.MessageOriginProvider, "opencode answered"),
 		message(11, "t5", domain.MessageRoleUser, domain.MessageOriginHuman, "an edited message"),
-		message(12, "t5", domain.MessageRoleAssistant, domain.MessageOriginProvider, "qwen answered the edit"),
+		message(12, "t5", domain.MessageRoleAssistant, domain.MessageOriginProvider, "opencode answered the edit"),
 	}
 	activities := []domain.ConversationActivity{
 		{Sequence: 2, Kind: domain.ActivityKindSystem, Detail: []byte(`{"event":"something_else"}`)},
 		marker(3, domain.HarnessCodex, domain.HarnessClaudeCode, "b-claude"),
-		marker(8, domain.HarnessClaudeCode, domain.HarnessQwen, "b-qwen"),
+		marker(8, domain.HarnessClaudeCode, domain.HarnessOpenCode, "b-opencode"),
 	}
 
 	got := chatHandoffTurns(turns, messages, activities)
 	want := []domain.HandoffTurn{
 		{UserRequest: "typed in the app", AgentResponse: "codex answered", Harness: domain.HarnessCodex},
 		{UserRequest: "sent with ao send", AgentResponse: "claude answered", Harness: domain.HarnessClaudeCode},
-		{UserRequest: "typed after the second switch", AgentResponse: "qwen answered", Harness: domain.HarnessQwen},
-		{UserRequest: "an edited message", AgentResponse: "qwen answered the edit", Harness: domain.HarnessQwen},
+		{UserRequest: "typed after the second switch", AgentResponse: "opencode answered", Harness: domain.HarnessOpenCode},
+		{UserRequest: "an edited message", AgentResponse: "opencode answered the edit", Harness: domain.HarnessOpenCode},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("chatHandoffTurns =\n%+v\nwant\n%+v", got, want)

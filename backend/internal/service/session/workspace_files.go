@@ -38,10 +38,6 @@ const (
 	// no Git index to hide that infrastructure from the review surfaces, so the
 	// filesystem readers honor the same ownership marker directly.
 	aoManagedGitignoreSentinel = hookutil.GitignoreSentinel
-	// Copilot profiles are ignored through .git/info/exclude in project
-	// worktrees, but standalone workspaces have no Git metadata. The profile
-	// carries its own ownership marker so scratch readers can hide it directly.
-	aoManagedCopilotProfileSentinel = hookutil.CopilotAgentProfileSentinel
 	// maxWorkspaceImageBytes caps a single image revision streamed to the diff
 	// viewer. Anything larger is refused rather than buffered.
 	maxWorkspaceImageBytes = 16 * 1024 * 1024
@@ -1591,9 +1587,6 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		if entry.IsDir() {
 			return nil
 		}
-		if scratchAOManagedCopilotProfile(path.Dir(rel), entry.Name(), fullPath) {
-			return nil
-		}
 		info, include, err := scratchWorkspaceFileInfo(rootResolved, fullPath, entry)
 		if err != nil {
 			return err
@@ -1655,21 +1648,9 @@ func scratchAOManagedNamesIn(dir string) map[string]struct{} {
 	return managed
 }
 
-func scratchAOManagedCopilotProfile(dir, name, fullPath string) bool {
-	if dir != ".github/agents" || !strings.HasPrefix(name, "ao-") || !strings.HasSuffix(name, ".agent.md") {
-		return false
-	}
-	info, err := os.Lstat(fullPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	content, binary, _, err := readWorkspaceTextFile(fullPath, 64*1024)
-	return err == nil && !binary && strings.Contains(content, aoManagedCopilotProfileSentinel)
-}
-
 // scratchDirectoryOnlyAOManaged reports whether a directory contains control
-// files but no user-visible file. This keeps an otherwise empty .kimi,
-// .claude, or similar adapter directory from surviving as a misleading folder
+// files but no user-visible file. This keeps an otherwise empty
+// .claude or similar adapter directory from surviving as a misleading folder
 // in the Files tree after its contents have been filtered.
 func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 	// AO workspace metadata lives under hidden roots. Avoid recursively probing
@@ -1700,11 +1681,6 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 			}
 			return nil
 		}
-		pathRel, err := filepath.Rel(rootResolved, fullPath)
-		if err != nil {
-			return err
-		}
-		workspaceRel := filepath.ToSlash(pathRel)
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
@@ -1712,10 +1688,6 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 			managedByDir[dirPath] = managed
 		}
 		if _, hidden := managed[entry.Name()]; hidden {
-			hasManaged = true
-			return nil
-		}
-		if scratchAOManagedCopilotProfile(path.Dir(workspaceRel), entry.Name(), fullPath) {
 			hasManaged = true
 			return nil
 		}

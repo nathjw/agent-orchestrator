@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -77,26 +76,12 @@ type Plan struct {
 	DocumentationURL string `json:"documentationUrl"`
 	Reason           string `json:"reason,omitempty"`
 	// Methods lists the login methods supported by the background UI flow.
-	Methods       []LoginMethod `json:"methods,omitempty"`
-	command       []string
-	title         string
-	terminalInput string
-	// initialInput and initialInputReadyStates, when set, make the daemon inject
-	// the reviewed input automatically once the terminal renders a known ready
-	// state, instead of waiting for the user to trigger terminalInput.
-	initialInput            string
-	initialInputReadyStates []shellterm.InitialInputReadyState
-	// sendInitialInputOnReadyTimeout delivers initialInput even when no ready
-	// state appears in time, for harnesses whose input is safe once started.
-	sendInitialInputOnReadyTimeout bool
-	// prepareWorkspace, when set, runs reviewed harness-specific setup against
-	// the plan's stable auth workspace before the terminal launches (for
-	// example pre-recording workspace trust so a first-run dialog cannot
-	// swallow the login flow).
-	prepareWorkspace func(context.Context, string) error
-	launcher         string
-	launcherArgs     []string
-	hiddenTerminal   bool
+	Methods        []LoginMethod `json:"methods,omitempty"`
+	command        []string
+	title          string
+	launcher       string
+	launcherArgs   []string
+	hiddenTerminal bool
 }
 
 // TerminalOpener opens the daemon-trusted terminal used for a native
@@ -110,17 +95,14 @@ type TerminalOpener interface {
 // StartResult is the display-safe result of starting a native authentication
 // flow. Command arguments remain private to the resolved plan.
 type StartResult struct {
-	AgentID       string                  `json:"agentId"`
-	Action        Action                  `json:"action"`
-	Guidance      string                  `json:"guidance,omitempty"`
-	TerminalInput string                  `json:"terminalInput,omitempty"`
-	Terminal      shellterm.ShellTerminal `json:"terminal"`
+	AgentID  string                  `json:"agentId"`
+	Action   Action                  `json:"action"`
+	Guidance string                  `json:"guidance,omitempty"`
+	Terminal shellterm.ShellTerminal `json:"terminal"`
 }
 
 // Service resolves the fixed authentication registry through AO's registered
 // harness adapters, with direct PATH lookup only for callers without one.
-// dataDir roots the stable per-harness auth workspaces used by plans with a
-// prepareWorkspace hook.
 type Service struct {
 	executables    ExecutableFinder
 	agents         AgentBinaryResolver
@@ -218,10 +200,7 @@ func (s *Service) Plan(ctx context.Context, agentID string) (Plan, error) {
 
 // Start opens the reviewed native authentication flow for agentID. Callers
 // choose only the registry key; command arguments come exclusively from the
-// resolved private plan fields. Interactive slash commands are either returned
-// as a fixed, reviewed action that the user explicitly triggers after the TUI
-// starts, or — for plans with initialInput — injected by the daemon
-// automatically once the terminal renders a reviewed ready state.
+// resolved private plan fields.
 func (s *Service) Start(ctx context.Context, agentID string) (StartResult, error) {
 	plan, ok := planByAgentID[agentID]
 	if !ok {
@@ -243,9 +222,7 @@ func (s *Service) Logout(ctx context.Context, agentID string) (StartResult, erro
 	plan.Action = ActionLogout
 	plan.title = strings.Replace(plan.title, "Log in to", "Log out of", 1)
 	plan.Guidance = "Complete the harness's native logout flow, then close the terminal to check authentication again."
-	plan.launcher, plan.terminalInput, plan.initialInput = "", "", ""
-	plan.launcherArgs, plan.initialInputReadyStates = nil, nil
-	plan.prepareWorkspace = nil
+	plan.launcher, plan.launcherArgs = "", nil
 	return s.start(ctx, plan)
 }
 
@@ -342,13 +319,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		argv = append([]string{self, plan.launcher, "--executable", plan.command[0]}, plan.launcherArgs...)
 	}
 	input := shellterm.OpenCommandTerminalInput{
-		Owner:                          "agentauth:" + plan.AgentID,
-		Argv:                           argv,
-		HideFromList:                   plan.hiddenTerminal,
-		Title:                          plan.title,
-		InitialInput:                   plan.initialInput,
-		InitialInputReadyStates:        plan.initialInputReadyStates,
-		SendInitialInputOnReadyTimeout: plan.sendInitialInputOnReadyTimeout,
+		Owner:        "agentauth:" + plan.AgentID,
+		Argv:         argv,
+		HideFromList: plan.hiddenTerminal,
+		Title:        plan.title,
 	}
 	// The terminal starts from the daemon's environment, which holds every
 	// AO-saved provider key. A key that would override this harness's own
@@ -369,45 +343,16 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	if len(env) > 0 {
 		input.Env = env
 	}
-	if plan.prepareWorkspace != nil {
-		workingDir, err := s.prepareAuthWorkspace(ctx, plan)
-		if err != nil {
-			return StartResult{}, err
-		}
-		input.WorkingDir = workingDir
-	}
 	terminal, err := s.terminals.OpenCommandTerminal(ctx, input)
 	if err != nil {
 		return StartResult{}, err
 	}
 	return StartResult{
-		AgentID:       plan.AgentID,
-		Action:        plan.Action,
-		Guidance:      plan.Guidance,
-		TerminalInput: plan.terminalInput,
-		Terminal:      terminal,
+		AgentID:  plan.AgentID,
+		Action:   plan.Action,
+		Guidance: plan.Guidance,
+		Terminal: terminal,
 	}, nil
-}
-
-// authWorkspaceRootName mirrors shellterm's auth-workspace root so all
-// daemon-owned authentication terminals live under one directory; plans with a
-// prepareWorkspace hook get a stable per-harness subdirectory instead of a
-// throwaway per-handle one, so harness state the hook seeds (for example
-// Kimi's workspace-trust record) persists across login attempts.
-const authWorkspaceRootName = "auth-workspace"
-
-func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, error) {
-	if strings.TrimSpace(s.dataDir) == "" {
-		return "", apierr.Internal("AGENT_AUTH_WORKSPACE_UNAVAILABLE", "Authentication workspace is unavailable.")
-	}
-	dir := filepath.Join(s.dataDir, authWorkspaceRootName, plan.AgentID)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create authentication workspace: %w", err)
-	}
-	if err := plan.prepareWorkspace(ctx, dir); err != nil {
-		return "", fmt.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
-	}
-	return dir, nil
 }
 
 func (s *Service) resolve(ctx context.Context, plan Plan) Plan {

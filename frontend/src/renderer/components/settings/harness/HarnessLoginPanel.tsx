@@ -12,7 +12,7 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
-import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, providerKeyNeedsModel, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
+import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
 import { cn } from "../../../lib/utils";
 
 const CATALOG_METHOD = "provider_key";
@@ -43,17 +43,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const availableMethods = remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
 	const [methodId, setMethodId] = useState(availableMethods[0]?.id ?? "browser");
 	const [secret, setSecret] = useState("");
-	const [model, setModel] = useState("");
 	const [device, setDevice] = useState(false);
-	const [models, setModels] = useState<string[]>([]);
-	const [loadingModels, setLoadingModels] = useState(false);
-	// Numbers each model-list request; changing the method or the typed key
-	// moves it on, so a late answer for an earlier provider is dropped.
-	const modelRequest = useRef(0);
-	const discardModelRequest = () => {
-		modelRequest.current += 1;
-		setLoadingModels(false);
-	};
 	// The harness's own provider catalog, for its provider_key method.
 	const [catalog, setCatalog] = useState<CatalogProvider[]>();
 	const [catalogError, setCatalogError] = useState("");
@@ -92,15 +82,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const keyStateUnknown = (id?: string) => Boolean(id && providerKeyName(id) && !providerKeys);
 	const selectedKey = providerKeyFor(selectedMethodId);
 	const savedKey = selectedKey?.configured ? selectedKey : undefined;
-	// The AO-stored key this method can remove. Gemini's own key method also
-	// saves GEMINI_API_KEY in AO's store for its sessions, so it can be removed
-	// here too, though that method takes no device setting and no empty save.
-	const removableKey = savedKey ?? (selectedMethodId === "gemini_api_key"
-		? providerKeys?.find((key) => key.name === "GEMINI_API_KEY" && key.configured)
-		: undefined);
 	// Start from the saved device setting so saving again never withdraws it silently.
 	useEffect(() => { setDevice(selectedKey?.device ?? false); }, [selectedKey?.name, selectedKey?.device]);
-	const needsModel = providerKeyNeedsModel(agentId, selectedMethodId);
 	const running = operation?.status === "running";
 	const locked = busy || running || verifying;
 	const updateOperation = (next: AgentLoginSnapshot | undefined) => {
@@ -204,10 +187,9 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	}, [agentId, remote, operation?.id, operation?.status, operation?.loginUrl, operation?.method, operation?.acceptsCode]);
 
 	const start = async (target = method) => {
-		const targetNeedsModel = providerKeyNeedsModel(agentId, target?.id);
 		const targetKey = providerKeyFor(target?.id);
 		const targetCatalog = target?.id === CATALOG_METHOD;
-		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured) || (targetNeedsModel && !model.trim()) || (targetCatalog && !catalogProvider)) return;
+		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured) || (targetCatalog && !catalogProvider)) return;
 		pending.current = true;
 		setBusy(true);
 		setError("");
@@ -244,9 +226,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				const next = targetCatalog
 					? await startCatalogKeyLogin(agentId, catalogProvider, credential, hostId)
 					: targetKey?.deviceAvailable
-					? await startAgentUILogin(agentId, target.id, credential, hostId, targetNeedsModel ? model.trim() : undefined, device)
-					: targetNeedsModel
-					? await startAgentUILogin(agentId, target.id, credential, hostId, model.trim())
+					? await startAgentUILogin(agentId, target.id, credential, hostId, device)
 					: await startAgentUILogin(agentId, target.id, credential, hostId);
 				if (!mounted.current) {
 					const dispose = () => cancelAgentUILogin(agentId, next.id, hostId);
@@ -260,7 +240,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				}
 				setMethodId(next.method);
 				updateOperation(next);
-				if (targetKey || target?.id === "gemini_api_key") onProviderKeysChanged?.();
+				if (targetKey) onProviderKeysChanged?.();
 			});
 		} catch (err) {
 			if (mounted.current) setError(err instanceof Error ? err.message : "Authentication failed.");
@@ -349,9 +329,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		// Clicking an open credential row again collapses it.
 		setMethodId(item.secret && selectedMethodId === item.id ? "" : item.id);
 		setSecret("");
-		setModel("");
-		setModels([]);
-		discardModelRequest();
 		setCatalogProvider("");
 		setDevice(providerKeyFor(item.id)?.device ?? false);
 		setLoginCode("");
@@ -370,7 +347,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// environment, so it no longer reaches sessions or other apps. A copy a
 	// harness wrote into its own settings is left alone.
 	const removeSavedKey = async () => {
-		if (!removableKey || pending.current || locked) return;
+		if (!savedKey || pending.current || locked) return;
 		if (!confirmRemove) {
 			setConfirmRemove(true);
 			return;
@@ -379,7 +356,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		setBusy(true);
 		setError("");
 		try {
-			const result = await removeProviderKey(removableKey.name, hostId);
+			const result = await removeProviderKey(savedKey.name, hostId);
 			if (!mounted.current) return;
 			setSecret("");
 			setDevice(false);
@@ -403,32 +380,9 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		if (id === catalogProvider) return;
 		setCatalogProvider(id);
 		setSecret("");
-		setModel("");
-		setModels([]);
-		discardModelRequest();
 		setError("");
 	};
 	const act = (action: () => Promise<unknown>) => void action().catch(() => setError("Authentication failed."));
-	// Fills the model picker from the provider, using the typed or saved key.
-	const loadModels = async () => {
-		if (!selectedKey || loadingModels || (!secret.trim() && !savedKey)) return;
-		const request = ++modelRequest.current;
-		const current = () => mounted.current && modelRequest.current === request;
-		setLoadingModels(true);
-		setError("");
-		try {
-			const result = await checkProviderKey(selectedKey.name, secret.trim(), hostId);
-			if (!current()) return;
-			if (result.status === "valid" && result.models?.length) {
-				setModels(result.models);
-				if (!model) setModel(result.models[0]);
-			} else {
-				setError((result.status === "invalid" ? "The provider rejected this key." : result.status === "unreachable" ? "Couldn't reach the provider to check this key." : "The provider listed no models. Enter a model ID."));
-			}
-		} catch (err) {
-			if (current()) setError(err instanceof Error ? err.message : "Could not check the key.");
-		} finally { if (current()) setLoadingModels(false); }
-	};
 	// A numbered choice carries the label the user saw, so the daemon can refuse
 	// it when the menu on screen changed between render and click.
 	const menuAction = async (action: MenuAction, option?: string) => {
@@ -481,7 +435,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const keysGroup = { id: "keys", title: "API keys", items: availableMethods.filter((item) => item.secret), note: availableMethods.some((item) => item.id.startsWith("env_")) ? "AO passes these keys to the agent sessions it starts." : "" };
 	// Native sign-in is the fallback, not the headline: when it is the only
 	// sign-in, the API keys come first. A real account sign-in (Claude,
-	// ChatGPT, GitHub, Kimi) keeps its place at the top.
+	// ChatGPT) keeps its place at the top.
 	const nativeOnlySignIn = signInGroup.items.length > 0 && signInGroup.items.every((item) => item.id === "native");
 	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0);
 	// Beside other methods, native sign-in takes a lighter, compact row.
@@ -502,16 +456,10 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const secretLabel = (id: string) => (id === "setup_token" ? "Setup token" : id === "access_token" ? "Access token" : "API key");
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
 	// Pickers take the same surface, height and inset as the shared Input so
-	// the provider, key and model fields read as one form.
+	// the provider and key fields read as one form.
 	const fieldTriggerClass = "h-control-form w-full justify-between rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 text-control text-settings-label";
 	// The chosen catalog provider, so its key variable can show beside the key field.
 	const chosenProvider = catalog?.find((provider) => provider.id === catalogProvider);
-	// Gemini's own key method also saves GEMINI_API_KEY in AO's store, which
-	// AO passes to every agent that reads it.
-	const geminiSharedWith = agentId === "gemini" ? (providerKeys?.find((key) => key.name === "GEMINI_API_KEY")?.agents ?? []).filter((id) => id !== "gemini").map((id) => agentLabel(id)) : [];
-	const geminiSharedNote = geminiSharedWith.length > 3
-		? `AO also gives this key to ${geminiSharedWith.slice(0, 3).join(", ")} and ${geminiSharedWith.length - 3} more, which read GEMINI_API_KEY.`
-		: geminiSharedWith.length > 0 ? `AO also gives this key to ${geminiSharedWith.join(", ")}, which read GEMINI_API_KEY.` : "";
 	// While a key form is open its errors show inside it, next to the field.
 	const errorInForm = Boolean(method?.secret) && !connected && !running && !verifying;
 
@@ -536,8 +484,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const MethodIcon = item.id === "native" ? Terminal : item.secret ? KeyRound : item.id.startsWith("device_code") ? Smartphone : item.id === "sso" || item.id === "console" ? Building2 : UserRound;
 					const selected = selectedMethodId === item.id;
 					const open = item.secret && selected;
-					// Save sits beside the last field: the key, or the model when one follows it.
-					const saveButton = <Button type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey) || (needsModel && !model.trim()) || (item.id === CATALOG_METHOD && !catalogProvider)}>
+					const saveButton = <Button type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey) || (item.id === CATALOG_METHOD && !catalogProvider)}>
 						{busy && !confirmRemove && <LoaderCircle className="animate-spin" aria-hidden="true" />}
 						Save and verify
 					</Button>;
@@ -566,24 +513,11 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>
 							<div className="flex min-w-0 items-center gap-2">
-							<Input id={titleId + "-secret"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type="password" value={secret} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={savedKey ? "Leave empty to keep the saved key" : secretPlaceholder(item.id) ?? (item.id === CATALOG_METHOD ? chosenProvider?.env : selectedKey?.name)} onChange={(event) => { setSecret(event.target.value); setModels([]); discardModelRequest(); setError(""); }} />
-							{needsModel ? null : saveButton}
+							<Input id={titleId + "-secret"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type="password" value={secret} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={savedKey ? "Leave empty to keep the saved key" : secretPlaceholder(item.id) ?? (item.id === CATALOG_METHOD ? chosenProvider?.env : selectedKey?.name)} onChange={(event) => { setSecret(event.target.value); setError(""); }} />
+							{saveButton}
 							</div>
 						</>
-						{needsModel && <>
-							<span id={titleId + "-model"} className={fieldLabelClass}>Model</span>
-							<div className="flex items-center gap-2">
-								{models.length > 0
-									? <SettingsOptionMenu aria-label="Model" value={model} options={models.map((id) => ({ value: id, label: id }))} onChange={setModel} searchable searchPlaceholder="Search models" disabled={locked} triggerClassName={`${fieldTriggerClass} min-w-0 flex-1 font-mono`} menuAlign="start" menuClassName="w-(--radix-dropdown-menu-trigger-width)" />
-									: <Input aria-labelledby={titleId + "-model"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1 placeholder:font-sans`} value={model} disabled={locked} autoComplete="off" spellCheck={false} maxLength={256} placeholder="Enter model ID…" onChange={(event) => setModel(event.target.value)} />}
-								{selectedKey?.checkable && models.length === 0 && <Button type="button" variant="outline" disabled={locked || loadingModels || (!secret.trim() && !savedKey)} onClick={() => void loadModels()}>
-									{loadingModels && <LoaderCircle className="animate-spin" aria-hidden="true" />}Load models
-								</Button>}
-								{saveButton}
-							</div>
-						</>}
 						{agentId === "claude-code" && item.id === "env_ANTHROPIC_API_KEY" && <KeyWarning className="col-start-2">While this key is set, Claude Code can use it instead of your Claude subscription, billed to your API account.</KeyWarning>}
-						{item.id === "gemini_api_key" && geminiSharedNote && <p className="col-start-2 text-xs leading-4 text-settings-muted">{geminiSharedNote}</p>}
 						{error && <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p>}
 						{keyStateUnknown(item.id) && (providerKeysError
 							? <div role="alert" className="col-start-2 flex flex-wrap items-center gap-x-2 text-xs leading-4 text-error">
@@ -592,7 +526,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 							</div>
 							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />Loading API keys…</p>)}
 						{selectedKey?.deviceAvailable ? <DeviceEnvToggle className="col-start-2" checked={device} disabled={locked} onChange={setDevice} /> : null}
-						{removableKey ? <div className="col-start-2 flex justify-end">
+						{savedKey ? <div className="col-start-2 flex justify-end">
 							<Button type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void removeSavedKey()}>
 								{busy && confirmRemove ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 								{confirmRemove ? "Confirm remove" : "Remove"}
@@ -684,24 +618,15 @@ const methodLabels = new Map([
 	["device_code", "Device code"],
 	["api_key", "OpenAI API key"],
 	["access_token", "Access token"],
-	["copilot_browser", "GitHub account in browser"],
-	["copilot_token", "GitHub token"],
-	["device_code_global", "Kimi account (kimi.ai)"],
-	["device_code_cn", "Kimi account (kimi.com)"],
 	["deepseek_api_key", "DeepSeek API key"],
 	["provider_key", "Provider API key"],
 	["setup_token", "Setup token"],
-	["gemini_api_key", "Google AI Studio API key"],
 ]);
 
 const methodHints = new Map([
 	["codewhale_deepseek_key", "Saved in CodeWhale's own credential store."],
 	["codewhale_openai_key", "Saved in CodeWhale's own credential store."],
 	["codewhale_openrouter_key", "Saved in CodeWhale's own credential store."],
-	["copilot_browser", "Finish signing in to GitHub.com in your browser."],
-	["copilot_token", "A fine-grained token with the Copilot Requests permission. Copilot keeps it in its own credential store."],
-	["device_code_global", "Approve the sign-in in your browser with a one-time code."],
-	["device_code_cn", "Approve the sign-in in your browser with a one-time code."],
 	["deepseek_api_key", "Saved in DeepSeek Harness's own credential store, so it works inside and outside AO."],
 	["claude", "Use your Claude subscription."],
 	["anthropic_key", "Saved in OpenCode's own credential store."],
@@ -714,5 +639,4 @@ const methodHints = new Map([
 	["api_key", "Connect with your OpenAI API key."],
 	["access_token", "Use an existing access token."],
 	["setup_token", "Paste a token from claude setup-token."],
-	["gemini_api_key", "Save a Google AI Studio key for Gemini CLI."],
 ]);

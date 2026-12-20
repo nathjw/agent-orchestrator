@@ -38,7 +38,6 @@ export function providerQualifiedChoice<T extends { value: string; name: string;
 
 /**
  * The heading for models listed under a provider id: "openai-codex" becomes "OpenAI Codex".
- * An agent's own id yields none: Kimi's "managed:kimi-code" is not shown.
  */
 export function modelGroupLabel(group: string | undefined, harness: string): string | undefined {
 	const raw = (group ?? "").trim();

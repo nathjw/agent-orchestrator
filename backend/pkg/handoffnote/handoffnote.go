@@ -66,16 +66,6 @@ type Artifact struct {
 	UpdatedAt time.Time
 }
 
-// HistoryFile is one agent's own record of this session and how to read it.
-type HistoryFile struct {
-	Harness string
-	Path    string
-	// Read says how to find the messages in the file.
-	Read string
-	// RequestsOnly marks an agent whose requests AO recorded but not its answers.
-	RequestsOnly bool
-}
-
 // Input is everything a handoff note is rendered from. Turns holds every turn
 // AO knows about, oldest first; the builder decides what fits.
 type Input struct {
@@ -95,9 +85,6 @@ type Input struct {
 	Artifacts   []Artifact
 	Turns       []Turn
 	Terminal    bool
-	// HistoryFiles point at the agent's own record for an agent whose answers
-	// AO did not record, because it reports no turns through hooks.
-	HistoryFiles []HistoryFile
 	// Fork, when set, makes this a fork's note: the agent starts a new session
 	// copied from that one instead of taking it over.
 	Fork *Fork
@@ -289,18 +276,6 @@ func render(in Input, older, recent []Turn, artifacts, inheritedCap int) string 
 		b.WriteString("\n## Recent terminal output\nThe end of the session's terminal screen, as text. It may repeat the turns above or show what they missed:\n")
 		b.WriteString(quoteHandoffText(tailHandoffText(output, handoffTerminalCap), handoffTerminalCap+utf8.RuneCountInString(handoffClipMarker), handoffClipMarker))
 		b.WriteByte('\n')
-	}
-
-	if len(in.HistoryFiles) > 0 {
-		b.WriteString("\n## Earlier agents' own history\n")
-		b.WriteString("Orchestrator did not record what these agents answered in this session, but each keeps its own history. Read only the last few exchanges, and only when this note does not tell you enough.\n")
-		for _, file := range in.HistoryFiles {
-			note := ""
-			if file.RequestsOnly {
-				note = " The requests are above; this file also has the answers."
-			}
-			fmt.Fprintf(&b, "- %s: `%s`. %s%s\n", handoffHarnessLabel(file.Harness), quoteHandoffLine(file.Path, handoffHistoryPathCap), file.Read, note)
-		}
 	}
 
 	// Said even when no turn was left out, since long turns are clipped.

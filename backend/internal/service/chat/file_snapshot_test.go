@@ -317,7 +317,7 @@ func TestForksDontSnapshotAnAgentThatOnlyForksItsLatestTurn(t *testing.T) {
 		chatsvc.SetTurnArtifactSnapshot(nil)
 	})
 	workspace := gitWorkspace(t)
-	h := newGitHarnessFor(t, nil, workspace, domain.HarnessCopilot)
+	h := newGitHarnessFor(t, nil, workspace, domain.HarnessOpenCodeV2)
 	completeTurn(t, h, "only", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 

@@ -304,7 +304,7 @@ func (s *Store) ListFinalizingUsageSourceIDs(ctx context.Context) ([]int64, erro
 
 // HasPendingUsageDiscovery reports whether a live binding has a durable reason
 // to retry source discovery. Healthy active bindings are excluded unless their
-// provider has a dynamic child inventory, such as Kimi agents.
+// provider has a dynamic child inventory.
 func (s *Store) HasPendingUsageDiscovery(ctx context.Context) (bool, error) {
 	pending, err := s.qr.HasPendingUsageDiscovery(ctx)
 	if err != nil {
@@ -803,11 +803,11 @@ func usageAggregateFromGen(row gen.AggregateUsageBySessionHarnessModelRow) domai
 
 func validateUsageEvent(harness domain.AgentHarness, event domain.ModelUsageEvent) error {
 	expectedProvider := domain.UsageProviderAnthropic
-	if harness == domain.HarnessCodex || harness == domain.HarnessQwen {
+	if harness == domain.HarnessCodex {
 		expectedProvider = domain.UsageProviderOpenAI
 	}
 	validProvider := event.ProviderID == expectedProvider
-	if harness == domain.HarnessOpenCode || harness == domain.HarnessGrok || harness == domain.HarnessDeepSeek {
+	if harness == domain.HarnessOpenCode || harness == domain.HarnessDeepSeek {
 		validProvider = event.ProviderID == domain.UsageProviderOpenAI ||
 			event.ProviderID == domain.UsageProviderAnthropic
 	}

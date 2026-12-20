@@ -176,16 +176,16 @@ it("stops before importing when a folder cannot be added", async () => {
 	await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
 });
 
-it("imports only selected Copilot chats through the existing import flow", async () => {
+it("imports only selected OpenCode chats through the existing import flow", async () => {
 	api.GET.mockResolvedValue({ data: { candidates: [
-		{ ...chat, id: "copilot-chat", title: "Copilot parser work", harness: "copilot", projectId: "project" },
+		{ ...chat, id: "opencode-chat", title: "OpenCode parser work", harness: "opencode", projectId: "project" },
 		{ ...chat, id: "other-chat", title: "Another agent", harness: "claude-code", projectId: "project" },
 	] } });
-	api.POST.mockResolvedValue({ data: { results: [{ id: "copilot-chat", status: "created", sessionId: "project-copilot-1" }] } });
-	renderPanel("copilot");
-	expect(await screen.findByRole("checkbox", { name: "Import Copilot parser work" })).toBeChecked();
+	api.POST.mockResolvedValue({ data: { results: [{ id: "opencode-chat", status: "created", sessionId: "project-opencode-1" }] } });
+	renderPanel("opencode");
+	expect(await screen.findByRole("checkbox", { name: "Import OpenCode parser work" })).toBeChecked();
 	expect(screen.queryByText("Another agent")).not.toBeInTheDocument();
 	fireEvent.click(screen.getByRole("button", { name: "Import 1 conversation" }));
 	expect(await screen.findByText("1 conversation imported.")).toBeInTheDocument();
-	expect(api.POST).toHaveBeenCalledWith("/api/v1/session-import", { body: { ids: ["copilot-chat"] } });
+	expect(api.POST).toHaveBeenCalledWith("/api/v1/session-import", { body: { ids: ["opencode-chat"] } });
 });

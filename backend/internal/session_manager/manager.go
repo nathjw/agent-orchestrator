@@ -69,10 +69,6 @@ var (
 	// selected harness's catalog and the harness does not accept arbitrary model
 	// ids. The API maps it to a 400.
 	ErrUnsupportedModel = errors.New("session: model is not supported by the selected harness")
-	// ErrTerminalUnsupported means a terminal launch was requested for a
-	// harness that runs in Chat only. Unlike ports.ErrChatUnsupported it must
-	// not prompt a terminal retry. The API maps it to a 400.
-	ErrTerminalUnsupported = errors.New("session: terminal mode is not supported by the selected harness")
 	// ErrScratchBranchUnsupported means a caller tried to force git branch
 	// semantics onto a scratch project.
 	ErrScratchBranchUnsupported = errors.New("session: scratch projects do not support branches")
@@ -1199,15 +1195,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if _, ok := m.agents.Agent(cfg.Harness); !ok {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
-	// A chat-only harness has no terminal interface, so Chat is its only mode
-	// and a terminal request is refused before any durable state exists.
-	if cfg.Harness.ChatOnly() {
-		if cfg.RequestedMode == domain.SessionModeTUI {
-			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s supports Chat only", ErrTerminalUnsupported, cfg.Harness)
-		}
-		cfg.RequestedMode = domain.SessionModeChat
-	}
-
 	// Resolve the effective agent config (project base + role override + spawn
 	// override) and validate the model before any durable state is created. A
 	// model the harness cannot honor should not leave a seed row behind.
@@ -1936,22 +1923,13 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	if cfg.EffortOverride {
 		resolved.Effort = requested.Effort
 	}
-	if cfg.Harness == domain.HarnessGrok && cfg.RequestedMode == domain.SessionModeChat {
-		// Project/role effort may be tuned for another harness or Grok model.
-		// Only an explicit request should override the live ACP model's default;
-		// its advertised reasoning_effort catalog validates that request.
-		if !cfg.EffortOverride {
-			resolved.Effort = ""
-		}
-		return resolved, nil
-	}
 	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessDeepSeek {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for Codex, Claude Code, OpenCode 2, DeepSeek, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for Codex, Claude Code, OpenCode 2, or DeepSeek", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
@@ -2787,10 +2765,6 @@ func resolvedModelForMetadata(harness domain.AgentHarness, effective, adapter po
 // static catalog. Dynamic catalogs and direct-entry agents defer authoritative
 // model validation to the selected agent at launch time.
 func validateSpawnModel(harness domain.AgentHarness, model string) error {
-	if harness == domain.HarnessDockerAgent && strings.HasPrefix(strings.TrimSpace(model), "model:") {
-		return nil
-	}
-
 	if modelcatalog.Accepts(string(harness), model) {
 		return nil
 	}
@@ -5833,9 +5807,6 @@ func (m *Manager) sendWithConfirmationStop(
 	// both a prompt-submit signal (so the loop can observe active) and a
 	// blocked signal it can clear mid-turn (so it can tell an unsubmitted
 	// draft from a pending permission dialog and never Enter into the latter).
-	// Only claude-code and its hook-delegators (grok/continueagent/devin)
-	// satisfy both; every other harness opts out via EmitsBlockedActivity —
-	// see ports.BlockedActivitySignaler.
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		// This lookup only decides whether the harness is confirm-eligible; a
@@ -5884,29 +5855,7 @@ func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionI
 			}
 		}
 	}
-	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
-		return message, encoder, nil
-	}
-	return copilotOrchestratorMessage(rec.ProjectID, message), encoder, nil
-}
-
-func copilotOrchestratorMessage(projectID domain.ProjectID, message string) string {
-	project := strings.TrimSpace(string(projectID))
-	if project == "" {
-		project = "<project>"
-	}
-	return fmt.Sprintf(`AO ORCHESTRATOR DIRECTIVE
-
-You are acting as the AO orchestrator for project %s. Do not implement code changes, edit files, run implementation tests, or complete the user's task yourself.
-
-Your next action for any implementation, fix, UI change, test, PR, or code-review task must be to spawn or redirect a worker session. Use:
-
-ao spawn --project %s --name "<label, max 100 chars>" --prompt "<clear worker task>" --notify on-completion
-
-If a suitable worker already exists, use ao send to redirect that worker instead. After spawning or redirecting, report the worker session id and stop. Do not do the worker's task in this orchestrator session.
-
-USER MESSAGE:
-%s`, project, project, message)
+	return message, encoder, nil
 }
 
 // harnessNudgeSafe reports whether the session's harness is safe to nudge with
@@ -6946,12 +6895,7 @@ func (m *Manager) prepareSystemPromptFile(id domain.SessionID, harness domain.Ag
 }
 
 func systemPromptFileRequired(harness domain.AgentHarness) bool {
-	switch harness {
-	case domain.HarnessGemini, domain.HarnessOpenCode, domain.HarnessCopilot:
-		return true
-	default:
-		return false
-	}
+	return harness == domain.HarnessOpenCode
 }
 
 func (m *Manager) systemPromptDir(id domain.SessionID) string {
@@ -7900,7 +7844,7 @@ func promptReadinessWaitTimeout(configured time.Duration, callerDeadline time.Ti
 }
 
 // promptOutputEscape matches CSI and OSC sequences. The runtime returns the raw
-// output ring, so a styled prompt such as Kimi's "│ >" arrives with a colour
+// output ring, so a styled prompt such as "│ >" arrives with a colour
 // code inside it and never matched until the readiness wait timed out.
 var promptOutputEscape = regexp.MustCompile(`\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07]*(?:\x07|\x1b\\))`)
 
@@ -7915,7 +7859,7 @@ var errPromptDialogUnchecked = errors.New("could not confirm the agent's startup
 // promptReadinessSkipped decides delivery when the full readiness wait cannot
 // run (no caller budget, or no wait configured). Adapters without blocking
 // patterns keep best-effort delivery. With blocking patterns, typing into a
-// dialog can answer it (Grok's trust dialog quits on "n"), so one screen read
+// dialog can answer it, so one screen read
 // must show no dialog and, when the adapter has a ready marker, that marker.
 func (m *Manager) promptReadinessSkipped(ctx context.Context, handle ports.RuntimeHandle, lines int, hints ports.PromptReadinessHints) error {
 	if len(hints.BlockingPatterns) == 0 {

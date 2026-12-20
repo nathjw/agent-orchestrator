@@ -16,9 +16,9 @@ vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: unde
 vi.mock("../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
-		queryFn: async () => agent === "qwen" ? {
+		queryFn: async () => agent === "deepseek-harness" ? {
 			models: [], refreshState: "error",
-			refreshError: "qwen failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
+			refreshError: "deepseek-harness failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
 		} : ({
 			models: agent === "codex"
 				? [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }]
@@ -339,7 +339,7 @@ describe("AgentModelPicker", () => {
 	});
 
 	it("leaves out a chat agent whose chat adapter is missing", async () => {
-		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "qwen", reason: "Qwen adapter is not installed" }] }, error: undefined });
+		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "deepseek-harness", reason: "DeepSeek adapter is not installed" }] }, error: undefined });
 		const user = userEvent.setup();
 		open();
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -367,9 +367,9 @@ describe("AgentModelPicker", () => {
 
 	it("says why the pending agent has no models", async () => {
 		const user = userEvent.setup();
-		open({ harness: "qwen" });
+		open({ harness: "deepseek-harness" });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		expect(await screen.findByText("Couldn't load Qwen's models: qwen failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
+		expect(await screen.findByText("Couldn't load DeepSeek's models: deepseek-harness failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
 	});
 
 	it("offers only the agent row for a terminal's running agent", async () => {

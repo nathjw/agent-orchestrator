@@ -372,7 +372,7 @@ describe("ACP session config options", () => {
 	});
 
 	it("keeps an agent's own Default mode, with Plan as a toggle beside its permissions", () => {
-		render(<TurnSettingsBar harness="kimi" models={[]} settings={{}} onChangeConfigOption={vi.fn()}
+		render(<TurnSettingsBar harness="deepseek-harness" models={[]} settings={{}} onChangeConfigOption={vi.fn()}
 			configOptions={[
 				{ id: "model", name: "Model", category: "model", type: "select", currentValue: "k3", choices: [{ value: "k3", name: "K3" }, { value: "k3-256k", name: "K3-256k" }] },
 				{ id: "thinking", name: "Thinking", category: "thought_level", type: "select", currentValue: "high", choices: [{ value: "low", name: "Thinking Low" }, { value: "high", name: "Thinking High" }] },
@@ -561,22 +561,6 @@ describe("ACP session config options", () => {
 			expect(onChange).toHaveBeenLastCalledWith("mode", { value: "build" });
 		},
 	);
-
-	it("shows Copilot's Agent and Plan as Plan Mode and keeps AO's approval control", async () => {
-		// The daemon removes Autopilot and allow_all from Copilot's catalog.
-		const uri = "https://agentclientprotocol.com/protocol/session-modes#";
-		const copilotModes: ChatConfigOption = {
-			id: "mode", name: "Mode", category: "mode", type: "select", currentValue: `${uri}agent`,
-			choices: [{ value: `${uri}agent`, name: "Agent" }, { value: `${uri}plan`, name: "Plan" }],
-		};
-		expect(hasProviderPermissionMode([copilotModes])).toBe(false);
-		const user = userEvent.setup();
-		const onChange = vi.fn();
-		render(<TurnSettingsBar models={[]} settings={{}} onChangeConfigOption={onChange} configOptions={[copilotModes]} />);
-		await user.click(screen.getByRole("button", { name: "Model mode for the next turn" }));
-		await user.click(screen.getByRole("switch", { name: "Plan Mode" }));
-		expect(onChange).toHaveBeenLastCalledWith("mode", { value: `${uri}plan` });
-	});
 
 	it("toggles a menu row from the keyboard with Enter and keeps the menu open", async () => {
 		const user = userEvent.setup();
@@ -1479,10 +1463,10 @@ describe("permissions for the agent picked for the next message", () => {
 				models={[]}
 				settings={{ approvalMode: "auto" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "qwen" }, pendingPermissionModes: ["bypass-permissions"], onPendingChange: vi.fn() }}
+				agentSwitch={{ projectId: "p", pending: { harness: "opencode" }, pendingPermissionModes: ["bypass-permissions"], onPendingChange: vi.fn() }}
 			/>,
 		);
-		const note = "Qwen can't run in Auto-approve. It will start in Bypass permissions.";
+		const note = "OpenCode can't run in Auto-approve. It will start in Bypass permissions.";
 		await user.click(screen.getByRole("button", { name: note }));
 		expect(screen.getByRole("note")).toHaveTextContent(note);
 		expect(screen.getByRole("menuitemradio", { name: /Auto-approve/ })).toHaveAttribute("aria-disabled", "true");
@@ -1496,16 +1480,16 @@ describe("permissions for the agent picked for the next message", () => {
 				models={[]}
 				settings={{ approvalMode: "default" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "kimi" }, pendingPermissionModes: ["default"], onPendingChange: vi.fn() }}
+				agentSwitch={{ projectId: "p", pending: { harness: "deepseek-harness" }, pendingPermissionModes: ["default"], onPendingChange: vi.fn() }}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "Approval policy for Kimi" })).toHaveTextContent("Use agent permissions");
+		expect(screen.getByRole("button", { name: "Approval policy for DeepSeek" })).toHaveTextContent("Use agent permissions");
 	});
 
 	it("goes back to the chat's own mode when leaving an agent that needed another", () => {
 		render(
 			<TurnSettingsBar
-				harness="qwen"
+				harness="opencode"
 				models={[]}
 				settings={{ approvalMode: "bypass-permissions" }}
 				onChange={vi.fn()}
@@ -1518,7 +1502,7 @@ describe("permissions for the agent picked for the next message", () => {
 	it("shows the pending agent's modes in place of the running agent's own mode option", async () => {
 		const user = userEvent.setup();
 		const onPendingChange = vi.fn();
-		const pending = { harness: "kimi" };
+		const pending = { harness: "deepseek-harness" };
 		render(
 			<TurnSettingsBar
 				harness="claude-code"
@@ -1533,12 +1517,12 @@ describe("permissions for the agent picked for the next message", () => {
 				agentSwitch={{ projectId: "p", pending, pendingPermissionModes: ["default"], onPendingChange }}
 			/>,
 		);
-		// Claude Code's own option is gone; the control is Kimi's, and Kimi cannot bypass.
+		// Claude Code's own option is gone; the control is DeepSeek's, and DeepSeek cannot bypass.
 		expect(screen.queryByRole("button", { name: /Permission mode/ })).not.toBeInTheDocument();
-		const note = "Kimi can't run in Bypass permissions. It will start in Use agent permissions.";
+		const note = "DeepSeek can't run in Bypass permissions. It will start in Use agent permissions.";
 		await user.click(screen.getByRole("button", { name: note }));
 		await user.click(screen.getByRole("menuitemradio", { name: /Use agent permissions/ }));
-		expect(onPendingChange).toHaveBeenCalledWith({ harness: "kimi", approvalMode: "default" });
+		expect(onPendingChange).toHaveBeenCalledWith({ harness: "deepseek-harness", approvalMode: "default" });
 	});
 });
 

@@ -15,21 +15,15 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		id, title, executable, guidance, docs, terminalInput string
-		action                                               Action
-		argv                                                 []string
+		id, title, executable, guidance, docs string
+		action                                Action
+		argv                                  []string
 	}{
-		{"docker-agent", "Set up Docker Agent", "docker-agent", "Native model setup: connect Anthropic, OpenAI or Google and Docker Agent saves the key in its own env file, which Orchestrator's default configuration uses. To use your own YAML, set AO_DOCKER_AGENT_CONFIG to its absolute path. Authorization is checked by the provider on a live turn.", "https://docs.docker.com/ai/docker-agent/getting-started/quickstart/", "", ActionSetup, []string{"docker-agent", "setup"}},
-		{"claude-code", "Log in to Claude Code", "claude", "Choose Claude subscription, Anthropic Console, SSO, or setup token", "https://code.claude.com/docs/en/installation", "", ActionLogin, []string{"claude", "auth", "login"}},
-		{"codex", "Log in to Codex", "codex", "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex", "", ActionLogin, []string{"codex", "login"}},
-		{"opencode", "Log in to OpenCode", "opencode", "Native provider chooser", "https://github.com/anomalyco/opencode", "", ActionLogin, []string{"opencode", "auth", "login"}},
-		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", "", ActionLogin, []string{"opencode", "auth", "login"}},
-		{"copilot", "Log in to GitHub Copilot", "copilot", "Copilot opens its account picker automatically", "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli", "", ActionLogin, []string{"copilot"}},
-		{"grok", "Log in to Grok", "grok", "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview", "", ActionLogin, []string{"grok", "login"}},
-		{"kimi", "Log in to Kimi", "kimi", "Kimi opens its login picker automatically", "https://moonshotai.github.io/kimi-code/en/", "", ActionLogin, []string{"kimi"}},
-		{"gemini", "Set up Gemini CLI", "gemini", "Gemini opens its authentication picker automatically; if /auth remains in the editor, press Enter once command completion appears", "https://geminicli.com/docs/get-started/authentication/", "", ActionSetup, []string{"gemini"}},
-		{"qwen", "Set up Qwen", "qwen", "Select Open setup after Qwen finishes starting to configure a model provider", "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/", "i\x7f/auth\r", ActionSetup, []string{"qwen"}},
-		{"deepseek-harness", "Set up DeepSeek", "dsh", "Opens DeepSeek's Models page to store an API key and pick a model route; leave it running until the key is saved", "https://github.com/deepseek-ai/deepseek-harness", "", ActionSetup, []string{"dsh", "--profile", "web"}},
+		{"claude-code", "Log in to Claude Code", "claude", "Choose Claude subscription, Anthropic Console, SSO, or setup token", "https://code.claude.com/docs/en/installation", ActionLogin, []string{"claude", "auth", "login"}},
+		{"codex", "Log in to Codex", "codex", "Choose ChatGPT, device code, API key, or access token", "https://github.com/openai/codex", ActionLogin, []string{"codex", "login"}},
+		{"opencode", "Log in to OpenCode", "opencode", "Native provider chooser", "https://github.com/anomalyco/opencode", ActionLogin, []string{"opencode", "auth", "login"}},
+		{"opencode-v2", "Log in to OpenCode 2", "opencode", "Native provider chooser", "https://opencode.ai/v2/docs", ActionLogin, []string{"opencode", "auth", "login"}},
+		{"deepseek-harness", "Set up DeepSeek", "dsh", "Opens DeepSeek's Models page to store an API key and pick a model route; leave it running until the key is saved", "https://github.com/deepseek-ai/deepseek-harness", ActionSetup, []string{"dsh", "--profile", "web"}},
 	}
 
 	svc := New(foundExecutables(cases), nil)
@@ -52,7 +46,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		if len(wantCommand) > 0 {
 			wantCommand[0] = "/test/bin/" + want.executable
 		}
-		if got.title != want.title || got.DisplayCommand != strings.Join(want.argv, " ") || !reflect.DeepEqual(got.command, wantCommand) || got.terminalInput != want.terminalInput {
+		if got.title != want.title || got.DisplayCommand != strings.Join(want.argv, " ") || !reflect.DeepEqual(got.command, wantCommand) {
 			t.Fatalf("plan %q terminal = title %q display %q argv %#v, want title %q display %q argv %#v", want.id, got.title, got.DisplayCommand, got.command, want.title, strings.Join(want.argv, " "), wantCommand)
 		}
 		data, err := json.Marshal(got)
@@ -87,9 +81,9 @@ func TestPlanMissingExecutableIsUnavailable(t *testing.T) {
 }
 
 func foundExecutables(cases []struct {
-	id, title, executable, guidance, docs, terminalInput string
-	action                                               Action
-	argv                                                 []string
+	id, title, executable, guidance, docs string
+	action                                Action
+	argv                                  []string
 }) ExecutableFinder {
 	found := map[string]string{}
 	for _, tc := range cases {

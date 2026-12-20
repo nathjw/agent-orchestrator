@@ -12,8 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-// waitingSteerer is a provider whose Steer waits for the agent to collect the
-// guidance, the way a drain agent such as Qwen Code does, until it is withdrawn.
+// waitingSteerer waits for guidance to be collected or withdrawn.
 type waitingSteerer struct {
 	*steerRecorder
 	parked    chan struct{}

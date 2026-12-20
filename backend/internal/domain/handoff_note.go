@@ -53,9 +53,6 @@ type HandoffNoteInput struct {
 	Artifacts   []SessionArtifactFile
 	Turns       []HandoffTurn
 	Terminal    bool
-	// HistoryFiles point at the agent's own record for an agent whose answers
-	// AO did not record, because it reports no turns through hooks.
-	HistoryFiles []HandoffHistoryFile
 	// Fork, when set, makes this a fork's note: the agent starts a new session
 	// copied from that one instead of taking it over.
 	Fork *HandoffFork
@@ -72,16 +69,6 @@ type HandoffNoteInput struct {
 type HandoffFork struct {
 	SourceSessionID SessionID
 	SourceTitle     string
-}
-
-// HandoffHistoryFile is one agent's own record of this session and how to read it.
-type HandoffHistoryFile struct {
-	Harness AgentHarness
-	Path    string
-	// Read says how to find the messages in the file.
-	Read string
-	// RequestsOnly marks an agent whose requests AO recorded but not its answers.
-	RequestsOnly bool
 }
 
 // handoffNoteMaxChars is the note's length cap on this system. On Windows a
@@ -118,10 +105,6 @@ func BuildHandoffNote(in HandoffNoteInput) string {
 	for index, file := range in.Artifacts {
 		artifacts[index] = handoffnote.Artifact{Path: file.Path, Size: file.Size, UpdatedAt: file.UpdatedAt}
 	}
-	history := make([]handoffnote.HistoryFile, len(in.HistoryFiles))
-	for index, file := range in.HistoryFiles {
-		history[index] = handoffnote.HistoryFile{Harness: string(file.Harness), Path: file.Path, Read: file.Read, RequestsOnly: file.RequestsOnly}
-	}
 	fullHistory := handoffFullHistory
 	var fork *handoffnote.Fork
 	if in.Fork != nil {
@@ -133,7 +116,7 @@ func BuildHandoffNote(in HandoffNoteInput) string {
 		SessionTitle: in.SessionTitle, Project: in.Project, WorkspacePath: in.WorkspacePath, Branch: in.Branch,
 		At: in.At, OriginalTask: in.OriginalTask, ChangedFiles: in.ChangedFiles,
 		ArtifactDir: in.ArtifactDir, Artifacts: artifacts, Turns: turns, Terminal: in.Terminal,
-		HistoryFiles: history, Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
+		Fork: fork, TerminalOutput: in.TerminalOutput, Inherited: in.Inherited,
 		FullHistory: fullHistory, MaxChars: handoffNoteMaxChars,
 	})
 }

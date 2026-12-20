@@ -202,9 +202,8 @@ describe("CreateProjectAgentSheet", () => {
 			agents={[
 				agentReadiness("claude-code", "Claude Code", { freshness: "stale" }),
 				agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
-				agentReadiness("docker-agent", "Docker Agent", { authentication: "not_applicable" }),
-				agentReadiness("qwen", "qwen", { authentication: "configured" }),
-				agentReadiness("gemini", "Gemini", { installation: "not_installed" }),
+				agentReadiness("deepseek-harness", "DeepSeek", { authentication: "not_applicable" }),
+				agentReadiness("opencode-v2", "OpenCode 2", { installation: "not_installed" }),
 				agentReadiness("opencode", "OpenCode", { authentication: "unknown" }),
 			]}
 		/>);
@@ -215,12 +214,11 @@ describe("CreateProjectAgentSheet", () => {
 		await userEvent.click(trigger);
 		const role = variant === "stacked" ? "option" : "menuitem";
 		expect(screen.getByRole(role, { name: /Claude Code/ })).toBeInTheDocument();
-		expect(screen.getByRole(role, { name: /Docker Agent/ })).toBeInTheDocument();
-		expect(screen.getByRole(role, { name: "qwen" })).toBeInTheDocument();
+		expect(screen.getByRole(role, { name: /DeepSeek/ })).toBeInTheDocument();
 		expect(screen.queryByText("Unverified")).not.toBeInTheDocument();
 		expect(screen.getByRole(role, { name: "OpenCode" })).not.toHaveAttribute("aria-disabled", "true");
 		expect(screen.queryByText("Auth unknown")).not.toBeInTheDocument();
-		for (const name of [/Codex/, /Gemini/]) expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
+		for (const name of [/Codex/, /OpenCode 2/]) expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
 		await userEvent.keyboard("{End}{Enter}");
 		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex" }));
 		expect(onChange).not.toHaveBeenCalled();
@@ -236,10 +234,10 @@ describe("CreateProjectAgentSheet", () => {
 	});
 
 	it("does not send an installed configured agent back to setup", () => {
-		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="qwen" variant="chip" onChange={() => undefined}
-			agents={[agentReadiness("qwen", "qwen", { authentication: "configured" })]} />);
+		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="opencode" variant="chip" onChange={() => undefined}
+			agents={[agentReadiness("opencode", "opencode", { authentication: "configured" })]} />);
 
-		expect(screen.getByLabelText("Agent")).toHaveTextContent("qwen");
+		expect(screen.getByLabelText("Agent")).toHaveTextContent("opencode");
 		expect(screen.getByLabelText("Agent")).not.toHaveTextContent("Needs setup");
 	});
 

@@ -375,7 +375,7 @@ export function ReportsLine({ updates, queued }: {
  * In a worker's chat, a message another agent sent it (its orchestrator, or a
  * sibling worker), drawn the way the orchestrator chat draws a worker: avatar,
  * linked name and time, with what it sent open beneath at the row's indent.
- * What an outside tool relayed through AO's API (`[via Grok Bot] …`) draws the
+ * What an outside tool relayed through AO's API (`[via Build Bot] …`) draws the
  * same way under the tool's name, in any chat. Any other message draws as `children`.
  */
 export function FromAgent({ item, queued, children, sessionId, apiBaseUrl }: {

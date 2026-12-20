@@ -134,11 +134,9 @@ func (s *Service) managedRecordMatchesPlan(record managedRecord, plan Plan) bool
 
 // managedCLINames fixes the executable a managed install puts in bin/ for
 // targets whose resolved binary has another name. OpenCode v2 resolves its own
-// opencode-v2 launcher but installs bin/opencode, and the Copilot resolver
-// follows the npm loader to its platform binary (copilot-darwin-arm64).
+// opencode-v2 launcher but installs bin/opencode.
 var managedCLINames = map[Target]string{
 	TargetOpencodeV2: "opencode",
-	TargetCopilot:    "copilot",
 }
 
 // managedCLIName is the executable name sessions launch, taken from the

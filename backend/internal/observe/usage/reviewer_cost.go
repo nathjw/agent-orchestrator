@@ -73,11 +73,6 @@ func (r *ReviewerCosts) read(ctx context.Context, binding domain.ReviewUsageBind
 	var parsed parseResult
 	source := domain.UsageSourceContext{NativeRootID: binding.NativeID}
 	switch binding.Harness {
-	case domain.HarnessGrok:
-		records, err = readGrokTurns(ctx, path, binding.NativeID, binding.Cursor, limit)
-		if err == nil {
-			parseGrok(source, records, &parsed)
-		}
 	case domain.HarnessOpenCode:
 		db, openErr := openSQLiteUsageDB(ctx, path)
 		if openErr != nil {
@@ -96,7 +91,7 @@ func (r *ReviewerCosts) read(ctx context.Context, binding domain.ReviewUsageBind
 	}
 	var events []domain.ReviewReportedCost
 	for _, event := range parsed.Events {
-		if (event.Costs.PricingVersion == grokPricingVersion || event.Costs.PricingVersion == openCodePricingVersion) && event.Costs.EstimatedCostNanos != nil {
+		if event.Costs.PricingVersion == openCodePricingVersion && event.Costs.EstimatedCostNanos != nil {
 			events = append(events, domain.ReviewReportedCost{EventKey: event.SourceEventKey, CostNanos: *event.Costs.EstimatedCostNanos})
 		}
 	}

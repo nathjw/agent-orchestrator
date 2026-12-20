@@ -16,7 +16,7 @@ func TestClassifyArgv(t *testing.T) {
 		{"native claude", []string{"claude"}, domain.HarnessClaudeCode},
 		{"claude by path with prompt", []string{"/Users/me/.local/bin/claude", "fix the build"}, domain.HarnessClaudeCode},
 		{"codex npm shim under node", []string{"node", "/opt/homebrew/bin/codex"}, domain.HarnessCodex},
-		{"gemini under versioned node", []string{"/usr/local/bin/node22", "--no-warnings", "/usr/local/lib/node_modules/@google/gemini-cli/dist/index.js"}, domain.HarnessGemini},
+		{"codex under versioned node", []string{"/usr/local/bin/node22", "--no-warnings", "/usr/local/lib/node_modules/@openai/codex/bin/codex.js"}, domain.HarnessCodex},
 		{"opencode binary", []string{"opencode"}, domain.HarnessOpenCode},
 		{"versioned binary of an unknown tool", []string{"/usr/local/bin/tool-bin-2.0"}, ""},
 		{"login shell", []string{"-zsh"}, ""},

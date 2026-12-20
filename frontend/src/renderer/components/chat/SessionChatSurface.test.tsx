@@ -397,7 +397,7 @@ describe("SessionChatSurface pending switch effort", () => {
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
-			sideMocks.agentSwitch?.onPendingChange({ harness: "qwen" });
+			sideMocks.agentSwitch?.onPendingChange({ harness: "opencode" });
 		});
 		let failure: unknown;
 		await act(async () => {
@@ -406,7 +406,7 @@ describe("SessionChatSurface pending switch effort", () => {
 		// The bar may still show the chat's mode, which Pi does not run in.
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
 		expect(failure).toMatchObject({ code: "AGENT_SWITCH_FAILED" });
-		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "qwen" });
+		expect(sideMocks.agentSwitch?.pending).toEqual({ harness: "opencode" });
 	});
 
 	it("reports a refused switch as a switch failure, so the draft stays editable", async () => {

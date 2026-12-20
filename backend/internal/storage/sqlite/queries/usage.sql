@@ -195,8 +195,7 @@ SELECT CAST(EXISTS (
     JOIN sessions s ON s.id = ub.session_id
     WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
       AND (
-          ub.harness IN ('kimi', 'qwen')
-          OR ub.state = 'discovering'
+          ub.state = 'discovering'
           OR ub.last_error_code = 'source_discovery_pending'
           OR EXISTS (
               SELECT 1
@@ -249,7 +248,7 @@ WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
       OR (ub.state = 'partial' AND ub.last_error_code = 'codex_source_budget_exceeded')
   )
   AND (
-      ub.harness IN ('claude-code', 'kimi', 'qwen')
+      ub.harness = 'claude-code'
       OR ub.state = 'discovering'
       OR ub.state = 'finalizing'
       OR ub.last_error_code = 'codex_source_budget_exceeded'

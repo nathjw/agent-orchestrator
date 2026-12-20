@@ -16,7 +16,7 @@ func TestTaskGroupCostUpgrade(t *testing.T) {
 	}
 	forkCount(t, db, "SELECT COUNT(*) FROM harness_cost_settings WHERE counts_towards_limit=0", 1)
 	forkExec(t, db, "UPDATE harness_cost_settings SET counts_towards_limit=1")
-	forkExec(t, db, "INSERT INTO harness_cost_settings VALUES('grok',0)")
+	forkExec(t, db, "INSERT INTO harness_cost_settings VALUES('codex',0)")
 	forkCount(t, db, "SELECT COUNT(*) FROM change_log WHERE json_extract(payload,'$.harnessCostsChanged')=1", 2)
 }
 

@@ -113,18 +113,18 @@ func TestWindowsManagedProcessReferencesKeepOpaqueScriptRuntimes(t *testing.T) {
 func TestWindowsManagedProcessReferencesKeepOpaqueNativeChildren(t *testing.T) {
 	s := newTestService("windows")
 	s.managedRoot = t.TempDir()
-	record := managedRecord{CLI: "copilot", Method: "npm"}
+	record := managedRecord{CLI: "opencode", Method: "npm"}
 	for _, tt := range []struct {
 		process string
 		want    bool
 	}{
-		{"copilot-win32-x64.exe", true},
-		{"copilot.exe", true},
+		{"opencode-win32-x64.exe", true},
+		{"opencode.exe", true},
 		{"codex.exe", false},
 	} {
 		t.Run(tt.process, func(t *testing.T) {
 			snapshot := managedProcessSnapshot{opaque: []string{tt.process}}
-			if got := s.managedReleaseHasProcess(snapshot, TargetCopilot, record, "v1"); got != tt.want {
+			if got := s.managedReleaseHasProcess(snapshot, TargetOpencode, record, "v1"); got != tt.want {
 				t.Fatalf("referenced=%v want %v", got, tt.want)
 			}
 		})

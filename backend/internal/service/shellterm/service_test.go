@@ -368,7 +368,6 @@ func newTestServiceWithSessions(rt *fakeShellRuntime, st *fakeShellTerminalStore
 // terminals let the runtime skip rendering every byte until something asks.
 func TestShellAndCommandTerminalsAskForLazyStyledOutput(t *testing.T) {
 	rt := newFakeShellRuntime()
-	rt.output = "pi v0.80.2"
 	projects := &fakeProjectRootLocator{roots: map[domain.ProjectID]string{"portfolio": "/repos/portfolio"}}
 	svc := newTestService(rt, &fakeShellTerminalStore{}, projects)
 	svc.dataDir = t.TempDir()
@@ -377,7 +376,7 @@ func TestShellAndCommandTerminalsAskForLazyStyledOutput(t *testing.T) {
 		t.Fatalf("OpenShellTerminal: %v", err)
 	}
 	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv: []string{"codex"}, Title: "Log in to Codex", InitialInput: "/login", InitialInputReadyStates: readyStates("pi v"),
+		Argv: []string{"codex"}, Title: "Log in to Codex",
 	}); err != nil {
 		t.Fatalf("OpenCommandTerminal: %v", err)
 	}
@@ -393,7 +392,6 @@ func TestShellAndCommandTerminalsAskForLazyStyledOutput(t *testing.T) {
 
 func TestOpenCommandTerminalStartsTrustedCommandInDedicatedAuthWorkspace(t *testing.T) {
 	rt := newFakeShellRuntime()
-	rt.output = "pi v0.80.2"
 	st := &fakeShellTerminalStore{}
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	dataDir := t.TempDir()
@@ -403,10 +401,8 @@ func TestOpenCommandTerminalStartsTrustedCommandInDedicatedAuthWorkspace(t *test
 	}
 
 	_, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                    []string{"codex"},
-		Title:                   "Log in to Codex",
-		InitialInput:            "/login",
-		InitialInputReadyStates: readyStates("pi v"),
+		Argv:  []string{"codex"},
+		Title: "Log in to Codex",
 	})
 	if err != nil {
 		t.Fatalf("OpenCommandTerminal: %v", err)
@@ -447,346 +443,6 @@ func TestOpenCommandTerminalStartsTrustedCommandInDedicatedAuthWorkspace(t *test
 	if !reflect.DeepEqual(st.records, []ShellTerminalRecord{wantRecord}) {
 		t.Errorf("records = %#v, want %#v", st.records, []ShellTerminalRecord{wantRecord})
 	}
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: "/login"}); got != want {
-			t.Errorf("sent = %#v, want %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("automatic login input was not sent")
-	}
-}
-
-func TestOpenCommandTerminalWaitsForReadinessMarkerBeforeSendingInitialInput(t *testing.T) {
-	ready := make(chan struct{})
-	rt := newFakeShellRuntime()
-	rt.output = "Checking for updates..."
-	rt.outputReady = ready
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                    []string{"claude"},
-		Title:                   "Log in to Claude",
-		InitialInput:            "/login",
-		InitialInputReadyStates: readyStates("Press h + Enter to show shortcuts"),
-	}); err != nil {
-		t.Fatalf("OpenCommandTerminal: %v", err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("initial input sent before terminal output: %#v", got)
-	case <-time.After(2 * initialInputPollInterval):
-	}
-	close(ready)
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("initial input sent for unrelated startup output: %#v", got)
-	case <-time.After(2 * initialInputPollInterval):
-	}
-	rt.setOutput("Press h + Enter to show shortcuts")
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: "/login"}); got != want {
-			t.Errorf("sent = %#v, want %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("automatic login input was not sent after terminal output")
-	}
-}
-
-func TestOpenCommandTerminalSendsInitialInputOnReadyTimeoutWhenOptedIn(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "pi prompt without any reviewed marker"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-	svc.initialInputTimeout = 3 * initialInputPollInterval
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                           []string{"codex"},
-		Title:                          "Log in to Codex",
-		InitialInput:                   "/login",
-		InitialInputReadyStates:        readyStates("0.0%/"),
-		SendInitialInputOnReadyTimeout: true,
-	}); err != nil {
-		t.Fatalf("OpenCommandTerminal: %v", err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: "/login"}); got != want {
-			t.Errorf("sent = %#v, want %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("initial input was not sent after the ready wait expired")
-	}
-}
-
-func TestOpenCommandTerminalSkipsInitialInputOnReadyTimeoutByDefault(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "no reviewed marker"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-	svc.initialInputTimeout = 3 * initialInputPollInterval
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                    []string{"kimi"},
-		Title:                   "Log in to Kimi",
-		InitialInput:            "/login",
-		InitialInputReadyStates: readyStates("Run /login or /provider to get started."),
-	}); err != nil {
-		t.Fatalf("OpenCommandTerminal: %v", err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("initial input sent without a ready marker or opt-in: %#v", got)
-	case <-time.After(svc.initialInputTimeout + 4*initialInputPollInterval):
-	}
-}
-
-func TestOpenCommandTerminalSkipsReadyTimeoutFallbackForExitedTerminal(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "no reviewed marker"
-	rt.aliveErr = errors.New("runtime gone")
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-	svc.initialInputTimeout = 3 * initialInputPollInterval
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                           []string{"codex"},
-		Title:                          "Log in to Codex",
-		InitialInput:                   "/login",
-		InitialInputReadyStates:        readyStates("0.0%/"),
-		SendInitialInputOnReadyTimeout: true,
-	}); err != nil {
-		t.Fatalf("OpenCommandTerminal: %v", err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("initial input sent to an exited terminal: %#v", got)
-	case <-time.After(svc.initialInputTimeout + 4*initialInputPollInterval):
-	}
-}
-
-func TestOpenCommandTerminalFindsReadinessMarkerInRenderedTerminalSurface(t *testing.T) {
-	rt := newFakeShellRuntime()
-	// Full-screen TUIs can keep their current footer out of the raw line ring,
-	// and rendered styling may split a visible marker with SGR sequences.
-	rt.output = "startup bytes without the current footer"
-	rt.styledOutput = "Interactive · Manual Approval · \x1b[1m/\x1b[m commands · ? help"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                    []string{"copilot"},
-		Title:                   "Log in to GitHub Copilot",
-		InitialInput:            "/login",
-		InitialInputReadyStates: readyStates("/ commands"),
-	}); err != nil {
-		t.Fatalf("OpenCommandTerminal: %v", err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: "/login"}); got != want {
-			t.Fatalf("sent = %#v, want %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("automatic login input was not sent after the rendered terminal became ready")
-	}
-}
-
-func TestOpenCommandTerminalEntersQwenVimInsertModeBeforeAuth(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "-- NORMAL --"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:         []string{"qwen"},
-		Title:        "Set up Qwen",
-		InitialInput: "/auth",
-		InitialInputReadyStates: []InitialInputReadyState{
-			{Text: "Type your message or @path/to/file"},
-			{Text: "-- NORMAL --", RawPrefix: "i"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, want := range []sentInput{
-		{handleID: "shellterm-test1", input: "i"},
-		{handleID: "shellterm-test1", input: "/auth"},
-	} {
-		select {
-		case got := <-rt.sentCh:
-			if got != want {
-				t.Fatalf("sent = %#v, want %#v", got, want)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("automatic Qwen input %q was not sent", want.input)
-		}
-	}
-}
-
-func TestOpenCommandTerminalWaitsForCompletionBeforeSubmittingPrefix(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "Type your message or @path/to/file"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:  []string{"gemini"},
-		Title: "Set up Gemini CLI",
-		InitialInputReadyStates: []InitialInputReadyState{{
-			Text:            "Type your message or @path/to/file",
-			RawPrefix:       "/auth",
-			SubmitReadyText: "Manage authentication",
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: "/auth"}); got != want {
-			t.Fatalf("prefix = %#v, want %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Gemini auth prefix was not entered")
-	}
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("auth command submitted before completion appeared: %#v", got)
-	case <-time.After(2 * initialInputPollInterval):
-	}
-
-	rt.setOutput("auth   Manage authentication")
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: ""}); got != want {
-			t.Fatalf("submission = %#v, want Enter-only %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Gemini auth command was not submitted after completion appeared")
-	}
-}
-
-func TestOpenCommandTerminalGivesCompletionItsOwnTimeout(t *testing.T) {
-	rt := newFakeShellRuntime()
-	var readyDeadline time.Time
-	completionDeadline := make(chan time.Time, 1)
-	rt.onGetOutput = func(ctx context.Context) (string, error) {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			return "", errors.New("initial input wait has no deadline")
-		}
-		if readyDeadline.IsZero() {
-			readyDeadline = deadline
-			// Consume part of the startup budget before the editor renders.
-			select {
-			case <-time.After(2 * initialInputPollInterval):
-				return "Type your message or @path/to/file", nil
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-		}
-		completionDeadline <- deadline
-		return "auth   Manage authentication", nil
-	}
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-	svc.initialInputTimeout = time.Second
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv: []string{"gemini"}, Title: "Set up Gemini CLI",
-		InitialInputReadyStates: []InitialInputReadyState{{
-			Text: "Type your message or @path/to/file", RawPrefix: "/auth", SubmitReadyText: "Manage authentication",
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case deadline := <-completionDeadline:
-		if deadline.Sub(readyDeadline) < initialInputPollInterval {
-			t.Fatalf("completion deadline %v reused startup deadline %v", deadline, readyDeadline)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("completion wait did not start")
-	}
-	for _, want := range []string{"/auth", ""} {
-		select {
-		case got := <-rt.sentCh:
-			if got.input != want {
-				t.Fatalf("input = %q, want %q", got.input, want)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("missing input %q", want)
-		}
-	}
-}
-
-func TestOpenCommandTerminalLeavesPrefixUnsubmittedWithoutCompletion(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "Type your message or @path/to/file"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-	svc.initialInputTimeout = 3 * initialInputPollInterval
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv: []string{"gemini"}, Title: "Set up Gemini CLI",
-		InitialInputReadyStates: []InitialInputReadyState{{
-			Text: "Type your message or @path/to/file", RawPrefix: "/auth", SubmitReadyText: "Manage authentication",
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: "/auth"}); got != want {
-			t.Fatalf("prefix = %#v, want %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Gemini auth prefix was not entered")
-	}
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("auth command submitted without completion: %#v", got)
-	case <-time.After(svc.initialInputTimeout + 4*initialInputPollInterval):
-	}
-}
-
-func TestOpenCommandTerminalCanConfirmReviewedPromptWithEnterOnly(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "Trust this folder?"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:                    []string{"claude", "/login"},
-		Title:                   "Log in to Claude",
-		InitialInputReadyStates: readyStates("Trust this folder?"),
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		if want := (sentInput{handleID: "shellterm-test1", input: ""}); got != want {
-			t.Fatalf("sent = %#v, want Enter-only submission %#v", got, want)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("reviewed trust prompt was not confirmed")
-	}
-}
-
-func readyStates(text string) []InitialInputReadyState {
-	return []InitialInputReadyState{{Text: text}}
 }
 
 func TestOpenCommandTerminalUsesPrivateWorkspacePerFlow(t *testing.T) {
@@ -946,7 +602,6 @@ func TestOpenCommandTerminalRejectsInvalidInput(t *testing.T) {
 		{Owner: "test-login", Argv: []string{"codex"}},
 		{Owner: "test-login", Argv: []string{"codex"}, Title: "   "},
 		{Owner: "test-login", Argv: []string{"codex"}, Title: string(make([]rune, maxShellTerminalTitleLen+1))},
-		{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex", InitialInput: "/login"},
 	}
 	for _, in := range cases {
 		t.Run(in.Title, func(t *testing.T) {
@@ -2576,57 +2231,6 @@ func TestShellReconciliationPreservesUncertainChildOrHost(t *testing.T) {
 				t.Fatalf("retry list = %v, %v; rows = %v", listed, err, st.records)
 			}
 		})
-	}
-}
-
-func TestOpenCommandTerminalSkipsInitialInputWhenReadyStateAlreadyShowsAction(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "Select authentication method: / for commands"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:         []string{"kimchi"},
-		Title:        "Log in to Kimchi",
-		InitialInput: "/login",
-		InitialInputReadyStates: []InitialInputReadyState{
-			{Text: "Select authentication method:", SkipInput: true},
-			{Text: "/ for commands"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("initial input sent while authentication picker is already open: %#v", got)
-	case <-time.After(2 * initialInputPollInterval):
-	}
-}
-
-func TestOpenCommandTerminalRenderedSkipStateOverridesStaleRawMarker(t *testing.T) {
-	rt := newFakeShellRuntime()
-	rt.output = "/ for commands"
-	rt.styledOutput = "Select authentication method:"
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
-	svc.dataDir = t.TempDir()
-
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
-		Argv:         []string{"kimchi"},
-		Title:        "Log in to Kimchi",
-		InitialInput: "/login",
-		InitialInputReadyStates: []InitialInputReadyState{
-			{Text: "Select authentication method:", SkipInput: true},
-			{Text: "/ for commands"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case got := <-rt.sentCh:
-		t.Fatalf("initial input sent while rendered authentication picker is open: %#v", got)
-	case <-time.After(2 * initialInputPollInterval):
 	}
 }
 

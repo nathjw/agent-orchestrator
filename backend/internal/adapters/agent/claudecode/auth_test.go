@@ -430,7 +430,7 @@ func TestUserGatewaySettingsOverrideSignedOutFirstPartyAuth(t *testing.T) {
 				}
 				w.WriteHeader(status)
 				if status == http.StatusOK {
-					_, _ = w.Write([]byte(`{"data":[{"id":"kimi-k2"}]}`))
+					_, _ = w.Write([]byte(`{"data":[{"id":"test-model"}]}`))
 				}
 			})
 			writeClaudeAuthSettings(t, filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"), map[string]string{

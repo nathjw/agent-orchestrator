@@ -8,7 +8,7 @@ import (
 
 func TestBuildForAForkNamesTheOriginal(t *testing.T) {
 	got := Build(Input{
-		SourceHarness: "copilot", TargetHarness: "copilot",
+		SourceHarness: "opencode-v2", TargetHarness: "opencode-v2",
 		Fork:  &Fork{SourceSessionID: "app-7", SourceTitle: "Importer"},
 		Turns: handoffTestTurns(3), Terminal: true,
 		FullHistory: "Run `ao session history app-7` to read the original session's conversation in full.",

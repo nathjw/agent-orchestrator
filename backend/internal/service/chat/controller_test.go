@@ -16,7 +16,6 @@ import (
 	"time"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -7526,21 +7525,13 @@ func TestReservedBoundaryAdoptsSuccessorHandleWithoutRewritingHistory(t *testing
 	}
 }
 
-// No real executable is started by capability discovery or admission.
-type kimiCapabilityPlugin struct{}
-
-func (kimiCapabilityPlugin) ResolveBinary(context.Context) (string, error) { return "/fake/kimi", nil }
-func (kimiCapabilityPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
-	return ports.AgentAuthStatusAuthorized, nil
-}
-
 func TestPermissionModeCatalogMatchesPreflight(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		driver ports.ChatDriver
 		want   []ports.PermissionMode
 	}{
-		{"kimi", kimiacp.New(kimiCapabilityPlugin{}, nil), []ports.PermissionMode{ports.PermissionModeDefault}},
+		{"default only", fakeDriver{supports: func(mode ports.PermissionMode) bool { return mode == ports.PermissionModeDefault }}, []ports.PermissionMode{ports.PermissionModeDefault}},
 		{"full approvals", fakeDriver{}, ports.PermissionModesStrictestFirst},
 		{"no approval channel", fakeDriver{caps: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}}, []ports.PermissionMode{ports.PermissionModeBypassPermissions}},
 	} {
@@ -7555,8 +7546,8 @@ func TestPermissionModeCatalogMatchesPreflight(t *testing.T) {
 				if slices.Contains(tc.want, mode) != (err == nil) {
 					t.Fatalf("preflight %s = %v; modes %v", mode, err, modes)
 				}
-				if tc.name == "kimi" && mode != ports.PermissionModeDefault && !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
-					t.Fatalf("Kimi rejection = %v", err)
+				if tc.name == "default only" && mode != ports.PermissionModeDefault && !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+					t.Fatalf("permission rejection = %v", err)
 				}
 			}
 		})
@@ -7574,7 +7565,7 @@ func TestStartRejectsProviderPermissionBeforeDriverLaunch(t *testing.T) {
 			},
 		}}, Log: slog.New(slog.DiscardHandler),
 	})
-	_, err := svc.Start(context.Background(), chatsvc.StartConfig{SessionID: testSession, Harness: domain.HarnessKimi, WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto})
+	_, err := svc.Start(context.Background(), chatsvc.StartConfig{SessionID: testSession, Harness: domain.HarnessDeepSeek, WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto})
 	if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
 		t.Fatalf("Start = %v", err)
 	}

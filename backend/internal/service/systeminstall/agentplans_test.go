@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -125,11 +126,14 @@ func TestAgentPlansCoverEveryHarnessOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 11 {
-		t.Fatalf("got %d plans, want 11", len(plans))
+	if len(plans) != len(domain.AllHarnesses) {
+		t.Fatalf("got %d plans, want %d", len(plans), len(domain.AllHarnesses))
 	}
 	seen := make(map[string]bool, len(plans))
 	for _, plan := range plans {
+		if !slices.Contains(domain.AllHarnesses, domain.AgentHarness(plan.AgentID)) {
+			t.Fatalf("unknown harness %q", plan.AgentID)
+		}
 		if seen[plan.AgentID] {
 			t.Fatalf("duplicate plan for %q", plan.AgentID)
 		}
@@ -319,9 +323,6 @@ func TestAgentPlanSelectsAvailableFallback(t *testing.T) {
 	}{
 		{"claude brew", "darwin", TargetClaudeCode, []string{"brew"}, "homebrew", "brew install --cask claude-code"},
 		{"codex npm", "linux", TargetCodex, []string{"npm"}, "npm", "npm install -g @openai/codex"},
-		{"copilot winget", "windows", TargetCopilot, []string{"winget", "npm"}, "winget", "winget install -e --id GitHub.Copilot --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"},
-
-		{"docker agent brew", "darwin", TargetDockerAgent, []string{"brew"}, "homebrew", "brew install docker-agent"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -333,31 +334,6 @@ func TestAgentPlanSelectsAvailableFallback(t *testing.T) {
 	}
 }
 
-func TestDockerAgentWindowsPlanStatesPlatformRestriction(t *testing.T) {
-	plan := newTestService("windows", "winget", "npm").planAgent(TargetDockerAgent)
-	if !plan.Unsupported || plan.Method != "manual" || len(plan.Command) != 0 ||
-		!strings.Contains(plan.Reason, "macOS and Linux only") {
-		t.Fatalf("Windows Docker Agent plan = %+v, want an unsupported manual plan naming the platform limit", plan)
-	}
-}
-
-func TestGeminiMacInstallUsesSupportedNPMRelease(t *testing.T) {
-	s := newTestService("darwin", "brew", "npm")
-	s.installCapabilities = installCapabilitiesStub{prefix: "/Users/test/.npm", writable: true}
-	planner, err := s.newRequestPlanner(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	plans := planner.agentMethodPlans(TargetGemini, AgentOperationInstall)
-	if len(plans) != 1 || plans[0].Method != "npm" || plans[0].Unsupported ||
-		strings.Join(plans[0].Command, " ") != "npm install -g @google/gemini-cli@latest" {
-		t.Fatalf("Gemini install plans = %+v, want supported npm release only", plans)
-	}
-	if _, err := planner.resolveAgentMethod(TargetGemini, "homebrew", AgentOperationInstall); err == nil {
-		t.Fatal("Homebrew method should not be offered while its Gemini CLI formula is below the required version")
-	}
-}
-
 func TestOfficialInstallerPlansAreAutomaticAndServerOwned(t *testing.T) {
 	tests := []struct {
 		goos        string
@@ -365,11 +341,7 @@ func TestOfficialInstallerPlansAreAutomaticAndServerOwned(t *testing.T) {
 		found       []string
 		wantURL     string
 		wantProgram string
-	}{
-
-		{"linux", TargetGrok, []string{"bash"}, "https://x.ai/cli/install.sh", "bash"},
-		{"linux", TargetKimi, []string{"bash"}, "https://code.kimi.com/kimi-code/install.sh", "bash"},
-	}
+	}{}
 	for _, tt := range tests {
 		t.Run(string(tt.target)+"/"+tt.goos, func(t *testing.T) {
 			plan := newTestService(tt.goos, tt.found...).planAgent(tt.target)

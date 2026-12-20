@@ -294,24 +294,24 @@ type evidenceReadinessAgent struct {
 }
 
 func (a *evidenceReadinessAgent) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
-	ports.RecordAuthEvidence(ctx, domain.EnvironmentSource("GROK_API_KEY").WithMethod(domain.AgentAccountMethodAPIKey))
+	ports.RecordAuthEvidence(ctx, domain.EnvironmentSource("OPENAI_API_KEY").WithMethod(domain.AgentAccountMethodAPIKey))
 	return ports.AgentAuthStatusConfigured, nil
 }
 
 func TestReadinessCoordinatorShowsRecordedAuthEvidence(t *testing.T) {
 	t.Parallel()
-	agent := &evidenceReadinessAgent{readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/grok", nil }}}
+	agent := &evidenceReadinessAgent{readinessTestAgent{resolve: func(context.Context) (string, error) { return "/bin/codex", nil }}}
 	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
-		Agents: []agentregistry.HarnessAgent{readinessHarness("grok", "Grok", agent)},
+		Agents: []agentregistry.HarnessAgent{readinessHarness("codex", "Codex", agent)},
 		Factory: func() []agentregistry.HarnessAgent {
-			return []agentregistry.HarnessAgent{readinessHarness("grok", "Grok", agent)}
+			return []agentregistry.HarnessAgent{readinessHarness("codex", "Codex", agent)}
 		},
 	})
-	got, err := coordinator.Ensure(context.Background(), []string{"grok"}, domain.AgentReadinessPurposeLaunch)
+	got, err := coordinator.Ensure(context.Background(), []string{"codex"}, domain.AgentReadinessPurposeLaunch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceEnvironment, Source: "GROK_API_KEY"}
+	want := domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceEnvironment, Source: "OPENAI_API_KEY"}
 	if account := got[0].Authentication.Account; account == nil || *account != want {
 		t.Fatalf("account = %+v, want %+v", account, want)
 	}

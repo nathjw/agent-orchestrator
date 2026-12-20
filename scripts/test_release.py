@@ -287,8 +287,7 @@ class ReleaseTests(unittest.TestCase):
     def test_linux_client_restores_launcher_modes_from_windows_source_export(self):
         source = self.directory / "source"
         client_license_fixtures(source)
-        for name in ("frontend/src/renderer/assets/agents/LICENSE-docker-agent.txt",
-                     "frontend/out/ao-remote-linux-x64/ao-remote", "frontend/out/ao-remote-linux-x64/resources/app.asar",
+        for name in ("frontend/out/ao-remote-linux-x64/ao-remote", "frontend/out/ao-remote-linux-x64/resources/app.asar",
                      "run-thin-client.sh", "run-thin-client.ps1",
                      "scripts/releases/run-thin-client.cmd", "scripts/prepare-thin-sandbox.sh", "LICENSE", "ACKNOWLEDGEMENTS.md", "docs/release-install.md"):
             path = source / name
@@ -302,7 +301,7 @@ class ReleaseTests(unittest.TestCase):
         release.verify(destination, INFO["tag"], ["client-linux-x64"])
         with tarfile.open(destination / release.archive_name(INFO, "client-linux-x64")) as packed:
             root = release.basename(INFO, "client-linux-x64")
-            for notice in ("LICENSE", "ACKNOWLEDGEMENTS.md", "licenses/LICENSE-docker-agent.txt",
+            for notice in ("LICENSE", "ACKNOWLEDGEMENTS.md",
                            "licenses/main-licenses.md", "licenses/renderer-licenses.md",
                            "licenses/LICENSE-geist.txt", "licenses/LICENSE-geist-mono.txt"):
                 self.assertEqual(packed.extractfile(root + "/" + notice).read(), b"fixture")

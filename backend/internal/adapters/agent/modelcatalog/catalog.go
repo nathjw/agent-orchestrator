@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -59,11 +57,6 @@ var commandSpecs = map[string]commandSpec{
 	// betting on a flag that can be rejected.
 	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
-	"grok":        {args: []string{"models"}, parser: parseGrokModels},
-
-	"kimi": {args: []string{"provider", "list", "--json"}, parser: parseJSONModels},
-
-	"copilot": {args: []string{"help", "config"}, parser: parseCopilotConfigModels},
 }
 
 // Accepts reports whether model may launch agentID. It rejects a model only
@@ -89,24 +82,18 @@ func Accepts(agentID, model string) bool {
 func Base(agentID string) ports.AgentModelCatalog {
 	now := time.Now().UTC()
 	entryMode := customModelEntryMode(agentID)
-	switch agentID {
-	case "docker-agent":
-		return catalog(agentID, "native-default", entryMode, now, model("default", "Agent default", true))
-
-	default:
-		if hasDiscoverySource(agentID) {
-			return ports.AgentModelCatalog{
-				AgentID:          agentID,
-				SelectionMode:    ports.ModelSelectionCatalog,
-				Models:           []ports.AgentModelInfo{},
-				CustomModelEntry: entryMode,
-				AllowCustom:      entryMode == ports.CustomModelEntryDirect,
-				Source:           "cli",
-				FetchedAt:        now,
-			}
+	if hasDiscoverySource(agentID) {
+		return ports.AgentModelCatalog{
+			AgentID:          agentID,
+			SelectionMode:    ports.ModelSelectionCatalog,
+			Models:           []ports.AgentModelInfo{},
+			CustomModelEntry: entryMode,
+			AllowCustom:      entryMode == ports.CustomModelEntryDirect,
+			Source:           "cli",
+			FetchedAt:        now,
 		}
-		return Manual(agentID)
 	}
+	return Manual(agentID)
 }
 
 // Manual returns the capability-aware fallback used when an adapter has no
@@ -132,10 +119,8 @@ func Manual(agentID string) ports.AgentModelCatalog {
 // availability remain agent-owned and are never listed here.
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
-	case "claude-code", "codex", "opencode", "opencode-v2", "grok", "qwen", "gemini", "kimi", "deepseek-harness":
+	case "claude-code", "codex", "opencode", "opencode-v2", "deepseek-harness":
 		return ports.CustomModelEntryDirect
-	case "docker-agent":
-		return ports.CustomModelEntryConfigured
 	default:
 		return ports.CustomModelEntryNone
 	}
@@ -146,7 +131,6 @@ type Discoverer struct {
 	CodexModels       CodexModelListFunc
 	OpenCodeV2Models  CodexModelListFunc
 	DeepSeekModels    CodexModelListFunc
-	ACPOptions        map[string]ACPOptionListFunc
 	ClaudeModels      ClaudeModelListFunc
 	ClaudeFingerprint ClaudeFingerprintFunc
 }
@@ -154,12 +138,6 @@ type Discoverer struct {
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
 // opening a provider thread.
 type CodexModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error)
-
-// ACPOptionListFunc obtains a harness's provider-owned model choices from the
-// ACP configuration catalog advertised by session/new. It is keyed by harness
-// id because each agent reaches that catalog through its own command line, and
-// the value a session accepts is exactly the value the catalog advertised.
-type ACPOptionListFunc func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error)
 
 // ClaudeModelListFunc obtains the Claude model IDs the configured provider
 // actually serves, in that provider's own ID format. It returns an error
@@ -197,27 +175,6 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		defer cancel()
 		return discoverModelListCatalog(ctx, request, d.DeepSeekModels, "acp")
 	}
-	if list := d.ACPOptions[request.AgentID]; list != nil {
-		catalog, err := discoverACPOptionCatalog(ctx, request, list)
-		if err == nil {
-			return catalog, nil
-		}
-		// A harness that also keeps configured provider selections may be
-		// an older release with no ACP config options. Fall back to those rather
-		// than emptying the picker.
-		//
-		// A harness whose only source is ACP (DeepSeek Harness) has nothing to
-		// fall back to: the generic path below has no command and no config
-		// parser for it, so it would answer with an empty catalog and no error.
-		// The caller records that as a successful discovery, which parks the
-		// catalog until the next calendar day and never runs the retry ladder —
-		// so an ACP session that merely needed a workspace looks like a harness
-		// with no models. Report the failure instead.
-		if !hasConfigDiscoverySource(request.AgentID) {
-			return catalog, err
-		}
-	}
-
 	env := request.Env
 	if request.AgentID == "opencode-v2" {
 		dataHome, err := opencodev2.DataHome(ctx)
@@ -310,9 +267,6 @@ func (Discoverer) Manual(agentID string) ports.AgentModelCatalog { return Manual
 // Credential-scoped cloud discovery excludes the device-local catalogs.
 func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir string, env map[string]string, includeLocal bool) (ports.AgentModelCatalog, error) {
 	base := Base(agentID)
-	if hasConfigDiscoverySource(agentID) {
-		return discoverConfigCatalog(agentID, workingDir, env)
-	}
 	spec, ok := commandSpecs[agentID]
 	if !ok {
 		return base, nil
@@ -464,63 +418,12 @@ func compareVersions(a, b []int) int {
 	return 0
 }
 
-func discoverACPOptionCatalog(
-	ctx context.Context,
-	request ports.AgentModelDiscoveryRequest,
-	list ACPOptionListFunc,
-) (ports.AgentModelCatalog, error) {
-	base := Base(request.AgentID)
-	options, err := list(ctx, request)
-	if err != nil {
-		return base, fmt.Errorf("%s ACP model discovery: %w", request.AgentID, err)
-	}
-	var models []ports.AgentModelInfo
-	for _, option := range options {
-		if option.Type != ports.ChatConfigOptionSelect ||
-			(option.Category != "model" && option.ID != "model") {
-			continue
-		}
-		for _, choice := range option.Choices {
-			id := strings.TrimSpace(choice.Value)
-			if id == "" {
-				continue
-			}
-			label := strings.TrimSpace(choice.Name)
-			if label == "" {
-				label = id
-			}
-			provider := strings.TrimSpace(choice.Group)
-			// Docker Agent values name native config entries, not providers.
-			if provider == "" && request.AgentID != "docker-agent" {
-				if prefix, _, ok := strings.Cut(id, "/"); ok {
-					provider = prefix
-				}
-			}
-			models = append(models, ports.AgentModelInfo{
-				ID: id, Label: label, Provider: provider,
-				IsDefault: id == strings.TrimSpace(option.Current.Select),
-			})
-		}
-	}
-	models = normalize(models)
-	if len(models) == 0 {
-		return base, fmt.Errorf("%s ACP model discovery returned no models", request.AgentID)
-	}
-	base.Models = models
-	base.Source = "acp"
-	base.FetchedAt = time.Now().UTC()
-	return base, nil
-}
-
 func hasDiscoverySource(agentID string) bool {
 	switch agentID {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
-	// configuration catalog for DeepSeek Harness and Docker Agent.
-	case "claude-code", "codex", "deepseek-harness", "docker-agent":
-		return true
-	}
-	if hasConfigDiscoverySource(agentID) {
+	// configuration catalog for DeepSeek Harness.
+	case "claude-code", "codex", "deepseek-harness":
 		return true
 	}
 	_, hasCommand := commandSpecs[agentID]
@@ -663,9 +566,8 @@ func CatalogFingerprint(ctx context.Context, agentID, binary, workingDir string,
 	// Refresh pre-provider catalogs after upgrading and when observed credential
 	// presence changes. The fingerprint includes names only, never key material.
 	switch agentID {
-	case "opencode", "opencode-v2", "kimi":
+	case "opencode", "opencode-v2":
 		config += ";providers-v2=" + strings.Join(configuredProviders(agentID, env), ",") + providerCatalogFingerprint(agentID, env)
-
 	}
 	if config == "" {
 		// Keep the executable-only fingerprint byte-identical to what earlier
@@ -685,17 +587,8 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	if agentID == "claude-code" {
 		return "config=" + claudeCodeDiscoveryFingerprint(ctx, workingDir, env)
 	}
-	if agentID == "docker-agent" {
-		return "config=" + dockerAgentDiscoveryFingerprint(env)
-	}
 	if agentID == "deepseek-harness" {
-		// Not routed through configDiscoveryFingerprint: the profile is what the
-		// ACP session reads, not a catalog AO parses itself, so the harness has
-		// no config discovery source to declare.
-		return "config=" + fingerprintConfigPaths(modelConfigPaths(agentID, workingDir, env))
-	}
-	if config := configDiscoveryFingerprint(agentID, workingDir, env); config != "" {
-		return "config=" + config
+		return "config=" + fingerprintConfigPaths(deepseekConfigPaths(env))
 	}
 	// The listed models come from the binary, but which one is the default comes
 	// from the agent's settings, so a changed default must invalidate the cached
@@ -704,24 +597,6 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 		return "default=" + configured
 	}
 	return ""
-}
-
-// dockerAgentDiscoveryFingerprint covers what selects Docker Agent's models:
-// the user's config file when one is selected, otherwise which provider keys
-// AO's generated default can use. It hashes key names only, never values.
-func dockerAgentDiscoveryFingerprint(env map[string]string) string {
-	config, ok := env[dockeragent.ConfigEnv]
-	if !ok {
-		config = os.Getenv(dockeragent.ConfigEnv)
-	}
-	if config = strings.TrimSpace(config); config != "" {
-		return "file:" + config + ":" + fingerprintConfigPaths([]string{config})
-	}
-	names := make([]string, 0, 4)
-	for _, m := range dockeragent.DefaultModels(env) {
-		names = append(names, m.Provider+"/"+m.Name)
-	}
-	return "default:" + strings.Join(names, ",")
 }
 
 func claudeCodeDiscoveryFingerprint(ctx context.Context, workingDir string, env map[string]string) string {
@@ -800,184 +675,6 @@ func parseIDLines(output []byte) []ports.AgentModelInfo {
 	return normalize(models)
 }
 
-func parseGrokModels(output []byte) ([]ports.AgentModelInfo, error) {
-	return parseSectionModels(string(output), "Available models:", "")
-}
-
-func parseCopilotConfigModels(output []byte) ([]ports.AgentModelInfo, error) {
-	text := ansiPattern.ReplaceAllString(string(output), "")
-	inModels := false
-	var models []ports.AgentModelInfo
-	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !inModels {
-			if strings.HasPrefix(line, "`model`:") {
-				inModels = true
-			}
-			continue
-		}
-		if strings.HasPrefix(line, "`contextTier`:") {
-			break
-		}
-		if !strings.HasPrefix(line, "-") {
-			continue
-		}
-		id := strings.TrimSpace(strings.TrimPrefix(line, "-"))
-		id = strings.Trim(id, "`\"'")
-		if looksLikeModelID(id) {
-			models = append(models, ports.AgentModelInfo{ID: id, Label: id})
-		}
-	}
-	return normalize(models), nil
-}
-
-func parseSectionModels(output, startMarker, stopMarker string) ([]ports.AgentModelInfo, error) {
-	output = ansiPattern.ReplaceAllString(output, "")
-	inModels := false
-	var models []ports.AgentModelInfo
-	for _, rawLine := range strings.Split(output, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !inModels {
-			if line == startMarker {
-				inModels = true
-			}
-			continue
-		}
-		if stopMarker != "" && strings.HasPrefix(line, stopMarker) {
-			break
-		}
-		line = strings.TrimSpace(strings.TrimLeft(line, "•*-✓>│├└ "))
-		fields := strings.Fields(line)
-		if len(fields) == 0 || !looksLikeModelID(fields[0]) {
-			continue
-		}
-		id := strings.Trim(fields[0], "`\"'[](),:")
-		label := id
-		if before, after, ok := strings.Cut(line, " - "); ok && strings.TrimSpace(before) == id {
-			label = strings.TrimSpace(after)
-			if suffix, _, found := strings.Cut(label, " ("); found {
-				label = strings.TrimSpace(suffix)
-			}
-		}
-		models = append(models, ports.AgentModelInfo{
-			ID:        id,
-			Label:     label,
-			IsDefault: strings.Contains(strings.ToLower(line), "(default)"),
-		})
-	}
-	return normalize(models), nil
-}
-
-func looksLikeModelID(value string) bool {
-	value = strings.Trim(value, "`\"'[](),:")
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		switch {
-		case r >= 'a' && r <= 'z':
-		case r >= 'A' && r <= 'Z':
-		case r >= '0' && r <= '9':
-		case strings.ContainsRune("./:_-@+", r):
-		default:
-			return false
-		}
-	}
-	switch strings.ToLower(value) {
-	case "model", "models", "provider":
-		return false
-	default:
-		return true
-	}
-}
-
-func parseJSONModels(output []byte) ([]ports.AgentModelInfo, error) {
-	var root any
-	if err := json.Unmarshal(output, &root); err != nil {
-		return nil, err
-	}
-	var models []ports.AgentModelInfo
-	var walk func(any, string)
-	walk = func(value any, inheritedProvider string) {
-		switch node := value.(type) {
-		case []any:
-			for _, item := range node {
-				walk(item, inheritedProvider)
-			}
-		case map[string]any:
-			provider := firstString(node, "provider", "providerId", "provider_id")
-			if provider == "" {
-				provider = inheritedProvider
-			}
-			if _, container := node["models"]; container && provider == "" {
-				provider = firstString(node, "id")
-			}
-			id := firstString(node, "selector", "modelId", "model_id", "model_uid", "slug", "model")
-			if id == "" {
-				if _, isProviderContainer := node["models"]; !isProviderContainer {
-					id = firstString(node, "id")
-				}
-			}
-			if id != "" {
-				label := firstString(node, "displayName", "display_name", "model_name", "label", "name")
-				if label == "" {
-					label = id
-				}
-				models = append(models, ports.AgentModelInfo{
-					ID:            id,
-					Label:         label,
-					Provider:      provider,
-					IsDefault:     firstBool(node, "isDefault", "is_default", "default"),
-					ContextWindow: catalogContextWindow(node),
-					Inputs:        catalogInputs(node),
-				})
-			}
-			for key, child := range node {
-				if key == "models" {
-					if modelMap, ok := child.(map[string]any); ok {
-						for alias, item := range modelMap {
-							if modelNode, ok := item.(map[string]any); ok && strings.TrimSpace(alias) != "" && looksLikeModelAliasRecord(modelNode) {
-								modelProvider := firstString(modelNode, "provider", "providerId", "provider_id")
-								if modelProvider == "" {
-									modelProvider = provider
-								}
-								label := firstString(modelNode, "displayName", "display_name", "model_name", "label", "name")
-								if label == "" {
-									label = alias
-								}
-								models = append(models, ports.AgentModelInfo{
-									ID:            strings.TrimSpace(alias),
-									Label:         label,
-									Provider:      modelProvider,
-									IsDefault:     firstBool(modelNode, "isDefault", "is_default", "default"),
-									ContextWindow: catalogContextWindow(modelNode),
-									Inputs:        catalogInputs(modelNode),
-								})
-								continue
-							}
-							walk(item, provider)
-						}
-						continue
-					}
-				}
-				walk(child, provider)
-			}
-		}
-	}
-	walk(root, "")
-	return normalize(models), nil
-}
-
-func looksLikeModelAliasRecord(node map[string]any) bool {
-	if _, isModelContainer := node["models"]; isModelContainer {
-		return false
-	}
-	return firstString(node,
-		"modelId", "model_id", "model_uid", "slug", "model",
-		"provider", "providerId", "provider_id",
-	) != ""
-}
-
 func firstString(node map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value, ok := node[key].(string); ok && strings.TrimSpace(value) != "" {
@@ -985,15 +682,6 @@ func firstString(node map[string]any, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-func firstBool(node map[string]any, keys ...string) bool {
-	for _, key := range keys {
-		if value, ok := node[key].(bool); ok {
-			return value
-		}
-	}
-	return false
 }
 
 func normalize(models []ports.AgentModelInfo) []ports.AgentModelInfo {
@@ -1050,4 +738,27 @@ func normalize(models []ports.AgentModelInfo) []ports.AgentModelInfo {
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+func looksLikeModelID(value string) bool {
+	value = strings.Trim(value, "`\"'[](),:")
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case r >= 'A' && r <= 'Z':
+		case r >= '0' && r <= '9':
+		case strings.ContainsRune("./:_-@+", r):
+		default:
+			return false
+		}
+	}
+	switch strings.ToLower(value) {
+	case "model", "models", "provider":
+		return false
+	default:
+		return true
+	}
 }

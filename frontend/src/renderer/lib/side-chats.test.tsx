@@ -6,13 +6,13 @@ import { useSideChatsAvailable } from "./side-chats";
 
 const session: WorkspaceSession = {
 	id: "chat", workspaceId: "project", workspaceName: "Project", title: "Chat",
-	provider: "kimi", mode: "chat", status: "working", updatedAt: "", prs: [],
+	provider: "deepseek-harness", mode: "chat", status: "working", updatedAt: "", prs: [],
 };
 
 beforeEach(() => useUiStore.setState({ developerMode: true, sideChats: true }));
 afterEach(() => useUiStore.setState({ developerMode: false, sideChats: false }));
 
-it.each(["codex", "claude-code", "opencode", "opencode-v2", "kimi", "qwen", "deepseek-harness"] as const)(
+it.each(["codex", "claude-code", "opencode", "opencode-v2", "deepseek-harness"] as const)(
 	"allows admitted local Chat sessions for %s without a provider allowlist",
 	(provider) => {
 		const { result } = renderHook(() => useSideChatsAvailable({ ...session, provider }));

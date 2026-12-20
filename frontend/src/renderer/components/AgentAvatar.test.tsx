@@ -1,9 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AgentAvatar } from "./AgentAvatar";
-import dockerAgentDarkLogo from "../assets/agents/docker-agent-dark.svg";
-import dockerAgentLightLogo from "../assets/agents/docker-agent-light.svg";
-import geminiLogo from "../assets/agents/gemini.svg";
+import codexLogo from "../assets/agents/codex.svg";
 
 function themeSources(name: string) {
 	const mark = screen.getByRole("img", { name });
@@ -12,13 +10,13 @@ function themeSources(name: string) {
 
 describe("AgentAvatar", () => {
 	it("renders a single mark when the brand reads on both themes", () => {
-		render(<AgentAvatar provider="gemini" />);
+		render(<AgentAvatar provider="codex" />);
 
-		expect(screen.getByRole("img", { name: "gemini" })).toHaveAttribute("src", geminiLogo);
+		expect(screen.getByRole("img", { name: "codex" })).toHaveAttribute("src", codexLogo);
 	});
 
 	it("gives every harness a theme-safe brand mark", () => {
-		const providers = ["claude-code", "codex", "copilot", "deepseek-harness", "docker-agent", "gemini", "grok", "kimi", "opencode", "opencode-v2", "qwen"];
+		const providers = ["claude-code", "codex", "deepseek-harness", "opencode", "opencode-v2"];
 		render(
 			<>
 				{providers.map((provider) => (
@@ -42,10 +40,5 @@ describe("AgentAvatar", () => {
 		);
 
 		expect(themeSources("opencode-v2")).toEqual(themeSources("opencode"));
-	});
-	it("renders the official Docker Agent light and dark marks", () => {
-		render(<AgentAvatar provider="docker-agent" />);
-
-		expect(themeSources("docker-agent")).toEqual([dockerAgentLightLogo, dockerAgentDarkLogo]);
 	});
 });

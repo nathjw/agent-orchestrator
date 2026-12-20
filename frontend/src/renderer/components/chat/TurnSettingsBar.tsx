@@ -324,7 +324,7 @@ export function TurnSettingsBar({
 		? { ...modeOption, currentValue: planLeaveValue }
 		: modeOption;
 	// With another agent picked, the permission control is the mode it will start in,
-	// which it may not share with the chat (Kimi runs only in its default, Pi only bypassed).
+	// which it may not share with the chat.
 	const pending = agentSwitch?.pending;
 	const pendingModes = pending ? agentSwitch?.pendingPermissionModes : undefined;
 	const pendingAgent = pending ? agentLabel(pending.harness) : "";
@@ -1693,8 +1693,7 @@ function resolveImplicitChoice(option: ChatConfigOption): ChatConfigOption {
 				: choice,
 		),
 	} : option;
-	// A mode named Default is the agent's own beside its other own modes (Kimi's Default, Plan,
-	// Auto, YOLO); it means "the agent decides" only alone or beside modes matched to AO's.
+	// Treat Default as a placeholder only when alone or alongside modes mapped to AO.
 	const placeholderMode = (choice: ChatConfigOption["choices"][number]) =>
 		choice.permissionMode !== "default" &&
 		(isDefaultPlaceholderLabel(choice.name) || /^use agent permissions$/i.test(choice.name.trim())) &&

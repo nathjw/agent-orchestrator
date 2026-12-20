@@ -30,7 +30,7 @@ func TestChatTaskStopFinalizesUsage(t *testing.T) {
 		{"direct", domain.HarnessDeepSeek, ""},
 		{"handoff", domain.HarnessClaudeCode, ""},
 		{"rapid return", domain.HarnessClaudeCode, domain.HarnessClaudeCode},
-		{"unmetered target", domain.HarnessClaudeCode, domain.HarnessCopilot},
+		{"unmetered target", domain.HarnessClaudeCode, domain.HarnessOpenCodeV2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := tc.first
@@ -58,7 +58,7 @@ func TestChatTaskStopFinalizesUsage(t *testing.T) {
 			life.SetUsageFinalizer(collector)
 			check(os.WriteFile(filepath.Join(roots.ClaudeProjects, "repo", "fresh-claude.jsonl"), nil, 0600))
 			drivers := integrationChatRegistry{}
-			for harness, id := range map[domain.AgentHarness]string{domain.HarnessClaudeCode: "claude-thread", domain.HarnessDeepSeek: "dsh-thread", domain.HarnessCopilot: "unmetered"} {
+			for harness, id := range map[domain.AgentHarness]string{domain.HarnessClaudeCode: "claude-thread", domain.HarnessDeepSeek: "dsh-thread", domain.HarnessOpenCodeV2: "unmetered"} {
 				create := func() ports.ChatConversation { return newIntegrationChatConversation(id) }
 				drivers[harness] = integrationChatDriver{harness: harness, start: create, resume: create}
 			}

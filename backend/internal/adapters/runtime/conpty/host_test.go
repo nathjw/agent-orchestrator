@@ -1020,7 +1020,7 @@ func TestOutputWaitsForAnAttachInProgress(t *testing.T) {
 	f := startServe(t, 303)
 	defer f.cancel()
 
-	shell := []byte("$ ls\nnotes.txt\n$ qwen\n")
+	shell := []byte("$ ls\nnotes.txt\n$ opencode\n")
 	if _, err := f.pty.WriteOutput(shell); err != nil {
 		t.Fatalf("write shell output: %v", err)
 	}

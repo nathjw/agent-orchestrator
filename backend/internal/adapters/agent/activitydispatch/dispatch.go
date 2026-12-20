@@ -9,11 +9,9 @@
 package activitydispatch
 
 import (
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitystate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -30,14 +28,9 @@ var Derivers = map[string]DeriveFunc{
 	// Adapters that parse hook payloads for finer-grained state keep their own
 	// deriver; the rest share the name-only StandardDeriveActivityState.
 	"claude-code": claudecode.DeriveActivityState,
-	"grok":        claudecode.DeriveActivityState,
 	"codex":       codex.DeriveActivityState,
 	"opencode":    opencode.DeriveActivityState,
 	"opencode-v2": opencodev2.DeriveActivityState,
-	"qwen":        activitystate.StandardDeriveActivityState,
-	"gemini":      gemini.DeriveActivityState,
-	"copilot":     activitystate.StandardDeriveActivityState,
-	"kimi":        activitystate.StandardDeriveActivityState,
 }
 
 // Derive looks up the deriver for an agent token and applies it. ok=false when

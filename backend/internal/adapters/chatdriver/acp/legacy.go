@@ -16,7 +16,7 @@ import (
 )
 
 // ACP 0.13.5 removed the legacy model selector from its generated API while
-// deployed agents such as Kimi still advertise `models` and implement
+// some agents still advertise `models` and implement
 // session/set_model. This narrow wire shim preserves that compatibility without
 // downgrading or forking the SDK. Requests and responses still use the SDK;
 // update notifications use synchronous delivery so replay backpressure reaches

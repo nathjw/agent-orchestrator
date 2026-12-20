@@ -5,30 +5,17 @@ type AgentHarness string
 
 // Supported agent harnesses.
 const (
-	HarnessClaudeCode  AgentHarness = "claude-code"
-	HarnessCodex       AgentHarness = "codex"
-	HarnessOpenCode    AgentHarness = "opencode"
-	HarnessOpenCodeV2  AgentHarness = "opencode-v2"
-	HarnessGrok        AgentHarness = "grok"
-	HarnessQwen        AgentHarness = "qwen"
-	HarnessGemini      AgentHarness = "gemini"
-	HarnessCopilot     AgentHarness = "copilot"
-	HarnessKimi        AgentHarness = "kimi"
-	HarnessDeepSeek    AgentHarness = "deepseek-harness"
-	HarnessDockerAgent AgentHarness = "docker-agent"
+	HarnessClaudeCode AgentHarness = "claude-code"
+	HarnessCodex      AgentHarness = "codex"
+	HarnessOpenCode   AgentHarness = "opencode"
+	HarnessOpenCodeV2 AgentHarness = "opencode-v2"
+	HarnessDeepSeek   AgentHarness = "deepseek-harness"
 )
 
 // AllHarnesses lists every supported harness. It is the canonical set used to
 // validate user-supplied harness names (e.g. per-project role overrides).
 var AllHarnesses = []AgentHarness{
-	HarnessClaudeCode, HarnessCodex, HarnessOpenCode, HarnessOpenCodeV2, HarnessGrok,
-	HarnessQwen, HarnessGemini, HarnessCopilot, HarnessKimi, HarnessDeepSeek, HarnessDockerAgent,
-}
-
-// ChatOnly reports whether h has no terminal interface, so every session on it
-// runs in Chat.
-func (h AgentHarness) ChatOnly() bool {
-	return h == HarnessDockerAgent
+	HarnessClaudeCode, HarnessCodex, HarnessOpenCode, HarnessOpenCodeV2, HarnessDeepSeek,
 }
 
 // IsKnown reports whether h is one of the supported harnesses.

@@ -35,7 +35,7 @@ func configuredProviders(agentID string, env map[string]string) []string {
 	// infer an environment mapping for arbitrary/custom provider names.
 	for provider, names := range map[string][]string{
 		"anthropic": {"ANTHROPIC_API_KEY"}, "openai": {"OPENAI_API_KEY"},
-		"google": {"GEMINI_API_KEY", "GOOGLE_API_KEY"}, "groq": {"GROQ_API_KEY"},
+		"google": {"GOOGLE_API_KEY"}, "groq": {"GROQ_API_KEY"},
 		"xai": {"XAI_API_KEY"}, "openrouter": {"OPENROUTER_API_KEY"},
 		"mistral": {"MISTRAL_API_KEY"}, "deepseek": {"DEEPSEEK_API_KEY"},
 	} {
@@ -164,4 +164,19 @@ func providerEnvNames(path string) map[string][]string {
 	providerEnvCache.entries[path] = providerEnvEntry{size: info.Size(), modTime: info.ModTime(), names: names}
 	providerEnvCache.Unlock()
 	return names
+}
+
+func uniqueProviders(providers []string) []string {
+	if len(providers) == 0 {
+		return providers
+	}
+	seen := make(map[string]bool, len(providers))
+	out := providers[:0]
+	for _, provider := range providers {
+		if !seen[provider] {
+			seen[provider] = true
+			out = append(out, provider)
+		}
+	}
+	return out
 }

@@ -44,14 +44,8 @@ func parseRecordsWithState(
 	case domain.UsageSourceCodexRollout:
 		parseCodex(source, records, state.Codex, &result)
 		result.pendingCodexSpawnCalls = len(state.Codex.PendingSpawnCallIDs)
-	case domain.UsageSourceKimiWire:
-		parseKimi(source, records, &result)
-	case domain.UsageSourceQwenMonthly:
-		parseQwen(source, records, &result)
 	case domain.UsageSourceOpenCodeDB:
 		parseOpenCode(source, records, &result)
-	case domain.UsageSourceGrokUsage:
-		parseGrok(source, records, &result)
 	case domain.UsageSourceDeepSeekSession:
 		parseDeepSeek(source, records, &result)
 	default:

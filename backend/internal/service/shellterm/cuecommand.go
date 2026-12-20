@@ -89,7 +89,7 @@ func waitForCueCommandConsumed(ctx context.Context, file string) error {
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, cueCommandConsumeTimeout)
 	defer cancel()
-	ticker := time.NewTicker(initialInputPollInterval)
+	ticker := time.NewTicker(cuePollInterval)
 	defer ticker.Stop()
 	for {
 		if _, err := os.Stat(file); os.IsNotExist(err) {

@@ -146,8 +146,6 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 	}{
 		{agent: "claude-code", mode: ports.ModelSelectionCatalog},
 		{agent: "codex", mode: ports.ModelSelectionCatalog},
-		{agent: "qwen", mode: ports.ModelSelectionCatalog},
-		{agent: "copilot", mode: ports.ModelSelectionCatalog},
 	}
 	for _, tc := range tests {
 		t.Run(tc.agent, func(t *testing.T) {
@@ -181,10 +179,6 @@ func TestCustomModelEntryPolicy(t *testing.T) {
 		{agent: "claude-code", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
 		{agent: "codex", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
 		{agent: "opencode", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
-		{agent: "grok", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
-		{agent: "qwen", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
-		{agent: "copilot", wantEntryMode: "none", wantSelection: ports.ModelSelectionCatalog},
-		{agent: "kimi", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
 	}
 
 	for _, tc := range tests {
@@ -274,101 +268,6 @@ func TestParseIDLinesAcceptsOnlyWholeModelIDs(t *testing.T) {
 	got := parseIDLines([]byte("\x1b[32mModels\x1b[0m\nanthropic/claude-sonnet\nopenai/gpt-5.4\nTip: use --model <id>\nopenai/gpt-5.4 duplicate\n"))
 	if len(got) != 2 || got[0].ID != "anthropic/claude-sonnet" || got[1].ID != "openai/gpt-5.4" {
 		t.Fatalf("models = %#v", got)
-	}
-}
-
-func TestParseGrokModelsIgnoresAuthAndDefaultStatus(t *testing.T) {
-	got, err := parseGrokModels([]byte(`You are not authenticated.
-
-Default model: grok-4.5
-
-Available models:
-  * grok-4.5 (default)
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].ID != "grok-4.5" || !got[0].IsDefault {
-		t.Fatalf("models = %#v", got)
-	}
-}
-
-func TestParseJSONModelsFindsNestedModels(t *testing.T) {
-	got, err := parseJSONModels([]byte(`{"providers":[{"id":"anthropic","models":[{"modelId":"claude-sonnet","displayName":"Claude Sonnet","isDefault":true}]}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("models = %#v", got)
-	}
-	var found bool
-	for _, model := range got {
-		if model.ID == "claude-sonnet" && model.Label == "Claude Sonnet" && model.IsDefault {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("models = %#v, want nested claude-sonnet", got)
-	}
-}
-
-func TestParseCopilotConfigModels(t *testing.T) {
-	got, err := parseCopilotConfigModels([]byte("`model`: AI model to use.\n  - \"claude-fable-5\"\n  - \"gpt-5.6-sol\"\n`contextTier`: context tier.\n  - ignored\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{{ID: "claude-fable-5", Label: "claude-fable-5"}, {ID: "gpt-5.6-sol", Label: "gpt-5.6-sol"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("models = %#v, want %#v", got, want)
-	}
-}
-
-func TestParseJSONModelsUsesModelMapKeysAsSelectableIDs(t *testing.T) {
-	got, err := parseJSONModels([]byte(`{
-		"models": {
-			"kimi-code/kimi-for-coding": {
-				"provider": "managed:kimi-code",
-				"model": "kimi-for-coding",
-				"displayName": "K2.7 Coding"
-			}
-		}
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].ID != "kimi-code/kimi-for-coding" || got[0].Label != "K2.7 Coding" || got[0].Provider != "managed:kimi-code" {
-		t.Fatalf("models = %#v, want provider-qualified Kimi config alias", got)
-	}
-}
-
-func TestParseJSONModelsWalksGroupedModelsMaps(t *testing.T) {
-	got, err := parseJSONModels([]byte(`{
-		"models": {
-			"available": [{"modelId": "claude-sonnet", "displayName": "Claude Sonnet"}]
-		}
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].ID != "claude-sonnet" || got[0].Label != "Claude Sonnet" {
-		t.Fatalf("models = %#v, want recursively discovered claude-sonnet", got)
-	}
-}
-
-func TestParseJSONModelsWalksProviderGroupsWithNestedModels(t *testing.T) {
-	got, err := parseJSONModels([]byte(`{
-		"models": {
-			"anthropic": {
-				"provider": "anthropic",
-				"models": [{"modelId": "claude-sonnet", "displayName": "Claude Sonnet"}]
-			}
-		}
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].ID != "claude-sonnet" || got[0].Label != "Claude Sonnet" {
-		t.Fatalf("models = %#v, want nested claude-sonnet without provider-group alias", got)
 	}
 }
 
@@ -481,19 +380,19 @@ func TestClaudeCatalogDefaultUsesResolvedSettingsEnvironment(t *testing.T) {
 	request := claudeRequest(t)
 	configDir := t.TempDir()
 	request.Env["CLAUDE_CONFIG_DIR"] = configDir
-	if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(`{"model":"top-level-model","env":{"ANTHROPIC_MODEL":"kimi-k2"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(`{"model":"top-level-model","env":{"ANTHROPIC_MODEL":"test-model"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ANTHROPIC_MODEL", "daemon-model")
 	catalog, err := discoverClaudeCatalog(context.Background(), request, func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
-		return []ports.AgentModelInfo{{ID: "kimi-k2", Label: "Kimi K2"}}, nil
+		return []ports.AgentModelInfo{{ID: "test-model", Label: "Test Model"}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range catalog.Models {
 		if item.IsDefault {
-			if item.ID != "kimi-k2" {
+			if item.ID != "test-model" {
 				t.Fatalf("default = %q, want settings env model", item.ID)
 			}
 			return
@@ -543,11 +442,10 @@ func TestACPOnlyHarnessReportsDiscoveryFailure(t *testing.T) {
 	boom := errors.New("workspace path must be absolute")
 	for _, agentID := range []string{"deepseek-harness"} {
 		t.Run(agentID, func(t *testing.T) {
-			discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{
-				agentID: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
-					return nil, boom
-				},
-			}}
+			discoverer := Discoverer{DeepSeekModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
+				return nil, boom
+			},
+			}
 			_, err := discoverer.Discover(context.Background(), ports.AgentModelDiscoveryRequest{
 				AgentID: agentID, Binary: "/bin/agent",
 			})
@@ -632,28 +530,5 @@ func TestModelDiscoveryErrorNamesACrashedCLIsError(t *testing.T) {
 		"    at Module.require (node:internal/modules/cjs/loader:1311:19)\n"
 	if detail := discoveryErrorDetail([]byte(output)); detail != "Error: Cannot find module 'tree-sitter'" {
 		t.Fatalf("detail = %q, want the error line", detail)
-	}
-}
-
-func TestCopilotUsesDocumentedDiscoveryCommand(t *testing.T) {
-	tests := []struct {
-		agent string
-		want  []string
-	}{
-		{agent: "copilot", want: []string{"help", "config"}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.agent, func(t *testing.T) {
-			spec, ok := commandSpecs[tc.agent]
-			if !ok {
-				t.Fatalf("%s has no discovery command", tc.agent)
-			}
-			if !reflect.DeepEqual(spec.args, tc.want) {
-				t.Fatalf("%s discovery args = %q, want %q", tc.agent, spec.args, tc.want)
-			}
-			if spec.parser == nil {
-				t.Fatalf("%s discovery parser is nil", tc.agent)
-			}
-		})
 	}
 }

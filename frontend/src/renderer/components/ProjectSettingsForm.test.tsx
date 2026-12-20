@@ -150,9 +150,8 @@ const agentCatalogResponse = {
 		agents: [
 			agentReadiness("claude-code", "Claude Code"),
 			agentReadiness("codex", "Codex"),
-			agentReadiness("copilot", "GitHub Copilot"),
-			agentReadiness("gemini", "Gemini"),
-			agentReadiness("qwen", "Qwen", { authentication: "unknown" }),
+			agentReadiness("deepseek-harness", "DeepSeek"),
+			agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" }),
 			agentReadiness("opencode", "OpenCode"),
 		],
 	},
@@ -696,7 +695,7 @@ describe("ProjectSettingsForm", () => {
 		expect(permissionMode).toHaveTextContent("Auto");
 
 		await chooseOption(workerAgent, "OpenCode");
-		await chooseOption(orchestratorAgent, "Gemini");
+		await chooseOption(orchestratorAgent, "OpenCode 2");
 		await chooseCustomModel("Worker model", "openai/gpt-5.4");
 		await chooseCustomModel("Orchestrator model", "anthropic/claude-sonnet");
 
@@ -720,7 +719,7 @@ describe("ProjectSettingsForm", () => {
 						agentConfig: { model: "openai/gpt-5.4", permissions: "auto" },
 					},
 					orchestrator: {
-						agent: "gemini",
+						agent: "opencode-v2",
 						agentConfig: { model: "anthropic/claude-sonnet", permissions: "auto" },
 					},
 					agentConfig: undefined,
@@ -1359,42 +1358,9 @@ describe("ProjectSettingsForm", () => {
 			"Codex",
 			"Claude Code",
 			"OpenCode",
-			"GitHub Copilot",
+			"DeepSeek",
 			"Manage agents…",
 		]);
-	});
-
-	it("offers the supported Kimi and Grok reviewers", async () => {
-		const project = {
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "",
-			defaultBranch: "main",
-			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
-		};
-		const reviewers = [agentReadiness("kimi", "Kimi"), agentReadiness("grok", "Grok")];
-		getMock.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/agents/readiness") {
-				return {
-					data: {
-						agents: [...agentCatalogResponse.data.agents, ...reviewers],
-					},
-					error: undefined,
-				};
-			}
-			return { data: { status: "ok", project }, error: undefined };
-		});
-
-		renderSettings("proj-1", undefined, "agents");
-
-		const reviewer = await screen.findByRole("button", { name: "Reviewer agent" });
-		await userEvent.click(reviewer);
-		const options = await screen.findAllByRole("menuitem");
-		const labels = options.map((option) => option.textContent);
-		expect(labels).toContain("Kimi");
-		expect(labels).toContain("Grok");
 	});
 
 	it("offers unknown-auth agents and management in project settings", async () => {
@@ -1420,15 +1386,14 @@ describe("ProjectSettingsForm", () => {
 			"Claude Code",
 			"Codex",
 			"OpenCode",
-			"Gemini",
-			"GitHub Copilot",
-			"Qwen",
+			"DeepSeek",
+			"OpenCode 2",
 			"Manage agents…",
 		]);
-		expect(options[5]).not.toHaveAttribute("aria-disabled", "true");
+		expect(options[4]).not.toHaveAttribute("aria-disabled", "true");
 	});
 
-	it("shows Copilot as a reviewer option and saves it in the reviewers payload", async () => {
+	it("shows DeepSeek as a reviewer option and saves it in the reviewers payload", async () => {
 		mockProject({
 			id: "proj-1",
 			name: "Project One",
@@ -1446,9 +1411,9 @@ describe("ProjectSettingsForm", () => {
 
 		const reviewer = await screen.findByRole("button", { name: "Reviewer agent" });
 		await userEvent.click(reviewer);
-		const copilot = await screen.findByRole("menuitem", { name: "GitHub Copilot" });
-		expect(copilot).not.toHaveAttribute("aria-disabled", "true");
-		await userEvent.click(copilot);
+		const deepseek = await screen.findByRole("menuitem", { name: "DeepSeek" });
+		expect(deepseek).not.toHaveAttribute("aria-disabled", "true");
+		await userEvent.click(deepseek);
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
@@ -1456,7 +1421,7 @@ describe("ProjectSettingsForm", () => {
 			"/api/v1/projects/{id}",
 			expect.objectContaining({
 				body: expect.objectContaining({
-					config: expect.objectContaining({ reviewers: [{ harness: "copilot" }] }),
+					config: expect.objectContaining({ reviewers: [{ harness: "deepseek-harness" }] }),
 				}),
 			}),
 		);
@@ -1618,12 +1583,12 @@ describe("ProjectSettingsForm", () => {
 		expect(await screen.findByRole("button", { name: "Reviewer approval" })).toHaveTextContent("Accept edits");
 	});
 
-	it("hides the Copilot reviewer when its binary is missing", async () => {
+	it("hides the DeepSeek reviewer when its binary is missing", async () => {
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents/readiness") {
 				return {
 					data: {
-						agents: [agentReadiness("copilot", "GitHub Copilot", { installation: "not_installed", authentication: "unknown" })],
+						agents: [agentReadiness("deepseek-harness", "DeepSeek", { installation: "not_installed", authentication: "unknown" })],
 					},
 					error: undefined,
 				};
@@ -1651,19 +1616,19 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "agents");
 
 		await userEvent.click(await screen.findByRole("button", { name: "Reviewer agent" }));
-		const copilot = (await screen.findAllByRole("menuitem")).find((option) =>
-			option.textContent?.includes("GitHub Copilot"),
+		const deepseek = (await screen.findAllByRole("menuitem")).find((option) =>
+			option.textContent?.includes("DeepSeek"),
 		);
-		expect(copilot).toBeUndefined();
+		expect(deepseek).toBeUndefined();
 		expect(screen.getByRole("menuitem", { name: "Manage agents…" })).toBeInTheDocument();
 	});
 
-	it("hides an installed Copilot reviewer until authorization is known", async () => {
+	it("hides an installed DeepSeek reviewer until authorization is known", async () => {
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents/readiness") {
 				return {
 					data: {
-						agents: [agentReadiness("copilot", "GitHub Copilot", { authentication: "unknown" })],
+						agents: [agentReadiness("deepseek-harness", "DeepSeek", { authentication: "unknown" })],
 					},
 					error: undefined,
 				};
@@ -1691,10 +1656,10 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "agents");
 
 		await userEvent.click(await screen.findByRole("button", { name: "Reviewer agent" }));
-		const copilot = (await screen.findAllByRole("menuitem")).find((option) =>
-			option.textContent?.includes("GitHub Copilot"),
+		const deepseek = (await screen.findAllByRole("menuitem")).find((option) =>
+			option.textContent?.includes("DeepSeek"),
 		);
-		expect(copilot).toBeUndefined();
+		expect(deepseek).toBeUndefined();
 		expect(screen.getByRole("menuitem", { name: "Manage agents…" })).toBeInTheDocument();
 	});
 
@@ -1942,7 +1907,7 @@ describe("ProjectSettingsForm", () => {
 					defaultBranch: "main",
 					config: {
 						worker: { agent: "codex" },
-						orchestrator: { agent: "gemini" },
+						orchestrator: { agent: "opencode-v2" },
 					},
 				},
 			},
@@ -1954,7 +1919,7 @@ describe("ProjectSettingsForm", () => {
 				id: "proj-1",
 				name: "Project One",
 				path: "/repo/project-one",
-				orchestratorAgent: "gemini",
+				orchestratorAgent: "opencode-v2",
 				sessions: [
 					{
 						id: "proj-1-orchestrator",
@@ -1974,7 +1939,7 @@ describe("ProjectSettingsForm", () => {
 		], "agents");
 
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		expect(orchestratorAgent).toHaveTextContent("Gemini");
+		expect(orchestratorAgent).toHaveTextContent("OpenCode 2");
 
 		submitSettings();
 
@@ -2003,7 +1968,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "agents");
 
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "Gemini");
+		await chooseOption(orchestratorAgent, "OpenCode 2");
 		submitSettings();
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
@@ -2028,7 +1993,7 @@ describe("ProjectSettingsForm", () => {
 			data: undefined,
 			error: {
 				code: "ORCHESTRATOR_SPAWN_FAILED",
-				message: "missing gemini binary",
+				message: "missing opencode-v2 binary",
 				requestId: "request-42",
 			},
 			response: { status: 500 },
@@ -2038,19 +2003,19 @@ describe("ProjectSettingsForm", () => {
 		const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "gemini");
+		await chooseOption(orchestratorAgent, "OpenCode 2");
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		expect(await screen.findByText("Saved")).toBeInTheDocument();
-		expect(await screen.findByText("Orchestrator restart failed: missing gemini binary")).toBeInTheDocument();
+		expect(await screen.findByText("Orchestrator restart failed: missing opencode-v2 binary")).toBeInTheDocument();
 		expect(screen.queryByText("Save failed")).not.toBeInTheDocument();
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
 		expect(closeSettingsMock).not.toHaveBeenCalled();
 		expect(setOrchestratorReplacementErrorMock).toHaveBeenCalledWith("proj-1", {
-			message: "missing gemini binary",
+			message: "missing opencode-v2 binary",
 			code: "ORCHESTRATOR_SPAWN_FAILED",
 			requestId: "request-42",
 		});

@@ -394,9 +394,6 @@ func scratchWorkspaceTreeChildren(root, dir string) ([]WorkspaceTreeEntry, bool,
 			entries = append(entries, WorkspaceTreeEntry{Name: name, Path: rel, Type: WorkspaceTreeDir, HasChanges: true})
 			continue
 		}
-		if scratchAOManagedCopilotProfile(dir, name, fullPath) {
-			continue
-		}
 		info, err := entry.Info()
 		if err != nil || !info.Mode().IsRegular() {
 			continue

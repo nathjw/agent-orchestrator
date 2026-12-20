@@ -16,7 +16,7 @@ import (
 )
 
 func TestSideNativeCurrentUsesCapabilitiesAndIndependentHost(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek} {
 		t.Run(string(provider), func(t *testing.T) {
 			h := newSideWorkflow(t, "", provider)
 			caps := productionCaps()
@@ -40,7 +40,7 @@ func TestSideNativeCurrentUsesCapabilitiesAndIndependentHost(t *testing.T) {
 func TestSideNativeCurrentKeepsParentQuiescentAndReleasesFailedFork(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
-			h := newSideWorkflow(t, "", domain.HarnessKimi)
+			h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 			caps := productionCaps()
 			caps[ports.ChatCapabilityForkCurrent] = true
 			h.conv.setCapabilities(caps)
@@ -164,7 +164,7 @@ func TestSideCreateWakesHibernatedParentBeforeNativeFork(t *testing.T) {
 }
 
 func TestSideCreateRetryDuringCurrentForkReturnsSameSide(t *testing.T) {
-	h := newSideWorkflow(t, "", domain.HarnessKimi)
+	h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 	caps := productionCaps()
 	caps[ports.ChatCapabilityForkCurrent] = true
 	h.conv.setCapabilities(caps)
@@ -198,7 +198,7 @@ func TestSideCreateRetryDuringCurrentForkReturnsSameSide(t *testing.T) {
 }
 
 func TestSideCurrentForkRetryAfterParentMovesUsesFrozenHistory(t *testing.T) {
-	h := newSideWorkflow(t, "", domain.HarnessKimi)
+	h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 	caps := productionCaps()
 	caps[ports.ChatCapabilityForkCurrent] = true
 	h.conv.setCapabilities(caps)
@@ -222,7 +222,7 @@ func TestSideCurrentForkRetryAfterParentMovesUsesFrozenHistory(t *testing.T) {
 }
 
 func TestSideUnknownForkCannotBeBlindlyRetried(t *testing.T) {
-	h := newSideWorkflow(t, "", domain.HarnessKimi)
+	h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 	caps := productionCaps()
 	caps[ports.ChatCapabilityForkCurrent] = true
 	h.conv.setCapabilities(caps)
@@ -244,7 +244,7 @@ func TestSideUnknownForkCannotBeBlindlyRetried(t *testing.T) {
 func TestSideCurrentForkDoesNotBlockParentDuringChildSetup(t *testing.T) {
 	for _, stage := range []string{"before", "after"} {
 		t.Run(stage, func(t *testing.T) {
-			h := newSideWorkflow(t, "", domain.HarnessKimi)
+			h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 			caps := productionCaps()
 			caps[ports.ChatCapabilityForkCurrent] = true
 			h.conv.setCapabilities(caps)
@@ -294,7 +294,7 @@ func TestSideCurrentForkDoesNotBlockParentDuringChildSetup(t *testing.T) {
 }
 
 func TestSideCurrentForkWaitsParentSendUntilCopyCompletes(t *testing.T) {
-	h := newSideWorkflow(t, "", domain.HarnessKimi)
+	h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 	caps := productionCaps()
 	caps[ports.ChatCapabilityForkCurrent] = true
 	h.conv.setCapabilities(caps)
@@ -343,7 +343,7 @@ func TestSideCurrentForkWaitsParentSendUntilCopyCompletes(t *testing.T) {
 func TestSideCurrentForkCanBeStoppedOrKilled(t *testing.T) {
 	for _, action := range []string{"stop", "kill", "close-side"} {
 		t.Run(action, func(t *testing.T) {
-			h := newSideWorkflow(t, "", domain.HarnessKimi)
+			h := newSideWorkflow(t, "", domain.HarnessDeepSeek)
 			caps := productionCaps()
 			caps[ports.ChatCapabilityForkCurrent] = true
 			h.conv.setCapabilities(caps)

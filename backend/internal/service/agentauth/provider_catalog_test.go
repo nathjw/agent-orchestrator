@@ -15,7 +15,7 @@ func writeOpenCodeCatalog(t *testing.T) (dataDir string) {
 	t.Setenv("OPENCODE_DATA_DIR", dataDir)
 	catalog := `{
 		"zeta": {"id": "zeta", "name": "Zeta AI", "env": ["ZETA_API_KEY"], "models": {"zeta-2": {}, "zeta-1": {}}},
-		"google": {"id": "google", "name": "Google", "env": ["GOOGLE_API_KEY", "GEMINI_API_KEY"], "models": {"gemini-2.5-pro": {}}},
+		"google": {"id": "google", "name": "Google", "env": ["GOOGLE_API_KEY"], "models": {"example-model": {}}},
 		"azure": {"id": "azure", "name": "Azure", "env": ["AZURE_RESOURCE_NAME", "AZURE_API_KEY"], "models": {}},
 		"Bad ID": {"id": "bad", "name": "Bad", "env": ["BAD_API_KEY"], "models": {}}
 	}`
@@ -72,7 +72,7 @@ func TestOpenCodeCatalogKeyIsSavedInNativeStore(t *testing.T) {
 	}{
 		{"unknown provider", LoginOptions{Provider: "azure"}},
 		{"missing provider", LoginOptions{}},
-		{"model", LoginOptions{Provider: "zeta", Model: "zeta-1"}},
+
 		{"device", LoginOptions{Provider: "zeta", Device: new(true)}},
 	} {
 		if _, err := svc.StartLoginWithOptions(t.Context(), "opencode", catalogKeyMethod, "secret", tc.opts); err == nil {

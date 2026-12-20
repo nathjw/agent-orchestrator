@@ -40,7 +40,7 @@ func (r *recordingForkNotes) ForkHandoffNote(_ context.Context, source domain.Se
 // the end of its screen, given to a fresh agent as text.
 func TestTerminalAgentWithoutForkCommandForksAsText(t *testing.T) {
 	ctx := context.Background()
-	rec := domain.SessionRecord{ID: "copilot-1", Mode: domain.SessionModeTUI, Harness: domain.HarnessCopilot}
+	rec := domain.SessionRecord{ID: "opencode-v2-1", Mode: domain.SessionModeTUI, Harness: domain.HarnessOpenCodeV2}
 	for _, refusal := range []string{sessionfork.CodeAgentUnsupported, sessionfork.CodeNativeMissing} {
 		notes := &recordingForkNotes{}
 		sources := forkSources{terminal: fakeTerminalForkSources{source: sessionfork.Source{Refusal: refusal}, output: "$ ls"}, notes: notes}
@@ -55,7 +55,7 @@ func TestTerminalAgentWithoutForkCommandForksAsText(t *testing.T) {
 		if err != nil || note != "NOTE" {
 			t.Fatalf("%s: handoff = %q, %v", refusal, note, err)
 		}
-		if notes.source != "copilot-1" || notes.target != "fork-1" || notes.terminal != "$ ls" {
+		if notes.source != "opencode-v2-1" || notes.target != "fork-1" || notes.terminal != "$ ls" {
 			t.Fatalf("%s: note built from %+v, want the original, the fork, and its screen", refusal, notes)
 		}
 	}
@@ -63,7 +63,7 @@ func TestTerminalAgentWithoutForkCommandForksAsText(t *testing.T) {
 
 // Other refusals still stand: a text copy can't fix them.
 func TestTerminalForkKeepsRefusalsTextCantFix(t *testing.T) {
-	rec := domain.SessionRecord{ID: "copilot-1", Mode: domain.SessionModeTUI}
+	rec := domain.SessionRecord{ID: "opencode-v2-1", Mode: domain.SessionModeTUI}
 	sources := forkSources{terminal: fakeTerminalForkSources{source: sessionfork.Source{Refusal: sessionfork.CodeOlderTurn}}, notes: &recordingForkNotes{}}
 	source, err := sources.ForkSource(context.Background(), rec, "turn-1")
 	if err != nil {
@@ -154,7 +154,7 @@ func TestTerminalTextForkUsesTheScreenFromWhenItsFilesWereCaptured(t *testing.T)
 	screen := "$ before the fork"
 	notes := &cutoffNotes{}
 	sources := forkSources{terminal: changingTerminal{screen: &screen}, notes: notes}
-	source, err := sources.ForkSource(context.Background(), domain.SessionRecord{ID: "copilot-1", Mode: domain.SessionModeTUI}, "")
+	source, err := sources.ForkSource(context.Background(), domain.SessionRecord{ID: "opencode-v2-1", Mode: domain.SessionModeTUI}, "")
 	if err != nil || source.Freeze == nil {
 		t.Fatalf("source = %+v, %v; want a freeze hook", source, err)
 	}

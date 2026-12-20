@@ -1,7 +1,6 @@
 import { Info, TriangleAlert } from "@/components/app-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ProviderKey } from "../../hooks/useProviderKeys";
-import type { AgentId } from "../../lib/agent-options";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -22,14 +21,8 @@ export function savedKeySummary(key?: ProviderKey): string | undefined {
 	].filter(Boolean).join(" · ");
 }
 
-/** Harnesses where a key alone can't pick a working provider, so a model ID is required too. */
-export function providerKeyNeedsModel(agentId: AgentId, methodId?: string): boolean {
-	if (!methodId?.startsWith("env_")) return false;
-	return agentId === "qwen";
-}
-
 /**
- * A key, token or model field: the settings input surface and edge, the same
+ * A key or token field: the settings input surface and edge, the same
  * as the settings search field, at its 32px height so it lines up with the
  * buttons beside it.
  */

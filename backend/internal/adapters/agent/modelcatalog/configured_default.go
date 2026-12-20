@@ -9,99 +9,17 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// configuredDefaultSource describes where an agent CLI keeps the model it runs
-// when no --model flag is passed. Only user-level sources are read: sessions
-// launch from AO worktrees whose repository content is chosen per session, so
-// repository config is never trusted (see repoMayHoldConfig).
-type configuredDefaultSource struct {
-	// paths lists user-level config files, lowest precedence first: a later
-	// file that sets a model overrides an earlier one.
-	paths func(home string, env map[string]string) []string
-	parse func(raw []byte) string
-	// repoFiles names repository config files (relative to a directory, slash
-	// separated) that outrank every user-level path. If the repository may
-	// hold any of them, the default is left unresolved.
-	repoFiles []string
-	// envOverride names a variable that wins over every file when set.
-	envOverride string
-	// resolve replaces paths/parse/repoFiles for agents whose layering cannot
-	// be expressed as a flat file list. It returns "" when the effective model
-	// cannot be determined.
-	resolve func(home, workingDir string, env map[string]string) string
-}
-
-// configuredDefaultSources covers agents whose model-list command reports
-// models but never marks which one the CLI will run. Without this, the picker
-// has no default to show and the task form reads "Model not reported" even
-// though the user has already chosen a model in the agent's own settings.
-var configuredDefaultSources = map[string]configuredDefaultSource{
-	"opencode": {resolve: func(home, workingDir string, env map[string]string) string {
-		return resolveOpenCodeModel(1, home, workingDir, env)
-	}},
-	"opencode-v2": {resolve: func(home, workingDir string, env map[string]string) string {
-		return resolveOpenCodeModel(2, home, workingDir, env)
-	}},
-
-	// Copilot CLI keeps user-editable settings, including the model /model
-	// selects, in settings.json; config.json is legacy managed state and is not
-	// read, so a stale value there can never be marked as the default. Model
-	// precedence: user settings < repository settings < repository local
-	// settings < COPILOT_MODEL.
-	// https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
-	"copilot": {
-		paths: func(home string, env map[string]string) []string {
-			root := envValue(env, "COPILOT_HOME")
-			if root == "" && home != "" {
-				root = filepath.Join(home, ".copilot")
-			}
-			if root == "" {
-				return nil
-			}
-			return []string{filepath.Join(root, "settings.json")}
-		},
-		parse:       parseJSONCModelKey,
-		repoFiles:   []string{".github/copilot/settings.json", ".github/copilot/settings.local.json"},
-		envOverride: "COPILOT_MODEL",
-	},
-}
-
-// readConfiguredModel returns the model set in path, or fallback when the file
-// is missing or sets none.
-func readConfiguredModel(path string, parse func([]byte) string, fallback string) string {
-	raw, err := readModelConfig(path)
-	if err != nil {
-		return fallback
-	}
-	if value := strings.TrimSpace(parse(raw)); value != "" {
-		return value
-	}
-	return fallback
-}
-
 // configuredDefaultModel returns the model the agent's local configuration
 // selects, or "" when the agent has no such source or nothing is configured.
 func configuredDefaultModel(agentID, workingDir string, env map[string]string) string {
-	source, ok := configuredDefaultSources[agentID]
-	if !ok {
-		return ""
-	}
-	if source.envOverride != "" {
-		if value := envValue(env, source.envOverride); value != "" {
-			return value
-		}
-	}
 	home, _ := os.UserHomeDir()
-	if source.resolve != nil {
-		return strings.TrimSpace(source.resolve(home, workingDir, env))
+	switch agentID {
+	case "opencode":
+		return strings.TrimSpace(resolveOpenCodeModel(1, home, workingDir, env))
+	case "opencode-v2":
+		return strings.TrimSpace(resolveOpenCodeModel(2, home, workingDir, env))
 	}
-	if repoMayHoldConfig(workingDir, source.repoFiles...) {
-		return ""
-	}
-	configured := ""
-	for _, path := range source.paths(home, env) {
-		configured = readConfiguredModel(path, source.parse, configured)
-	}
-	return configured
+	return ""
 }
 
 // applyConfiguredDefault marks the configured model as the catalog default. A

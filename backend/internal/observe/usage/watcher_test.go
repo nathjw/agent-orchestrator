@@ -83,7 +83,7 @@ func TestTranscriptWatcherAddsOnlyRegisteredSources(t *testing.T) {
 
 func TestTranscriptWatcherRefreshesWorkspaceRoot(t *testing.T) {
 	globalRoot := t.TempDir()
-	workspaceRoot := filepath.Join(t.TempDir(), ".qwen-runtime", "usage")
+	workspaceRoot := filepath.Join(t.TempDir(), ".opencode-runtime", "usage")
 	mustNoError(t, os.MkdirAll(workspaceRoot, 0o700))
 	source := filepath.Join(workspaceRoot, "token-usage-2026-08.jsonl")
 	mustNoError(t, os.WriteFile(source, []byte("{}\n"), 0o600))
@@ -203,16 +203,16 @@ func TestTranscriptWatcherMarksOnlyCreationEventsForDiscovery(t *testing.T) {
 
 func TestTranscriptWatcherEmitsSnapshotSourceWrites(t *testing.T) {
 	root := t.TempDir()
-	grok := filepath.Join(root, "grok", "usage.json")
+	opencode := filepath.Join(root, "opencode", "usage.json")
 	deepseek := filepath.Join(root, "deepseek", "session.v4.jsonl.zstd")
-	for _, path := range []string{grok, deepseek} {
+	for _, path := range []string{opencode, deepseek} {
 		mustNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 		mustNoError(t, os.WriteFile(path, []byte("{}"), 0o600))
 	}
-	watcher, cancel := startTranscriptWatcher(t, root, grok, deepseek)
+	watcher, cancel := startTranscriptWatcher(t, root, opencode, deepseek)
 	defer stopTranscriptWatcher(t, watcher, cancel)
 
-	for _, path := range []string{grok, deepseek} {
+	for _, path := range []string{opencode, deepseek} {
 		mustNoError(t, os.WriteFile(path, []byte(`{"updated":true}`), 0o600))
 		waitForTranscriptEvent(t, watcher.Events(), path)
 	}

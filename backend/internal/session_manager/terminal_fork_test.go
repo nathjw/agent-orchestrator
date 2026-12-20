@@ -20,15 +20,14 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 	}{
 		{domain.HarnessCodex, []string{"codex", "resume", "-c", "x=1", "--model", "m", "S"}, []string{"codex", "fork", "-c", "x=1", "--model", "m", "S"}},
 		{domain.HarnessOpenCode, []string{"opencode", "--model", "m", "--session", "S"}, []string{"opencode", "--model", "m", "--session", "S", "--fork"}},
-		{domain.HarnessGrok, []string{"grok", "--model", "m", "-r", "S"}, []string{"grok", "--model", "m", "--resume", "S", "--fork-session"}},
 	} {
 		got, ok := terminalForkArgv(tc.harness, tc.restore, "S")
 		if !ok || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %v, %v; want %v", tc.harness, got, ok, tc.want)
 		}
 	}
-	if _, ok := terminalForkArgv(domain.HarnessQwen, []string{"qwen"}, "S"); ok {
-		t.Error("qwen has no fork command")
+	if _, ok := terminalForkArgv(domain.HarnessDeepSeek, []string{"dsh"}, "S"); ok {
+		t.Error("dsh has no fork command")
 	}
 	if _, ok := terminalForkArgv(domain.HarnessOpenCode, []string{"opencode", "--model", "m"}, "S"); ok {
 		t.Error("a restore argv without the session id can't be forked")
@@ -37,7 +36,7 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 
 func TestTerminalForkWithoutCommandRefused(t *testing.T) {
 	m, _, _, _ := newManager()
-	src, err := m.TerminalForkSource(context.Background(), domain.SessionRecord{ID: "mer-0", Harness: domain.HarnessQwen, Metadata: domain.SessionMetadata{AgentSessionID: "S"}}, "")
+	src, err := m.TerminalForkSource(context.Background(), domain.SessionRecord{ID: "mer-0", Harness: domain.HarnessDeepSeek, Metadata: domain.SessionMetadata{AgentSessionID: "S"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

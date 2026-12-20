@@ -1,5 +1,4 @@
-// Package hooksjson implements the matcher-group hooks file that several agents
-// (claude-code, goose, qwen, agy, droid, kimchi) share byte-for-byte in shape.
+// Package hooksjson manages Claude Code matcher-group hook files.
 // Each file is a JSON object with a "hooks" sub-map keyed by native event name,
 // whose values are matcher groups ({matcher?, hooks:[{type,command,timeout}]}). The
 // adapters differed only in the file path, the AO command prefix, the per-hook

@@ -112,16 +112,16 @@ func TestGatewayToleratesAMissingModelEndpoint(t *testing.T) {
 
 func TestGatewayCatalogPreservesArbitraryNonEmptyModelIDs(t *testing.T) {
 	body := `{"data":[
-		{"id":"kimi-for-coding"},
-		{"id":"kimi-for-coding-highspeed"},
+		{"id":"deepseek-harness-for-coding"},
+		{"id":"deepseek-harness-for-coding-highspeed"},
 		{"id":"k3"},
 		{"id":"k3-256k"},
 		{"id":"glm-4.6"},
 		{"id":""}
 	]}`
 	wantGateway := []string{
-		"kimi-for-coding",
-		"kimi-for-coding-highspeed",
+		"deepseek-harness-for-coding",
+		"deepseek-harness-for-coding-highspeed",
 		"k3",
 		"k3-256k",
 		"glm-4.6",
@@ -173,22 +173,22 @@ func TestGatewayCatalogPreservesArbitraryNonEmptyModelIDs(t *testing.T) {
 
 func TestGatewayRequestPreservesBasePathAndUsesOnlyAPIKeyHeader(t *testing.T) {
 	spec, err := New(nil).requestFor(context.Background(), ProviderGateway, Credential{
-		Kind: KindAPIKey, Secret: "kimi-key", Provider: ProviderGateway,
-		BaseURL: "https://api.kimi.com/coding/",
+		Kind: KindAPIKey, Secret: "deepseek-harness-key", Provider: ProviderGateway,
+		BaseURL: "https://api.deepseek-harness.com/coding/",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	request := spec.request
-	if target := request.URL.Scheme + "://" + request.URL.Host + request.URL.Path; target != "https://api.kimi.com/coding/v1/models" {
-		t.Fatalf("target = %q, want %q", target, "https://api.kimi.com/coding/v1/models")
+	if target := request.URL.Scheme + "://" + request.URL.Host + request.URL.Path; target != "https://api.deepseek-harness.com/coding/v1/models" {
+		t.Fatalf("target = %q, want %q", target, "https://api.deepseek-harness.com/coding/v1/models")
 	}
 	if request.URL.Query().Get("limit") != "1000" {
 		t.Fatalf("limit = %q, want 1000", request.URL.Query().Get("limit"))
 	}
-	if got := request.Header.Get("x-api-key"); got != "kimi-key" {
-		t.Fatalf("x-api-key = %q, want %q", got, "kimi-key")
+	if got := request.Header.Get("x-api-key"); got != "deepseek-harness-key" {
+		t.Fatalf("x-api-key = %q, want %q", got, "deepseek-harness-key")
 	}
 	if got := request.Header.Get("authorization"); got != "" {
 		t.Fatalf("authorization = %q, want empty", got)

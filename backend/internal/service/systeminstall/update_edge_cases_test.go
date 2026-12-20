@@ -116,8 +116,8 @@ func TestWingetInventoryRequiresTheExactPackageDirectory(t *testing.T) {
 		directory string
 		want      bool
 	}{
-		{"GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe", true},
-		{"GitHub.CopilotPreview_Microsoft.Winget.Source_8wekyb3d8bbwe", false},
+		{"SST.opencode_Microsoft.Winget.Source_8wekyb3d8bbwe", true},
+		{"SST.opencodePreview_Microsoft.Winget.Source_8wekyb3d8bbwe", false},
 		{"Vendor.Other_Microsoft.Winget.Source_8wekyb3d8bbwe", false},
 	} {
 		t.Run(tt.directory, func(t *testing.T) {
@@ -125,15 +125,15 @@ func TestWingetInventoryRequiresTheExactPackageDirectory(t *testing.T) {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			binary := filepath.Join(dir, "copilot.exe")
+			binary := filepath.Join(dir, "opencode.exe")
 			if err := os.WriteFile(binary, []byte("cli"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			owner := managerOwnsBinary(commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
-				_, err := io.WriteString(stdout, "GitHub Copilot  GitHub.Copilot  1.2.0  winget\n")
+				_, err := io.WriteString(stdout, "OpenCode  SST.opencode  1.2.0  winget\n")
 				return err
 			}))
-			owned, err := owner(context.Background(), binary, "winget", "GitHub.Copilot", false)
+			owned, err := owner(context.Background(), binary, "winget", "SST.opencode", false)
 			if err != nil || owned != tt.want {
 				t.Fatalf("owned=%t want=%t err=%v", owned, tt.want, err)
 			}

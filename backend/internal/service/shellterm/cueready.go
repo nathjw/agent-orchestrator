@@ -160,7 +160,7 @@ func (s *Service) waitForCueShellReady(ctx context.Context, handle ports.Runtime
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, cueShellReadyTimeout)
 	defer cancel()
-	ticker := time.NewTicker(initialInputPollInterval)
+	ticker := time.NewTicker(cuePollInterval)
 	defer ticker.Stop()
 	for {
 		if data, err := os.ReadFile(file); err == nil && strings.TrimSpace(string(data)) == "ready" {

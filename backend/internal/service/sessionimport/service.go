@@ -111,9 +111,6 @@ func New(store Store, dataDir string, supportsChat func(domain.AgentHarness) boo
 	home, _ := os.UserHomeDir()
 	roots := map[domain.AgentHarness]string{}
 	for harness, importer := range harnessImporters {
-		if importer.root == nil {
-			continue
-		}
 		if root := importer.root(home); root != "" {
 			roots[harness] = root
 		}
@@ -385,17 +382,6 @@ func candidateID(harness domain.AgentHarness, root, nativeID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// discoverFor lists one harness's conversations through the discovery its
-// importer provides.
-func discoverFor(ctx context.Context, harness domain.AgentHarness, root string, projects []string) ([]sourceFiles, error) {
-	importer := harnessImporters[harness]
-	if importer.discoverRegistered != nil {
-		files, err := importer.discoverRegistered(ctx, projects)
-		return registeredSources(files, projects), err
-	}
-	return importer.discover(ctx, root)
-}
-
 // walkSources lists the transcripts under root/dir without reading them,
 // newest first. keyOf names a file's conversation; "" skips the file.
 func walkSources(harness domain.AgentHarness, dir string, keyOf func(path, name string) string) func(context.Context, string) ([]sourceFiles, error) {
@@ -498,11 +484,11 @@ func codexSegments(paths []string) []string {
 }
 
 // nativeID names the conversation as its reader will: the JSONL file name for
-// Claude and Qwen, otherwise the key discovery set, such as Codex's thread id.
+// Claude, otherwise the key discovery set, such as Codex's thread id.
 func (f sourceFiles) nativeID() string {
 	if len(f.paths) > 0 {
 		switch f.harness {
-		case domain.HarnessClaudeCode, domain.HarnessQwen:
+		case domain.HarnessClaudeCode:
 			return strings.TrimSuffix(filepath.Base(f.paths[0]), ".jsonl")
 		}
 	}
@@ -550,13 +536,12 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 	selected := make(map[string]selection)
 	preview := Preview{Candidates: []Candidate{}}
 	cache := map[string]parsed{}
-	projects := s.registeredDiscoveryRoots(dests)
 	for harness, importer := range harnessImporters {
 		configured, ok := s.roots[harness]
-		if !ok && importer.discoverRegistered == nil {
+		if !ok {
 			continue
 		}
-		files, err := discoverFor(ctx, harness, canonical(configured), projects)
+		files, err := importer.discover(ctx, canonical(configured))
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return Preview{}, ctxErr
@@ -593,7 +578,7 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 				continue
 			}
 			group.Go(func() error {
-				source, err := readTranscriptForProjects(groupCtx, harness, file.root, projects, file.paths...)
+				source, err := readTranscript(groupCtx, harness, file.root, file.paths...)
 				if ctxErr := groupCtx.Err(); ctxErr != nil {
 					return ctxErr
 				}
@@ -676,11 +661,6 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 	if source == nil || source.Adopted || source.ResumeNativeID != "" || source.ResumeCwd != "" {
 		return nil
 	}
-	dests, err := s.destinations(ctx)
-	if err != nil {
-		return err
-	}
-	projects := s.registeredDiscoveryRoots(dests)
 	paths := []string{rec.Metadata.NativeTranscriptPath}
 	if rec.Harness == domain.HarnessCodex {
 		// Long Codex threads continue in later segment files.
@@ -692,7 +672,7 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 			paths = segments
 		}
 	}
-	fresh, err := readTranscriptForProjects(ctx, rec.Harness, source.ConfigDir, projects, paths...)
+	fresh, err := readTranscript(ctx, rec.Harness, source.ConfigDir, paths...)
 	if err != nil {
 		return err
 	}
@@ -748,9 +728,6 @@ func (s *Service) importOne(ctx context.Context, dests *destinations, id string,
 	if s.supportsChat != nil && s.supportsChat(source.harness) {
 		mode = domain.SessionModeChat
 	}
-	if harnessImporters[source.harness].mode == domain.SessionModeTUI {
-		mode = domain.SessionModeTUI
-	}
 	rec := domain.SessionRecord{ProjectID: project, Kind: domain.KindWorker, Harness: source.harness, Mode: mode, DisplayName: item.candidate.Title, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: source.last}, CreatedAt: now, UpdatedAt: source.last, ProvisionState: domain.SessionProvisionReady}
 	rec.Metadata = domain.SessionMetadata{ProviderConversationID: source.nativeID, AgentSessionID: source.nativeID, NativeTranscriptPath: source.path, ImportSource: &domain.SessionImportSource{NativeID: source.nativeID, ConfigDir: source.root, CWD: source.cwd, Fingerprint: item.source.fingerprint}}
 	created, fresh, createErr := s.store.CreateImportedSession(ctx, rec, source.messages)
@@ -787,7 +764,6 @@ func (s *Service) Import(ctx context.Context, ids []string) ([]Result, error) {
 	// only one batch of full histories is held; each batch then registers in
 	// order.
 	batch := max(1, runtime.GOMAXPROCS(0)/2)
-	projects := s.registeredDiscoveryRoots(dests)
 	for start := 0; start < len(ids); start += batch {
 		chunk := ids[start:min(start+batch, len(ids))]
 		type fresh struct {
@@ -803,7 +779,7 @@ func (s *Service) Import(ctx context.Context, ids []string) ([]Result, error) {
 			}
 			group.Go(func() error {
 				// The fresh read is what gets stored, so ordinary growth since the scan is fine.
-				reads[i].source, reads[i].err = readTranscriptForProjects(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
+				reads[i].source, reads[i].err = readTranscript(ctx, item.source.harness, item.source.root, item.source.paths...)
 				return nil
 			})
 		}

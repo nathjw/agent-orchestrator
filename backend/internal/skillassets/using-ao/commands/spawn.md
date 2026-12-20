@@ -36,7 +36,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 | `--effort string` | Reasoning effort override for this session only (for example `low`, `medium`, `high`); overrides project/role config | - |
 | `--account string` | Claude Code or Codex account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
-| `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
+| `--mode chat\|tui` | Initial session interface; Chat requires harness support | Daemon default, otherwise Terminal UI |
 | `--output artifact\|plan\|exploration\|work_proposals` | Optional expected deliverable, especially for Planning | No preference |
 | `--review` | Create a PR Review task and attach an independent target with an initial native review request | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
@@ -48,7 +48,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 
 `--agent` is an alias for `--harness`.
 
-Available harnesses: `claude-code`, `codex`, `opencode`, `opencode-v2`, `grok`, `qwen`, `gemini`, `copilot`, `kimi`, `deepseek-harness`, `docker-agent`. Check `ao agent ls --refresh` for readiness. Gemini is Terminal UI-only; Docker Agent is Chat-only.
+Available harnesses: `claude-code`, `codex`, `opencode`, `opencode-v2`, `deepseek-harness`. Check `ao agent ls --refresh` for readiness.
 
 ## Examples
 

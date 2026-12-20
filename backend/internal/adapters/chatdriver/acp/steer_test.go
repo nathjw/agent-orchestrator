@@ -44,7 +44,7 @@ type drainAgent struct {
 }
 
 // newDrainAgent runs prompts that ask AO for mid-turn guidance at a steady
-// cadence, the way Qwen Code does at its step boundaries, until release closes.
+// cadence until release closes.
 func newDrainAgent(release <-chan struct{}) *drainAgent {
 	agent := &drainAgent{fakeAgent: &fakeAgent{}, collected: make(chan []string, 8)}
 	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
@@ -95,7 +95,7 @@ func startDrainConversation(
 		agent.agentInfo = &acpsdk.Implementation{Name: "drainer", Version: "1.0.0"}
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessQwen,
+		Harness:      domain.HarnessOpenCode,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -283,16 +283,16 @@ func TestACPSteerDrainSupportComesFromTheBinding(t *testing.T) {
 func TestACPSteerDrainLegacyMethodIsAliased(t *testing.T) {
 	driver := New(Config{
 		ClientExtensionAliases: map[string]string{"cursor/ask_question": "_cursor/ask_question"},
-		SteerDrain:             &SteerDrain{Method: "craft/drainMidTurnQueue"},
+		SteerDrain:             &SteerDrain{Method: "example/drainMidTurnQueue"},
 	}, nil)
 	aliases := driver.clientExtensionAliases()
-	if aliases["craft/drainMidTurnQueue"] != "_craft/drainMidTurnQueue" {
+	if aliases["example/drainMidTurnQueue"] != "_example/drainMidTurnQueue" {
 		t.Fatalf("aliases = %#v, want the drain method aliased", aliases)
 	}
 	if aliases["cursor/ask_question"] != "_cursor/ask_question" {
 		t.Fatalf("aliases = %#v, binding alias lost", aliases)
 	}
-	if driver.cfg.ClientExtensionAliases["craft/drainMidTurnQueue"] != "" {
+	if driver.cfg.ClientExtensionAliases["example/drainMidTurnQueue"] != "" {
 		t.Fatal("aliasing mutated the binding's own alias map")
 	}
 }
@@ -333,7 +333,7 @@ func TestACPSteerRequestBindingReplacesTheExtension(t *testing.T) {
 		},
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessQwen,
+		Harness:      domain.HarnessOpenCode,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -666,7 +666,7 @@ func TestACPSteerRequestRefusesImagesTheAgentWouldDrop(t *testing.T) {
 				Outcome: func(json.RawMessage) (SteerOutcome, error) { return SteerInjected, nil },
 			}
 			driver := New(Config{
-				Harness:      domain.HarnessQwen,
+				Harness:      domain.HarnessOpenCode,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Probe:        func(context.Context) error { return nil },
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },

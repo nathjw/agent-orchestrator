@@ -13,19 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestGeminiAdapterIsSelectable(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := reg.Get("gemini"); !ok {
-		t.Fatal("Gemini CLI is not registered")
-	}
-	if !domain.AgentHarness("gemini").IsKnown() {
-		t.Fatal("Gemini is not selectable")
-	}
-}
-
 func TestDeepSeekHarnessAdapterIsSelectable(t *testing.T) {
 	reg, err := Build()
 	if err != nil {
@@ -76,9 +63,6 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 				SessionID:     "proj-1",
 				WorkspacePath: ws,
 				DataDir:       t.TempDir(),
-			}
-			if ha.Harness == "kimi" {
-				cfg.Env = map[string]string{"KIMI_CODE_HOME": filepath.Join(cfg.DataDir, "kimi")}
 			}
 			ensureAgentBinary(t, string(ha.Harness))
 			if err := ha.Agent.GetAgentHooks(context.Background(), cfg); err != nil {

@@ -22,7 +22,7 @@ func TestLayoutOfRecognisesPackageToolDirectories(t *testing.T) {
 		"/Users/me/.local/share/mise/shims/codex":                             layoutVersionManager,
 		"/Users/me/.asdf/shims/codex":                                         layoutVersionManager,
 		"/Users/me/.volta/bin/codex":                                          layoutVersionManager,
-		`C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\copilot.exe`:     layoutWinget,
+		`C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\opencode.exe`:    layoutWinget,
 		`C:\Users\me\AppData\Roaming\npm\codex.cmd`:                           layoutNPM,
 		"/usr/bin/opencode":                                                   layoutSystem,
 		"/nix/store/abc123-opencode-1.18.34/bin/opencode":                     layoutSystem,
@@ -213,20 +213,20 @@ func TestRefusedReinstallKeepsTheLastJobRecord(t *testing.T) {
 	s := newTestService("darwin", "bash")
 	s.jobStore = store
 	finished := time.Now().UTC()
-	last := Job{Target: TargetGrok, Status: StatusSucceeded, Method: "official-installer", StartedAt: &finished, FinishedAt: &finished, UpdatedAt: &finished}
-	s.jobs[TargetGrok] = &last
-	job, err := s.StartAgentOperation(context.Background(), TargetGrok, "", AgentOperationReinstall, "")
+	last := Job{Target: TargetClaudeCode, Status: StatusSucceeded, Method: "official-installer", StartedAt: &finished, FinishedAt: &finished, UpdatedAt: &finished}
+	s.jobs[TargetClaudeCode] = &last
+	job, err := s.StartAgentOperation(context.Background(), TargetClaudeCode, "", AgentOperationReinstall, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if job.Status != StatusUnsupported || job.Error == "" {
 		t.Fatalf("job = %+v, want an unsupported refusal", job)
 	}
-	current, err := s.Status(context.Background(), TargetGrok)
+	current, err := s.Status(context.Background(), TargetClaudeCode)
 	if err != nil || current.Status != StatusSucceeded {
 		t.Fatalf("status after refusal = %+v err=%v, want the last succeeded job", current, err)
 	}
-	if _, ok, _ := store.GetAgentInstallJob(context.Background(), string(TargetGrok)); ok {
+	if _, ok, _ := store.GetAgentInstallJob(context.Background(), string(TargetClaudeCode)); ok {
 		t.Fatal("the refusal was persisted")
 	}
 }
@@ -235,14 +235,14 @@ func TestConfirmInstalledOwnerRefusesABrokenCopyAnotherMethodInstalled(t *testin
 	s := newTestService("darwin", "uv", "pipx")
 	// AO last updated Vibe through uv; the copy sessions now resolve is a
 	// broken pipx install the user added since.
-	s.jobs[TargetKimi] = &Job{Target: TargetKimi, Status: StatusSucceeded, Method: "uv"}
+	s.jobs[TargetOpencode] = &Job{Target: TargetOpencode, Status: StatusSucceeded, Method: "uv"}
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/Users/test/.local/pipx/venvs/mistral-vibe/bin/vibe"}, errors.New("exec format error")
 	})
 	s.ownsInstallation = func(_ context.Context, _ string, method, _ string, _ bool) (bool, error) {
 		return method == "pipx", nil
 	}
-	if _, err := s.confirmInstalledOwner(context.Background(), TargetKimi, Plan{Target: TargetKimi, Method: "uv", Package: "mistral-vibe"}); !errors.Is(err, ErrInstallOwner) {
+	if _, err := s.confirmInstalledOwner(context.Background(), TargetOpencode, Plan{Target: TargetOpencode, Method: "uv", Package: "mistral-vibe"}); !errors.Is(err, ErrInstallOwner) {
 		t.Fatalf("err = %v, want ErrInstallOwner for a copy uv does not own", err)
 	}
 }

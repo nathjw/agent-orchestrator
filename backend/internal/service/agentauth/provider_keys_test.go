@@ -40,10 +40,10 @@ func allowDeviceEnvironment(t *testing.T) {
 
 func TestProviderKeysListSharedProvidersWithoutValues(t *testing.T) {
 	stubDeviceEnvironment(t)
-	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(nil, nil, nil, dir)
-	if _, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "sk-ant-test-secret-1234", false); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "DEEPSEEK_API_KEY", "sk-test-secret-1234", false); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := svc.ProviderKeys(t.Context())
@@ -54,35 +54,35 @@ func TestProviderKeysListSharedProvidersWithoutValues(t *testing.T) {
 		t.Fatal("shared provider keys are not listed first")
 	}
 	for _, key := range keys {
-		if key.Name != "ANTHROPIC_API_KEY" {
+		if key.Name != "DEEPSEEK_API_KEY" {
 			continue
 		}
 		if !key.Configured || key.Hint != "1234" || key.Device || !key.Checkable || len(key.Agents) < 2 {
-			t.Fatalf("Anthropic key = %+v", key)
+			t.Fatalf("DeepSeek key = %+v", key)
 		}
 		return
 	}
-	t.Fatal("Anthropic key missing")
+	t.Fatal("DeepSeek key missing")
 }
 
 func TestSaveProviderKeyPublishesOnlyWhenChosen(t *testing.T) {
 	published, withdrawn := stubDeviceEnvironment(t)
-	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(nil, nil, nil, dir)
-	if _, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "openai-secret", false); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "anthropic-secret", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(published) != 0 || len(withdrawn) != 0 {
 		t.Fatalf("touched device environment: published %v, withdrawn %v", published, withdrawn)
 	}
 	// An empty secret keeps the saved key and only changes the device setting.
-	key, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "", true)
-	if err != nil || !key.Device || published["OPENAI_API_KEY"] != "openai-secret" {
+	key, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "", true)
+	if err != nil || !key.Device || published["ANTHROPIC_API_KEY"] != "anthropic-secret" {
 		t.Fatalf("publish = %+v, %v, %v", key, published, err)
 	}
-	key, err = svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "", false)
-	if _, ok := withdrawn["OPENAI_API_KEY"]; err != nil || key.Device || !ok {
+	key, err = svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "", false)
+	if _, ok := withdrawn["ANTHROPIC_API_KEY"]; err != nil || key.Device || !ok {
 		t.Fatalf("withdraw = %+v, %v, %v", key, withdrawn, err)
 	}
 	if _, err := svc.SaveProviderKey(t.Context(), "PATH", "value", false); err == nil {
@@ -95,50 +95,50 @@ func TestSaveProviderKeyPublishesOnlyWhenChosen(t *testing.T) {
 
 func TestRemoveProviderKeyWithdrawsOnlyWhatAOPublished(t *testing.T) {
 	_, withdrawn := stubDeviceEnvironment(t)
-	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
 	t.Setenv("XAI_API_KEY", "")
 	dir := t.TempDir()
-	svc := NewWithAgentResolver(foundExecutable("docker-agent"), nil, nil, dir)
-	if _, err := svc.StartLoginWithOptions(t.Context(), "docker-agent", "env_OPENAI_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err != nil {
+	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, dir)
+	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SaveProviderKey(t.Context(), "XAI_API_KEY", "xai-secret", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RemoveProviderKey(t.Context(), "OPENAI_API_KEY"); err != nil {
+	if _, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RemoveProviderKey(t.Context(), "XAI_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := withdrawn["OPENAI_API_KEY"]; !ok {
+	if _, ok := withdrawn["GROQ_API_KEY"]; !ok {
 		t.Fatalf("published key stayed in the device environment: %v", withdrawn)
 	}
 	if _, ok := withdrawn["XAI_API_KEY"]; ok {
 		t.Fatal("withdrew a variable AO never published")
 	}
 	keys, err := providerkeys.Load(dir)
-	if err != nil || len(keys) != 0 || os.Getenv("OPENAI_API_KEY") != "" {
+	if err != nil || len(keys) != 0 || os.Getenv("GROQ_API_KEY") != "" {
 		t.Fatalf("keys after removal = %v, %v", keys, err)
 	}
 }
 
 func TestEnvironmentLoginReusesSavedKey(t *testing.T) {
 	stubDeviceEnvironment(t)
-	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("GROQ_API_KEY", "")
 	dir := t.TempDir()
-	svc := NewWithAgentResolver(foundExecutable("docker-agent"), nil, nil, dir)
-	if _, err := svc.StartLogin(t.Context(), "docker-agent", "env_OPENAI_API_KEY", ""); err == nil {
+	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, dir)
+	if _, err := svc.StartLogin(t.Context(), "opencode", "env_GROQ_API_KEY", ""); err == nil {
 		t.Fatal("accepted an empty key with nothing saved")
 	}
-	if _, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "saved-secret", false); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "GROQ_API_KEY", "saved-secret", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.StartLogin(t.Context(), "docker-agent", "env_OPENAI_API_KEY", ""); err != nil {
+	if _, err := svc.StartLogin(t.Context(), "opencode", "env_GROQ_API_KEY", ""); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := providerkeys.Load(dir)
-	if err != nil || keys["OPENAI_API_KEY"] != "saved-secret" {
+	if err != nil || keys["GROQ_API_KEY"] != "saved-secret" {
 		t.Fatalf("keys = %v, %v", keys, err)
 	}
 	if _, err := svc.StartLoginWithOptions(t.Context(), "codex", "browser", "", LoginOptions{Device: new(true)}); err == nil {
@@ -188,17 +188,17 @@ func TestFailedSaveNeverLeavesAnUntrackedDeviceKey(t *testing.T) {
 func TestSaveProviderKeyLeavesTheUsersOwnDeviceValue(t *testing.T) {
 	stubDeviceEnvironment(t)
 	publishProviderKey = func(context.Context, string, string, string) error { return providerkeys.ErrUserValue }
-	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(nil, nil, nil, dir)
-	_, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "ao-secret", true)
+	_, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "ao-secret", true)
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_DEVICE_ENV_TAKEN" {
 		t.Fatalf("err = %v, want AGENT_AUTH_DEVICE_ENV_TAKEN", err)
 	}
 	keys, _ := providerkeys.Load(dir)
 	device, _ := providerkeys.DeviceNames(dir)
-	if keys["OPENAI_API_KEY"] != "" || device["OPENAI_API_KEY"] {
+	if keys["ANTHROPIC_API_KEY"] != "" || device["ANTHROPIC_API_KEY"] {
 		t.Fatalf("refused save left state: keys=%v device=%v", keys, device)
 	}
 }
@@ -210,16 +210,16 @@ func TestSaveProviderKeyReplacesOnlyAOsOwnDeviceCopy(t *testing.T) {
 		previous = append(previous, prior)
 		return nil
 	}
-	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
 	svc := NewWithAgentResolver(nil, nil, nil, t.TempDir())
-	if _, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "first-secret", false); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "first-secret", false); err != nil {
 		t.Fatal(err)
 	}
 	// A key saved without sharing was never AO's copy in the OS environment.
-	if _, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "second-secret", true); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "second-secret", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "third-secret", true); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "third-secret", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(previous) != 2 || previous[0] != "" || previous[1] != "second-secret" {
@@ -470,22 +470,22 @@ func TestFailedReplacementSaveGivesTheNameBackToTheUser(t *testing.T) {
 func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	stubDeviceEnvironment(t)
 	unpublishProviderKey = func(context.Context, string, string) error { return errors.New("no user bus") }
-	t.Setenv("OPENAI_API_KEY", "")
-	t.Cleanup(func() { _ = providerkeys.RestoreInherited("OPENAI_API_KEY") })
-	svc := NewWithAgentResolver(foundExecutable("docker-agent"), nil, nil, t.TempDir())
+	t.Setenv("GROQ_API_KEY", "")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("GROQ_API_KEY") })
+	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
-	shared, err := svc.StartLoginWithOptions(t.Context(), "docker-agent", "env_OPENAI_API_KEY", "sk-test-secret", LoginOptions{Device: new(true)})
+	shared, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "sk-test-secret", LoginOptions{Device: new(true)})
 	if err != nil || shared.Status != "succeeded" || shared.WithdrawFailed {
 		t.Fatalf("sharing = %+v, %v", shared, err)
 	}
-	off, err := svc.StartLoginWithOptions(t.Context(), "docker-agent", "env_OPENAI_API_KEY", "", LoginOptions{Device: new(false)})
+	off, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "", LoginOptions{Device: new(false)})
 	if err != nil || off.Status != "succeeded" {
 		t.Fatalf("turning sharing off = %+v, %v; want it saved", off, err)
 	}
 	if !off.WithdrawFailed {
 		t.Fatal("the login did not report that AO's copy could not be withdrawn")
 	}
-	if found, err := svc.Login(t.Context(), "docker-agent", off.ID); err != nil || !found.WithdrawFailed {
+	if found, err := svc.Login(t.Context(), "opencode", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
 	}
 }

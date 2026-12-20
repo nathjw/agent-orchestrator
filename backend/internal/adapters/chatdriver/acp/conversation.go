@@ -608,7 +608,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
 	validateSettings := c.validateSettings
-	// Prefer the modern selector when an agent (such as Grok) also advertises
+	// Prefer the modern selector when an agent also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
 	legacyModel := c.legacyModel && !c.modelConfigOption
 	legacyMode := c.legacyMode

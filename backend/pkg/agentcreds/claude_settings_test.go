@@ -130,7 +130,7 @@ func TestClaudeSettingsOnlyApprovedFileEnvironmentKeys(t *testing.T) {
 	dir := t.TempDir()
 	want := map[string]string{
 		"ANTHROPIC_BASE_URL": "https://gateway.example", "ANTHROPIC_API_KEY": "fixture-key",
-		"ANTHROPIC_AUTH_TOKEN": "fixture-token", "ANTHROPIC_MODEL": "kimi-k2",
+		"ANTHROPIC_AUTH_TOKEN": "fixture-token", "ANTHROPIC_MODEL": "test-model",
 		"ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-opus", "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-sonnet",
 		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-haiku", "ANTHROPIC_SMALL_FAST_MODEL": "small-model",
 	}
@@ -151,7 +151,7 @@ func TestClaudeSettingsOnlyApprovedFileEnvironmentKeys(t *testing.T) {
 	if !reflect.DeepEqual(got.Env, want) {
 		t.Fatal("resolved env did not match the exact approved settings keys")
 	}
-	if got.Model != "kimi-k2" {
+	if got.Model != "test-model" {
 		t.Fatalf("model = %q", got.Model)
 	}
 	serialized, err := json.Marshal(got)

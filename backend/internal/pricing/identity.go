@@ -16,9 +16,6 @@ func CanonicalProviderID(raw string) string {
 
 var providerAliases = map[string]string{
 	"z.ai":                   "zai",
-	"google":                 "gemini",
-	"google-gemini":          "gemini",
-	"google_gemini":          "gemini",
 	"google-vertex":          "vertex_ai",
 	"google_vertex":          "vertex_ai",
 	"vertex":                 "vertex_ai",
@@ -33,8 +30,6 @@ var providerAliases = map[string]string{
 	"azure-openai":           "azure",
 	"azure_openai":           "azure",
 	"azure-openai-responses": "azure",
-	"github-copilot":         "github_copilot",
-	"copilot":                "github_copilot",
 	"vercel-ai-gateway":      "vercel_ai_gateway",
 	"fireworks":              "fireworks_ai",
 	"together":               "together_ai",

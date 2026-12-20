@@ -178,7 +178,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// Saved provider keys, fetched only while a panel that offers one is open,
 	// or while a harness that is not installed is open: its saved keys can
 	// only be removed from its page.
-	const providerKeys = useProviderKeys(hostId, Boolean(uiLoginAgent && agentAuthPlans.get(uiLoginAgent)?.methods?.some((method) => method.id.startsWith("env_") || method.id === "gemini_api_key"))
+	const providerKeys = useProviderKeys(hostId, Boolean(uiLoginAgent && agentAuthPlans.get(uiLoginAgent)?.methods?.some((method) => method.id.startsWith("env_")))
 		|| Boolean(selectedAgentId && agents.data && !agents.error && !installed.has(selectedAgentId)));
 	const invalidateProviderKeys = useInvalidateProviderKeys(hostId);
 	const refreshModelsOnOpen = (agentId: AgentId) => {
@@ -543,7 +543,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				action: result.action,
 				terminal: result.terminal,
 				guidance: result.guidance ?? "",
-				terminalInput: result.terminalInput,
 				phase: "running",
 				startedAt: Date.now(),
 			};
@@ -780,7 +779,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							return true;
 						}
 						// A saved key, or a native sign-in whose harness can only report
-						// its own credentials as present (Gemini, Hermes, MiMo Code),
+						// its own credentials as present,
 						// counts as configured, never as verified.
 						if (agentAuthPlans.get(agentId)?.methods?.some((method) => method.id === methodId && (method.secret || method.id === "native")) && result?.agent?.authStatus === "configured") return "configured";
 					}

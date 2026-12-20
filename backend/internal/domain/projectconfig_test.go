@@ -43,14 +43,11 @@ func TestProjectConfigValidate(t *testing.T) {
 		{"orchestrator rules file parent escape", ProjectConfig{OrchestratorRulesFile: "../rules.md"}, true},
 		{"good reviewers", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerClaudeCode}}}, false},
 		{"good codex reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerCodex}}}, false},
-		{"good copilot reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerCopilot}}}, false},
 		{"good opencode reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerOpenCode}}}, false},
 		{"unsupported continue reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: "continue"}}}, true},
 		{"unsupported goose reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: "goose"}}}, true},
 		{"unsupported vibe reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: "vibe"}}}, true},
-		{"good experimental Kimi reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerKimi}}}, false},
 		{"unknown reviewer harness", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: "nope"}}}, true},
-		{"good experimental Grok reviewer", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerGrok}}}, false},
 		{"empty reviewer harness", ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ""}}}, true},
 		{"tracker intake assignee rule", ProjectConfig{TrackerIntake: TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}, false},
 		{"tracker intake explicit github", ProjectConfig{TrackerIntake: TrackerIntakeConfig{Enabled: true, Provider: TrackerProviderGitHub, Assignee: "alice"}}, false},
@@ -157,7 +154,7 @@ func TestInferTrackerProvider(t *testing.T) {
 func TestResolveReviewerHarness(t *testing.T) {
 	// A configured reviewer always wins, regardless of the worker harness.
 	cfg := ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerClaudeCode}}}
-	if got := cfg.ResolveReviewerHarness(HarnessGemini); got != ReviewerClaudeCode {
+	if got := cfg.ResolveReviewerHarness("unknown"); got != ReviewerClaudeCode {
 		t.Fatalf("configured reviewer = %q, want claude-code", got)
 	}
 
@@ -173,14 +170,11 @@ func TestResolveReviewerHarness(t *testing.T) {
 		t.Fatalf("opencode worker = %q, want reviewer opencode", got)
 	}
 
-	// A worker harness that is not itself a reviewer (e.g. Gemini) falls
-	// back to claude-code.
-	if got := (ProjectConfig{}).ResolveReviewerHarness(HarnessGemini); got != FallbackReviewerHarness {
-		t.Fatalf("gemini worker = %q, want %q", got, FallbackReviewerHarness)
+	if got := (ProjectConfig{}).ResolveReviewerHarness("unknown"); got != FallbackReviewerHarness {
+		t.Fatalf("unknown worker = %q, want %q", got, FallbackReviewerHarness)
 	}
 	for _, worker := range []AgentHarness{
-		HarnessCopilot, HarnessQwen, HarnessGemini, HarnessKimi, HarnessGrok,
-		HarnessDeepSeek, HarnessDockerAgent,
+		HarnessDeepSeek, HarnessOpenCodeV2,
 	} {
 		if got := (ProjectConfig{}).ResolveReviewerHarness(worker); got != FallbackReviewerHarness {
 			t.Errorf("%s worker = %q, want explicit-selection fallback %q", worker, got, FallbackReviewerHarness)

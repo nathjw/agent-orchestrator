@@ -29,7 +29,7 @@ func TestChatProviderPreservationIsDerivedFromLiveOwnership(t *testing.T) {
 				svc.SetChatProviderPreserver(func(id domain.SessionID) bool { return id == "s" && *tc.observed })
 			}
 			session, err := svc.toSessionWithFacts(context.Background(), domain.SessionRecord{
-				ID: "s", Harness: domain.HarnessQwen, Mode: tc.mode, IsTerminated: tc.terminated,
+				ID: "s", Harness: domain.HarnessOpenCode, Mode: tc.mode, IsTerminated: tc.terminated,
 			}, nil, nil, false, nil, domain.SessionCleanupRecord{})
 			if err != nil || session.ChatProviderPreserved != tc.want {
 				t.Fatalf("preserved=%v, want %v; err=%v", session.ChatProviderPreserved, tc.want, err)

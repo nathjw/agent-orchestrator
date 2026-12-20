@@ -153,7 +153,7 @@ func TestCancelledReviewerReadinessCleansUpCreatedPaneAndRun(t *testing.T) {
 	rt := &failedMessageRuntime{cancel: cancel}
 	adapter := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{executable}, InitialMessage: "task"}, hints: ports.PromptReadinessHints{InitialDelay: time.Minute}}
 	engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, newTestLauncher(t, adapter, rt))
-	_, err = trigger(ctx, engine, worker.ID, domain.ReviewerKimi, domain.AgentConfig{})
+	_, err = trigger(ctx, engine, worker.ID, domain.ReviewerDeepSeek, domain.AgentConfig{})
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotEmpty(t, rt.handle)
 	require.Equal(t, rt.handle, rt.destroyed)
@@ -189,7 +189,7 @@ func TestCancelledPanelReadinessSettlesAllFailedReports(t *testing.T) {
 	store := newSQLiteReviewStore(t)
 	worker := liveWorker()
 	worker.Mode = domain.SessionModeChat
-	worker.ReviewerHarness = domain.ReviewerKimi
+	worker.ReviewerHarness = domain.ReviewerDeepSeek
 	seedReviewWorker(t, store, worker)
 	executable, err := os.Executable()
 	require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestCancelledPanelReadinessSettlesAllFailedReports(t *testing.T) {
 	defer cancel()
 	rt := &cancelledPanelRuntime{cancel: cancel}
 	adapter := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{executable}, InitialMessage: "task"}, hints: ports.PromptReadinessHints{InitialDelay: time.Minute}}
-	roster := []domain.ReviewerConfig{{Harness: domain.ReviewerKimi, AgentConfig: domain.AgentConfig{Model: "support"}}}
+	roster := []domain.ReviewerConfig{{Harness: domain.ReviewerDeepSeek, AgentConfig: domain.AgentConfig{Model: "support"}}}
 	engine := New(Deps{Store: store, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: roster}}, Launcher: newTestLauncher(t, adapter, rt)})
 	_, err = engine.TriggerWithOptions(ctx, worker.ID, TriggerOptions{})
 	require.ErrorIs(t, err, context.Canceled)

@@ -260,7 +260,7 @@ func TestLostReviewerHandleChecksNativePTYBeforeRecoveryAndUpdate(t *testing.T) 
 	ctx := t.Context()
 	m, st, chat, worker := stoppedReviewFixture(t, t.TempDir())
 	now := time.Now().UTC()
-	r := domain.Review{ID: "missing-pane", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerKimi, InterfaceMode: domain.ReviewerInterfaceTUI, ReviewerLaunchID: "launch", ReviewerActivityState: domain.ActivityIdle, CreatedAt: now, UpdatedAt: now}
+	r := domain.Review{ID: "missing-pane", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerDeepSeek, InterfaceMode: domain.ReviewerInterfaceTUI, ReviewerLaunchID: "launch", ReviewerActivityState: domain.ActivityIdle, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, st.UpsertReview(ctx, r))
 	wf, _, err := st.GetTaskWorkflow(ctx, worker.ID)
 	require.NoError(t, err)
