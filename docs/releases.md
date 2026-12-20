@@ -61,9 +61,10 @@ python3 scripts/release.py verify --tag v1.0.0 --target daemon-linux-x64 --direc
 Use `--target daemon-linux-arm64` to build and verify the ARM64 variant.
 
 On Windows x64 with Git for Windows, Go from `backend/go.mod`, Node 24, npm
-and Python 3.12+, run in Git Bash with an empty output directory.
+and Python 3.12+, run in PowerShell 7+ with an empty output directory.
+The published Windows installer needs only PowerShell 7+, Git and Windows tar.
 
-```bash
+```powershell
 python scripts/release.py build --tag v1.0.0 --target daemon-windows-x64 --directory ./out
 python scripts/releases/smoke-native.py ./out/ao-daemon-v1.0.0-windows-x64.tar.gz
 ```

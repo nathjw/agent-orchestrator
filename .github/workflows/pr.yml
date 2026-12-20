@@ -118,7 +118,9 @@ jobs:
           python scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/installer"
           python scripts/releases/smoke-native.py "$RUNNER_TEMP"/installer/*.tar.gz
           platform=$(cut -d- -f2 <<< "$TARGET")
-          cp install-daemon.sh "docs/$platform-daemon.md" "$RUNNER_TEMP/installer/"
+          installer=install-daemon.sh
+          if [[ "$platform" == windows ]]; then installer=install-daemon.ps1; fi
+          cp "$installer" "docs/$platform-daemon.md" "$RUNNER_TEMP/installer/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ao-${{ env.TARGET }}
