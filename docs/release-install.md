@@ -95,8 +95,10 @@ A failed start can roll back automatically if the database is compatible.
 **Never run an older binary against a migrated database.**
 
 1. Confirm the updater exited. Stop the service with `systemctl --user stop ao-host.service`.
-2. Check `current` and the recorded phase. A full disk can leave stale status. Preserve the failed state, including `ao.db-wal` and `ao.db-shm`.
-3. If the release switched and compatibility changed or is unknown, restore the previous binaries and matching database, settings and `mobile/` together. Use the recorded backup in `data/private-update-backups/`. Keep it private to the service user.
+2. Check `current` and the recorded phase. A full disk can leave stale status. Preserve the failed state.
+3. If the release switched and database compatibility changed or is unknown, keep the service stopped.
+   - Before restoring, move `ao.db` and any `ao.db-wal` and `ao.db-shm` files together out of `data/` into a private directory.
+   - Restore the previous binaries and their matching database, settings and `mobile/` together. Use the recorded backup in `data/private-update-backups/`. Keep it private to the service user.
 4. Verify the selected release, database and paired devices. Only then remove any leftover startup guard. For custom units, substitute your service name.
 
 ```sh

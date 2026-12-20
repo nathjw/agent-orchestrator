@@ -40,17 +40,21 @@ Keep upstream data separate. [Already installed?](docs/operations.md#connect-the
 ~/.ao/local-host/ao remote-host enable --loopback-only
 ```
 
-Copy the one-time pairing code.
+Keep the printed address and one-time pairing code.
 
 ## 3. Pair and start a task
 
-**Different computers?** Replace `user@host` with your Linux login. Keep this running on the desktop.
+**Same computer** — Use the printed address in the app.
+
+**Different computers** — On the desktop, replace `user@host` with your Linux login and the **last** `3011` with the printed port. Leave this running.
 
 ```sh
 ssh -N -L 3011:127.0.0.1:3011 user@host
 ```
 
-1. Open **Agent Orchestrator → Add remote host**. Enter a name, `http://127.0.0.1:3011` and the code. Click **Add host**.
+For SSH, use the **first** port in the app (`http://127.0.0.1:3011` here).
+
+1. Open **Agent Orchestrator → Add remote host**. Enter a name, the address and the code. Click **Add host**.
 2. Host **⋮ → Harnesses → Show all harnesses**. Install and sign in to [an agent](docs/harnesses.md).
 3. **Add project** → clone a repo or open a folder on the host.
 4. **New task** → choose your agent and ask “How do I run the tests?”
