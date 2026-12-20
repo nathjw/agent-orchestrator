@@ -5957,9 +5957,10 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 
 	// The user changes their mind and types again while the interrupt lands.
 	h.advance(time.Second)
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+	afterStop, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "after stop", ClientMessageID: "c3",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("Send after stop: %v", err)
 	}
 	h.conv.emit(ports.ChatEvent{
@@ -5967,8 +5968,10 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 		TurnState: domain.TurnStateInterrupted,
 	})
 
+	// Claiming the queue marks the turn running before SendTurn returns its provider ID.
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
+		turn, ok := turnByID(s, afterStop.ID)
+		return ok && turn.State == domain.TurnStateRunning && turn.ProviderTurnID != ""
 	})
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
