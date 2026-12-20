@@ -1467,16 +1467,9 @@ func (s *Service) Send(
 		s.accountMoveAwaitingTarget(ctx, id)
 	if msg.ClientMessageID != "" && len(msg.Excerpts) > 0 {
 		if controller, controllerErr := s.Controller(id); controllerErr == nil {
-			if existing, found, lookupErr := controller.store.ConversationMessageByClientID(ctx, controller.conversation.ID, msg.ClientMessageID); lookupErr != nil {
-				return domain.ConversationTurn{}, fmt.Errorf("read message delivery: %w", lookupErr)
-			} else if found {
-				if !fileReferenceContentsMatch(existing.DeliveryContentJSON, msg.Content) {
-					return domain.ConversationTurn{}, domain.ErrClientMessageConflict
-				}
-				if err := validateSnapshotRetry(msg, existing); err != nil {
-					return domain.ConversationTurn{}, err
-				}
-				msg.ClientPayloadHash = existing.ClientPayloadHash
+			if retry, err := controller.restoreExcerptRetry(ctx, &msg); err != nil {
+				return domain.ConversationTurn{}, err
+			} else if retry {
 				return controller.Send(ctx, msg)
 			}
 		}
@@ -1507,34 +1500,14 @@ func (s *Service) Send(
 			// refused a stale queue append; hand the message to its controller.
 			latest, readErr := s.requireChatSession(ctx, id)
 			if readErr == nil && !latest.IsTerminated && latest.ProvisionState.WithDefault() == domain.SessionProvisionReady {
-				var controller *Controller
-				var release func()
-				controller, release, err = s.workingController(ctx, id)
-				if err == nil {
-					if hydrateErr := hydrateExcerptReferences(ctx, controller, &msg); hydrateErr != nil {
-						err = hydrateErr
-					} else {
-						turn, err = controller.Send(ctx, msg)
-					}
-					release()
-				}
+				turn, err = s.sendToWorkingController(ctx, id, msg)
 			}
 		}
 		if err == nil && record.HibernatedAt != nil && turn.ID != "" {
 			s.startBackgroundWake(id)
 		}
 	} else {
-		var controller *Controller
-		var release func()
-		controller, release, err = s.workingController(ctx, id)
-		if err == nil {
-			if hydrateErr := hydrateExcerptReferences(ctx, controller, &msg); hydrateErr != nil {
-				err = hydrateErr
-			} else {
-				turn, err = controller.Send(ctx, msg)
-			}
-			release()
-		}
+		turn, err = s.sendToWorkingController(ctx, id, msg)
 	}
 	if err != nil {
 		if s.reports != nil {
@@ -1555,6 +1528,38 @@ func (s *Service) Send(
 	return turn, nil
 }
 
+func (s *Service) sendToWorkingController(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	controller, release, err := s.workingController(ctx, id)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	defer release()
+	if err := hydrateExcerptReferences(ctx, controller, &msg); err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	return controller.Send(ctx, msg)
+}
+
+// A retry can arrive after the excerpt source changed. Reuse the persisted
+// payload hash so the controller can deduplicate it without re-reading the source.
+func (c *Controller) restoreExcerptRetry(ctx context.Context, msg *ports.ChatUserMessage) (bool, error) {
+	existing, found, err := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, msg.ClientMessageID)
+	if err != nil {
+		return false, fmt.Errorf("read message delivery: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+	if !fileReferenceContentsMatch(existing.DeliveryContentJSON, msg.Content) {
+		return false, domain.ErrClientMessageConflict
+	}
+	if err := validateSnapshotRetry(*msg, existing); err != nil {
+		return false, err
+	}
+	msg.ClientPayloadHash = existing.ClientPayloadHash
+	return true, nil
+}
+
 // SendForOwner sends a user message to an owner-specific chat controller.
 func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwner, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
 	for _, block := range msg.Content {
@@ -1566,22 +1571,10 @@ func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwn
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	// A crash-safe retry may arrive after its source message changed. Once this
-	// client id is already durable, the controller's existing idempotency path is
-	// authoritative and must not be blocked by re-validating old selection text.
 	if msg.ClientMessageID != "" && len(msg.Excerpts) > 0 {
-		if existing, found, lookupErr := controller.store.ConversationMessageByClientID(
-			ctx, controller.conversation.ID, msg.ClientMessageID,
-		); lookupErr != nil {
-			return domain.ConversationTurn{}, fmt.Errorf("read message delivery: %w", lookupErr)
-		} else if found {
-			if !fileReferenceContentsMatch(existing.DeliveryContentJSON, msg.Content) {
-				return domain.ConversationTurn{}, domain.ErrClientMessageConflict
-			}
-			if err := validateSnapshotRetry(msg, existing); err != nil {
-				return domain.ConversationTurn{}, err
-			}
-			msg.ClientPayloadHash = existing.ClientPayloadHash
+		if retry, err := controller.restoreExcerptRetry(ctx, &msg); err != nil {
+			return domain.ConversationTurn{}, err
+		} else if retry {
 			return controller.Send(ctx, msg)
 		}
 	}
@@ -2399,6 +2392,10 @@ func withDispatchingTurnRunning(turns []domain.ConversationTurn, dispatching ...
 	return out
 }
 
+type snapshotPage struct {
+	before, after, limit int64
+}
+
 // Snapshot reads a session's conversation.
 //
 // It does not require a live controller: history must remain readable after the
@@ -2406,13 +2403,29 @@ func withDispatchingTurnRunning(turns []domain.ConversationTurn, dispatching ...
 // controller state is reported separately so the client can distinguish "no
 // history" from "agent not running".
 func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, error) {
+	return s.sessionSnapshot(ctx, id, nil)
+}
+
+// SnapshotPage reads one bounded timeline page. The live conversation metadata
+// remains current on every page; only turns/messages/activities are windowed.
+//
+// A positive afterSequence reads only the tail after it; AfterSequence echoes it
+// when the reader applied it.
+func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeSequence, afterSequence, limit int64) (Snapshot, error) {
+	return s.sessionSnapshot(ctx, id, &snapshotPage{before: beforeSequence, after: afterSequence, limit: limit})
+}
+
+func (s *Service) sessionSnapshot(ctx context.Context, id domain.SessionID, page *snapshotPage) (Snapshot, error) {
 	record, err := s.requireReadableConversation(ctx, id)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
 	if record.NeedsImportResume() {
-		return s.importedSnapshot(ctx, record, 0, 100)
+		if page == nil {
+			return s.importedSnapshot(ctx, record, 0, 100)
+		}
+		return s.importedSnapshot(ctx, record, page.before, page.limit)
 	}
 
 	conversation, err := s.store.ConversationForSession(ctx, id)
@@ -2431,131 +2444,26 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		return Snapshot{}, fmt.Errorf("conversation for %s: %w", id, err)
 	}
 
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("load conversation %s: %w", conversation.ID, err)
-	}
-
-	waking := s.isWaking(id)
-	state := idleControllerState(record)
-	if waking && !record.IsTerminated && state == ports.ChatControllerStopped {
-		state = ports.ChatControllerHibernated
-	}
-	var caps ports.ChatCapabilities
-	var dispatching []string
-	if controller, err := s.Controller(id); err == nil {
-		dispatching = controller.DispatchingTurnIDs()
-		if live := controller.State(); (record.HibernatedAt == nil && !waking) || live != ports.ChatControllerStopped {
-			state = live
-			caps = controller.Capabilities()
+	var rows ConversationRows
+	if page == nil {
+		rows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("load conversation %s: %w", conversation.ID, err)
 		}
-		// Fast and plan mode live with the controller, not in the stored row.
-		live := controller.Settings()
-		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
-	}
-
-	return Snapshot{
-		Conversation:                     rows.Conversation,
-		Goal:                             rows.Goal,
-		ActiveBranch:                     rows.ActiveBranch,
-		EditFloorSequence:                rows.EditFloorSequence,
-		NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence,
-		SessionID:                        id,
-		Harness:                          record.Harness,
-		Mode:                             domain.NormalizeSessionMode(record.Mode),
-		Controller:                       state,
-		Turns:                            withDispatchingTurnRunning(rows.Turns, dispatching...),
-		Messages:                         rows.Messages,
-		Activities:                       rows.Activities,
-		BranchPoints:                     rows.BranchPoints,
-		BranchedFromEarlierMessage:       rows.BranchedFromEarlierMessage,
-		BatchedDeliveries:                rows.BatchedDeliveries,
-		Capabilities:                     caps,
-		Usage:                            rows.Conversation.Usage,
-		RateLimits:                       rows.Conversation.RateLimits,
-	}, nil
-}
-
-// SnapshotForReview reads a reviewer-owned chat narrative without treating the
-// reviewer row as an AO session.
-func (s *Service) SnapshotForReview(ctx context.Context, reviewID string) (Snapshot, error) {
-	store, ok := s.store.(reviewerConversationStore)
-	if !ok {
-		return Snapshot{}, errors.New("reviewer conversation store is unavailable")
-	}
-	review, found, err := store.GetReviewByID(ctx, reviewID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if !found {
-		return Snapshot{}, ports.ErrSessionNotFound
-	}
-	if review.InterfaceMode != domain.ReviewerInterfaceChat {
-		return Snapshot{}, ErrNotChatMode
-	}
-	conversation, err := store.ConversationForReview(ctx, reviewID)
-	if errors.Is(err, domain.ErrNoConversation) {
-		return Snapshot{SessionID: review.SessionID, Harness: domain.AgentHarness(review.Harness), Mode: domain.SessionModeChat, Controller: ports.ChatControllerStopped}, nil
-	}
-	if err != nil {
-		return Snapshot{}, err
-	}
-	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return s.snapshotForReviewRows(review, rows), nil
-}
-
-func (s *Service) snapshotForReviewRows(review domain.Review, rows ConversationRows) Snapshot {
-	state := ports.ChatControllerStopped
-	var caps ports.ChatCapabilities
-	var dispatching []string
-	if controller, err := s.ControllerForOwner(domain.ReviewConversationOwner(review.ID)); err == nil {
-		state, caps = controller.State(), controller.Capabilities()
-		dispatching = controller.DispatchingTurnIDs()
-	}
-	return Snapshot{Goal: rows.Goal, Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, EditFloorSequence: rows.EditFloorSequence, NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence, SessionID: review.SessionID, Harness: domain.AgentHarness(review.Harness), Mode: domain.SessionModeChat, Controller: state, Turns: withDispatchingTurnRunning(rows.Turns, dispatching...), Messages: rows.Messages, Activities: rows.Activities, BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage, OldestSequence: rows.OldestSequence, HasMoreBefore: rows.HasMoreBefore, BatchedDeliveries: rows.BatchedDeliveries, Capabilities: caps, Usage: rows.Conversation.Usage, RateLimits: rows.Conversation.RateLimits}
-}
-
-// SnapshotPage reads one bounded timeline page. The live conversation metadata
-// remains current on every page; only turns/messages/activities are windowed.
-//
-// A positive afterSequence reads only the tail after it; AfterSequence echoes it
-// when the reader applied it.
-func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeSequence, afterSequence, limit int64) (Snapshot, error) {
-	record, err := s.requireReadableConversation(ctx, id)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if record.NeedsImportResume() {
-		return s.importedSnapshot(ctx, record, beforeSequence, limit)
-	}
-
-	conversation, err := s.store.ConversationForSession(ctx, id)
-	if errors.Is(err, domain.ErrNoConversation) {
-		return Snapshot{
-			SessionID:  id,
-			Harness:    record.Harness,
-			Mode:       domain.NormalizeSessionMode(record.Mode),
-			Controller: idleControllerState(record),
-		}, nil
-	}
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("conversation for %s: %w", id, err)
-	}
-	if s.pageReader == nil {
-		// A non-production reader (normally a focused test fake) can retain the
-		// old full read. Production always wires PageReader.
-		return s.Snapshot(ctx, id)
-	}
-	rows, err := s.pageReader.LoadConversationSnapshotPage(ctx, conversation.ID, beforeSequence, afterSequence, limit)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("load conversation page %s: %w", conversation.ID, err)
-	}
-	if source := record.Metadata.ImportSource; source != nil && source.HistoryThrough > 0 && !rows.HasMoreBefore && rows.AfterSequence == 0 {
-		if rows, err = s.withImportedHistory(ctx, id, source.HistoryThrough, rows, beforeSequence, limit); err != nil {
-			return Snapshot{}, err
+	} else {
+		if s.pageReader == nil {
+			// A non-production reader (normally a focused test fake) can retain the
+			// old full read. Production always wires PageReader.
+			return s.Snapshot(ctx, id)
+		}
+		rows, err = s.pageReader.LoadConversationSnapshotPage(ctx, conversation.ID, page.before, page.after, page.limit)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("load conversation page %s: %w", conversation.ID, err)
+		}
+		if source := record.Metadata.ImportSource; source != nil && source.HistoryThrough > 0 && !rows.HasMoreBefore && rows.AfterSequence == 0 {
+			if rows, err = s.withImportedHistory(ctx, id, source.HistoryThrough, rows, page.before, page.limit); err != nil {
+				return Snapshot{}, err
+			}
 		}
 	}
 	waking := s.isWaking(id)
@@ -2575,16 +2483,27 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		live := controller.Settings()
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
+	snapshot := snapshotFromRows(rows, dispatching)
+	snapshot.SessionID = id
+	snapshot.Harness = record.Harness
+	snapshot.Mode = domain.NormalizeSessionMode(record.Mode)
+	snapshot.Controller = state
+	snapshot.Capabilities = caps
+	if page != nil {
+		snapshot.AfterSequence = rows.AfterSequence
+	} else {
+		snapshot.OldestSequence, snapshot.HasMoreBefore = 0, false
+	}
+	return snapshot, nil
+}
+
+func snapshotFromRows(rows ConversationRows, dispatching []string) Snapshot {
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		Goal:                             rows.Goal,
 		ActiveBranch:                     rows.ActiveBranch,
 		EditFloorSequence:                rows.EditFloorSequence,
 		NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence,
-		SessionID:                        id,
-		Harness:                          record.Harness,
-		Mode:                             domain.NormalizeSessionMode(record.Mode),
-		Controller:                       state,
 		Turns:                            withDispatchingTurnRunning(rows.Turns, dispatching...),
 		Messages:                         rows.Messages,
 		Activities:                       rows.Activities,
@@ -2592,12 +2511,16 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		BranchedFromEarlierMessage:       rows.BranchedFromEarlierMessage,
 		OldestSequence:                   rows.OldestSequence,
 		HasMoreBefore:                    rows.HasMoreBefore,
-		AfterSequence:                    rows.AfterSequence,
 		BatchedDeliveries:                rows.BatchedDeliveries,
-		Capabilities:                     caps,
 		Usage:                            rows.Conversation.Usage,
 		RateLimits:                       rows.Conversation.RateLimits,
-	}, nil
+	}
+}
+
+// SnapshotForReview reads a reviewer-owned chat narrative without treating the
+// reviewer row as an AO session.
+func (s *Service) SnapshotForReview(ctx context.Context, reviewID string) (Snapshot, error) {
+	return s.reviewSnapshot(ctx, reviewID, nil)
 }
 
 // SnapshotPageForReview returns a paginated snapshot of a reviewer-owned chat.
@@ -2605,6 +2528,10 @@ func (s *Service) SnapshotPageForReview(ctx context.Context, reviewID string, be
 	if s.pageReader == nil {
 		return s.SnapshotForReview(ctx, reviewID)
 	}
+	return s.reviewSnapshot(ctx, reviewID, &snapshotPage{before: beforeSequence, limit: limit})
+}
+
+func (s *Service) reviewSnapshot(ctx context.Context, reviewID string, page *snapshotPage) (Snapshot, error) {
 	store, ok := s.store.(reviewerConversationStore)
 	if !ok {
 		return Snapshot{}, errors.New("reviewer conversation store is unavailable")
@@ -2621,16 +2548,37 @@ func (s *Service) SnapshotPageForReview(ctx context.Context, reviewID string, be
 	}
 	conversation, err := store.ConversationForReview(ctx, reviewID)
 	if errors.Is(err, domain.ErrNoConversation) {
-		return s.SnapshotForReview(ctx, reviewID)
+		if page != nil {
+			return s.SnapshotForReview(ctx, reviewID)
+		}
+		return Snapshot{SessionID: review.SessionID, Harness: domain.AgentHarness(review.Harness), Mode: domain.SessionModeChat, Controller: ports.ChatControllerStopped}, nil
 	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	rows, err := s.pageReader.LoadConversationSnapshotPage(ctx, conversation.ID, beforeSequence, 0, limit)
+	var rows ConversationRows
+	if page == nil {
+		rows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+	} else {
+		rows, err = s.pageReader.LoadConversationSnapshotPage(ctx, conversation.ID, page.before, 0, page.limit)
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return s.snapshotForReviewRows(review, rows), nil
+	state := ports.ChatControllerStopped
+	var caps ports.ChatCapabilities
+	var dispatching []string
+	if controller, err := s.ControllerForOwner(domain.ReviewConversationOwner(review.ID)); err == nil {
+		state, caps = controller.State(), controller.Capabilities()
+		dispatching = controller.DispatchingTurnIDs()
+	}
+	snapshot := snapshotFromRows(rows, dispatching)
+	snapshot.SessionID = review.SessionID
+	snapshot.Harness = domain.AgentHarness(review.Harness)
+	snapshot.Mode = domain.SessionModeChat
+	snapshot.Controller = state
+	snapshot.Capabilities = caps
+	return snapshot, nil
 }
 
 // SnapshotReaderFunc adapts a plain function to SnapshotReader.
