@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -52,21 +53,26 @@ def smoke(bundle):
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         env = {"HOME": tmp, "PATH": os.environ["PATH"], "AO_PORT": str(port)}
-        bash = "bash"
+        source = Path(__file__).resolve().parents[2]
         if windows:
             # Python 3.13+ grants OWNER RIGHTS on mkdtemp directories. Give the
             # empty fixture the same inherited ACL as a normal profile child.
             subprocess.run(["icacls.exe", tmp, "/reset"], check=True, stdout=subprocess.DEVNULL)
-            # Avoid the WSL bash shim and keep login registration disabled.
-            git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
-            bash = git_exec.parents[2] / "bin/bash.exe"
+            # Use only the native PowerShell bootstrap. Exclude Git Bash and Python from PATH.
+            git = Path(shutil.which("git.exe")).resolve()
+            pwsh = Path(shutil.which("pwsh.exe")).resolve()
+            path = [git.parent, pwsh.parent, Path(os.environ["SystemRoot"]) / "System32"]
+            if dotnet := shutil.which("dotnet.exe"):
+                path.append(Path(dotnet).parent)  # PowerShell installed as a .NET tool
+            install = [pwsh, "-NoProfile", "-NonInteractive", "-File", source / "install-daemon.ps1",
+                       "-Bundle", bundle, "-Foreground"]
             env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp,
                        PROCESSOR_ARCHITECTURE=os.environ["PROCESSOR_ARCHITECTURE"], PATHEXT=os.environ["PATHEXT"],
                        SystemRoot=os.environ["SystemRoot"], ComSpec=os.environ["ComSpec"],
-                       PATH=os.path.dirname(sys.executable) + os.pathsep + env["PATH"])
-        installer = Path(__file__).resolve().parents[2] / "install-daemon.sh"
-        subprocess.run([bash, installer.as_posix(), "--bundle", bundle.as_posix(), "--foreground"],
-                       check=True, env=env)
+                       PATH=os.pathsep.join(map(str, path)))
+        else:
+            install = ["bash", source / "install-daemon.sh", "--bundle", bundle, "--foreground"]
+        subprocess.run(install, check=True, env=env)
         resources = root / "current/resources"
         acp = resources / "acp-runtime"
         subprocess.run([acp / ("node/node.exe" if windows else "node/bin/node"), "--check",

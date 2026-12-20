@@ -1,5 +1,6 @@
 """Offline Windows daemon installer tests. Never touch the user's login settings."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -47,6 +48,55 @@ class WindowsBootstrapTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
                     exec(script, {})
             self.assertEqual(launches, [bundle.name])
+
+
+@unittest.skipUnless(sys.platform == "win32", "PowerShell daemon installer")
+class PowerShellDaemonTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="PowerShell home ")
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+
+    def assert_rejected(self, script, message):
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+                   BOOTSTRAP=str(release.ROOT / "install-daemon.ps1"))
+        result = subprocess.run(
+            ["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "if ($HOME -ne $env:USERPROFILE) { throw 'Unexpected profile' }; " + script],
+            env=env, cwd=self.home, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(message, result.stderr)
+        self.assertFalse(list((self.home / ".ao").glob("*")))
+
+    def test_bundle_refuses_traversal_before_extraction(self):
+        artifact(self.home, "daemon-windows-x64", modify=lambda e: e.update({"resources/../escape": "bad"}))
+        self.assert_rejected("& $env:BOOTSTRAP -Bundle (Get-Item *.tar.gz).FullName -Foreground",
+                             "Unsafe Windows archive path")
+
+    def test_readme_command_checks_public_download_before_installing(self):
+        bundle = artifact(self.home, "daemon-windows-x64")
+        feed, = release.feeds([json.loads(next(self.home.glob("*.manifest.json")).read_bytes())])
+        release.write_json(self.home / "ao-daemon-windows.json", feed)
+        assets = [dict(id=i, name=p.name, state="uploaded") for i, p in enumerate(self.home.iterdir(), 10)]
+        release.write_json(self.home / "assets.json", assets)
+        release.write_json(self.home / "releases.json",
+                           [dict(tag_name=INFO["tag"], draft=False, prerelease=False, id=1)])
+        bundle.write_bytes(b"damaged")
+        command = next(line for line in (release.ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+                       if "main/install-daemon.ps1" in line)
+        self.assert_rejected("""
+            function Invoke-RestMethod($Uri) { Get-Content -Raw -LiteralPath $env:BOOTSTRAP }
+            function Invoke-WebRequest($Uri, $Headers, $OutFile) {
+                $base = 'https://api.github.com/repos/nathjw/agent-orchestrator/releases'
+                if ($Uri -eq "$($base)?per_page=100&page=1") { $file = 'releases.json' }
+                elseif ($Uri -eq "$base/1/assets?per_page=100&page=1") { $file = 'assets.json' }
+                else {
+                    $files = Get-Content -Raw assets.json | ConvertFrom-Json
+                    $file = ($files | Where-Object { $Uri -eq "$base/assets/$($_.id)" }).name
+                }
+                Copy-Item -LiteralPath $file -Destination $OutFile
+            }
+        """ + command + " -Foreground", "SHA-256 mismatch")
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows installer")
