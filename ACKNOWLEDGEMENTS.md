@@ -2,7 +2,6 @@
 
 Agent Orchestrator is an independently maintained hard fork of
 [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator).
-We started from [v0.15.3](https://github.com/OrchestratorInc/agent-orchestrator/tree/dec37bc9941e78cf1ebf1ada9e8028b1a2978555).
 
 **Copyright 2026 Untrivial**. The upstream team and its contributors created
 the core of this application. Their work includes the Electron workspace,

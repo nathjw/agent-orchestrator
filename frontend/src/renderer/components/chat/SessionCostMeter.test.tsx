@@ -57,7 +57,7 @@ describe("Claude session cost", () => {
 		show({ sessionId: "free-session" });
 		expect(await screen.findByLabelText("Session cost: $0.00 USD estimated")).toBeInTheDocument();
 	});
-	it("retains native reported cost with an older daemon", async () => {
+	it("retains native reported cost during a failed cost read", async () => {
 		get.mockResolvedValue({ response: { status: 404 } });
 		show({ usage: { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 1.75, currency: "USD" } });
 		expect(await screen.findByLabelText("Session cost: $1.75 USD estimated")).toBeInTheDocument();

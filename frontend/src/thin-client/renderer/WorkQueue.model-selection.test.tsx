@@ -49,7 +49,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	window.localStorage.clear();
 	api.get.mockResolvedValue({ data: {
-		autoMergeSupported: true, queue: { running: false, revision: 1 }, defaults,
+		queue: { running: false, revision: 1 }, defaults,
 		lanes: [{ id: "lane", name: "Main" }], items: [], hasMore: false,
 	} });
 	api.post.mockResolvedValue({ data: {} });
@@ -158,7 +158,7 @@ it.each(["implementation","planning","pr_review"] as const)("creates a %s queue 
  const previous=api.get.getMockImplementation();
  api.get.mockImplementation(async(path:string,...args:unknown[])=>{
   if(path==="/api/v1/task-types")return {data:{types:catalogue.map(type=>({type,eligibility:{requestedPrReview:type==="pr_review",autoMerge:type==="implementation"}}))}};
-  const result=await previous?.(path,...args);return {data:{...result.data,draftSupported:true}};
+  return previous?.(path,...args);
  });
  const {user,dialog}=await editor();
  await waitFor(()=>expect(dialog.getByRole("option",{name:"Planning"})).toBeEnabled());
@@ -186,7 +186,7 @@ it.each(["implementation","planning","pr_review"] as const)("creates a %s queue 
 
 
 it("saves an unset primary DeepSeek reviewer permission without granting Auto", async () => {
- api.get.mockResolvedValue({data:{autoMergeSupported:true,queue:{running:false,revision:1},defaults:{...defaults,reviewer:{harness:"opencode-v2",agentConfig:{model:"opencode-v2/default"}}},lanes:[{id:"lane",name:"Main"}],items:[],hasMore:false}});
+ api.get.mockResolvedValue({data:{queue:{running:false,revision:1},defaults:{...defaults,reviewer:{harness:"opencode-v2",agentConfig:{model:"opencode-v2/default"}}},lanes:[{id:"lane",name:"Main"}],items:[],hasMore:false}});
  const {user,dialog}=await editor();
  await user.selectOptions(dialog.getByLabelText("Reviewer harness"),"deepseek-harness");
  await waitFor(()=>expect(dialog.getByRole("button",{name:"Reviewer model"})).toHaveTextContent("Default model"));

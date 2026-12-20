@@ -20,8 +20,8 @@ import { ProjectRolePermissions } from "../../renderer/components/settings/Proje
 export type WorkItemSettings = components["schemas"]["WorkQueueSettings"];
 type Settings = WorkItemSettings;
 
-export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSupported,onValidityChange,showWorkflow=true,projectId}: {
- projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;autoMergeSupported:boolean;onValidityChange:(valid:boolean)=>void;
+export function WorkItemSettingsFields({settings,setSettings,hostId,onValidityChange,showWorkflow=true,projectId}: {
+ projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;onValidityChange:(valid:boolean)=>void;
 }) {
  const {settings:hostSettings}=useSettings(hostId);
  const project=useQuery({queryKey:["project",hostId,projectId],enabled:Boolean(projectId),queryFn:async()=>{const {data,error}=await clientForHost(hostId).GET("/api/v1/projects/{id}",{params:{path:{id:projectId!}}});if(error)throw error;if(data?.status!=="ok" || "resolveError" in data.project)throw new Error("Could not load project settings");return data.project;}});
@@ -62,7 +62,7 @@ export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSup
     <AdditionalReviewersEditor value={settings.additionalReviewers??[]} hostId={hostId} memoryDirectory={memoryDirectory} onValidityChange={setAdditionalValid} onChange={update=>setSettings(current=>{const additionalReviewers=update(current.additionalReviewers??[]);return {...current,additionalReviewers:additionalReviewers.length?additionalReviewers:undefined};})}/>
    </details>
   </>}
-  {implementation&&<div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input className="size-4 accent-primary" type="checkbox" checked={Boolean(settings.autoMerge)} disabled={!autoMergeSupported} onChange={event=>patch({autoMerge:event.target.checked})}/>Auto merge</label><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{autoMergeSupported?"Squash merge when ready. Keep this lane occupied until all PRs are merged.":"Update this host’s daemon to enable automatic merging."}</p></div>}
+  {implementation&&<div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input className="size-4 accent-primary" type="checkbox" checked={Boolean(settings.autoMerge)} onChange={event=>patch({autoMerge:event.target.checked})}/>Auto merge</label><p className="mt-1 text-xs leading-relaxed text-muted-foreground">Squash merge when ready. Keep this lane occupied until all PRs are merged.</p></div>}
  </SettingsSection>}
  </>;
 }

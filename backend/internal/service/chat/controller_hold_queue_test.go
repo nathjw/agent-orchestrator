@@ -126,9 +126,10 @@ func TestStalledPrimaryTurnReleasesQueuedWork(t *testing.T) {
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				return turnStateByText(t, s)["root"] == domain.TurnStateRunning
 			})
-			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 				Text: "automation", ClientMessageID: "c2", Origin: domain.MessageOriginAutomation,
-			}); err != nil {
+			})
+			if err != nil {
 				t.Fatalf("queue automation: %v", err)
 			}
 
@@ -144,9 +145,7 @@ func TestStalledPrimaryTurnReleasesQueuedWork(t *testing.T) {
 				assertTurnStaysQueued(t, h, "automation")
 				return
 			}
-			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				return turnStateByText(t, s)["automation"] != domain.TurnStateQueued
-			})
+			h.awaitTurnDispatch(t, queued.ID)
 			if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "automation" {
 				t.Fatalf("provider received %v, want the root prompt then the queued one", got)
 			}

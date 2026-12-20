@@ -26,7 +26,7 @@ beforeEach(() => {
 	inspections = [];
 	const defaults: UpdateStatus = {
 		hostId: "a", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "systemd",
-		checkedAt: 123, finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: false,
+		checkState: "idle", checkedAt: 123, finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: false,
 	};
 	status = {
 		a: defaults,
@@ -359,7 +359,7 @@ it("ignores late reads across a decision, a replaced address and removal, and de
 });
 
 it.each([
-	[403, "paired device"], [404, "no update API"], [426, "Incompatible API"], [503, "service unavailable"],
+	[403, "paired device"], [404, "Update status unavailable"], [426, "Incompatible API"], [503, "service unavailable"],
 ] as const)("handles HTTP %i without enabling controls or blocking the other host", async (code, message) => {
 	respond.mockResolvedValueOnce(Response.json({}, { status: code }));
 	render(<Desktop />);
@@ -446,14 +446,6 @@ it("separates status reads from fresh checks and isolates checks across hosts", 
 	expect(decisions.map(body => body.hostId)).toEqual(["a", "b"]);
 });
 
-it("keeps older update APIs usable without sending unsupported check requests", async () => {
-	render(<Desktop />);
-	await advance();
-	expect(controls().getByText(/Upgrade this daemon/)).toBeVisible();
-	expect(controls().getByRole("button", { name: "Check for updates now" })).toBeDisabled();
-	expect(apply()).toBeEnabled();
-	expect(decisions).toHaveLength(0);
-});
 
 it("shows a previous rollback and recovery advice alongside a failed check on first connection", async () => {
 	Object.assign(status.a, {
@@ -613,11 +605,10 @@ it("keeps an uncertain escalation distinct from the waiting request and verifies
 	expect(decisions).toHaveLength(2);
 });
 
-it("withdraws stale confirmations and offers no override for legacy or pinned hosts", async () => {
+it("withdraws stale confirmations and offers no override for pinned hosts or missing confirmation tokens", async () => {
 	saved = [alpha];
 	render(<Desktop />);
 	await advance();
-	expect(controls().getByText(/Upgrade the running daemon/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
 	status.a.forceToken = "first";
 	await advance(30_000);

@@ -217,7 +217,6 @@ func (s *Service) listWorkspaceProjectTree(ctx context.Context, rec domain.Sessi
 
 	prefixes := workspaceProjectPrefixes(rec.Metadata.WorkspacePath, rows)
 	childPrefixes := nonEmptyWorkspacePrefixes(prefixes)
-	defaultBranch := defaultBranchForProject(project, true)
 
 	row, prefix, repoDir, ok := workspaceProjectDirTarget(rec.Metadata.WorkspacePath, rows, dir)
 	if !ok {
@@ -227,14 +226,9 @@ func (s *Service) listWorkspaceProjectTree(ctx context.Context, rec domain.Sessi
 	if prefix == "" {
 		exclude = childPrefixes
 	}
-	baseRef := row.BaseRef
-	if strings.TrimSpace(baseRef) == "" {
-		// Compatibility for sessions created before per-repository base refs
-		// were persisted, mirroring listWorkspaceProjectFiles.
-		baseRef = defaultBranch
-	}
+
 	resolve := func(rctx context.Context) workspaceCompareTarget {
-		return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, baseRef)
+		return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, row.BaseRef)
 	}
 	entries, truncated, err := s.workspaceTreeChildrenCached(ctx, rec.ID, row.WorktreePath, prefix, exclude, repoDir, resolve)
 	if err != nil {
@@ -254,7 +248,7 @@ func (s *Service) listWorkspaceProjectTree(ctx context.Context, rec domain.Sessi
 				Name:       name,
 				Path:       childPrefix,
 				Type:       WorkspaceTreeDir,
-				HasChanges: s.workspaceProjectPrefixHasChanges(ctx, rec.ID, rows, prefixes, childPrefix, defaultBranch),
+				HasChanges: s.workspaceProjectPrefixHasChanges(ctx, rec.ID, rows, prefixes, childPrefix),
 			})
 		}
 		sortWorkspaceTreeEntries(entries)
@@ -299,18 +293,15 @@ func workspaceProjectDirTarget(root string, rows []domain.SessionWorktreeRecord,
 	return best, bestPrefix, bestRel, found
 }
 
-func (s *Service) workspaceProjectPrefixHasChanges(ctx context.Context, id domain.SessionID, rows []domain.SessionWorktreeRecord, prefixes map[string]string, targetPrefix, defaultBranch string) bool {
+func (s *Service) workspaceProjectPrefixHasChanges(ctx context.Context, id domain.SessionID, rows []domain.SessionWorktreeRecord, prefixes map[string]string, targetPrefix string) bool {
 	for _, row := range rows {
 		prefix, ok := prefixes[row.RepoName]
 		if !ok || prefix != targetPrefix {
 			continue
 		}
-		baseRef := row.BaseRef
-		if strings.TrimSpace(baseRef) == "" {
-			baseRef = defaultBranch
-		}
+
 		resolve := func(rctx context.Context) workspaceCompareTarget {
-			return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, baseRef)
+			return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, row.BaseRef)
 		}
 		_, changes, err := s.resolveWorkspaceChanges(ctx, id, row.WorktreePath, resolve)
 		if err != nil {

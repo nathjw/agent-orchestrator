@@ -175,9 +175,6 @@ async function startDesktop() {
 			pendingTrial = false;
 			if (windowsInstall && window) configureWindowsLaunch(window, windowsInstall);
 			window?.show();
-			// Older Windows monitors launch Electron with SW_HIDE, which
-			// can override the first show request on the upgrade to this build.
-			if (process.platform === "win32" && window && !window.isVisible()) window.show();
 		}
 		if (restored) {
 			await rm(snapshot, { force: true });

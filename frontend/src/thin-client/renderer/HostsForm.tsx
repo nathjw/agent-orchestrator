@@ -35,6 +35,11 @@ export function HostsForm({ hosts, navigation, onSaved, embedded = false }: { ho
 						...(password ? { password } : {}),
 					})
 				: await aoBridge.remotes.add({ label: label.trim(), url: url.trim(), password });
+			if (health === "device-limit")
+				throw new Error(
+					"This host has reached its device limit. Revoke an unused device on the host with ao remote-host devices revoke <id>. " +
+					"If you used a one-time code, run ao remote-host pair on the host and enter the new code before trying again.",
+				);
 			if (health !== "online")
 				throw new Error(`Host connection: ${health}. Check the address, SSH forward, and pairing credential.`);
 			reset();

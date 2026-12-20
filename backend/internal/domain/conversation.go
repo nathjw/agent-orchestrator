@@ -892,9 +892,7 @@ const (
 	ConversationEditRejectedInterfaceTransition ConversationEditRejectionKind = "interface_transition"
 	ConversationEditRejectedByProvider          ConversationEditRejectionKind = "provider_refused"
 	// ConversationEditRejectedProviderFailure records a generic local preparation
-	// failure when AO can prove provider dispatch never occurred. It also replays
-	// reservations settled by older builds that treated generic provider/transport
-	// errors as definitive.
+	// failure when AO can prove provider dispatch never occurred.
 	ConversationEditRejectedProviderFailure ConversationEditRejectionKind = "provider_failure"
 )
 

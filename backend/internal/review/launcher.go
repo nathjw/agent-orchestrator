@@ -167,7 +167,6 @@ type reviewerRuntime interface {
 	SendInput(ctx context.Context, handle ports.RuntimeHandle, input string) error
 	IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error)
 	IsExactSupervisedProcessAlive(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error)
-	HasSupervisedProcessRecord(ctx context.Context, handle ports.RuntimeHandle) (bool, error)
 	SendMessage(ctx context.Context, handle ports.RuntimeHandle, message string) error
 	GetOutput(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error)
 }
@@ -933,18 +932,6 @@ func (l *agentLauncher) Alive(ctx context.Context, handleID, launchID string) (b
 		ref := ports.SupervisedProcessRef{
 			SessionID: domain.SessionID(handleID),
 			LaunchID:  launchID,
-		}
-		tracked, err := l.runtime.HasSupervisedProcessRecord(ctx, handle)
-		if err != nil {
-			return false, err
-		}
-		if !tracked {
-			if probe, ok := l.runtime.(interface {
-				IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error)
-			}); ok {
-				return probe.IsUnsupervisedReviewerAlive(ctx, handle)
-			}
-			return l.runtime.IsChildAlive(ctx, handle)
 		}
 		return l.runtime.IsExactSupervisedProcessAlive(ctx, handle, ref)
 	}

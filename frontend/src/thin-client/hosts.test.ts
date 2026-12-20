@@ -28,7 +28,6 @@ function setup() {
 	const pair = vi.fn(async () => ({
 		kind: "paired" as const,
 		token: "aod_device-secret",
-		credential: "pairing-code" as const,
 	}));
 	const service = new ThinClientHosts(join(directory, "remotes.json"), registry, {
 		identity,
@@ -58,9 +57,7 @@ describe("manual thin-client hosts", () => {
 		expect(await readRemotes(join(directory, "remotes.json"))).toEqual([
 			expect.objectContaining({ password: "aod_device-secret" }),
 		]);
-		expect(JSON.parse(await readFile(join(directory, "remotes.json"), "utf8")).remotes[0]).not.toHaveProperty(
-			"accountUserId",
-		);
+		expect(await readFile(join(directory, "remotes.json"), "utf8")).not.toContain(input.password);
 	});
 
 	it("refuses an identity change and closes an existing proxy", async () => {
@@ -70,6 +67,14 @@ describe("manual thin-client hosts", () => {
 		identity.mockResolvedValue("different-host");
 		await expect(service.connect(input.url)).rejects.toThrow("identity changed");
 		expect(close).toHaveBeenCalledOnce();
+	});
+
+	it("leaves the host unsaved when the device limit prevents pairing", async () => {
+		const { service, pair, probe } = setup();
+		pair.mockResolvedValueOnce({ kind: "device-limit" } as never);
+		expect(await service.add(input)).toBe("device-limit");
+		expect(probe).not.toHaveBeenCalled();
+		expect(await service.list()).toEqual([]);
 	});
 
 	it("does not save an unauthorized credential or an incompatible host", async () => {

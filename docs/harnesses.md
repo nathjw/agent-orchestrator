@@ -18,9 +18,9 @@ The supported set is defined by `backend/internal/domain/harness.go` and the ada
 
 Install and authenticate harnesses on the daemon host. The desktop shows host readiness and models; it does not install or authenticate local executables. Runtime pins and adapter patches live in `runtime/acp` and its build scripts.
 
-Support for spawning a harness does not imply every interface transition, reviewer role, model option, or native handoff is supported. Use registry capabilities and daemon-returned model/effort metadata. Do not add guessed transitions or preserve retired harness IDs for historical display.
+Support for spawning a harness does not imply every interface transition, reviewer role, model option, or native handoff is supported. Use registry capabilities and daemon-returned model/effort metadata.
 
-Keep provider session identity and durable bindings for supported harnesses where needed for resume, cost accounting and handoff. Removing retired harness data must not destroy active supported sessions or their artifacts.
+Keep provider session identity and durable bindings for supported harnesses where needed for resume, cost accounting and handoff.
 
 Codex Chat exposes **Daybreak** as a provider setting in the composer menu.
 Type `/daybreak` to toggle it, `/daybreak on` or `/daybreak off` to set it,
@@ -371,8 +371,7 @@ failure can discard guidance before the model reads it.
 
 Steering supports text and resource links. Send images as a separate prompt.
 Full-history transfers retain their request checks and compaction restrictions.
-Reviewers and Terminal sessions keep their existing behavior. Exit and resume
-an older Chat provider once to load the new adapter.
+Reviewers and Terminal sessions keep their existing behavior.
 
 To exercise the installed harness with a local model fixture, run from
 `backend` with scratch state supplied by the test.

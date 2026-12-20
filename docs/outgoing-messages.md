@@ -1,8 +1,8 @@
 # Outgoing communication facts
 
-Messaging 2/6 records outgoing communication as existing `conversation_activities`
+The daemon records outgoing communication as `conversation_activities`
 rows: `kind = ao_action`, `detail.action = message.outgoing`, detail `version = 1`.
-The canonical outgoing source kind for the next read projection is
+The canonical outgoing source kind for the read projection is
 `conversation_activity`; its source ID is the activity's `id` (also its
 `providerItemId`). Read it in its owning conversation and daemon host. No command
 parsing, extra transport, message polling or provider work is involved.
@@ -10,8 +10,7 @@ parsing, extra transport, message polling or provider work is involved.
 The activity stays in the sender conversation selected at source creation, using
 the same project-narrative preference as `ConversationForSession`. Acceptance
 updates that row's detail/revision, preserving its sequence, creation time and
-branch. No row is manufactured when no sender conversation exists. Historical
-sources are not backfilled on migration or on later updates.
+branch. No row is manufactured when no sender conversation exists.
 
 ## Source identity mapping
 
@@ -29,10 +28,10 @@ and acceptance path; separate unkeyed calls remain distinct attempts. Native sen
 use the existing session-send handle. Transition replay retains its client message
 ID across mode changes.
 Agent-created initial Chat prompts use `spawn:<accepted-child-sessionId>`.
-They retain the opening task prompt's legacy `human` origin so failed-turn retry
+They retain the opening task prompt's `human` origin so failed-turn retry
 and consented usage-limit auto-resume remain available. Their structured metadata
 and sender fields record the actual agent author; consumers must use that
-provenance rather than infer authorship from the legacy origin alone. Recovery
+provenance rather than infer authorship from the origin alone. Recovery
 does not create another outgoing send or change the original acceptance evidence.
 Tracked deliveries use only the work activity, never a duplicate Chat/steer row.
 Different recipients and repeated intentional sends remain distinct.
@@ -121,12 +120,11 @@ Reports retain individual worker outgoing rows even when a daemon carrier batche
 them or piggybacks on human input; the human message is not an agent send.
 
 Human feedback, provider/native history, shell/help/inspection commands, quoted
-commands, metadata-free legacy rows and unsupported metadata versions create no
+commands, metadata-free rows and unsupported metadata versions create no
 outgoing rows. Direct-message, steer and transition sources missing a recipient
 session ID retain their source records, but skip the outgoing projection. Missing
 optional recipient metadata cannot make these projections abort the source
 transaction or advance the sender timeline; other lookup/admission errors still
 propagate normally.
 Requests rejected before a durable source or native attempt can be
-reserved retain their API error without inventing a sent event. This slice does
-not rewrite history or implement the unified read projection or Chat renderer.
+reserved retain their API error without inventing a sent event.

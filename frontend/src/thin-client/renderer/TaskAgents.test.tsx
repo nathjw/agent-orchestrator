@@ -122,7 +122,6 @@ const parent = {
 	provider: "opencode-v2",
 } as WorkspaceSession;
 let agents: Array<Record<string, unknown>>;
-let supported = true;
 function View({
 	session = parent,
 	hostId = "asb",
@@ -158,7 +157,6 @@ function setup(session?: WorkspaceSession, hostId = "asb") {
 }
 beforeEach(() => {
 
-	supported = true;
 	agents = [
 		{
 			id: "extra-2",
@@ -183,15 +181,12 @@ beforeEach(() => {
 		path.endsWith("terminal-history")
 			? { data: { output: "durable terminal transcript" } }
 			: {
-					response: { status: supported ? 200 : 501 },
-					data: supported
-						? {
-								agents: agents.map((agent) => ({
-									...agent,
-									activity: { ...(agent.activity as object) },
-								})),
-							}
-						: undefined,
+					data: {
+						agents: agents.map((agent) => ({
+							...agent,
+							activity: { ...(agent.activity as object) },
+						})),
+					},
 				},
 	);
 	mocks.patch.mockImplementation(
@@ -362,15 +357,7 @@ it("forks into another tab under the same task", async () => {
 	);
 });
 
-it("keeps older daemons and the orchestrator on their original tab controls", async () => {
-	supported = false;
-	setup();
-	await waitFor(() => expect(mocks.get).toHaveBeenCalled());
-	expect(
-		screen.queryByRole("button", { name: "Add task agent" }),
-	).not.toBeInTheDocument();
-	cleanup();
-	mocks.get.mockClear();
+it("skips the task agent roster for the orchestrator", async () => {
 	setup({ ...parent, kind: "orchestrator" });
 	await Promise.resolve();
 	expect(mocks.get).not.toHaveBeenCalled();

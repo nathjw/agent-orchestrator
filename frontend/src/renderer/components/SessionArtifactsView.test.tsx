@@ -28,10 +28,8 @@ vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 		queryFn: async () => (/\.(png|zip)$/.test(path) ? { binary: true, content: "" } : { content: `contents of ${path}`, editable: true, fileFingerprint: "fingerprint" }),
 	}),
 }));
-const { hostServesMediaVersionsMock } = vi.hoisted(() => ({ hostServesMediaVersionsMock: vi.fn(() => false) }));
 vi.mock("../hooks/useArtifactVersions", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useArtifactVersions")>()),
-	useHostServesMediaVersions: hostServesMediaVersionsMock,
 }));
 vi.mock("./ArtifactFileView", () => ({
 	ArtifactFileView: ({ feedbackRequestKey, initialEditing, onEditingChange, path, rawUrl, readOnly }: { feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; }) => (
@@ -488,17 +486,14 @@ describe("SessionArtifactsView", () => {
 		await vi.waitFor(() => expect(deleteArtifactMock).toHaveBeenCalledWith({ path: "notes.md", sessionId: "sess-1", hostId: undefined }));
 	});
 
-	it.each([true, false])("offers a remote image history after returning to the panel only when supported (%s)", async (supported) => {
+	it("offers remote image history after returning to the panel", async () => {
 		const image = galleryImage("chart.png");
-		hostServesMediaVersionsMock.mockReturnValue(supported);
 		renderView(<SessionArtifactsView hostId="remote-1" request={{ key: 1, path: "chart.png" }} session={session([image])} />);
 		expect(screen.getByRole("dialog", { name: "chart.png" })).toHaveClass("h-svh", "w-screen");
 		await userEvent.click(screen.getByRole("button", { name: "Return to panel" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "chart.png" }));
-		expect(Boolean(screen.queryByRole("menuitem", { name: "Version history" }))).toBe(supported);
-		expect(hostServesMediaVersionsMock).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, hostId: "remote-1", path: "chart.png" }));
-		hostServesMediaVersionsMock.mockReturnValue(false);
+		expect(screen.getByRole("menuitem", { name: "Version history" })).toBeVisible();
 	});
 
 	it("offers version history for text and local media files but not for another binary file", async () => {
@@ -634,7 +629,7 @@ describe("SessionArtifactsView", () => {
 
 	it.each([
 		{ location: "local", hostId: undefined, path: "chart.png", separators: 1, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", path: "chart.png", separators: 0, actions: ["Download", "Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", path: "chart.png", separators: 1, actions: ["Version history", "Download", "Delete artifact"] },
 		{ location: "local", hostId: undefined, path: "notes.md", separators: 2, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Delete artifact"] },
 		{ location: "remote", hostId: "remote-1", path: "notes.md", separators: 1, actions: ["Download", "Copy as Markdown", "Delete artifact"] },
 	])("separates only populated action groups for $location $path", async ({ hostId, path, separators, actions }) => {
@@ -872,7 +867,6 @@ it("keeps saved image preview, download and restore reachable for the navigated 
 	const post = vi.fn().mockResolvedValue({ data: { versions } });
 	const client = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: get, POST: post } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 	const download = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockResolvedValue({ status: "saved" });
-	hostServesMediaVersionsMock.mockReturnValue(true);
 	try {
 		const ui = () => <SessionArtifactsView hostId="remote-history" request={{ key: 1, path: first.path }}
 			session={{ ...session([first, image]), id: "image-owner", provider: "codex" }} />;
@@ -908,7 +902,7 @@ it("keeps saved image preview, download and restore reachable for the navigated 
 		await user.click(screen.getByRole("button", { name: /^chart.png/ }));
 		expect(screen.getByRole("dialog", { name: image.name })).toHaveClass("h-svh", "w-screen");
 	} finally {
-		client.mockRestore(); download.mockRestore(); hostServesMediaVersionsMock.mockReturnValue(false);
+		client.mockRestore(); download.mockRestore();
 	}
 });
 

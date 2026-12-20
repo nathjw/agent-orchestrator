@@ -103,7 +103,6 @@ func (c *NotificationsController) markAllRead(w http.ResponseWriter, r *http.Req
 		apispec.NotImplemented(w, r, "POST", "/api/v1/notifications/read-all")
 		return
 	}
-	// The body is optional: older clients POST nothing and mean "everything".
 	var req MarkAllNotificationsReadRequest
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -117,8 +116,7 @@ func (c *NotificationsController) markAllRead(w http.ResponseWriter, r *http.Req
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, MarkAllNotificationsReadResponse{
-		Notifications: []NotificationResponse{},
-		UpdatedCount:  updatedCount,
+		UpdatedCount: updatedCount,
 	})
 }
 

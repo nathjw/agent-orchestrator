@@ -92,10 +92,9 @@ export type AgentAccountProblem = { text: string; detail: string | null; actiona
 
 export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "problemKind" | "provider">, t: TFunction): AgentAccountProblem | null {
 	const detail = account.problem?.trim() || null;
-	if (!detail && !account.problemKind) return null;
+	if (!account.problemKind) return null;
 	const provider = agentAccountProviderNames[account.provider];
-	// A daemon from before problem kinds sends only the error text.
-	switch (account.problemKind ?? "unavailable") {
+	switch (account.problemKind) {
 		case "slow": return { text: t("settings.agentAccounts.problem.slow", { provider }), detail, actionable: false };
 		case "rate_limited": return { text: t("settings.agentAccounts.problem.rateLimited", { provider }), detail, actionable: false };
 		case "cli_missing": return { text: t("settings.agentAccounts.problem.cliMissing", { provider }), detail, actionable: true };

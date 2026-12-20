@@ -190,13 +190,9 @@ func (c *UsageController) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]CompactSessionUsageResponse, 0, len(items))
 	for _, item := range items {
-		var totalTokens int64
-		if item.ProcessedTokens != nil {
-			totalTokens = *item.ProcessedTokens
-		}
 		out = append(out, CompactSessionUsageResponse{
 			SessionID: item.SessionID, ProcessedTokens: item.ProcessedTokens,
-			TotalTokens: totalTokens, Incomplete: item.Incomplete,
+			Incomplete:    item.Incomplete,
 			EstimatedCost: estimatedCostResponse(item.EstimatedCost),
 		})
 	}

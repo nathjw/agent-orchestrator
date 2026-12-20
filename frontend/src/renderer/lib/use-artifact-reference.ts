@@ -80,7 +80,7 @@ export function useArtifactReference(reference: ResourceReference | undefined): 
 					params: { path: { sessionId: owner.sessionId }, query: { path: resource.path } }, signal,
 				});
 				if (error) throw new Error("Unable to resolve saved version");
-				if (!data?.versions.some(version => version.version === savedVersion) || (["image", "video", "audio", "pdf"].includes(resource.mediaType) && !data.mediaVersions)) return null;
+				if (!data?.versions.some(version => version.version === savedVersion)) return null;
 			}
 			const raw = owner.hostId === LOCAL_HOST ? artifact.rawUrl : await aoBridge.remotes.previewUrl(owner.hostId, owner.sessionId, artifact.rawUrl);
 			signal.throwIfAborted();

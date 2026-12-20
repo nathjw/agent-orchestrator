@@ -21,7 +21,6 @@ export interface Settings {
 	promptGuidance?: components["schemas"]["PromptGuidance"];
 	promptGuidanceDefaults?: components["schemas"]["PromptGuidance"];
 	memoryDirectory?: string;
-	workQueueDefaultsSupported?: boolean;
 	generalAgents?: components["schemas"]["AgentPreset"][];
 	harnessDefaults?: Record<string, HarnessDefault>;
 	/** Applies to sessions created from now on; never to an existing one. */
@@ -65,12 +64,10 @@ export function useSettings(hostId?: string, enabled = true) {
 				promptGuidance: data?.promptGuidance,
 				promptGuidanceDefaults: data?.promptGuidanceDefaults,
 				generalAgents: data?.generalAgents,
-				workQueueDefaultsSupported: data?.workQueueDefaultsSupported ?? false,
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
 				chatHarnesses: data?.chatHarnesses ?? [],
 				trackerIntakeEnabled: data?.trackerIntakeEnabled ?? false,
-				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
 			};

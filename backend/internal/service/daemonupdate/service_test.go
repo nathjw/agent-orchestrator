@@ -335,22 +335,6 @@ func TestCheckNowCoalescesAndPreservesSuccess(t *testing.T) {
 	require.Zero(t, other.Status().NextCheckAt())
 }
 
-func TestLegacyFailureIsNotASuccess(t *testing.T) {
-	c, f := setup(t)
-	now := time.Unix(12345, 0)
-	c.Now = func() time.Time { return now }
-	legacy := fmt.Sprintf(`{"Mode":"systemd","Current":"v1.9.0","CheckError":"Release check failed","CheckedAt":%d}`, now.UnixMilli())
-	require.NoError(t, c.Store.SaveDaemonUpdate(t.Context(), c.HostID, legacy, "", ""))
-	s := start(t, c)
-	require.Zero(t, s.Status().CheckedAt)
-	require.Equal(t, now.Add(15*time.Minute).UnixMilli(), s.Status().NextCheckAt())
-	require.Zero(t, f.checks)
-	now = now.Add(15 * time.Minute)
-	s.Step(t.Context())
-	require.Equal(t, 1, f.checks)
-	require.Equal(t, now.UnixMilli(), s.Status().CheckedAt)
-}
-
 func TestCheckNowWakesRunningDaemon(t *testing.T) {
 	c, f := setup(t)
 	s := start(t, c)
@@ -716,22 +700,6 @@ func TestRetryPreparationFailureAfterStoreRecovers(t *testing.T) {
 			require.NoError(t, restarted.Request(ctx, c.HostID, "later", f.offer.Tag, nil))
 		})
 	}
-}
-
-func TestGuestMigrationKeepsPolicyButDropsLegacyRequest(t *testing.T) {
-	ctx := t.Context()
-	c, f := setup(t)
-	old := State{Mode: "asb", Current: c.Installed.Tag, Phase: "deferred", Auto: true, Offered: f.offer, RequestID: "legacy"}
-	raw, err := json.Marshal(old)
-	require.NoError(t, err)
-	require.NoError(t, c.Store.SaveDaemonUpdate(ctx, c.HostID, string(raw), "", ""))
-	s, err := New(ctx, c)
-	require.NoError(t, err)
-	require.True(t, s.Status().Auto)
-	require.Equal(t, "idle", s.Status().Phase)
-	require.Equal(t, "interrupted", s.Status().LastResult)
-	require.Empty(t, s.Status().Offered.Tag)
-	require.Empty(t, s.Status().ForceToken)
 }
 
 func TestForceDoesNotFollowReplacedOffer(t *testing.T) {

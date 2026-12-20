@@ -139,8 +139,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	reusePublishedWorkspace := in.retry && in.record.Metadata.WorkspacePath != ""
 	if reusePublishedWorkspace {
 		if missing, _ := workspacePathMissing(in.record.Metadata.WorkspacePath); missing {
-			// A saved worktree that no longer exists (removed by hand, or left
-			// mid-move by an older build) is created again, with every step shown.
+			// Recreate missing worktrees and show each provisioning step.
 			reusePublishedWorkspace, in.record.ProvisionSteps = false, nil
 		}
 	}

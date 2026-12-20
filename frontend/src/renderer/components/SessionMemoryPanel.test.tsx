@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { toKanbanColumn } from "@aoagents/product-ui";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import type { SessionMemoryReading } from "../hooks/useSessionMemory";
 import { AppMemoryIndicator } from "./SessionMemoryPanel";
@@ -58,7 +57,7 @@ function session(id: string, title: string, activityState = "idle", lastActivity
 		workspaceName: "radic",
 		provider: "claude-code",
 		status: "idle",
-		kanbanColumn: toKanbanColumn(undefined, "idle"),
+		kanbanColumn: "building",
 		updatedAt: "2026-09-18T00:00:00Z",
 		activity: { state: activityState as "idle", lastActivityAt },
 		prs: [],

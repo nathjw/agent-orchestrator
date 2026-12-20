@@ -341,7 +341,6 @@ export const ChatComposer = memo(function ChatComposer({
 	sentMessages,
 	sentMessagesScope,
 	fileReferencesEnabled = false,
-	markdownAnnotationsEnabled = false,
 	parkUnsentSends = true,
 }: {
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
@@ -350,7 +349,6 @@ export const ChatComposer = memo(function ChatComposer({
 	/** The conversation branch `sentMessages` belongs to; changing it ends an open walk. */
 	sentMessagesScope?: string;
 	fileReferencesEnabled?: boolean;
-	markdownAnnotationsEnabled?: boolean;
 	/** Complete prepared annotation payload budget for the destination transport. */
 	focusRef?: Ref<ChatComposerHandle>;
 	onSend: (
@@ -1883,11 +1881,10 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 
-		if (((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) ||
-			(!markdownAnnotationsEnabled && (recoveringDelivery?.fileReferences ?? fileReferences).some(ref => ref.markdown || ref.comment))) {
-   setSendError("chat.draft.fileReferencesUnsupported");
-   return;
-  }
+		if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) {
+			setSendError("chat.draft.fileReferencesUnsupported");
+			return;
+		}
 		const sizeError = !recoveringDelivery && excerptSizeError(chatReferences, fileReferences);
 		if (sizeError) {
 			setSendError(sizeError);

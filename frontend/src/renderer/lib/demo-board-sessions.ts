@@ -21,6 +21,7 @@ export function demoBoardSessions(workspaceId: string): WorkspaceSession[] {
 			activity: { state: "active", lastActivityAt: demoUpdatedAt },
 			branch: "ao/demo-building",
 			id: "demo-building",
+			displayStatus: "Working",
 			kanbanColumn: "building",
 			status: "working",
 			title: "Implement auth flow",

@@ -26,7 +26,6 @@ type routedBackend interface {
 	ports.SupervisedProcessInspector
 	ports.ExactSupervisedProcessInspector
 	ports.RuntimeProcessRootInspector
-	ports.SupervisedProcessRecordInspector
 }
 
 type hybridRuntime struct {
@@ -42,7 +41,6 @@ var _ ports.StyledTerminalOutputReader = (*hybridRuntime)(nil)
 var _ ports.SupervisedProcessInspector = (*hybridRuntime)(nil)
 var _ ports.ExactSupervisedProcessInspector = (*hybridRuntime)(nil)
 var _ ports.RuntimeProcessRootInspector = (*hybridRuntime)(nil)
-var _ ports.SupervisedProcessRecordInspector = (*hybridRuntime)(nil)
 
 func newHybridRuntime(legacy, direct routedBackend, log *slog.Logger, platform string) *hybridRuntime {
 	if log == nil {
@@ -117,16 +115,6 @@ func (r *hybridRuntime) IsChildAlive(ctx context.Context, handle ports.RuntimeHa
 	return backend.IsChildAlive(ctx, raw)
 }
 
-func (r *hybridRuntime) IsUnsupervisedReviewerAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
-	backend, raw := r.route(handle)
-	if inspector, ok := backend.(interface {
-		IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error)
-	}); ok {
-		return inspector.IsUnsupervisedReviewerAlive(ctx, raw)
-	}
-	return backend.IsChildAlive(ctx, raw)
-}
-
 func (r *hybridRuntime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
 	backend, raw := r.route(ref.Handle)
 	ref.Handle = raw
@@ -195,11 +183,6 @@ func normalizeProcessRef(handle, raw ports.RuntimeHandle, ref ports.SupervisedPr
 		ref.SessionID = domain.SessionID(raw.ID)
 	}
 	return ref
-}
-
-func (r *hybridRuntime) HasSupervisedProcessRecord(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
-	backend, raw := r.route(handle)
-	return backend.HasSupervisedProcessRecord(ctx, raw)
 }
 
 // Restart preserves tmux's in-place restart behavior for every legacy handle.

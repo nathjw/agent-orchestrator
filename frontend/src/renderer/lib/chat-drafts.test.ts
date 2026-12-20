@@ -21,7 +21,6 @@ import {
 	finishChatInlineEditMutation,
 	getChatComposerMutation,
 	getChatInlineEditMutation,
-	loadChatSessionDraft,
 	markChatComposerDeliveryAccepted,
 	markChatInlineEditDeliveryAccepted,
 	parkChatComposerDelivery,
@@ -1476,35 +1475,4 @@ describe("unsent composer sends", () => {
 		storage.values.set(key, JSON.stringify({ ...stored, unsent: { ...stored.unsent, draft: undefined } }));
 		expect(readChatSessionDraft("keep", storage).unsent).toBeUndefined();
 	});
-});
-
-
-it.each([1, 2])("purges obsolete draft schema %i without restoring a pending send", (schemaVersion) => {
-	const storage = new MemoryStorage();
-	const scope = { sessionId: "retired-draft", incarnation: "current" };
-	writeChatComposerText(scope, "obsolete message", storage);
-	prepareChatComposerDelivery(scope, { kind: "send", composerText: "obsolete message", requestText: "obsolete message", attachments: [], clientMessageId: "retired-send" }, storage);
-	const [key, raw] = [...storage.values].find(([, value]) => value.includes('"composer"'))!;
-	storage.setItem(key, JSON.stringify({ ...JSON.parse(raw), schemaVersion }));
-	for (let attempt = 0; attempt < 2; attempt++) {
-		const result = loadChatSessionDraft(scope, storage);
-		expect(result.ok).toBe(true);
-		expect(result.draft.composer.text).toBe("");
-		expect(result.draft.composer.delivery).toBeUndefined();
-		expect(storage.getItem(key)).toBeNull();
-	}
-	expect(writeChatComposerText(scope, "new message", storage).ok).toBe(true);
-	expect(readChatSessionDraft(scope, storage).composer.text).toBe("new message");
-});
-
-it("refuses writes when obsolete draft removal cannot be proven", () => {
-	const storage = new MemoryStorage();
-	const scope = { sessionId: "failed-retired-purge", incarnation: "current" };
-	writeChatComposerText(scope, "obsolete message", storage);
-	const [key, raw] = [...storage.values].find(([, value]) => value.includes('"composer"'))!;
-	storage.setItem(key, JSON.stringify({ ...JSON.parse(raw), schemaVersion: 2 }));
-	vi.spyOn(storage, "removeItem").mockImplementation(() => undefined);
-	expect(loadChatSessionDraft(scope, storage).ok).toBe(false);
-	expect(writeChatComposerText(scope, "must not overwrite", storage).ok).toBe(false);
-	expect(JSON.parse(storage.getItem(key)!).composer.text).toBe("obsolete message");
 });

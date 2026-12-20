@@ -38,13 +38,10 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 		queryKey: reviewId ? ["review-cost", hostId ?? "local", reviewId] : ["session-cost", hostId ?? "local", sessionId],
 		enabled: canRead,
 		queryFn: async () => {
-			if (reviewId) return null;
 			const nativeRevision = native.current.revision;
-			const { data, error, response } = await clientForSessionHost(hostId).GET(
+			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/cost", { params: { path: { sessionId } } },
 			);
-			// Older daemon: retain the already-supported provider cost projection.
-			if (response.status === 404 || response.status === 501) return null;
 			if (error) throw error;
 			if (!data) throw new Error("Empty session cost response");
 			return { ...data, nativeRevision };
@@ -52,7 +49,7 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 		staleTime: 3_000,
 		// A cost-only update need not coincide with chat/activity invalidation
 		// (for example, while a shell waits), so keep its running fallback prompt.
-		refetchInterval: (q) => q.state.data?.supported === false || q.state.data === null ? false : running ? 1_000 : 30_000,
+		refetchInterval: (q) => q.state.data?.supported === false ? false : running ? 1_000 : 30_000,
 		retry: false,
 	});
 	const previous = useRef({ running, cost: usage?.cost, tokens: usage?.totalTokens });
@@ -61,7 +58,7 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 		previous.current = { running, cost: usage?.cost, tokens: usage?.totalTokens };
 		// Turn transitions and measured usage must not wait for the next poll.
 		// Claude's final USD reading can arrive just after completion.
-		if (canRead && query.data !== null && query.data?.supported !== false && (before.running !== running || before.cost !== usage?.cost || before.tokens !== usage?.totalTokens)) {
+		if (canRead && query.data?.supported !== false && (before.running !== running || before.cost !== usage?.cost || before.tokens !== usage?.totalTokens)) {
 			void query.refetch({ cancelRefetch: false });
 		}
 	}, [canRead, running, usage?.cost, usage?.totalTokens, query.data, query.refetch]);

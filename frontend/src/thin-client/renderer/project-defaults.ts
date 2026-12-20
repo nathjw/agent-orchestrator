@@ -109,8 +109,6 @@ export async function resolveRemoteModels(
 	const client = clientForHost(hostId);
 	const { data: settings, error } = await client.GET("/api/v1/settings");
 	if (error) throw apiErrorException(error);
-	if (config.workQueueDefaults && !settings?.workQueueDefaultsSupported)
-		throw new Error("Update this host’s daemon to save work item defaults.");
 	const catalogs = new Map<string, Promise<AgentModelCatalog>>();
 	const role = async (agent: string | undefined, tuning: AgentConfig | undefined) => {
 		const disabled = agent ? (settings?.harnessDefaults?.[agent]?.disabledModels ?? []) : [];

@@ -1,4 +1,4 @@
-import { isDisplayStatus, isKanbanColumn } from "./session-models";
+import { isDisplayStatus } from "./session-models";
 import type {
 	DisplayStatus,
 	KanbanColumn,
@@ -130,13 +130,6 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Terminated: "displayStatus.terminated",
 };
 
-/**
- * Translates the daemon's `displayStatus` phrase for the current locale. A
- * phrase this build does not recognize yet (a newer daemon added one before
- * the frontend shipped a translation for it) falls back to the raw English
- * text the API guarantees is already renderable, exactly as an older client
- * without this lookup would show it.
- */
 export function getDisplayStatusLabel(
 	displayStatus: string,
 	translate: ProductUITranslator = defaultProductUITranslator,
@@ -345,33 +338,6 @@ export const boardKanbanColumnOrder: KanbanColumn[] = [
 	"needs_review",
 	"ready",
 ];
-
-/**
- * Resolve the lane a session belongs in. The daemon derives the column from
- * durable delivery facts and clients render what it sends; this only fills the
- * gap when the field is absent or unrecognized.
- *
- * The fallback keeps the placement the session already had. A daemon that
- * predates `kanbanColumn` still reports `status`, and mapping that through the
- * attention zone reproduces exactly the lane the board used before the column
- * existed — so a mixed-version upgrade leaves cards where the user last saw
- * them instead of collapsing every live session into the leftmost lane.
- */
-export function toKanbanColumn(column: string | undefined, status: SessionStatus): KanbanColumn {
-	if (column && isKanbanColumn(column)) return column;
-	switch (attentionZone(status)) {
-		case "merge":
-			return "ready";
-		case "action":
-			return "needs_review";
-		case "pending":
-			return "validating";
-		case "done":
-			return "archive";
-		case "working":
-			return "building";
-	}
-}
 
 export type KanbanColumnView = {
 	column: KanbanColumn;

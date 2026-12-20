@@ -3,18 +3,7 @@
 For a fresh install, follow the [quick start](https://github.com/nathjw/agent-orchestrator#readme).
 Use the steps below for a specific version or a manual update.
 
-## Updating after the repository move
-
 The installers require release feeds published as `nathjw/agent-orchestrator`.
-Wait for a stable release with that publisher before switching an existing install.
-
-- **Managed desktop** — If `~/.ao/client/install.json` names the previous owner,
-  quit the app and move `~/.ao/client` and its application shortcut aside.
-  Keep `~/.ao/thin-client` in place to preserve your settings and pairings.
-  Reinstall using the same access mode, either [public](https://github.com/nathjw/agent-orchestrator#readme)
-  or [GitHub CLI](#private-downloads-and-existing-desktop-installs).
-- **Managed systemd daemon** — Run the [manual update](#linux-x64-daemon)
-  once so future update checks use the new repository.
 
 ## Desktop
 
@@ -93,7 +82,7 @@ On Windows, open **Agent Orchestrator** from Start or use
 `%USERPROFILE%\.ao\client\launch.exe` for a shortcut that follows updates
 without opening a console. If an existing taskbar pin points into `releases`,
 unpin it once, open the updated client from Start and pin the running window
-again. Earlier releases that lack the GUI launcher use `launch.cmd`.
+again.
 
 The client checks the archive size and SHA-256 against the feed and sidecars,
 then validates the extracted build before activation. The client writes and
@@ -125,8 +114,7 @@ update command instead.
 ```
 
 For a fresh install, omit `--update` from either command. To select a specific
-release, add `--version TAG` before the closing `)`. The `v0.1.0-rc.3` preview
-supports fresh installs only.
+release, add `--version TAG` before the closing `)`.
 
 Use **Settings → Remote hosts → Check for updates now** for a paired daemon.
 The daemon checks every 30 minutes and retries failures after 15 minutes.
@@ -148,11 +136,10 @@ hosts, `loginctl enable-linger "$USER"` keeps that manager running across logout
 
 `--update` uses the existing `~/.ao/local-host` and `ao-host.service`. Keep
 the authenticated endpoint disabled or loopback-only. A local source deployment
-pins the installation to source. To switch it or a legacy service to releases,
+pins the installation to source. To switch it to releases,
 replace `--update` with `--adopt` once. The service must already use this
 installation's launcher or current daemon and `KillMode=process`. Adoption
-keeps the unit, CLI wrapper, data, sessions and paired devices. Earlier previews
-without the helper support fresh installation only.
+keeps the unit, CLI wrapper, data, sessions and paired devices.
 
 Use `--foreground` on a fresh install for an external supervisor. Run
 `~/.ao/local-host/ao daemon` under that supervisor and manage updates there.

@@ -346,7 +346,6 @@ def install():
             require(not os.path.lexists(destination), f"Refusing existing release {destination}")
             package.rename(destination)
             try:
-                # Older launchers only accept stable tags. Refresh before activation.
                 (scratch / "launch").replace(root / "launch")
                 pointer.replace(root / "versions")
             except OSError:

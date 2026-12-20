@@ -139,13 +139,12 @@ export function useTaskAgents(
 		retry: false,
 		refetchInterval: 2000,
 		queryFn: async () => {
-			const { data, error, response } = await clientForSessionHost(hostId).GET(
+			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/task-agents",
 				{ params: { path: { sessionId: session!.id } } },
 			);
-			if (response?.status === 404 || response?.status === 501) return null;
 			if (error) throw error;
-			if (!data?.agents) return null;
+			if (!data?.agents) throw new Error("Unable to load task agents.");
 			return Promise.all(data.agents.map(async (agent) => ({
 				...agent,
 				artifactFiles: await Promise.all((agent.artifactFiles ?? []).map(async (artifact) => ({
@@ -158,7 +157,7 @@ export function useTaskAgents(
 			})));
 		},
 	});
-	const agents = query.data ?? undefined;
+	const agents = query.data;
 	const hasAgent = useCallback((id: string) => agents?.some((agent) => agent.id === id) ?? false, [agents]);
 	const select = useCallback((id: string) => {
 		setSelected(id);

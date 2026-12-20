@@ -1,7 +1,6 @@
 # Message metadata v1
 
-This is the producer contract for the messaging series. It adds facts to existing
-records; it does not add a message ledger, delivery projection, or new Chat cards.
+Producers record structured facts about message authorship, purpose and delivery.
 Full text, attachments, native prompt blocks, queue priority and notification policy
 remain separate and retain their existing behavior.
 
@@ -22,8 +21,7 @@ Replay forwards both with the existing client message ID and sender/authorship
 fields, including after restart, acknowledgement retry, or rollback to the source
 interface. For direct sends without a producer envelope, the Chat relay resolves
 identities when it records the conversation message; those names describe that
-capture time, not the earlier outbox enqueue. Legacy outbox rows have empty fields
-and are never classified from their body text.
+capture time, not the earlier outbox enqueue.
 
 | Field | Meaning |
 | --- | --- |
@@ -119,20 +117,14 @@ receipts, native acceptance and report outbox facts remain separate. Display que
 and processing times together only when each is recorded with valid provenance.
 Never substitute current time, a report's creation time or an unrelated turn time.
 
-## Absent data and handoff
+## Absent data
 
-Legacy rows stay empty: there is no history rewrite or timestamp/name backfill.
-Missing/invalid metadata has no structured classification. Unknown future version,
-source and intent strings remain readable; consumers must fall back to original
-text and may not assume they understand a newer contract. New authored inputs
-reject unsupported intents. Raw persisted JSON remains available for future code.
+Messages without valid metadata display their original text. Authored inputs
+reject unsupported intents. A spawn captures its recipient snapshot when its
+target is bound. See [outgoing communication facts](outgoing-messages.md) and
+[message presentation](message-presentation.md).
 
-Messaging 2/6 now records outgoing facts using the existing activity machinery;
-see [outgoing communication facts](outgoing-messages.md). Messaging 3/6 adds the [conversation read projection](message-presentation.md).
-The compact Chat presentation remains for later slices. A spawn captures its recipient snapshot atomically when its target is bound. Legacy reports have no creation-time name snapshot. Caller-generated
-reply associations beyond existing work callbacks are not added in this slice.
-
-## Specialized content (Messaging 5/6)
+## Specialized content
 
 Optional producer-owned v1 fields live in the existing metadata JSON; no migration,
 backfill or history rewrite is needed:

@@ -45,7 +45,7 @@ export function sortedChecks(checks: Check[]): Check[] {
  */
 export function PRLabelsAndReviewers({ pr }: { pr: SessionPRSummary }) {
 	const { t } = useTranslation();
-	// Details are absent until the observer loads them, and from older daemons.
+	// Details are absent until the observer loads them.
 	const labels = pr.labels ?? [];
 	const reviewers = pr.requestedReviewers ?? [];
 	if (labels.length === 0 && reviewers.length === 0) return null;

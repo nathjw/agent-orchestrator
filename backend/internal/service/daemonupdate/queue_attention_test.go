@@ -81,7 +81,7 @@ func archivedUpdate(t *testing.T, force bool) {
 	require.NoError(t, st.AppendAssistantDelta(ctx, "chat", "answer", "provider", "Handled", "response", now))
 	require.NoError(t, st.SettleTurn(ctx, "chat", "provider", domain.TurnStateCompleted, "", now))
 
-	// Reproduce the persisted state of an older daemon, bypassing new cancellation cleanup.
+	// Exercise persisted state before cancellation cleanup.
 	item.State, item.Phase, item.Outcome, item.CancelRequested = "completed", "completed", "cancelled", true
 	item.CompletedAt, item.UpdatedAt = &now, now
 	item.Error = "Manual intervention required: separate input failed"

@@ -34,10 +34,9 @@ const member = "/api/v1/projects/{projectId}/task-groups/{groupId}";
 const groupsKey = (hostId: string, projectId: string) => ["task-groups", hostId, projectId];
 
 export async function loadTaskGroups(hostId: string, projectId: string) {
-  const { data, error, response } = await clientForSessionHost(hostId).GET(collection, {
+  const { data, error } = await clientForSessionHost(hostId).GET(collection, {
     params: { path: { projectId } },
   });
-  if (response?.status === 404 || response?.status === 501) return null;
   if (error || !Array.isArray(data?.groups)) throw new Error(error?.message);
   return data.groups.filter((group) => group.projectId === projectId);
 }
@@ -72,7 +71,7 @@ export async function refreshGroupSelection(
     staleTime: 0,
     retry: false,
   });
-  if (!groups || !source?.sourceId) return;
+  if (!source?.sourceId) return;
   const { data, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", {
     params: { path: { sessionId: source.sourceId } },
   });

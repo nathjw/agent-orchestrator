@@ -749,7 +749,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 		() => draftOwner ?? ({
 			sessionId: uiSessionId,
 			// Live surfaces carry the daemon-created session timestamp. Snapshot-only
-			// fixtures retain the legacy logical scope for deterministic previews.
+			// fixtures retain the logical scope for deterministic previews.
 			incarnation: session?.createdAt ?? uiSessionId,
 		}),
 		[draftOwner, session?.createdAt, uiSessionId],
@@ -761,7 +761,7 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 
 	useLayoutEffect(() => {
 		// Snapshot-only previews have no daemon session incarnation to arbitrate.
-		// Their legacy logical scope remains isolated to fixture/demo surfaces.
+		// Their logical scope remains isolated to fixture/demo surfaces.
 		if (!session?.createdAt && !draftOwner) {
 			setActivation({ key: scopeKey, state: "active" });
 			return;
@@ -2431,8 +2431,7 @@ function ChatWorkspaceContent({
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
 										validateSend={validateSend}
-						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
-						markdownAnnotationsEnabled={Boolean(snapshot.supportsMarkdownAnnotations)}
+						fileReferencesEnabled={fileReferencesEnabled}
 										sentMessages={sentMessages}
 										sentMessagesScope={`${snapshot.conversationId}:${snapshot.activeBranchId ?? ""}`}
 										draftSeed={composerDraftSeed}
@@ -2809,13 +2808,6 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
 /**
  * What belongs in a conversation, as opposed to what the provider happens to emit.
  *
- * Two kinds are dropped:
- *
- *   - usage. The daemon now projects it as current state on the snapshot rather
- *     than as a timeline entry, so this filter is a guard for conversations
- *     recorded by an older build whose usage rows are still on disk. Rendering one
- *     row per report is what buried the actual conversation; it lives in the
- *     header meter instead.
  *   - reasoning in the ordinary desktop. The thin build retains provider-supplied
  *     text for its thinking disclosure, while empty reasoning stays hidden.
  *     A subagent launch is the exception: ACP files Claude's `Agent` tool as

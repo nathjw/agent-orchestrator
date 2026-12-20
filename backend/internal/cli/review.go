@@ -62,8 +62,8 @@ type listReviewsResponse struct {
 // reports whether a new pass started, and the runs name which reviewer and
 // commit it covers.
 type triggerReviewResponse struct {
-	Requested         *domain.ReviewRequest `json:"requested,omitempty"`
 	Created           bool                  `json:"created"`
+	Requested         *domain.ReviewRequest `json:"requested,omitempty"`
 	AutoInjectEnabled bool                  `json:"autoInjectEnabled"`
 	Runs              []reviewRun           `json:"runs"`
 	Reviews           []reviewState         `json:"reviews"`
@@ -462,8 +462,6 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 		return err
 	}
 	if !res.Created {
-		// Only reachable from an older daemon that ignores the same-commit
-		// policy; a current daemon answers 409 instead.
 		_, err := fmt.Fprintf(out, "reused the existing review for %s\n", session)
 		return err
 	}

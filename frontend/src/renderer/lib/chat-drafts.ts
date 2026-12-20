@@ -518,8 +518,6 @@ function invalidateAcceptedDraftMutation(scope: ChatDraftScopeInput, kind: Draft
 }
 
 function storageKey(sessionId: string): string {
-	// A stable key lets startup and reads purge retired formats rather than
-	// orphaning their pending messages under an old versioned key.
 	return `ao.chat.draft:${encodeURIComponent(sessionId)}`;
 }
 
@@ -581,16 +579,10 @@ function storedDraftIncarnation(raw: string | null, sessionId: string): string |
 }
 
 function isStrictlyNewerIncarnation(
-	sessionId: string,
 	candidate: string,
 	current: string,
 ): boolean {
 	if (candidate === current) return false;
-	// The production incarnation is the daemon's createdAt. A legacy renderer used
-	// the logical session id itself; an authoritative createdAt may replace that
-	// sentinel, but the sentinel may never replace an already-dated incarnation.
-	if (current === sessionId) return candidate !== sessionId;
-	if (candidate === sessionId) return false;
 	const candidateTime = Date.parse(candidate);
 	const currentTime = Date.parse(current);
 	return Number.isFinite(candidateTime) &&
@@ -683,7 +675,7 @@ export function activateChatDraftScope(
 				: { ok: false, reason: "storage" };
 		}
 	}
-	if (!isStrictlyNewerIncarnation(scope.sessionId, scope.incarnation, previousIncarnation)) {
+	if (!isStrictlyNewerIncarnation(scope.incarnation, previousIncarnation)) {
 		return { ok: false, reason: "obsolete" };
 	}
 	const activating: ChatDraftScopeLease = {
@@ -915,22 +907,9 @@ export function loadChatSessionDraft(
 		"incarnation" in parsed &&
 		(parsed as { incarnation?: unknown }).incarnation !== scope.incarnation
 	) return { ok: false, draft: empty };
-	if (parsed && typeof parsed === "object" && "schemaVersion" in parsed &&
-		typeof parsed.schemaVersion === "number" && parsed.schemaVersion < CHAT_DRAFT_SCHEMA_VERSION) {
-		// Retired draft formats are deleted, never upgraded into a retryable send.
-		const key = storageKey(scope.sessionId);
-		try {
-			storage.removeItem(key);
-			if (storage.getItem(key) !== null) return { ok: false, draft: empty };
-		} catch {
-			return { ok: false, draft: empty };
-		}
-		purgeDraftRuntimes(scope.sessionId);
-		return { ok: true, draft: empty };
-	}
- return {
-  ok: true,
-  draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
+	return {
+		ok: true,
+		draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
 	};
 }
 
@@ -1135,7 +1114,7 @@ export function markChatComposerDeliveryAccepted(
 
 /**
  * Restore a definitively refused draft, or keep its delivery beside newer input
- * for retry. Legacy sends and steers only lose their delivery journal.
+ * for retry. In-place sends and steers only lose their delivery journal.
  */
 export function clearRejectedChatComposerDelivery(
 	scope: ChatDraftScopeInput,

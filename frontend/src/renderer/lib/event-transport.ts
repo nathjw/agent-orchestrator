@@ -87,19 +87,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let retryTimer: ReturnType<typeof setTimeout> | undefined;
 			let source: EventSource | undefined;
 			let sourceBaseUrl: string | undefined;
-			// Base URL of a daemon that rejected ?after=latest (built before the cursor
-			// existed). Its stream connects without one, replaying history as before.
-			let cursorUnsupportedBaseUrl: string | undefined;
-			const probeCursorSupport = (baseUrl: string, url: string) => {
-				const controller = new AbortController();
-				void fetch(url, { signal: controller.signal })
-					.then((response) => {
-						if (response.status === 400) cursorUnsupportedBaseUrl = baseUrl;
-					})
-					.catch(() => undefined)
-					// A supporting daemon answers with an open stream; do not keep it.
-					.finally(() => controller.abort());
-			};
 			const stopPersistingRemoteCache = persistRemoteCache(queryClient);
 			let disposed = false;
 			type RemoteConnection = {
@@ -579,16 +566,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					// whole change_log (up to 100k rows under retention) on every connect,
 					// although onopen already refreshes everything below. The daemon then
 					// sends a cursor id, so the browser's own reconnect replays only the gap.
-					// A daemon from before the cursor existed answers 400; that base URL
-					// falls back to the cursorless stream (see probeCursorSupport).
 					const streamUrl = `${eventStreamBaseUrl(baseUrl)}/api/v1/events`;
-					const useCursor = cursorUnsupportedBaseUrl !== baseUrl;
-					source = new EventSource(useCursor ? `${streamUrl}?after=latest` : streamUrl);
+					source = new EventSource(`${streamUrl}?after=latest`);
 					const connectedSource = source;
-					let opened = false;
 					source.onopen = () => {
 						if (disposed || source !== connectedSource) return;
-						opened = true;
 						healthAttempt += 1;
 						retries = 0;
 						setEventsConnectionState("connected");
@@ -602,8 +584,6 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// of looping silently against a dead daemon.
 						setEventsConnectionState("disconnected");
 						if (source?.readyState === EVENTSOURCE_CLOSED) {
-							// Closed before it ever opened: maybe this daemon rejects the cursor.
-							if (!opened && useCursor) probeCursorSupport(baseUrl, `${streamUrl}?after=latest`);
 							scheduleRetry();
 						}
 						const attempt = ++healthAttempt;

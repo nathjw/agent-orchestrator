@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -53,33 +52,29 @@ var getenv = os.Getenv
 // Options configures a tmux Runtime. Every field has a sensible default (see
 // New), so the zero value is usable.
 type Options struct {
-	Binary       string        // default configured/bundled/system tmux resolution
-	LegacyBinary string        // default system tmux from PATH when SocketName is set; used only for pre-private-socket sessions
-	SocketName   string        // default $AO_TMUX_SOCKET_NAME; empty uses tmux's machine-wide default socket
-	Shell        string        // default $SHELL else /bin/sh
-	Timeout      time.Duration // default 5s
-	ChunkSize    int           // default 16*1024
-	EnterDelay   time.Duration // pause after pasting a non-empty message before pressing Enter; default defaultEnterDelay. Conpty already does this (ptyInputEnterDelay); tmux lacked it, so a large multiline paste could absorb the trailing Enter and leave the prompt unsubmitted (issue #2342).
-	ReapGrace    time.Duration // grace between SIGTERM and SIGKILL when reaping a pane's leftover background processes on Destroy; default defaultReapGrace.
-	EnvDir       string        // where launch environment files are written; default <AO data dir>/runtime-env (see launchEnvDir)
+	Binary     string        // default configured/bundled/system tmux resolution
+	SocketName string        // default $AO_TMUX_SOCKET_NAME; empty uses tmux's machine-wide default socket
+	Shell      string        // default $SHELL else /bin/sh
+	Timeout    time.Duration // default 5s
+	ChunkSize  int           // default 16*1024
+	EnterDelay time.Duration // pause after pasting a non-empty message before pressing Enter; default defaultEnterDelay. Conpty already does this (ptyInputEnterDelay); tmux lacked it, so a large multiline paste could absorb the trailing Enter and leave the prompt unsubmitted (issue #2342).
+	ReapGrace  time.Duration // grace between SIGTERM and SIGKILL when reaping a pane's leftover background processes on Destroy; default defaultReapGrace.
+	EnvDir     string        // where launch environment files are written; default <AO data dir>/runtime-env (see launchEnvDir)
 }
 
 // Runtime runs agent sessions inside tmux sessions, driving them via the tmux
 // CLI. It implements ports.Runtime.
 type Runtime struct {
-	binary         string
-	legacyBinary   string
-	socketName     string
-	shell          string
-	timeout        time.Duration
-	chunkSize      int
-	enterDelay     time.Duration
-	reapGrace      time.Duration
-	envDir         string
-	runner         runner
-	reapSessions   func(ctx context.Context, pids []int, grace time.Duration)
-	socketMu       sync.RWMutex
-	sessionSockets map[string]string
+	binary       string
+	socketName   string
+	shell        string
+	timeout      time.Duration
+	chunkSize    int
+	enterDelay   time.Duration
+	reapGrace    time.Duration
+	envDir       string
+	runner       runner
+	reapSessions func(ctx context.Context, pids []int, grace time.Duration)
 }
 
 var _ ports.Runtime = (*Runtime)(nil)
@@ -314,31 +309,17 @@ func New(opts Options) *Runtime {
 	if socketName == "" {
 		socketName = strings.TrimSpace(getenv("AO_TMUX_SOCKET_NAME"))
 	}
-	legacyBinary := opts.LegacyBinary
-	if socketName == "" {
-		legacyBinary = binary
-	} else if legacyBinary == "" {
-		// Sessions created before AO introduced its private socket were started by
-		// the machine tmux from PATH. Use that matching client for the legacy
-		// default socket: tmux's client/server protocol is not guaranteed across
-		// versions, so AO's pinned bundled client may be unable to adopt them.
-		if systemTmux, err := exec.LookPath("tmux"); err == nil {
-			legacyBinary = systemTmux
-		}
-	}
 	return &Runtime{
-		binary:         binary,
-		legacyBinary:   legacyBinary,
-		socketName:     socketName,
-		shell:          shellPath,
-		timeout:        timeout,
-		chunkSize:      chunkSize,
-		enterDelay:     enterDelay,
-		reapGrace:      reapGrace,
-		envDir:         opts.EnvDir,
-		runner:         execRunner{},
-		reapSessions:   killSessionsByPID,
-		sessionSockets: make(map[string]string),
+		binary:       binary,
+		socketName:   socketName,
+		shell:        shellPath,
+		timeout:      timeout,
+		chunkSize:    chunkSize,
+		enterDelay:   enterDelay,
+		reapGrace:    reapGrace,
+		envDir:       opts.EnvDir,
+		runner:       execRunner{},
+		reapSessions: killSessionsByPID,
 	}
 }
 
@@ -380,7 +361,6 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 			ports.RuntimeCleanupNotAttempted,
 		)
 	}
-	r.rememberSessionSocket(id, r.socketName)
 	handle := ports.RuntimeHandle{ID: id}
 	if err := r.verifyPaneWorkingDirectory(ctx, id, cfg.WorkspacePath); err != nil {
 		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, err)
@@ -460,7 +440,7 @@ func (r *Runtime) Restart(ctx context.Context, handle ports.RuntimeHandle, cfg p
 		return ports.RuntimeHandle{}, err
 	}
 	launchCmd := buildLaunchCommand(cfg, envFile)
-	if _, err := r.runForSession(ctx, id, respawnPaneArgs(id, cfg.WorkspacePath, r.shell, launchCmd)...); err != nil {
+	if _, err := r.run(ctx, respawnPaneArgs(id, cfg.WorkspacePath, r.shell, launchCmd)...); err != nil {
 		_ = os.Remove(envFile)
 		return ports.RuntimeHandle{}, fmt.Errorf("tmux runtime: restart session %s: %w", id, err)
 	}
@@ -504,7 +484,7 @@ func (r *Runtime) verifyPaneWorkingDirectory(ctx context.Context, id, want strin
 			case <-time.After(paneCwdVerifyRetryDelay):
 			}
 		}
-		out, err := r.runForSession(ctx, id, paneCurrentPathArgs(id)...)
+		out, err := r.run(ctx, paneCurrentPathArgs(id)...)
 		if err != nil {
 			// A later transient probe failure (e.g. a one-off tmux CLI hiccup)
 			// must not overwrite an already-observed cwd mismatch: the mismatch
@@ -546,44 +526,30 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 	// not block the kill-session below.
 	sessionIDs := r.paneSessionIDs(ctx, id)
 
-	// Re-assert detach-on-destroy immediately before kill-session too. This is
-	// belt-and-suspenders alongside enforceDetachOnDestroy (which now covers
-	// the same guard at legacy-socket adoption time, before Attach can ever
-	// reach the session — see socketForSession): Create also sets this for
+	// Re-assert detach-on-destroy immediately before kill-session. Create sets this for
 	// every session it starts (see setDetachOnDestroyOnArgs), but re-asserting
 	// here costs one extra call and catches the option ever having been
 	// changed back in between. Fail closed on any other error: kill-session
 	// must not run while the guard is unconfirmed, because a session that dies
 	// with detach-on-destroy still off can hand AO's terminal, and its input,
 	// to one of the user's own sessions (issue #4223).
-	if out, setErr := r.runForSession(ctx, id, setDetachOnDestroyOnArgs(id)...); setErr != nil && !confirmedAbsentOutput(setErr, string(out)) {
+	if out, setErr := r.run(ctx, setDetachOnDestroyOnArgs(id)...); setErr != nil && !confirmedAbsentOutput(setErr, string(out)) {
 		return fmt.Errorf("tmux runtime: set detach-on-destroy %s: %w", id, setErr)
 	}
 
-	out, err := r.runForSession(ctx, id, killSessionArgs(id)...)
+	out, err := r.run(ctx, killSessionArgs(id)...)
 	// Reap regardless of the kill-session result: orphaned children outlive the
 	// session, so they must be cleaned up even when the session was already
 	// gone (a benign double-kill).
 	r.reapSessions(ctx, sessionIDs, r.reapGrace)
 
 	if err != nil {
-		// Only confirmed session/server/socket absence is safe to read as
-		// "already gone" (see confirmedAbsentOutput). A transient failure here
-		// (connection refused, protocol mismatch, unexpected server exit) does
-		// not prove kill-session actually ran: treating it as success used to
-		// forget the socket mapping and return nil, so a caller could mark the
-		// session terminated and delete its worktree while the session, and
-		// its detach-on-destroy guard, might still be alive. Returning the
-		// error instead, and leaving the socket mapping intact, keeps this
-		// retryable: a caller that calls Destroy again finds the same cached
-		// socket rather than re-running discovery from scratch.
+		// Only confirmed session/server/socket absence is safe to treat as success.
 		if confirmedAbsentOutput(err, string(out)) {
-			r.forgetSessionSocket(id)
 			return nil
 		}
 		return fmt.Errorf("tmux runtime: destroy session %s: %w", id, err)
 	}
-	r.forgetSessionSocket(id)
 	return nil
 }
 
@@ -593,7 +559,7 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 // any error (including a missing session) or unparseable line yields no ids,
 // and pids <= 1 are skipped so we never signal init or the "current session".
 func (r *Runtime) paneSessionIDs(ctx context.Context, id string) []int {
-	out, err := r.runForSession(ctx, id, listPanePIDsArgs(id)...)
+	out, err := r.run(ctx, listPanePIDsArgs(id)...)
 	if err != nil {
 		return nil
 	}
@@ -622,7 +588,7 @@ func (r *Runtime) IsAlive(ctx context.Context, handle ports.RuntimeHandle) (bool
 	if err != nil {
 		return false, err
 	}
-	out, err := r.runForSession(ctx, id, hasSessionArgs(id)...)
+	out, err := r.run(ctx, hasSessionArgs(id)...)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -651,7 +617,7 @@ func (r *Runtime) ProcessRootPIDs(ctx context.Context, handle ports.RuntimeHandl
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.runForSession(ctx, id, listPanePIDsArgs(id)...)
+	out, err := r.run(ctx, listPanePIDsArgs(id)...)
 	if err != nil {
 		if sessionMissingOutput(string(out)) || serverNotRunningOutput(string(out)) || serverSocketAbsentOutput(string(out)) {
 			return nil, nil
@@ -702,7 +668,7 @@ func (r *Runtime) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) 
 	if err != nil || !alive {
 		return false, err
 	}
-	out, err := r.runForSession(ctx, handle.ID, paneDeadArgs(handle.ID)...)
+	out, err := r.run(ctx, paneDeadArgs(handle.ID)...)
 	if err != nil {
 		return false, fmt.Errorf("tmux runtime: probe child status for %s: %w", handle.ID, err)
 	}
@@ -721,21 +687,6 @@ func (r *Runtime) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) 
 		}
 	}
 	return childAlive, nil
-}
-
-// IsUnsupervisedReviewerAlive detects a live pre-supervisor reviewer process
-// without mistaking the pane's preserved shell or the supervised exit sink for
-// reviewer work.
-func (r *Runtime) IsUnsupervisedReviewerAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
-	alive, err := r.IsAlive(ctx, handle)
-	if err != nil || !alive {
-		return false, err
-	}
-	entries, panePID, err := r.supervisedProcessTree(ctx, handle)
-	if err != nil {
-		return false, err
-	}
-	return containsUnsupervisedReviewerWorkload(entries, panePID), nil
 }
 
 // ProbeFencedRuntime returns liveness evidence for the exact fenced runtime identity.
@@ -812,27 +763,6 @@ func (r *Runtime) IsExactSupervisedProcessAlive(ctx context.Context, handle port
 		return false, err
 	}
 	return containsExactSupervisedWorkload(entries, panePID, string(ref.SessionID), ref.LaunchID), nil
-}
-
-// HasSupervisedProcessRecord reports whether an AO supervisor is present in
-// the pane's process tree. A live pane without one may be a reviewer launched
-// by an older AO version, which must retain the legacy child-liveness probe.
-func (r *Runtime) HasSupervisedProcessRecord(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
-	alive, err := r.IsAlive(ctx, handle)
-	if err != nil || !alive {
-		return false, err
-	}
-	entries, panePID, err := r.supervisedProcessTree(ctx, handle)
-	if err != nil {
-		return false, err
-	}
-	descendants := descendantPIDs(entries, panePID)
-	for _, entry := range entries {
-		if entry.pid != panePID && descendants[entry.pid] && isAnySupervisorCommand(entry.command) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // RunningWorkloadCommands counts shell commands below the exact supervised
@@ -916,7 +846,7 @@ func (r *Runtime) supervisedProcessTree(ctx context.Context, handle ports.Runtim
 	if err != nil {
 		return nil, 0, err
 	}
-	paneOut, err := r.runForSession(ctx, id, panePIDArgs(id)...)
+	paneOut, err := r.run(ctx, panePIDArgs(id)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("tmux runtime: inspect pane pid %s: %w", id, err)
 	}
@@ -954,7 +884,7 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 		sendCtx := ctx
 		var finishCancel context.CancelFunc
 		for i, chunk := range messageChunks {
-			if _, err := r.runForSession(sendCtx, id, sendKeysLiteralArgs(id, chunk)...); err != nil {
+			if _, err := r.run(sendCtx, sendKeysLiteralArgs(id, chunk)...); err != nil {
 				if finishCancel != nil {
 					finishCancel()
 				}
@@ -990,7 +920,7 @@ func (r *Runtime) SendMessage(ctx context.Context, handle ports.RuntimeHandle, m
 			}
 		}
 	}
-	if _, err := r.runForSession(enterCtx, id, sendEnterArgs(id)...); err != nil {
+	if _, err := r.run(enterCtx, sendEnterArgs(id)...); err != nil {
 		return fmt.Errorf("tmux runtime: send enter %s: %w", id, err)
 	}
 	return nil
@@ -1007,7 +937,7 @@ func (r *Runtime) Interrupt(ctx context.Context, handle ports.RuntimeHandle) err
 	if err != nil {
 		return err
 	}
-	if _, err := r.runForSession(ctx, id, sendInterruptArgs(id)...); err != nil {
+	if _, err := r.run(ctx, sendInterruptArgs(id)...); err != nil {
 		return fmt.Errorf("tmux runtime: interrupt session %s: %w", id, err)
 	}
 	return nil
@@ -1021,7 +951,7 @@ func (r *Runtime) SendInput(ctx context.Context, handle ports.RuntimeHandle, inp
 		return err
 	}
 	args := sendKeysLiteralArgs(id, input)
-	if _, err := r.runForSession(ctx, id, args...); err != nil {
+	if _, err := r.run(ctx, args...); err != nil {
 		return fmt.Errorf("tmux runtime: send input %s: %w", id, err)
 	}
 	return nil
@@ -1037,7 +967,7 @@ func (r *Runtime) GetOutput(ctx context.Context, handle ports.RuntimeHandle, lin
 	if lines <= 0 {
 		return "", errors.New("tmux runtime: lines must be positive")
 	}
-	out, err := r.runForSession(ctx, id, capturePaneArgs(id, lines)...)
+	out, err := r.run(ctx, capturePaneArgs(id, lines)...)
 	if err != nil {
 		return "", fmt.Errorf("tmux runtime: capture output %s: %w", id, err)
 	}
@@ -1053,7 +983,7 @@ func (r *Runtime) GetStyledOutput(ctx context.Context, handle ports.RuntimeHandl
 	if lines <= 0 {
 		return "", errors.New("tmux runtime: lines must be positive")
 	}
-	out, err := r.runForSession(ctx, id, capturePaneStyledArgs(id, lines)...)
+	out, err := r.run(ctx, capturePaneStyledArgs(id, lines)...)
 	if err != nil {
 		return "", fmt.Errorf("tmux runtime: capture styled output %s: %w", id, err)
 	}
@@ -1064,15 +994,10 @@ func (r *Runtime) GetStyledOutput(ctx context.Context, handle ports.RuntimeHandl
 // local PTY, sized rows x cols from birth when known. ctx cancellation closes
 // the PTY.
 func (r *Runtime) Attach(ctx context.Context, handle ports.RuntimeHandle, rows, cols uint16) (ports.Stream, error) {
-	id, err := handleID(handle)
+	argv, err := r.attachCommand(handle)
 	if err != nil {
 		return nil, err
 	}
-	socketName, err := r.socketForSession(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("tmux runtime: attach session %s: %w", id, err)
-	}
-	argv := r.attachCommandForSocket(id, socketName)
 	return ptyexec.Spawn(ctx, argv, attachEnv(os.Environ()), rows, cols)
 }
 
@@ -1099,27 +1024,19 @@ func (r *Runtime) attachCommand(handle ports.RuntimeHandle) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.attachCommandForSocket(id, r.socketName), nil
-}
-
-func (r *Runtime) attachCommandForSocket(id, socketName string) []string {
 	// The embedded xterm renderer supports 24-bit SGR colors. Tell this tmux
 	// client explicitly so tmux forwards RGB instead of quantizing it to the
 	// xterm-256color palette. -T is available in AO's minimum tmux version (3.2).
-	argv := []string{r.binaryForSocket(socketName)}
-	if socketName != "" {
-		argv = append(argv, "-L", socketName)
-	} else if r.socketName != "" {
-		// A legacy session means tmux's historical machine default, never the
-		// socket named by an inherited TMUX from an AO worker or nested shell.
-		argv = append(argv, "-L", "default")
+	argv := []string{r.binary}
+	if r.socketName != "" {
+		argv = append(argv, "-L", r.socketName)
 	}
 	// Exact-match target: a plain session name falls back to tmux's unique-
 	// prefix matching once this exact session is gone, which can attach the
 	// client onto a different, unrelated session that happens to share the
 	// prefix (see setDetachOnDestroyOnArgs). attach-session accepts the bare
 	// `=<id>` form directly, unlike the pane-targeting set-option calls.
-	return append(argv, "-u", "-T", "RGB", "attach-session", "-t", exactSessionTarget(id))
+	return append(argv, "-u", "-T", "RGB", "attach-session", "-t", exactSessionTarget(id)), nil
 }
 
 func attachEnv(base []string) []string {
@@ -1147,121 +1064,10 @@ func attachEnv(base []string) []string {
 
 // run wraps runner.Run with a per-call timeout context.
 func (r *Runtime) run(ctx context.Context, args ...string) ([]byte, error) {
-	return r.runOnSocket(ctx, r.socketName, args...)
-}
-
-func (r *Runtime) runOnSocket(ctx context.Context, socketName string, args ...string) ([]byte, error) {
-	if socketName != "" {
-		args = append([]string{"-L", socketName}, args...)
-	} else if r.socketName != "" {
-		// Pin legacy discovery and commands to the historical machine default.
-		// Without -L, tmux honors inherited TMUX and may target an unrelated
-		// nested server whose session name happens to collide with AO's handle.
-		args = append([]string{"-L", "default"}, args...)
+	if r.socketName != "" {
+		args = append([]string{"-L", r.socketName}, args...)
 	}
-	return r.runCommand(ctx, r.binaryForSocket(socketName), args...)
-}
-
-func (r *Runtime) binaryForSocket(socketName string) string {
-	if socketName == "" && r.socketName != "" {
-		return r.legacyBinary
-	}
-	return r.binary
-}
-
-// runForSession routes sessions created before AO introduced its private tmux
-// socket back to tmux's legacy default socket. The decision is discovered once
-// per daemon lifetime and cached. New sessions always use socketName.
-func (r *Runtime) runForSession(ctx context.Context, id string, args ...string) ([]byte, error) {
-	socketName, err := r.socketForSession(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return r.runOnSocket(ctx, socketName, args...)
-}
-
-func (r *Runtime) socketForSession(ctx context.Context, id string) (string, error) {
-	if r.socketName == "" {
-		return "", nil
-	}
-	r.socketMu.RLock()
-	socketName, ok := r.sessionSockets[id]
-	r.socketMu.RUnlock()
-	if ok {
-		return socketName, nil
-	}
-
-	out, err := r.runOnSocket(ctx, r.socketName, hasSessionArgs(id)...)
-	if err == nil {
-		r.rememberSessionSocket(id, r.socketName)
-		return r.socketName, nil
-	}
-	// Only cross the migration boundary when the private server definitively
-	// lacks this session. An ambiguous probe stays on the private socket so a
-	// transient error cannot redirect a live session elsewhere.
-	if !sessionMissingOutput(string(out)) &&
-		!serverNotRunningOutput(string(out)) &&
-		!serverSocketAbsentOutput(string(out)) {
-		return r.socketName, nil
-	}
-	if r.legacyBinary == "" {
-		return "", fmt.Errorf(
-			"%w: cannot inspect legacy system-socket session %s because system tmux is unavailable",
-			ports.ErrRuntimeProbeInconclusive,
-			id,
-		)
-	}
-	legacyOut, legacyErr := r.runOnSocket(ctx, "", hasSessionArgs(id)...)
-	if legacyErr == nil {
-		// This session predates AO's private socket, so it never ran through
-		// Create and never got detach-on-destroy set (see setDetachOnDestroyOnArgs).
-		// Destroy's own pre-kill reassertion is too late on its own: AO can
-		// Attach to this adopted session immediately, and the session can then
-		// be destroyed by something Destroy never sees — the user exiting the
-		// retained shell, or an external `kill-session` run directly against
-		// the default socket. Enforce (and confirm) the guard right here, the
-		// first moment AO's daemon learns this session exists, so it is in
-		// place before any caller (Attach included) can reach the session.
-		// Fail closed and leave the session uncached on either socket so a
-		// transient failure here stays retryable instead of caching an
-		// unconfirmed adoption.
-		if err := r.enforceDetachOnDestroy(ctx, "", id); err != nil {
-			return "", err
-		}
-		r.rememberSessionSocket(id, "")
-		return "", nil
-	}
-	if ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	if sessionMissingOutput(string(legacyOut)) ||
-		serverNotRunningOutput(string(legacyOut)) ||
-		serverSocketAbsentOutput(string(legacyOut)) {
-		// Both known sockets definitively lack the session. Return the private
-		// target so IsAlive's ordinary exact-session handling resolves it: a
-		// live private server reports the session missing, an absent one
-		// reports ErrRuntimeUnavailable so recovery may recreate it.
-		return r.socketName, nil
-	}
-	return "", fmt.Errorf(
-		"%w: system tmux %q could not inspect legacy system-socket session %s: %w",
-		ports.ErrRuntimeProbeInconclusive,
-		r.legacyBinary,
-		id,
-		legacyErr,
-	)
-}
-
-func (r *Runtime) rememberSessionSocket(id, socketName string) {
-	r.socketMu.Lock()
-	r.sessionSockets[id] = socketName
-	r.socketMu.Unlock()
-}
-
-func (r *Runtime) forgetSessionSocket(id string) {
-	r.socketMu.Lock()
-	delete(r.sessionSockets, id)
-	r.socketMu.Unlock()
+	return r.runCommand(ctx, r.binary, args...)
 }
 
 func (r *Runtime) runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -1345,34 +1151,6 @@ func containsManagedWorkload(entries []processEntry, rootPID int, sessionID, lau
 	// supervisor remains, the pane root is the preserved interactive shell and
 	// any child is a workload the operator launched from that shell.
 	return hasChild && !hasSupervisor
-}
-
-func containsUnsupervisedReviewerWorkload(entries []processEntry, rootPID int) bool {
-	descendants := descendantPIDs(entries, rootPID)
-	for _, entry := range entries {
-		if entry.pid == rootPID || !descendants[entry.pid] || isAnySupervisorCommand(entry.command) {
-			continue
-		}
-		if isPreservedPaneProcess(entry.command) {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
-func isPreservedPaneProcess(command string) bool {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return true
-	}
-	name := filepath.Base(fields[0])
-	switch name {
-	case "sh", "bash", "zsh", "fish", "ksh", "dash", "nu", "cat":
-		return true
-	default:
-		return false
-	}
 }
 
 func containsExactSupervisedWorkload(entries []processEntry, rootPID int, sessionID, launchID string) bool {
@@ -1533,47 +1311,11 @@ func transientServerFailureOutput(out string) bool {
 // means the session or its server is gone, as opposed to a merely transient
 // failure (transientServerFailureOutput's "connection refused" / protocol-
 // mismatch / unexpected-exit cases) that leaves the session's actual state
-// unknown. Every caller that decides whether it is safe to treat a tmux
-// failure as "already gone" — Destroy's own kill-session result, its pre-kill
-// detach-on-destroy reassertion, and enforceDetachOnDestroy's legacy-adoption
-// enforcement — uses this and nothing broader: a transient failure proves
-// nothing ran, so treating it as success let a caller believe teardown (or
-// the detach-on-destroy guard) succeeded when it might not have, which could
-// mean deleting a still-running session's worktree, or reopening the
-// terminal/input transfer this guard exists to prevent (issue #4223).
+// unknown.
 func confirmedAbsentOutput(err error, out string) bool {
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) &&
 		(sessionMissingOutput(out) || serverNotRunningOutput(out) || serverSocketAbsentOutput(out))
-}
-
-// enforceDetachOnDestroy sets and reads back the session-scoped
-// detach-on-destroy option for id on socketName, so a session AO did not
-// create (currently only a legacy-socket adoption, see socketForSession) is
-// guarded before anything — Attach included — can reach it. Setting alone is
-// not trusted: it is verified with a second read so a target that silently
-// resolved to the wrong session (see setDetachOnDestroyOnArgs) cannot pass
-// unnoticed. Fails closed on any unconfirmed error; a definitively missing
-// session/server is treated as nothing left to guard, matching Destroy's
-// own handling, and is not cached, so a transient failure stays retryable.
-func (r *Runtime) enforceDetachOnDestroy(ctx context.Context, socketName, id string) error {
-	if out, err := r.runOnSocket(ctx, socketName, setDetachOnDestroyOnArgs(id)...); err != nil {
-		if confirmedAbsentOutput(err, string(out)) {
-			return nil
-		}
-		return fmt.Errorf("tmux runtime: set detach-on-destroy for adopted session %s: %w", id, err)
-	}
-	out, err := r.runOnSocket(ctx, socketName, showDetachOnDestroyArgs(id)...)
-	if err != nil {
-		if confirmedAbsentOutput(err, string(out)) {
-			return nil
-		}
-		return fmt.Errorf("tmux runtime: verify detach-on-destroy for adopted session %s: %w", id, err)
-	}
-	if got := strings.TrimSpace(string(out)); got != "on" {
-		return fmt.Errorf("tmux runtime: detach-on-destroy for adopted session %s reports %q, want \"on\"", id, got)
-	}
-	return nil
 }
 
 // -- text helpers --
@@ -1678,7 +1420,7 @@ func shellQuote(s string) string {
 // argv. Short-lived command terminals exit with the command; ordinary
 // interactive runtimes keep the tmux session alive. Supervised launches park
 // on a non-interpreting stdin sink after exit so bytes racing a process exit
-// can never become shell commands; legacy/unsupervised launches retain the
+// can never become shell commands; unsupervised launches retain the
 // interactive-shell fallback used by manual recovery.
 //
 // No environment value appears in this string. It becomes the argv of the

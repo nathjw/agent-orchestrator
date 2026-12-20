@@ -4622,6 +4622,16 @@ func TestProviderEventsAreArchived(t *testing.T) {
 
 /* ---- the send queue ---------------------------------------------------- */
 
+// Claiming a queued turn marks it running before SendTurn returns. Wait for
+// the provider binding before checking what the fake provider received.
+func (h *harness) awaitTurnDispatch(t *testing.T, turnID string) store.ConversationSnapshot {
+	t.Helper()
+	return h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		turn, ok := turnByID(s, turnID)
+		return ok && turn.State == domain.TurnStateRunning && turn.ProviderTurnID != ""
+	})
+}
+
 // turnStateByText is how the queue tests read the timeline: a turn matters here
 // only as the fate of one message the user typed.
 func turnStateByText(t *testing.T, s store.ConversationSnapshot) map[string]domain.TurnState {
@@ -4681,9 +4691,7 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 		TurnState: domain.TurnStateCompleted,
 	})
 
-	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["second"] == domain.TurnStateRunning
-	})
+	snapshot := h.awaitTurnDispatch(t, queued.ID)
 	states := turnStateByText(t, snapshot)
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
@@ -4770,9 +4778,7 @@ func TestNestedTurnCompletionDoesNotDrainQueueWhilePrimaryTurnRuns(t *testing.T)
 		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
 		ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted,
 	})
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning
-	})
+	h.awaitTurnDispatch(t, queued.ID)
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued automation" {
 		t.Fatalf("provider received %v, want automation only after root completion", got)
 	}
@@ -5054,9 +5060,10 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
 	})
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "queued work survives preflight", ClientMessageID: "handoff-abort-2",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("queue second turn: %v", err)
 	}
 	if err := h.svc.ArmChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionInterrupt); err != nil {
@@ -5080,9 +5087,7 @@ func TestChatHandoffInterruptAbortAfterPreflightFailureResumesFencedQueue(t *tes
 	// A failed target preflight reopens the source and explicitly resumes the
 	// queue; there may be no later completion event to trigger this drain.
 	h.svc.AbortChatHandoff(testSession)
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued work survives preflight"] == domain.TurnStateRunning
-	})
+	h.awaitTurnDispatch(t, queued.ID)
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued work survives preflight" {
 		t.Fatalf("provider received %v after abort, want preserved queue to resume", got)
 	}
@@ -5957,9 +5962,10 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 
 	// The user changes their mind and types again while the interrupt lands.
 	h.advance(time.Second)
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+	afterStop, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "after stop", ClientMessageID: "c3",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("Send after stop: %v", err)
 	}
 	h.conv.emit(ports.ChatEvent{
@@ -5967,9 +5973,7 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 		TurnState: domain.TurnStateInterrupted,
 	})
 
-	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
-	})
+	snapshot := h.awaitTurnDispatch(t, afterStop.ID)
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
 		t.Errorf("pre-stop message = %q, want interrupted", states["before stop"])

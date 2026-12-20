@@ -4,7 +4,7 @@ import { useTaskTypes, workflowFields, workflowValid, type WorkflowDraft } from 
 import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
-import { TaskGroupPicker, refreshGroupSelection, loadTaskGroups, type GroupLaunch, type GroupRef, type RelatedTask } from "./TaskGroups";
+import { TaskGroupPicker, refreshGroupSelection, type GroupLaunch, type GroupRef, type RelatedTask } from "./TaskGroups";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -282,11 +282,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
-				// A downgraded daemon may ignore unknown launch fields. Verify support even on replay.
-				// A failed support check is definitive. The delegate POST has not been attempted.
-				if (input.taskGroup && (!hostId || !await loadTaskGroups(hostId, input.projectId).catch(() => null))) {
-					throw new TaskCreateError(t("taskGroup.failed"), "TASK_GROUP_UNAVAILABLE");
-				}
 				const { data, error, response } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/orchestrators/delegate", {
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {

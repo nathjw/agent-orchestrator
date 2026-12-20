@@ -86,7 +86,7 @@ def restore_sandbox(local, timeout):
 
 def rollback_sandbox(local, root, service, saved, compatible):
     # A failed link can also mean another unit appeared. Never stop that
-    # unit or permit the legacy daemon to race an unconfirmed shutdown.
+    # unit or permit the source daemon to race an unconfirmed shutdown.
     fields = unit_status(local, service)
     if (fields.get("LoadState") != "not-found" or fields.get("FragmentPath")
             or fields.get("ActiveState") not in ("inactive", "failed") or fields.get("MainPID") != "0"):
@@ -104,7 +104,7 @@ def rollback_sandbox(local, root, service, saved, compatible):
     local.verify_pairings(data, saved)
 
     # These paths were absent before installation. Clear the status marker
-    # last so an interrupted rollback cannot allow a legacy restart.
+    # last so an interrupted rollback cannot allow a source service restart.
     with tempfile.TemporaryDirectory(prefix=".ao-rollback-", dir=root) as temporary:
         for name in (service, "ao", "current", "releases"):
             (root / name).rename(Path(temporary) / name)

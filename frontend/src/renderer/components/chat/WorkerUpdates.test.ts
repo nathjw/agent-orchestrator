@@ -43,14 +43,6 @@ describe("worker updates", () => {
 		]);
 	});
 
-	it("reads the older report format that linked the session without a name", () => {
-		const text = "Reports since your previous turn:\n\n[done] ao://sessions/proj/proj-208\nInvestigated the screenshot.\n\n[checkpoint] ao://sessions/proj/proj-191 (repeated 2 times)\nPR #5391 updated";
-		expect(workerUpdatesOf(message({ text }))).toMatchObject([
-			{ state: "done", name: "proj-208", projectId: "proj", sessionId: "proj-208", body: "Investigated the screenshot." },
-			{ state: "checkpoint", name: "proj-191", projectId: "proj", sessionId: "proj-191", body: "PR #5391 updated" },
-		]);
-	});
-
 	it("keeps a malformed session link from breaking the timeline", () => {
 		const text = "Reports since your previous turn:\n\n[done] [x](ao://sessions/p/100%)\nok";
 		expect(workerUpdatesOf(message({ text }))).toMatchObject([{ projectId: "p", sessionId: "100%" }]);
@@ -66,13 +58,8 @@ describe("worker updates", () => {
 		expect(workerUpdatesOf(steer)).toMatchObject([{ name: "proj-286", sessionId: "proj-286", body: "Loopback works" }]);
 	});
 
-	it("reads the sender from the prefix when an older message has no sender metadata", () => {
-		expect(workerUpdatesOf(message({ text: "[from proj-155] Session proj-155 finished the rebase" }))).toMatchObject([
-			{ name: "proj-155", sessionId: "proj-155", projectId: undefined, body: "Session proj-155 finished the rebase" },
-		]);
-		expect(workerUpdatesOf(message({ text: '[from worker a1b2c3d4 "Builder"] Please help' }))).toMatchObject([
-			{ name: "Builder", sessionId: "a1b2c3d4", body: "Please help" },
-		]);
+	it("does not infer a sender from a prefix", () => {
+		expect(workerUpdatesOf(message({ text: "[from proj-155] Hello" }))).toEqual([]);
 		expect(workerUpdatesOf(message({ origin: "human", text: '[from worker a1b2c3d4 "Builder"] Please help' }))).toEqual([]);
 	});
 

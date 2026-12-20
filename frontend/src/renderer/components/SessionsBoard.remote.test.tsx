@@ -415,14 +415,6 @@ it("restores group reading positions, scopes equal IDs and handles renamed, empt
 	expect(mocks.remotePost).not.toHaveBeenCalled();
 });
 
-it("keeps ordinary navigation available on a host without group support", async () => {
-	mocks.remoteGet.mockImplementation(async (_host, path: string) => path.endsWith("task-groups")
-		? { response: { status: 404 } } : { data: { prs: [] } });
-	renderBoard("box-a");
-	await waitFor(() => expect(screen.queryByRole("combobox", { name: "Filter by task group" })).toBeNull());
-	expect(screen.getByRole("button", { name: "Fix login" })).toBeVisible();
-});
-
 it("refreshes the selected group after reconnection without treating a failed lookup as ungrouped", async () => {
 	const { client, showHost } = groupedBoard();
 	const group = () => screen.getByRole("combobox", { name: "Filter by task group" });

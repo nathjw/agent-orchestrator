@@ -300,7 +300,7 @@ type replacementRuntime struct {
 	failStop  string
 }
 
-func (r *replacementRuntime) IsUnsupervisedReviewerAlive(_ context.Context, h ports.RuntimeHandle) (bool, error) {
+func (r *replacementRuntime) IsExactSupervisedProcessAlive(_ context.Context, h ports.RuntimeHandle, _ ports.SupervisedProcessRef) (bool, error) {
 	return r.live[h.ID], nil
 }
 func (r *replacementRuntime) Create(_ context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {

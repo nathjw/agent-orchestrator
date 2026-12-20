@@ -121,8 +121,7 @@ to inspect and guide the existing lead. Every follow-up subscribes to completion
 Steer corrects active Chat work; queue waits and supports Terminal leads. Report
 permanent blockers without repeatedly requesting the failed action. Do not poll,
 sleep, rediscover APIs or spawn replacement leads. The CLI uses its protected
-local transport inside the sandbox. Legacy work_queue_* MCP tools are removed;
-translate old arguments to the corresponding CLI command without replaying work.
+local transport inside the sandbox.
 `ao agent-preset list` in a queue-owned agent returns its frozen task-agent profiles.
 
 ## Cooperative checkpoint pauses

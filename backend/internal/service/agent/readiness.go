@@ -24,7 +24,7 @@ type ProbeResult struct {
 	Installed bool `json:"installed"`
 }
 
-// Info is the legacy user-facing identity for an agent adapter.
+// Info is the user-facing identity for an agent adapter.
 type Info struct {
 	ID         string                `json:"id"`
 	Label      string                `json:"label"`
@@ -33,7 +33,7 @@ type Info struct {
 	LastUsedAt *time.Time            `json:"lastUsedAt,omitempty" format:"date-time" description:"Creation time of the newest retained session currently attributed to this agent."`
 }
 
-// Inventory is the compatibility projection consumed by older clients.
+// Inventory lists the available agents.
 type Inventory struct {
 	Supported  []Info `json:"supported" description:"Agents supported by this daemon build."`
 	Installed  []Info `json:"installed" description:"Agents whose binary resolved during the latest best-effort local catalog probe."`
@@ -175,7 +175,7 @@ func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.Age
 	return Readiness{Agents: snapshots}, nil
 }
 
-// List is the legacy projection of the cached readiness snapshot. It never
+// List returns a projection of the cached readiness snapshot. It never
 // performs native work.
 func (s *Service) List(ctx context.Context) (Inventory, error) {
 	readiness, err := s.CachedReadiness(ctx)
@@ -185,7 +185,7 @@ func (s *Service) List(ctx context.Context) (Inventory, error) {
 	return projectInventory(readiness.Agents), nil
 }
 
-// Refresh is the legacy projection of an explicit forced display refresh.
+// Refresh returns a projection of an explicit forced display refresh.
 func (s *Service) Refresh(ctx context.Context) (Inventory, error) {
 	items, err := s.readiness.Force(ctx, nil, domain.AgentReadinessPurposeDisplay)
 	if err != nil {
@@ -198,7 +198,7 @@ func (s *Service) Refresh(ctx context.Context) (Inventory, error) {
 	return projectInventory(readiness.Agents), nil
 }
 
-// RefreshFresh is retained for the system-check compatibility boundary.
+// RefreshFresh serves explicit system checks.
 func (s *Service) RefreshFresh(ctx context.Context) (Inventory, error) {
 	return s.Refresh(ctx)
 }
@@ -224,7 +224,7 @@ type sessionUsage struct {
 	lastUsedAt time.Time
 }
 
-// Probe is the legacy projection of a targeted launch ensure. Explicit probes
+// Probe returns a projection of a targeted launch ensure. Explicit probes
 // always invalidate authentication first so a user checking immediately after
 // login cannot receive the cached pre-login observation.
 func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error) {

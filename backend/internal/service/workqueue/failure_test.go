@@ -117,7 +117,7 @@ func TestBrokenReviewNeverWakesAgentsAndSurvivesQueueRestart(t *testing.T) {
 	if read(t, s, i.ID).Phase != "blocked" || rt.resumes != 0 {
 		t.Fatal("queue restart resumed broken task", read(t, s, i.ID), rt.resumes)
 	}
-	// Attention notices saved by an older daemon cannot wake an orchestrator.
+	// Pending attention notices cannot wake an orchestrator.
 	runtime := SessionRuntime{Store: st}
 	if err := runtime.NotifyAttention(t.Context(), item, rt.progress[i.ID]); err == nil {
 		t.Fatal("manual failure could become an agent input")

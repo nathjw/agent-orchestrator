@@ -19,16 +19,13 @@ func TestSessionModeValid(t *testing.T) {
 	}
 }
 
-// Reads of durable state must always land on a dispatchable mode: rows written
-// before this feature have no mode, and a row written by a newer build may carry
-// one this build does not know.
 func TestNormalizeSessionModeFallsBackToTUI(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   SessionMode
 		want SessionMode
 	}{
-		{"empty legacy row", "", SessionModeTUI},
+		{"empty mode", "", SessionModeTUI},
 		{"unknown future mode", "voice", SessionModeTUI},
 		{"chat preserved", SessionModeChat, SessionModeChat},
 		{"tui preserved", SessionModeTUI, SessionModeTUI},

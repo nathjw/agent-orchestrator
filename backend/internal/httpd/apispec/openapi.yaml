@@ -18660,7 +18660,7 @@ components:
         harness:
           description: 'Best effort: the agent that was running the session when the
             version was recorded, which after an agent switch can differ from the
-            agent that wrote it. Absent for older versions.'
+            agent that wrote it.'
           type: string
         path:
           type: string
@@ -18705,7 +18705,7 @@ components:
         harness:
           description: 'Best effort: the agent that was running the session when the
             version was recorded, which after an agent switch can differ from the
-            agent that wrote it. Absent for older versions.'
+            agent that wrote it.'
           type: string
         restoredFrom:
           description: The version this one restored, when it is a restore.
@@ -20009,7 +20009,6 @@ components:
           - requested
           - checkpointing_source
           - activating_target
-          - recovery_required
           - completed
           - failed
           type: string
@@ -20299,15 +20298,9 @@ components:
           - integer
         sessionId:
           type: string
-        totalTokens:
-          description: Deprecated compatibility alias for processedTokens.
-          format: int64
-          minimum: 0
-          type: integer
       required:
       - sessionId
       - processedTokens
-      - totalTokens
       - incomplete
       - estimatedCost
       type: object
@@ -21996,12 +21989,6 @@ components:
           type: string
         settings:
           $ref: '#/components/schemas/ConversationTurnSettingsPayload'
-        supportsExcerpts:
-          type: boolean
-        supportsFileReferences:
-          type: boolean
-        supportsMarkdownAnnotations:
-          type: boolean
         threadState:
           $ref: '#/components/schemas/ConversationThreadStatePayload'
         title:
@@ -22935,6 +22922,7 @@ components:
       - installedTag
       - offeredTag
       - checkedAt
+      - checkState
       - autoUpdateWhenIdle
       - phase
       - automatic
@@ -24198,10 +24186,6 @@ components:
       type: object
     ListArtifactVersionsResponse:
       properties:
-        mediaVersions:
-          description: This daemon serves a version's bytes on the preview route and
-            restores any file type. Absent from an older daemon.
-          type: boolean
         path:
           type: string
         versions:
@@ -24570,18 +24554,11 @@ components:
       type: object
     MarkAllNotificationsReadResponse:
       properties:
-        notifications:
-          description: Deprecated compatibility field. Always empty so mark-all responses
-            stay bounded.
-          items:
-            $ref: '#/components/schemas/NotificationResponse'
-          type: array
         updatedCount:
           description: Number of notifications changed from unread to read.
           format: int64
           type: integer
       required:
-      - notifications
       - updatedCount
       type: object
     MarkNotificationReadRequest:
@@ -28190,8 +28167,6 @@ components:
           type: integer
         trackerIntakeEnabled:
           type: boolean
-        workQueueDefaultsSupported:
-          type: boolean
       required:
       - promptGuidance
       - promptGuidanceDefaults
@@ -28893,7 +28868,7 @@ components:
             installed copy for an update.
           type: string
         operation:
-          description: Requested operation. Defaults to install for older clients.
+          description: Requested operation. Defaults to install.
           enum:
           - install
           - reinstall
@@ -28957,12 +28932,6 @@ components:
       type: object
     StartCodexAccountSwitchRequest:
       properties:
-        expectedAccountRevision:
-          deprecated: true
-          minimum: 0
-          type:
-          - "null"
-          - integer
         idempotencyKey:
           minLength: 1
           type: string
@@ -30956,18 +30925,8 @@ components:
       type: object
     WorkQueueResponse:
       properties:
-        attachmentsSupported:
-          type: boolean
-        autoMergeSupported:
-          type: boolean
-        categorySupported:
-          type: boolean
         defaults:
           $ref: '#/components/schemas/WorkQueueSettings'
-        dependenciesSupported:
-          type: boolean
-        draftSupported:
-          type: boolean
         hasMore:
           type: boolean
         items:
@@ -30981,7 +30940,6 @@ components:
         queue:
           $ref: '#/components/schemas/ProjectWorkQueue'
       required:
-      - autoMergeSupported
       - queue
       - lanes
       - items
@@ -31590,8 +31548,7 @@ components:
             $ref: '#/components/schemas/WorkspaceFileSummary'
           type: array
         uncommitted:
-          description: Worktree vs HEAD, untracked files included. Always present;
-            a response without it comes from an older daemon.
+          description: Worktree vs HEAD, untracked files included.
           items:
             $ref: '#/components/schemas/WorkspaceFileSummary'
           type: array

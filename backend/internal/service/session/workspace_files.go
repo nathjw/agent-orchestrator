@@ -1103,7 +1103,6 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 
 	prefixes := workspaceProjectPrefixes(rec.Metadata.WorkspacePath, rows)
 	childPrefixes := nonEmptyWorkspacePrefixes(prefixes)
-	defaultBranch := defaultBranchForProject(project, true)
 	var files, uncommitted []WorkspaceFileSummary
 	var uncommittedErr error
 	truncated := false
@@ -1120,14 +1119,9 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		if prefix == "" {
 			exclude = childPrefixes
 		}
-		baseRef := row.BaseRef
-		if strings.TrimSpace(baseRef) == "" {
-			// Compatibility for sessions created before per-repository base refs
-			// were persisted. New rows always use their adapter-resolved ref.
-			baseRef = defaultBranch
-		}
+
 		resolve := func(rctx context.Context) workspaceCompareTarget {
-			return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, baseRef)
+			return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, row.BaseRef)
 		}
 		repoFiles, repoTruncated, compare, err := s.workspaceFileSummariesCached(ctx, rec.ID, row.WorktreePath, prefix, exclude, resolve)
 		if err != nil {
@@ -1194,13 +1188,9 @@ func (s *Service) resolveWorkspaceProjectFileTarget(ctx context.Context, rec dom
 	if !withCompare {
 		return workspaceFileTarget{root: row.WorktreePath, prefix: prefix, rel: repoRel}, nil
 	}
-	defaultBranch := defaultBranchForProject(project, true)
-	baseRef := row.BaseRef
-	if strings.TrimSpace(baseRef) == "" {
-		baseRef = defaultBranch
-	}
+
 	resolve := func(rctx context.Context) workspaceCompareTarget {
-		return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, baseRef)
+		return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, row.BaseRef)
 	}
 	compare, changes, err := s.resolveWorkspaceChanges(ctx, rec.ID, row.WorktreePath, resolve)
 	if err != nil {

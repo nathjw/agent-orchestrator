@@ -345,7 +345,7 @@ func TestSessionList_ThreadCountUnknownVersusObservedZero(t *testing.T) {
 		t.Fatalf("len(data) = %d, want 2; data=%#v", len(got.Data), got.Data)
 	}
 	if got.Data[0].PRs[0].Threads != nil {
-		t.Fatalf("older-daemon entry threads = %#v, want unknown (nil)", got.Data[0].PRs[0].Threads)
+		t.Fatalf("unobserved entry threads = %#v, want unknown (nil)", got.Data[0].PRs[0].Threads)
 	}
 	if got.Data[1].PRs[0].Threads == nil || *got.Data[1].PRs[0].Threads != 0 {
 		t.Fatalf("observed-zero entry threads = %#v, want explicit 0", got.Data[1].PRs[0].Threads)

@@ -533,7 +533,7 @@ func Shutdown(ctx context.Context, dataDir, sessionID string) error {
 }
 
 // ShutdownQuick is Shutdown for a provider that gains nothing from the stdin
-// grace (session closed, or deaf to stdin). An older host waits the full grace.
+// grace (session closed, or deaf to stdin).
 func ShutdownQuick(ctx context.Context, dataDir, sessionID string) error {
 	return shutdown(ctx, dataDir, sessionID, true)
 }

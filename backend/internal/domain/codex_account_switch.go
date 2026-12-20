@@ -44,9 +44,6 @@ const (
 	CodexAccountSwitchCheckpointCredential CodexAccountSwitchPhase = "checkpointing_source"
 	// CodexAccountSwitchActivatingAccount stages the selected target credential.
 	CodexAccountSwitchActivatingAccount CodexAccountSwitchPhase = "activating_target"
-	// CodexAccountSwitchRecoveryRequired is retained only to settle journals
-	// written by older builds. New switches never enter this phase.
-	CodexAccountSwitchRecoveryRequired CodexAccountSwitchPhase = "recovery_required"
 	// CodexAccountSwitchCompleted means target activation succeeded.
 	CodexAccountSwitchCompleted CodexAccountSwitchPhase = "completed"
 	// CodexAccountSwitchFailed means the source remained or was restored safely.

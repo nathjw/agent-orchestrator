@@ -71,7 +71,7 @@ it("verifies standalone owners and rejects project mismatches", async () => {
 	await waitFor(() => expect(view.result.current.resolution.status).toBe("resolved"));
 });
 it("verifies saved media versions and never silently serves live bytes", async () => {
-	get.mockImplementation(async path => path.endsWith("artifact-versions") ? { data: { versions: [{ version: 2 }], mediaVersions: true } } : { data: { session } });
+	get.mockImplementation(async path => path.endsWith("artifact-versions") ? { data: { versions: [{ version: 2 }] } } : { data: { session } });
 	const view = renderHook(({ version }) => useArtifactReference({ ...ref(), kind: "artifact", savedVersion: version }), { initialProps: { version: 2 }, wrapper: wrapper() });
 	await waitFor(() => expect(view.result.current.contentUrl).toContain("artifactVersion=2"));
 	view.rerender({ version: 3 });
@@ -101,7 +101,7 @@ it("uses the staged owner route without artifact or arbitrary-path lookup", asyn
 // Exercise the result card through actual identity and version resolution.
 it.each(["plot #?.png", "renamed #?.png"])("keeps live navigation for %s after the presented version is pruned", async path => {
 	get.mockImplementation(async route => route.endsWith("artifact-versions")
-		? { data: { versions: Array.from({ length: 50 }, (_, i) => ({ version: i + 2 })), mediaVersions: true } }
+		? { data: { versions: Array.from({ length: 50 }, (_, i) => ({ version: i + 2 })) } }
 		: { data: { session: { ...session, artifactFiles: [{ ...artifact, path }] } } });
 	useUiStore.setState({ workspaceFileOpenRequest: null });
 	const task = { taskId: "lead", lifecycle: "open", planningResults: [{ id: "result", current: true, presentationOnly: true,

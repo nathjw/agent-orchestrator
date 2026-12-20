@@ -138,53 +138,6 @@ func TestNewUsesAppOwnedTmuxSocketFromEnv(t *testing.T) {
 	}
 }
 
-func TestNewUsesSystemTmuxForLegacyDefaultSocket(t *testing.T) {
-	binDir := t.TempDir()
-	systemTmux := filepath.Join(binDir, "tmux")
-	if err := os.WriteFile(systemTmux, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	bundledTmux := filepath.Join(t.TempDir(), "bundled-tmux")
-	if err := os.WriteFile(bundledTmux, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir)
-	t.Setenv("AO_TMUX_BINARY", bundledTmux)
-	t.Setenv("AO_TMUX_SOCKET_NAME", "ao")
-
-	r := New(Options{})
-	if got := r.binary; got != bundledTmux {
-		t.Fatalf("binary = %q, want bundled tmux %q", got, bundledTmux)
-	}
-	if got := r.legacyBinary; got != systemTmux {
-		t.Fatalf("legacy binary = %q, want system tmux %q", got, systemTmux)
-	}
-}
-
-func TestNewLeavesLegacyTmuxUnavailableWithoutSystemTmux(t *testing.T) {
-	bundledTmux := filepath.Join(t.TempDir(), "bundled-tmux")
-	if err := os.WriteFile(bundledTmux, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("AO_TMUX_BINARY", bundledTmux)
-	t.Setenv("AO_TMUX_SOCKET_NAME", "ao")
-
-	r := New(Options{})
-	if got := r.legacyBinary; got != "" {
-		t.Fatalf("legacy binary = %q, want unavailable", got)
-	}
-}
-
-// TestExecRunnerRunsFromStableDir is the direct regression test for Fix 1:
-// execRunner.Run must pin cmd.Dir to os.TempDir() rather than inheriting
-// whatever the daemon process's own cwd happens to be. The first tmux CLI
-// call auto-starts the persistent tmux server, which then keeps that cwd for
-// its entire lifetime (issue #2775); without this pin a daemon started from a
-// Squirrel/ShipIt staging directory permanently poisons the server once that
-// staging directory is deleted by the next auto-update. This runs the real
-// execRunner (not the fakeRunner test seam every other test in this file
-// uses), so it is the only test that would catch a regression here.
 func TestExecRunnerRunsFromStableDir(t *testing.T) {
 	out, err := (execRunner{}).Run(context.Background(), nil, "sh", "-c", "pwd")
 	if err != nil {
@@ -260,9 +213,6 @@ func TestCommandBuilders(t *testing.T) {
 	// unrelated session sharing the name prefix (see setDetachOnDestroyOnArgs).
 	if got, want := setDetachOnDestroyOnArgs("sess-1"), []string{"set-option", "-t", "=sess-1:", "detach-on-destroy", "on"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("setDetachOnDestroyOnArgs = %#v, want %#v", got, want)
-	}
-	if got, want := showDetachOnDestroyArgs("sess-1"), []string{"show-options", "-t", "=sess-1:", "-v", "detach-on-destroy"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("showDetachOnDestroyArgs = %#v, want %#v", got, want)
 	}
 	// kill-session and has-session use exact-match prefix =.
 	if got, want := killSessionArgs("sess-1"), []string{"kill-session", "-t", "=sess-1"}; !reflect.DeepEqual(got, want) {
@@ -880,143 +830,17 @@ func TestRestartRejectsMismatchedSessionHandle(t *testing.T) {
 	}
 }
 
-func TestIsAliveAdoptsSessionFromLegacyDefaultSocket(t *testing.T) {
-	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
-	})
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}},
-		{},                    // legacy default-socket discovery
-		{},                    // enforceDetachOnDestroy: set-option
-		{out: []byte("on\n")}, // enforceDetachOnDestroy: show-options verify
-		{},                    // first has-session call after discovery
-		{},                    // cached second has-session call
-	}}
-	r.runner = fr
-	handle := ports.RuntimeHandle{ID: "sess-1"}
-
-	for i := 0; i < 2; i++ {
-		alive, err := r.IsAlive(context.Background(), handle)
-		if err != nil || !alive {
-			t.Fatalf("IsAlive call %d = (%v, %v), want (true, nil)", i+1, alive, err)
-		}
-	}
-	want := [][]string{
-		append([]string{"-L", "ao"}, hasSessionArgs("sess-1")...),
-		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
-		append([]string{"-L", "default"}, setDetachOnDestroyOnArgs("sess-1")...),
-		append([]string{"-L", "default"}, showDetachOnDestroyArgs("sess-1")...),
-		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
-		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
-	}
-	wantBinaries := []string{
-		"bundled-tmux-test",
-		"system-tmux-test",
-		"system-tmux-test",
-		"system-tmux-test",
-		"system-tmux-test",
-		"system-tmux-test",
-	}
-	if len(fr.calls) != len(want) {
-		t.Fatalf("calls = %d, want %d: %+v", len(fr.calls), len(want), fr.calls)
-	}
-	for i := range want {
-		if fr.calls[i].name != wantBinaries[i] {
-			t.Fatalf("call %d binary = %q, want %q", i, fr.calls[i].name, wantBinaries[i])
-		}
-		if !reflect.DeepEqual(fr.calls[i].args, want[i]) {
-			t.Fatalf("call %d args = %#v, want %#v", i, fr.calls[i].args, want[i])
-		}
-	}
-}
-
-func TestIsAliveAdoptsLegacyDefaultSessionWhenNamedSocketDoesNotExist(t *testing.T) {
-	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
-	})
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{
-			out: []byte("error connecting to /private/tmp/tmux-501/ao (No such file or directory)"),
-			err: &exec.ExitError{},
-		},
-		{},                    // legacy default-socket discovery
-		{},                    // enforceDetachOnDestroy: set-option
-		{out: []byte("on\n")}, // enforceDetachOnDestroy: show-options verify
-		{},                    // has-session on the adopted legacy socket
-	}}
-	r.runner = fr
-
-	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if err != nil || !alive {
-		t.Fatalf("IsAlive = (%v, %v), want (true, nil)", alive, err)
-	}
-	want := [][]string{
-		append([]string{"-L", "ao"}, hasSessionArgs("sess-1")...),
-		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
-		append([]string{"-L", "default"}, setDetachOnDestroyOnArgs("sess-1")...),
-		append([]string{"-L", "default"}, showDetachOnDestroyArgs("sess-1")...),
-		append([]string{"-L", "default"}, hasSessionArgs("sess-1")...),
-	}
-	wantBinaries := []string{"bundled-tmux-test", "system-tmux-test", "system-tmux-test", "system-tmux-test", "system-tmux-test"}
-	if len(fr.calls) != len(want) {
-		t.Fatalf("calls = %d, want %d: %+v", len(fr.calls), len(want), fr.calls)
-	}
-	for i := range want {
-		if fr.calls[i].name != wantBinaries[i] {
-			t.Fatalf("call %d binary = %q, want %q", i, fr.calls[i].name, wantBinaries[i])
-		}
-		if !reflect.DeepEqual(fr.calls[i].args, want[i]) {
-			t.Fatalf("call %d args = %#v, want %#v", i, fr.calls[i].args, want[i])
-		}
-	}
-}
-
 func TestIsAliveKeepsAmbiguousNamedSocketFailureInNamedNamespace(t *testing.T) {
 	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
+		Binary:     "bundled-tmux-test",
+		SocketName: "ao",
+		Timeout:    time.Second,
 	})
 	connectionRefused := fakeRunnerResult{
 		out: []byte("error connecting to /private/tmp/tmux-501/ao (Connection refused)"),
 		err: &exec.ExitError{},
 	}
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{connectionRefused, connectionRefused}}
-	r.runner = fr
-
-	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if !errors.Is(err, ports.ErrRuntimeProbeInconclusive) {
-		t.Fatalf("IsAlive err = %v, want ports.ErrRuntimeProbeInconclusive", err)
-	}
-	if alive {
-		t.Fatal("alive = true, want false with inconclusive error")
-	}
-	if len(fr.calls) != 2 {
-		t.Fatalf("calls = %d, want named discovery and named liveness probe", len(fr.calls))
-	}
-	for i, call := range fr.calls {
-		if call.name != "bundled-tmux-test" {
-			t.Fatalf("call %d binary = %q, want bundled-tmux-test", i, call.name)
-		}
-		if len(call.args) < 2 || call.args[0] != "-L" || call.args[1] != "ao" {
-			t.Fatalf("call %d args = %#v, want named ao socket", i, call.args)
-		}
-	}
-}
-
-func TestIsAliveReportsMissingLegacyClientAsProbeInconclusive(t *testing.T) {
-	r := New(Options{Binary: "bundled-tmux-test", SocketName: "ao", Timeout: time.Second})
-	r.legacyBinary = ""
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}},
-	}}
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{connectionRefused}}
 	r.runner = fr
 
 	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
@@ -1027,60 +851,15 @@ func TestIsAliveReportsMissingLegacyClientAsProbeInconclusive(t *testing.T) {
 		t.Fatal("alive = true, want false with inconclusive error")
 	}
 	if len(fr.calls) != 1 {
-		t.Fatalf("calls = %d, want only the private-socket probe", len(fr.calls))
+		t.Fatalf("calls = %d, want one named liveness probe", len(fr.calls))
 	}
-}
-
-func TestIsAliveReportsIncompatibleLegacyClientAsProbeInconclusive(t *testing.T) {
-	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
-	})
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}},
-		{out: []byte("server exited unexpectedly"), err: &exec.ExitError{}},
-	}}
-	r.runner = fr
-
-	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if !errors.Is(err, ports.ErrRuntimeProbeInconclusive) {
-		t.Fatalf("IsAlive err = %v, want ports.ErrRuntimeProbeInconclusive", err)
-	}
-	if alive {
-		t.Fatal("alive = true, want false with inconclusive error")
-	}
-	if !strings.Contains(err.Error(), "server exited unexpectedly") {
-		t.Fatalf("IsAlive err = %v, want actionable legacy client failure", err)
-	}
-	if len(fr.calls) != 2 {
-		t.Fatalf("calls = %d, want private then legacy probes only", len(fr.calls))
-	}
-}
-
-func TestIsAliveReportsTransientLegacyConnectionAsProbeInconclusive(t *testing.T) {
-	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
-	})
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}},
-		{out: []byte("error connecting to /tmp/tmux-1000/default (Connection refused)"), err: &exec.ExitError{}},
-	}}
-	r.runner = fr
-
-	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if !errors.Is(err, ports.ErrRuntimeProbeInconclusive) {
-		t.Fatalf("IsAlive err = %v, want ports.ErrRuntimeProbeInconclusive", err)
-	}
-	if alive {
-		t.Fatal("alive = true, want false with inconclusive error")
-	}
-	if len(fr.calls) != 2 {
-		t.Fatalf("calls = %d, want private then legacy probes only", len(fr.calls))
+	for i, call := range fr.calls {
+		if call.name != "bundled-tmux-test" {
+			t.Fatalf("call %d binary = %q, want bundled-tmux-test", i, call.name)
+		}
+		if len(call.args) < 2 || call.args[0] != "-L" || call.args[1] != "ao" {
+			t.Fatalf("call %d args = %#v, want named ao socket", i, call.args)
+		}
 	}
 }
 
@@ -1131,12 +910,11 @@ func TestDestroyIsIdempotentWhenSocketAbsent(t *testing.T) {
 // The migration-deployment reboot case: every probe on both sockets hits the
 // absent-socket text, and kill-session still resolves to "nothing to kill"
 // instead of surfacing the probe failure.
-func TestDestroyIsIdempotentWhenBothMigrationSocketsAbsent(t *testing.T) {
+func TestDestroyIsIdempotentWhenNamedSocketAbsent(t *testing.T) {
 	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
+		Binary:     "bundled-tmux-test",
+		SocketName: "ao",
+		Timeout:    time.Second,
 	})
 	absent := fakeRunnerResult{
 		out: []byte("error connecting to /tmp/tmux-1000/missing (No such file or directory)"),
@@ -1194,32 +972,15 @@ func TestDestroyArgs(t *testing.T) {
 	}
 }
 
-// TestDestroyPreservesErrorAndRetryPathOnTransientKillSessionFailure pins
-// "treat only confirmed absence as idempotent" for kill-session's own result,
-// not just the pre-kill guard. A transient kill-session failure (connection
-// refused here) does not prove the session actually died — the kill may not
-// have run at all. Destroy must return that error rather than swallow it,
-// because a caller reading nil as success could mark the session terminated
-// and delete its worktree while the session, and its detach-on-destroy
-// guard's target, might still be alive. It must also leave the cached socket
-// mapping alone: this test runs Destroy on a legacy-adopted handle (so the
-// socket is cached after the first call, see socketForSession) and confirms
-// a second Destroy call goes straight back through the cached socket instead
-// of re-running discovery from scratch, proving the retry path survived.
 func TestDestroyPreservesErrorAndRetryPathOnTransientKillSessionFailure(t *testing.T) {
 	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
+		Binary:     "bundled-tmux-test",
+		SocketName: "ao",
+		Timeout:    time.Second,
 	})
 	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{out: []byte("can't find session: sess-1"), err: &exec.ExitError{}}, // private probe: missing
-		{},                    // legacy discovery: found
-		{},                    // enforceDetachOnDestroy: set-option
-		{out: []byte("on\n")}, // enforceDetachOnDestroy: verify
-		{},                    // list-panes (first Destroy call)
-		{},                    // pre-kill set-option (first Destroy call)
+		{}, // list-panes (first Destroy call)
+		{}, // pre-kill set-option (first Destroy call)
 		{out: []byte("error connecting to /tmp/tmux-1000/default (Connection refused)"), err: &exec.ExitError{}}, // kill-session: transient
 		{}, // list-panes (second Destroy call)
 		{}, // pre-kill set-option (second Destroy call)
@@ -1237,21 +998,16 @@ func TestDestroyPreservesErrorAndRetryPathOnTransientKillSessionFailure(t *testi
 	}
 
 	if err := r.Destroy(context.Background(), handle); err != nil {
-		t.Fatalf("retry Destroy: %v, want nil (socket mapping must have survived the first failure)", err)
+		t.Fatalf("retry Destroy: %v, want nil", err)
 	}
 
-	if len(fr.calls) != 10 {
-		t.Fatalf("calls = %d, want 10 (4 discovery/enforcement calls once, plus 3 Destroy calls per attempt): %+v", len(fr.calls), fr.calls)
+	if len(fr.calls) != 6 {
+		t.Fatalf("want three calls per attempt, got %d", len(fr.calls))
 	}
-	// The retry's three calls (list-panes, set-option, kill-session) must be
-	// exactly that — no interleaved has-session probe, which would mean the
-	// socket mapping was forgotten and adoption ran again from scratch.
-	// Legacy-socket calls carry a "-L default" prefix (see runOnSocket), so the
-	// subcommand is the third arg, not the first.
-	retrySubcommands := []string{fr.calls[7].args[2], fr.calls[8].args[2], fr.calls[9].args[2]}
+	retrySubcommands := []string{fr.calls[3].args[2], fr.calls[4].args[2], fr.calls[5].args[2]}
 	want := []string{"list-panes", "set-option", "kill-session"}
 	if !reflect.DeepEqual(retrySubcommands, want) {
-		t.Fatalf("retry call subcommands = %#v, want %#v (socket mapping was not preserved)", retrySubcommands, want)
+		t.Fatalf("retry call subcommands = %#v, want %#v", retrySubcommands, want)
 	}
 }
 
@@ -1430,37 +1186,6 @@ func TestProcessRootPIDsTreatsTmux35NoSuchSessionAsNoPIDs(t *testing.T) {
 	}
 }
 
-// The legacy-socket migration probe must cross to the system socket when the
-// private server reports the session missing in tmux >= 3.5 wording, exactly as
-// it does for "can't find session".
-func TestIsAliveAdoptsLegacySessionWhenPrivateSocketReportsTmux35NoSuchSession(t *testing.T) {
-	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
-	})
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{
-		{out: []byte("no such session: =sess-1:"), err: &exec.ExitError{}}, // private probe: missing
-		{},                    // legacy default-socket discovery
-		{},                    // enforceDetachOnDestroy: set-option
-		{out: []byte("on\n")}, // enforceDetachOnDestroy: show-options verify
-		{},                    // has-session on the adopted legacy socket
-	}}
-	r.runner = fr
-
-	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if err != nil || !alive {
-		t.Fatalf("IsAlive = (%v, %v), want (true, nil)", alive, err)
-	}
-	if len(fr.calls) != 5 {
-		t.Fatalf("calls = %d, want 5: %+v", len(fr.calls), fr.calls)
-	}
-	if got, want := fr.calls[1].args, append([]string{"-L", "default"}, hasSessionArgs("sess-1")...); !reflect.DeepEqual(got, want) {
-		t.Fatalf("legacy discovery args = %#v, want %#v", got, want)
-	}
-}
-
 func TestIsSupervisedProcessAliveFindsExactDescendant(t *testing.T) {
 	r, fr := newTestRuntime(0)
 	fr.outputs = [][]byte{
@@ -1524,54 +1249,6 @@ func TestExactSupervisedWorkloadFindsReviewerSupervisorWithHandleIdentity(t *tes
 	}
 }
 
-func TestContainsUnsupervisedReviewerWorkloadDistinguishesExitedProcesses(t *testing.T) {
-	tests := []struct {
-		name  string
-		table string
-		want  bool
-	}{
-		{
-			name:  "live legacy reviewer",
-			table: "100 1 /bin/zsh -c reviewer\n101 100 codex review --pr 7\n",
-			want:  true,
-		},
-		{
-			name:  "preserved interactive shell",
-			table: "100 1 /bin/zsh -i\n",
-			want:  false,
-		},
-		{
-			name:  "supervised exit sink",
-			table: "100 1 /bin/zsh -c launch\n101 100 cat\n",
-			want:  false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			entries, err := parseProcessTable(tt.table)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := containsUnsupervisedReviewerWorkload(entries, 100); got != tt.want {
-				t.Fatalf("containsUnsupervisedReviewerWorkload = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestIsUnsupervisedReviewerAliveRejectsSupervisedExitSink(t *testing.T) {
-	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{
-		nil,
-		[]byte("100\n"),
-		[]byte("100 1 /bin/zsh -c launch\n101 100 cat\n"),
-	}
-	alive, err := r.IsUnsupervisedReviewerAlive(context.Background(), ports.RuntimeHandle{ID: "review-worker-7"})
-	if err != nil || alive {
-		t.Fatalf("IsUnsupervisedReviewerAlive = (%v, %v), want (false, nil)", alive, err)
-	}
-}
-
 func TestExactSupervisedWorkloadRejectsSupervisorReportingExitedChild(t *testing.T) {
 	entries, err := parseProcessTable("100 1 /bin/sh\n101 100 /opt/ao agent-process supervise --session sess-1 --launch launch-2 -- codex\n")
 	if err != nil {
@@ -1608,45 +1285,6 @@ func TestIsExactSupervisedProcessAliveRejectsManualRelaunchFromPreservedShell(t 
 	})
 	if err != nil || alive {
 		t.Fatalf("IsExactSupervisedProcessAlive = (%v, %v), want (false, nil)", alive, err)
-	}
-}
-
-func TestHasSupervisedProcessRecordDistinguishesLegacyPane(t *testing.T) {
-	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{
-		nil,
-		[]byte("100\n"),
-		[]byte("100 1 /bin/zsh -i\n101 100 codex resume native-1\n"),
-	}
-	tracked, err := r.HasSupervisedProcessRecord(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if err != nil || tracked {
-		t.Fatalf("HasSupervisedProcessRecord = (%v, %v), want legacy/untracked", tracked, err)
-	}
-}
-
-func TestHasSupervisedProcessRecordFindsAOReviewerSupervisor(t *testing.T) {
-	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{
-		nil,
-		[]byte("100\n"),
-		[]byte("100 1 /bin/zsh -i\n101 100 /opt/ao agent-process supervise --review review-1 --launch launch-2 -- codex\n102 101 codex\n"),
-	}
-	tracked, err := r.HasSupervisedProcessRecord(context.Background(), ports.RuntimeHandle{ID: "review-pane"})
-	if err != nil || !tracked {
-		t.Fatalf("HasSupervisedProcessRecord = (%v, %v), want supervised", tracked, err)
-	}
-}
-
-func TestHasSupervisedProcessRecordTreatsMissingSessionAsUntracked(t *testing.T) {
-	r, fr := newTestRuntime(0)
-	fr.outputs = [][]byte{[]byte("can't find session: sess-1")}
-	fr.err = &exec.ExitError{}
-	tracked, err := r.HasSupervisedProcessRecord(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
-	if err != nil || tracked {
-		t.Fatalf("HasSupervisedProcessRecord = (%v, %v), want missing/untracked", tracked, err)
-	}
-	if len(fr.calls) != 1 || fr.calls[0].args[0] != "has-session" {
-		t.Fatalf("calls = %#v, want missing-session probe only", fr.calls)
 	}
 }
 
@@ -1903,25 +1541,17 @@ func TestIsAliveReportsAbsentSocketAsRuntimeUnavailable(t *testing.T) {
 	}
 }
 
-// After a reboot both the private and the legacy server are gone. The session
-// must come back as ErrRuntimeUnavailable, not ErrRuntimeProbeInconclusive:
-// an inconclusive probe dead-ends boot reconciliation ("a failed probe is not
-// proof of death: leave the session as-is") and leaves the session live-looking
-// but unrecoverable — kill 500s, restore refuses. Connection refused (socket
-// exists, no listener yet) stays inconclusive; see
-// TestIsAliveKeepsAmbiguousNamedSocketFailureInNamedNamespace.
-func TestIsAliveReportsUnavailableWhenBothSocketsAbsent(t *testing.T) {
+func TestIsAliveReportsUnavailableWhenNamedSocketAbsent(t *testing.T) {
 	r := New(Options{
-		Binary:       "bundled-tmux-test",
-		LegacyBinary: "system-tmux-test",
-		SocketName:   "ao",
-		Timeout:      time.Second,
+		Binary:     "bundled-tmux-test",
+		SocketName: "ao",
+		Timeout:    time.Second,
 	})
 	absent := fakeRunnerResult{
 		out: []byte("error connecting to /tmp/tmux-1000/missing (No such file or directory)"),
 		err: &exec.ExitError{},
 	}
-	fr := &fakeRunnerSequence{results: []fakeRunnerResult{absent, absent, absent}}
+	fr := &fakeRunnerSequence{results: []fakeRunnerResult{absent}}
 	r.runner = fr
 
 	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "sess-1"})
@@ -1931,13 +1561,8 @@ func TestIsAliveReportsUnavailableWhenBothSocketsAbsent(t *testing.T) {
 	if alive {
 		t.Fatal("alive = true, want false")
 	}
-	if len(fr.calls) != 3 {
-		t.Fatalf("calls = %d, want private probe, legacy probe, resolved private probe", len(fr.calls))
-	}
-	for i, wantBinary := range []string{"bundled-tmux-test", "system-tmux-test", "bundled-tmux-test"} {
-		if fr.calls[i].name != wantBinary {
-			t.Fatalf("call %d binary = %q, want %q", i, fr.calls[i].name, wantBinary)
-		}
+	if len(fr.calls) != 1 || fr.calls[0].name != "bundled-tmux-test" || !reflect.DeepEqual(fr.calls[0].args, []string{"-L", "ao", "has-session", "-t", "=sess-1"}) {
+		t.Fatalf("unexpected probe: %+v", fr.calls)
 	}
 }
 
@@ -2317,20 +1942,6 @@ func TestAttachCommandUsesAppOwnedSocket(t *testing.T) {
 		t.Fatalf("AttachCommand: %v", err)
 	}
 	want := []string{"/opt/ao/resources/tmux/bin/tmux", "-L", "ao", "-u", "-T", "RGB", "attach-session", "-t", "=sess-1"}
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("argv = %#v, want %#v", argv, want)
-	}
-}
-
-func TestAttachCommandUsesSystemTmuxForLegacyDefaultSocket(t *testing.T) {
-	r := New(Options{
-		Binary:       "/opt/ao/resources/tmux/bin/tmux",
-		LegacyBinary: "/opt/homebrew/bin/tmux",
-		SocketName:   "ao",
-		Timeout:      time.Second,
-	})
-	argv := r.attachCommandForSocket("sess-1", "")
-	want := []string{"/opt/homebrew/bin/tmux", "-L", "default", "-u", "-T", "RGB", "attach-session", "-t", "=sess-1"}
 	if !reflect.DeepEqual(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}

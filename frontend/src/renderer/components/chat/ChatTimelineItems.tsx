@@ -1750,7 +1750,7 @@ export function ActivityRow({
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
 	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = (
   <MessageRow id={activity.id} text={activity.summary} envelope={activity.detail} progress createdAt={activity.createdAt}
-   legacyIdentity={{ kind: "session", sessionId: activity.detail.pauseLeadSessionId, projectId: activity.detail.pauseLeadProjectId }}
+   senderIdentity={{ kind: "session", sessionId: activity.detail.pauseLeadSessionId, projectId: activity.detail.pauseLeadProjectId }}
    intentContent={messageIntent(activity.summary, { version: 1, sourceKind: "pause_notice", intent: "workflow_followup", emitter: { kind: "daemon" }, pause: { id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" } })} />
  );
 	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = (
@@ -2261,6 +2261,21 @@ function TerminalInput({ text, truncated }: { text: string; truncated?: boolean 
 	);
 }
 
+// ACP can store structured tool results. Prefer the command's own output
+// over its metadata, as the provider adapter does for streamed results.
+function commandOutputText(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value == null) return "";
+	if (typeof value === "object") {
+		const result = value as Record<string, unknown>;
+		for (const key of ["output", "text", "error", "metadata"]) {
+			const text = commandOutputText(result[key]);
+			if (text) return text;
+		}
+	}
+	return JSON.stringify(value) ?? "";
+}
+
 /**
  * A command's output, with an honest account of what it is.
  *
@@ -2300,14 +2315,10 @@ function CommandOutput({
 			.then((output) => setWhole({ revision, output }))
 			.catch(() => setWhole(undefined));
 	};
-	// Older ACP-backed conversations may contain the provider's structured
-	// rawOutput even though AO's view model promises a string. New events are
-	// normalized at the adapter boundary; this compatibility read keeps those
-	// already-durable rows from taking down the entire session surface.
-	const raw = commandOutputText((wholeOutput ?? detail?.output) as unknown);
+	const raw = wholeOutput ?? detail?.output;
 	// Memoized per row: the timeline re-renders once a second while a turn runs, and
 	// only the rows a reader has opened pay for this at all.
-	const output = useMemo(() => stripAnsi(raw), [raw]);
+	const output = useMemo(() => stripAnsi(commandOutputText(raw)), [raw]);
 	// A scroll container still lays out all its text. Bound both a single long
 	// line and newline-heavy logs before Chromium measures the expanding row.
 	const preview = useMemo(() => {
@@ -2364,23 +2375,6 @@ function CommandOutput({
 			) : null}
 		</>
 	);
-}
-
-function commandOutputText(raw: unknown): string {
-	if (typeof raw === "string") return raw;
-	if (!raw || typeof raw !== "object") return "";
-
-	const value = raw as Record<string, unknown>;
-	for (const key of ["output", "text", "error", "metadata"]) {
-		const text = commandOutputText(value[key]);
-		if (text) return text;
-	}
-
-	try {
-		return JSON.stringify(raw);
-	} catch {
-		return "";
-	}
 }
 
 /**

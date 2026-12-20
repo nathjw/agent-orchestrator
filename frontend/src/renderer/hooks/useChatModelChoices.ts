@@ -38,8 +38,6 @@ export function useChatModelChoices(
 	const showSavedCatalog = (isClaude && !ownList) || (!liveModelsLoaded && !providerModelOption);
 	const savedCatalog = useQuery({ ...agentModelsQueryOptions(harness ?? "", hostId), enabled: Boolean(harness) && showSavedCatalog }).data;
 	const catalogModels = useMemo(() => {
-		// A catalog response may omit models (an older daemon or a mock); treat that
-		// like an empty catalog rather than reading through it.
 		const savedModels = savedCatalog?.models ?? [];
 		if (!showSavedCatalog || savedModels.length === 0) return controllerModels;
 		return savedModels

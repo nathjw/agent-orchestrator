@@ -69,14 +69,13 @@ func TestUsageAPIListsCompactProjectUsage(t *testing.T) {
 		Sessions []struct {
 			SessionID       string          `json:"sessionId"`
 			ProcessedTokens int64           `json:"processedTokens"`
-			TotalTokens     int64           `json:"totalTokens"`
 			Incomplete      bool            `json:"incomplete"`
 			EstimatedCost   json.RawMessage `json:"estimatedCost"`
 		} `json:"sessions"`
 	}
 	mustJSON(t, body, &got)
 	if len(got.Sessions) != 2 || got.Sessions[0].SessionID != "reverb-12" ||
-		got.Sessions[0].ProcessedTokens != 12300 || got.Sessions[0].TotalTokens != 12300 ||
+		got.Sessions[0].ProcessedTokens != 12300 ||
 		!got.Sessions[0].Incomplete {
 		t.Fatalf("response = %+v", got)
 	}

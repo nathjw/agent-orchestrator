@@ -78,13 +78,9 @@ func newRemoteHostCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 				if action.name == "enable" {
-					// Only a daemon without pairing codes prints the password.
 					var pairing remoteHostPairingCode
 					err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/pairing-code", nil, &pairing)
-					var apiErr apiResponseError
-					unsupported := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusNotImplemented)
 					switch {
-					case unsupported:
 					case err != nil:
 						return remoteHostDaemonError(err)
 					case pairing.Code == "":

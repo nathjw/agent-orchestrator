@@ -35,8 +35,7 @@ type Costs = {
 	truncated: boolean;
 	target?: string;
 	jump: (id?: string) => void;
-	/** Undefined until the host answers; false when it does not support chat costs. */
-	supported?: boolean;
+	loaded: boolean;
 };
 export const ChatCosts = createContext<Costs | undefined>(undefined);
 
@@ -59,12 +58,11 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 	const { data, refetch } = useQuery({
 		queryKey: ["chat-costs", hostId, sessionId, reviewId, conversationId, activeBranchId],
 		queryFn: async ({ signal }) => {
-			if (!enabled) return null;
+			if (!enabled) return;
 			const api = clientForSessionHost(hostId);
 			const result = reviewId
 				? await api.GET("/api/v1/reviews/{reviewId}/chat-costs", { params: { path: { reviewId } }, signal })
 				: await api.GET("/api/v1/sessions/{sessionId}/chat-costs", { params: { path: { sessionId } }, signal });
-			if (result.response.status === 404 || result.response.status === 501) return null;
 			if (result.error || !result.data) throw new Error("Cannot read chat costs");
 			return result.data;
 		},
@@ -78,13 +76,13 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 	useEffect(() => {
 		const before = previous.current;
 		previous.current = { reported, running };
-		if (!enabled || data === null || (before.reported === reported && before.running === running)) return;
+		if (!enabled || (before.reported === reported && before.running === running)) return;
 		const timer = window.setTimeout(() => void refetch(), running ? 600 : 200);
 		return () => clearTimeout(timer);
-	}, [enabled, conversationId, reported, running, refetch, data === null]);
+	}, [enabled, conversationId, reported, running, refetch]);
 	useEffect(() => jump(undefined), [hostId, sessionId, reviewId, conversationId, activeBranchId]);
 	const turns = useMemo(() => new Map(data?.turns?.map(turn => [turn.turnId, turn])), [data]);
-	const value = useMemo(() => ({ turns, display, setDisplay, truncated: !!data?.truncated, target, jump, supported: data === undefined ? undefined : data !== null }), [turns, display, data, target]);
+	const value = useMemo(() => ({ turns, display, setDisplay, truncated: !!data?.truncated, target, jump, loaded: Boolean(data) }), [turns, display, data, target]);
 	const ranks = useMemo(() => {
 		const visible = new Map<string, Rank>();
 		if (!turns.size) return [];
@@ -100,11 +98,11 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 	return <ChatCosts.Provider value={enabled ? value : undefined}><ChatCostRanks.Provider value={ranks}>{children}</ChatCostRanks.Provider></ChatCosts.Provider>;
 }
 
-/** One desktop preference, shown only after the host confirms chat cost support. */
+/** One desktop preference, shown after loading chat costs. */
 export function CostDisplayToggle() {
 	const costs = useContext(ChatCosts);
 	const { t } = useTranslation();
-	if (!costs?.supported) return null;
+	if (!costs?.loaded) return null;
 	return (
 		<label
 			className="mx-2 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground"

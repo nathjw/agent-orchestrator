@@ -29,7 +29,7 @@ export function TaskWorkflowFields({ value, onChange, hostId, disabled = false, 
 		} />
 		{!types.isPending && (!supported || types.isError) && (
 			<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
-				{selected === "pr_review" && !supported ? t("taskWorkflow.prReviewUnavailable") : t("taskWorkflow.updateHost")}
+				{types.error?.message ?? t("taskWorkflow.prReviewUnavailable")}
 			</p>
 		)}
 		{!allowReview && <p className="text-xs text-muted-foreground">{t("taskWorkflow.chooseProject")}</p>}

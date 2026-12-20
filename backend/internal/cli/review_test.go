@@ -453,21 +453,21 @@ func TestReviewRestartPostsTriggerCreated(t *testing.T) {
 	}
 }
 
-func TestReviewRestartPostsTriggerReused(t *testing.T) {
+func TestReviewTriggerManualRerunReusesActivePass(t *testing.T) {
 	cfg := setReviewEnv(t)
-	// 200 with created:false means an existing run for the same commit was reused.
-	srv, capture := reviewServer(t, http.StatusOK, `{"created":false}`)
+	srv, capture := reviewServer(t, http.StatusOK, `{"created":false,"reviews":[{"latestRun":{"id":"active-run","harness":"codex","status":"running"}}]}`)
 	writeRunFileFor(t, cfg, srv)
 
-	out, errOut, err := executeCLI(t, aliveDeps(), "review", "restart", "mer-1")
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--rerun")
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
-	if capture.method != http.MethodPost || capture.path != "/api/v1/sessions/mer-1/reviews/trigger" {
-		t.Fatalf("request = %s %s", capture.method, capture.path)
+	var req triggerReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil || !req.Rerun || req.Source != "" {
+		t.Fatalf("expected manual rerun, got %s (%v)", capture.body, err)
 	}
-	if !strings.Contains(out, "reused the existing review for mer-1") {
-		t.Fatalf("stdout = %q, want the reused message", out)
+	if strings.TrimSpace(out) != "reused the existing review for mer-1" {
+		t.Fatalf("unexpected rerun output: %q", out)
 	}
 }
 

@@ -18,7 +18,7 @@ func TestReportValidation(t *testing.T) {
 		args []string
 	}{
 		{"empty", []string{"report"}},
-		{"legacy positional status", []string{"report", "working"}},
+		{"positional status", []string{"report", "working"}},
 		{"state missing note", []string{"report", "--done"}},
 		{"mutually exclusive states", []string{"report", "--done", "--stuck", "--note", "x"}},
 		{"free form with note", []string{"report", "hello", "--note", "x"}},

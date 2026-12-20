@@ -3580,7 +3580,7 @@ it.each(["excerpt", "file"])("accepts a 70 KiB question with a captured %s withi
 	expect(onSend.mock.calls[0][0]).toBe(text);
 });
 
-it("retains file annotations when the connected daemon lacks support", async () => {
+it("retains file annotations when the composer cannot send them", async () => {
  const sessionId="unsupported-file-annotations";
  const onSend=vi.fn();
  render(<ChatComposer draftSessionId={sessionId} onSend={onSend} />);
@@ -3807,7 +3807,7 @@ it("rejects a restored draft with 26 mixed annotations without losing it", async
 it("batches Markdown comments on repeated text in one durable input and enforces the combined limit", async () => {
 	const sessionId = "markdown-review-batch";
 	const onSend = vi.fn().mockResolvedValue(undefined);
-	const props = { draftSessionId: sessionId, onSend, fileReferencesEnabled: true, markdownAnnotationsEnabled: true };
+	const props = { draftSessionId: sessionId, onSend, fileReferencesEnabled: true };
 	const view = render(<ChatComposer {...props} />);
 	const create = (start: number) => captureFileReference({ path: "plan.md", side: "file", line: 3, endLine: 3,
 		lines: [{ kind: "context", oldNo: 3, newNo: 3, text: "same same" }], comment: `Correction ${start}`,
@@ -3832,20 +3832,4 @@ it("batches Markdown comments on repeated text in one durable input and enforces
 	const references = onSend.mock.calls[0][5];
 	expect(references).toHaveLength(25);
 	expect(references[1]).toMatchObject({ comment: "Revised correction", markdown: { start: 5, end: 9 } });
-});
-
-it("keeps Markdown annotations when the daemon supports only code references", async () => {
-	const sessionId = "markdown-unsupported";
-	const ref = captureFileReference({ path: "plan.md", side: "file", line: 1, endLine: 1,
-		lines: [{kind: "context", oldNo: 1, newNo: 1, text: "quote"}], comment: "Fix this.",
-		markdown: {text: "quote", rawText: "quote", start: 0, end: 5, captureMode: "exact", prefix: "", suffix: ""},
-	}, sessionId);
-	writeChatFileReferences(sessionId, [ref]);
-	const onSend = vi.fn();
-	render(<ChatComposer draftSessionId={sessionId} onSend={onSend} fileReferencesEnabled />);
-	const field = screen.getByLabelText("Message the agent"); await typeInComposer(field, "Apply corrections");
-	fireEvent.keyDown(field, {key: "Enter"});
-	await screen.findByText(/does not support file annotations/);
-	expect(onSend).not.toHaveBeenCalled();
-	expect(readChatSessionDraft(sessionId).composer.fileReferences).toEqual([ref]);
 });

@@ -369,7 +369,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_CLIENT_REQUEST_ID", "clientRequestId must be 1-128 visible characters", nil)
 		return
 	}
-	if !legacyNotificationPolicy(w, r, string(in.ParentSessionID), in.NotificationPolicy, false) {
+	if !validateDirectNotificationPolicy(w, r, string(in.ParentSessionID), in.NotificationPolicy, false) {
 		return
 	}
 	mode, err := domain.ParseSessionMode(string(in.Mode))
@@ -579,17 +579,6 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	// __ao_artifacts__/ is a reserved marker AO itself prepends when it builds
-	// an artifact preview link (see ArtifactEntryPath), but it was a valid
-	// workspace-relative path before artifact previews existed. A real
-	// workspace file at that exact path must keep winning, so only route to
-	// the artifact directory when no such workspace file actually exists.
-	if rel, ok := previewutil.ArtifactEntryRelative(assetPath); ok {
-		if _, existsInWorkspace := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, assetPath); !existsInWorkspace {
-			c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, rel)
-			return
-		}
-	}
 	c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, assetPath)
 }
 
@@ -682,7 +671,7 @@ func (c *SessionsController) serveRootedPreviewFile(w http.ResponseWriter, r *ht
 }
 
 func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.File, info fs.FileInfo, clean string) {
-	sandboxLegacyPreview(w, r)
+	sandboxAPIPreview(w, r)
 
 	if !previewutil.IsMarkdownPath(clean) || previewRawRequested(r) {
 		// Last-Modified alone cannot distinguish replacements within one second.
@@ -705,14 +694,14 @@ func serveOpenedPreviewFile(w http.ResponseWriter, r *http.Request, file *os.Fil
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(rendered) //nolint:gosec // G705: legacy documents are sandboxed; isolated previews have no daemon API authority
+		_, _ = w.Write(rendered) //nolint:gosec // G705: API documents are sandboxed; isolated previews have no daemon API authority
 	}
 }
 
-// Legacy API URLs must not give workspace HTML, Markdown or SVG the API's
+// API URLs must not give workspace HTML, Markdown or SVG the API's
 // origin. The sandbox permits scripts/forms but deliberately omits same-origin.
 // Normal isolated preview origins retain their own module/asset behavior.
-func sandboxLegacyPreview(w http.ResponseWriter, r *http.Request) {
+func sandboxAPIPreview(w http.ResponseWriter, r *http.Request) {
 	if _, ok := previewutil.SessionIDFromHost(r.Host); ok {
 		return
 	}
@@ -1595,8 +1584,6 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
 }
 
-// archiveCompleted deliberately has its own route: older daemons must fail
-// closed rather than ignore a new condition on the unconditional kill route.
 func (c *SessionsController) archiveCompleted(w http.ResponseWriter, r *http.Request) {
 	var in ArchiveCompletedSessionRequest
 	if err := decodeJSONStrict(r, &in); err != nil || strings.TrimSpace(string(in.ProjectID)) == "" {
@@ -1689,7 +1676,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if !legacyNotificationPolicy(w, r, in.SenderSessionID, in.NotificationPolicy, false) {
+	if !validateDirectNotificationPolicy(w, r, in.SenderSessionID, in.NotificationPolicy, false) {
 		return
 	}
 	if err := in.Purpose.Validate(); err != nil {
@@ -2248,11 +2235,6 @@ func sessionArtifactFiles(r *http.Request, s domain.Session) []SessionArtifactVi
 			Registered:    artifact.Registered,
 			PreviousPaths: artifact.PreviousPaths,
 		}
-		// A distinct host (not a shared path-prefix marker) gives every
-		// artifact link an unambiguous source identity: it can never collide
-		// with a real workspace file, unlike the legacy __ao_artifacts__/
-		// path-prefix form previewFile/previewOriginEntry still accept for
-		// backward compatibility.
 		if rawURL, ok := artifactRawURL(r, s.ID, artifact.Path); ok {
 			view.RawURL = rawURL
 		}

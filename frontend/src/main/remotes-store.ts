@@ -2,37 +2,16 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-// Saved desktop connections. Older records have no hostId and must be paired
-// again before a saved password can be sent to their address.
 export type RemoteEntry = {
 	label: string;
 	url: string;
 	password: string;
 	hostId?: string;
-	accountUserId?: string;
 	/** An encrypted password this launch could not decrypt, kept so a write does not lose it. */
 	sealedPassword?: string;
-	/** Set beside sealedPassword when that password is the account's token, not a pairing password. */
-	accountToken?: true;
-	/** The pairing password swapped for the token in `password`, used again if the host forgets the token. */
-	fallbackPassword?: string;
-	/** An encrypted fallbackPassword this launch could not decrypt. */
-	sealedFallbackPassword?: string;
 };
 
 export const DEVICE_TOKEN_PREFIX = "aod_";
-
-export function holdsPairingPassword(entry: Pick<RemoteEntry, "password">): boolean {
-	return entry.password !== "" && !entry.password.startsWith(DEVICE_TOKEN_PREFIX) && !ACCOUNT_TOKEN.test(entry.password);
-}
-
-/** An AO account's token for a host: 32 random bytes in hex. A pairing password never has this shape. */
-export const ACCOUNT_TOKEN = /^[0-9a-f]{64}$/;
-
-/** Whether the saved credential is the account's token; read from the marker when the password cannot be decrypted. */
-export function holdsAccountToken(entry: Pick<RemoteEntry, "password" | "accountToken">): boolean {
-	return entry.password ? ACCOUNT_TOKEN.test(entry.password) : entry.accountToken === true;
-}
 
 export type PasswordCipher = { encrypt(plain: string): string; decrypt(sealed: string): string };
 
@@ -46,25 +25,8 @@ export function setPasswordCipher(resolve: () => PasswordCipher | null): void {
 
 type StoredRemote = Omit<RemoteEntry, "password"> & { password?: string };
 
-function unsealFallback(plain: string | undefined, sealed: string | undefined, cipher: PasswordCipher | null): Pick<RemoteEntry, "fallbackPassword" | "sealedFallbackPassword"> {
-	if (sealed === undefined) return plain ? { fallbackPassword: plain } : {};
-	if (cipher) {
-		try {
-			return { fallbackPassword: cipher.decrypt(sealed) };
-		} catch {
-			// Encrypted by another keychain; kept below.
-		}
-	}
-	return { sealedFallbackPassword: sealed };
-}
-
-function sealFallback(plain: string | undefined, sealed: string | undefined, cipher: PasswordCipher | null): Pick<RemoteEntry, "fallbackPassword" | "sealedFallbackPassword"> {
-	if (plain) return cipher ? { sealedFallbackPassword: cipher.encrypt(plain) } : { fallbackPassword: plain };
-	return sealed ? { sealedFallbackPassword: sealed } : {};
-}
-
-function unseal({ password, sealedPassword, accountToken, fallbackPassword, sealedFallbackPassword, ...stored }: StoredRemote, cipher: PasswordCipher | null): RemoteEntry {
-	const rest = { ...stored, ...unsealFallback(fallbackPassword, sealedFallbackPassword, cipher) };
+function unseal({ password, sealedPassword, label, url, hostId }: StoredRemote, cipher: PasswordCipher | null): RemoteEntry {
+	const rest = { label, url, hostId };
 	if (sealedPassword === undefined) return { ...rest, password: password ?? "" };
 	if (cipher) {
 		try {
@@ -73,13 +35,12 @@ function unseal({ password, sealedPassword, accountToken, fallbackPassword, seal
 			// Encrypted by another keychain; keep it and let the host ask for a new pairing.
 		}
 	}
-	return { ...rest, password: "", sealedPassword, ...(accountToken ? { accountToken } : {}) };
+	return { ...rest, password: "", sealedPassword };
 }
 
-function seal({ password, sealedPassword, accountToken, fallbackPassword, sealedFallbackPassword, ...entry }: RemoteEntry, cipher: PasswordCipher | null): StoredRemote {
-	const rest = { ...entry, ...sealFallback(fallbackPassword, sealedFallbackPassword, cipher) };
-	if (cipher && password) return { ...rest, sealedPassword: cipher.encrypt(password), ...(ACCOUNT_TOKEN.test(password) ? { accountToken: true as const } : {}) };
-	if (!password && sealedPassword) return { ...rest, sealedPassword, ...(accountToken ? { accountToken } : {}) };
+function seal({ password, sealedPassword, ...rest }: RemoteEntry, cipher: PasswordCipher | null): StoredRemote {
+	if (cipher && password) return { ...rest, sealedPassword: cipher.encrypt(password) };
+	if (!password && sealedPassword) return { ...rest, sealedPassword };
 	return { ...rest, password };
 }
 
@@ -124,7 +85,7 @@ async function readStoredRemotes(path: string): Promise<StoredRemote[]> {
 /** Rewrites plaintext passwords encrypted, when a cipher is available. */
 export async function sealSavedPasswords(path: string): Promise<void> {
 	return serializeMutation(async () => {
-		if (!currentCipher() || !(await readStoredRemotes(path)).some((stored) => stored.password || stored.fallbackPassword)) return;
+		if (!currentCipher() || !(await readStoredRemotes(path)).some((stored) => stored.password)) return;
 		await writeRemotes(path, await readRemotes(path));
 	});
 }
@@ -184,11 +145,7 @@ export function applyRemoteChanges(entry: RemoteEntry, changes: RemoteChanges): 
 		url: changes.url ?? entry.url,
 		password: changes.password ?? entry.password,
 		hostId: entry.hostId,
-		accountUserId: changes.accountUserId ?? entry.accountUserId,
 		sealedPassword: changes.password === undefined ? entry.sealedPassword : undefined,
-		accountToken: changes.password === undefined ? entry.accountToken : undefined,
-		fallbackPassword: changes.password === undefined ? entry.fallbackPassword : changes.fallbackPassword,
-		sealedFallbackPassword: changes.password === undefined ? entry.sealedFallbackPassword : undefined,
 	};
 }
 

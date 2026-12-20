@@ -11,7 +11,6 @@ import {
 import {
 	boardKanbanColumnOrder,
 	getKanbanColumnView,
-	getSessionStatusView,
 } from "./session-presentation";
 import type { ExternalLinkProps } from "./external-link";
 
@@ -33,6 +32,7 @@ const columnLabels: BoardColumnLabels = {
 
 const baseSession: BoardSessionPresentation = {
 	id: "session-1",
+	displayStatus: "Idle",
 	kanbanColumn: "building",
 	provider: "codex",
 	status: "idle",
@@ -125,6 +125,7 @@ describe("SessionsBoardView", () => {
 				id: `${column}-attention`,
 				kanbanColumn: column,
 				status: "needs_input",
+				displayStatus: "Needs input",
 				title: `${column} attention`,
 				updatedAt: "2026-08-08T09:00:00Z",
 			},
@@ -191,8 +192,6 @@ describe("SessionsBoardView", () => {
 		{ displayStatus: "CI failing", status: "idle" as const },
 		{ displayStatus: "Merge conflicts", status: "idle" as const },
 		{ displayStatus: "Changes requested", status: "idle" as const },
-		{ displayStatus: undefined, status: "ci_failed" as const },
-		{ displayStatus: undefined, status: "changes_requested" as const },
 	] as const)(
 		"gives %s cards the persistent orange attention treatment",
 		({ displayStatus, status }) => {
@@ -561,7 +560,7 @@ describe("SessionsBoardView", () => {
 				}}
 				prs={prs}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, status }}
+				session={{ ...baseSession, status, displayStatus: status === "terminated" ? "Terminated" : "Merged" }}
 			/>
 		);
 		const mixed: BoardPullRequestPresentation[] = [
@@ -592,7 +591,7 @@ describe("SessionsBoardView", () => {
 					{ number: 11, state: "merged", url: "https://example.com/pull/11" },
 				]}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, status: "merged", isTerminated: true }}
+				session={{ ...baseSession, status: "merged", displayStatus: "Merged", isTerminated: true }}
 			/>,
 		);
 		expect(screen.getByText("Merged")).toBeInTheDocument();
@@ -630,7 +629,7 @@ describe("SessionsBoardView", () => {
 					{ number: 11, state: "open", url: "https://example.com/pull/11" },
 				]}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, status: "merged", isTerminated: false }}
+				session={{ ...baseSession, status: "merged", displayStatus: "Merged", isTerminated: false }}
 			/>,
 		);
 		expect(screen.queryByTestId("session-pr-progress")).not.toBeInTheDocument();
@@ -650,12 +649,12 @@ describe("SessionsBoardView", () => {
 					updatedAt: (timestamp) => `Updated ${timestamp}`,
 				}}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, status: "review_pending" }}
+				session={{ ...baseSession, status: "review_pending", displayStatus: "Reviewing" }}
 				usage={{ accessibleLabel: "24,600,000 tokens", compactLabel: "24.6M tok" }}
 			/>,
 		);
 
-		const statusLabel = screen.getByText("Review pending");
+		const statusLabel = screen.getByText("Reviewing");
 		const status = statusLabel.parentElement;
 		const statusSlot = status?.parentElement;
 		const metadataRow = statusSlot?.parentElement;
@@ -677,7 +676,7 @@ describe("SessionsBoardView", () => {
 			},
 			updatedAt: (timestamp: string) => `Updated ${timestamp}`,
 		};
-		const { rerender } = render(
+		render(
 			<SessionCardView
 				externalLink={ExternalLink}
 				labels={labels}
@@ -691,18 +690,6 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 		expect(screen.getByText("Fixing CI failures")).toBeInTheDocument();
-
-		// A daemon too old to derive one leaves the status badge in charge.
-		rerender(
-			<SessionCardView
-				externalLink={ExternalLink}
-				labels={labels}
-				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, status: "ci_failed" }}
-			/>,
-		);
-		expect(screen.queryByText("Fixing CI failures")).not.toBeInTheDocument();
-		expect(screen.getByText(getSessionStatusView("ci_failed").label)).toBeInTheDocument();
 	});
 
 	it("translates the daemon's display status instead of printing raw English", () => {

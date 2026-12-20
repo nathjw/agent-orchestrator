@@ -2,7 +2,6 @@ import { deliverableArtifacts, type Deliverable } from "../../../../packages/sha
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
-	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
 	type AgentId,
@@ -16,7 +15,7 @@ import type { components } from "../../api/schema";
 
 import type { ReviewerHarnessId } from "../lib/reviewer-harnesses";
 
-export { toKanbanColumn, toSessionActivity, toSessionStatus };
+export { toSessionActivity, toSessionStatus };
 export type { KanbanColumn, SessionActivity, SessionActivityState, SessionStatus };
 
 export type AgentProvider = AgentId | "fake";
@@ -184,17 +183,13 @@ export type WorkspaceSession = {
 	 * lifecycle, review runs, review ownership). `validating` and
 	 * `needs_review` are the same review-feedback loop seen from either side:
 	 * AO turning it, or a person taking the next turn. The board groups by this
-	 * and never re-derives a lane from {@link status}. For a daemon too old to
-	 * send one, {@link toKanbanColumn} keeps the placement the status already
-	 * implied rather than inventing a new one.
+	 * and never re-derives a lane from {@link status}.
 	 */
 	kanbanColumn?: KanbanColumn;
 	/**
 	 * Phrase the daemon derived for what is happening inside
 	 * {@link kanbanColumn} — "Reviewing", "Fixing CI failures", "Needs human
 	 * review". It arrives renderable, so the UI prints it rather than mapping it.
-	 * Absent from a daemon too old to send one, which keeps the label
-	 * {@link status} already produced.
 	 */
 	displayStatus?: string;
 	statusReadiness?: "checking" | "ready" | "unavailable";
@@ -203,8 +198,7 @@ export type WorkspaceSession = {
 	 * session is addressable, so a session can be open and typeable while its
 	 * worktree and agent are still being created ("provisioning"), and a start
 	 * that fails leaves the session in place ("failed") with
-	 * {@link provisionError} explaining why. Absent means ready — which is also
-	 * what every session created before asynchronous spawn reads as.
+	 * {@link provisionError} explaining why. Absent means ready.
 	 */
 	provisionState?: "provisioning" | "ready" | "failed";
 	/** Why a failed start stopped, in the daemon's words. */
@@ -216,7 +210,7 @@ export type WorkspaceSession = {
 	provisionSteps?: SessionProvisionStep[];
 	/**
 	 * The daemon has a recorded workspace for this session, so workspace reads
-	 * can succeed. Absent from older daemons, which is treated as published.
+	 * can succeed.
 	 */
 	workspacePublished?: boolean;
 	/** The daemon's observed branch facts: commits on top of the base and whether they reached the remote. */
@@ -425,11 +419,10 @@ export function sortedWorkerSessions(sessions: WorkspaceSession[]): WorkspaceSes
  * Whether workspace reads can succeed. The daemon reports whether it has a
  * recorded workspace: an asynchronous start publishes one partway through, a
  * failed start can keep one, and an agent-only retry reuses it. Until then
- * every workspace read answers 404 SESSION_WORKSPACE_NOT_FOUND. An older
- * daemon does not report it, so its sessions are treated as published.
+ * every workspace read answers 404 SESSION_WORKSPACE_NOT_FOUND.
  */
 export function sessionWorkspaceReady(session: Pick<WorkspaceSession, "workspacePublished">): boolean {
-	return session.workspacePublished !== false;
+	return session.workspacePublished === true;
 }
 
 export function sessionIsActive(session: WorkspaceSession): boolean {

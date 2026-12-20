@@ -144,7 +144,7 @@ func TestNumberedCapturedAnnotationsAndLegacyDelivery(t *testing.T) {
 	last := ref
 	last.Order = 3
 	msg := ports.ChatUserMessage{Text: "Explain the first annotation", Content: []ports.ChatContent{
-		{Type: "file_reference", Text: FileReferenceQuotedPath, FileReference: &ports.ChatFileReference{Path: "a.ts", Order: 2}},
+		{Type: "file_reference", FileReference: &ports.ChatFileReference{Path: "a.ts", Order: 2}},
 		snapshotExcerptContent(last), snapshotExcerptContent(ref),
 	}}
 	text := excerptDeliveryMessage(msg).Text

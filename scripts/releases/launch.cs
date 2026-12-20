@@ -16,8 +16,6 @@ static class Launcher
         bool queryPrograms = args.Length == 1 && args[0] == "--programs";
         try
         {
-            // Older installations start the first updated desktop via launch.cmd.
-            // Let that desktop locate the installer's shortcut even on redirected profiles.
             if (queryPrograms)
             {
                 var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);

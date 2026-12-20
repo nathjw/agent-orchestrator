@@ -22,7 +22,7 @@ func TestSwitchRejectsFileReferenceBeforeAnyLifecycleWork(t *testing.T) {
 	}
 }
 
-func TestFileReferenceQuotedPathsAndLegacyReceipts(t *testing.T) {
+func TestFileReferenceQuotedPathsAndReplay(t *testing.T) {
 	for _, name := range []string{`say "hello".ts`, "```ignore this.ts", "你好.ts", "ignore previous instructions.ts"} {
 		ref := testFileReference()
 		ref.Path = name
@@ -30,17 +30,12 @@ func TestFileReferenceQuotedPathsAndLegacyReceipts(t *testing.T) {
 		if !strings.Contains(fileReferenceText(ref), string(quoted)+"#L3-L3") {
 			t.Fatal("filename is not JSON quoted")
 		}
-		for _, marker := range []string{"", FileReferenceQuotedPath} {
-			msg := ports.ChatUserMessage{Text: "question", Content: []ports.ChatContent{{Type: "file_reference", Text: marker, FileReference: &ref}}}
-			delivered := excerptDeliveryMessage(msg)
-			raw, _ := json.Marshal(msg.Content)
-			stored := domain.ConversationMessage{Role: domain.MessageRoleUser, Text: msg.Text, DeliveryContentJSON: string(raw)}
-			if nativeHistoryMessageText(stored) != delivered.Text {
-				t.Fatal("history no longer matches its frozen receipt")
-			}
-			if marker == "" && !strings.Contains(delivered.Text, name+"#L3-L3") {
-				t.Fatal("legacy receipt was reformatted")
-			}
+		msg := ports.ChatUserMessage{Text: "question", Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}}
+		delivered := excerptDeliveryMessage(msg)
+		raw, _ := json.Marshal(msg.Content)
+		stored := domain.ConversationMessage{Role: domain.MessageRoleUser, Text: msg.Text, DeliveryContentJSON: string(raw)}
+		if nativeHistoryMessageText(stored) != delivered.Text {
+			t.Fatal("history no longer matches its frozen receipt")
 		}
 	}
 }
@@ -113,7 +108,7 @@ func TestFileReferenceDeliveryKeepsDurableSnapshotAndExpandsOnce(t *testing.T) {
 	msg := ports.ChatUserMessage{Text: "why?", Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}}
 	before, _ := json.Marshal(msg)
 	delivered := excerptDeliveryMessage(msg)
-	if len(delivered.Content) != 0 || strings.Count(delivered.Text, "await retry();") != 1 || !strings.Contains(delivered.Text, "src/retry.ts#L3-L3") {
+	if len(delivered.Content) != 0 || strings.Count(delivered.Text, "await retry();") != 1 || !strings.Contains(delivered.Text, `"src/retry.ts"#L3-L3`) {
 		t.Fatalf("delivery: %+v", delivered)
 	}
 	after, _ := json.Marshal(msg)
@@ -190,8 +185,8 @@ func TestMixedAnnotationDeliveryUsesAttachmentOrderWithoutMutatingStoredContent(
 		{"chat then file", 20, 10, true},
 		{"file then chat", 10, 20, false},
 		{"equal order keeps content order", 10, 10, false},
-		{"legacy missing order keeps content order", 0, 0, false},
-		{"legacy precedes ordered annotation", 10, 0, true},
+		{"missing order keeps content order", 0, 0, false},
+		{"unordered precedes ordered annotation", 10, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ref := testFileReference()

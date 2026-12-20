@@ -216,17 +216,14 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 			<div className="flex flex-wrap items-center gap-2">
 				{status && status.mode !== "pinned" && <div className={waiting ? "w-full min-w-0" : "mr-auto"}>
 					{waiting && status.waitingSince ? <IdleDetails status={status} current={Boolean(fresh && connected)} navigation={navigation} />
-						: status.checkState ? <CheckTimes checkedAt={status.checkedAt} nextCheckAt={status.nextCheckAt}
-						retry={Boolean(status.checkError)} /> : <p>Upgrade this daemon for on-demand checks and scheduling details.</p>}
+						: <CheckTimes checkedAt={status.checkedAt} nextCheckAt={status.nextCheckAt}
+						retry={Boolean(status.checkError)} />}
 					{status.offeredTag && (checking || !fresh || !connected) && <p>Last offered {status.offeredTag}</p>}
 				</div>}
 				<Button variant="secondary" size="xs"
 					disabled={disabled || !status || status.mode === "pinned" || status.phase !== "idle" || status.checkState !== "idle" || Boolean(feedback && feedback !== "rejected")}
 					onClick={() => status && updates.request("check", status)}>Check for updates now</Button>
 			</div>
-			{connected && fresh && status?.offeredTag && !status.forceToken && !status.forced &&
-				(status.phase === "idle" || waiting) && status.mode !== "pinned" &&
-				<p className="text-muted-foreground">Upgrade the running daemon on the host to enable Update now.</p>}
 			{connected && fresh && !checking && status?.checkError && <p className="text-warning">{status.checkError}</p>}
 			{connected && fresh && feedback && <p role="alert" className="text-warning">{feedbackText(feedback, true)}</p>}
 		</div>

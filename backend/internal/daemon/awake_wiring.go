@@ -9,7 +9,7 @@ import (
 )
 
 // startAwake isolates optional wake intent failures from daemon startup. Preserve
-// the document for repair or a compatible newer build, without activating it.
+// the document for repair, without activating it.
 func startAwake(ctx context.Context, store awakesvc.Store, host awakesvc.Host, bindings awakesvc.Bindings, log *slog.Logger) (controllers.AwakeService, func()) {
 	svc, err := awakesvc.New(ctx, store, host, bindings)
 	if err != nil {

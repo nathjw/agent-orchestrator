@@ -745,7 +745,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onLoadOlder={loadOlder}
 				busy={commands.busy}
 				excerptsEnabled
-				fileReferencesEnabled={Boolean(renderSnapshot.supportsFileReferences)}
+				fileReferencesEnabled
 				onSend={async (text, attachments, clientMessageId, excerpts, fileReferences) => {
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),

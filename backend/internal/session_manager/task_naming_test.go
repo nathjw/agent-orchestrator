@@ -620,7 +620,7 @@ func TestTaskNamingRetryPlanRetainsCheckpointOnce(t *testing.T) {
 }
 
 // A failed start whose saved worktree no longer exists (removed by hand, or
-// left mid-move by an older build) starts again in a fresh one on retry.
+// left mid-move) starts again in a fresh one on retry.
 func TestRetryRecreatesMissingWorktree(t *testing.T) {
 	m, st, _, _ := newGitTaskPreparationManager(t)
 	m.dataDir = t.TempDir()

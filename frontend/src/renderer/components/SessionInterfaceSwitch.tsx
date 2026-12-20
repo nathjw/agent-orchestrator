@@ -1,7 +1,6 @@
 import {
 	ArrowRightLeft,
 	Loader2,
-	SquareTerminal,
 	TriangleAlert,
 	X,
 } from "@/components/app-icons";
@@ -295,23 +294,6 @@ export function SessionInterfaceSwitchDialog({
 	);
 }
 
-// A Cloud session created in Chat whose workspace could not start Chat yet
-// starts in the terminal instead; the control plane records that as a failed
-// tui-to-chat transition carrying one of these codes. It is information, not
-// a failed switch.
-function interfaceStartFallbackMessageKey(transition: SessionInterfaceTransition) {
-	if (transition.phase !== "failed" || transition.sourceMode !== "tui" || transition.targetMode !== "chat") {
-		return undefined;
-	}
-	switch (transition.errorCode) {
-		case "CHAT_ADAPTER_UNAVAILABLE":
-			return "session.interfaceStartFallbackAdapter" as const;
-		case "CHAT_START_UNSUPPORTED":
-			return "session.interfaceStartFallbackUnsupported" as const;
-		default:
-			return undefined;
-	}
-}
 
 export function interfaceTransitionOffersHistoryRecovery(transition?: SessionInterfaceTransition): boolean {
 	return interfaceTransitionHistoryRecoveryPolicy(transition) !== undefined;
@@ -392,31 +374,6 @@ export function SessionInterfaceTransitionNotice({
 				(transition.phase !== "failed" && transition.phase !== "recovery_required")))
 	) {
 		return null;
-	}
-	const startFallbackMessageKey = interfaceStartFallbackMessageKey(transition);
-	if (startFallbackMessageKey) {
-		return (
-			<div
-				ref={setNoticeElement}
-				role="status"
-				aria-live="polite"
-				aria-atomic="true"
-				style={placement}
-				className="absolute left-1/2 top-3 z-20 flex w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-border bg-popover px-3 py-2.5 shadow-md"
-			>
-				<SquareTerminal aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-				<div className="min-w-0 flex-1">
-					<strong className="block text-xs font-medium text-foreground">
-						{t("session.interfaceStartFallbackTitle")}
-					</strong>
-					<p className="mt-0.5 text-caption leading-4 text-muted-foreground">{t(startFallbackMessageKey)}</p>
-					{dismissError ? (
-						<p className="mt-1 text-caption leading-4 text-destructive">{t("session.dismissInterfaceNoticeFailed")}</p>
-					) : null}
-				</div>
-				<NoticeDismissButton dismissing={dismissing} onDismiss={onDismiss} />
-			</div>
-		);
 	}
 	const recovered =
 		transition.phase === "recovery_required" && transition.errorCode === "DAEMON_RESTARTED";

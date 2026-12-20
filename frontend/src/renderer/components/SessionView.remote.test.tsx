@@ -470,7 +470,7 @@ it("opens the frontend file from an absolute remote turn diff without a cwd", as
 
 it.each([
 	["a daemon that places the path outside the session", () => Response.json({ sessionId: "session-1", kind: "outside", path: "" })],
-	["an older daemon without the resolve route", () => Response.json({ error: "Not found" }, { status: 404 })],
+	["a missing path", () => Response.json({ error: "Not found" }, { status: 404 })],
 ])("does not open a same-named workspace file for an absolute Markdown link on %s", async (_name, resolveResponse) => {
 	HTMLElement.prototype.scrollTo = vi.fn();
 	localGet.mockReset();
@@ -518,7 +518,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 		const path = new URL(request.url).pathname;
 		requests.push({ url: request.url, method: request.method });
 		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
-		if (path.endsWith("/sessions") && request.method === "GET") return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", displayName: title, harness: "codex", status: "working", mode: "tui", terminalHandleId: "terminal-1", prs: [] }] });
+		if (path.endsWith("/sessions") && request.method === "GET") return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", displayName: title, workspacePublished: true, harness: "codex", status: "working", mode: "tui", terminalHandleId: "terminal-1", prs: [] }] });
 		if (path.endsWith("/sessions/session-1") && request.method === "PATCH") {
 			title = (await request.json() as { displayName: string }).displayName;
 			return Response.json({});
@@ -567,7 +567,7 @@ it("loads older remote history once while refreshing only the latest page", asyn
 					messages: [{ id: "older", role: "assistant", text: "Earlier work", sequence: 200 }] });
 			} else {
 				latestReads++;
-				body = conversationBody({ latestSequence: 400 + latestReads, oldestSequence: 200 + latestReads, hasMoreBefore: true,
+				body = conversationBody({ afterSequence: Number(url.searchParams.get("afterSequence")), latestSequence: 400 + latestReads, oldestSequence: 200 + latestReads, hasMoreBefore: true,
 					messages: [
 						...(latestReads === 1 ? [{ id: "edge", role: "assistant", text: "Sliding window edge", sequence: 201 }] : []),
 						{ id: "latest", role: "assistant", text: `Latest update ${latestReads}`, sequence: 400 + latestReads },

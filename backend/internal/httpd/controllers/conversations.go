@@ -999,11 +999,6 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			capActivityOutput(activity.Detail, int(outputLimit))
 		}
 	}
-	// Excerpt verification is owned by AO, independently of provider capabilities.
-	// Older daemons ignore this request field, so clients must negotiate support.
-	response.SupportsExcerpts = true
-	response.SupportsFileReferences = true
-	response.SupportsMarkdownAnnotations = true
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
@@ -1164,7 +1159,7 @@ func conversationContent(req SendConversationMessageRequest) ([]ports.ChatConten
 		if err := chatsvc.ValidateFileReference(ref); err != nil {
 			return nil, &attachmentError{"CHAT_FILE_REFERENCE_INVALID", err.Error()}
 		}
-		content = append(content, ports.ChatContent{Type: "file_reference", Text: chatsvc.FileReferenceQuotedPath, FileReference: &ref})
+		content = append(content, ports.ChatContent{Type: "file_reference", FileReference: &ref})
 	}
 	return content, nil
 }

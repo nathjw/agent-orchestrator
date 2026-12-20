@@ -77,16 +77,15 @@ func TestRemoteHostEnableAndPairPrintAOneTimeCode(t *testing.T) {
 	}
 }
 
-func TestRemoteHostEnablePrintsThePasswordOnlyWithoutPairingCodes(t *testing.T) {
+func TestRemoteHostEnableNeverPrintsThePasswordOnPairingFailure(t *testing.T) {
 	for name, tc := range map[string]struct {
-		status       int
-		body         string
-		wantPassword bool
+		status int
+		body   string
 	}{
-		"no such route":   {http.StatusNotFound, `{"code":"NOT_FOUND"}`, true},
-		"not implemented": {http.StatusNotImplemented, `{"code":"DEVICE_PAIRING"}`, true},
-		"server error":    {http.StatusInternalServerError, `{"code":"DEVICE_PAIRING","message":"boom"}`, false},
-		"empty code":      {http.StatusOK, `{"code":""}`, false},
+		"no such route":   {http.StatusNotFound, `{"code":"NOT_FOUND"}`},
+		"not implemented": {http.StatusNotImplemented, `{"code":"DEVICE_PAIRING"}`},
+		"server error":    {http.StatusInternalServerError, `{"code":"DEVICE_PAIRING","message":"boom"}`},
+		"empty code":      {http.StatusOK, `{"code":""}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := setConfigEnv(t)
@@ -102,7 +101,7 @@ func TestRemoteHostEnablePrintsThePasswordOnlyWithoutPairingCodes(t *testing.T) 
 			t.Cleanup(srv.Close)
 			writeRunFileFor(t, cfg, srv)
 			out, err := runRemoteHost(t, "enable")
-			if (err == nil) != tc.wantPassword || strings.Contains(out, "pairing-secret") != tc.wantPassword {
+			if err == nil || strings.Contains(out, "pairing-secret") {
 				t.Fatalf("out=%q err=%v", out, err)
 			}
 		})

@@ -1894,9 +1894,7 @@ func replaceReviewLatestRun(reviews []PRReviewState, prURL, targetSHA string, ru
 }
 
 func firstReusableRun(reviews []PRReviewState) domain.ReviewRun {
-	// Legacy compatibility only: in the multi-PR model the authoritative state
-	// is Reviews. When no run is created, this field is just a best-effort
-	// non-empty run for older clients.
+	// Reviews holds the per-PR state. Pick the first available run for reuse.
 	for _, review := range reviews {
 		if review.LatestRun != nil {
 			return *review.LatestRun

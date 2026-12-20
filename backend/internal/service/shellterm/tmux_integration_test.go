@@ -27,14 +27,14 @@ func TestTmuxUserShellExitReconciliation(t *testing.T) {
 		retainPane   bool
 		noAnchor     bool
 	}{
-		{name: "legacy default socket"},
-		{name: "legacy last shell", noAnchor: true},
+		{name: "default socket"},
+		{name: "last shell", noAnchor: true},
 		{name: "private last shell", socket: "ao-fixture", noAnchor: true},
 		{name: "private socket retained pane", socket: "ao-fixture", retainPane: true},
 	} {
 		for _, reconcile := range []string{"list", "desktop relaunch"} {
 			t.Run(tc.name+"/"+reconcile, func(t *testing.T) {
-				// A fresh, short socket root isolates even the legacy default
+				// A fresh, short socket root isolates even the default
 				// socket and stays below macOS's Unix socket path limit.
 				socketRoot, err := os.MkdirTemp("/tmp", "ao-shell-exit-")
 				if err != nil {
@@ -73,7 +73,7 @@ func TestTmuxUserShellExitReconciliation(t *testing.T) {
 				if !tc.noAnchor {
 					tmuxCommand("new-session", "-d", "-s", "anchor", "/bin/sh")
 				}
-				rt := tmux.New(tmux.Options{Binary: binary, LegacyBinary: binary, SocketName: tc.socket, Shell: "/bin/sh", Timeout: time.Second})
+				rt := tmux.New(tmux.Options{Binary: binary, SocketName: tc.socket, Shell: "/bin/sh", Timeout: time.Second})
 				st := &fakeShellTerminalStore{}
 				workspace := t.TempDir()
 				// Session-scoped: relaunch keeps only shells a session can show.
@@ -136,7 +136,7 @@ func TestTmuxUserShellExitReconciliation(t *testing.T) {
 					t.Fatalf("exited shell row retained: %+v", st.records)
 				}
 				// Destroy clears the runtime's socket cache. Inspect this exact
-				// fixture server instead of probing an uncached legacy fallback.
+				// fixture server.
 				if tc.noAnchor {
 					out, err := exec.CommandContext(ctx, binary, "-L", socket, "list-sessions").CombinedOutput()
 					if err == nil {

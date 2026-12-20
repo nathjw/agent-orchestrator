@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import { isArchivedSession } from "../../renderer/lib/standalone-archive";
 import { ChevronRight, AlertCircle } from "../../renderer/components/app-icons";
 import { SidebarMenuSubItem } from "../../renderer/components/ui/sidebar";
-import { boardKanbanColumnOrder, getSessionRowIndicator, isSessionRowWorking } from "../../renderer/lib/session-presentation";
-import { toKanbanColumn, type WorkspaceSession } from "../../renderer/types/workspace";
+import { boardKanbanColumnOrder, getSessionRowIndicator } from "../../renderer/lib/session-presentation";
+import { type WorkspaceSession } from "../../renderer/types/workspace";
 
 export function projectSessionGroups(sessions: WorkspaceSession[]) {
 	const live = sessions.filter((session) => !session.taskParentId && !isArchivedSession(session));
@@ -14,8 +14,8 @@ export function projectSessionGroups(sessions: WorkspaceSession[]) {
 	};
 	const recent = (a: WorkspaceSession, b: WorkspaceSession) => lastActiveAt(b) - lastActiveAt(a) || a.id.localeCompare(b.id);
 	const statusOrder = (session: WorkspaceSession) => {
-		const column = toKanbanColumn(session.kanbanColumn, session.scmStatus ?? session.status);
-		const index = boardKanbanColumnOrder.indexOf(column);
+		const column = session.kanbanColumn;
+		const index = column ? boardKanbanColumnOrder.indexOf(column) : -1;
 		return index < 0 ? boardKanbanColumnOrder.length : index;
 	};
 	const completed = (session: WorkspaceSession) => session.taskLifecycle === "completed";
@@ -108,8 +108,7 @@ function TaskGroupRows({ id, rows, props, section, label }: {
 	const { open, button } = useDisclosure(props, JSON.stringify(["group", props.scope, section, id]), rows, true);
 	const attention = section === "active" ? rows.filter(row =>
 		!row.hasActiveTaskAgent && (!row.statusReadiness || row.statusReadiness === "ready") &&
-		(getSessionRowIndicator(row) === "attention" || (!row.displayStatus && !isSessionRowWorking(row) &&
-			(row.status === "changes_requested" || row.status === "ci_failed")))
+		getSessionRowIndicator(row) === "attention"
 	).length : 0;
 	const count = `${label} (${rows.length})`;
 	const notice = attention ? `${t("command.group.attention")} (${attention})` : "";

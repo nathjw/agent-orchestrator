@@ -63,19 +63,7 @@ export function reviewHasLiveActivity(
 ): boolean {
 	if (!reviewIsRunning(openReviewStates)) return false;
 	if (!hasReviewerSession) return false;
-	switch (reviewerActivityState) {
-		case "idle":
-		case "waiting_input":
-		case "exited":
-			return false;
-		case "active":
-		case "blocked":
-			return true;
-		default:
-			// Older daemons do not return reviewer activity state. Keep today's
-			// running-run semantics until a hook says otherwise.
-			return true;
-	}
+	return reviewerActivityState === "active" || reviewerActivityState === "blocked";
 }
 
 export function reviewRunDisabled(openReviewStates: PRReviewState[], isTriggering: boolean): boolean {

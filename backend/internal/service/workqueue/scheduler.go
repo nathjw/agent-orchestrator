@@ -209,16 +209,6 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	if err != nil || !found {
 		return false, err
 	}
-	if w.ID == i.DispatchID {
-		// Older daemons asked the orchestrator to run a launch command. Never
-		// deliver that obsolete instruction now that the scheduler owns launch.
-		if w.Phase != "finished" {
-			if err := s.d.Store.FinishCoordinationWork(ctx, w.ID, "cancelled", "", "Startup is managed directly by the daemon", s.d.Now().UTC()); err != nil {
-				return true, err
-			}
-		}
-		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Startup is managed directly by the daemon", s.d.Now().UTC())
-	}
 	if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil || held {
 		return true, err
 	}
@@ -658,14 +648,10 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		if starting {
 			// Startup is still allowed to settle, so retain the lane without
 			// treating this expected wait as a failure or churning CDC updates.
-			legacyWait := i.Error == "Waiting for task startup to settle"
-			if i.Phase == "stopping" && !legacyWait {
+			if i.Phase == "stopping" {
 				return false, nil
 			}
 			i.Phase = "stopping"
-			if legacyWait {
-				i.Error = ""
-			}
 			return s.save(ctx, i)
 		}
 		pause, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)

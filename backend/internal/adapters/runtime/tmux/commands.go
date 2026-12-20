@@ -81,14 +81,6 @@ func setDetachOnDestroyOnArgs(id string) []string {
 	return []string{"set-option", "-t", exactSessionTarget(id) + ":", "detach-on-destroy", "on"}
 }
 
-// showDetachOnDestroyArgs reads back the session-scoped detach-on-destroy
-// value tmux actually holds for id, so callers can confirm setDetachOnDestroyOnArgs
-// took effect instead of trusting its exit code alone (see enforceDetachOnDestroy).
-// Same exact-match target as setDetachOnDestroyOnArgs, for the same reason.
-func showDetachOnDestroyArgs(id string) []string {
-	return []string{"show-options", "-t", exactSessionTarget(id) + ":", "-v", "detach-on-destroy"}
-}
-
 // panePIDArgs returns the pid of tmux's direct pane process. AO walks its
 // descendants to find the exact supervisor for the current launch. The bare
 // session target keeps this independent of base-index / pane-base-index

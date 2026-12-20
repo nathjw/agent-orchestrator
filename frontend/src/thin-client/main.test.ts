@@ -426,7 +426,7 @@ it("lets the update monitor start while the desktop owns the single-instance loc
 	}
 });
 
-it("registers a stable Windows pin before showing the desktop and migrates only owned links in redirected Programs", async () => {
+it("registers a stable Windows pin before showing the desktop and configures the managed shortcut in redirected Programs", async () => {
 	directory = await mkdtemp(join(tmpdir(), "ao managed desktop "));
 	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
 	vi.stubEnv("AO_DATA_DIR", directory);
@@ -441,10 +441,9 @@ it("registers a stable Windows pin before showing the desktop and migrates only 
 	await writeFile(join(scripts, "launch.exe"), "new");
 	await writeFile(launcher, "old");
 	await mkdir(programs, { recursive: true });
-	const legacy = join(programs, "Orchestrator.lnk");
-	await writeFile(legacy, "owned");
-	await writeFile(join(programs, "Agent Orchestrator.lnk"), "unrelated");
-	mocks.readShortcut.mockImplementation(link => ({ target: link === legacy ? join(directory!, "launch.cmd") : "unrelated.exe" }));
+	const shortcut = join(programs, "Agent Orchestrator.lnk");
+	await writeFile(shortcut, "owned");
+	mocks.readShortcut.mockReturnValue({ target: launcher });
 	try {
 		const lookup = vi.spyOn(await import("./update/native"), "windowsPrograms").mockResolvedValue(programs);
 		vi.spyOn(await import("./update/install"), "installation").mockResolvedValue({
@@ -458,7 +457,7 @@ it("registers a stable Windows pin before showing the desktop and migrates only 
 		expect(mocks.appId).toHaveBeenCalledWith(appId);
 		expect(lookup).toHaveBeenCalledExactlyOnceWith(join(scripts, "launch.exe"));
 		await vi.waitFor(() => expect(mocks.writeShortcut).toHaveBeenCalledOnce());
-		expect(mocks.writeShortcut).toHaveBeenCalledExactlyOnceWith(legacy, "update", {
+		expect(mocks.writeShortcut).toHaveBeenCalledExactlyOnceWith(shortcut, "update", {
 			target: launcher, cwd: directory, icon: launcher, iconIndex: 0, appUserModelId: appId,
 		});
 		expect(mocks.appDetails).toHaveBeenCalledWith({
@@ -470,7 +469,7 @@ it("registers a stable Windows pin before showing the desktop and migrates only 
 	}
 });
 
-it.each([false, true])("reveals the Windows trial only after activation and recovers on relaunch (first show hidden: %s)", async hidden => {
+it("reveals the Windows trial only after activation and recovers on relaunch", async () => {
 	directory = await mkdtemp(join(tmpdir(), "ao-trial-"));
 	vi.stubEnv("AO_DATA_DIR", directory);
 	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
@@ -502,10 +501,8 @@ it.each([false, true])("reveals the Windows trial only after activation and reco
 		expect(lookup).not.toHaveBeenCalled();
 		await expect(readFile(launcher)).rejects.toMatchObject({ code: "ENOENT" });
 
-		// An older monitor's SW_HIDE can override the first show request.
-		mocks.visible.mockReturnValueOnce(!hidden);
 		await mocks.handlers.get("thin:update:ready")!({ sender: mocks.webContents, senderFrame: mocks.frame });
-		expect(mocks.show).toHaveBeenCalledTimes(hidden ? 2 : 1);
+		expect(mocks.show).toHaveBeenCalledOnce();
 		expect(lookup).toHaveBeenCalledOnce();
 		expect(mocks.writeShortcut).not.toHaveBeenCalled();
 		expect(await readFile(launcher, "utf8")).toBe("new");

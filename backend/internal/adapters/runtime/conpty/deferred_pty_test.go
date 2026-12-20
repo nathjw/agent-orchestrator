@@ -224,8 +224,7 @@ func TestPtyHostArgsCarryHostOptions(t *testing.T) {
 		t.Fatalf("split shell = %+v, %q", got, rest)
 	}
 
-	// Agents and hosts spawned by older daemons keep the legacy positional
-	// argv: they start immediately and keep their rendered surface current.
+	// Agents start immediately and keep their rendered surface current.
 	agent := ptyHostArgs("session-1", "/tmp/ws", argv, HostOptions{})
 	if want := []string{"pty-host", "session-1", "/tmp/ws", "/bin/zsh", "-l"}; !slices.Equal(agent, want) {
 		t.Fatalf("agent args = %q, want %q", agent, want)

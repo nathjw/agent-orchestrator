@@ -1,18 +1,15 @@
 // Package sqlite owns SQLite connection setup and goose-managed schema
-// migrations. Typed CRUD lives in the store subpackage; this package keeps the
-// public Open entrypoint and compatibility aliases for callers.
+// migrations. Typed CRUD lives in the store subpackage.
 package sqlite
 
 import (
 	"database/sql"
 	"embed"
-	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"sync"
 
 	"github.com/pressly/goose/v3"
@@ -54,63 +51,6 @@ func databaseURI(dataDir string) string {
 	return "file:" + file.EscapedPath()
 }
 
-// An older raw file: URI may have stored this directory's data elsewhere. Do
-// not silently replace that database with an empty one after fixing the URI.
-func checkLegacyDatabasePath(dataDir string) error {
-	intended := filepath.Join(dataDir, "ao.db")
-	if _, err := os.Stat(intended); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect intended database: %w", err)
-	}
-	raw := intended
-	if end := strings.IndexAny(raw, "?#"); end >= 0 {
-		raw = raw[:end]
-	}
-	var decoded strings.Builder
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == '%' && i+2 < len(raw) {
-			if value, err := url.PathUnescape(raw[i : i+3]); err == nil {
-				if value[0] == 0 {
-					break
-				}
-				decoded.WriteString(value)
-				i += 2
-				continue
-			}
-		}
-		decoded.WriteByte(raw[i])
-	}
-	legacy := decoded.String()
-	if legacy == intended {
-		return nil
-	}
-	info, err := os.Stat(legacy)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspect legacy database path: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil
-	}
-	file, err := os.Open(legacy)
-	if err != nil {
-		return fmt.Errorf("inspect legacy database: %w", err)
-	}
-	var header [16]byte
-	n, readErr := io.ReadFull(file, header[:])
-	_ = file.Close()
-	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return fmt.Errorf("inspect legacy database: %w", readErr)
-	}
-	if n == len(header) && string(header[:]) == "SQLite format 3\x00" {
-		return fmt.Errorf("legacy SQLite path parsing stored data at %q; refusing to create an empty database at %q: stop Orchestrator and recover the legacy database explicitly before retrying", legacy, intended)
-	}
-	return nil
-}
-
 // Open opens (creating if absent) the SQLite database under dataDir and returns
 // a Store. It uses TWO pools against the same file:
 //
@@ -125,9 +65,6 @@ func checkLegacyDatabasePath(dataDir string) error {
 func Open(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
-	}
-	if err := checkLegacyDatabasePath(dataDir); err != nil {
-		return nil, err
 	}
 	dsn := databaseURI(dataDir) + pragmas
 
@@ -304,16 +241,8 @@ func migrate(db *sql.DB) error {
 		if err := db.QueryRow(`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 			return err
 		}
-		if version > migrations[len(migrations)-1].Version {
-			return fmt.Errorf("database schema %d is newer than this daemon", version)
-		}
-		if version < forkBaselineVersion {
-			if version < forkMinimumSourceVersion {
-				return fmt.Errorf("database schema %d predates the supported fork transition (%d)", version, forkMinimumSourceVersion)
-			}
-			if err := rebuildForkBaseline(db); err != nil {
-				return fmt.Errorf("upgrade to fork baseline: %w", err)
-			}
+		if !slices.ContainsFunc(migrations, func(m *goose.Migration) bool { return m.Version == version }) {
+			return fmt.Errorf("unsupported database schema %d", version)
 		}
 	} else {
 		var tables int

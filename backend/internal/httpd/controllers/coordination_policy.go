@@ -9,7 +9,7 @@ import (
 
 // Attribution is cooperative metadata, not authentication. These checks make a
 // forgotten policy visible; they do not grant or restrict loopback authority.
-func legacyNotificationPolicy(w http.ResponseWriter, r *http.Request, caller, policy string, recoverOnly bool) bool {
+func validateDirectNotificationPolicy(w http.ResponseWriter, r *http.Request, caller, policy string, recoverOnly bool) bool {
 	if recoverOnly {
 		return true
 	}

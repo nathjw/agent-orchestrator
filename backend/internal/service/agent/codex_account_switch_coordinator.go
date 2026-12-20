@@ -297,12 +297,6 @@ func (m *codexAccountSwitchCoordinator) dispatchCodexAccountSwitch(ctx context.C
 			sw.CredentialsCommittedAt = &committedAt
 			m.completeCodexAccountSwitch(ctx, sw)
 			return
-		case domain.CodexAccountSwitchRecoveryRequired:
-			// Compatibility for a switch journal written by an older build. There
-			// is no user-driven recovery anymore: settle it from the current local
-			// credential, then let normal reconciliation adopt that credential.
-			m.settleCodexAccountSwitch(ctx, sw, "legacy_switch_interrupted")
-			return
 		case domain.CodexAccountSwitchCompleted, domain.CodexAccountSwitchFailed:
 			return
 		default:

@@ -87,8 +87,7 @@ func TestQueueDrainRejectsRetainedResetCommands(t *testing.T) {
 				if err != nil || next.State != domain.TurnStateQueued {
 					t.Fatalf("next queue: %+v, %v", next, err)
 				}
-				// Simulate durable input accepted by the older queue-edit path.
-				// Only the isolated store is changed; no live agent is involved.
+				// Seed the command directly to exercise validation during queue drain.
 				text, content := command, ""
 				if tc.content {
 					text = "retained command"
@@ -132,8 +131,7 @@ type retainedResetRetryStore struct {
 
 func (s *retainedResetRetryStore) RetryPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error) {
 	prompt, err := s.Store.RetryPrompt(ctx, conversationID, turnID)
-	// Simulate provider input retained by an older daemon, independently of
-	// the harmless transcript text that the current intake already validated.
+	// Provider input can differ from the validated transcript text.
 	prompt.ProviderInputText = s.command
 	return prompt, err
 }

@@ -23,7 +23,7 @@ import {
 } from "@aoagents/product-ui";
 import type { TFunction } from "i18next";
 import { appI18n, type MessageKey } from "../i18n";
-import { toKanbanColumn, type SessionActivity, type SessionStatus } from "../types/workspace";
+import { type SessionActivity, type SessionStatus } from "../types/workspace";
 
 function translator(t: TFunction): ProductUITranslator {
 	return (key, values) => t(key as MessageKey, values);
@@ -96,13 +96,13 @@ export function getSessionStatusDotView(
 	if (sessionNeedsInput(session)) return { ...dot("bg-status-needs-you"), needsInput: true };
 	if (sessionNeedsYou(session)) return dot("bg-status-needs-you");
 
-	const column = toKanbanColumn(session.kanbanColumn, sectionStatus);
+	const column = session.kanbanColumn;
 	// The card paints a merged PR purple inside the Ready lane; the dot follows.
-	const merged = session.displayStatus ? session.displayStatus === "Merged" : sectionStatus === "merged";
+	const merged = session.displayStatus === "Merged";
 	if (column === "ready" && merged) {
 		return { className: getSessionStatusView("merged", t).dotClassName, breathe: false };
 	}
-	return dot(getKanbanColumnView(column, t).dotClassName);
+	return dot(getKanbanColumnView(column ?? "building", t).dotClassName);
 }
 
 /**
@@ -136,7 +136,7 @@ export function getSessionRowMarker(session: {
 	if (sessionNeedsInput(session)) return "attention";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 
-	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
+	switch (session.kanbanColumn) {
 		case "needs_review":
 			// The review lane is the person's turn, short of the red states above.
 			// A draft is still the author's, so it stays quiet.
@@ -205,9 +205,6 @@ function sessionNeedsYou(session: {
 		case "Merge conflicts":
 		case "Changes requested":
 			return true;
-		case undefined:
-			// A daemon too old to send `displayStatus`: the card falls back to the zone.
-			return attentionZone(session.status) === "action";
 		default:
 			return false;
 	}

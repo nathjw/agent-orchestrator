@@ -10,9 +10,6 @@ import (
 func TestCategoriesAreSavedValidatedAndRevisionFenced(t *testing.T) {
 	s, _, _ := fixture(t)
 	v := view(t, s)
-	if !v.CategorySupported {
-		t.Fatal("missing category capability")
-	}
 	for _, category := range []string{"feature", "bug", "chore", "other"} {
 		t.Run(category, func(t *testing.T) {
 			in := ItemInput{Title: "Test work", ClientRequestID: category, LaneID: v.Lanes[0].ID, Prompt: "Categorized brief", Category: &category}
@@ -28,7 +25,7 @@ func TestCategoriesAreSavedValidatedAndRevisionFenced(t *testing.T) {
 				t.Fatal("summary lost category")
 			}
 			in.Revision = item.Revision
-			in.Category = nil // Editing from older clients must preserve the saved category.
+			in.Category = nil // Omitting the category must preserve the saved category.
 			edited, err := s.Edit(t.Context(), "p", item.ID, in)
 			if err != nil || edited.Category != category {
 				t.Fatal("omitted edit", edited, err)

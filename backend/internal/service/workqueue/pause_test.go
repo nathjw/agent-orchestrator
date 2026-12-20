@@ -69,23 +69,3 @@ func TestPauseWaitsForStartupWithoutAttentionOrRepeatedWrites(t *testing.T) {
 		})
 	}
 }
-
-func TestPauseClearsLegacyStartupWaitDiagnostic(t *testing.T) {
-	s, st, rt := fixture(t)
-	i := add(t, s, "legacy-wait", view(t, s).Lanes[0].ID)
-	start(t, s)
-	sweep(t, s, 3)
-	i = read(t, s, i.ID)
-	i.Phase, i.Error = "stopping", "Waiting for task startup to settle"
-	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
-		t.Fatal(err)
-	}
-	rt.starting = true
-	sweep(t, s, 2)
-	if got := read(t, s, i.ID); got.Phase != "stopping" || got.Error != "" {
-		t.Fatalf("legacy diagnostic retained: %+v", got)
-	}
-}

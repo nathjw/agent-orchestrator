@@ -196,16 +196,11 @@ type WorkQueueItem struct {
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
-	DependenciesSupported bool                   `json:"dependenciesSupported,omitempty"`
-	CategorySupported     bool                   `json:"categorySupported,omitempty"`
-	AttachmentsSupported  bool                   `json:"attachmentsSupported,omitempty"`
-	DraftSupported        bool                   `json:"draftSupported,omitempty"`
-	AutoMergeSupported    bool                   `json:"autoMergeSupported"`
-	Queue                 ProjectWorkQueue       `json:"queue"`
-	Lanes                 []WorkQueueLane        `json:"lanes"`
-	Items                 []WorkQueueItemSummary `json:"items"`
-	Defaults              WorkQueueSettings      `json:"defaults"`
-	HasMore               bool                   `json:"hasMore"`
+	Queue    ProjectWorkQueue       `json:"queue"`
+	Lanes    []WorkQueueLane        `json:"lanes"`
+	Items    []WorkQueueItemSummary `json:"items"`
+	Defaults WorkQueueSettings      `json:"defaults"`
+	HasMore  bool                   `json:"hasMore"`
 }
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.

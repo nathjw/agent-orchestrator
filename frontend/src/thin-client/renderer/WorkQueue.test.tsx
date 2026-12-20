@@ -27,7 +27,7 @@ const originalClearDraft=useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(()=>{
  window.history.replaceState(null,"","#/queue");mocks.history=createHashHistory();
  useWorkQueueDraftStore.setState({drafts:{},clearDraft:originalClearDraft});
- vi.clearAllMocks();mocks.connected=true;data={attachmentsSupported:true,autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",paused:false,position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",paused:false,position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
+ vi.clearAllMocks();mocks.connected=true;data={queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",paused:false,position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",paused:false,position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
@@ -74,7 +74,7 @@ it("omits disabled reviewers and missing model or effort values",async()=>{
  expect(screen.queryByText(/^Review:/)).not.toBeInTheDocument();
 });
 it("keeps saved lead and automation details when the daemon omits reviewer metadata",async()=>{
- const {reviewer: _reviewer,...item}=make("older-daemon",{autoMerge:true});
+ const {reviewer: _reviewer,...item}=make("no-reviewer",{autoMerge:true});
  mocks.get.mockResolvedValueOnce({data:{...data,items:[item]}});
  await setup();
  const card=within(screen.getByRole("article"));
@@ -87,7 +87,7 @@ it("keeps saved lead and automation details when the daemon omits reviewer metad
 it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
 });
-it("provides a clear upgrade message when the connected daemon lacks queues",async()=>{mocks.get.mockResolvedValue({error:{message:"not implemented"},response:{status:501}});const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="old" projectId="p"/></QueryClientProvider>);expect(await screen.findByRole("alert")).toHaveTextContent("Update this host’s daemon to use work queues.");});
+it("shows a queue load error from the host",async()=>{mocks.get.mockResolvedValue({error:{message:"not implemented"},response:{status:501}});const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="old" projectId="p"/></QueryClientProvider>);expect(await screen.findByRole("alert")).toHaveTextContent("not implemented");});
 
 it("waits for host reconnection before constructing its API client",async()=>{
  mocks.connected=false;const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});const tree=()=> <QueryClientProvider client={cache}><WorkQueue hostId="reconnecting" projectId="p"/></QueryClientProvider>;const view=render(tree());expect(screen.getByText("Loading work queue…")).toBeVisible();expect(mocks.get).not.toHaveBeenCalled();mocks.connected=true;view.rerender(tree());expect(await screen.findByRole("heading",{name:/Work queue/})).toBeVisible();
@@ -108,11 +108,6 @@ it("allows both automatic defaults to be disabled for a new item",async()=>{
  await user.click(dialog.getByRole("checkbox",{name:"Automatic review"}));await user.click(dialog.getByRole("checkbox",{name:"Auto merge"}));
  await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement with manual review and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.settings).toEqual({...settings,autoReview:false,autoMerge:false});
-});
-it("keeps Auto merge unavailable on an older daemon",async()=>{
- data.autoMergeSupported=false;data.defaults={...settings,autoMerge:true};
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- const dialog=within(screen.getByRole("dialog",{name:"New work item"}));expect(dialog.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();expect(dialog.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();expect(dialog.getByText("Update this host’s daemon to enable automatic merging.")).toBeVisible();
 });
 it.each([{autoReview:false,autoMerge:false},{autoReview:true,autoMerge:true},{autoReview:false}])("preserves and edits a pending item's saved choices: %j",async(saved)=>{
  const item={...make("first"),prompt:"Saved brief",settings:{...settings,...saved,autoMerge:saved.autoMerge},revision:7};
@@ -280,7 +275,6 @@ it("labels saved drafts separately from runnable pending items",async()=>{
  expect(within(screen.getByRole("button",{name:"Implement draft"}).closest("article")!).getByText("Draft")).toBeVisible();
 });
 it("saves a Draft after navigation and retains its flag and identity on retry",async()=>{
- data.draftSupported=true;
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Plan before starting");
  await user.click(screen.getByRole("checkbox",{name:"Draft"}));
@@ -296,7 +290,6 @@ it("saves a Draft after navigation and retains its flag and identity on retry",a
  expect(mocks.post.mock.calls[1][1].body).toEqual(first);
 });
 it.each([true,false])("edits a pending item's saved Draft choice from %s",async(saved)=>{
- data.draftSupported=true;
  const item={...make("first"),draft:saved,prompt:"Saved brief",settings,revision:7};
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
@@ -306,7 +299,6 @@ it.each([true,false])("edits a pending item's saved Draft choice from %s",async(
  expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({draft:!saved,revision:7})}));
 });
 it.each(["in_progress","completed"] as const)("keeps Draft immutable on %s items",async(state)=>{
- data.draftSupported=true;
  const item={...make("first",{state,phase:state==="in_progress"?"running":"completed"}),prompt:"Saved brief",settings};
  data.items=[item];mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();if(state==="completed")fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
@@ -315,7 +307,7 @@ it.each(["in_progress","completed"] as const)("keeps Draft immutable on %s items
  expect(screen.queryByRole("button",{name:"Save changes"})).not.toBeInTheDocument();
 });
 it.each([true,false])("toggles Draft %s through a revision-fenced card action",async(saved)=>{
- data.draftSupported=true;data.items=[make("first",{draft:saved,revision:7})];
+data.items=[make("first",{draft:saved,revision:7})];
  const item={...data.items[0],title:"Preserve title",prompt:"Complete saved brief",settings};
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item options: Implement first"}));
@@ -324,7 +316,6 @@ it.each([true,false])("toggles Draft %s through a revision-fenced card action",a
  expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId:"p",itemId:"first"}},body:{title:item.title,prompt:item.prompt,laneId:item.laneId,settings,draft:!saved,revision:7}});
 });
 it("shows a concurrent admission error instead of claiming Draft changed",async()=>{
- data.draftSupported=true;
  const item={...data.items[0],prompt:"Saved brief",settings,revision:2};
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  mocks.put.mockResolvedValue({error:{message:"The queue changed. Refresh and try again."}});
@@ -333,14 +324,6 @@ it("shows a concurrent admission error instead of claiming Draft changed",async(
  expect(await screen.findByRole("alert")).toHaveTextContent("The queue changed.");
  expect(mocks.put.mock.calls[0][1].body.revision).toBe(1);
  expect(data.items[0].draft).toBeUndefined();
-});
-it("requires a supporting daemon to save Draft and omits the flag for older hosts",async()=>{
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- expect(screen.getByRole("checkbox",{name:"Draft"})).toBeDisabled();
- expect(screen.getByText("Update this host’s daemon to save draft items.")).toBeVisible();
- await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Normal pending work");
- await user.click(screen.getByRole("button",{name:"Add to queue"}));
- expect(mocks.post.mock.calls[0][1].body.draft).toBeUndefined();
 });
 
 it("picks, removes and saves attachment bytes with their original names",async()=>{
@@ -373,26 +356,14 @@ it("preserves saved references on edits and sends an empty list when removed",as
  await user.click(await screen.findByRole("button",{name:"Remove spec.txt"}));await user.click(screen.getByRole("button",{name:"Save changes"}));
  expect(mocks.put.mock.calls[1][1].body.attachments).toEqual([]);
 });
-it("disables attachments on older hosts and blocks unsupported SVG files",async()=>{
- data.attachmentsSupported=false;const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- expect(screen.getByRole("button",{name:"Attach files"})).toBeDisabled();expect(screen.getByText("Update this host’s daemon to attach files to work items.")).toBeVisible();
- await user.click(screen.getByRole("button",{name:/^Cancel$/}));data.attachmentsSupported=true;
- await user.click(screen.getByRole("button",{name:"Work item"}));
+it("blocks unsupported SVG files",async()=>{
+const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  await user.upload(screen.getByLabelText("Work item attachments"),new File(["<svg/>"],"unsafe.svg",{type:"image/svg+xml"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("SVG files are not supported");expect(screen.queryByRole("button",{name:"Remove unsafe.svg"})).not.toBeInTheDocument();
 });
 
-it("does not silently drop files when an older host is opened with an unsent attachment draft",async()=>{
- data.attachmentsSupported=false;
- useWorkQueueDraftStore.getState().setDraft(JSON.stringify(["host","p"]),{requestId:"capability-draft",title:"Keep context",prompt:"Keep the attached context",laneId:"a",settings,attachments:[{id:"file",name:"spec.txt",mimeType:"text/plain",bytes:4,data:"c3BlYw=="}]});
- const user=await setup();
- const save=screen.getByRole("button",{name:"Add to queue"});expect(save).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
- await user.click(screen.getByRole("button",{name:"Remove spec.txt"}));expect(save).toBeEnabled();
- await user.click(save);expect(mocks.post.mock.calls[0][1].body.attachments).toBeUndefined();
-});
 
 it("offers exactly four categories and retains the selection across navigation and retries",async()=>{
- data.categorySupported=true;
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const select=screen.getByRole("combobox",{name:"Work item category"});
  expect(within(select).getAllByRole("option").map(option=>option.textContent)).toEqual(["Feature","Bug","Chore","Other"]);
@@ -409,7 +380,7 @@ it("offers exactly four categories and retains the selection across navigation a
  expect(mocks.post.mock.calls[0][1].body.category).toBe("feature");
  expect(mocks.post.mock.calls[1][1].body).toEqual(mocks.post.mock.calls[0][1].body);
 });
-it("shows categories on draft, pending, active and completed cards and defaults older items to Other",async()=>{
+it("shows categories on draft, pending, active and completed cards and defaults uncategorized items to Other",async()=>{
  data.items=[make("feature",{category:"feature",draft:true}),make("bug",{category:"bug"}),make("chore",{category:"chore",state:"in_progress",phase:"running"}),make("other",{category:"other",state:"completed",phase:"completed"}),make("legacy")];
  await setup();
  for(const category of ["Feature","Bug","Chore"])expect(screen.getByLabelText(`Category: ${category}`)).toBeVisible();
@@ -418,7 +389,6 @@ it("shows categories on draft, pending, active and completed cards and defaults 
  expect(within(screen.getByRole("dialog",{name:"Completed items"})).getByLabelText("Category: Other")).toBeVisible();
 });
 it("edits a saved pending category with its revision",async()=>{
- data.categorySupported=true;
  const item={...make("first",{category:"bug",revision:7}),prompt:"Saved brief",settings};
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
@@ -427,7 +397,6 @@ it("edits a saved pending category with its revision",async()=>{
  expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({category:"chore",revision:7})}));
 });
 it.each(["in_progress","completed"] as const)("displays the saved category without allowing edits on %s items",async(state)=>{
- data.categorySupported=true;
  const item={...make("first",{category:"feature",state,phase:state==="in_progress"?"running":"completed"}),prompt:"Saved brief",settings};
  data.items=[item];mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();if(state==="completed")fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
@@ -435,28 +404,10 @@ it.each(["in_progress","completed"] as const)("displays the saved category witho
  const select=screen.getByRole("combobox",{name:"Work item category"});expect(select).toBeDisabled();expect(select).toHaveValue("feature");
  expect(screen.queryByRole("button",{name:"Save changes"})).not.toBeInTheDocument();
 });
-it("omits category when an older host does not support it",async()=>{
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- expect(screen.getByRole("combobox",{name:"Work item category"})).toBeDisabled();
- expect(screen.getByText("Update this host’s daemon to set work item categories.")).toBeVisible();
- await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Legacy work");
- await user.click(screen.getByRole("button",{name:"Add to queue"}));
- expect(mocks.post.mock.calls[0][1].body.category).toBeUndefined();
-});
-it("retains an unsent category if host support disappears and blocks silent loss",async()=>{
- data.categorySupported=true;
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- await user.selectOptions(screen.getByRole("combobox",{name:"Work item category"}),"bug");
- await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep my category");
- cleanup();data.categorySupported=false;await setup();
- expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("bug");
- expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
-});
 
 it("shows agent provenance and a transcript link on the board and in item details",async()=>{
  const raisedByAgent={sessionId:"discovery-agent",name:"Discovery agent"};
  const item={...make("proposal",{draft:true,raisedByAgent}),prompt:"Investigate reconnect",settings};
- data.draftSupported=true;
  data.items=[make("proposal",{draft:true,raisedByAgent})];
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();
@@ -579,7 +530,7 @@ it.each([false,true])("lets a person cancel a completed follow-up and retry fail
  cleanup();await setup();fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
  expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
 });
-it("keeps ineligible completed work and older daemons free of follow-up cancellation controls",async()=>{
+it("keeps ineligible completed work free of follow-up cancellation controls",async()=>{
  data.items=[make("merged",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true,leadSessionId:"lead"}),make("cancelled",{state:"completed",phase:"completed",outcome:"cancelled",autoMerge:true}),make("manual-merge",{state:"completed",phase:"completed",outcome:"completed",autoMerge:false,error:"Previous failure"})];
  await setup();fireEvent.click(screen.getByRole("button",{name:"Completed items, 3"}));
  expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
@@ -661,7 +612,6 @@ it("opens a planning proposal by its saved item id without submitting or executi
 
 it("shows blocking dependencies and reverse relationships on cards",async()=>{
  const dependency={id:"foundation",title:"Foundation",laneId:"b",state:"pending",draft:true};
- data.dependenciesSupported=true;
  data.items=[make("dependent",{dependencies:[dependency]}),make("foundation",{title:"Foundation",laneId:"b",draft:true,dependents:[{id:"dependent",title:"Feature",laneId:"a",state:"pending"}]})];
  await setup();
  expect(screen.getByText("Waiting for dependencies")).toBeVisible();
@@ -672,7 +622,6 @@ it("shows blocking dependencies and reverse relationships on cards",async()=>{
 });
 
 it("saves dependencies from another lane and keeps them in an unsent draft",async()=>{
- data.dependenciesSupported=true;
  data.items.push(make("cross-lane",{title:"Cross lane foundation",laneId:"b"}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const editor=within(screen.getByRole("dialog",{name:"New work item"}));
@@ -689,7 +638,7 @@ it("saves dependencies from another lane and keeps them in an unsent draft",asyn
 });
 
 it("retains dependencies outside the queue page and explicitly removes them",async()=>{
- data.dependenciesSupported=true;data.hasMore=true;
+data.hasMore=true;
  const saved={...make("first"),prompt:"Implement first",settings,dependencyIds:["old"],dependencies:[{id:"old",title:"Older prerequisite",laneId:"history",state:"completed",outcome:"completed"}],dependents:[{id:"next",title:"Next work",laneId:"b",state:"pending"}]};
  mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/{itemId}")?{item:saved}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
@@ -704,7 +653,6 @@ it("retains dependencies outside the queue page and explicitly removes them",asy
 });
 
  it.each([false,true])("requires a non-blank title for a new item (draft: %s)",async(isDraft)=>{
- data.draftSupported=true;
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
  if(isDraft)await user.click(dialog.getByRole("checkbox",{name:"Draft"}));
@@ -736,7 +684,6 @@ it("blocks an update restart while an existing pending brief has unsaved edits",
 });
 
 it("keeps the chosen group on a human draft without changing launch defaults",async()=>{
- data.draftSupported=true;
  mocks.get.mockImplementation(async(path:string)=>path.endsWith("/task-groups")?{data:{groups:[{id:"release",projectId:"p",name:"Release",revision:3}]}}:{data});
  const user=await setup();
  await user.click(screen.getByRole("button",{name:"Work item"}));
@@ -744,11 +691,6 @@ it("keeps the chosen group on a human draft without changing launch defaults",as
  await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Plan the route");
  await user.selectOptions(await screen.findByRole("combobox",{name:"Task group"}),"release");
  await user.click(screen.getByRole("checkbox",{name:"Draft"}));
- mocks.get.mockResolvedValueOnce({error:{},response:{status:404}});
- await user.click(screen.getByRole("button",{name:"Save draft"}));
- await screen.findByText(/Check for changes/);
- expect(mocks.post).not.toHaveBeenCalled();
- expect(screen.getByRole("combobox",{name:"Task group"})).toHaveValue("release");
  await user.click(screen.getByRole("button",{name:"Save draft"}));
  await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
  expect(mocks.post.mock.calls[0][1].body).toMatchObject({taskGroup:{id:"release",revision:3},draft:true});
