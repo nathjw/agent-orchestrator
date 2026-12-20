@@ -118,6 +118,15 @@ async function startDesktop() {
 	};
 	let restored = false;
 	let exiting = false;
+	// On macOS each setEnabled(false) adds a modal sheet. Balance it once
+	// per window, even if the download reports hundreds of progress events.
+	const blocked = new Set<BrowserWindow>();
+	function blockUpdates(client: BrowserWindow, busy: boolean) {
+		if (blocked.has(client) === busy) return;
+		if (busy) blocked.add(client);
+		else blocked.delete(client);
+		client.setEnabled(!busy);
+	}
 	const updater = install && new ClientUpdater(install, {
 		online: () => net.isOnline(),
 		report(status) {
@@ -125,7 +134,7 @@ async function startDesktop() {
 		},
 		notify(state) {
 			for (const client of BrowserWindow.getAllWindows()) {
-				client.setEnabled(!updater?.busy);
+				blockUpdates(client, Boolean(updater?.busy));
 				client.webContents.send("thin:update:change", state);
 			}
 		},
@@ -147,6 +156,7 @@ async function startDesktop() {
 		clear,
 		exit() {
 			exiting = true;
+			for (const client of BrowserWindow.getAllWindows()) blockUpdates(client, false);
 			app.quit();
 		},
 	});

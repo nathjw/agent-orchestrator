@@ -383,7 +383,23 @@ it("blocks every client window, flushes drafts and restores interaction on a fai
 			expect(client.webContents.send).toHaveBeenLastCalledWith("thin:update:statusChanged",
 				expect.objectContaining({ installedTag: "v1.0.0", offeredTag: "v1.1.0", checking: false }));
 			expect(JSON.stringify(client.webContents.send.mock.calls)).not.toMatch(/private|unsent/);
+			client.setEnabled.mockClear();
 		}
+		// Each repeated disable stacks another modal sheet on macOS.
+		vi.mocked(install.stage).mockImplementation(async (_, __, folder, progress) => {
+			for (let i = 0; i <= 100; i++) progress(i);
+			progress();
+			return folder;
+		});
+		const activation = await import("./update/activation");
+		vi.spyOn(activation, "activate").mockResolvedValue();
+		mocks.quit.mockImplementation(() => {
+			for (const client of mocks.windows) expect(client.setEnabled.mock.calls).toEqual([[false], [true]]);
+		});
+		await mocks.handlers.get("thin:update:apply")!(sender, "v1.1.0", "unsent draft");
+		expect(mocks.quit).toHaveBeenCalledOnce();
+		expect(activation.activate).toHaveBeenCalledOnce();
+		expect(await readFile(snapshot, "utf8")).toBe("protected");
 	} finally {
 		vi.restoreAllMocks();
 		if (resources) Object.defineProperty(process, "resourcesPath", resources);
