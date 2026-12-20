@@ -11,6 +11,18 @@ const config: ForgeConfig = {
 		name: "ao-remote",
 		executableName: "ao-remote",
 		appBundleId: "io.nathanw.ao-remote",
+		// Seal the final bundle after Forge changes the plist, resources and fuses.
+		// Ad hoc signing needs no developer identity or provisioning profile.
+		osxSign: process.platform === "darwin" ? {
+			identity: "-",
+			identityValidation: false,
+			preEmbedProvisioningProfile: false,
+			preAutoEntitlements: false,
+			continueOnError: false,
+			// Keep Electron's ad hoc runtime settings. Hardened library validation
+			// requires a Team ID shared by the app and Electron Framework.
+			optionsForFile: () => ({ hardenedRuntime: false, entitlements: [], timestamp: "none" }),
+		} : undefined,
 		icon: "assets/icon",
 		extendInfo: { CFBundleDisplayName: "Agent Orchestrator", CFBundleIconName: "AppIcon" },
 		win32metadata: { FileDescription: "Agent Orchestrator", ProductName: "Agent Orchestrator" },
