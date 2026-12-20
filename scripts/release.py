@@ -40,12 +40,15 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def source_info(tag):
+def source_info(tag, *, snapshot=False):
     if not TAG.fullmatch(tag):
         raise ValueError("Use a version tag such as v1.2.3 or v1.2.3-rc.1")
     def git(*args):
         return output(["git", "-C", ROOT, *args])
-    commit = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+    if snapshot and not re.fullmatch(r"v0\.0\.0-ci\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("Snapshots require a v0.0.0-ci.<run>.<attempt> version")
+    ref = "HEAD" if snapshot else f"refs/tags/{tag}"
+    commit = git("rev-parse", "--verify", f"{ref}^{{commit}}")
     version = tag[1:]
     return {"formatVersion": 1, "tag": tag, "version": version, "sourceCommit": commit,
             "sourceDate": git("show", "-s", "--format=%cI", commit),
@@ -218,8 +221,8 @@ def macos_daemon(source, destination, info, target):
     finish(archive, info, target)
 
 
-def build(args):
-    info = source_info(args.tag)
+def build(args, *, snapshot=False):
+    info = source_info(args.tag, snapshot=snapshot)
     targets = args.target or default_targets()
     native = native_target()
     for target in targets:
@@ -454,6 +457,8 @@ def main(argv=None):
         selection.add_argument("--target", action="append", choices=TARGETS)
         selection.add_argument("--targets", help="all or comma-separated targets")
         if name == "build":
+            command.add_argument("--snapshot", action="store_true",
+                                 help="build an unpublished CI version from HEAD without creating a tag")
             command.add_argument("--linux-client-builder", choices=("docker", "native"), default="docker",
                                  help="Linux client builder (default: docker, including on Windows)")
         if name in ("upload", "publish"):
@@ -476,7 +481,7 @@ def main(argv=None):
             print(json.dumps({"include": [{"target": t, "os": RUNNERS[t]} for t in args.target]}))
             return
     if args.command == "build":
-        build(args)
+        build(args, snapshot=args.snapshot)
     elif args.command == "verify":
         manifests = verify(args.directory, args.tag, args.target)
         print("Verified: " + ", ".join(m["target"] for m in manifests))

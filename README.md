@@ -30,16 +30,23 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 
 ## 2. Install the daemon
 
-**macOS Apple Silicon or Intel** · [Install from a CI artifact or a published release](docs/macos-daemon.md).
-The default LaunchAgent starts at login. Follow the pairing steps below.
+**macOS (Apple Silicon or Intel) and Linux x64** · Git, Bash, curl, Python 3.12+
 
-**Linux x64** · Git, Bash, curl, Python 3.12+, glibc 2.36+, systemd user session
+Run this command as your regular user on the host. It downloads the latest compatible
+stable daemon for your machine and starts it. No repository checkout is needed.
+On macOS, use a logged-in desktop session for the [LaunchAgent](docs/macos-daemon.md).
+Linux requires glibc 2.36+ and a systemd user session.
 
-The host can be your desktop. Install as your regular user. Agents inherit your permissions.
+The host can be your desktop. Agents inherit your permissions.
 Keep upstream data separate. [Already installed?](docs/operations.md#connect-the-client)
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
+```
+
+Then enable pairing on loopback.
+
+```sh
 ~/.ao/local-host/ao remote-host enable --loopback-only
 ```
 

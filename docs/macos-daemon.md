@@ -11,6 +11,22 @@ Use native Terminal and Python on Apple Silicon. The archive includes the CLI,
 Node and the Claude ACP adapter. New terminals use the Mac's native PTY.
 Install your preferred provider CLI separately and sign in as the daemon user.
 
+## Install a published release
+
+Run this in Terminal to download and start the latest compatible stable release
+without cloning the repository. For a preview, append `--version v1.2.3-rc.1` with the actual tag
+after `--public`. Use `--gh` in place of `--public` for authenticated downloads.
+
+```bash
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
+```
+
+The installer uses `~/.ao/local-host`. Run without sudo from a logged-in Mac
+desktop session. A per-user LaunchAgent starts now and at login. Closing the
+desktop app leaves the daemon running. Logout stops it and sleep suspends work.
+For a shell-only host, add `--foreground` at installation and start
+`~/.ao/local-host/ao daemon` yourself. Keep that terminal open.
+
 ## Install from CI before a release
 
 1. Sign into GitHub and open the **PR checks** run for the commit you trust.
@@ -26,22 +42,6 @@ bash ./install-daemon.sh --bundle ./ao-daemon-*-macos-*.tar.gz
 Use a separate Mac login for testing a PR against empty data. Treat a
 snapshot as executable code from that PR. Checksums detect corruption.
 Builds are ad hoc signed and have no Apple notarization.
-
-## Install a published release
-
-After the first release with Mac daemon assets, this selects the latest compatible
-stable version. For a preview, append `--version v1.2.3-rc.1` with the actual tag
-after `--public`. Use `--gh` in place of `--public` for authenticated downloads.
-
-```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
-```
-
-Both installers use `~/.ao/local-host`. Run without sudo from a logged-in Mac
-desktop session. A per-user LaunchAgent starts now and at login. Closing the
-desktop app leaves the daemon running. Logout stops it and sleep suspends work.
-For a shell-only host, add `--foreground` at installation and start
-`~/.ao/local-host/ao daemon` yourself. Keep that terminal open.
 
 ## Connect and check
 

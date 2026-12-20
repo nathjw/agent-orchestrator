@@ -244,6 +244,19 @@ class ReleaseTests(unittest.TestCase):
             for script in ("install-daemon.py", "local-daemon.py", "update-daemon.py", "release_feed.py"):
                 self.assertIn("resources/install/" + script, packed.getnames())
 
+    def test_snapshot_reads_head_without_creating_a_release_tag(self):
+        tag = "v0.0.0-ci.123.4"
+        with patch.object(release, "output", side_effect=[INFO["sourceCommit"], INFO["sourceDate"], "b" * 40]) as git:
+            info = release.source_info(tag, snapshot=True)
+            self.assertEqual(info["sourceCommit"], INFO["sourceCommit"])
+            self.assertEqual(git.call_args_list[0].args[0][-3:], ["rev-parse", "--verify", "HEAD^{commit}"])
+            with self.assertRaisesRegex(ValueError, "Snapshots require"):
+                release.source_info("v1.2.3", snapshot=True)
+        with patch.object(release, "output", side_effect=subprocess.CalledProcessError(1, "git")) as git:
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.check_source([info], tag)
+            self.assertEqual(git.call_args.args[0][-1], f"refs/tags/{tag}^{{commit}}")
+
     def test_build_exports_tagged_source_and_leaves_dirty_checkout_untouched(self):
         source = self.directory / "repo"
         source.mkdir()
