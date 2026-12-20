@@ -8,62 +8,26 @@ import (
 	"sync"
 	"time"
 
+	scmgithub "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/scmtoken"
 	trackergithub "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/github"
 	trackergitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/gitlab"
 	trackermulti "github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func newGitHubTracker() (ports.Tracker, error) {
-	return trackergithub.New(trackergithub.Options{Token: &ghTokenSource{}})
+	return trackergithub.New(trackergithub.Options{Token: githubTrackerTokens()})
 }
 
-// ghTokenSource mirrors the SCM credential precedence: AO_GITHUB_TOKEN →
-// GITHUB_TOKEN (via EnvTokenSource) → `gh auth token` CLI fallback with
-// short-lived caching. This matches the old lazyGitHubTracker's token chain
-// and the GitLab tracker's DefaultTokenSource (env → glab CLI).
-type ghTokenSource struct {
-	mu        sync.Mutex
-	token     string
-	expiresAt time.Time
-}
-
-const (
-	ghTokenCacheTTL       = 5 * time.Minute
-	ghTokenCommandTimeout = 5 * time.Second
-)
-
-func (s *ghTokenSource) Token(ctx context.Context) (string, error) {
-	env := trackergithub.EnvTokenSource{EnvVars: []string{"AO_GITHUB_TOKEN"}}
-	if tok, err := env.Token(ctx); err == nil {
-		return tok, nil
-	} else if !errors.Is(err, trackergithub.ErrNoToken) {
-		return "", err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	if s.token != "" && now.Before(s.expiresAt) {
-		return s.token, nil
-	}
-	cmdCtx, cancel := context.WithTimeout(ctx, ghTokenCommandTimeout)
-	defer cancel()
-	out, err := aoprocess.CommandContext(cmdCtx, "gh", "auth", "token").Output()
-	if err != nil {
-		return "", err
-	}
-	token := strings.TrimSpace(string(out))
-	if token == "" {
-		return "", trackergithub.ErrNoToken
-	}
-	s.token = token
-	s.expiresAt = now.Add(ghTokenCacheTTL)
-	return token, nil
+func githubTrackerTokens() *scmtoken.EnvCLI {
+	tokens := scmgithub.DefaultTokenSource()
+	tokens.Timeout = 5 * time.Second
+	tokens.ErrNoToken = trackergithub.ErrNoToken
+	return tokens
 }
 
 // newGitLabTracker constructs a host-aware GitLab tracker. AllowedHosts and
@@ -79,7 +43,7 @@ func newGitLabTracker(gitlabCfg config.GitLabConfig) (ports.Tracker, error) {
 		}
 	}
 	return trackergitlab.New(trackergitlab.Options{
-		Token:        trackergitlab.DefaultTokenSource(),
+		Token:        scmgitlab.DefaultTokenSource(),
 		AllowedHosts: gitlabCfg.AllowedHosts,
 		HostTokens:   hostTokens,
 	})
@@ -101,8 +65,7 @@ func newMultiTracker(gitlabCfg config.GitLabConfig, logger *slog.Logger) ports.T
 
 	// Probing the environment is a cheap read — no subprocess. Only when no
 	// env token exists do we defer to the gh CLI fallback, lazily.
-	env := trackergithub.EnvTokenSource{EnvVars: []string{"AO_GITHUB_TOKEN"}}
-	if _, err := env.Token(context.Background()); err == nil {
+	if githubTrackerTokens().EnvToken() != "" {
 		if t, err := newGitHubTracker(); err != nil {
 			logTrackerDisabled(logger, "github", err)
 		} else {

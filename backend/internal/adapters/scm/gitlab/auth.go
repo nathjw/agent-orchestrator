@@ -3,26 +3,13 @@ package gitlab
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/scmtoken"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// TokenSource yields a GitLab private token on demand. Production wires this
-// to EnvTokenSource or GLabTokenSource; tests inject StaticTokenSource.
-type TokenSource interface {
-	Token(ctx context.Context) (string, error)
-}
-
-// tokenInvalidator is the optional capability of dropping a cached token so
-// the next call re-fetches it. The Client invokes this whenever GitLab
-// responds with an auth-class failure.
-type tokenInvalidator interface {
-	InvalidateToken()
-}
+type TokenSource = scmtoken.Source
 
 // ErrNoToken is returned when no token source could yield a non-empty token.
 var ErrNoToken = errors.New("gitlab scm: no token configured")
@@ -42,123 +29,14 @@ func (s StaticTokenSource) Token(context.Context) (string, error) {
 	return t, nil
 }
 
-// EnvTokenSource reads the first non-empty value from the listed env vars,
-// falling back to GITLAB_TOKEN. Order matters: a project-scoped variable
-// (AO_GITLAB_TOKEN) should win over the global default.
-type EnvTokenSource struct {
-	EnvVars []string
-}
-
-// Token returns the first non-empty value from the configured env vars,
-// falling back to GITLAB_TOKEN.
-func (s EnvTokenSource) Token(context.Context) (string, error) {
-	for _, name := range s.EnvVars {
-		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return v, nil
-		}
+// DefaultTokenSource prefers the project variable, then the global one,
+// before consulting the glab CLI.
+func DefaultTokenSource() *scmtoken.EnvCLI {
+	return &scmtoken.EnvCLI{
+		EnvVars:    []string{"AO_GITLAB_TOKEN", "GITLAB_TOKEN"},
+		Run:        glabAuthToken,
+		ErrNoToken: ErrNoToken,
 	}
-	if v := strings.TrimSpace(os.Getenv("GITLAB_TOKEN")); v != "" {
-		return v, nil
-	}
-	return "", ErrNoToken
-}
-
-// FallbackTokenSource tries each source in order, returning the first token.
-type FallbackTokenSource []TokenSource
-
-// Token tries each source in order, returning the first successful token.
-func (s FallbackTokenSource) Token(ctx context.Context) (string, error) {
-	var firstErr error
-	for _, src := range s {
-		if src == nil {
-			continue
-		}
-		tok, err := src.Token(ctx)
-		if err == nil {
-			return tok, nil
-		}
-		if errors.Is(err, ErrNoToken) {
-			continue
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	if firstErr != nil {
-		return "", firstErr
-	}
-	return "", ErrNoToken
-}
-
-// InvalidateToken clears cached tokens in all sub-sources that support it.
-func (s FallbackTokenSource) InvalidateToken() {
-	for _, src := range s {
-		if inv, ok := src.(tokenInvalidator); ok {
-			inv.InvalidateToken()
-		}
-	}
-}
-
-const defaultGLabTokenCacheTTL = 5 * time.Minute
-
-// GLabTokenSource shells out to `glab auth status --show-token` when env vars
-// are not configured. It memoizes the result for TokenTTL.
-type GLabTokenSource struct {
-	GLab     func(ctx context.Context) (string, error)
-	TokenTTL time.Duration
-	Clock    func() time.Time
-
-	mu        sync.Mutex
-	token     string
-	expiresAt time.Time
-}
-
-// Token returns the cached glab token, re-fetching via `glab auth status` when
-// the cache expires.
-func (s *GLabTokenSource) Token(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	if s.token != "" && now.Before(s.expiresAt) {
-		return s.token, nil
-	}
-	run := s.GLab
-	if run == nil {
-		run = glabAuthToken
-	}
-	out, err := run(ctx)
-	if err != nil {
-		return "", err
-	}
-	token := strings.TrimSpace(out)
-	if token == "" {
-		return "", ErrNoToken
-	}
-	s.token = token
-	s.expiresAt = now.Add(s.ttl())
-	return token, nil
-}
-
-// InvalidateToken clears the cached glab token so the next call re-fetches.
-func (s *GLabTokenSource) InvalidateToken() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.token = ""
-	s.expiresAt = time.Time{}
-}
-
-func (s *GLabTokenSource) now() time.Time {
-	if s.Clock != nil {
-		return s.Clock()
-	}
-	return time.Now()
-}
-
-func (s *GLabTokenSource) ttl() time.Duration {
-	if s.TokenTTL > 0 {
-		return s.TokenTTL
-	}
-	return defaultGLabTokenCacheTTL
 }
 
 // glabAuthToken runs `glab auth status --show-token` and parses the token from

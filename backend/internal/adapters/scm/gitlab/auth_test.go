@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 )
 
 func TestParseGLabTokenLine(t *testing.T) {
@@ -70,12 +69,11 @@ func TestParseGLabTokenLine(t *testing.T) {
 
 func TestGLabTokenSourceUsesInjectedHook(t *testing.T) {
 	calls := 0
-	src := &GLabTokenSource{
-		GLab: func(ctx context.Context) (string, error) {
-			calls++
-			return "glpat-from-hook\n", nil
-		},
-		TokenTTL: time.Hour,
+	src := DefaultTokenSource()
+	src.EnvVars = nil
+	src.Run = func(ctx context.Context) (string, error) {
+		calls++
+		return "glpat-from-hook\n", nil
 	}
 	tok, err := src.Token(context.Background())
 	if err != nil {
@@ -98,10 +96,10 @@ func TestGLabTokenSourceUsesInjectedHook(t *testing.T) {
 }
 
 func TestGLabTokenSourceRejectsEmptyOutput(t *testing.T) {
-	src := &GLabTokenSource{
-		GLab: func(ctx context.Context) (string, error) {
-			return "", nil
-		},
+	src := DefaultTokenSource()
+	src.EnvVars = nil
+	src.Run = func(ctx context.Context) (string, error) {
+		return "", nil
 	}
 	_, err := src.Token(context.Background())
 	if !errors.Is(err, ErrNoToken) {
@@ -111,10 +109,10 @@ func TestGLabTokenSourceRejectsEmptyOutput(t *testing.T) {
 
 func TestGLabTokenSourcePropagatesNonNoTokenError(t *testing.T) {
 	boom := errors.New("boom")
-	src := &GLabTokenSource{
-		GLab: func(ctx context.Context) (string, error) {
-			return "", boom
-		},
+	src := DefaultTokenSource()
+	src.EnvVars = nil
+	src.Run = func(ctx context.Context) (string, error) {
+		return "", boom
 	}
 	_, err := src.Token(context.Background())
 	if !errors.Is(err, boom) {
@@ -124,12 +122,11 @@ func TestGLabTokenSourcePropagatesNonNoTokenError(t *testing.T) {
 
 func TestGLabTokenSourceInvalidateClearsCache(t *testing.T) {
 	calls := 0
-	src := &GLabTokenSource{
-		GLab: func(ctx context.Context) (string, error) {
-			calls++
-			return "glpat-aaa\n", nil
-		},
-		TokenTTL: time.Hour,
+	src := DefaultTokenSource()
+	src.EnvVars = nil
+	src.Run = func(ctx context.Context) (string, error) {
+		calls++
+		return "glpat-aaa\n", nil
 	}
 	if _, err := src.Token(context.Background()); err != nil {
 		t.Fatal(err)
@@ -146,13 +143,12 @@ func TestGLabTokenSourceInvalidateClearsCache(t *testing.T) {
 // TestGLabTokenSourceParsesHookOutput verifies that the GLab hook returns
 // just the parsed token (same as glabAuthToken would), not the raw status block.
 func TestGLabTokenSourceParsesHookOutput(t *testing.T) {
-	src := &GLabTokenSource{
-		GLab: func(ctx context.Context) (string, error) {
-			// The real glabAuthToken parses `glab auth status --show-token` output
-			// and returns just the token. The injected hook mirrors that contract.
-			return "glpat-parsed\n", nil
-		},
-		TokenTTL: time.Hour,
+	src := DefaultTokenSource()
+	src.EnvVars = nil
+	src.Run = func(ctx context.Context) (string, error) {
+		// The real glabAuthToken parses `glab auth status --show-token` output
+		// and returns just the token. The injected hook mirrors that contract.
+		return "glpat-parsed\n", nil
 	}
 	tok, err := src.Token(context.Background())
 	if err != nil {

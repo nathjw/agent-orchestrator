@@ -4187,24 +4187,7 @@ func (s *Store) ApplyProviderTitle(
 	return applied, nil
 }
 
-// ConversationSnapshot is the durable read model for one conversation.
-type ConversationSnapshot struct {
-	Goal                             *domain.ConversationGoal
-	Conversation                     domain.ConversationRecord
-	ActiveBranch                     domain.ConversationBranch
-	EditFloorSequence                int64
-	NativeForkAvailableAfterSequence int64
-	Turns                            []domain.ConversationTurn
-	Messages                         []domain.ConversationMessage
-	Activities                       []domain.ConversationActivity
-	BranchPoints                     []domain.ConversationBranchPoint
-	BranchedFromEarlierMessage       bool
-	OldestSequence                   int64
-	HasMoreBefore                    bool
-	// AfterSequence is the floor a range read applied, or zero.
-	AfterSequence     int64
-	BatchedDeliveries []domain.ConversationBatchedDelivery
-}
+type ConversationSnapshot = domain.ConversationSnapshot
 
 // DefaultConversationPageSize is the standard number of messages in a conversation page.
 const DefaultConversationPageSize = 200
@@ -4495,6 +4478,37 @@ func (s *Store) LoadConversationSnapshotRange(
 	return s.loadConversationSnapshotRange(ctx, conversationID, beforeSequence, afterSequence, limit, true)
 }
 
+func (s *Store) snapshotConversation(ctx context.Context, conversationID string, reconcile bool) (gen.Conversation, *domain.ConversationGoal, error) {
+	conv, err := s.qr.SelectConversationByID(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return gen.Conversation{}, nil, ErrConversationNotFound
+	}
+	if err != nil {
+		return gen.Conversation{}, nil, fmt.Errorf("select conversation %s: %w", conversationID, err)
+	}
+
+	goal, err := s.conversationGoal(ctx, conversationID)
+	if err != nil {
+		return gen.Conversation{}, nil, err
+	}
+
+	// Targeted lazy reconciliation of legacy demands, using durable provider
+	// evidence. Ordinary snapshots remain read-only and avoid the writer lock.
+	if account := conversationToDomain(conv).Account; reconcile && account != nil && account.ReauthRequiredAt != nil {
+		reconciled, reconcileErr := s.ReconcileConversationAuthentication(ctx, conversationID, "", "", time.Now())
+		if reconcileErr != nil {
+			return gen.Conversation{}, nil, reconcileErr
+		}
+		if reconciled != nil && reconciled.ReauthRequiredAt == nil {
+			conv, err = s.qr.SelectConversationByID(ctx, conversationID)
+			if err != nil {
+				return gen.Conversation{}, nil, err
+			}
+		}
+	}
+	return conv, goal, nil
+}
+
 // loadConversationSnapshotRange skips the lazy auth reconciliation write when
 // reconcile is false, so read-only callers such as find stay off the writer lock.
 func (s *Store) loadConversationSnapshotRange(
@@ -4504,32 +4518,9 @@ func (s *Store) loadConversationSnapshotRange(
 	limit int64,
 	reconcile bool,
 ) (ConversationSnapshot, error) {
-	conv, err := s.qr.SelectConversationByID(ctx, conversationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ConversationSnapshot{}, ErrConversationNotFound
-	}
-	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select conversation %s: %w", conversationID, err)
-	}
-
-	goal, err := s.conversationGoal(ctx, conversationID)
+	conv, goal, err := s.snapshotConversation(ctx, conversationID, reconcile)
 	if err != nil {
 		return ConversationSnapshot{}, err
-	}
-
-	// Targeted lazy reconciliation of legacy demands, using durable provider
-	// evidence. Ordinary snapshots remain read-only and avoid the writer lock.
-	if account := conversationToDomain(conv).Account; reconcile && account != nil && account.ReauthRequiredAt != nil {
-		reconciled, reconcileErr := s.ReconcileConversationAuthentication(ctx, conversationID, "", "", time.Now())
-		if reconcileErr != nil {
-			return ConversationSnapshot{}, reconcileErr
-		}
-		if reconciled != nil && reconciled.ReauthRequiredAt == nil {
-			conv, err = s.qr.SelectConversationByID(ctx, conversationID)
-			if err != nil {
-				return ConversationSnapshot{}, err
-			}
-		}
 	}
 	if limit <= 0 {
 		limit = DefaultConversationPageSize
@@ -4553,19 +4544,10 @@ func (s *Store) loadConversationSnapshotRange(
 		floor = afterSequence
 	}
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
+	snapshot := presentation.snapshot(conv, goal)
+	snapshot.AfterSequence = afterSequence
 	if beforeSequence <= floor {
-		snapshot := ConversationSnapshot{
-			Conversation:                     conversationToDomain(conv),
-			Goal:                             goal,
-			ActiveBranch:                     presentation.activeBranch,
-			EditFloorSequence:                presentation.editFloorSequence,
-			NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,
-			BranchPoints:                     presentation.branchPoints,
-			BranchedFromEarlierMessage:       presentation.branchedFromEarlierMessage,
-			OldestSequence:                   floor,
-			HasMoreBefore:                    false,
-			AfterSequence:                    afterSequence,
-		}
+		snapshot.OldestSequence = floor
 		return snapshot, nil
 	}
 	messageRows, activityRows, oldest, hasMore, err := s.conversationPage(ctx, conversationID, beforeSequence, floor, limit)
@@ -4591,30 +4573,13 @@ func (s *Store) loadConversationSnapshotRange(
 	}
 
 	// Only the batches this page's messages belong to, not the whole history.
-	batchedDeliveries := s.conversationBatchedDeliveriesInRange(ctx, conversationID, max(oldest, floor+1), beforeSequence)
-
-	snapshot := ConversationSnapshot{
-		Conversation:                     conversationToDomain(conv),
-		Goal:                             goal,
-		ActiveBranch:                     presentation.activeBranch,
-		EditFloorSequence:                presentation.editFloorSequence,
-		NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,
-		BranchPoints:                     presentation.branchPoints,
-		BranchedFromEarlierMessage:       presentation.branchedFromEarlierMessage,
-		OldestSequence:                   oldest,
-		HasMoreBefore:                    hasMore,
-		AfterSequence:                    afterSequence,
-		BatchedDeliveries:                batchedDeliveries,
-	}
+	snapshot.BatchedDeliveries = s.conversationBatchedDeliveriesInRange(ctx, conversationID, max(oldest, floor+1), beforeSequence)
+	snapshot.OldestSequence = oldest
+	snapshot.HasMoreBefore = hasMore
 	for _, row := range turnRows {
-		if !conversationTurnVisibleAfterSequence(row, conv, visibleAfterSequence) {
-			continue
+		if conversationTurnVisibleAfterSequence(row, conv, visibleAfterSequence) {
+			snapshot.Turns = append(snapshot.Turns, presentation.turn(row, retriedSources, humanPromptTurns))
 		}
-		turn := turnToDomain(row)
-		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = humanPromptTurns[turn.ID]
-		presentation.filterInactiveProviderTurn(&turn)
-		snapshot.Turns = append(snapshot.Turns, turn)
 	}
 	// SQL returns newest-first so LIMIT is useful; the API contract remains
 	// oldest-first inside each page.
@@ -4718,32 +4683,9 @@ func (s *Store) LoadConversationSnapshot(
 	ctx context.Context,
 	conversationID string,
 ) (ConversationSnapshot, error) {
-	conv, err := s.qr.SelectConversationByID(ctx, conversationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ConversationSnapshot{}, ErrConversationNotFound
-	}
-	if err != nil {
-		return ConversationSnapshot{}, fmt.Errorf("select conversation %s: %w", conversationID, err)
-	}
-
-	goal, err := s.conversationGoal(ctx, conversationID)
+	conv, goal, err := s.snapshotConversation(ctx, conversationID, true)
 	if err != nil {
 		return ConversationSnapshot{}, err
-	}
-
-	// Targeted lazy reconciliation of legacy demands, using durable provider
-	// evidence. Ordinary snapshots remain read-only and avoid the writer lock.
-	if account := conversationToDomain(conv).Account; account != nil && account.ReauthRequiredAt != nil {
-		reconciled, reconcileErr := s.ReconcileConversationAuthentication(ctx, conversationID, "", "", time.Now())
-		if reconcileErr != nil {
-			return ConversationSnapshot{}, reconcileErr
-		}
-		if reconciled != nil && reconciled.ReauthRequiredAt == nil {
-			conv, err = s.qr.SelectConversationByID(ctx, conversationID)
-			if err != nil {
-				return ConversationSnapshot{}, err
-			}
-		}
 	}
 
 	turnRows, err := s.qr.SelectConversationTurns(ctx, conversationID)
@@ -4773,22 +4715,10 @@ func (s *Store) LoadConversationSnapshot(
 	batchedDeliveries := s.conversationBatchedDeliveries(ctx, conversationID)
 
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
-	snapshot := ConversationSnapshot{
-		Conversation:                     conversationToDomain(conv),
-		Goal:                             goal,
-		ActiveBranch:                     presentation.activeBranch,
-		EditFloorSequence:                presentation.editFloorSequence,
-		NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,
-		BranchPoints:                     presentation.branchPoints,
-		BranchedFromEarlierMessage:       presentation.branchedFromEarlierMessage,
-		BatchedDeliveries:                batchedDeliveries,
-	}
+	snapshot := presentation.snapshot(conv, goal)
+	snapshot.BatchedDeliveries = batchedDeliveries
 	for _, row := range turnRows {
-		turn := turnToDomain(row)
-		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = humanPromptTurns[turn.ID]
-		presentation.filterInactiveProviderTurn(&turn)
-		snapshot.Turns = append(snapshot.Turns, turn)
+		snapshot.Turns = append(snapshot.Turns, presentation.turn(row, retriedSources, humanPromptTurns))
 	}
 	for _, row := range messageRows {
 		snapshot.Messages = append(snapshot.Messages, messageToDomain(row))
@@ -4835,6 +4765,26 @@ type conversationHistoryPresentation struct {
 	branchProviderScopes             map[string]string
 	branchPoints                     []domain.ConversationBranchPoint
 	branchedFromEarlierMessage       bool
+}
+
+func (presentation conversationHistoryPresentation) snapshot(conv gen.Conversation, goal *domain.ConversationGoal) ConversationSnapshot {
+	return ConversationSnapshot{
+		Conversation:                     conversationToDomain(conv),
+		Goal:                             goal,
+		ActiveBranch:                     presentation.activeBranch,
+		EditFloorSequence:                presentation.editFloorSequence,
+		NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,
+		BranchPoints:                     presentation.branchPoints,
+		BranchedFromEarlierMessage:       presentation.branchedFromEarlierMessage,
+	}
+}
+
+func (presentation conversationHistoryPresentation) turn(row gen.ConversationTurn, retriedSources, humanPromptTurns map[string]bool) domain.ConversationTurn {
+	turn := turnToDomain(row)
+	turn.HasRetryAttempt = retriedSources[turn.ID]
+	turn.HasHumanPrompt = humanPromptTurns[turn.ID]
+	presentation.filterInactiveProviderTurn(&turn)
+	return turn
 }
 
 func (p conversationHistoryPresentation) filterInactiveProviderTurn(turn *domain.ConversationTurn) {

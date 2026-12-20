@@ -76,8 +76,7 @@ func (f *fakeGH) calls() []recordedReq {
 }
 
 // newTrackerForTest constructs an adapter pointed at the fake server with a
-// static dev token. Production code uses EnvTokenSource; tests skip that to
-// keep the surface tiny.
+// static token so tests never read credentials from the environment.
 func newTrackerForTest(t *testing.T, f *fakeGH) *Tracker {
 	t.Helper()
 	tr, err := New(Options{

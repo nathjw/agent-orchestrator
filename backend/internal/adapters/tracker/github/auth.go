@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 )
 
@@ -29,27 +28,4 @@ func (s StaticTokenSource) Token(context.Context) (string, error) {
 		return "", ErrNoToken
 	}
 	return t, nil
-}
-
-// EnvTokenSource reads the first non-empty value from the listed env vars,
-// falling back to GITHUB_TOKEN. The order matters: a project-configured
-// token (e.g. AO_GITHUB_TOKEN) should be preferred over the global default,
-// matching the pattern PR #28 uses on the SCM side so both adapters honor
-// the same precedence.
-type EnvTokenSource struct {
-	EnvVars []string
-}
-
-// Token returns the first non-empty configured env var (falling back to
-// GITHUB_TOKEN), or ErrNoToken if none is set.
-func (s EnvTokenSource) Token(context.Context) (string, error) {
-	for _, name := range s.EnvVars {
-		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return v, nil
-		}
-	}
-	if v := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); v != "" {
-		return v, nil
-	}
-	return "", ErrNoToken
 }

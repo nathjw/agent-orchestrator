@@ -1050,12 +1050,11 @@ func TestStaticTokenSourceRejectsBlank(t *testing.T) {
 
 func TestGHTokenSourceUsesInjectedHook(t *testing.T) {
 	calls := 0
-	src := &GHTokenSource{
-		GH: func(ctx context.Context) (string, error) {
-			calls++
-			return "from-gh\n", nil
-		},
-		TokenTTL: time.Hour,
+	src := DefaultTokenSource()
+	src.EnvVars = nil
+	src.Run = func(ctx context.Context) (string, error) {
+		calls++
+		return "from-gh\n", nil
 	}
 	tok, err := src.Token(context.Background())
 	if err != nil {
