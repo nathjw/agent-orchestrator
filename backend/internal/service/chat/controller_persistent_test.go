@@ -185,9 +185,7 @@ func TestPersistentCompletionIsAcknowledgedBeforeQueuedTurnDispatch(t *testing.T
 					t.Fatal("ack failure dispatched queued work or destroyed provider")
 				}
 			} else {
-				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-					return turnStateByText(t, s)["second"] == domain.TurnStateRunning
-				})
+				h.awaitTurnDispatch(t, queued.ID)
 			}
 			if dispatchedBeforeAck.Load() {
 				t.Fatal("queued turn dispatched before previous completion was acknowledged")

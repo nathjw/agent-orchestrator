@@ -39,9 +39,7 @@ func TestCapturedExcerptSurvivesQueueAndSourceDeletion(t *testing.T) {
 		t.Fatalf("conflict = %v", err)
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning
-	})
+	h.awaitTurnDispatch(t, turn.ID)
 	sent := h.conv.sentMessages()
 	if len(sent) != 2 || !strings.Contains(sent[1].Text, ref.Text) || !strings.Contains(sent[1].Text, ref.Snapshot.RawText) {
 		t.Fatalf("delivery = %+v", sent)
@@ -155,15 +153,15 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 			if stale.State != domain.TurnStateQueued {
 				t.Fatalf("excerpt state = %s, want queued", stale.State)
 			}
-			send("next valid")
-			send("last valid")
+			next := send("next valid")
+			last := send("last valid")
 			changed.changed.Store(true)
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 				ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
-			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				states := turnStateByText(t, s)
-				return states["stale excerpt"] == domain.TurnStateFailed && states["next valid"] == domain.TurnStateRunning
-			})
+			snapshot = h.awaitTurnDispatch(t, next.ID)
+			if state := turnStateByText(t, snapshot)["stale excerpt"]; state != domain.TurnStateFailed {
+				t.Fatalf("stale excerpt = %s, want failed", state)
+			}
 			// Typed messages take one turn each, so the last one waits its turn.
 			if state := turnStateByText(t, snapshot)["last valid"]; state != domain.TurnStateQueued {
 				t.Fatalf("last valid = %s, want queued behind next valid", state)
@@ -175,10 +173,10 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 			}
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 				ProviderTurnID: "provider-turn-3", TurnState: domain.TurnStateCompleted})
-			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-				states := turnStateByText(t, s)
-				return states["next valid"] == domain.TurnStateCompleted && states["last valid"] == domain.TurnStateRunning
-			})
+			snapshot = h.awaitTurnDispatch(t, last.ID)
+			if state := turnStateByText(t, snapshot)["next valid"]; state != domain.TurnStateCompleted {
+				t.Fatalf("next valid = %s, want completed", state)
+			}
 			if turnStateByText(t, snapshot)["stale excerpt"] != domain.TurnStateFailed {
 				t.Fatal("later drains retried the stale turn")
 			}
