@@ -170,14 +170,21 @@ func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.
 func TestQueueStartupLeaseExcludesReceiptProcessing(t *testing.T) {
 	svc, _, _, caller, _ := coordinationFixture(t)
 	const id = "queue-startup-lease"
+	wakes := map[domain.ProjectID]int{}
+	svc.d.OnDispatchReleased = func(project domain.ProjectID) {
+		if svc.QueueRequestInFlight(id, project) {
+			t.Error("queue woke before release")
+		}
+		wakes[project]++
+	}
 	svc.d.HoldWork = func(_ context.Context, w domain.CoordinationWork) (bool, error) {
-		if w.Phase == "running" && svc.QueueRequestInFlight(w.ID) {
+		if w.Phase == "running" && svc.QueueRequestInFlight(w.ID, "coord") {
 			t.Error("receipt observation reported as an in-flight startup")
 		}
 		return false, nil
 	}
 	svc.d.Spawner.(*testSpawner).onSpawn = func() {
-		if !svc.QueueRequestInFlight(id) {
+		if !svc.QueueRequestInFlight(id, "coord") || !svc.QueueRequestInFlight(id, "coord") || !svc.QueueRequestInFlight(id, "other") {
 			t.Error("seedless spawn did not reserve its startup lease")
 		}
 	}
@@ -185,11 +192,14 @@ func TestQueueStartupLeaseExcludesReceiptProcessing(t *testing.T) {
 	if err != nil || w.Phase != "running" {
 		t.Fatalf("launch: %+v %v", w, err)
 	}
-	if svc.QueueRequestInFlight(id) {
+	if svc.QueueRequestInFlight(id, "coord") {
 		t.Fatal("startup lease survived the spawn")
 	}
 	if err := svc.Process(t.Context(), id); err != nil {
 		t.Fatal(err)
+	}
+	if len(wakes) != 2 || wakes["coord"] != 1 || wakes["other"] != 1 {
+		t.Fatalf("expected one wake per blocked project and no receipt wake, got %v", wakes)
 	}
 }
 
@@ -212,11 +222,13 @@ func TestQueueStopBeforeSpawnPreventsControllerCreation(t *testing.T) {
 func TestQueueStopDuringSpawnKeepsLeadWithoutSendingItsPrompt(t *testing.T) {
 	svc, _, messenger, caller, _ := coordinationFixture(t)
 	const id = "queue-stop-during-spawn"
+	wakes := 0
+	svc.d.OnDispatchReleased = func(domain.ProjectID) { wakes++ }
 	held := false
 	svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return held, nil }
 	svc.d.Spawner.(*testSpawner).onSpawn = func() {
 		held = true
-		if !svc.QueueRequestInFlight(id) {
+		if !svc.QueueRequestInFlight(id, "coord") {
 			t.Error("Stop could not see the in-flight spawn")
 		}
 	}
@@ -224,7 +236,7 @@ func TestQueueStopDuringSpawnKeepsLeadWithoutSendingItsPrompt(t *testing.T) {
 	if err != nil || w.Phase != "pending" || w.TargetSessionID == "" {
 		t.Fatalf("retained startup: %+v %v", w, err)
 	}
-	if len(messenger.deliveries) != 0 || svc.QueueRequestInFlight(id) {
+	if len(messenger.deliveries) != 0 || svc.QueueRequestInFlight(id, "coord") {
 		t.Fatal("paused spawn sent work or retained its startup lease")
 	}
 	held = false
@@ -233,6 +245,9 @@ func TestQueueStopDuringSpawnKeepsLeadWithoutSendingItsPrompt(t *testing.T) {
 	}
 	if svc.d.Spawner.(*testSpawner).calls != 1 || len(messenger.deliveries) != 1 || messenger.deliveries[0].target != w.TargetSessionID {
 		t.Fatal("resume did not use the same retained lead exactly once")
+	}
+	if wakes != 1 {
+		t.Fatalf("wanted one wake for the blocked stop and none for the unobserved resume, got %d", wakes)
 	}
 }
 

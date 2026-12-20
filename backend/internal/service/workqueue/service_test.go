@@ -373,8 +373,8 @@ func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
 	}
 }
 
-func (r *fakeRuntime) Starting(_ context.Context, id string) (bool, error) {
-	rec, found := r.leads[id]
+func (r *fakeRuntime) Starting(_ context.Context, item domain.WorkQueueItem) (bool, error) {
+	rec, found := r.leads[item.ID]
 	return r.starting || found && !rec.ClientRequestCommitted, nil
 }
 

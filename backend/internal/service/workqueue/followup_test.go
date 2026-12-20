@@ -116,8 +116,8 @@ func (r *followupRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, g 
 	return r.real.Resume(ctx, i, g)
 }
 func (r *followupRuntime) Cancel(ctx context.Context, id string) error { return r.real.Cancel(ctx, id) }
-func (r *followupRuntime) Starting(ctx context.Context, id string) (bool, error) {
-	return r.real.Starting(ctx, id)
+func (r *followupRuntime) Starting(ctx context.Context, item domain.WorkQueueItem) (bool, error) {
+	return r.real.Starting(ctx, item)
 }
 
 func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.T) {

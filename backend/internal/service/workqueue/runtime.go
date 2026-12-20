@@ -31,7 +31,7 @@ type Runtime interface {
 	NotifyStarted(context.Context, domain.WorkQueueItem) error
 	Launch(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
 	Work(context.Context, string) (domain.CoordinationWork, bool, error)
-	Starting(context.Context, string) (bool, error)
+	Starting(context.Context, domain.WorkQueueItem) (bool, error)
 	Lead(context.Context, string) (domain.SessionRecord, bool, error)
 	Stop(context.Context, domain.WorkQueueItem, int64) error
 	Resume(context.Context, domain.WorkQueueItem, int64) error
@@ -865,16 +865,16 @@ func (r SessionRuntime) Cancel(ctx context.Context, id string) error {
 }
 
 // Starting retains ownership while any owned spawn/input delivery is in flight.
-func (r SessionRuntime) Starting(ctx context.Context, item string) (bool, error) {
-	if r.Coordination.QueueRequestInFlight(domain.WorkQueueLeadRequestID(item)) {
+func (r SessionRuntime) Starting(ctx context.Context, item domain.WorkQueueItem) (bool, error) {
+	if r.Coordination.QueueRequestInFlight(domain.WorkQueueLeadRequestID(item.ID), item.ProjectID) {
 		return true, nil
 	}
-	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item)
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item.ID)
 	if err != nil {
 		return false, err
 	}
 	for _, w := range requests {
-		if r.Coordination.QueueRequestInFlight(w.ID) {
+		if r.Coordination.QueueRequestInFlight(w.ID, item.ProjectID) {
 			return true, nil
 		}
 	}

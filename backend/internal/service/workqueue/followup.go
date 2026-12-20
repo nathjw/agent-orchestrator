@@ -56,7 +56,7 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 		}
 	}
 	if !q.Running || current.CancelRequested {
-		starting, err := s.d.Runtime.Starting(ctx, item.ID)
+		starting, err := s.d.Runtime.Starting(ctx, current)
 		if err != nil {
 			return s.followupRuntimeError(ctx, current, "delivery", err)
 		}

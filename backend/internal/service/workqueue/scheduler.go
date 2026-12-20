@@ -654,7 +654,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return false, err
 	}
 	if !q.Running || i.CancelRequested || i.Phase == "stopping" {
-		starting, err := s.d.Runtime.Starting(ctx, i.ID)
+		starting, err := s.d.Runtime.Starting(ctx, i)
 		if err != nil {
 			return false, err
 		}
