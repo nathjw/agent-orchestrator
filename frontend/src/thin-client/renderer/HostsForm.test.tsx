@@ -6,7 +6,7 @@ vi.mock("../../renderer/lib/bridge", () => ({
 	aoBridge: { remotes: { add: vi.fn().mockResolvedValue("device-limit") } },
 }));
 
-it("explains how to free a device slot when pairing is refused", async () => {
+it("explains how to free a device slot and replace a spent pairing code", async () => {
 	const saved = vi.fn();
 	render(<HostsForm hosts={[]} onSaved={saved} />);
 	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Host" } });
@@ -16,6 +16,7 @@ it("explains how to free a device slot when pairing is refused", async () => {
 	const error = await screen.findByRole("alert");
 	expect(error).toHaveTextContent(/device limit/i);
 	expect(error).toHaveTextContent(/revoke an unused device/i);
+	expect(error).toHaveTextContent(/ao remote-host devices revoke <id>.*one-time code.*ao remote-host pair.*enter the new code/i);
 	expect(error).not.toHaveTextContent(/credential/i);
 	expect(saved).not.toHaveBeenCalled();
 });
