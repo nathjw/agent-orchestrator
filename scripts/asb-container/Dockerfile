@@ -12,7 +12,7 @@ WORKDIR /work
 
 # Independent stages let backend-only edits reuse the complete native runtime.
 FROM tools AS tmux
-COPY scripts/runtime/build-tmux.mjs scripts/runtime/tmux-version.mjs scripts/runtime/
+COPY scripts/runtime/build-tmux.mjs scripts/runtime/download-archive.mjs scripts/runtime/tmux-version.mjs scripts/runtime/
 RUN --mount=type=cache,target=/work/.cache/bundled-tmux \
     node scripts/runtime/build-tmux.mjs
 
