@@ -36,7 +36,8 @@ Managed desktop installs refuse downgrades. Selecting a preview once keeps futur
 
 If `~/Applications/Agent Orchestrator.app` shows a generic icon or is missing from Apps,
 quit the client and rerun the desktop installer with the original access mode (`public` or `gh`).
-It repairs the old launcher even at the same version. Use `--version TAG` to stay on a specific release.
+Look for `Repaired macOS launcher` even if the installer also reports the version is already installed.
+Use `--version TAG` to stay on a specific release.
 In-app updates leave the launcher in place.
 
 ### Private downloads

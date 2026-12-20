@@ -186,8 +186,9 @@ class MacLauncherTests(unittest.TestCase):
             return package
 
         self.module.update(native_target=lambda: target, resolve=resolve, unpack=unpack, GitHub=lambda access: None)
-        with patch.object(sys, "argv", ["install-client.sh"]):
+        with patch.object(sys, "argv", ["install-client.sh"]), patch("builtins.print") as output:
             self.module["install"]()
+        return "\n".join(call.args[0] for call in output.call_args_list)
 
     def legacy_launcher(self):
         shutil.rmtree(self.contents / "Resources")
@@ -210,10 +211,30 @@ class MacLauncherTests(unittest.TestCase):
         self.install(arch="x64")
         self.assert_launcher("v1.2.3")
         self.legacy_launcher()
-        self.install(arch="x64")
+        self.assertIn("Repaired macOS launcher", self.install(arch="x64"))
         self.assert_launcher("v1.2.3")
+        self.assertNotIn("Repaired", self.install(arch="x64"))
         self.assertIn(b"Usage:", subprocess.check_output([self.launch, "--help"]))
         self.assertEqual((self.root / "versions").read_text(), "v1.2.3\n")
+
+    def test_interrupted_repair_only_reuses_matching_resources(self):
+        self.install()
+        self.legacy_launcher()
+        # Simulate interruption after publishing Resources but before Info.plist.
+        app = self.root / "releases/v1.2.3/frontend/out/ao-remote-darwin-arm64/ao-remote.app"
+        resources = self.contents / "Resources"
+        resources.mkdir()
+        for name in ("electron.icns", "Assets.car"):
+            shutil.copyfile(app / "Contents/Resources" / name, resources / name)
+        icon = resources / "electron.icns"
+        original = icon.read_bytes()
+        icon.write_bytes(b"custom")
+        self.assertNotIn("Repaired", self.install())
+        self.assertEqual(icon.read_bytes(), b"custom")
+        self.assertTrue(plistlib.loads(self.plist.read_bytes())["LSUIElement"])
+        icon.write_bytes(original)
+        self.assertIn("Repaired macOS launcher", self.install())
+        self.assert_launcher("v1.2.3")
 
     def test_upgrade_repairs_legacy_launcher(self):
         self.install()

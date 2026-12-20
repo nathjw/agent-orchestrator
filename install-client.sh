@@ -294,6 +294,7 @@ def mac_launcher(stage, shortcut, source, repair):
         resources.rename(installed)
     info.replace(contents / "Info.plist")
     os.utime(shortcut, None)
+    print(f"Repaired macOS launcher at {shortcut}.")
 
 
 def create_shortcut(shortcut, target, package, repair=False):
