@@ -109,7 +109,7 @@ func (s *Service) Message(ctx context.Context, id string, caller domain.SessionI
 	}
 	work, err := s.d.Runtime.Message(ctx, item, requestID, message, delivery)
 	if err == nil {
-		s.Wake()
+		s.WakeProject(item.ProjectID)
 	}
 	return work, err
 }
@@ -188,6 +188,10 @@ func (r SessionRuntime) Message(ctx context.Context, item domain.WorkQueueItem, 
 
 // Progress classifies only durable turn/PR facts; uncertain ownership stays unknown.
 func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
+	return (&leadChecks{SessionRuntime: r}).Progress(ctx, item)
+}
+
+func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
 	unknown := Progress{State: "unknown"}
 	if store, ok := r.Store.(interface {
 		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
@@ -197,7 +201,7 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 			return unknown, err
 		}
 	}
-	task, err := r.Sessions.Get(ctx, item.LeadSessionID)
+	task, err := r.leadSession(ctx, item.LeadSessionID)
 	if err != nil {
 		return unknown, err
 	}
@@ -244,7 +248,7 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 			}
 		}
 		if item.Settings.AutoReview || task.AutoReviewEnabled {
-			runs, err := r.Store.ListCurrentHeadReviewRunsForSession(ctx, item.LeadSessionID)
+			runs, err := r.currentReviews(ctx)
 			if err != nil {
 				return unknown, err
 			}

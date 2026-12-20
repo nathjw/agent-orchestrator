@@ -787,7 +787,10 @@ func Run(version, commit string) (retErr error) {
 	taskRuntime := workqueuesvc.SessionRuntime{FeedbackReady: lcStack.LCM.ReviewFeedbackReady, CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}
 	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: taskRuntime})
 	workQueueSvc.DispatchGate = gate
-	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
+	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(event cdc.Event) {
+		workQueueSvc.WakeProject(domain.ProjectID(event.ProjectID))
+		coordinationSvc.Wake()
+	})
 	defer unsubscribeQueue()
 	if err := workQueueSvc.Recover(ctx); err != nil {
 		return fmt.Errorf("recover project work queues: %w", err)

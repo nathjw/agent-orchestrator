@@ -24,6 +24,7 @@ import (
 
 // Runtime delegates all process and requested-turn work to existing services.
 type Runtime interface {
+	itemChecks
 	NotifyQueueState(context.Context, domain.WorkQueueStateNotice) error
 	Capture(context.Context, domain.WorkQueueItem, int64) error
 	Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error)
@@ -34,13 +35,10 @@ type Runtime interface {
 	Lead(context.Context, string) (domain.SessionRecord, bool, error)
 	Stop(context.Context, domain.WorkQueueItem, int64) error
 	Resume(context.Context, domain.WorkQueueItem, int64) error
-	Ready(context.Context, domain.WorkQueueItem) (bool, error)
-	MergeReady(context.Context, domain.WorkQueueItem) (bool, error)
 	Merge(context.Context, domain.WorkQueueItem, int64) error
 	Cancel(context.Context, string) error
 	Inspect(context.Context, domain.WorkQueueItem) (Inspection, error)
 	Message(context.Context, domain.WorkQueueItem, string, string, string) (domain.CoordinationWork, error)
-	Progress(context.Context, domain.WorkQueueItem) (Progress, error)
 	NotifyAttention(context.Context, domain.WorkQueueItem, Progress) error
 }
 
@@ -444,16 +442,72 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 
 // Ready requires settled task, PR and current-head review evidence.
 func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
-	return r.ready(ctx, i, true)
+	return (&leadChecks{SessionRuntime: r}).Ready(ctx, i)
 }
 
 // MergeReady is a read-only admission check; unlike Ready it does not require
 // the opted-in PRs to have merged already.
 func (r SessionRuntime) MergeReady(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	return (&leadChecks{SessionRuntime: r}).MergeReady(ctx, i)
+}
+
+type itemChecks interface {
+	Ready(context.Context, domain.WorkQueueItem) (bool, error)
+	MergeReady(context.Context, domain.WorkQueueItem) (bool, error)
+	Progress(context.Context, domain.WorkQueueItem) (Progress, error)
+}
+
+func (s *Service) itemChecks() itemChecks {
+	switch r := s.d.Runtime.(type) {
+	case SessionRuntime:
+		return &leadChecks{SessionRuntime: r}
+	case *SessionRuntime:
+		return &leadChecks{SessionRuntime: *r}
+	default:
+		return r
+	}
+}
+
+// leadChecks lives only for the read-only portion of one item reconciliation.
+// Action paths (including the provider merge guard) use the original runtime.
+type leadChecks struct {
+	SessionRuntime
+	task     *domain.Session
+	reviews  []domain.CurrentHeadReviewRun
+	reviewed bool
+}
+
+func (r *leadChecks) leadSession(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	if r.task != nil && r.task.ID == id {
+		return *r.task, nil
+	}
+	task, err := r.Sessions.Get(ctx, id)
+	if err == nil {
+		r.task = &task
+		r.reviewed = false
+	}
+	return task, err
+}
+
+func (r *leadChecks) currentReviews(ctx context.Context) ([]domain.CurrentHeadReviewRun, error) {
+	if !r.reviewed {
+		runs, err := r.Store.ListCurrentHeadReviewRunsForSession(ctx, r.task.ID)
+		if err != nil {
+			return nil, err
+		}
+		r.reviews, r.reviewed = runs, true
+	}
+	return r.reviews, nil
+}
+
+func (r *leadChecks) Ready(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	return r.ready(ctx, i, true)
+}
+func (r *leadChecks) MergeReady(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
 	return r.ready(ctx, i, false)
 }
 
-func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, completing bool) (bool, error) {
+func (r *leadChecks) ready(ctx context.Context, i domain.WorkQueueItem, completing bool) (bool, error) {
 	if store, ok := r.Store.(interface {
 		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
 	}); ok {
@@ -462,7 +516,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 			return false, err
 		}
 	}
-	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
+	task, err := r.leadSession(ctx, i.LeadSessionID)
 	if err != nil {
 		return false, err
 	}
@@ -560,7 +614,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	}
 	var runs []domain.CurrentHeadReviewRun
 	if i.Settings.AutoMerge || (!merged && (task.AutoReviewEnabled || i.Settings.AutoReview)) {
-		runs, err = r.Store.ListCurrentHeadReviewRunsForSession(ctx, task.ID)
+		runs, err = r.currentReviews(ctx)
 		if err != nil {
 			return false, err
 		}

@@ -42,7 +42,9 @@ vi.mock("./api-client", () => ({
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
 }));
+const remoteClient = { GET: remoteGetMock };
 vi.mock("./host-clients", () => ({
+	clientForHost: () => remoteClient,
 	connectedHosts: connectedHostsMock,
 	baseUrlForHost: baseUrlForHostMock,
 	subscribeConnectedHosts: subscribeConnectedHostsMock,
@@ -50,6 +52,7 @@ vi.mock("./host-clients", () => ({
 }));
 
 import { beginWorkspaceRefreshBatch } from "./workspace-refresh-batch";
+import { taskPollInterval } from "./remote-polling";
 import { createEventTransport } from "./event-transport";
 import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
@@ -132,6 +135,136 @@ afterEach(() => {
 });
 
 describe("createEventTransport", () => {
+	it("patches both snapshots for one host and falls back for membership changes and the safety sweep", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const stream = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
+			stream.emit("cursor", "0");
+			await vi.advanceTimersByTimeAsync(0);
+			const list = ["remote-workspaces", "box-a", "sessions"];
+			const detail = ["remote-workspaces", "box-a"];
+			const other = ["remote-workspaces", "box-b", "sessions"];
+			const lead = { id: "lead", projectId: "p", hasActiveTaskAgent: true, displayName: "Original" };
+			const sibling = { id: "second", projectId: "p" };
+			client.setQueryData(list, [lead, sibling]);
+			client.setQueryData(other, [lead]);
+			client.setQueryData(detail, [{ id: "p", name: "Project", sessions: [lead, sibling] }]);
+			const invalidate = vi.spyOn(client, "invalidateQueries");
+			const update = { id: "lead", projectId: "p", harness: "codex", displayName: "Renamed" };
+			remoteGetMock.mockResolvedValue({ data: { session: update } });
+			const event = JSON.stringify({ type: "session_updated", sessionId: "lead", payload: { activity: "idle" } });
+			stream.emit("session_updated", event);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "lead" } } });
+			expect(client.getQueryData(list)).toMatchObject([{ ...update, hasActiveTaskAgent: true }, sibling]);
+			expect(client.getQueryData(detail)).toMatchObject([{ sessions: [{ title: "Renamed", hasActiveTaskAgent: true, hostId: "box-a" }, sibling] }]);
+			expect(client.getQueryData(other)).toEqual([lead]);
+			const full = () => invalidate.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "remote-workspaces");
+			expect(full()).toHaveLength(0);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(full()).toHaveLength(1);
+			// The sidebar refreshed, but the closed board stayed invalidated.
+			client.setQueryData(list, [lead, sibling]);
+			stream.emit("session_updated", event);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(remoteGetMock).toHaveBeenCalledTimes(2);
+			expect(client.getQueryData(list)).toMatchObject([update, sibling]);
+			expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
+			expect(full()).toHaveLength(1);
+			stream.emit("session_created", JSON.stringify({ type: "session_created", sessionId: "new" }));
+			expect(full()).toHaveLength(2);
+		} finally {
+			disconnect();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not overwrite a newer session list with an older row response", async () => {
+		const client = new QueryClient();
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const stream = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
+			stream.emit("cursor", "0");
+			await vi.waitFor(() => expect(taskPollInterval(client, "box-a")).toBe(30_000));
+			const list = ["remote-workspaces", "box-a", "sessions"];
+			client.setQueryData(list, [{ id: "lead" }]);
+			const reply = Promise.withResolvers<unknown>();
+			remoteGetMock.mockReturnValueOnce(reply.promise);
+			const change = JSON.stringify({ type: "pr_updated", sessionId: "lead" });
+			for (let i = 0; i < 5; i++) stream.emit("pr_updated", change);
+			expect(remoteGetMock).toHaveBeenCalledTimes(1);
+			const newer = [{ id: "lead", displayName: "Newer" }];
+			client.setQueryData(list, newer);
+			reply.resolve({ data: { session: { id: "lead", displayName: "Stale" } } });
+			await vi.waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
+			expect(client.getQueryData(list)).toEqual(newer);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("uses verified frames for task status, including changes made by another client", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const observe = (name: string, id: string, value: unknown) => {
+			const queryFn = vi.fn(async () => value);
+			const observer = new QueryObserver(client, {
+				queryKey: [name, "box-a", id],
+				refetchInterval: () => taskPollInterval(client, "box-a"),
+				queryFn,
+			});
+			const unsubscribe = observer.subscribe(() => {});
+			return { queryFn, unsubscribe };
+		};
+		const agents = observe("task-agents", "parent", [{ id: "child" }]);
+		const limit = observe("task-cost-limit", "child", { taskId: "parent" });
+		const merge = observe("task-auto-merge", "child", { taskId: "parent" });
+		const all = [agents, limit, merge];
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const stream = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
+			expect(taskPollInterval(client, "box-a")).toBe(2_000);
+			stream.emit("cursor", "0");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(taskPollInterval(client, "box-a")).toBe(30_000);
+			expect(taskPollInterval(client, "box-b")).toBe(2_000);
+			for (const query of all) query.queryFn.mockClear();
+			await vi.advanceTimersByTimeAsync(29_000);
+			for (const query of all) expect(query.queryFn).not.toHaveBeenCalled();
+			stream.emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: "parent", payload: { sessionId: "parent" } }));
+			await vi.advanceTimersByTimeAsync(0);
+			for (const query of all) expect(query.queryFn).toHaveBeenCalledTimes(1);
+			stream.emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: "child", payload: { taskParentId: "parent" } }));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(agents.queryFn).toHaveBeenCalledTimes(2);
+			for (const query of all) query.queryFn.mockClear();
+			for (let i = 0; i < 50; i++) {
+				stream.emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: "parent", payload: { id: "parent" } }));
+				await vi.advanceTimersByTimeAsync(100);
+			}
+			expect(limit.queryFn).toHaveBeenCalledTimes(1);
+			expect(agents.queryFn).not.toHaveBeenCalled();
+			expect(merge.queryFn).not.toHaveBeenCalled();
+			stream.onerror?.();
+			expect(taskPollInterval(client, "box-a")).toBe(2_000);
+		} finally {
+			disconnect();
+			for (const query of all) query.unsubscribe();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("polls while probing every host, then stops after a delivered stream frame", async () => {
 		vi.useFakeTimers();
 		try {

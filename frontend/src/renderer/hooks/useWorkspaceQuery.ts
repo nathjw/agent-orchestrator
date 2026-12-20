@@ -1,6 +1,7 @@
 import { useQueries, useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { remoteEventsLive } from "../lib/remote-polling";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
@@ -205,7 +206,13 @@ const fetchRemoteSessions = shareWorkspaceRead(async (hostId, client) => {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
-	return Promise.all((data?.sessions ?? []).map(async (session) => ({
+	return Promise.all((data?.sessions ?? []).map((session) => remoteSessionRow(hostId, session)));
+});
+
+type RemoteSession = components["schemas"]["ControllersSessionView"];
+
+async function remoteSessionRow(hostId: string, session: RemoteSession): Promise<RemoteSession> {
+	return {
 		...session,
 		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
 			...artifact,
@@ -214,8 +221,48 @@ const fetchRemoteSessions = shareWorkspaceRead(async (hostId, client) => {
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,
 		}))),
-	})));
-});
+	};
+}
+
+// Only replace an existing lead. The list owns membership, ordering and the
+// aggregate activity of child agents. A child, move or missing row needs a list.
+export async function refreshRemoteSessionRow(
+	cache: QueryClient, hostId: string, id: string, current: () => boolean,
+): Promise<boolean> {
+	const listKey = remoteSessionsQueryKey(hostId);
+	const detailKey = remoteWorkspaceQueryKey(hostId);
+	const list = cache.getQueryState<RemoteSession[]>(listKey);
+	const detailState = cache.getQueryState<WorkspaceSummary[]>(detailKey);
+	// A closed board can remain invalidated until its next mount. Leave that
+	// entry stale without forcing full sidebar reads in the meantime.
+	const detail = detailState?.isInvalidated && !cache.getQueryCache().find({ queryKey: detailKey, exact: true, type: "active" })
+		? undefined : detailState;
+	const previous = list?.data?.find((row) => row.id === id);
+	if (!previous || !list?.data || list.isInvalidated || list.fetchStatus !== "idle"
+		|| (detail && (detail.isInvalidated || detail.fetchStatus !== "idle"))) return false;
+	const workspace = detail?.data?.find((project) => project.sessions.some((row) => row.id === id));
+	if (detail && workspace?.id !== (previous.projectId || STANDALONE_WORKSPACE_ID)) return false;
+
+	const client = clientForHost(hostId);
+	const { data, error } = await client.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: id } } });
+	const updated = data?.session;
+	if (error || !updated || updated.id !== id || updated.taskParentId || updated.projectId !== previous.projectId
+		|| updated.isTerminated !== previous.isTerminated) return false;
+	const row = await remoteSessionRow(hostId, { ...updated, hasActiveTaskAgent: previous.hasActiveTaskAgent });
+	// Never overwrite a mutation, a newer poll or a replacement host. Preserve
+	// the full snapshots' age so a single edit cannot freshen unrelated rows.
+	if (!current() || clientForHost(hostId) !== client || cache.getQueryState(listKey) !== list
+		|| cache.getQueryState(detailKey) !== detailState) return false;
+	cache.setQueryData(listKey, list.data.map((item) => item.id === id ? row : item), { updatedAt: list.dataUpdatedAt });
+	if (detail?.data && workspace) {
+		const replacement = { ...toWorkspaceSession(row, workspace), hostId };
+		const next = detail.data.map((project) => project !== workspace ? project : {
+			...project, sessions: project.sessions.map((item) => item.id === id ? replacement : item),
+		});
+		cache.setQueryData(detailKey, applyOptimisticSessionKills(next), { updatedAt: detail.dataUpdatedAt });
+	}
+	return true;
+}
 
 function toRemoteWorkspaces(
 	hostId: string,
@@ -287,6 +334,7 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 	cachedHostIds?: string[];
 } = {}) {
 	const connected = useConnectedHosts();
+	const cache = useQueryClient();
 	const cachedHostIds = options.cachedHostIds;
 	const hostIds = useStableArray(cachedHostIds?.length ? [...new Set([...connected, ...cachedHostIds])] : connected);
 	const projects = useQueries({
@@ -305,7 +353,9 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 			queryFn: () => fetchRemoteSessions(hostId),
 			enabled: connected.includes(hostId),
 			retry: 1,
-			refetchInterval: 15_000,
+			// The live transport owns a periodic full reconciliation, independent
+			// of per-row updates that reset React Query's observer timers.
+			refetchInterval: () => remoteEventsLive(cache, hostId) ? false : 15_000,
 			subscribed: options.subscribed,
 		})),
 	});

@@ -1,3 +1,4 @@
+import { taskPollInterval } from "../../renderer/lib/remote-polling";
 import {
 	Archive,
 	Brain,
@@ -133,11 +134,12 @@ export function useTaskAgents(
 			clear();
 		}
 	}, [selectionKey, Boolean(session), initialAgentId, setSelected, setShowArchived, clear]);
+	const queryClient = useQueryClient();
 	const query = useQuery({
 		queryKey: keyFor(hostId, session?.id ?? ""),
 		enabled,
 		retry: false,
-		refetchInterval: 2000,
+		refetchInterval: () => taskPollInterval(queryClient, hostId),
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/task-agents",
@@ -214,7 +216,6 @@ export function useTaskAgents(
 		interfaceUi.renderedMode,
 		interfaceUi.activeTransition,
 	]);
-	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async ({
 			id,

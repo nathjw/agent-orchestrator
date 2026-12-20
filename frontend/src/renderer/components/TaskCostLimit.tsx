@@ -1,3 +1,4 @@
+import { taskPollInterval } from "../lib/remote-polling";
 import { InspectorSection } from "@aoagents/product-ui";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -138,7 +139,7 @@ export function TaskCostLimitEditor({
   const query = useQuery({
     queryKey: key,
     enabled: connected,
-    refetchInterval: connected ? 2000 : false,
+    refetchInterval: () => connected ? taskPollInterval(cache, hostId) : false,
     queryFn: async () => {
       const { data, error } = await clientForSessionHost(hostId).GET(
         "/api/v1/sessions/{sessionId}/cost-limit",
@@ -256,10 +257,11 @@ export function TaskCostLimitBadge({
   hostId: string;
 }) {
   const hosts = useConnectedHosts();
+  const cache = useQueryClient();
   const query = useQuery({
     queryKey: ["task-cost-limit", hostId, sessionId],
     enabled: hosts.includes(hostId),
-    refetchInterval: 15_000,
+    refetchInterval: () => taskPollInterval(cache, hostId, 15_000),
     queryFn: async () => {
       const { data, error } = await clientForSessionHost(hostId).GET(
         "/api/v1/sessions/{sessionId}/cost-limit",

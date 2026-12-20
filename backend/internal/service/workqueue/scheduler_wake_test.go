@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -17,8 +18,15 @@ type schedulerWakeStore struct {
 	scans, slow, fast atomic.Int32
 }
 
-func (s *schedulerWakeStore) ListScheduledWorkQueues(context.Context) ([]domain.ProjectWorkQueue, error) {
+func (s *schedulerWakeStore) ListScheduledWorkQueues(_ context.Context, projects ...domain.ProjectID) ([]domain.ProjectWorkQueue, error) {
 	s.scans.Add(1)
+	if len(projects) > 0 {
+		var queues []domain.ProjectWorkQueue
+		for _, project := range projects {
+			queues = append(queues, domain.ProjectWorkQueue{ProjectID: project})
+		}
+		return queues, nil
+	}
 	return []domain.ProjectWorkQueue{{ProjectID: "slow"}, {ProjectID: "fast"}}, nil
 }
 
@@ -84,4 +92,65 @@ func TestBusyQueueDropsPendingPassOnShutdown(t *testing.T) {
 			t.Fatalf("slow project ran %d times, want one pass before shutdown", got)
 		}
 	})
+}
+
+func TestProjectWakesStayLocalAndCoalesce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := &schedulerWakeStore{release: make(chan struct{})}
+		s := New(Deps{Store: st})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := s.Start(ctx)
+		defer func() { cancel(); <-done }()
+		synctest.Wait()
+		s.WakeProject("fast")
+		synctest.Wait()
+		close(st.release)
+		synctest.Wait()
+		if st.fast.Load() != 2 || st.slow.Load() != 1 {
+			t.Fatal("a project wake rescheduled a different project")
+		}
+	})
+	s := New(Deps{})
+	for _, id := range []domain.ProjectID{"a", "b", "a"} {
+		s.WakeProject(id)
+	}
+	<-s.wake
+	if got := s.takeWakeProjects(); len(got) != 2 || !slices.Contains(got, "a") || !slices.Contains(got, "b") {
+		t.Fatal(got)
+	}
+	s.WakeProject("a")
+	s.Wake()
+	s.WakeProject("b")
+	<-s.wake
+	if got := s.takeWakeProjects(); len(got) != 0 || len(s.wake) != 0 {
+		t.Fatal("global wake did not supersede project wakes", got)
+	}
+}
+
+func TestScheduledProjectFilterPreservesEligibility(t *testing.T) {
+	s, st, _ := fixture(t)
+	start(t, s)
+	for _, id := range []string{"other", "stopped"} {
+		if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: id, Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.View(t.Context(), domain.ProjectID(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q, _, err := st.GetWorkQueue(t.Context(), "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetRunning(t.Context(), "other", q.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListScheduledWorkQueues(t.Context(), "p", "stopped", "missing")
+	if err != nil || len(rows) != 1 || rows[0].ProjectID != "p" {
+		t.Fatalf("targeted sweep: %v %v", rows, err)
+	}
+	rows, err = st.ListScheduledWorkQueues(t.Context())
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("global sweep: %v %v", rows, err)
+	}
 }

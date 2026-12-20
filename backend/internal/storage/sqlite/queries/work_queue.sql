@@ -5,7 +5,12 @@ INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES(?,?,?) 
 SELECT * FROM project_work_queues WHERE project_id=?;
 
 -- name: ListScheduledWorkQueues :many
-SELECT * FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_state_notices n WHERE n.project_id=q.project_id AND (n.published=FALSE OR n.running=FALSE AND n.stage<3)) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='completed' AND i.outcome='completed' AND json_extract(i.settings_json,'$.autoMerge')=TRUE AND i.error LIKE 'Manual intervention required:%') ORDER BY q.updated_at,q.project_id LIMIT 1000;
+-- An empty list requests the startup or safety sweep. Filter before the
+-- correlated eligibility checks, including recovery for stopped projects.
+SELECT * FROM project_work_queues q
+WHERE (CAST(sqlc.arg(project_ids) AS TEXT) = '[]'
+       OR q.project_id IN (SELECT value FROM json_each(sqlc.arg(project_ids))))
+AND (running=TRUE OR EXISTS(SELECT 1 FROM work_queue_state_notices n WHERE n.project_id=q.project_id AND (n.published=FALSE OR n.running=FALSE AND n.stage<3)) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='completed' AND i.outcome='completed' AND json_extract(i.settings_json,'$.autoMerge')=TRUE AND i.error LIKE 'Manual intervention required:%')) ORDER BY q.updated_at,q.project_id LIMIT 1000;
 
 -- name: UpdateProjectWorkQueue :execrows
 UPDATE project_work_queues SET running=?,generation=generation+1,revision=revision+1,completion_rule=?,error='',updated_at=? WHERE project_id=? AND revision=?;

@@ -36,7 +36,7 @@ func (s *Service) SetRunning(ctx context.Context, project domain.ProjectID, revi
 		return domain.ProjectWorkQueue{}, err
 	}
 	q, err := s.d.Store.SetWorkQueueRunning(ctx, project, revision, running, "ready", s.d.Now().UTC())
-	s.Wake()
+	s.WakeProject(project)
 	return q, changed(err)
 }
 
@@ -51,7 +51,7 @@ func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id strin
 	}
 	if i.State == "completed" && i.Revision == revision {
 		err := s.d.Store.CancelCompletedWorkQueueFollowup(ctx, i, s.d.Now().UTC())
-		s.Wake()
+		s.WakeProject(project)
 		return changed(err)
 	}
 	if i.State != "in_progress" || i.Revision != revision {
@@ -62,7 +62,7 @@ func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id strin
 	i.Phase = "stopping"
 	i.UpdatedAt = s.d.Now().UTC()
 	err = s.d.Store.UpdateWorkQueueItem(ctx, i)
-	s.Wake()
+	s.WakeProject(project)
 	return changed(err)
 }
 
@@ -80,7 +80,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	}
 	if i.State == "pending" {
 		returnErr := s.d.Store.EditWorkQueueItem(ctx, i)
-		s.Wake()
+		s.WakeProject(project)
 		return changed(returnErr)
 	}
 	if i.Phase == "stopping" || i.CancelRequested && i.Phase == "blocked" {
@@ -96,7 +96,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 		i.Attempt = s.d.NewID()
 		i.RuntimeFailures = 0
 		_, err := s.save(ctx, i)
-		s.Wake()
+		s.WakeProject(project)
 		return changed(err)
 	}
 	if i.Phase != "blocked" {
@@ -119,7 +119,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	i.Error = ""
 	i.UpdatedAt = s.d.Now().UTC()
 	err = s.d.Store.UpdateWorkQueueItem(ctx, i)
-	s.Wake()
+	s.WakeProject(project)
 	return changed(err)
 }
 
@@ -185,7 +185,7 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 			}
 		}
 	}
-	s.Wake()
+	s.WakeProject(i.ProjectID)
 	return s.Item(ctx, i.ProjectID, id)
 }
 
@@ -347,7 +347,7 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 					_ = s.d.Store.SetWorkQueueError(ctx, project, domain.BoundCoordinationText(err.Error(), 1000), s.d.Now().UTC())
 				}
 				if changed || errors.Is(err, domain.ErrWorkQueueConflict) {
-					s.Wake()
+					s.WakeProject(project)
 				}
 
 				// Consume a pending pass or retire atomically with sweep admission.
@@ -361,8 +361,9 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 				mu.Unlock()
 			}
 		}
+		var projects []domain.ProjectID
 		for {
-			queues, err := s.d.Store.ListScheduledWorkQueues(ctx)
+			queues, err := s.d.Store.ListScheduledWorkQueues(ctx, projects...)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("work queue: list", "error", err)
 			}
@@ -381,7 +382,9 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-s.wake:
+				projects = s.takeWakeProjects()
 			case <-ticker.C:
+				projects = nil
 			}
 		}
 	}()
@@ -765,7 +768,8 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if i.Phase == "blocked" {
 		if found {
-			ready, err := s.d.Runtime.Ready(ctx, i)
+			checks := s.itemChecks()
+			ready, err := checks.Ready(ctx, i)
 			// Retain the existing blocked diagnostic until readiness is proven.
 			if err == nil && ready {
 				now := s.d.Now().UTC()
@@ -777,7 +781,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 				return s.save(ctx, i)
 			}
 			if strings.HasPrefix(i.Error, workflowAttentionPrefix) {
-				return s.reconcileAttention(ctx, i)
+				return s.reconcileAttention(ctx, i, checks)
 			}
 		}
 		return false, nil
@@ -820,15 +824,18 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return s.save(ctx, i)
 	}
 	if found {
+		checks := s.itemChecks()
 		if i.Settings.AutoMerge {
-			if err := s.merge(ctx, i, q.Generation); err != nil {
-				if errors.Is(err, domain.ErrWorkQueueConflict) {
-					return false, err
-				}
+			attempted, err := s.merge(ctx, i, q.Generation, checks)
+			if err != nil {
 				return false, err
 			}
+			if attempted {
+				// A provider call may have changed the head or the merge state.
+				checks = s.itemChecks()
+			}
 		}
-		ready, err := s.d.Runtime.Ready(ctx, i)
+		ready, err := checks.Ready(ctx, i)
 		if err != nil {
 			return false, err
 		}
@@ -841,13 +848,13 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Error = ""
 			return s.save(ctx, i)
 		}
-		return s.reconcileAttention(ctx, i)
+		return s.reconcileAttention(ctx, i, checks)
 	}
 	return false, nil
 }
 
-func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
-	progress, err := s.d.Runtime.Progress(ctx, i)
+func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem, checks itemChecks) (bool, error) {
+	progress, err := checks.Progress(ctx, i)
 	if err != nil {
 		return false, err
 	}
@@ -897,19 +904,19 @@ func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem
 // Coalesced chat/tool events must not repeatedly fetch GitHub while a ready
 // item awaits fresh checks. No delay is armed while agents/reviews still work.
 // Provider-confirmed completion is always read, even during this short backoff.
-func (s *Service) merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+func (s *Service) merge(ctx context.Context, i domain.WorkQueueItem, generation int64, checks itemChecks) (bool, error) {
 	s.mergeMu.Lock()
 	after := s.mergeAfter[i.ID]
 	s.mergeMu.Unlock()
 	if s.d.Now().Before(after) {
-		return nil
+		return false, nil
 	}
-	ready, err := s.d.Runtime.MergeReady(ctx, i)
+	ready, err := checks.MergeReady(ctx, i)
 	if err != nil || !ready {
-		return err
+		return false, err
 	}
 	s.mergeMu.Lock()
 	s.mergeAfter[i.ID] = s.d.Now().Add(30 * time.Second)
 	s.mergeMu.Unlock()
-	return s.d.Runtime.Merge(ctx, i, generation)
+	return true, s.d.Runtime.Merge(ctx, i, generation)
 }

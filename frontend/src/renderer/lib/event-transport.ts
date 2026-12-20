@@ -1,10 +1,11 @@
+import { setRemoteEventsLive } from "./remote-polling";
 import { workspaceRefreshDeferred } from "./workspace-refresh-batch";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
-import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { refreshRemoteSessionRow, remoteSessionsQueryKey, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { conversationQueryKey, conversationQueryRoot, conversationSettled, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
@@ -95,6 +96,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				pollTimer?: ReturnType<typeof setInterval>;
 				lastRefreshAt: number;
 				idOnlyTimer?: ReturnType<typeof setTimeout>;
+				idOnlySession?: string | null;
+				usagePending?: boolean;
+				row?: { id: string; dirty: boolean };
 				// Stream failures since it last delivered a frame, and the pending reopen.
 				failures: number;
 				reopenTimer?: ReturnType<typeof setTimeout>;
@@ -139,17 +143,70 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				};
 				void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }).then(settled, settled);
 			};
-			const refreshRemote = (hostId: string, reconnect = false) => {
+			const refreshTaskControls = (hostId: string, sessionId?: string, parentId?: string) => {
+				for (const name of ["task-agents", "task-cost-limit", "task-auto-merge"]) {
+					const key = [name, hostId];
+					if (!sessionId) {
+						invalidate(key);
+						continue;
+					}
+					// A child tab edits the parent's policy. A roster is keyed by the
+					// parent but receives activity updates under each child's ID.
+					for (const query of queryClient.getQueryCache().findAll({ queryKey: key, type: "active" })) {
+						const data = query.state.data;
+						const task = query.queryKey[2];
+						if (task === sessionId || (parentId && task === parentId)
+							|| (Array.isArray(data) && data.some((agent) => agent.id === sessionId))
+							|| (data && typeof data === "object" && "taskId" in data && data.taskId === sessionId)) {
+							invalidate(query.queryKey);
+						}
+					}
+				}
+			};
+			// Keep at most one row read and one catch-up per host. Changes to
+			// multiple rows, membership or an in-flight snapshot use the full list.
+			const refreshList = (hostId: string, connection: RemoteConnection, id?: string) => {
+				const key = ["remote-workspaces", hostId];
+				if (workspaceRefreshDeferred(queryClient, key)) return;
+				if (id && connection.row?.id === id) {
+					connection.row.dirty = true;
+					return;
+				}
+				if (!id || connection.row || !queryClient.getQueryData(remoteSessionsQueryKey(hostId))) {
+					connection.row = undefined;
+					invalidate(key);
+					return;
+				}
+				const row = { id, dirty: false };
+				connection.row = row;
+				const current = () => !disposed && remoteSources.get(hostId) === connection && connection.row === row;
+				const finish = (patched: boolean) => {
+					if (!current()) return;
+					connection.row = undefined;
+					if (!patched) invalidate(key);
+					else if (row.dirty) refreshList(hostId, connection, id);
+				};
+				void refreshRemoteSessionRow(queryClient, hostId, id,
+					() => current() && !workspaceRefreshDeferred(queryClient, key)).then(finish, () => finish(false));
+			};
+			const refreshRemote = (hostId: string, reconnect = false, id?: string) => {
 				const connection = remoteSources.get(hostId);
 				if (connection) {
 					connection.lastRefreshAt = Date.now();
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					connection.idOnlyTimer = undefined;
+					const pending = connection.idOnlySession;
+					connection.idOnlySession = undefined;
+					if (connection.usagePending) {
+						connection.usagePending = false;
+						invalidate(["task-cost-limit", hostId]);
+					}
+					refreshList(hostId, connection, pending === undefined || pending === id ? id : undefined);
 				}
-				invalidate(["remote-workspaces", hostId]);
 				invalidate(["project", hostId]);
 				invalidate(["project-config", hostId]);
 				if (reconnect) {
+					refreshTaskControls(hostId);
 					invalidate(["task-groups", hostId]);
 					invalidate(["task-group-costs", hostId]);
 				}
@@ -177,26 +234,30 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			// An id-only session update refreshes the host's lists at most once per
 			// ID_ONLY_WORKSPACE_REFRESH_MS, as it does for the local daemon.
-			const refreshRemoteForIdOnlyUpdate = (hostId: string, connection: RemoteConnection) => {
+			const refreshRemoteForIdOnlyUpdate = (hostId: string, connection: RemoteConnection, id: string) => {
 				if (workspaceRefreshDeferred(queryClient, ["remote-workspaces", hostId])) {
 					// The batch's final read covers this bookkeeping update. Do not
 					// leave a delayed list refresh, or accelerate other query types.
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					connection.idOnlyTimer = undefined;
+					connection.idOnlySession = undefined;
+					connection.usagePending = false;
 					connection.lastRefreshAt = Date.now();
 					return;
 				}
+				if (connection.idOnlySession === undefined) connection.idOnlySession = id;
+				else if (connection.idOnlySession !== id) connection.idOnlySession = null;
 				const wait = connection.lastRefreshAt + ID_ONLY_WORKSPACE_REFRESH_MS - Date.now();
 				if (wait <= 0) {
 					invalidate(["task-group-costs", hostId]);
-					refreshRemote(hostId);
+					refreshRemote(hostId, false, connection.idOnlySession ?? undefined);
 					return;
 				}
 				connection.idOnlyTimer ??= setTimeout(() => {
 					connection.idOnlyTimer = undefined;
 					if (!disposed && remoteSources.get(hostId) === connection) {
 						invalidate(["task-group-costs", hostId]);
-						refreshRemote(hostId);
+						refreshRemote(hostId, false, connection.idOnlySession ?? undefined);
 					}
 				}, wait);
 			};
@@ -218,6 +279,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// only that chat, and an id-only session update is rate limited.
 						let conversationOnly = false;
 						let idOnlySessionUpdate = false;
+						let changedSession: string | undefined;
 						if ("data" in event) {
 							try {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
@@ -227,12 +289,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									payload?: {
 										conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown;
 										shellTerminalHandleId?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
-										harnessCostsChanged?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
+										harnessCostsChanged?: unknown; taskParentId?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
+										sessionId?: unknown;
 									};
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								if (payload?.harnessCostsChanged === true) {
 									invalidate(["harness-cost-settings", hostId]);
+									invalidate(["task-cost-limit", hostId]);
 									invalidate(["task-group-costs", hostId]);
 									return;
 								}
@@ -240,7 +304,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									? ["task-group-costs", hostId, decoded.projectId] : ["task-group-costs", hostId];
 								if (payload?.taskGroupsChanged === true || payload?.taskGroupChanged === true)
 									invalidate(costKey);
-								if (payload?.taskGroupsChanged === true) { invalidate(["task-groups",hostId]); return; }
+								if (payload?.taskGroupsChanged === true) {
+									invalidate(["task-groups", hostId]);
+									invalidate(["task-cost-limit", hostId]);
+									return;
+								}
         if (payload?.workQueueChanged === true) { invalidate(["project-work-queue",hostId]); return; }
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
 								if (typeof payload?.reviewId === "string") {
@@ -259,19 +327,32 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									// session update; a ready chat learns nothing from an id-only one.
 									if (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId)) refreshOpenRemoteChat(hostId, sessionId);
 								}
+								if (!conversationOnly) {
+									if (decoded.type === "session_updated" || decoded.type === "pr_updated"
+										|| decoded.type === "pr_check_recorded" || decoded.type === "review_run_updated"
+										|| decoded.type === "review_run_created") changedSession = sessionId;
+									const parent = typeof payload?.taskParentId === "string" ? payload.taskParentId : undefined;
+									// Budget and merge policy triggers send sessionId. Usage
+									// counters send only id and can arrive many times a second.
+									if (idOnlySessionUpdate && !payload?.sessionId) connection.usagePending = true;
+									else refreshTaskControls(hostId, decoded.type === "session_created" ? undefined : sessionId, parent);
+								}
 							} catch {
 								// A malformed event still refreshes the host's lists below.
 							}
 						}
 						if (conversationOnly) return;
-						if (idOnlySessionUpdate) refreshRemoteForIdOnlyUpdate(hostId, connection);
-						else refreshRemote(hostId);
+						if (idOnlySessionUpdate && changedSession) refreshRemoteForIdOnlyUpdate(hostId, connection, changedSession);
+						else refreshRemote(hostId, false, changedSession);
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
+						setRemoteEventsLive(queryClient, hostId, true);
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
-						connection.pollTimer = undefined;
+						connection.pollTimer = setInterval(() => {
+							if (!document.hidden) refreshList(hostId, connection);
+						}, 60_000);
 						refreshRemote(hostId, true);
 						// Only a live-page read clears a failed read's alert, and an idle chat
 						// has no event to prompt one.
@@ -279,7 +360,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
-						if (connection.pollTimer === undefined) connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
+						setRemoteEventsLive(queryClient, hostId, false);
+						refreshTaskControls(hostId);
+						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
+						connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 						refreshRemote(hostId);
 						// A host that stays connected never rebuilds its stream, so without a
 						// reopen one dropped link would leave it on the 2 s poll for good.
@@ -296,7 +380,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const active = new Set(connectedHosts());
 				for (const [hostId, connection] of remoteSources) {
 					if (active.has(hostId) && connection.base === baseUrlForHost(hostId)) continue;
+					setRemoteEventsLive(queryClient, hostId, false);
 					connection.close?.();
+					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					remoteSources.delete(hostId);
@@ -644,8 +730,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				removeBaseUrlListener();
 				removeConnectedHostsListener();
 				source?.close();
-				for (const connection of remoteSources.values()) {
+				for (const [hostId, connection] of remoteSources) {
+					setRemoteEventsLive(queryClient, hostId, false);
 					connection.close?.();
+					if (connection.reopenTimer !== undefined) clearTimeout(connection.reopenTimer);
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 				}
