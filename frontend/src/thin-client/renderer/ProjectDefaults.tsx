@@ -14,12 +14,14 @@ export function ProjectDefaults({
 	hostId,
 	hostLabel,
 	connected,
+	confirmingDiscard,
 	interfaceSetting,
 	onSaveState,
 }: {
 	hostId: string;
 	hostLabel: string;
 	connected: boolean;
+	confirmingDiscard?: boolean;
 	interfaceSetting: ReturnType<typeof useUpdateSessionInterface>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
@@ -73,7 +75,7 @@ export function ProjectDefaults({
 					generalAgentPresets={settings.generalAgents !== undefined ? { scope: "global" } : undefined}
 					onSaveState={onSaveState}
 					section="agents"
-					disabled={!connected}
+					disabled={!connected || confirmingDiscard}
 					capabilities={{
 						workflow: false,
 						sessionPrefix: false,

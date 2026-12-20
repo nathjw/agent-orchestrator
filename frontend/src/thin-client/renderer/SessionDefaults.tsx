@@ -12,8 +12,8 @@ import type { ApprovalMode } from "../../renderer/types/conversation";
 import { emptyProjectDefaults } from "./project-defaults";
 import { defaultStarterPrompts, useSessionDefaults, saveSessionDefaults, useStarterPrompts, saveStarterPrompts, resetStarterPrompts, type StarterPrompt } from "./session-preferences";
 
-export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, interfaceSetting }: {
-	hostId: string; hostLabel: string; connected: boolean;
+export function SessionDefaults({ hostId, hostLabel, connected, confirmingDiscard, onSaveState, interfaceSetting }: {
+	hostId: string; hostLabel: string; connected: boolean; confirmingDiscard: boolean;
 	interfaceSetting: ReturnType<typeof useUpdateSessionInterface>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
@@ -39,7 +39,7 @@ export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, int
 		<HostMemoryDirectory key={hostId} hostId={hostId} connected={connected} />
 		<ProjectSettingsEditor initialValues={initial} section="agents" rolesToEdit={["worker"]}
 			capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: false }}
-			details={[]} modelHostId={hostId} disabled={!connected} onSaveState={onSaveState}
+			details={[]} modelHostId={hostId} disabled={!connected || confirmingDiscard} onSaveState={onSaveState}
 			renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agents} />}
 			save={async (draft) => {
 				if (!draft.workerAgent) throw new Error("Choose a default session harness before saving.");

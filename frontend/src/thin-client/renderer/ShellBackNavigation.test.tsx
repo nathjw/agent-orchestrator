@@ -24,7 +24,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 	Outlet: () => <WorkQueue hostId="host" projectId="project" />,
 }));
 vi.mock("./useHosts", () => ({ useHosts: () => ({ hosts: [{ hostId: "host", label: "Fixture host", status: mocks.status }], listed: true, error: "", refresh: vi.fn() }) }));
-vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
+vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: mocks.status === "connected" ? "http://fixture.localhost" : undefined }) }));
 vi.mock("../../renderer/lib/host-clients", () => {
 	const client = () => ({ GET: mocks.get, PATCH: mocks.patch, POST: mocks.post, PUT: mocks.put, DELETE: mocks.delete });
 	return { clientForHost: client, clientForSessionHost: client };
@@ -95,6 +95,51 @@ it("allows discarding an offline prompt draft and cancels the abandoned navigati
 	await user.click(await screen.findByRole("button", { name: "Discard changes" }));
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(mocks.put).not.toHaveBeenCalled();
+});
+
+it.each(["Discard changes", "Keep editing"])("pauses guidance autosave across reconnect until %s", async (choice) => {
+	mocks.put.mockResolvedValue({ data: {} });
+	const { user, refresh } = await openHostSettings();
+	await user.type(await screen.findByRole("textbox", { name: "Code review" }), "New guidance");
+	mocks.status = "offline";
+	refresh();
+	await user.click(screen.getByRole("button", { name: "Close settings" }));
+	await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+	mocks.status = "connected";
+	refresh();
+	// Stay in the confirmation longer than the editor's 650 ms autosave delay.
+	await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)); });
+	expect(mocks.put).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: choice }));
+	if (choice === "Discard changes") {
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(mocks.put).not.toHaveBeenCalled();
+	} else {
+		await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/settings/prompt-guidance", {
+			body: { promptGuidance: { review: "New guidance" } },
+		}), { timeout: 2000 });
+		expect(screen.getByRole("textbox", { name: "Code review" })).toHaveValue("New guidance");
+	}
+});
+
+it("keeps an incomplete work item draft through disconnect during confirmation", async () => {
+	saveWorkItemDefaults("host", { ...settings, lead: { agent: "codex", agentConfig: {} } });
+	const { user, refresh } = await openHostSettings();
+	await user.click(screen.getByRole("button", { name: "Work item defaults" }));
+	await user.selectOptions(await screen.findByRole("combobox", { name: "Lead interface" }), "tui");
+	await user.click(screen.getByRole("button", { name: "Harnesses" }));
+	await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+	mocks.status = "offline";
+	refresh();
+	await user.click(screen.getByRole("button", { name: "Keep editing" }));
+	expect(screen.getByText("Connect to this host to edit defaults.")).toBeVisible();
+	mocks.status = "connected";
+	refresh();
+	expect(await screen.findByRole("combobox", { name: "Lead interface" })).toHaveValue("tui");
+	expect(readWorkItemDefaults("host")?.mode).toBe("chat");
+	await user.click(screen.getByRole("button", { name: "Close settings" }));
+	await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("cancels Back after a failed save so retrying keeps the draft open", async () => {

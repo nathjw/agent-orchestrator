@@ -20,11 +20,12 @@ const sections = [
 type HostSettingsSection = (typeof sections)[number]["id"];
 
 export function HostSettings({
-	hostId, hostLabel, connected, afterSaved, close, saveState, onSaveState, harnessRequest,
+	hostId, hostLabel, connected, confirmingDiscard, afterSaved, close, saveState, onSaveState, harnessRequest,
 }: {
 	hostId: string;
 	hostLabel: string;
 	connected: boolean;
+	confirmingDiscard: boolean;
 	afterSaved: (action: () => void) => void;
 	close: () => void;
 	saveState: ProjectSettingsSaveState;
@@ -50,7 +51,7 @@ export function HostSettings({
 	const index = sections.findIndex(({ id }) => id === section);
 	const busy = connected && saveState.requestPending === true;
 	const interfaceSetting = useUpdateSessionInterface(hostId);
-	const defaults = { hostId, hostLabel, connected, onSaveState, interfaceSetting };
+	const defaults = { hostId, hostLabel, connected, onSaveState, interfaceSetting, confirmingDiscard };
 	const body = () => {
 		switch (section) {
 			case "project": return <ProjectDefaults {...defaults} />;

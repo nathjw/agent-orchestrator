@@ -396,6 +396,7 @@ export function ThinShell() {
 							hostLabel={host?.label ?? hostId}
 							connected={host?.status === "connected"}
 							afterSaved={afterDefaultsSaved}
+							confirmingDiscard={Boolean(discardDefaults)}
 							saveState={defaultsSave}
 							onSaveState={setDefaultsSave}
 							harnessRequest={harnessRequest}
@@ -412,7 +413,9 @@ export function ThinShell() {
 							title="Discard unsaved changes?"
 							description={host?.status !== "connected"
 								? "The host is disconnected. Keep editing to retain your changes until it reconnects."
-								: defaultsSave.error || "These settings are incomplete. Keep editing to finish them."}
+								: defaultsSave.error || (defaultsSave.unsaveable
+									? "These settings are incomplete. Keep editing to finish them."
+									: "Your changes have not been saved. Keep editing to resume saving.")}
 							confirmLabel="Discard changes"
 							cancelLabel="Keep editing"
 							destructive
