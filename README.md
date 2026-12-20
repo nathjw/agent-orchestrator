@@ -4,91 +4,59 @@
 
 # Agent Orchestrator
 
-Run coding agents on your own Linux hosts and manage them from one desktop.
-Give each task a Git worktree, follow progress in chat or a terminal, and track
-pull requests through review. Close the desktop and your agents keep working.
+Manage coding agents on your Linux hosts from one desktop. Agents keep working when you close the app.
 
-**This is an independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator).**
-The upstream team and contributors built the core product, including the desktop
-workspace, agent integrations, worktree isolation and pull request automation.
-This fork is maintained separately and is unaffiliated with upstream.
+**Independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator)**. Unaffiliated with upstream. Credit to the original team and contributors.
 
-Only matching desktop, CLI and daemon builds from the same revision of `main`
-are supported. Update all three together.
+- Run parallel tasks in separate Git worktrees.
+- Guide agents in chat or a terminal.
+- Queue tasks and limit spending.
+- Track pull requests through review and merge.
 
-## Get started
+## 1. Install the desktop
 
-You need a **Linux x64 host** and a desktop client. Use a fresh installation
-for this fork. Keep any upstream data separate. Agents run with the permissions
-of the daemon user, so choose a host and account you trust with your projects.
-
-Each installer selects the latest compatible
-[stable release](https://github.com/nathjw/agent-orchestrator/releases).
-The commands below use public downloads without a GitHub login. For private
-repository access, specific versions or updates to existing installs, follow
-the [installation guide](docs/release-install.md).
-
-### 1. Install the desktop
-
-**Windows x64** with PowerShell 7.4+
+**Windows x64** · PowerShell 7.4+
 
 ```powershell
 $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.ps1'
 & ([scriptblock]::Create($installer)) public
 ```
 
-**Linux x64 or macOS Intel/Apple Silicon** with Bash, curl and Python 3.12+
+**Linux x64 or macOS** · Bash, curl, Python 3.12+
 
-```sh
+```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
-Open **Agent Orchestrator** from Start, your Linux applications menu or
-`~/Applications`. Windows
-and macOS may display a publisher warning.
+## 2. Install the Linux daemon
 
-### 2. Start the daemon
+**Linux x64** · Git, Bash, curl, Python 3.12+, glibc 2.36+, systemd user session
 
-Skip this step if you already have a host. On Linux x64 with Git, glibc 2.36+,
-Bash, curl, Python 3.12+ and a systemd user session, run as your regular user.
+The host can be your desktop. Install as your regular user. Agents inherit your permissions.
+Keep upstream data separate. [Already installed?](docs/operations.md#connect-the-client)
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
-```
-
-Install and sign in to a [supported agent CLI](docs/harnesses.md) on this host.
-The user service starts automatically. To keep it running after logout, enable
-lingering with `loginctl enable-linger "$USER"`. Check the service and enable pairing.
-
-```sh
-~/.ao/local-host/ao status --json
 ~/.ao/local-host/ao remote-host enable --loopback-only
 ```
 
-### 3. Connect and start a task
+Copy the one-time pairing code.
 
-On the same Linux machine, use the address printed above. From another computer,
-forward the authenticated port over SSH and keep the terminal open. Replace
-`user@host` and adjust the remote port if needed.
+## 3. Pair and start a task
+
+**Different computers?** Replace `user@host` with your Linux login. Keep this running on the desktop.
 
 ```sh
 ssh -N -L 3011:127.0.0.1:3011 user@host
 ```
 
-In **Remote hosts**, add `http://127.0.0.1:3011` and enter the pairing code.
-For a fresh code run `~/.ao/local-host/ao remote-host pair` on the daemon host.
-Add a repository on that host, create a task and select the agent you signed in to.
+1. Open **Agent Orchestrator → Add remote host**. Enter a name, `http://127.0.0.1:3011` and the code. Click **Add host**.
+2. Host **⋮ → Harnesses → Show all harnesses**. Install and sign in to [an agent](docs/harnesses.md).
+3. **Add project** → clone a repo or open a folder on the host.
+4. **New task** → choose your agent and ask “How do I run the tests?”
 
-## Learn more
+---
 
-- [Using tasks, queues and reviews](docs/workflows.md) · [Supported agents](docs/harnesses.md)
-- [Manual installation and updates](docs/release-install.md) · [Host operations](docs/operations.md)
-- [Architecture](docs/architecture.md) · [Security boundaries](docs/security.md) · [Development](docs/development.md)
+[Tasks and reviews](docs/workflows.md) · [Install options and updates](docs/release-install.md) · [Host setup](docs/operations.md) · [Development](docs/development.md)
 
-## Feedback and licensing
-
-[Bug reports and feature requests](https://github.com/nathjw/agent-orchestrator/issues/new/choose)
-are welcome. We aren't accepting public pull requests at this time. Please
-[report security concerns privately](SECURITY.md).
-
-[Apache License 2.0](LICENSE) · [Acknowledgements](ACKNOWLEDGEMENTS.md)
+[Issues](https://github.com/nathjw/agent-orchestrator/issues/new/choose) (public PRs closed) · [Report security issues privately](SECURITY.md) · [Apache 2.0](LICENSE) · [Acknowledgements](ACKNOWLEDGEMENTS.md)

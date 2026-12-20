@@ -323,7 +323,7 @@ unsupported commands never reach the host. Copy its fixture and smoke runner to
 the base checkout and set `AO_THIN_SMOKE_DSH_COMPACTION_BASELINE=1` for comparable
 before captures. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact directory.
 The fixture uses synthetic HTTP responses; real DSH/model validation is the
-separate opt-in check documented in [Harnesses](harnesses.md#manual-dsh-compaction).
+separate opt-in check documented in [DeepSeek integration checks](#deepseek-integration-checks).
 
 For memory create/update rows, add `AO_THIN_SMOKE_MEMORY_WRITES=1` to the
 memory-read fixture above. It exercises native creates, shell edits and a Python
@@ -368,3 +368,21 @@ a restart during an open chat, checks the draft and scroll position, and defers
 an automatic update. It installs no daemon software. Set
 `AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE=1` with the same fixture on the base build
 for before captures.
+
+## DeepSeek integration checks
+
+Run from `backend` with disposable state. Live checks spend real turns.
+Set `LITELLM_API_KEY` in the environment for live inference. Use the configured
+OpenAI-compatible gateway's `/v1` URL for each URL variable.
+
+| Check | Setup |
+| --- | --- |
+| Claude transfer | Set `AO_TRANSFER_LIVE_URL`, `AO_ACP_RUNTIME_DIR` to the installed ACP runtime and `CLAUDE_CONFIG_DIR` to a scratch folder containing only a copy of the authenticated login. Uses Claude and DeepSeek V4.1 Flash. |
+| Steering | Uses a local fixture. Set `AO_DSH_STEERING_URL` for real DeepSeek V4.1 Flash inference. |
+| Compaction | Set `AO_DSH_COMPACTION_URL`. Optionally point `AO_DSH_INSTRUCTION_FIXTURE` at a UTF-8 file. Uses DeepSeek V4.1 Flash. |
+
+```sh
+AO_LIVE_CLAUDE_TRANSFER=1 go test -race -count=1 -timeout=6m ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestLiveClaudeToDeepSeekTransfer$' -v
+AO_TEST_DSH_STEERING=1 go test ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestInstalledDSHSteering$' -v -count=1
+AO_TEST_DSH_COMPACTION=1 go test ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestLiveDSHInstructionCompaction$' -v -count=1
+```
