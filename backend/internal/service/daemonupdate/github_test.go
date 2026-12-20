@@ -31,6 +31,15 @@ func TestLinuxReleaseSelection(t *testing.T) {
 	}
 }
 
+func TestWindowsReleaseSelection(t *testing.T) {
+	gotTarget, gotComponent := platformRelease("windows", "amd64")
+	require.Equal(t, "daemon-windows-x64", gotTarget)
+	require.Equal(t, "daemon-windows", gotComponent)
+	gotTarget, gotComponent = platformRelease("windows", "arm64")
+	require.Empty(t, gotTarget)
+	require.Empty(t, gotComponent)
+}
+
 func TestStableFeedIdentity(t *testing.T) {
 	for _, edit := range []func(*Feed){
 		func(f *Feed) { f.Publisher = "other/repo" },

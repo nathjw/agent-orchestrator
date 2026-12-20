@@ -73,6 +73,64 @@ class PowerShellDaemonTests(unittest.TestCase):
         self.assert_rejected("& $env:BOOTSTRAP -Bundle (Get-Item *.tar.gz).FullName -Foreground",
                              "Unsafe Windows archive path")
 
+    def test_worker_backup_and_schema_guard(self):
+        # Load only the installed functions. Simulate process readiness without
+        # running a daemon or executing the bootstrap's login registration.
+        script = r"""
+            $ErrorActionPreference = 'Stop'
+            Set-StrictMode -Version 3
+            $ast = (Get-Command $env:BOOTSTRAP).ScriptBlock.Ast
+            foreach ($fn in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]}, $true)) {
+                . ([scriptblock]::Create($fn.Extent.Text))
+            }
+            function Stop-OwnedDaemon($ProcessId) {
+                if ($ProcessId -ne 42) { throw 'Unexpected stop' }
+            }
+            function Start-Daemon {
+                $running.process = @{HasExited = $true}
+                if ($record.phase -eq 'starting' -and $env:RESULT -ne 'ready') { throw 'Fixture startup failure' }
+                Assert-Pairing
+            }
+            $root = $env:FIXTURE
+            $scratch = "$root\scratch"
+            $stage = "$scratch\stage"
+            $current = "$root\current"
+            $worker = $Update = $true
+            $Transaction = [guid]::NewGuid()
+            $DaemonPID = 42
+            $target = 'daemon-windows-x64'
+            $tagPattern = '^v[0-9]+\.[0-9]+\.[0-9]+$'
+            $FromTag = 'v1.2.3'
+            $ExpectedTag = 'v1.3.0'
+            $installed = @{compatibility='ao-sqlite-' + ('b' * 40);sourceCommit='a' * 40}
+            $ExpectedSchema = if ($env:RESULT -eq 'recovery-required') { 'ao-sqlite-' + ('c' * 40) } else { $installed.compatibility }
+            $record = @{previous="$root\previous-$Transaction";backup="$root\data\private-update-backups\$Transaction"}
+            try { Invoke-Switch } catch { if ($_.Exception.Message -notmatch 'Fixture startup|matching database') { throw } }
+            if ($record.phase -ne $env:RESULT) { throw "Unexpected phase $($record.phase)" }
+            exit 0
+        """
+        for result in ("ready", "rolled-back", "recovery-required"):
+            with self.subTest(result=result):
+                root = self.home / result
+                build = root / "current/resources/BUILD_INFO.json"
+                build.parent.mkdir(parents=True)
+                release.write_json(build, dict(INFO, target="daemon-windows-x64"))
+                candidate = root / "scratch/stage/candidate"
+                candidate.parent.mkdir(parents=True)
+                candidate.touch()
+                (root / "data/mobile").mkdir(parents=True)
+                (root / "data/ao.db").write_bytes(b"original")
+                release.write_json(root / "data/mobile/identity.json", {"hostId": "fixture"})
+                env = dict(os.environ, FIXTURE=str(root), RESULT=result, BOOTSTRAP=str(release.ROOT / "install-daemon.ps1"))
+                run = subprocess.run(["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                     cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                status = json.loads((root / "update-status.json").read_bytes())
+                self.assertEqual(status["phase"], result)
+                self.assertEqual((Path(status["backup"]) / "ao.db").read_bytes(), b"original")
+                self.assertEqual(build.exists(), result == "rolled-back")
+                self.assertEqual((root / "current/candidate").exists(), result != "rolled-back")
+
     def test_readme_command_checks_public_download_before_installing(self):
         bundle = artifact(self.home, "daemon-windows-x64")
         feed, = release.feeds([json.loads(next(self.home.glob("*.manifest.json")).read_bytes())])

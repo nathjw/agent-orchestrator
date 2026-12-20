@@ -4880,7 +4880,7 @@ type DaemonUpdateStatus struct {
 	HostTime           int64                 `json:"hostTime,omitempty"`
 	Blockers           []DaemonUpdateBlocker `json:"blockers,omitempty"`
 	HostID             string                `json:"hostId"`
-	Mode               string                `json:"mode" enum:"pinned,systemd,launchd"`
+	Mode               string                `json:"mode" enum:"pinned,systemd,launchd,windows"`
 	InstalledTag       string                `json:"installedTag"`
 	OfferedTag         string                `json:"offeredTag"`
 	CheckedAt          int64                 `json:"checkedAt"`

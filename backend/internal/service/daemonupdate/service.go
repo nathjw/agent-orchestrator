@@ -20,6 +20,7 @@ import (
 const (
 	Bare          = "systemd"
 	Launchd       = "launchd"
+	Windows       = "windows"
 	Pinned        = "pinned"
 	checkInterval = 30 * time.Minute
 	retryInterval = 15 * time.Minute
@@ -86,7 +87,7 @@ type State struct {
 const idleRetry = time.Minute
 
 func (st State) NextIdleRetryAt() int64 {
-	if (st.Mode == Bare || st.Mode == Launchd) && st.Phase == "deferred" && st.DecisionAt != 0 {
+	if (st.Mode == Bare || st.Mode == Launchd || st.Mode == Windows) && st.Phase == "deferred" && st.DecisionAt != 0 {
 		return st.DecisionAt + idleRetry.Milliseconds()
 	}
 	return 0
@@ -142,7 +143,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	if !validTag(c.Installed.Tag) || (c.Mode != Bare && c.Mode != Launchd) || c.Installer == nil {
+	if !validTag(c.Installed.Tag) || (c.Mode != Bare && c.Mode != Launchd && c.Mode != Windows) || c.Installer == nil {
 		c.Mode = Pinned
 	}
 	s := &Service{cfg: c, wake: make(chan struct{}, 1), probing: make(chan struct{}, 1)}
@@ -547,7 +548,7 @@ func (s *Service) apply(ctx context.Context, st State) {
 		return
 	}
 	// Submission and completion are separate. Even a lost reply may mean
-	// the service manager accepted the job. Reconcile the worker before reopening.
+	// the worker started. Reconcile its result before reopening.
 	submit, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	if err := s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil {

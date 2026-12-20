@@ -55,7 +55,7 @@ export function longWaitMs(status: UpdateStatus): number | undefined {
 }
 
 function valid(status: UpdateStatus) {
-	return ["systemd", "launchd", "pinned"].includes(status.mode) &&
+	return ["systemd", "launchd", "windows", "pinned"].includes(status.mode) &&
 		["idle", "pending", "deferred", "preparing", "switching"].includes(status.phase) &&
 		typeof status.installedTag === "string" && typeof status.offeredTag === "string" &&
 		(status.forced === undefined || typeof status.forced === "boolean") &&

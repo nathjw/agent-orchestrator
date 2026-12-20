@@ -168,7 +168,7 @@ func stageFailure(err error) string {
 	}
 }
 
-func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
+func (b *bare) download(ctx context.Context, o Offer, tx string) error {
 	sel, err := resolve(ctx, b.fetch)
 	if err != nil {
 		if errors.Is(err, ErrInvalid) {
@@ -204,8 +204,15 @@ func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
 			return ErrInvalid
 		}
 	}
+	return nil
+}
+
+func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
+	if err := b.download(ctx, o, tx); err != nil {
+		return err
+	}
 	// Load the installed verifier, never Python from the downloaded archive.
-	return process.CommandContext(ctx, b.python, "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag, target).Run()
+	return process.CommandContext(ctx, b.python, "-I", "-c", verifyDownload, b.install, filepath.Join(b.stageDir(tx), o.archive()), o.Tag, o.SHA256, b.current.Tag, target).Run()
 }
 
 const verifyDownload = `

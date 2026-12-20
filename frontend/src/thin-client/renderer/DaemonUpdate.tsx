@@ -28,7 +28,11 @@ function feedbackText(feedback: Snapshot["feedback"], inSettings = false) {
 	return `Request to ${action} auto-update unconfirmed. Use ${where} to retry.`;
 }
 
-const advice = "Check update-status.json and the daemon service journal on the host.";
+function hostAdvice(status?: UpdateStatus) {
+	return status?.mode === "windows"
+		? "Check update-status.json and data\\daemon.log in the Windows installation folder."
+		: "Check update-status.json and the daemon service journal on the host.";
+}
 
 // A separate deployment can install the target without verifying the interrupted request.
 function interruptedTargetInstalled(host: DaemonHost, { status, fresh, expected }: Snapshot) {
@@ -39,6 +43,7 @@ function interruptedTargetInstalled(host: DaemonHost, { status, fresh, expected 
 }
 
 function outcome(status: UpdateStatus, expected = status.lastTag) {
+	const advice = hostAdvice(status);
 	const { lastResult, lastTag, installedTag } = status;
 	if (!lastResult) return "";
 	if (lastResult === "ready") {
@@ -61,6 +66,7 @@ function outcome(status: UpdateStatus, expected = status.lastTag) {
 
 function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	const { status, fresh, error, sending, expected, completed } = state;
+	const advice = hostAdvice(status);
 	if (host.failureReason === "identity") return identityChanged;
 	if (host.failureReason === "incompatible") return incompatible;
 	if (host.failureReason === "unauthorized") return unauthorized;

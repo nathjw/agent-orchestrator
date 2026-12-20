@@ -48,6 +48,7 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
         for adapter in ("index.js", "acp-agent.js"):
             entries[f"{ADAPTER}/{adapter}"] = "fixture"
         entries["resources/install/install-daemon.py"] = "installer"
+        entries["resources/install/install-daemon.ps1"] = "worker"
     elif target.startswith("daemon-macos-"):
         cpu = {"arm64": "0c000001", "x64": "07000001"}[target.split("-")[-1]]
         for binary in ("daemon/ao", "acp-runtime/node/bin/node"):
@@ -135,6 +136,7 @@ class ReleaseTests(unittest.TestCase):
             ("daemon-linux-arm64", lambda e: e[TMUX].update(arch="x64"), "tmux"),
             ("daemon-linux-arm64", lambda e: e["resources/asb-bundle.json"].update(target="linux/amd64"), "provenance"),
             ("daemon-windows-x64", lambda e: e.pop("resources/daemon/ao.exe"), "ao.exe"),
+            ("daemon-windows-x64", lambda e: e.pop("resources/install/install-daemon.ps1"), "install-daemon.ps1"),
             ("daemon-windows-x64", lambda e: e.update({"resources/acp-runtime/node/node.exe": b"MZ"}), "architecture"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
             ("daemon-macos-x64", lambda e: e.update({"resources/daemon/ao": bytes.fromhex("cffaedfe0c000001")}), "architecture"),

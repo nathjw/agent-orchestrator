@@ -22912,6 +22912,7 @@ components:
           - pinned
           - systemd
           - launchd
+          - windows
           type: string
         nextCheckAt:
           format: int64

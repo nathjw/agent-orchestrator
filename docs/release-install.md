@@ -12,7 +12,7 @@ Save edits and finish uploads first. Select **Check for updates now** in either 
 | Component | Settings | Action |
 | --- | --- | --- |
 | Desktop | Client updates | **Update and restart** works even without a paired host. |
-| Managed Linux or Mac host | Remote hosts | **Update when idle** waits for work to finish. **Update now** can interrupt agents and lose unsaved work. |
+| Managed Linux, Mac or Windows host | Remote hosts | **Update when idle** waits for work to finish. **Update now** can interrupt agents and lose unsaved work. |
 
 - **Auto-update when idle** applies to future releases on that host, even with the desktop closed.
 - After an interrupted desktop update, reopen the same shortcut. Leave installer locks in place.
@@ -68,8 +68,9 @@ For a separate preview, set `AO_THIN_DATA_DIR` to an absolute path outside the u
 
 ## Windows x64 daemon
 
-Follow the [Windows install, pairing and manual update guide](windows-daemon.md).
-Windows hosts stay pinned until you run the PowerShell installer with `-Update`.
+PowerShell release installs that start at sign-in support updates from a paired
+desktop. Older pinned hosts need a [one-time manual update](windows-daemon.md#manual-update).
+Foreground and local bundle installs stay pinned.
 
 ## macOS daemon
 

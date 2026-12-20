@@ -219,6 +219,8 @@ def native_daemon(source, destination, info, target):
             shutil.copyfile(source / "scripts" / script, resources / "install" / script)
         shutil.copyfile(source / "scripts/releases/update-macos.py", resources / "install/update-daemon.py")
     shutil.copyfile(source / f"scripts/releases/install-{system}.py", resources / "install/install-daemon.py")
+    if system == "windows":
+        shutil.copyfile(source / "install-daemon.ps1", resources / "install/install-daemon.ps1")
     for name in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
         shutil.copyfile(source / name, resources / name)
     shutil.copyfile(source / f"docs/{system}-daemon.md", resources / "README.md")

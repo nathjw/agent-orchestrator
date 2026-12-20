@@ -59,6 +59,9 @@ func detectAt(ctx context.Context, c *Config, version, commit, dataDir, runFile,
 	// Reporting the verified build does not grant permission to replace it.
 	mode := os.Getenv("AO_DAEMON_UPDATE_MODE")
 	switch runtime.GOOS {
+	case "windows":
+		detectWindows(c, dataDir, runFile, exe)
+		return
 	case "linux":
 		if mode == "" {
 			mode = Bare
@@ -108,18 +111,23 @@ func detectAt(ctx context.Context, c *Config, version, commit, dataDir, runFile,
 	} else if os.Getenv("INVOCATION_ID") == "" || !ownedByHostUnit(ctx) {
 		return
 	}
-	f, err := os.Open(exe)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil || fmt.Sprintf("%x", hash.Sum(nil)) != receipt.DaemonSHA256 {
+	if !matchesDigest(exe, receipt.DaemonSHA256) {
 		return
 	}
 	c.Installed.SHA256 = receipt.BundleSHA256
 	c.Mode = mode
 	c.Installer = &bare{root: root, install: filepath.Join(resources, "install"), python: python, current: c.Installed, fetch: github(public)}
+}
+
+func matchesDigest(path, digest string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, f)
+	return err == nil && fmt.Sprintf("%x", hash.Sum(nil)) == digest
 }
 
 // A foreground install can have the same files and inherit an invocation
@@ -176,6 +184,10 @@ func (b *bare) Result(ctx context.Context, o Offer, tx string) string {
 			return ""
 		}
 	}
+	return b.result(o, tx)
+}
+
+func (b *bare) result(o Offer, tx string) string {
 	var record struct{ Transaction, Tag, Phase string }
 	if !readJSON(filepath.Join(b.root, "update-status.json"), &record) ||
 		record.Tag != o.Tag || record.Transaction != tx {
