@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { Loader2, MessageSquare, Play, Plus, TerminalSquare } from "@/components/app-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUiStore } from "../../stores/ui-store";
@@ -61,7 +60,6 @@ function CueRunMenuTrigger({
 	disabled: boolean;
 	onRun?: () => void;
 }) {
-	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const queryClient = useQueryClient();
 	const setActiveShellTerminal = useUiStore((state) => state.setActiveShellTerminal);
@@ -153,10 +151,10 @@ function CueRunMenuTrigger({
 			if (origin !== generation.current) return;
 			const shell = terminalShellRequestValue(useTerminalShellStore.getState().preference);
 			const result = await invokeMutation.mutateAsync({ cueId: cue.id, sessionId, shell });
-			if (result.kind === "command" && !result.shellTerminal) throw new Error(t("cues.invokeFailed"));
+			if (result.kind === "command" && !result.shellTerminal) throw new Error("Could not run the cue.");
 			rememberLastRunCue(projectId, cue.id);
 			if (result.kind === "command") {
-				if (!result.shellTerminal) throw new Error(t("cues.invokeFailed"));
+				if (!result.shellTerminal) throw new Error("Could not run the cue.");
 				const terminal = toShellTerminal(result.shellTerminal);
 				if (!queryClient.getQueryData<ShellTerminal[]>(shellTerminalsQueryKey)?.some(
 					(item) => item.handleId === terminal.handleId,
@@ -174,7 +172,7 @@ function CueRunMenuTrigger({
 			}
 		} catch (error) {
 			if (origin !== generation.current) return;
-			showGlobalToast(t("cues.invokeFailed"), apiErrorMessage(error, t("cues.invokeFailed")), "error");
+			showGlobalToast("Could not run the cue.", apiErrorMessage(error, "Could not run the cue."), "error");
 		} finally {
 			pending.current = false;
 			if (origin === generation.current) setInvokingId(null);
@@ -205,7 +203,7 @@ function CueRunMenuTrigger({
 			await handleInvoke(lastCue);
 		} catch (error) {
 			if (origin !== generation.current) return;
-			showGlobalToast(t("cues.loadFailed"), apiErrorMessage(error, t("cues.loadFailed")), { tone: "error", dedupeKey: `cues.load.${projectId}` });
+			showGlobalToast("Could not load cues.", apiErrorMessage(error, "Could not load cues."), { tone: "error", dedupeKey: `cues.load.${projectId}` });
 		} finally {
 			if (origin === generation.current) setRunningLastCue(false);
 		}
@@ -218,7 +216,7 @@ function CueRunMenuTrigger({
 					<Button size="icon-sm"
 						ref={buttonRef}
 						type="button"
-						aria-label={t("cues.run")}
+						aria-label="Run a cue"
 						data-priority="secondary"
 						disabled={disabled || spinner}
 						variant="quiet"
@@ -288,14 +286,13 @@ function CueMenuItems({
 	onEscapeKeyDown: () => void;
 	onCloseAutoFocus: (event: Event) => void;
 }) {
-	const { t } = useTranslation();
 	const query = useProjectCuesQuery(projectId, true);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	useEffect(() => {
 		if (query.isError && !query.isFetching) {
-			showGlobalToast(t("cues.loadFailed"), apiErrorMessage(query.error, t("cues.loadFailed")), { tone: "error", dedupeKey: `cues.load.${projectId}` });
+			showGlobalToast("Could not load cues.", apiErrorMessage(query.error, "Could not load cues."), { tone: "error", dedupeKey: `cues.load.${projectId}` });
 		}
-	}, [projectId, query.isError, query.isFetching, query.error, showGlobalToast, t]);
+	}, [projectId, query.isError, query.isFetching, query.error, showGlobalToast]);
 	// The menu refreshes on every open, and hover opens it constantly, so cached
 	// cues render straight away: the background refresh that keeps them fresh must
 	// not blank the list into a loading row first. Loading is only for a cold read.
@@ -313,7 +310,7 @@ function CueMenuItems({
 			{query.isError && !query.isFetching ? (
 				<>
 					<p role="alert" className="px-2 py-1 text-sm text-destructive">
-						{t("cues.loadFailed")}
+						Could not load cues.
 					</p>
 					<DropdownMenuItem
 						onSelect={(event) => {
@@ -321,21 +318,21 @@ function CueMenuItems({
 							void query.refetch();
 						}}
 					>
-						{t("cues.retry")}
+						Try again
 					</DropdownMenuItem>
 				</>
 			) : loading ? (
-				<DropdownMenuItem disabled>{t("cues.loading")}</DropdownMenuItem>
+				<DropdownMenuItem disabled>Loading cues…</DropdownMenuItem>
 			) : query.data?.length ? (
 				query.data.map((cue) => <CueMenuItem key={cue.id} cue={cue} busy={busy || !canInvoke} onInvoke={onInvoke} />)
 			) : (
-				<DropdownMenuItem disabled>{t("cues.emptyMenu")}</DropdownMenuItem>
+				<DropdownMenuItem disabled>No cues in this project</DropdownMenuItem>
 			)}
 			<DropdownMenuSeparator />
 			<DropdownMenuItem disabled={busy} onSelect={onCreate}
 			>
 				<Plus aria-hidden="true" />
-				{t("cues.newCue")}
+				New cue
 			</DropdownMenuItem>
 		</DropdownMenuContent>
 	);

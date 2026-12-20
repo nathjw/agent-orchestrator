@@ -6,7 +6,6 @@ import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { Eye, FileCode2, FileText, GitCompareArrows, LoaderCircle, MessageSquarePlus, Pencil, Save, X } from "@/components/app-icons";
 import { Editor, type EditorFactory } from "@pierre/diffs/edit";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
@@ -156,7 +155,6 @@ export function FileContentPane({
 	 */
 	toolbar?: "tabs" | "compact";
 }) {
-	const { t } = useTranslation();
 	// The menu actions this render offers; published once it commits, and
 	// withdrawn while loading, on an error, or when the pane goes away.
 	const menuPublish = useRef<ArtifactMenuAction[]>([]);
@@ -207,7 +205,7 @@ export function FileContentPane({
 	// read-only daemon endpoints; that flag alone grants no host access.
 	const outsideWorkspace = source.kind === "workspace" && !source.linkedWorktree && !recordedChange && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
-		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
+		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", (source.kind === "artifact" ? "Unable to load artifact file" : "Unable to load workspace file"), scope, commitSha, previousPath, hostId),
 		refetchOnWindowFocus: true,
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
@@ -339,11 +337,11 @@ export function FileContentPane({
 			setEditing(false);
 			setDraft("");
 		} catch (error) {
-			setSaveError(error instanceof Error ? error.message : t("files.saveError"));
+			setSaveError(error instanceof Error ? error.message : "Unable to save workspace file");
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, initialMode, inspectorState, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, initialMode, inspectorState, path, query.data, queryClient, saving, scope, sessionId, source, hostId]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
@@ -363,13 +361,13 @@ export function FileContentPane({
 	const retryAction = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void refetch()} /></span>;
 
 	if (!path) {
-		return <EmptyMessage icon={FileText} title={t("files.explorer.selectFile")} />;
+		return <EmptyMessage icon={FileText} title="Select a file to preview." />;
 	}
 	if (outsideWorkspace) {
-		return <PanelMessage>{t("files.error.outsideWorkspace")}</PanelMessage>;
+		return <PanelMessage>This file is outside the session's workspace, so it can't be opened here.</PanelMessage>;
 	}
 	if (annotationRange && canReadLiveText && liveText.error) {
-		return <PanelMessage action={retryAction}>{liveText.error.message || t("chat.fileAnnotationLoadFailed")}</PanelMessage>;
+		return <PanelMessage action={retryAction}>{liveText.error.message || "Could not load the selected lines."}</PanelMessage>;
 	}
 	// File navigation can paint live text independently of repository status.
 	// Editing, annotations and comparison controls wait for their real metadata.
@@ -391,19 +389,19 @@ export function FileContentPane({
 	}
 
 	if (query.isPending) {
-		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
+		return <PanelMessage>Loading diff...</PanelMessage>;
 	}
 	if (query.error) {
 		return (
 			<PanelMessage action={retryAction}>
-				{query.error.message || t("files.error.loadFile")}
+				{query.error.message || "Unable to load this file."}
 			</PanelMessage>
 		);
 	}
 	if (!query.data) {
 		return (
 			<PanelMessage action={retryAction}>
-				{t("files.error.loadFile")}
+				Unable to load this file.
 			</PanelMessage>
 		);
 	}
@@ -429,7 +427,7 @@ export function FileContentPane({
 		<>
 			{source.kind === "snapshot" && detail.deleted ? (
 				<p className="px-3 py-1 text-caption text-muted-foreground" role="status" title={detail.compareBaseSha}>
-					{t("files.previousVersionAt", { revision: detail.compareBaseSha?.slice(0, 12) ?? "base" })}
+					{`Previous version at ${detail.compareBaseSha?.slice(0, 12) ?? "base"}`}
 				</p>
 			) : null}
 			<CompleteFileView annotationRange={annotationRange} annotationReady={annotationReady}
@@ -506,32 +504,32 @@ export function FileContentPane({
 	const toolbarActions = (
 		<div className="flex shrink-0 items-center gap-0.5">
 			{hasDisplayModeChoice ? (
-				<div aria-label={t("files.fileDisplayMode")} className="flex shrink-0 items-center gap-0.5" role="tablist">
-					{detail.status !== "unmodified" ? compactModeButton("diff", t("files.diff"), <GitCompareArrows aria-hidden="true" className="size-icon-sm" />) : null}
-					{compactModeButton("file", t("files.fileView"), <FileCode2 aria-hidden="true" className="size-icon-sm" />)}
-					{renderedAvailable ? compactModeButton("rendered", t("files.rendered"), <Eye aria-hidden="true" className="size-icon-sm" />) : null}
+				<div aria-label="File display mode" className="flex shrink-0 items-center gap-0.5" role="tablist">
+					{detail.status !== "unmodified" ? compactModeButton("diff", "Diff", <GitCompareArrows aria-hidden="true" className="size-icon-sm" />) : null}
+					{compactModeButton("file", "File", <FileCode2 aria-hidden="true" className="size-icon-sm" />)}
+					{renderedAvailable ? compactModeButton("rendered", "Rich preview", <Eye aria-hidden="true" className="size-icon-sm" />) : null}
 				</div>
 			) : null}
-   {onOpenInCenter ? <Tooltip><TooltipTrigger asChild><span tabIndex={editing ? 0 : undefined}><Button aria-label={t("files.openInCenter",{path:detail.path})} disabled={editing} onClick={()=>onOpenInCenter(effectiveMode)} size="icon-sm" type="button" variant="ghost"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm"/></Button></span></TooltipTrigger><TooltipContent side="bottom">{editing ? t("files.finishEditingToOpen") : t("files.openInCenter",{path:detail.path})}</TooltipContent></Tooltip> : null}
+   {onOpenInCenter ? <Tooltip><TooltipTrigger asChild><span tabIndex={editing ? 0 : undefined}><Button aria-label={`Open in center: ${detail.path}`} disabled={editing} onClick={()=>onOpenInCenter(effectiveMode)} size="icon-sm" type="button" variant="ghost"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm"/></Button></span></TooltipTrigger><TooltipContent side="bottom">{editing ? "Save or cancel editing before opening in the center." : `Open in center: ${detail.path}`}</TooltipContent></Tooltip> : null}
 			{editing ? (
 				<div className="flex shrink-0 items-center gap-1">
-					<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-					<Button aria-label={t("files.saveFile")} disabled={saving || !hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary">{saving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Save aria-hidden="true" className="size-icon-sm" />}{t("files.saveFile")}</Button>
+					<Button aria-label="Cancel" disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />Cancel</Button>
+					<Button aria-label="Save" disabled={saving || !hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary">{saving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Save aria-hidden="true" className="size-icon-sm" />}Save</Button>
 				</div>
 			) : (
 				<div className="flex shrink-0 items-center gap-0.5">
 					{editable ? (
 						<Tooltip>
-							<TooltipTrigger asChild><Button aria-label={t("files.editFile")} onClick={beginEditing} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button></TooltipTrigger>
-							<TooltipContent side="bottom">{t("files.editFile")}</TooltipContent>
+							<TooltipTrigger asChild><Button aria-label="Edit file" onClick={beginEditing} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button></TooltipTrigger>
+							<TooltipContent side="bottom">Edit file</TooltipContent>
 						</Tooltip>
 					) : source.kind === "snapshot" ? (
-      <Tooltip><TooltipTrigger asChild><span tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-sm" type="button" variant="ghost"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></TooltipTrigger><TooltipContent side="bottom">{t("files.readOnlySnapshot")}</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger asChild><span tabIndex={0}><Button aria-label="Edit file" disabled size="icon-sm" type="button" variant="ghost"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></TooltipTrigger><TooltipContent side="bottom">This revision is read-only. Open the workspace copy to edit.</TooltipContent></Tooltip>
      ) : null}
      <Tooltip>
 						<TooltipTrigger asChild>
 							<Button
-								aria-label={t("files.addFeedback")}
+								aria-label="Add feedback"
 								disabled={Boolean(newerLiveText)}
 								onClick={() => annotation.begin({ path: detail.path, previousPath: detail.previousPath, side: "file", scope, surface: "focused", workspaceVersion: detail.workspaceVersion, fileFingerprint: detail.fileFingerprint })}
 								size="icon-sm"
@@ -541,7 +539,7 @@ export function FileContentPane({
 								<MessageSquarePlus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent side="bottom">{t("files.addFeedback")}</TooltipContent>
+						<TooltipContent side="bottom">Add feedback</TooltipContent>
 					</Tooltip>
 				</div>
 			)}
@@ -550,16 +548,16 @@ export function FileContentPane({
 	if (menuActions) {
 		menuPublish.current = [
 			...(hasDisplayModeChoice ? [
-				...(detail.status !== "unmodified" ? [{ id: "diff" as const, label: t("files.diff"), icon: <GitCompareArrows aria-hidden="true" /> }] : []),
-				{ id: "file" as const, label: t("files.fileView"), icon: <FileCode2 aria-hidden="true" /> },
-				...(renderedAvailable ? [{ id: "rendered" as const, label: t("files.rendered"), icon: <Eye aria-hidden="true" /> }] : []),
+				...(detail.status !== "unmodified" ? [{ id: "diff" as const, label: "Diff", icon: <GitCompareArrows aria-hidden="true" /> }] : []),
+				{ id: "file" as const, label: "File", icon: <FileCode2 aria-hidden="true" /> },
+				...(renderedAvailable ? [{ id: "rendered" as const, label: "Rich preview", icon: <Eye aria-hidden="true" /> }] : []),
 			].map(({ id, label, icon }) => ({
 				id: `mode:${id}`, label, icon, disabled: editing, mode: { checked: effectiveMode === id }, onSelect: () => selectMode(id),
 			})) : []),
-			...(!editing && editable ? [{ id: "edit", label: t("files.editFile"), icon: <Pencil aria-hidden="true" />, onSelect: beginEditing }] : []),
+			...(!editing && editable ? [{ id: "edit", label: "Edit file", icon: <Pencil aria-hidden="true" />, onSelect: beginEditing }] : []),
 			...(!editing ? [{
 				id: "feedback",
-				label: t("files.addFeedback"),
+				label: "Add feedback",
 				icon: <MessageSquarePlus aria-hidden="true" />,
 				disabled: Boolean(newerLiveText),
 				onSelect: () => annotation.begin({ path: detail.path, previousPath: detail.previousPath, side: "file", scope, surface: "focused", workspaceVersion: detail.workspaceVersion, fileFingerprint: detail.fileFingerprint }),
@@ -572,13 +570,13 @@ export function FileContentPane({
 	// With a file menu, the header keeps only an edit's own Cancel and Save.
 	const headerActions = menuActions ? (editing ? (
 		<div className="flex shrink-0 items-center gap-1">
-			<Button aria-label={t("files.cancelEditing")} disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />{t("files.cancelEditing")}</Button>
-			<Button aria-label={t("files.saveFile")} disabled={saving || !hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary">{saving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Save aria-hidden="true" className="size-icon-sm" />}{t("files.saveFile")}</Button>
+			<Button aria-label="Cancel" disabled={saving} onClick={cancelEditing} size="xs" type="button" variant="ghost"><X aria-hidden="true" className="size-icon-sm" />Cancel</Button>
+			<Button aria-label="Save" disabled={saving || !hasUnsavedChanges} onClick={() => void saveEditing()} size="xs" type="button" variant="primary">{saving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : <Save aria-hidden="true" className="size-icon-sm" />}Save</Button>
 		</div>
 	) : null) : toolbarActions;
 	const compactTabs = toolbarHost !== undefined ? (toolbarHost && headerActions ? createPortal(headerActions, toolbarHost) : null) : (
 		<div data-selection-toolbar-header="" className="sticky top-0 z-20 flex min-h-9 items-center gap-2 border-b border-border bg-background px-3 py-1">
-			<nav aria-label={t("files.filePath")} className="flex min-w-0 flex-1 items-center gap-1.5" title={detail.path}>
+			<nav aria-label="File path" className="flex min-w-0 flex-1 items-center gap-1.5" title={detail.path}>
 				<WorkspaceEntryIcon className="size-icon-base" kind="file" name={fileName} />
 				<span className="flex min-w-0 items-center text-xs">
 					{pathSegments.slice(0, -1).map((segment, index) => (
@@ -632,7 +630,7 @@ export function FileContentPane({
 		return (
 			<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 				{toolbarNode}
-				{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">{t("file.recordedChangeHint")}</p> : null}
+				{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">Recorded change · This shows the agent’s saved edit, not the current file on the host.</p> : null}
 				<EditProvider createEditor={createReviewEditor}>
 				{effectiveMode === "diff" ? (
 					<AoDiffFile annotationRange={annotationRange} annotationReady={annotationReady}
@@ -665,7 +663,7 @@ export function FileContentPane({
 	return (
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
-			{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">{t("file.recordedChangeHint")}</p> : null}
+			{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">Recorded change · This shows the agent’s saved edit, not the current file on the host.</p> : null}
 			<EditProvider createEditor={createReviewEditor}>
 			{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}
 			</EditProvider>
@@ -682,7 +680,6 @@ function artifactOriginOf(source: FilesSource, path: string): string | undefined
 }
 
 function CompleteFileView({ annotationReady = true, annotationRange, annotation, commitSha, detail, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
-	const { t } = useTranslation();
 	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
 	const revision = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),
@@ -692,11 +689,11 @@ function CompleteFileView({ annotationReady = true, annotationRange, annotation,
 	if (source.kind === "artifact" && /\.html?$/i.test(detail.path) && detail.contentTruncated && !detail.binary && !editing) {
 		return <HtmlSourcePreview key={JSON.stringify([sessionId, detail.path, source.rawUrl, source.savedVersion])} path={detail.path} rawUrl={source.rawUrl} savedVersion={source.savedVersion} sessionId={sessionId} version={version} />;
 	}
-	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>{t("files.loading")}</PanelMessage>;
+	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>Loading files...</PanelMessage>;
 	const retryRevision = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void revision.refetch({ cancelRefetch: false })} /></span>;
 	if (needsRevision && revision.error) return <PanelMessage action={retryRevision}>{revision.error.message}</PanelMessage>;
 	if (needsRevision && revision.data) {
-		if (!revision.data.exists) return <PanelMessage action={retryRevision}>{t("files.error.loadFile")}</PanelMessage>;
+		if (!revision.data.exists) return <PanelMessage action={retryRevision}>Unable to load this file.</PanelMessage>;
 		return (
 			<ReadOnlyFileView annotationRange={annotationRange} annotationReady={annotationReady && !revision.isFetching} source={source} commitSha={commitSha}
 				annotation={annotation}

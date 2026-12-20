@@ -1,5 +1,4 @@
 import { type CSSProperties } from "react";
-import { useTranslation } from "react-i18next";
 import { Plus } from "@/components/app-icons";
 import type { ProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { getAgentActivityView } from "../lib/session-presentation";
@@ -16,16 +15,15 @@ export function ProjectBoardActions({ actions, placement, quiet = false, newTask
 	newTaskDisabled?: boolean;
 	style?: CSSProperties;
 }) {
-	const { t } = useTranslation();
 	const { projectId, hostId, orchestrator, isSpawning, isProjectRestarting, isProvisioning, spawnError, canCreateAsTui,
 		openNewTask, openOrchestrator } = actions;
 	const header = placement === "header";
 	const orchestratorReply = useOrchestratorReplyState({ projectId, hostId, orchestrator, viewing: false });
 	const busy = isSpawning || isProjectRestarting || isProvisioning;
-	const activity = orchestrator ? getAgentActivityView(orchestrator.activity, t).label : undefined;
-	const actionLabel = orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
-	const busyLabel = isProjectRestarting ? t("shell.restartingDots") : isProvisioning
-		? t("shell.provisioningDots", { defaultValue: "Setting up…" }) : isSpawning ? t("shell.spawningDots") : undefined;
+	const activity = orchestrator ? getAgentActivityView(orchestrator.activity).label : undefined;
+	const actionLabel = orchestrator ? "Open orchestrator" : "Spawn orchestrator agent";
+	const busyLabel = isProjectRestarting ? "Restarting..." : isProvisioning
+		? "Setting up..." : isSpawning ? "Spawning..." : undefined;
 	// The header shows Orchestrator quiet, labeled, first. The empty board's
 	// body keeps it as the call to action.
 	const orchestratorVariant = header || quiet ? "quiet" : "primary";
@@ -34,7 +32,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, newTask
 			<TooltipTrigger asChild>
 				<span className="inline-flex" style={style}>
 					<Button type="button" size="sm"
-						aria-label={orchestratorReplyLabel(activity ? t("shell.orchestratorWithActivity", { activity }) : actionLabel, activity && orchestratorReply === "working" ? null : orchestratorReply, t)}
+						aria-label={orchestratorReplyLabel(activity ? `Orchestrator, ${activity}` : actionLabel, activity && orchestratorReply === "working" ? null : orchestratorReply)}
 						aria-busy={busy}
 						data-priority={header ? "secondary" : undefined}
 						disabled={busy}
@@ -48,11 +46,11 @@ export function ProjectBoardActions({ actions, placement, quiet = false, newTask
 							reply={orchestratorReply}
 							surface={orchestratorVariant === "primary" ? "filled" : "topbar"}
 						/>
-						<span data-compact-label={header ? "" : undefined}>{busyLabel ?? t("shell.orchestrator")}</span>
+						<span data-compact-label={header ? "" : undefined}>{busyLabel ?? "Orchestrator"}</span>
 					</Button>
 				</span>
 			</TooltipTrigger>
-			<TooltipContent side="bottom">{busyLabel ?? orchestratorReplyLabel(actionLabel, orchestratorReply, t)}</TooltipContent>
+			<TooltipContent side="bottom">{busyLabel ?? orchestratorReplyLabel(actionLabel, orchestratorReply)}</TooltipContent>
 		</Tooltip>
 	);
 	const newTaskButton = (
@@ -60,7 +58,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, newTask
 			<TooltipTrigger asChild>
 				<span className="inline-flex" style={style}>
 					<Button type="button" size="sm"
-						aria-label={t("shell.newTask")}
+						aria-label="New task"
 						data-priority={header ? "primary" : undefined}
 						disabled={newTaskDisabled || isProjectRestarting || isProvisioning}
 						onClick={() => {
@@ -70,11 +68,11 @@ export function ProjectBoardActions({ actions, placement, quiet = false, newTask
 						variant={header ? "primary" : quiet ? "quiet" : "secondary"}
 					>
 						<Plus className="size-icon-md" aria-hidden="true" />
-						<span data-compact-label={header ? "" : undefined}>{t(header ? "newTask.task" : "shell.newTask")}</span>
+						<span data-compact-label={header ? "" : undefined}>{header ? "Task" : "New task"}</span>
 					</Button>
 				</span>
 			</TooltipTrigger>
-			<TooltipContent shortcut="new-session" side="bottom">{t("shell.newTask")}</TooltipContent>
+			<TooltipContent shortcut="new-session" side="bottom">New task</TooltipContent>
 		</Tooltip>
 	);
 	const feedback = spawnError && !quiet ? (
@@ -82,7 +80,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, newTask
 			<TopbarActionError role={header ? "alert" : "status"} className={header ? "max-w-content-max truncate" : "text-caption leading-body"} title={spawnError}>
 				{spawnError}
 			</TopbarActionError>
-			{canCreateAsTui ? <Button type="button" size="sm" disabled={busy} onClick={() => openOrchestrator("tui")} style={style} variant="primary">{t("newTask.createAsTui")}</Button> : null}
+			{canCreateAsTui ? <Button type="button" size="sm" disabled={busy} onClick={() => openOrchestrator("tui")} style={style} variant="primary">Create as Terminal UI</Button> : null}
 		</div>
 	) : null;
 	return header ? <>{feedback}{orchestratorButton}{newTaskButton}</> : <>

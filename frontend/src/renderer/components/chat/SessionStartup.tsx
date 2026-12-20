@@ -1,6 +1,5 @@
 import { Check, X } from "@/components/app-icons";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { SessionProvisionStep } from "../../types/workspace";
 import { Button } from "../ui/button";
@@ -32,24 +31,23 @@ export function SessionStartup({
 	retrying?: boolean;
 	retryError?: string;
 }) {
-	const { t } = useTranslation();
 	// A start that has just begun reveals its steps one by one; reopening a session
 	// part-way through setup shows them at once.
 	const [stagger] = useState(() => !failed && !steps.some((step) => step.status === "done") &&
 		steps.every((step) => !step.startedAt || Date.now() - Date.parse(step.startedAt) < 3000));
 	return (
-		<section aria-label={t("chat.startup.label")} data-testid="session-startup" data-failed={failed || undefined}>
-			<ol aria-label={t("chat.startup.steps")} className="mt-1 flex flex-col">
+		<section aria-label="Session setup" data-testid="session-startup" data-failed={failed || undefined}>
+			<ol aria-label="Setup steps" className="mt-1 flex flex-col">
 				{steps.map((step, index) => {
 					// The daemon leaves the stage it stopped in "running"; the failed
 					// session is what makes that stage the one that failed.
 					const status: StepStatus = failed && step.status === "running" ? "failed" : step.status;
 					// One plain-language label per step; the workspace step reports when it is done.
 					const label = step.id === "agent"
-						? t("chat.startup.step.agent", { agent: agentName })
+						? `Getting ${agentName} ready`
 						: step.id === "worktree" && status === "done"
-							? t("chat.startup.step.worktreeDone")
-							: t(`chat.startup.step.${step.id}`);
+							? "Workspace created"
+							: stepLabels[step.id];
 					return (
 						<li
 							key={step.id}
@@ -64,7 +62,7 @@ export function SessionStartup({
 							<span className={STEP_MARK_SLOT_CLASS}>
 								<StepIcon status={status} />
 							</span>
-							<span className="sr-only">{t(`chat.startup.status.${status}`)}:</span>
+							<span className="sr-only">{stepStatuses[status]}:</span>
 							<span
 								className={cn(
 									"min-w-0 truncate",
@@ -83,10 +81,10 @@ export function SessionStartup({
 			{failed ? (
 				<div className="mt-1 flex flex-col items-start gap-2 pl-5">
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
-					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
+					<p className="text-xs leading-snug text-muted-foreground">Your messages are saved here and will be sent if you retry.</p>
 					{onRetry ? (
 						<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
-							{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}
+							{retrying ? "Retrying" : "Retry start"}
 						</Button>
 					) : null}
 					{retryError ? <p role="alert" className="text-xs leading-snug text-destructive">{retryError}</p> : null}
@@ -115,5 +113,15 @@ function StepIcon({ status }: { status: StepStatus }) {
 	}
 }
 
+const stepStatuses = {
+	pending: "Pending",
+	running: "In progress",
+	done: "Done",
+	failed: "Failed",
+};
 
-
+const stepLabels = {
+	fetch: "Getting the latest code",
+	worktree: "Preparing your workspace",
+	setup: "Running your setup script",
+};

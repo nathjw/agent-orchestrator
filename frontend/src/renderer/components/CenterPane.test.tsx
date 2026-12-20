@@ -7,7 +7,6 @@ import type { WorkspaceSession } from "../types/workspace";
 import { CenterPane } from "./CenterPane";
 import { TabSplitMenuContext } from "./TabContextMenu";
 import { TooltipProvider } from "./ui/tooltip";
-import { appI18n } from "../i18n";
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
@@ -491,7 +490,7 @@ describe("CenterPane toolbar session label", () => {
 		expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
 	});
 
-	it("uses the localized orchestrator label with provider and activity context", () => {
+	it("uses the orchestrator label with provider and activity context", () => {
 		renderCenterPane({
 			session: { ...worker, id: "sess-orch", kind: "orchestrator" },
 		});
@@ -882,21 +881,15 @@ describe("CenterPane tab context menu", () => {
 		fireEvent.contextMenu(screen.getByRole("tab", { name: /^do the thing/ }));
 		expect(await screen.findByRole("menuitem", { name: /Archive session/ })).toBeInTheDocument();
 		unmount();
-
 	});
 
-	it.each([{ locale: "en", label: "Working" }, { locale: "zh-CN", label: "工作中" }])("localizes the working spinner in $locale", async ({ locale, label }) => {
-		const previousLanguage = appI18n.language;
-		try {
-			await appI18n.changeLanguage(locale);
-			const { unmount } = renderCenterPane({ session: { ...worker, activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } } });
-			expect(screen.getByLabelText(label)).toBeInTheDocument();
-			unmount();
-			renderCenterPane({ session: { ...worker, activity: { state: "idle", lastActivityAt: "2026-11-24T00:00:00Z" } } });
-			expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
-		} finally {
-			await appI18n.changeLanguage(previousLanguage);
-		}
+	it("labels the working spinner only while active", () => {
+		const label = "Working";
+		const { unmount } = renderCenterPane({ session: { ...worker, activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } } });
+		expect(screen.getByLabelText(label)).toBeInTheDocument();
+		unmount();
+		renderCenterPane({ session: { ...worker, activity: { state: "idle", lastActivityAt: "2026-11-24T00:00:00Z" } } });
+		expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
 	});
 
 	it("lists no Close tab for the session's own tab", async () => {

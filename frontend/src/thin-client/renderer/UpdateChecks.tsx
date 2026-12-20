@@ -4,7 +4,7 @@ import { Button } from "../../renderer/components/ui/button";
 import { aoBridge } from "../../renderer/lib/bridge";
 
 function formatTime(timestamp: number) {
-	return new Date(timestamp).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+	return new Date(timestamp).toLocaleString("en", { dateStyle: "short", timeStyle: "short" });
 }
 
 export function CheckTimes({ checkedAt, nextCheckAt, retry }: {

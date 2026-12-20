@@ -5,10 +5,8 @@
  */
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
 import { Brain, ChevronRight, Loader2, Star, TriangleAlert, Zap } from "@/components/app-icons";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
 import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
@@ -200,7 +198,6 @@ export function AgentModelPicker({
 	extras?: ReactNode;
 	onCloseAutoFocus?: (event: Event) => void;
 }) {
-	const { t } = useTranslation();
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
 	const catalogOptions = (harness: string) => agentModelsQueryOptions(harness, hostId);
 	// The agents to offer before a session exists, in place of the chat switch targets.
@@ -262,7 +259,6 @@ export function AgentModelPicker({
 			offeredCatalogModels(savedCatalog, hostSettings?.harnessDefaults?.[currentHarness]?.disabledModels, [savedModel]),
 			savedModel ? { harness: currentHarness, model: savedModel } : undefined,
 			() => {},
-			t,
 		)
 		: undefined;
 	const currentSource: PickerSource = disabled || starting
@@ -295,7 +291,7 @@ export function AgentModelPicker({
 			hostSettings?.harnessDefaults?.[harness]?.disabledModels,
 			[held?.model],
 		),
-		held, onPendingChange, t,
+		held, onPendingChange,
 	);
 	// The rows below always describe who answers next: the pending agent, or the running one.
 	const shownHarness = pending?.harness ?? currentHarness;
@@ -318,7 +314,7 @@ export function AgentModelPicker({
 		: savedLabel ?? currentSource.modelLabel;
 	const pendingEffort = pending?.ultracode ? "ultracode" : pending?.effort ?? pending?.shownEffort ?? (pending ? source.effort : undefined);
 	const shownEffort = pending
-		? pendingEffort ? source.efforts.find((effort) => effort.value === pendingEffort)?.label ?? formatEffortLabel(pendingEffort, t) : undefined
+		? pendingEffort ? source.efforts.find((effort) => effort.value === pendingEffort)?.label ?? formatEffortLabel(pendingEffort) : undefined
 		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label;
 	const shownUltra = isUltraEffort(pending ? pendingEffort : currentSource.effort);
 	const shownFast = pending ? pending.fast || pending.fastMode || source.fast : currentSource.fast;
@@ -389,8 +385,8 @@ export function AgentModelPicker({
 				disabled={disabled && agentSwitch.disabled}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
-				aria-label={confirmSwitch ? t("agentSwitch.switchAnother") : terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
-				title={title ?? (terminal ? t("agentSwitch.switchAnother") : t("agentSwitch.pickerLabel"))}
+				aria-label={confirmSwitch ? "Switch to another agent" : terminal ? "Agent running in this terminal" : "Agent, model and reasoning effort for the next message"}
+				title={title ?? (terminal ? "Switch to another agent" : "Agent, model and reasoning effort for the next message")}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}
@@ -399,7 +395,7 @@ export function AgentModelPicker({
 				{loadingModels && !savedLabel && !pending && !terminal ? (
 					<span className="flex items-center gap-1.5 text-muted-foreground">
 						<Loader2 aria-hidden="true" className="size-3 animate-spin" />
-						{t("settings.models.loading")}
+						Loading models…
 					</span>
 				) : <>
 				<span className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>
@@ -407,8 +403,8 @@ export function AgentModelPicker({
 				</span>
 				{terminal ? <ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-muted-foreground" /> : (
 					<>
-						{shownFast ? <Zap aria-label={t("agentSwitch.fastMode")} className="size-3 shrink-0 fill-current" /> : null}
-						{shownThinking ? <Brain aria-label={t("agentSwitch.thinking")} className="size-3 shrink-0" /> : null}
+						{shownFast ? <Zap aria-label="Fast mode" className="size-3 shrink-0 fill-current" /> : null}
+						{shownThinking ? <Brain aria-label="Thinking" className="size-3 shrink-0" /> : null}
 						{shownEffort ? <span className={cn("shrink-0", shownUltra ? "ultra-text" : "text-muted-foreground")}>{shownEffort}</span> : null}
 						{mark}
 					</>
@@ -422,7 +418,7 @@ export function AgentModelPicker({
 					if (!event.defaultPrevented) onCloseAutoFocus?.(event);
 				}}
 			>
-				<ModelMenuChoices models={searchRows} searchable searchPlaceholder={t("agentSwitch.search")}>
+				<ModelMenuChoices models={searchRows} searchable searchPlaceholder="Search agents and models">
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => (
 						<SearchRow
 							key={row.id}
@@ -446,18 +442,18 @@ export function AgentModelPicker({
 								>
 									<ProviderMark provider={favorite.harness} className="mr-2 size-3.5" />
 									<span className="min-w-0 truncate">{favorite.label}</span>
-									{favorite.fast ? <Zap aria-label={t("agentSwitch.fastMode")} className="ml-1.5 size-3 shrink-0 fill-current" /> : null}
-									{favorite.thinking ? <Brain aria-label={t("agentSwitch.thinking")} className="ml-1.5 size-3 shrink-0" /> : null}
+									{favorite.fast ? <Zap aria-label="Fast mode" className="ml-1.5 size-3 shrink-0 fill-current" /> : null}
+									{favorite.thinking ? <Brain aria-label="Thinking" className="ml-1.5 size-3 shrink-0" /> : null}
 									{favorite.effortLabel ? <span className="ml-1.5 shrink-0 text-muted-foreground">{favorite.effortLabel}</span> : null}
 									{/* Read after the model and its settings, so they are not taken for the agent's. */}
-									<span className="sr-only">{t("agentSwitch.favoriteAgent", { agent: agentLabel(favorite.harness) })}</span>
+									<span className="sr-only">{`, ${agentLabel(favorite.harness)}`}</span>
 									{namesAgent(favorite) ? <span aria-hidden="true" className="ml-auto shrink-0 pl-3 text-muted-foreground">{agentLabel(favorite.harness)}</span> : null}
 									<FavoriteStar starred onToggle={() => toggleModelFavorite(favorite, hostId)} className={namesAgent(favorite) ? "ml-2" : undefined} />
 								</OptionMenuItem>
 							))}
 							<div className={setups.length > 0 ? DIVIDER : undefined}>
 								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t("agentSwitch.agent")} value={agentLabel(shownHarness)} />
+									<OptionMenuSubTrigger label="Agent" value={agentLabel(shownHarness)} />
 									<OptionMenuSubContent scrollable className={SUB_CLASS}>
 										<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 											{agents.map((agent) => (
@@ -468,7 +464,7 @@ export function AgentModelPicker({
 													disabled={agent.id !== currentHarness && agentSwitch.disabled}
 													// Greyed rather than disabled, so the reason still shows on hover.
 													aria-disabled={oneShot(agent.id) || undefined}
-													title={oneShot(agent.id) ? t("agentSwitch.terminalOneShot", { agent: agent.label }) : undefined}
+													title={oneShot(agent.id) ? `${agent.label} answers one task and exits in a terminal. Switch to it in Chat to keep working with it.` : undefined}
 													onSelect={(event) => {
 														if (oneShot(agent.id)) {
 															event.preventDefault();
@@ -486,13 +482,13 @@ export function AgentModelPicker({
 											))}
 										</div>
 										<OptionMenuItem className={cn(DIVIDER, "text-xs text-foreground")} onSelect={management.requestManagement}>
-											{t("agentSelector.manage")}
+											Manage agents…
 										</OptionMenuItem>
 									</OptionMenuSubContent>
 								</OptionMenuSub>
 								{settable && source.models.length > 0 ? (
 									<OptionMenuSub closeOnSelect>
-										<OptionMenuSubTrigger label={t("agentSwitch.model")} value={modelValue} />
+										<OptionMenuSubTrigger label="Model" value={modelValue} />
 										<OptionMenuSubContent scrollable className={SUB_CLASS}>
 											<ModelRows source={shownHarness === "claude-code" ? { ...source, models: claudeOrder(mergeSameNamedModels(source.models, source.modelId)) } : source} harness={shownHarness} hostId={hostId} />
 										</OptionMenuSubContent>
@@ -502,20 +498,20 @@ export function AgentModelPicker({
 									<OptionMenuItem disabled className="items-start gap-2 text-xs text-muted-foreground">
 										<TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-destructive" />
 										<span className="min-w-0 max-w-72 whitespace-normal break-words">
-											{t("agentSwitch.modelsUnavailable", { agent: agentLabel(shownHarness), error: modelsProblem })}
+											{`Couldn't load ${agentLabel(shownHarness)}'s models: ${modelsProblem}`}
 										</span>
 									</OptionMenuItem>
 								) : null}
-								{modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">{t("agentSwitch.retryModels")}</OptionMenuItem> : null}
+								{modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">Retry model discovery</OptionMenuItem> : null}
 								{waiting ? (
 									<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
 										<Loader2 aria-hidden="true" className="size-3 animate-spin" />
-										{t("agentSwitch.loadingSettings")}
+										Loading settings
 									</OptionMenuItem>
 								) : null}
 								{settable && !waiting && source.efforts.length > 0 ? (
 									<OptionMenuSub closeOnSelect>
-										<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? t("agentSwitch.defaultModel")} />
+										<OptionMenuSubTrigger label="Effort" value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? "Default"} />
 										<OptionMenuSubContent className={SUB_CLASS}>
 											{source.efforts.map((choice) => (
 												<OptionMenuItem
@@ -537,15 +533,15 @@ export function AgentModelPicker({
 								) : settable && !waiting && !modelsProblem ? (
 									// The same row, disabled, so the menu does not change shape between models.
 									<OptionMenuSub closeOnSelect>
-										<OptionMenuSubTrigger disabled className="opacity-50" label={t("agentSwitch.effort")} value={t("agentSwitch.defaultModel")} />
+										<OptionMenuSubTrigger disabled className="opacity-50" label="Effort" value="Default" />
 									</OptionMenuSub>
 								) : null}
 								{agentSwitch.account && !pending && agentSwitch.account.options.length > 0 ? <AccountRows account={agentSwitch.account} /> : null}
 							</div>
 							{settable && !waiting && (source.fast !== undefined || source.thinking !== undefined) ? (
 								<div className={DIVIDER}>
-									<ToggleRow label={t("agentSwitch.fastMode")} checked={source.fast} onChange={source.onToggleFast} />
-									<ToggleRow label={t("agentSwitch.thinking")} checked={source.thinking} onChange={source.onToggleThinking} />
+									<ToggleRow label="Fast mode" checked={source.fast} onChange={source.onToggleFast} />
+									<ToggleRow label="Thinking" checked={source.thinking} onChange={source.onToggleThinking} />
 								</div>
 							) : null}
 							{extras && !pending ? <div className={DIVIDER}>{extras}</div> : null}
@@ -554,7 +550,7 @@ export function AgentModelPicker({
 									<AutoCompactRow
 										value={pending?.autoCompactWindow}
 										onChange={(value) => pending && onPendingChange({ ...pending, autoCompactWindow: value })}
-										title={t("agentSwitch.autoCompactHint")}
+										title="When Claude Code compacts the conversation on its own."
 									/>
 								</div>
 							) : null}
@@ -568,11 +564,10 @@ export function AgentModelPicker({
 }
 
 function AccountRows({ account }: { account: AccountChoice }) {
-	const { t } = useTranslation();
 	const chosen = account.options.find((option) => option.id === account.value);
 	return (
 		<OptionMenuSub closeOnSelect>
-			<OptionMenuSubTrigger disabled={account.disabled} className={account.disabled ? "opacity-50" : undefined} label={t("settings.agentAccounts.sessionAccount")} value={chosen?.label ?? ""} />
+			<OptionMenuSubTrigger disabled={account.disabled} className={account.disabled ? "opacity-50" : undefined} label="Account" value={chosen?.label ?? ""} />
 			<OptionMenuSubContent scrollable className={SUB_CLASS}>
 				<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 					{account.options.map((option) => (
@@ -621,7 +616,6 @@ function otherAgentSource(
 	catalog: AgentModelCatalog["models"] | undefined,
 	pending: PendingAgentSwitch | undefined,
 	onPick: (next: PendingAgentSwitch) => void,
-	t: TFunction,
 ): PickerSource {
 	const listed = (catalog ?? [])
 		.filter((model) => !/^\[|\s/.test(model.id))
@@ -649,7 +643,7 @@ function otherAgentSource(
 	const keep = { harness, model: pending?.model, modelLabel: pending?.modelLabel, shownEffort: defaultEffort, fastMode: fastOn || undefined, autoCompactWindow: pending?.autoCompactWindow };
 	return {
 		// The plain row is only for an agent that lists no models.
-		models: listed.length > 0 ? listed : [{ id: "", label: t("agentSwitch.defaultModel") }],
+		models: listed.length > 0 ? listed : [{ id: "", label: "Default" }],
 		modelId: chosen,
 		modelLabel: pending?.modelLabel ?? agentLabel(harness),
 		onPickModel: (id) => {
@@ -664,7 +658,7 @@ function otherAgentSource(
 			});
 		},
 		efforts: [
-			...levels.map((value) => ({ value, label: formatEffortLabel(value, t) })),
+			...levels.map((value) => ({ value, label: formatEffortLabel(value) })),
 			...(offersUltracode ? [{ value: "ultracode", label: "Ultracode" }] : []),
 		],
 		effort: offersUltracode && pending?.ultracode ? "ultracode" : pending?.effort ?? defaultEffort,
@@ -707,7 +701,6 @@ const SearchRow = memo(function SearchRow({ row, optionId, active, searchActive,
 
 /** One agent's model list, with search on a long one and a star on each row. */
 function ModelRows({ source, harness, hostId }: { source: PickerSource; harness: string; hostId?: string }) {
-	const { t } = useTranslation();
 	const favorites = useModelFavorites(hostId);
 	return (
 		<ModelMenuChoices
@@ -740,7 +733,7 @@ function ModelRows({ source, harness, hostId }: { source: PickerSource; harness:
 									<span className="block whitespace-normal text-[10px] text-muted-foreground">{model.unavailableReason}</span>
 								</span>
 							) : <span className="min-w-0 truncate">{model.label}</span>}
-							{model.hint ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+							{model.hint ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{model.hint === "default" ? "Default" : model.hint}</span> : null}
 							{model.id ? (() => {
 								const starredAs = favorites.find((entry) => entry.harness === harness && (entry.row === model.id || model.aliases?.includes(entry.row)));
 								// Unstarring removes the favourite as it was saved, under whichever id.
@@ -771,13 +764,12 @@ function favoriteFor(harness: string, model: PickerModel, chosen: PickerSource |
 
 /** The star at the end of a model row. It shows on hover, and stays once starred. */
 function FavoriteStar({ starred, onToggle, className }: { starred: boolean; onToggle: () => void; className?: string }) {
-	const { t } = useTranslation();
 	return (
 		<span
 			role="button"
 			tabIndex={-1}
-			aria-label={starred ? t("agentSwitch.removeFavourite") : t("agentSwitch.addFavourite")}
-			title={starred ? t("agentSwitch.removeFavourite") : t("agentSwitch.addFavourite")}
+			aria-label={starred ? "Remove from favourites" : "Add to favourites"}
+			title={starred ? "Remove from favourites" : "Add to favourites"}
 			// Starring must not also pick the model.
 			onPointerDown={(event) => event.stopPropagation()}
 			onPointerUp={(event) => event.stopPropagation()}
@@ -808,7 +800,6 @@ export function DismissButton({ label, onClick, disabled, className }: { label: 
 export function ComposerErrorNotice(
 	{ title, message, onDismiss, dismissLabel, details }: { title: string; message: string; onDismiss: () => void; dismissLabel?: string; details?: string },
 ) {
-	const { t } = useTranslation();
 	return (
 		<div
 			role="alert"
@@ -821,7 +812,7 @@ export function ComposerErrorNotice(
 				<p className="break-words text-muted-foreground">{message}</p>
 				<ErrorDetails details={details} />
 			</div>
-			<DismissButton label={dismissLabel ?? t("agentSwitch.dismiss")} onClick={onDismiss} />
+			<DismissButton label={dismissLabel ?? "Dismiss"} onClick={onDismiss} />
 		</div>
 	);
 }
@@ -838,11 +829,10 @@ const AUTO_COMPACT_CHOICES = [{ value: undefined, label: "Auto" }, { value: "200
 
 /** A menu row: where Claude Code compacts on its own. */
 export function AutoCompactRow({ value, disabled, onChange, title }: AutoCompactControl & { title: string }) {
-	const { t } = useTranslation();
 	return (
 		<div className="flex h-9 items-center gap-2 px-3 text-xs" title={title}>
-			<span className="text-muted-foreground">{t("agentSwitch.autoCompact")}</span>
-			<span role="radiogroup" aria-label={t("agentSwitch.autoCompact")} className="ml-auto flex rounded-md bg-interactive-active p-0.5">
+			<span className="text-muted-foreground">Auto-compact</span>
+			<span role="radiogroup" aria-label="Auto-compact" className="ml-auto flex rounded-md bg-interactive-active p-0.5">
 				{AUTO_COMPACT_CHOICES.map((choice) => (
 					<Pressable
 						key={choice.label}
@@ -855,7 +845,7 @@ export function AutoCompactRow({ value, disabled, onChange, title }: AutoCompact
 							value === choice.value ? "bg-settings-menu text-foreground" : "text-muted-foreground hover:text-foreground",
 						)}
 					>
-						{choice.value ? choice.label : t("agentSwitch.autoCompactAuto")}
+						{choice.value ? choice.label : "Auto"}
 					</Pressable>
 				))}
 			</span>

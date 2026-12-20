@@ -17,7 +17,6 @@ import {
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSessionDefaults } from "../../thin-client/renderer/session-preferences";
-import { useTranslation } from "react-i18next";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -184,7 +183,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	projectId?: string;
 	hostId?: string;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
@@ -306,13 +304,13 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				});
 				if (error) {
 					throw new TaskCreateError(
-						apiErrorMessage(error, t("newTask.unableToStart")),
+						apiErrorMessage(error, "Unable to start task"),
 						apiErrorCode(error),
 						error.details,
 						response?.status,
 					);
 				}
-				if (!data?.workerId) throw new Error(t("newTask.noSession"));
+				if (!data?.workerId) throw new Error("Task creation returned no session");
 				return data.workerId;
 			} catch (err) {
 				if (
@@ -327,10 +325,10 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 						// Preserve the launch error when opportunistic reconciliation fails.
 					}
 				}
-				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
+				throw err instanceof Error ? err : new Error("Unable to start task");
 			}
 		},
-		[hostId, queryClient, t],
+		[hostId, queryClient],
 	);
 
 	const createStandaloneTask = useCallback(
@@ -359,15 +357,15 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				},
 			});
 			if (error) {
-				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details);
+				throw new TaskCreateError(apiErrorMessage(error, "Unable to start task"), apiErrorCode(error), error.details);
 			}
-			if (!data?.session.id) throw new Error(t("newTask.noSession"));
+			if (!data?.session.id) throw new Error("Task creation returned no session");
 			return data.session.id;
 			} catch (err) {
-				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
+				throw err instanceof Error ? err : new Error("Unable to start task");
 			}
 		},
-		[hostId, t, taskParentId, taskAgentName],
+		[hostId, taskParentId, taskAgentName],
 	);
 
 	const createTask = useCallback(
@@ -384,7 +382,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				params: { path: { id: projectId ?? "" } },
 			});
 			if (apiError) throw apiErrorException(apiError);
-			if (data?.status !== "ok") throw new Error(t("newTask.configUnavailable"));
+			if (data?.status !== "ok") throw new Error("Project config is unavailable.");
 			return data.project as Project;
 		},
 	});
@@ -500,7 +498,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const revalidationWarning = revalidationQuery.isError
 		? revalidationQuery.error instanceof Error
 			? revalidationQuery.error.message
-			: t("settings.models.validateFailed")
+			: "Could not validate cached models."
 		: undefined;
 	const modelWarningText =
 		revalidationWarning ??
@@ -508,7 +506,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		(localModelCatalogQuery.isError
 			? localModelCatalogQuery.error instanceof Error
 				? localModelCatalogQuery.error.message
-				: t("settings.models.loadFailed")
+				: "Could not load models."
 			: undefined);
 	const modelAuthIssue = revalidationWarning === undefined ? modelCatalogAuthIssue(localCatalog) : undefined;
 	useModelCatalogAuthRecovery(selectedAgent, hostId, modelAuthIssue);
@@ -661,17 +659,17 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		(isStandalone || projectQuery.data !== undefined) &&
 		(!hostId || (agentsQuery.isSuccess && settings !== undefined));
 	const standaloneAgentError = selectedAgent === ""
-		? agentsQuery.error instanceof Error ? agentsQuery.error.message : agentsQuery.isSuccess ? t("newTask.noReadyAgent") : undefined
+		? agentsQuery.error instanceof Error ? agentsQuery.error.message : agentsQuery.isSuccess ? "No agent is ready. Set one up in Settings." : undefined
 		: undefined;
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = missingSource ? t("taskGroup.sourceMissing")
-		: refreshed?.pending ? t("taskGroup.changed")
-		: includeTask && !taskGroup ? t("taskGroup.choose")
-		: !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
+	const remoteLoadError = missingSource ? "The original task no longer exists."
+		: refreshed?.pending ? "This group changed. Review your selection."
+		: includeTask && !taskGroup ? "Choose a group for the related task."
+		: !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? "Host is offline. Check its address and password." :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
-			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
+			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? "No agent is ready on this host. Configure one there first." : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
 
 		const refreshed = await refreshAgentModels(selectedAgent, hostId);
@@ -718,7 +716,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, retryPending, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
-		if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
+		if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? "Unable to start task");
 
 		setIsSubmitting(true);
 		setError(undefined);
@@ -748,7 +746,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
    if (launchWorkflow.taskType === "pr_review" && !brief.trim()) throw new Error("Enter a review brief.");
    const requestedGroup = replay ? replay.taskGroup : taskGroup;
    if ((includeTask && !requestedGroup) || (requestedGroup && (taskParentId || isStandalone))) {
-    throw new TaskCreateError(t("taskGroup.choose"),"TASK_GROUP_REQUIRED");
+    throw new TaskCreateError("Choose a group for the related task.","TASK_GROUP_REQUIRED");
    }
    const request: CreateTaskInput = {
     ...(requestedGroup ? {taskGroup:requestedGroup} : {}),
@@ -796,10 +794,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				} catch (retryErr) {
 					if (!(retryErr instanceof TaskCreateError) || retryErr.code !== "MODEL_CAPABILITIES_UNAVAILABLE") throw retryErr;
 					throw new TaskCreateError(
-						t("newTask.modelCheckUnavailable", {
-							agent: selectedAgentLabel,
-							defaultValue: "Couldn't confirm {{agent}}'s models right now. Try again in a moment.",
-						}),
+						`Couldn't confirm ${selectedAgentLabel}'s models right now. Try again in a moment.`,
 						retryErr.code,
 						undefined,
 						retryErr.status,
@@ -831,18 +826,18 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			);
 			// A page that has since left this preparation no longer offers it for a retry.
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
-			let message = err instanceof Error ? err.message : t("newTask.unableToStart");
+			let message = err instanceof Error ? err.message : "Unable to start task";
 			if (err instanceof TaskCreateError) {
 				if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
 					// Only a definitive refusal may replace the route snapshot. An
 					// uncertain send still owns its original request ID and selection.
-					message = t("taskGroup.changed");
+					message = "This group changed. Review your selection.";
 					const selection = replay ? replay.taskGroup : taskGroup;
 					const updated = await refreshGroupSelection(queryClient, { hostId, projectId },
 						source && selection?.includeTaskId === source.sourceId ? source : undefined,
 					).catch(() => undefined);
 					if (updated !== undefined && selection) {
-						if (updated === null) message = t("taskGroup.sourceMissing");
+						if (updated === null) message = "The original task no longer exists.";
 						setReview({ scope: groupScope, pending: true, source: updated });
 						setChoice({ scope: groupScope, group: updated?.group ?? selection.group });
 					}
@@ -851,27 +846,27 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 						if (catalogUsesModes) setMode(catalogDefaultOption);
 						else setModel(catalogDefaultOption);
 						setModelTouched(true);
-						message = t("newTask.savedModelUnsupported", { defaultValue: "The saved model is unavailable. The agent default is selected. Review it and start again." });
-					} else message = t("newTask.selectedModelUnsupported", { defaultValue: "The selected model is unavailable. Choose another model before starting." });
+						message = "The saved model is unavailable. The agent default is selected. Review it and start again.";
+					} else message = "The selected model is unavailable. Choose another model before starting.";
 				} else if (err.code === "UNSUPPORTED_EFFORT") {
 					if (!effortTouched) {
 						setEffort(effortModel?.defaultEffort ?? "");
 						setEffortTouched(true);
-						message = t("newTask.savedEffortUnsupported", { defaultValue: "The saved effort is unavailable. The agent default is selected. Review it and start again." });
-					} else message = t("newTask.selectedEffortUnsupported", { defaultValue: "The selected effort is unavailable. Choose another level before starting." });
+						message = "The saved effort is unavailable. The agent default is selected. Review it and start again.";
+					} else message = "The selected effort is unavailable. Choose another level before starting.";
 				} else if (err.code === "AGENT_BINARY_NOT_FOUND") {
 					setErrorAction("install-agent");
-					message = t("newTask.agentNotInstalled", { defaultValue: "This agent is not installed. Open Agent Harnesses settings to install it, then try again." });
+					message = "This agent is not installed. Open Agent Harnesses settings to install it, then try again.";
 				} else if (err.code === "DEFAULT_BRANCH_UNRESOLVED") {
-					message = t("newTask.branchUnresolved", { defaultValue: "Choose a base branch in project settings, then start again." });
+					message = "Choose a base branch in project settings, then start again.";
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
 					setErrorAction("choose-branch");
 					message = err.message;
 				} else if (err.code === "BRANCH_CHECKED_OUT_ELSEWHERE") {
 					if (!isStandalone) {
 						setErrorAction("choose-branch");
-						message = t("newTask.branchInUse", { defaultValue: "That branch is open in another worktree. Choose a new branch to start this task." });
-					} else message = t("newTask.branchInUseElsewhere", { defaultValue: "That branch is open elsewhere. Choose another project or try again later." });
+						message = "That branch is open in another worktree. Choose a new branch to start this task.";
+					} else message = "That branch is open elsewhere. Choose another project or try again later.";
 				}
 			}
 			setError(message);
@@ -948,11 +943,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	const chatModels = useMemo<ChatModel[]>(() => catalogModels.map((item) => ({
 		id: item.id,
-		displayName: item.id === "auto" ? t("settings.models.autoRouteLabel") : catalogUsesModes ? modelChoiceLabel(item) : item.label,
+		displayName: item.id === "auto" ? "Auto" : catalogUsesModes ? modelChoiceLabel(item) : item.label,
 		default: Boolean(item.isDefault),
 		efforts: item.efforts,
 		defaultEffort: item.defaultEffort,
-	})), [catalogModels, catalogUsesModes, t]);
+	})), [catalogModels, catalogUsesModes]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
 		reasoningEffort: showEffort ? effectiveEffort || undefined : undefined,
@@ -1043,12 +1038,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
-			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agent Harnesses" }),
+			label: "Open Agent Harnesses",
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), preserveProject: true }),
 		} : errorAction === "choose-branch" ? {
-			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
+			label: "Choose new branch",
 			input: {
-				label: t("newTask.newBranchPrompt", { defaultValue: "New branch name" }),
+				label: "New branch name",
 				value: branchDraft,
 				onChange: setBranchDraft,
 			},
@@ -1057,7 +1052,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				setBranchOverride(branchDraft.trim());
 				setErrorAction(undefined);
 				setError(undefined);
-				setStatus(t("newTask.newBranchReady", { branch: branchDraft.trim(), defaultValue: "Branch {{branch}} selected for your next task." }));
+				setStatus(`Branch ${branchDraft.trim()} selected for your next task.`);
 			},
 		} : undefined,
 		remoteLoadError,
@@ -1065,11 +1060,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		modelWarningRetries,
 		fallbackAction,
 		fallbackLabel: fallbackAction === "bypass-permissions"
-			? t("newTask.startWithoutApprovals", { defaultValue: "Start without approvals" })
-			: t("newTask.createAsTui"),
+			? "Start without approvals"
+			: "Create as Terminal UI",
 		agent: {
-			label: t("newTask.agent"),
-			placeholder: t("newTask.selectAgent"),
+			label: "Agent",
+			placeholder: "Select agent",
 			value: selectedAgent,
 			agents: agentCatalog?.agents,
 			disabled:
@@ -1153,13 +1148,12 @@ export function TaskComposer({
 	autoFocusTitle,
 	createLabel,
 }: TaskComposerProps) {
-	const { t } = useTranslation();
 	const taskPlaceholder = useMemo(() => {
-		const placeholders = t("newTask.taskPlaceholders" as never, { returnObjects: true }) as string[];
+		const placeholders = ["Go through the backend files and let me know if there is any dead code in there","Set up a GitHub Actions workflow that runs tests on every pull request","Refactor the authentication module to use JWT tokens instead of sessions","Write unit tests for the payment processing service","Find and fix the memory leak in the WebSocket connection handler","Add rate limiting to the public API endpoints","Migrate the database schema to support multi-tenancy","Review the frontend bundle size and suggest optimizations","Document all public API endpoints with OpenAPI annotations","Add error boundaries to the React component tree and improve error messages","Investigate why the nightly build is 40% slower than last week","Replace the deprecated library usages flagged in the latest audit","Implement dark mode support across all UI components","Profile the database queries on the dashboard page and add missing indexes","Set up structured logging with correlation IDs across all services"] as string[];
 		return Array.isArray(placeholders)
 			? (placeholders[Math.floor(Math.random() * placeholders.length)] ?? "")
 			: "";
-	}, [t]);
+	}, []);
 	const task = useTaskLaunch({ projectId, hostId });
 	const [isPromptDirty, setIsPromptDirty] = useState(false);
 	const isDirty = isPromptDirty || task.isDirty;
@@ -1199,14 +1193,14 @@ export function TaskComposer({
 			canSubmit={task.canSubmit}
 			onPromptChange={handlePromptChange}
 			labels={{
-				addFile: t("newTask.addFile"),
-				effort: t("settings.models.effort"),
+				addFile: "Add file",
+				effort: "Effort",
 				fallbackAction: task.fallbackLabel,
-				removeFile: (name) => t("newTask.removeFile", { name }),
-				runsWith: t("newTask.runsWith"),
-				start: createLabel ?? t("newTask.start"),
-				starting: t("newTask.starting"),
-				task: t("newTask.task"),
+				removeFile: (name) => `Remove ${name}`,
+				runsWith: "Runs with",
+				start: createLabel ?? "Start task",
+				starting: "Starting...",
+				task: "Task",
 				taskPlaceholder,
 			}}
 			agent={task.agent}
@@ -1235,12 +1229,11 @@ export function TaskComposer({
 const APPROVAL_MODES: ApprovalMode[] = ["default", "accept-edits", "auto", "bypass-permissions"];
 
 function DesktopAgentControl({ hostId, ...control }: TaskComposerAgentControl & { hostId?: string }) {
-	const { t } = useTranslation();
 	return (
 		<RequiredAgentField
 			{...control}
 			hostId={hostId}
-			managementLabel={t("agentSelector.manage").replace(/[.…]+$/u, "")}
+			managementLabel={"Manage agents…".replace(/[.…]+$/u, "")}
 			variant="chip"
 			triggerClassName="composer-toolbar-option w-fit"
 			contentClassName={COMPOSER_MENU_WIDTH}

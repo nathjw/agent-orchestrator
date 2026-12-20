@@ -1,4 +1,3 @@
-import { appI18n } from "../../i18n/instance";
 import { isSessionLink } from "../../lib/session-links";
 import { isWebLink } from "../../lib/external-link-policy";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
@@ -7,35 +6,34 @@ export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled
 
 export type ActivityDisplayDescriptor = {
 	label: string;
-	labelKey: string;
 	state: ActivityDisplayState;
 	batchPolicy: "ordinary" | "boundary";
 	href?: string;
-	linkLabelKey?: "chat.action.openSession" | "chat.action.openPullRequest";
+	linkLabel?: "Open session" | "Open pull request";
 	operationId?: string;
 	ariaLabel: string;
 };
 
 const ACTION_LABELS = {
-	"session.spawned": "chat.action.session.spawned",
-	"session.terminated": "chat.action.session.terminated",
-	"session.renamed": "chat.action.session.renamed",
-	"session.restored": "chat.action.session.restored",
-	"session.agent_switched": "chat.action.session.agent_switched",
-	"pull_request.claimed": "chat.action.pull_request.claimed",
-	"pull_request.created": "chat.action.pull_request.created",
+	"session.spawned": "Spawned an agent",
+	"session.terminated": "Terminated an agent",
+	"session.renamed": "Renamed a session",
+	"session.restored": "Restored a session",
+	"session.agent_switched": "Switched the agent",
+	"pull_request.claimed": "Claimed a pull request",
+	"pull_request.created": "Created a pull request",
 } as const;
 
 type AOActionName = keyof typeof ACTION_LABELS;
 
-const COUNT_KEYS = {
-	"session.spawned": "chat.action.count.session.spawned",
-	"session.terminated": "chat.action.count.session.terminated",
-	"session.renamed": "chat.action.count.session.renamed",
-	"session.restored": "chat.action.count.session.restored",
-	"session.agent_switched": "chat.action.count.session.agent_switched",
-	"pull_request.claimed": "chat.action.count.pull_request.claimed",
-	"pull_request.created": "chat.action.count.pull_request.created",
+const ACTION_COUNTS = {
+	"session.spawned": (count: number) => `Spawned ${count} agents`,
+	"session.terminated": (count: number) => `Terminated ${count} agents`,
+	"session.renamed": (count: number) => `Renamed ${count} sessions`,
+	"session.restored": (count: number) => `Restored ${count} sessions`,
+	"session.agent_switched": (count: number) => `Switched the agent ${count} times`,
+	"pull_request.claimed": (count: number) => `Claimed ${count} pull requests`,
+	"pull_request.created": (count: number) => `Created ${count} pull requests`,
 } as const;
 
 export function isAOActionName(value: string): value is AOActionName {
@@ -51,8 +49,8 @@ export function summarizeAOActions(activities: ConversationActivity[]): string {
 	const names = activities.map(aoActionName);
 	const action = names[0] ?? "";
 	if (isAOActionName(action) && names.every((name) => name === action)) {
-		if (names.length === 1) return appI18n.t(ACTION_LABELS[action]);
-		return appI18n.t(COUNT_KEYS[action], { count: names.length });
+		if (names.length === 1) return ACTION_LABELS[action];
+		return ACTION_COUNTS[action](names.length);
 	}
 	const counts = new Map<string, number>();
 	for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -63,10 +61,10 @@ export function summarizeAOActions(activities: ConversationActivity[]): string {
 		seen.add(name);
 		const count = counts.get(name) ?? 1;
 		if (isAOActionName(name)) {
-			parts.push(count === 1 ? appI18n.t(ACTION_LABELS[name]) : appI18n.t(COUNT_KEYS[name], { count }));
+			parts.push(count === 1 ? ACTION_LABELS[name] : ACTION_COUNTS[name](count));
 			continue;
 		}
-		parts.push(count === 1 ? appI18n.t("chat.action.unknown") : appI18n.t("chat.action.performed", { count }));
+		parts.push(count === 1 ? "ao action" : `Performed ${count} ao actions`);
 	}
 	return parts.join(" · ");
 }
@@ -75,19 +73,17 @@ export function describeConversationActivity(activity: ConversationActivity): Ac
 	if (activity.activityKind !== "ao_action") return undefined;
 	const action = aoActionName(activity);
 	const known = isAOActionName(action);
-	const labelKey = known ? ACTION_LABELS[action] : "chat.action.unknown";
-	const label = appI18n.t(labelKey);
+	const label = known ? ACTION_LABELS[action] : "ao action";
 	const href = safeActionHref(activity.detail?.href);
 	const state = displayState(activity.status);
 	const operationId = text(activity.detail?.operationId);
 	const ariaLabel = [label, statusLabel(state), text(activity.detail?.displayName)].filter(Boolean).join(", ");
 	return {
 		label,
-		labelKey,
 		state,
 		batchPolicy: "ordinary",
 		href,
-		linkLabelKey: href ? (isSessionLink(href) ? "chat.action.openSession" : "chat.action.openPullRequest") : undefined,
+		linkLabel: href ? (isSessionLink(href) ? "Open session" : "Open pull request") : undefined,
 		operationId,
 		ariaLabel,
 	};
@@ -121,7 +117,7 @@ export function actionDetailLines(activity: ConversationActivity): string[] {
 	if (descriptor) lines.push(statusLabel(descriptor.state));
 	const error = text(detail.error);
 	if (error && detail.action === "session.agent_switched") {
-		lines.push(appI18n.t("agentSwitch.switchFailed"));
+		lines.push("Agent switch failed");
 	} else if (error) lines.push(error);
 	return lines;
 }
@@ -149,19 +145,19 @@ function displayState(status: ActivityStatus): ActivityDisplayState {
 function statusLabel(state: ActivityDisplayState): string {
 	switch (state) {
 		case "running":
-			return appI18n.t("chat.action.status.running");
+			return "Running";
 		case "success":
-			return appI18n.t("chat.action.status.completed");
+			return "Completed";
 		case "failed":
-			return appI18n.t("chat.action.status.failed");
+			return "Failed";
 		case "cancelled":
-			return appI18n.t("chat.action.status.cancelled");
+			return "Cancelled";
 		case "recovered":
-			return appI18n.t("chat.action.status.recovered");
+			return "Recovered";
 		case "pending":
-			return appI18n.t("chat.action.status.pending");
+			return "Pending";
 		default:
-			return appI18n.t("chat.action.status.pending");
+			return "Pending";
 	}
 }
 

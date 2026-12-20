@@ -1,7 +1,7 @@
+import { roleLabels } from "./ProjectRolePermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Switch } from "../ui/switch";
-import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
@@ -49,7 +49,6 @@ export function AgentModelField({
 	keepDefaultSelection?: boolean;
 	roleLabel?: string;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const query = useQuery(agentModelsQueryOptions(agentId, hostId));
 	const catalog: AgentModelCatalog | undefined = query.data;
@@ -78,11 +77,12 @@ export function AgentModelField({
 		else onModelChange(presetDefault.id);
 	}, [presetDefault?.id, isMode, onModeChange, onModelChange]);
 
-	const label = roleLabel ? `${roleLabel} ${isMode ? "mode" : "model"}` : t(`settings.models.${role}${isMode ? "Mode" : "Model"}`);
+	const modelRole = roleLabel || (role === "orchestrator" ? "Orchestrator" : roleLabels[role]);
+	const label = `${modelRole} ${isMode ? "mode" : "model"}`;
 	const warning =
-		(revalidationQuery.isError ? (revalidationQuery.error instanceof Error ? revalidationQuery.error.message : t("settings.models.validateFailed")) : undefined) ??
+		(revalidationQuery.isError ? (revalidationQuery.error instanceof Error ? revalidationQuery.error.message : "Could not validate cached models.") : undefined) ??
 		catalog?.warning ??
-		(query.isError ? (query.error instanceof Error ? query.error.message : t("settings.models.loadFailed")) : undefined);
+		(query.isError ? (query.error instanceof Error ? query.error.message : "Could not load models.") : undefined);
 
 	if (variant === "task") {
 		return <>
@@ -119,10 +119,10 @@ export function AgentModelField({
 			return (
 				<>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
-						<span className="text-settings-muted">{t("settings.models.autoRouteLabel")}</span>
+						<span className="text-settings-muted">Auto</span>
 						<EffortPicker label={label} value={shownMode} choices={options} triggerClassName="w-fit" triggerVariant={triggerVariant} onChange={selectMode}
-							followLabel={defaultListed ? undefined : t("settings.models.agentDefaultMode")}
-							footer={!defaultListed && selectedMode ? <OptionMenuItem onSelect={() => { onModeChange(""); onModelChange(""); }}>{t("settings.models.useAgentMode")}</OptionMenuItem> : undefined} />
+							followLabel={defaultListed ? undefined : "Agent default"}
+							footer={!defaultListed && selectedMode ? <OptionMenuItem onSelect={() => { onModeChange(""); onModelChange(""); }}>Use agent mode</OptionMenuItem> : undefined} />
 					</div>
 					{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} />}
 				</>
@@ -136,8 +136,8 @@ export function AgentModelField({
 							aria-label={label}
 							value={selectedMode || defaultMode || ""}
 							options={options}
-							placeholder={t("settings.models.modeNotReported")}
-							action={selectedMode && !defaultMode ? { label: t("settings.models.useAgentMode"), onSelect: () => onModeChange("") } : undefined}
+							placeholder="Mode not reported"
+							action={selectedMode && !defaultMode ? { label: "Use agent mode", onSelect: () => onModeChange("") } : undefined}
 							triggerClassName="w-fit" triggerVariant={triggerVariant}
 							disabled={options.length === 0 && !(selectedMode && !defaultMode)}
 							onChange={(value) => {
@@ -154,7 +154,7 @@ export function AgentModelField({
 
 	const models = offeredModels.map((item) => ({
 		...item,
-		label: item.id === "auto" ? t("settings.models.autoRouteLabel") : agentModelDisplayLabel(agentId, item.label),
+		label: item.id === "auto" ? "Auto" : agentModelDisplayLabel(agentId, item.label),
 	}));
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -200,7 +200,7 @@ export function AgentModelField({
 					effort,
 					onEffortChange,
 					onValidityChange,
-					roleLabel: roleLabel ?? t(`settings.models.${role}Role`),
+					roleLabel: roleLabel ?? roleLabels[role],
 				}}
 			/>
 			{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} />}
@@ -209,16 +209,12 @@ export function AgentModelField({
 }
 
 export function ProjectAutoReviewToggle({ checked, onCheckedChange, description }: { checked: boolean; onCheckedChange: (checked: boolean) => void; description?: string }) {
-	const { t } = useTranslation();
-	return <ProjectToggleRow id="project-auto-review" label={t("settings.project.autoReviewToggle")} description={description ?? t("settings.project.autoReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+	return <ProjectToggleRow id="project-auto-review" label="Auto review PRs" description={description ?? "When enabled, new worker sessions will automatically review their pull requests. This can still be toggled per session after spawn."} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
 export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
-	const { t } = useTranslation();
-	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+	return <ProjectToggleRow id="project-workers-request-review" label="Workers request a built-in review" description="When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one." checked={checked} onCheckedChange={onCheckedChange} />;
 }
-
-
 
 function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	return (

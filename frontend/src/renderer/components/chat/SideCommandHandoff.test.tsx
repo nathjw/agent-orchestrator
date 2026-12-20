@@ -90,7 +90,7 @@ it("reports an oversized recovered draft outside the React state updater", async
 	const references = Array.from({ length: 25 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index}`, role: "assistant" }));
 	drafts.set("destination-1", JSON.stringify({ ...emptySideChatDraft(), references }));
 	await act(async () => {
-		await expect(hook.result.current.create({ ...references[0], id: "twenty-sixth", text: "another quote" })).rejects.toThrow("chat.draft.annotationLimit");
+		await expect(hook.result.current.create({ ...references[0], id: "twenty-sixth", text: "another quote" })).rejects.toThrow("You can attach up to 25 annotations. Remove one before adding another.");
 	});
 	expect(hook.result.current.activeId).toBe("source");
 	expect(JSON.parse(drafts.get("destination-1")!).references).toEqual(references);
@@ -216,7 +216,6 @@ it.each(["/btw explain files", "/btw"])("retains %s if its destination has anoth
 	expect(JSON.parse(drafts.get("source")!).pendingCommand.accepted).not.toBe(true);
 });
 
-
 it.each([404,409,500])("cancels a handoff rejected by destination HTTP %i without sending or recreating",async status=>{
  const hook=await setup();
  const original=post.getMockImplementation()!;
@@ -310,7 +309,6 @@ it("provides accessible cancellation next to retry and explains uncertain delive
  view.unmount();
 });
 
-
 it.each(["close","unmount"])("does not clear cancellation after source %s",async mode=>{
  const hook=await setup();loseSend=true;
  await act(async()=>{await hook.result.current.send("source","/btw explain files")});
@@ -335,14 +333,13 @@ it.each(["/side", "/side explain files"])("sends literal %s to the current side 
  expect(requests[0]).toMatchObject({text});
 });
 
-
 it("accepts 25 side-chat excerpts and refuses the 26th", async () => {
  const hook = await setup();
  for (let i = 0; i < 25; i++) {
   await act(async () => { await hook.result.current.addReference("source", { id: `ref-${i}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${i}`, role: "assistant" }); });
  }
  await act(async () => {
-  await expect(hook.result.current.addReference("source", { id: "extra", conversationId: "main", messageId: "answer", revision: 1, text: "extra quote", role: "assistant" })).rejects.toThrow("chat.draft.annotationLimit");
+  await expect(hook.result.current.addReference("source", { id: "extra", conversationId: "main", messageId: "answer", revision: 1, text: "extra quote", role: "assistant" })).rejects.toThrow("You can attach up to 25 annotations. Remove one before adding another.");
  });
  await act(async () => { await hook.result.current.send("source", "compare"); });
  expect(requests[0]).toMatchObject({ references: expect.any(Array) });

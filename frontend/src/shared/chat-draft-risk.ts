@@ -7,7 +7,7 @@ export const CHAT_DRAFT_BOUNDARY_KINDS = [
 
 export type ChatDraftBoundaryKind = (typeof CHAT_DRAFT_BOUNDARY_KINDS)[number];
 
-/** Resolved renderer translations, also used by Electron's native confirmation. */
+/** Warning text for Electron's native confirmation. */
 export type ChatDraftDialogCopy = {
 	title: string;
 	message: string;

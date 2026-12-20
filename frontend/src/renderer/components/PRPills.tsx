@@ -1,5 +1,4 @@
 import { ChevronDown, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, type LucideIcon } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { prCanMerge, prHasNoChecks, prRepositoryFromUrl, prRepositoryLabels } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
@@ -27,17 +26,17 @@ export function sortSessionPRs(prs: SessionPRSummary[]): SessionPRSummary[] {
 }
 
 /** The one fact a folded PR shows as its dot: what stands in its way, or that it is ready or done. */
-export function prStatusDot(pr: SessionPRSummary): { className: string; labelKey: "pr.card.mergeConflict" | "pr.card.checksFailing" | "pr.review.changesRequested" | "pr.card.readyToMerge" | "pr.card.checksPending" | "pr.card.reviewRequired" | "pr.state.merged" | "pr.state.closed" | "pr.state.draft" | "pr.state.open"; breathe?: boolean } {
-	if (pr.state === "merged") return { className: "bg-status-merged", labelKey: "pr.state.merged" };
-	if (pr.state === "closed") return { className: "bg-error", labelKey: "pr.state.closed" };
-	if (pr.state === "draft") return { className: "bg-passive", labelKey: "pr.state.draft" };
-	if (pr.mergeability.state === "conflicting") return { className: "bg-error", labelKey: "pr.card.mergeConflict" };
-	if (pr.ci.state === "failing") return { className: "bg-error", labelKey: "pr.card.checksFailing" };
-	if (pr.review.decision === "changes_requested") return { className: "bg-warning", labelKey: "pr.review.changesRequested" };
-	if (prCanMerge(pr, { noChecks: prHasNoChecks(pr) })) return { className: "bg-success", labelKey: "pr.card.readyToMerge" };
-	if (pr.ci.state === "pending") return { className: "bg-muted-foreground", labelKey: "pr.card.checksPending", breathe: true };
-	if (pr.review.decision === "review_required") return { className: "bg-passive", labelKey: "pr.card.reviewRequired" };
-	return { className: "bg-passive", labelKey: "pr.state.open" };
+export function prStatusDot(pr: SessionPRSummary): { className: string; label: string; breathe?: boolean } {
+	if (pr.state === "merged") return { className: "bg-status-merged", label: "merged" };
+	if (pr.state === "closed") return { className: "bg-error", label: "closed" };
+	if (pr.state === "draft") return { className: "bg-passive", label: "draft" };
+	if (pr.mergeability.state === "conflicting") return { className: "bg-error", label: "Merge conflict" };
+	if (pr.ci.state === "failing") return { className: "bg-error", label: "Checks failing" };
+	if (pr.review.decision === "changes_requested") return { className: "bg-warning", label: "Changes requested" };
+	if (prCanMerge(pr, { noChecks: prHasNoChecks(pr) })) return { className: "bg-success", label: "Ready to merge" };
+	if (pr.ci.state === "pending") return { className: "bg-muted-foreground", label: "Checks running", breathe: true };
+	if (pr.review.decision === "review_required") return { className: "bg-passive", label: "Review required" };
+	return { className: "bg-passive", label: "open" };
 }
 
 /**
@@ -54,7 +53,6 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 	prs: SessionPRSummary[];
 	showRepository?: boolean;
 }) {
-	const { t } = useTranslation();
 	usePRNoChecksClock(prs);
 	if (prs.length < 2) return null;
 	const sorted = sortSessionPRs(prs);
@@ -67,10 +65,10 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 	const branchKey = branchPR ? prFocusKey(branchPR) : undefined;
 	const repositoryLabels = prRepositoryLabels(prs);
 	return (
-		<div aria-label={t("pr.others.label")} className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs" data-testid="pr-pills" role="group">
+		<div aria-label="This session's pull requests" className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs" data-testid="pr-pills" role="group">
 			{shown.map((pr) => {
 				const dot = prStatusDot(pr);
-				const status = t(dot.labelKey);
+				const status = dot.label;
 				const pressed = prFocusKey(pr) === focusKey;
 				const branch = prFocusKey(pr) === branchKey;
 				// The repository comes from the PR, or from its URL when the PR doesn't say.
@@ -87,16 +85,16 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 						)}
 						key={prFocusKey(pr)}
 						onClick={() => onFocus(pr)}
-						title={`${fullRepository ? `${fullRepository} · ` : ""}${pr.title} · ${status}${branch ? ` · ${t("pr.others.checkedOut")}` : ""}`}
+						title={`${fullRepository ? `${fullRepository} · ` : ""}${pr.title} · ${status}${branch ? ` · checked out` : ""}`}
 						type="button"
 					>
 						<span aria-hidden="true" className={cn("size-dot-sm shrink-0 rounded-full", dot.className, dot.breathe && "animate-status-pulse")} />
 						{/* A long repository name gives way; the number always shows. */}
 						{repository ? <span className="min-w-0 shrink truncate font-medium">{repository}</span> : null}
-						<span className="shrink-0 font-medium">{t("pr.others.short", { number: pr.number })}</span>
+						<span className="shrink-0 font-medium">{`#${pr.number}`}</span>
 						{pr.title && !repository ? <span className="min-w-0 truncate">{pr.title}</span> : null}
 						{branch ? <GitBranch aria-hidden="true" className="size-icon-2xs shrink-0 text-passive" /> : null}
-						<span className="sr-only">, {status}{branch ? `, ${t("pr.others.checkedOut")}` : ""}</span>
+						<span className="sr-only">, {status}{branch ? `, checked out` : ""}</span>
 					</button>
 				);
 			})}
@@ -108,7 +106,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 							data-testid="pr-pills-earlier"
 							type="button"
 						>
-							{t("pr.others.earlier", { count: folded.length })}
+							{`+${folded.length} earlier`}
 							<ChevronDown aria-hidden="true" className="size-icon-2xs shrink-0" />
 						</button>
 					</DropdownMenuTrigger>
@@ -118,8 +116,8 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 							return (
 								<DropdownMenuItem className="min-w-0 gap-2" key={prFocusKey(pr)} onSelect={() => onFocus(pr)}>
 									<state.icon aria-hidden="true" className={cn("size-icon-sm shrink-0", state.className)} />
-									<span className="min-w-0 flex-1 truncate"><span className="font-medium">{t("pr.others.short", { number: pr.number })}</span> <span className="text-muted-foreground">{pr.title}</span></span>
-									<span className="shrink-0 text-micro text-passive">{t(prStatusDot(pr).labelKey)}</span>
+									<span className="min-w-0 flex-1 truncate"><span className="font-medium">{`#${pr.number}`}</span> <span className="text-muted-foreground">{pr.title}</span></span>
+									<span className="shrink-0 text-micro text-passive">{prStatusDot(pr).label}</span>
 								</DropdownMenuItem>
 							);
 						})}

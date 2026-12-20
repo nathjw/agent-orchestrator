@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { HarnessInUse } from "../../../lib/harness-installs";
 import { Pressable } from "../../ui/pressable";
 import { workspaceQueryKeyForHost } from "../../../hooks/useWorkspaceQuery";
@@ -16,7 +15,6 @@ export function HarnessSessionsDialog({ agentId, inUse, hostId, onOpenChange }: 
 	hostId?: string;
 	onOpenChange: (open: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const navigateToSession = useNavigateToSession();
 	const closeSettings = useUiStore((state) => state.closeSettings);
@@ -33,16 +31,16 @@ export function HarnessSessionsDialog({ agentId, inUse, hostId, onOpenChange }: 
 	};
 	return <ConfirmDialog
 		open={agentId !== null && inUse !== undefined}
-		title={t("settings.harness.sessionsUsingTitle", { agent })}
-		description={inUse?.starting ? t("settings.harness.inUseStarting", { agent })
-			: t("settings.harness.inUseBlocked", { count: inUse?.count ?? 0, agent })}
-		confirmLabel={t("settings.harness.sessionsUsingDone")}
-		cancelLabel={t("confirm.cancel")}
+		title={`Sessions using ${agent}`}
+		description={inUse?.starting ? `A ${agent} session is starting. Try again in a moment.`
+			: ((inUse?.count ?? 0) === 1 ? `${inUse?.count ?? 0} open session is using ${agent}. End or pause it before updating: the installer replaces files it needs while it runs.` : `${inUse?.count ?? 0} open sessions are using ${agent}. End or pause them before updating: the installer replaces files they need while they run.`)}
+		confirmLabel="Done"
+		cancelLabel="Cancel"
 		onConfirm={() => onOpenChange(false)}
 		onOpenChange={onOpenChange}
 	>
 		{inUse?.starting ? null : sessions.length === 0
-			? <p className="text-control text-settings-muted">{t("settings.harness.sessionsUsingUnavailable")}</p>
+			? <p className="text-control text-settings-muted">These sessions aren't listed here. Look in the sidebar for sessions using this harness.</p>
 			: <ul className="max-h-48 space-y-1 overflow-y-auto">
 				{sessions.map(({ session, projectId, projectName }) => <li key={session.id}>
 					<Pressable className="flex w-full items-baseline justify-between gap-3 rounded-md px-2 py-1 text-control hover:bg-muted" onClick={() => open(projectId, session.id)}>

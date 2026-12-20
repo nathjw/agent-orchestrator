@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { preparePresortedFileTreeInput, type GitStatus, type GitStatusEntry } from "@pierre/trees";
 import { FileTree as PierreFileTree, useFileTree } from "@pierre/trees/react";
 import {
@@ -16,7 +15,6 @@ import { Skeleton } from "./ui/skeleton";
 
 type DirectoryState = { key:string; requested:string[]; open:Set<string> };
 
-
 const ROW_HEIGHT = 28;
 
 /** Indent level and name width (%) of each stand-in row: a small tree, not a uniform block. */
@@ -27,10 +25,9 @@ const SKELETON_ROWS: ReadonlyArray<readonly [number, number]> = [[0, 26], [0, 34
  * so loading reads as the list arriving rather than a line of text in its corner.
  */
 export function FileTreeSkeleton() {
-	const { t } = useTranslation();
 	return (
 		<div aria-busy="true" className="flex flex-col px-3 pt-1" role="status">
-			<span className="sr-only">{t("files.loading")}</span>
+			<span className="sr-only">Loading files...</span>
 			{SKELETON_ROWS.map(([indent, width], index) => (
 				<div aria-hidden="true" className="flex items-center gap-2" key={index} style={{ height: ROW_HEIGHT, paddingLeft: indent * 16 }}>
 					<Skeleton className="size-4 shrink-0 rounded-sm" />
@@ -333,7 +330,6 @@ function WorkspaceFileTree({
 	onPrefetchPath?: (node: TreeNode) => void;
 	flushTop: boolean;
 }) {
-	const { t } = useTranslation();
 	const uiKey = `${sessionUiKey(sessionId, hostId)}:${JSON.stringify(source ?? {kind:"workspace"})}`;
  const snapshot = source?.kind === "snapshot";
 	const savedDirectories=useRef(new Map<string,DirectoryState>());
@@ -353,14 +349,14 @@ function WorkspaceFileTree({
 
 	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: snapshot || normalizedFilter.length === 0 });
 	const searchQuery = useQuery({
-		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId),
+		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, "Unable to search workspace files", hostId),
 		enabled: !snapshot && searchFilter.length > 0,
 	});
 
 	const requested = directories.key === uiKey ? directories.requested : [];
 	const directoryQueries = useQueries({
 		queries: requested.map((dir) => ({
-			...sessionWorkspaceTreeQueryOptions(sessionId, dir, t("files.error.loadWorkspaceTree"), hostId,source),
+			...sessionWorkspaceTreeQueryOptions(sessionId, dir, "Unable to load workspace tree", hostId,source),
 			enabled: normalizedFilter.length === 0 && directories.open.has(dir),
 		})),
 	});
@@ -391,10 +387,10 @@ function WorkspaceFileTree({
 		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
 			{isPending ? <FileTreeSkeleton /> : null}
 			{activeError ? (
-				<p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
+				<p className="p-3 text-xs text-error">{activeError.message || "Unable to load workspace tree"}</p>
 			) : null}
-			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
-   {isEmpty ? <p className="p-3 text-xs text-muted-foreground">{normalizedFilter ? t("files.explorer.noFilterMatches") : t("files.explorer.empty")}</p> : null}
+			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">Some paths are not shown. Narrow the filter to find more files.</p> : null}
+   {isEmpty ? <p className="p-3 text-xs text-muted-foreground">{normalizedFilter ? "No files match this filter." : "This folder is empty."}</p> : null}
 			{!isPending && !activeError && !isEmpty ? (
 				<PierreTreeSurface
 					data={data}
@@ -483,7 +479,6 @@ function PierreTreeSurface({
 	onSelectPath: (node: TreeNode) => void;
 	selectedPath: string | null;
 }) {
-	const { t } = useTranslation();
 	const entries = useMemo(() => flattenTreeNodes(data), [data]);
 	const entriesByPath = useMemo(() => new Map(entries.map((entry) => [entry.path, entry])), [entries]);
 	const prefetch = useTreePrefetch(entriesByPath, onPrefetchPath);
@@ -570,7 +565,7 @@ function PierreTreeSurface({
 			<PierreFileTree
 				onPointerMove={prefetch}
 				onFocusCapture={prefetch}
-				aria-label={t("files.explorer.tree")}
+				aria-label="File tree"
 				className="min-h-0 flex-1"
 				data-testid="workspace-file-tree"
 				id={id}
@@ -606,7 +601,6 @@ function ChangedFileTree({
 	selectedPath: string | null;
 	sessionId: string;
 }) {
-	const { t } = useTranslation();
 	const onSelectPathRef = useRef(onSelectPath);
 	onSelectPathRef.current = onSelectPath;
 
@@ -686,7 +680,7 @@ function ChangedFileTree({
 	if (files.length === 0) {
 		return (
 			<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5">
-				<p className="p-3 text-xs text-muted-foreground">{filterText.trim() ? t("files.noFilterMatches") : t("files.explorer.empty")}</p>
+				<p className="p-3 text-xs text-muted-foreground">{filterText.trim() ? "No changed files match this filter." : "This folder is empty."}</p>
 			</div>
 		);
 	}
@@ -696,7 +690,7 @@ function ChangedFileTree({
 			<PierreFileTree
 			onPointerMove={prefetch}
 			onFocusCapture={prefetch}
-				aria-label={t("files.explorer.tree")}
+				aria-label="File tree"
 				className="min-h-0 flex-1"
 				data-testid="changed-file-tree"
 				id={`changed-files-${sessionId}`}

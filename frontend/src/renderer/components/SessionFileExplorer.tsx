@@ -2,7 +2,6 @@ import { branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import {
 	FolderTree,
 	Folders,
@@ -92,7 +91,6 @@ export function SessionFileExplorer({
 	split: controlledSplit,
 	preview,
 }: SessionFileExplorerProps) {
-	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
@@ -130,7 +128,7 @@ export function SessionFileExplorer({
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
 
 	const filesQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
+		...sessionWorkspaceFilesQueryOptions(sessionId, "Unable to load workspace files", hostId),
 		refetchInterval: (query) => isMissingWorkspaceError(query.state.error)
 			? false : workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
 	});
@@ -272,16 +270,16 @@ export function SessionFileExplorer({
 	};
 	// In the preview + tree split the (already active) All-files tab doubles as
 	// the tree toggle, so the header doesn't carry two file-tree buttons.
-	const allFilesTabLabel = !showChanges && splitView ? (treeOpen ? t("files.hideFileTree") : t("files.showFileTree")) : t("files.allFiles");
+	const allFilesTabLabel = !showChanges && splitView ? (treeOpen ? "Hide file tree" : "Show file tree") : "Files";
 
 	const filterField = (
 		<label className={cn("relative min-w-0", filesTopbarHost ? "block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
-				aria-label={t("files.explorer.filter")}
+				aria-label="Filter files"
 				className="inspector-field-input pl-8"
 				onChange={(event) => {setFilter(event.target.value);filtersBySource.current.set(filterKey,event.target.value);}}
-				placeholder={t("files.explorer.filterPlaceholder")}
+				placeholder="Filter files"
 				value={filter}
 			/>
 		</label>
@@ -293,7 +291,7 @@ export function SessionFileExplorer({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={split ? t("files.unifiedDiff") : t("files.splitDiff")}
+							aria-label={split ? "Unified diff view" : "Split diff view"}
 							aria-pressed={split}
 							onClick={() => setLayout(!split)}
 							size="icon-sm"
@@ -303,14 +301,14 @@ export function SessionFileExplorer({
 							{split ? <Columns2 aria-hidden="true" className="size-icon-base" /> : <Rows3 aria-hidden="true" className="size-icon-base" />}
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
+					<TooltipContent side="bottom">{split ? "Unified diff view" : "Split diff view"}</TooltipContent>
 				</Tooltip>
 			) : null}
 			{showCollapse ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
+							aria-label={reviewAllCollapsed ? "Expand all files" : "Collapse all files"}
 							onClick={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}
 							size="icon-sm"
 							type="button"
@@ -319,7 +317,7 @@ export function SessionFileExplorer({
 							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-base" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-base" />}
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
+					<TooltipContent side="bottom">{reviewAllCollapsed ? "Expand all files" : "Collapse all files"}</TooltipContent>
 				</Tooltip>
 			) : null}
 		</>
@@ -333,7 +331,7 @@ export function SessionFileExplorer({
 			<TooltipTrigger asChild onFocus={(event) => { if (!event.currentTarget.matches(":focus-visible")) event.preventDefault(); }}>
 				{/* Sized and toned like the pinned top-bar buttons beside it. */}
 				<Button
-					aria-label={isMaximized ? t("common.returnToPanel") : t("common.maximize")}
+					aria-label={isMaximized ? "Return to panel" : "Maximize"}
 					className="shrink-0"
 					onClick={() => onToggleMaximized(!isMaximized)}
 					size="icon-sm"
@@ -347,7 +345,7 @@ export function SessionFileExplorer({
 					)}
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent side="bottom">{isMaximized ? t("common.returnToPanel") : t("common.maximize")}</TooltipContent>
+			<TooltipContent side="bottom">{isMaximized ? "Return to panel" : "Maximize"}</TooltipContent>
 		</Tooltip>
 	) : null;
 
@@ -396,11 +394,11 @@ export function SessionFileExplorer({
 		<>
 			{viewMenu}
 			{hasViewTabs ? (
-				<div aria-label={t("files.viewMode")} className="flex shrink-0 items-center gap-1" role="tablist">
+				<div aria-label="File view" className="flex shrink-0 items-center gap-1" role="tablist">
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
-								aria-label={t("files.reviewChanges")}
+								aria-label="Changes"
 								aria-selected={showChanges} data-active={showChanges} role="tab"
 								onClick={() => handleViewChange(true)}
 								size="icon-sm"
@@ -410,7 +408,7 @@ export function SessionFileExplorer({
 								<GitCompareArrows aria-hidden="true" className="size-icon-base" />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
+						<TooltipContent side="bottom">Changes</TooltipContent>
 					</Tooltip>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -433,7 +431,7 @@ export function SessionFileExplorer({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={treeOpen ? t("files.hideFileTree") : t("files.showFileTree")}
+							aria-label={treeOpen ? "Hide file tree" : "Show file tree"}
 							aria-pressed={treeOpen}
 							className="shrink-0"
 							onClick={() => setTreeOpen((open) => !open)}
@@ -444,14 +442,14 @@ export function SessionFileExplorer({
 							<FolderTree className="size-icon-base" aria-hidden="true" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{treeOpen ? t("files.hideFileTree") : t("files.showFileTree")}</TooltipContent>
+					<TooltipContent side="bottom">{treeOpen ? "Hide file tree" : "Show file tree"}</TooltipContent>
 				</Tooltip>
 			) : null}
 		</>
 	);
 
 	return (
-		<section className="relative flex h-full min-h-0 flex-col bg-background text-foreground" aria-label={t("files.sessionFiles")}>
+		<section className="relative flex h-full min-h-0 flex-col bg-background text-foreground" aria-label="Session files">
 			{/* The inspector top bar or the maximized overlay's titlebar hosts the
 			    filter, and maximize sits at the top bar's trailing edge; the
 			    overlay's titlebar also takes the pickers and view controls. Without
@@ -485,16 +483,16 @@ export function SessionFileExplorer({
 					{review.notice}
 				</p>
 			) : null}
-   {!showChanges && source.kind === "snapshot" && review.target.state === "pending" ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
+   {!showChanges && source.kind === "snapshot" && review.target.state === "pending" ? <PanelMessage>Loading files...</PanelMessage> : showChanges ? (
 				filesQuery.isPending ? (
-					<PanelMessage>{t("files.loading")}</PanelMessage>
+					<PanelMessage>Loading files...</PanelMessage>
 				) : filesQuery.isError ? (
 					<PanelMessage action={<RetryButton onClick={() => {
 						clearMissingWorkspace(sessionId, hostId);
 						void filesQuery.refetch();
 					}} />}>
 						{isMissingWorkspaceError(filesQuery.error)
-							? t("files.error.workspaceMissing") : filesQuery.error.message || t("files.error.loadWorkspace")}
+							? "This workspace no longer exists. Restore its folder, then retry." : filesQuery.error.message || "Unable to load workspace files"}
 					</PanelMessage>
 				) : filesData ? (
 					isMaximized ? (

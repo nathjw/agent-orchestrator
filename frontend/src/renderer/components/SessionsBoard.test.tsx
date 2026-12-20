@@ -6,7 +6,6 @@ import {
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
-import { appI18n } from "../i18n";
 
 // Instant motion updates so height tweens do not leave tests waiting on timers.
 vi.mock("motion/react", async (importOriginal) => {
@@ -49,7 +48,6 @@ const {
 		workspaceQueryMock: vi.fn(),
 	};
 });
-
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
@@ -211,7 +209,6 @@ describe("SessionsBoard", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-
 	it("says a session's status could not be verified, without offering a retry", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([boardSession({ id: "unverified", title: "Unverified task", status: "unknown", displayStatus: "Working", statusReadiness: "unavailable" })])],
@@ -315,14 +312,13 @@ describe("SessionsBoard", () => {
 		expect(presentation.lastUserMessageAt).toBe("2026-01-01T09:00:00Z");
 	});
 
-	it("localizes dynamic card actions and pull request lifecycle labels", async () => {
-		await appI18n.changeLanguage("zh-CN");
+	it("shows dynamic card actions and pull request lifecycle labels", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
 					boardSession({
-						id: "s-localized",
-						title: "localized worker",
+						id: "s-example",
+						title: "example worker",
 						status: "pr_open",
 						prs: [
 							{
@@ -343,16 +339,12 @@ describe("SessionsBoard", () => {
 			isSuccess: true,
 		});
 
-		try {
-			renderBoard("p1");
-			expect(screen.getByRole("button", { name: "归档 localized worker" })).toBeInTheDocument();
-			expect(screen.getByRole("link", { name: "PR #42 已打开" })).toHaveAttribute(
-				"href",
-				"https://github.com/acme/repo/pull/42",
-			);
-		} finally {
-			await appI18n.changeLanguage("en");
-		}
+		renderBoard("p1");
+		expect(screen.getByRole("button", { name: "Archive example worker" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "PR #42 open" })).toHaveAttribute(
+			"href",
+			"https://github.com/acme/repo/pull/42",
+		);
 	});
 
 	it("does not show an agent setup warning on the board", () => {
@@ -1826,7 +1818,7 @@ describe("SessionsBoard", () => {
 			data: [{ ...workspaceWithSessions([]), folderMissing: true }],
 		});
 		renderBoard("p1");
-		expect(screen.getByText(appI18n.t("home.folderMissing"))).toBeInTheDocument();
+		expect(screen.getByText("Folder missing")).toBeInTheDocument();
 	});
 
 	it("does not show the folder-missing banner when the project folder exists", () => {
@@ -1834,7 +1826,7 @@ describe("SessionsBoard", () => {
 			data: [{ ...workspaceWithSessions([]), folderMissing: false }],
 		});
 		renderBoard("p1");
-		expect(screen.queryByText(appI18n.t("home.folderMissing"))).not.toBeInTheDocument();
+		expect(screen.queryByText("Folder missing")).not.toBeInTheDocument();
 	});
 });
 

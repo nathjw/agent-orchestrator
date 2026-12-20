@@ -1,5 +1,4 @@
 import { InspectorSection } from "@aoagents/product-ui";
-import { useTranslation } from "react-i18next";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useEffect, useId, useState } from "react";
@@ -29,7 +28,6 @@ export function TaskCostLimitField({
   hideLabel?: boolean;
   label?: string;
 }) {
-  const { t } = useTranslation();
   const id = useId();
   const [text, setText] = useState(value == null ? "" : String(value));
   useEffect(() => {
@@ -56,7 +54,7 @@ export function TaskCostLimitField({
         htmlFor={id}
         className={compact || inline || hideLabel ? "sr-only" : "font-medium"}
       >
-        {label ?? t("taskCost.label")}
+        {label ?? "Maximum task cost (USD)"}
       </label>
       <div
         className={
@@ -67,12 +65,12 @@ export function TaskCostLimitField({
       >
         {inline ? (
           <span aria-hidden="true" className="shrink-0">
-            {label ?? t("taskCost.label")}
+            {label ?? "Maximum task cost (USD)"}
           </span>
         ) : null}
         {compact ? (
           <span aria-hidden="true" className="whitespace-nowrap">
-            {t("taskCost.compactLabel")}
+            Max cost
           </span>
         ) : !inline ? (
           <span aria-hidden="true">$</span>
@@ -90,9 +88,7 @@ export function TaskCostLimitField({
           value={text}
           disabled={disabled || unlimited}
           aria-invalid={!valid}
-          placeholder={t(
-            compact ? "taskCost.compactPlaceholder" : "taskCost.placeholder",
-          )}
+          placeholder={compact ? "USD" : "Whole dollars"}
           onChange={(event) => {
             const next = event.target.value.replace(/^\$/, "");
             setText(next);
@@ -116,12 +112,12 @@ export function TaskCostLimitField({
               }
             }}
           />
-          {t("taskCost.unlimited")}
+          Unlimited
         </label>
       </div>
       {!valid ? (
         <p role="alert" className="text-xs text-error">
-          {t("taskCost.invalid")}
+          Enter a whole dollar amount from 0 to 1,000,000,000.
         </p>
       ) : null}
     </div>
@@ -135,7 +131,6 @@ export function TaskCostLimitEditor({
   sessionId: string;
   hostId?: string;
 }) {
-  const { t } = useTranslation();
   const hosts = useConnectedHosts();
   const connected = !hostId || hosts.includes(hostId);
   const cache = useQueryClient();
@@ -179,12 +174,12 @@ export function TaskCostLimitEditor({
   if (!query.data)
     return (
       <p className="text-xs text-muted-foreground">
-        {t(query.isError ? "taskCost.unavailable" : "taskCost.loading")}
+        {query.isError ? "Task cost limit unavailable" : "Loading task cost limit…"}
       </p>
     );
   const budget = query.data;
   return (
-    <InspectorSection surface={false} title={t("taskCost.label")}>
+    <InspectorSection surface={false} title="Maximum task cost (USD)">
       <div className="space-y-3">
         <TaskCostLimitField
           hideLabel
@@ -194,16 +189,16 @@ export function TaskCostLimitEditor({
           disabled={!connected || save.isPending || budget.stopPending}
         />
         <p className="text-xs text-muted-foreground">
-          {t("taskCost.spend", { amount: budget.reportedCostUsd.toFixed(2) })}
+          {`\$${budget.reportedCostUsd.toFixed(2)} reported · lead, task agents and every review round. Token-only usage does not count.`}
         </p>
         {(budget.groupReached || budget.groupResumeRequired) && (
           <p role="alert" className="text-sm text-error">
-            {t(budget.groupReached ? "taskGroup.held" : "taskGroup.recovery")}
+            {budget.groupReached ? "Group limit reached. Raise or remove it in Group spend." : "In Group spend, allow resumption. Then resume stopped agents individually."}
           </p>
         )}
         {budget.reached ? (
           <p role="alert" className="text-sm text-error">
-            {t(budget.stopPending ? "taskCost.stopping" : "taskCost.reached")}
+            {budget.stopPending ? "Cost limit reached. Stopping all task agents and reviewers…" : "Cost limit reached. Raise or remove the limit, save, then resume the task."}
           </p>
         ) : null}
         <Button
@@ -218,7 +213,7 @@ export function TaskCostLimitEditor({
           }
           onClick={() => save.mutate()}
         >
-          {t("taskCost.save")}
+          Save cost limit
         </Button>
         {save.error ? (
           <p role="alert" className="text-xs text-error">
@@ -235,14 +230,13 @@ export function TaskCostLimitSummary({
 }: {
   value: number | null | undefined;
 }) {
-  const { t } = useTranslation();
   return (
     <>
-      <span>{t("taskCost.compactLabel")}</span>
+      <span>Max cost</span>
       <span className="tabular-nums">
         {value == null
-          ? t("taskCost.unlimited")
-          : new Intl.NumberFormat(undefined, {
+          ? "Unlimited"
+          : new Intl.NumberFormat("en", {
               style: "currency",
               currency: "USD",
               currencyDisplay: "narrowSymbol",
@@ -261,7 +255,6 @@ export function TaskCostLimitBadge({
   sessionId: string;
   hostId: string;
 }) {
-  const { t } = useTranslation();
   const hosts = useConnectedHosts();
   const query = useQuery({
     queryKey: ["task-cost-limit", hostId, sessionId],
@@ -279,13 +272,13 @@ export function TaskCostLimitBadge({
   return (
     <div
       className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2 text-[11px] leading-4 text-muted-foreground"
-      title={t("taskCost.label")}
+      title="Maximum task cost (USD)"
     >
       {query.data ? (
         <TaskCostLimitSummary value={query.data.maxCostUsd} />
       ) : (
         <span>
-          {t(query.isError ? "taskCost.unavailable" : "taskCost.loading")}
+          {query.isError ? "Task cost limit unavailable" : "Loading task cost limit…"}
         </span>
       )}
     </div>
@@ -299,7 +292,6 @@ export function HarnessCostSetting({
   harness: string;
   hostId?: string;
 }) {
-  const { t } = useTranslation();
   const hosts = useConnectedHosts();
   const connected = !hostId || hosts.includes(hostId);
   const cache = useQueryClient();
@@ -341,10 +333,10 @@ export function HarnessCostSetting({
           disabled={!connected || !query.data || save.isPending}
           onChange={(event) => save.mutate(event.target.checked)}
         />
-        {t("taskCost.countHarness")}
+        Count reported costs towards task limits
       </label>
       <p className="text-xs text-muted-foreground">
-        {t("taskCost.harnessHint")}
+        Applies to this harness on this host, including leads, reviewers and task agents.
       </p>
       {query.error || save.error ? (
         <p role="alert" className="text-xs text-error">

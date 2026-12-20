@@ -1,6 +1,5 @@
 import { TimelineRow } from "../../renderer/components/chat/TimelineTimestamp";
 import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ChevronDown } from "../../renderer/components/app-icons";
 import { ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "../../renderer/components/chat/ChatMarkdown";
 import { cn } from "../../renderer/lib/utils";
@@ -36,7 +35,6 @@ export interface MessageRowProps {
 
 /** Read-only delivery presentation. No provider/turn lifecycle inference or per-row requests. */
 export function MessageRow(props: MessageRowProps) {
-	const { t, i18n } = useTranslation();
 	const workspaces = useChatLinkWorkspaces();
 	const savedDetails = useContext(MessageDetailsContext);
 	const [expanded, setExpanded] = useState({ id: props.id, scope: savedDetails, open: savedDetails?.get(props.id) ?? false });
@@ -49,7 +47,7 @@ export function MessageRow(props: MessageRowProps) {
 		.flatMap((workspace) => workspace.sessions.filter((session) => session.id === identity.sessionId)) : [];
 	const session = candidates.length === 1 ? candidates[0] : undefined;
 	const projectId = identity?.projectId ?? session?.workspaceId;
-	const name = identity?.displayName?.trim() || (session?.kind === "orchestrator" ? t("chat.messageRow.orchestrator") : session?.title?.trim()) || identity?.sessionId || t(identity?.kind === "daemon" ? "chat.messageRow.daemon" : outgoing ? metadata?.sourceKind === "worker_report" ? "chat.messageRow.projectOrchestrator" : "chat.messageRow.unknownRecipient" : "chat.messageRow.unknownAgent");
+	const name = identity?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : session?.title?.trim()) || identity?.sessionId || (identity?.kind === "daemon" ? "Orchestrator daemon" : outgoing ? (metadata?.sourceKind === "worker_report" ? "Project orchestrator" : "Recipient not recorded") : "Unknown agent");
 	const href = identity?.sessionId && projectId ? `ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(identity.sessionId)}` : undefined;
 	const batch = !outgoing && Boolean(props.carrierDelivery);
 	const delivery = (batch ? props.carrierDelivery : p?.delivery) ?? (props.progress ? { state: "recorded", recordedAt: props.createdAt } : props.queued ? { state: "queued", queuedAt: props.createdAt } : { state: "unknown" });
@@ -58,19 +56,19 @@ export function MessageRow(props: MessageRowProps) {
 	const state = outgoing && !["sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? "unconfirmed" : knownState;
 	const pending = outgoing && state === "unconfirmed" && props.pendingDelivery;
 	const confirming = !outgoing && !batch && state === "unconfirmed" && p?.delivery.evidence === "provider_input_pending";
-	const deliveryStatus = t(confirming ? "chat.messageRow.confirming" : pending ? "chat.messageRow.pending" : state === "failed" && outgoing ? "chat.messageRow.failedSend" : `chat.messageRow.${state}` as "chat.messageRow.unknown");
-	const status = batch ? ["unknown", "unconfirmed"].includes(state) ? t("chat.messageRow.batch") : t("chat.messageRow.batchStatus", { status: deliveryStatus }) : deliveryStatus;
-	const direction = t(outgoing ? "chat.messageRow.to" : "chat.messageRow.from");
+	const deliveryStatus = confirming ? "Awaiting confirmation" : pending ? "Pending delivery" : state === "failed" && outgoing ? "Failed to send" : deliveryLabels[state];
+	const status = batch ? ["unknown", "unconfirmed"].includes(state) ? "Report batch" : `Report batch: ${deliveryStatus}` : deliveryStatus;
+	const direction = outgoing ? "To" : "From";
 	const intent = metadata?.intent ?? (props.progress ? "progress" : "unknown");
-	const intentKeys = { request: "request", guidance: "guidance", decision_request: "decision", answer: "answer", progress: "progress", report: "report", response_result: "result", combined_result: "combined", task_start_request: "taskStart", workflow_followup: "followup" } as const;
-	const intentKey = Object.hasOwn(intentKeys, intent) ? intentKeys[intent as keyof typeof intentKeys] : "message";
+	const intentLabels = { request: "Request", guidance: "Guidance", decision_request: "Decision needed", answer: "Answer", progress: "Progress", report: "Report", response_result: "Response result", combined_result: "Combined result", task_start_request: "Task start request", workflow_followup: "Follow-up" } as const;
+	const intentLabel = Object.hasOwn(intentLabels, intent) ? intentLabels[intent as keyof typeof intentLabels] : "Message";
 	const label = `${direction} ${name} · ${status}`;
 	const specialized = props.intentContent ?? messageIntent(props.text, metadata, props.reportState);
 	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !confirming && !batch) || intent === "decision_request";
 	const text = props.text;
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const excerpt = props.reportProjectionMissing ? text : specialized.text;
-	const emptyText = props.reportProjectionMissing ? "" : t("chat.intent.noResponse");
+	const emptyText = props.reportProjectionMissing ? "" : "No response text was included in this notice.";
 	const fullText = props.reportProjectionMissing ? text : completeMessageText(text, specialized.bodyText === "" ? emptyText : specialized.bodyText);
 	const questionLines = [...new Set(text.split(/\n+/).filter((line) => /[?？]/.test(line)))];
 	const preview = excerpt && questionLines.find(line => line.includes(excerpt)) || excerpt;
@@ -116,18 +114,18 @@ export function MessageRow(props: MessageRowProps) {
 			<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !outgoing && "rotate-180")} />
 			<span>{direction}</span>
 			{href ? <SessionLabelLink href={href} className="font-medium text-foreground hover:underline">{name}</SessionLabelLink> : <span className="font-medium text-foreground">{name}</span>}
-			<span>{t(`chat.messageRow.${intentKey}` as "chat.messageRow.message")}</span>
-   {specialized.label && <span className={cn("font-medium", specialized.attention && !props.superseded && "text-status-needs-you")}>{t(specialized.label)}</span>}
-			<span className={cn("font-medium", attention && "text-status-needs-you")} title={batch ? t("chat.messageRow.batchHelp") : state === "processed" ? t("chat.messageRow.processedHelp") : state === "recorded" ? t("chat.messageRow.recordedHelp") : undefined}>{status}</span>
+			<span>{intentLabel}</span>
+   {specialized.label && <span className={cn("font-medium", specialized.attention && !props.superseded && "text-status-needs-you")}>{specialized.label}</span>}
+			<span className={cn("font-medium", attention && "text-status-needs-you")} title={batch ? "This status applies to the message carrying these reports. It does not confirm processing of each individual report." : state === "processed" ? "Recorded inclusion in agent input; not understanding or task completion." : state === "recorded" ? "Timeline only; the agent was not woken." : undefined}>{status}</span>
 			<span className="ml-auto flex flex-wrap gap-x-2 gap-y-1 tabular-nums">
 				{times.map(([kind, value]) => { const date = value ? new Date(value) : undefined; const valid = date && !Number.isNaN(date.valueOf()); return <span key={kind} className="inline-flex gap-1">
-					{state === "processed" && <span>{t(`chat.messageRow.${kind}` as "chat.messageRow.queued")}</span>}
-					{valid ? <time dateTime={value ?? undefined} title={date.toLocaleString(i18n.language)}>{date.toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}</time> : <span>{t("chat.messageRow.timeUnavailable")}</span>}
+					{state === "processed" && <span>{kind === "queued" ? "Queued" : "Processed"}</span>}
+					{valid ? <time dateTime={value ?? undefined} title={date.toLocaleString("en")}>{date.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}</time> : <span>Time unavailable</span>}
 				</span>; })}
 			</span>
 		</div>
 		<div id={bodyId} data-testid="message-content" className="mt-1 space-y-2">
-			{props.reportProjectionMissing && <p className="text-xs text-muted-foreground">{t("chat.intent.reportUnavailable")}</p>}
+			{props.reportProjectionMissing && <p className="text-xs text-muted-foreground">Structured report details are unavailable. Showing the original notice for context.</p>}
 			<div ref={bodyRef} data-message-body
 				onFocusCapture={() => {
 					// Keep differing previews mounted: the focused control may exist only
@@ -142,9 +140,9 @@ export function MessageRow(props: MessageRowProps) {
 			{!open && showQuestions && <ChatMarkdown text={questions} safeOrigin className="text-sm" />}
 			{props.diagnostic && <p className="whitespace-pre-wrap text-status-needs-you">{props.diagnostic.slice(0, 2000)}</p>}
 			{specialized.diagnostic && <p className="whitespace-pre-wrap text-status-needs-you">{specialized.diagnostic}</p>}
-			{specialized.explanation && <p className="text-xs text-muted-foreground">{t(specialized.explanation)}</p>}
-			{props.superseded && <p className="text-xs text-muted-foreground">{t("chat.intent.superseded")}</p>}
-			{specialized.children?.filter(child => child.outcome !== "completed").map(child => <p key={child.requestId} className="text-status-needs-you">{t("chat.intent.childIssue", { outcome: child.outcome || t("chat.intent.outcomeUnknown") })}</p>)}
+			{specialized.explanation && <p className="text-xs text-muted-foreground">{specialized.explanation}</p>}
+			{props.superseded && <p className="text-xs text-muted-foreground">Earlier report; a newer update from this agent appears later in the chat.</p>}
+			{specialized.children?.filter(child => child.outcome !== "completed").map(child => <p key={child.requestId} className="text-status-needs-you">{`Contributing request: ${child.outcome || "Outcome unavailable"}`}</p>)}
 			<div data-message-attachments className="space-y-2 empty:hidden">
 				{specialized.artifacts?.map(artifact => <div key={artifact.href}><ChatMarkdown text={`[${artifact.path.replace(/[\[\]\\]/g, "\\$&")}](${artifact.href})`} safeOrigin /></div>)}
 				{props.children}
@@ -152,16 +150,16 @@ export function MessageRow(props: MessageRowProps) {
 			</div>
 			{props.notice}
 		</div>
-		{hasDetails && <button type="button" aria-expanded={open} aria-controls={bodyId} aria-label={t("chat.messageRow.detailsLabel", { message: label })}
+		{hasDetails && <button type="button" aria-expanded={open} aria-controls={bodyId} aria-label={`Details: ${label}`}
 			onClick={() => setOpen(!open)}
 			className="mt-1 flex w-fit cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
-			<ChevronDown aria-hidden="true" className={cn("size-3 transition-transform", open && "rotate-180")} />{t("chat.messageRow.details")}
+			<ChevronDown aria-hidden="true" className={cn("size-3 transition-transform", open && "rotate-180")} />Details
 		</button>}
 		<div hidden={hasDetails && !open} className="mt-2">
 			<details data-message-diagnostics className="group/diagnostics text-xs text-muted-foreground">
-				<summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/diagnostics:rotate-180" />{t("chat.messageRow.diagnostics")}</summary>
+				<summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/diagnostics:rotate-180" />Diagnostics</summary>
 				<div className="mt-2 space-y-2">
-					{specialized.requestId && <p>{t("chat.intent.exactResult")} <code>ao work result {specialized.requestId}</code></p>}
+					{specialized.requestId && <p>Exact result: <code>ao work result {specialized.requestId}</code></p>}
 					{specialized.children?.map(child => <p key={child.requestId}><code>ao work result {child.requestId}</code> · {child.outcome}</p>)}
 					<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{props.originalText ?? props.text}</pre>
 					<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, carrierDelivery: props.carrierDelivery, pendingDelivery: props.pendingDelivery, identity, reportState: props.reportState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
@@ -170,3 +168,14 @@ export function MessageRow(props: MessageRowProps) {
 		</div>
 	</article></TimelineRow>;
 }
+
+const deliveryLabels = {
+	queued: "Queued",
+	processed: "Processed",
+	sent: "Sent",
+	recorded: "Recorded",
+	unknown: "Delivery unknown",
+	unconfirmed: "Delivery unconfirmed",
+	cancelled: "Cancelled",
+	failed: "Failed",
+};

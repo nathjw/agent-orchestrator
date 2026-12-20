@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useProviderSwitchCommand } from "../hooks/useConversation";
 import { agentLabel } from "../lib/agent-options";
 import { apiErrorMessage } from "../lib/api-client";
@@ -29,7 +28,6 @@ export function TerminalAgentPickerRow({
 	/** The agent is working, so it cannot be replaced right now. */
 	blocked: boolean;
 }) {
-	const { t } = useTranslation();
 	const closeMenu = useCloseMenu();
 	const [pending, setPending] = useState<PendingAgentSwitch>();
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
@@ -42,7 +40,7 @@ export function TerminalAgentPickerRow({
 		const switched = providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
 		void switched
 			.then(() => { setPending(undefined); closeMenu(); })
-			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), { tone: "error", placement: "top-center", durationMs: 0, dismissible: true, details: errorDetails(error) }));
+			.catch((error) => showGlobalToast("Agent switch failed", apiErrorMessage(error), { tone: "error", placement: "top-center", durationMs: 0, dismissible: true, details: errorDetails(error) }));
 	};
 	const target = pending ? [agentLabel(pending.harness), pending.modelLabel].filter(Boolean).join(" · ") : "";
 	// One bordered bar under the picked agent's settings: what it switches to, Switch, cancel.
@@ -55,15 +53,15 @@ export function TerminalAgentPickerRow({
 				<Button
 					type="button"
 					disabled={blocked || switchPending || pending.resolving || Boolean(pending.unavailableReason)}
-					title={blocked ? t("agentSwitch.busy") : t("agentSwitch.switchTerminalTo", { target })}
+					title={blocked ? "The agent is working. Switch when it is idle." : `Switch this terminal to ${target}`}
 					onClick={switchNow}
 					className="disabled:pointer-events-auto disabled:cursor-not-allowed"
 					size="xs"
 					variant="primary"
 				>
-					{switchPending ? t("agentSwitch.switchingNow") : t("agentSwitch.switchAction")}
+					{switchPending ? "Switching…" : "Switch"}
 				</Button>
-				<DismissButton label={t("agentSwitch.cancel")} disabled={switchPending} onClick={() => setPending(undefined)} />
+				<DismissButton label="Cancel" disabled={switchPending} onClick={() => setPending(undefined)} />
 			</div>
 		</div>
 	) : null;

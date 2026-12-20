@@ -11,7 +11,6 @@ vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, ready: f
 
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
 import { useUiStore } from "../stores/ui-store";
-import { appI18n } from "../i18n";
 import { sessionUiKey } from "../lib/hosts";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "./optimistic-session-kills";
@@ -313,15 +312,8 @@ it("hides a remote project while its removal is in flight, even when a poll retu
 	expect(result.current.data.map((project) => project.id)).toEqual(["project-1"]);
 });
 
-it("renames a remote Sessions list when the language changes", async () => {
+it("uses Sessions for the remote list and its standalone workspace", () => {
 	const { result } = renderCachedHost([{ id: "session-1", harness: "codex", status: "working", prs: [] }], []);
 	expect(result.current.data.map((project) => project.name)).toEqual(["Sessions"]);
-	try {
-		await act(() => appI18n.changeLanguage("de"));
-		expect(result.current.data.map((project) => project.name)).toEqual(["Sitzungen"]);
-		expect(result.current.data[0]?.sessions[0]?.workspaceName).toBe("Sitzungen");
-	} finally {
-		await act(() => appI18n.changeLanguage("en"));
-	}
-	expect(result.current.data.map((project) => project.name)).toEqual(["Sessions"]);
+	expect(result.current.data[0]?.sessions[0]?.workspaceName).toBe("Sessions");
 });

@@ -1,5 +1,4 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
 import type { InstallJob } from "../../../lib/harness-installs";
 import { fetchSessionMemory, formatCPU, formatMemory, sessionMemoryQueryOptions } from "../../../hooks/useSessionMemory";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
@@ -64,22 +63,22 @@ async function fetchRemoteMachine(client: ReturnType<typeof clientForSessionHost
 /** Where the harness's credential was found, for display: never a CLI
 	* executable or a missing file that was merely checked. Current probe
 	* evidence precedes cached identity. */
-export function detectedCredential(details: HarnessDetails, t: TFunction): string | undefined {
+export function detectedCredential(details: HarnessDetails): string | undefined {
 	const auth = details.readinessAgent?.authentication;
 	const source = auth?.diagnostics?.find((step) => step.source && step.method === "provider_validation" && step.code !== "credential_missing")?.source
 		|| auth?.diagnostics?.find((step) => step.source && step.method === "selected_credential" && step.code === "credential_present")?.source;
 	if (source) return source;
 	const account = auth?.account;
-	if (account?.sourceKind === "keychain") return t("settings.harness.health.keychain");
+	if (account?.sourceKind === "keychain") return "System keychain";
 	if (account?.sourceKind === "file" || account?.sourceKind === "environment") return account.source || undefined;
-	return account?.method === "api_key" ? t("settings.harness.usingApiKey")
-		: account?.method === "token" ? t("settings.harness.usingToken")
-		: account?.method === "account" ? t("settings.harness.signedInWithAccount") : undefined;
+	return account?.method === "api_key" ? "Using an API key"
+		: account?.method === "token" ? "Using a token"
+		: account?.method === "account" ? "Signed in with an account" : undefined;
 }
 
-export function healthText(details: HarnessDetails, { hostId, authCheckError, t }: { hostId?: string; authCheckError?: string; t: TFunction }): string {
+export function healthText(details: HarnessDetails, { hostId, authCheckError }: { hostId?: string; authCheckError?: string; }): string {
 	const { agentId, readinessAgent } = details;
-	const credential = detectedCredential(details, t);
+	const credential = detectedCredential(details);
 	return [
 		`${agentLabel(agentId)} health`,
 		`Host: ${hostId ?? "local"}`,
@@ -87,7 +86,7 @@ export function healthText(details: HarnessDetails, { hostId, authCheckError, t 
 		readinessAgent?.installation.reason ? `Installation reason: ${readinessAgent.installation.reason}` : "",
 		`Authentication: ${readinessAgent?.authentication.state ?? "unknown"}`,
 		credential ? `Detected credential: ${credential}` : "",
-		t("settings.harness.health.authContext"),
+		"Checks use Orchestrator's process environment on the selected host. If login works in your terminal, compare the executable, credential source and check time below. An inconclusive check does not mean you are signed out.",
 		readinessAgent?.authentication.reason ? `Authentication reason: ${readinessAgent.authentication.reason}` : "",
 		readinessAgent?.authentication.reasonCode ? `Authentication reason code: ${readinessAgent.authentication.reasonCode}` : "",
 		readinessAgent?.authentication.freshness ? `Authentication freshness: ${readinessAgent.authentication.freshness}` : "",

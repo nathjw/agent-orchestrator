@@ -1,6 +1,5 @@
 import { useCallback, useContext, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ChatCosts, money, type TurnCost } from "./ChatCosts";
 
@@ -19,7 +18,7 @@ function high(amount: number) {
 }
 
 function time(at: string) {
-	return new Date(at).toLocaleTimeString(undefined, { hourCycle: "h23" });
+	return new Date(at).toLocaleTimeString("en", { hourCycle: "h23" });
 }
 
 // Work from visible clocks, so a folded tool run consumes all its readings
@@ -71,12 +70,11 @@ function costMarks(cost: TurnCost, stamps: HTMLElement[]): Mark[] {
 }
 
 function CostMark({ mark, visible }: { mark: Mark; visible: boolean }) {
-	const { t } = useTranslation();
 	const { cost, interval, inline } = mark;
 	const amount = interval?.amount ?? cost.amount;
 	const first = interval ?? cost.intervals[0];
 	const last = interval ?? cost.intervals[cost.intervals.length - 1];
-	const title = t(interval ? "chatCost.increase" : "chatCost.turn");
+	const title = interval ? "Reported increase" : "Turn";
 	const value = (interval ? "+" : "") + money(amount);
 	return <Popover>
 		<PopoverTrigger asChild>
@@ -89,9 +87,9 @@ function CostMark({ mark, visible }: { mark: Mark; visible: boolean }) {
 		<PopoverContent side="bottom" align="start" className="w-72 space-y-2 p-3 text-xs tabular-nums" aria-label={title}>
 			<div className="flex justify-between font-medium"><span>{title}</span><span className="text-status-merged">{value}</span></div>
 			<p className="text-muted-foreground">{time(first.from)} – {time(last.at)} · {"Claude Code"}</p>
-			<p>{t(interval ? "chatCost.shared" : "chatCost.source")}</p>
+			<p>{interval ? "The line groups activity between readings. An increase can include earlier context and several tools." : "Claude’s reported USD estimate. The session meter may use different proxy or plan pricing."}</p>
 			<div className="flex justify-between border-t border-border pt-2"><span>{"USD"}</span>{money(first.before)} → {money(last.after)}</div>
-			{interval && <div className="flex justify-between"><span>{t("chatCost.turn")}</span>{money(cost.amount)}</div>}
+			{interval && <div className="flex justify-between"><span>Turn</span>{money(cost.amount)}</div>}
 		</PopoverContent>
 	</Popover>;
 }

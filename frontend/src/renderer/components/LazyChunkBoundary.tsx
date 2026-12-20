@@ -1,5 +1,4 @@
 import React from "react";
-import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 
 type Props = { children: React.ReactNode };
@@ -11,18 +10,17 @@ type State = { hasError: boolean };
  * (and its terminals) running. A failed chunk import cannot recover that way.
  */
 export function LazyChunkErrorPanel({ reset }: { reset?: () => void }) {
-	const { t } = useTranslation();
 	return (
 		<div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 px-6 text-center" role="alert">
-			<p className="text-sm text-muted-foreground">{t("appError.title")}</p>
+			<p className="text-sm text-muted-foreground">The app hit an unexpected error.</p>
 			<div className="flex items-center gap-2">
 				{reset ? (
 					<Button size="sm" variant="secondary" onClick={reset}>
-						{t("appError.tryAgain")}
+						Try again
 					</Button>
 				) : null}
 				<Button size="sm" variant={reset ? "ghost" : "secondary"} onClick={() => window.location.reload()}>
-					{t("titlebar.reload")}
+					Reload
 				</Button>
 			</div>
 		</div>
@@ -35,7 +33,6 @@ class LazyChunkErrorBoundary extends React.Component<Props, State> {
 	static getDerivedStateFromError(): State {
 		return { hasError: true };
 	}
-
 
 	render() {
 		if (!this.state.hasError) return this.props.children;

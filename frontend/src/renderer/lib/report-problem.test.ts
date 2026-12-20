@@ -136,7 +136,7 @@ describe("startProblemReport", () => {
 	});
 
 	it("leaves the draft alone when the daemon is down", async () => {
-		vi.spyOn(aoBridge.triage, "launch").mockResolvedValue({ ok: false, error: "report.desktopRequired", command: "ao triage" });
+		vi.spyOn(aoBridge.triage, "launch").mockResolvedValue({ ok: false, error: "desktop-required", command: "ao triage" });
 		const failure = await startProblemReport("stopped");
 		expect(failure).toContain("ao triage");
 		expect(draft()).toBe("");

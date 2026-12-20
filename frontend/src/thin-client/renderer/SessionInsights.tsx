@@ -20,8 +20,8 @@ import {
 
 import { InspectionContent, InspectionIcon, contextGroups, inspectionType, requestSourceLabel } from "./inspection-content";
 
-const count = (n: number) => n.toLocaleString();
-const stamp = (value?: string) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "Time unavailable");
+const count = (n: number) => n.toLocaleString("en");
+const stamp = (value?: string) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("en") : "Time unavailable");
 const allocationLabels: Record<string, string> = {
 	memoryFiles: "Memory files",
 	mcpTools: "MCP tools",
@@ -636,7 +636,7 @@ function UsageCharts({ points, start, end }: { points: UsagePoint[]; start: numb
 										fill={graph.color}
 									>
 										<title>
-											{stamp(p.at)}: {graph.value(p).toLocaleString()} {graph.title}
+											{stamp(p.at)}: {graph.value(p).toLocaleString("en")} {graph.title}
 											{p.epochKnown ? ` · ${p.sourceEpoch}` : " · source query unidentified"}
 										</title>
 									</circle>

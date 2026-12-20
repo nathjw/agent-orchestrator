@@ -3,7 +3,6 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
-import { appI18n } from "../../renderer/i18n";
 import { agentReadiness } from "../../renderer/test/agent-readiness-fixtures";
 import { RemoteHarnesses } from "./Harnesses";
 
@@ -20,7 +19,6 @@ vi.mock("../../renderer/lib/host-clients", async (importOriginal) => ({
 	},
 }));
 
-
 const readiness = {
 	agents: [
 		agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
@@ -31,7 +29,6 @@ const readiness = {
 let jobs: Array<{ target: string; status: string }>;
 const clients: QueryClient[] = [];
 beforeEach(async () => {
-	await appI18n.changeLanguage("en");
 	localStorage.clear();
 	jobs = [];
 	remote.GET.mockImplementation(async (path) => {

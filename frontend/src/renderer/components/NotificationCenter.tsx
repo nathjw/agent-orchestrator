@@ -1,6 +1,5 @@
 import { AppLink } from "./AppLink";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
@@ -295,7 +294,6 @@ export function NotificationRuntime() {
 }
 
 export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession, onOpenQueue }: NotificationCenterProps) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [markReadError, setMarkReadError] = useState<string | null>(null);
@@ -414,9 +412,9 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 		void markAllMutate(newly)
 			.catch((error: unknown) => {
 				for (const id of newly) acknowledgedIdsRef.current.delete(id);
-				setMarkReadError(error instanceof Error ? error.message : t("notify.couldNotMarkAllRead"));
+				setMarkReadError(error instanceof Error ? error.message : "Could not mark notifications read");
 			});
-	}, [ackRetryNonce, markAllMutate, open, t, unreadQuery.isLoading, visibleUnreadKey]);
+	}, [ackRetryNonce, markAllMutate, open, unreadQuery.isLoading, visibleUnreadKey]);
 	useEffect(() => {
 		if (!open) {
 			acknowledgedRemoteIdsRef.current.clear();
@@ -440,11 +438,11 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 					await markRemoteNotificationsRead(host.hostId, unreadIds, queryClient);
 				} catch (error) {
 					for (const id of unreadIds) acknowledgedRemoteIdsRef.current.delete(notificationKey(host.hostId, id));
-					setMarkReadError(`${host.label}: ${error instanceof Error ? error.message : t("notify.couldNotMarkAllRead")}`);
+					setMarkReadError(`${host.label}: ${error instanceof Error ? error.message : "Could not mark notifications read"}`);
 				}
 			})();
 		}
-	}, [ackRetryNonce, open, queryClient, t, visibleRemoteUnreadKey]);
+	}, [ackRetryNonce, open, queryClient, visibleRemoteUnreadKey]);
 
 	const openRef = useRef(open);
 	openRef.current = open;
@@ -500,11 +498,11 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 				setPanelOpen(false);
 				return;
 			}
-			setActionError(result.status === "not_resumable" ? t("notify.restoreUnavailable") : result.message);
+			setActionError(result.status === "not_resumable" ? "This session can no longer be restored." : result.message);
 		} finally {
 			setRestoringSessionId(undefined);
 		}
-	}, [restoreSession, restoringSessionId, setPanelOpen, t]);
+	}, [restoreSession, restoringSessionId, setPanelOpen]);
 
 	const restoreAndOpen = useCallback((notification: NotificationDTO, hostId: HostId) => {
 		const sessionId = notification.target.sessionId || notification.sessionId;
@@ -526,15 +524,15 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 			...(clearLocal ? [clearAll.mutateAsync()] : []),
 			...remoteAll.hosts.map(async (host) => {
 				await clearRemoteNotifications(host.hostId, queryClient).catch((error: unknown) => {
-					throw new Error(`${host.label}: ${error instanceof Error ? error.message : t("notify.couldNotClearAll")}`);
+					throw new Error(`${host.label}: ${error instanceof Error ? error.message : "Could not clear notifications"}`);
 				});
 				setRemoteOlderPages((current) => ({ ...current, [host.hostId]: [] }));
 			}),
 		]).then((results) => {
 			const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
-			if (failure) setActionError(failure.reason instanceof Error ? failure.reason.message : t("notify.couldNotClearAll"));
+			if (failure) setActionError(failure.reason instanceof Error ? failure.reason.message : "Could not clear notifications");
 		}).finally(() => setClearingAll(false));
-	}, [clearAll, clearLocal, clearingAll, queryClient, remoteAll.hosts, t]);
+	}, [clearAll, clearLocal, clearingAll, queryClient, remoteAll.hosts]);
 
 	/** Resolves to whether the notification was cleared. */
 	const handleClear = useCallback((notification: NotificationDTO, hostId: HostId): Promise<boolean> => {
@@ -553,7 +551,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 			}));
 		})())
 			.then(() => true, (error: unknown) => {
-				setActionError(error instanceof Error ? error.message : t("notify.couldNotClearOne"));
+				setActionError(error instanceof Error ? error.message : "Could not clear notification");
 				return false;
 			})
 			.finally(() => {
@@ -563,7 +561,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 					return next;
 				});
 			});
-	}, [clearOne, queryClient, t]);
+	}, [clearOne, queryClient]);
 
 	const loadEarlierOnScroll = (event: React.UIEvent<HTMLDivElement>) => {
 		const list = event.currentTarget;
@@ -583,7 +581,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 			}
 		} catch (error) {
 			if (generation === remoteHistoryGeneration.current) {
-				setRemoteEarlierError(error instanceof Error ? error.message : t("notify.earlierLoadFailed"));
+				setRemoteEarlierError(error instanceof Error ? error.message : "Couldn’t load earlier notifications.");
 			}
 		} finally {
 			if (generation === remoteHistoryGeneration.current) setRemoteLoadingEarlierHost(null);
@@ -609,7 +607,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 							unreadNotifications: remoteUnread.hosts.flatMap((host) => (host.unreadHistory ?? host.data?.notifications ?? []).map((notification) => ({ ...notification, hostId: host.hostId }))),
 							loadFailed: remoteUnread.hosts.some((host) => host.isError),
 						}) : <Button type="button" size="icon-sm"
-							aria-label={unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell")}
+							aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : "Notifications"}
 							className="relative"
 							style={style}
 							variant="quiet"
@@ -632,7 +630,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 				portalContainer={document.fullscreenElement?.contains(anchorRef.current) ? document.fullscreenElement : undefined}
 				side={renderSidebarTrigger ? "right" : "bottom"}
 				align={renderSidebarTrigger ? "start" : "end"}
-				aria-label={t("notify.title")}
+				aria-label="Notifications"
 				className="flex max-h-[min(calc(100dvh-1rem),var(--radix-popover-content-available-height))] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
 				collisionPadding={8}
 				sideOffset={6}
@@ -640,7 +638,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 				<div className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3">
 					<div className="flex min-w-0 items-center gap-2">
 						<Bell className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />
-						<h2 className="truncate text-control font-medium text-foreground">{t("notify.title")}</h2>
+						<h2 className="truncate text-control font-medium text-foreground">Notifications</h2>
 						{!isEmpty ? (
 							<span aria-hidden="true" className="rounded-sm bg-interactive-active px-1.5 py-0.5 font-mono text-caption leading-none tabular-nums text-muted-foreground">
 								{rows.length}
@@ -656,7 +654,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 							variant="quiet"
 						>
 							{clearingAll ? <LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
-							{t("notify.clearAll")}
+							Clear all
 						</Button>
 					</div>
 				</div>
@@ -676,7 +674,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 							onClick={retryMarkRead}
 							type="button"
 						>
-							{t("notify.retry")}
+							Retry
 						</Button>
 					</div>
 				) : null}
@@ -688,14 +686,14 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 						aria-live="polite"
 						className="flex items-center justify-between gap-2 border-b border-border bg-error/5 px-4 py-2 text-caption text-error"
 					>
-						<span>{t("notify.workspaceLoadFailed")}</span>
+						<span>Could not load sessions. Restore and open may be unavailable.</span>
 						<Button
 							className="shrink-0 font-medium"
 							variant="link"
 							onClick={retryWorkspace}
 							type="button"
 						>
-							{t("notify.retry")}
+							Retry
 						</Button>
 					</div>
 				) : null}
@@ -704,7 +702,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 						aria-live="polite"
 						className="flex items-center justify-between gap-2 border-b border-border bg-error/5 px-4 py-2 text-caption text-error"
 					>
-						<span>{t("notify.loadFailed")}</span>
+						<span>Could not load notifications.</span>
 						<Button
 							className="shrink-0 font-medium"
 							variant="link"
@@ -716,16 +714,16 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 							}}
 							type="button"
 						>
-							{t("notify.retry")}
+							Retry
 						</Button>
 					</div>
 				) : null}
 				{(localLoadFailed || remoteLoadFailed) && isEmpty ? (
-					<NotificationEmpty icon={CircleAlert} message={t("notify.loadFailed")} />
+					<NotificationEmpty icon={CircleAlert} message="Could not load notifications." />
 				) : localLoading || (remoteLoading && isEmpty) ? (
-					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
+					<NotificationEmpty icon={LoaderCircle} message="Loading notifications…" />
 				) : isEmpty ? (
-					<NotificationEmpty icon={CheckCheck} message={t("notify.emptyAll")} />
+					<NotificationEmpty icon={CheckCheck} message="No notifications yet." />
 					) : (
 						<>
 						<div
@@ -774,14 +772,14 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 								aria-live="polite"
 								className="flex items-center justify-center gap-2 border-t border-border bg-surface px-3 py-3 text-caption text-error"
 							>
-								{t("notify.earlierLoadFailed")}
+								Couldn’t load earlier notifications.
 								<Button
 									className="font-medium"
 									variant="link"
 									onClick={() => void allQuery.fetchNextPage()}
 									type="button"
 								>
-									{t("notify.retry")}
+									Retry
 								</Button>
 							</div>
 						) : allQuery.isFetchingNextPage ? (
@@ -790,7 +788,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 								className="flex items-center justify-center gap-2 border-t border-border bg-surface px-3 py-3 text-caption text-muted-foreground"
 							>
 								<LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />
-								{t("notify.loadingEarlier")}
+								Loading earlier notifications…
 							</div>
 						) : null}
 						{remoteAll.hosts.map((host) => {
@@ -805,7 +803,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 									onClick={() => void loadRemoteEarlier(host.hostId, cursor)}
 									type="button"
 								>
-									{remoteLoadingEarlierHost === host.hostId ? t("notify.loadingEarlier") : t("notify.loadEarlierFromHost", { host: host.label })}
+									{remoteLoadingEarlierHost === host.hostId ? "Loading earlier notifications…" : `Load earlier from ${host.label}`}
 								</Pressable>
 							);
 						})}
@@ -874,7 +872,6 @@ const NotificationItem = memo(function NotificationItem({
 	sessionsReady: boolean;
 	terminated: boolean;
 }) {
-	const { t } = useTranslation();
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenQueue = notification.target.kind === "work_queue" && Boolean(notification.projectId);
@@ -908,7 +905,7 @@ const NotificationItem = memo(function NotificationItem({
 				role={canOpenSession ? "button" : undefined}
 				tabIndex={canOpenSession ? 0 : undefined}
 				// Row actions set title="" so this native tooltip does not show over them.
-				title={canOpenGroup ? t("taskGroup.label") : canOpenQueue ? t("notify.openWorkQueue") : canOpenSession ? t("notify.openSessionTitle") : undefined}
+				title={canOpenGroup ? "Task group" : canOpenQueue ? "Open work queue" : canOpenSession ? "Open session" : undefined}
 			>
 				<div
 					className={cn(
@@ -931,7 +928,7 @@ const NotificationItem = memo(function NotificationItem({
 								<>
 									{titleLink.before}
 									<AppLink
-										aria-label={t("inspector.openPR", { number: titleLink.number })}
+										aria-label={`Open PR #${titleLink.number}`}
 										className="inline-flex items-center gap-0.5 underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 										href={titleLink.url}
 										onClick={(event) => {
@@ -982,7 +979,7 @@ const NotificationItem = memo(function NotificationItem({
 								type="button"
 							>
 								{restoring ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" /> : null}
-								<span className="text-caption leading-snug">{restoring ? t("shell.restoringSession") : t("notify.restoreArchivedPrompt")}</span>
+								<span className="text-caption leading-snug">{restoring ? "Restoring session" : "This session was archived. Restore it?"}</span>
 							</Button>
 						) : null}
 						</div>
@@ -995,7 +992,7 @@ const NotificationItem = memo(function NotificationItem({
 					<div className="flex items-center gap-0.5">
 
 					<Button
-						aria-label={t("notify.clearOne", { title: hostLabel ? `${hostLabel}: ${copy.title}` : copy.title })}
+						aria-label={`Clear notification: ${hostLabel ? `${hostLabel}: ${copy.title}` : copy.title}`}
 						title=""
 						className={cn(
 							"size-notification-icon",

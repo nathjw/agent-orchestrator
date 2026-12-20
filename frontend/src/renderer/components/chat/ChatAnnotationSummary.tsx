@@ -3,7 +3,6 @@ import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import type { ChatFileReference } from "../../../shared/chat-file-reference";
 import { MessageSquareQuote, X } from "@/components/app-icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -42,7 +41,6 @@ export function ChatAnnotationSummary({
 	className,
 }: ChatAnnotationSummaryProps) {
 	annotations = [...annotations].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || Number(Boolean(a.fileReference)) - Number(Boolean(b.fileReference)));
-	const { t } = useTranslation();
 	const removeRefs = useRef<(HTMLButtonElement | null)[]>([]);
 	const pendingRemoval = useRef<{ annotation: ChatAnnotationSummaryItem; index: number } | null>(null);
 	// Wait for the caller to remove the item before focusing the updated list.
@@ -65,7 +63,7 @@ export function ChatAnnotationSummary({
 			<div
 				role="region"
 				data-chat-annotations=""
-				aria-label={t("chat.annotationReferences")}
+				aria-label="Referenced chat annotations"
 				tabIndex={0}
 				className="flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto overflow-y-hidden p-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 			>
@@ -82,7 +80,7 @@ export function ChatAnnotationSummary({
 								size="icon-xs"
 								ref={(node) => { removeRefs.current[index] = node; }}
 								disabled={disabled}
-								aria-label={t("chat.removeAnnotation", { count: index + 1 })}
+								aria-label={`Remove annotation ${index + 1}`}
 								className="absolute right-1 top-1 before:hidden transition-none focus-visible:ring-1 focus-visible:ring-ring"
 								onClick={() => {
 									pendingRemoval.current = { annotation, index };
@@ -101,7 +99,7 @@ export function ChatAnnotationSummary({
 					variant="quiet"
 					size="icon-xs"
 					disabled={disabled}
-					aria-label={t("chat.removeAllAnnotations")}
+					aria-label="Remove all annotations"
 					className="mt-1 shrink-0 before:hidden transition-none focus-visible:ring-1 focus-visible:ring-ring"
 					onClick={onRemoveAll}
 				>
@@ -113,7 +111,6 @@ export function ChatAnnotationSummary({
 }
 
 function ChatExcerptPreview({ annotation, index, disabled, onNavigate }: { annotation: ChatAnnotationSummaryItem; index: number; disabled: boolean; onNavigate: () => void }) {
-	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const [overflow, setOverflow] = useState(false);
 	const preview = useRef<HTMLPreElement>(null);
@@ -156,13 +153,13 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate }: { annot
 			navigate();
 		}}
 	>
-		<Pressable disabled={disabled} onClick={event => { if (event.detail === 0) dragged.current = false; navigate(); }} aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
+		<Pressable disabled={disabled} onClick={event => { if (event.detail === 0) dragged.current = false; navigate(); }} aria-label={annotation.text || "Flowchart attached"}
 			className="mb-1 flex w-full min-w-0 items-center gap-2 border-b border-border/60 pb-1.5 text-left text-popover-foreground hover:text-foreground">
-			<span className="min-w-0 flex-1 font-semibold">{index}. {t("chat.excerpt.selectedText")}</span>
-			{annotation.snapshot?.containsFlowchart ? <span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px]">{t("chat.excerpt.flowchartAttached")}</span> : null}
+			<span className="min-w-0 flex-1 font-semibold">{index}. Selected text:</span>
+			{annotation.snapshot?.containsFlowchart ? <span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px]">Flowchart attached</span> : null}
 		</Pressable>
 		{text ? <pre ref={preview} id={previewId} className={cn("whitespace-pre-wrap break-words font-sans text-xs leading-5 select-text", !expanded && "line-clamp-6")}>{expanded ? text : shortened + (clipped ? "…" : "")}</pre> : null}
-		{clipped || overflow ? <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}
+		{clipped || overflow ? <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{expanded ? "Show less" : "Show more"}</Button> : null}
 		{annotation.comment ? <p className="mt-1.5 flex gap-1.5 whitespace-pre-wrap break-words text-xs font-medium leading-5 text-foreground select-text">
 			<MessageSquareQuote aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
 			<span className="min-w-0">{annotation.comment}</span>
@@ -171,17 +168,16 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate }: { annot
 }
 
 function FileCommentEditor({ reference, disabled, onSave }: { reference: ChatFileReference; disabled: boolean; onSave: (reference: ChatFileReference, comment: string) => boolean }) {
-	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
 	const [comment, setComment] = useState(reference.comment ?? "");
-	if (!editing) return <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs" onClick={() => { setComment(reference.comment ?? ""); setEditing(true); }}>{t("chat.annotation.editComment")}</Button>;
+	if (!editing) return <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs" onClick={() => { setComment(reference.comment ?? ""); setEditing(true); }}>Edit comment</Button>;
 	const save = () => { if (onSave(reference, comment.trim())) setEditing(false); };
 	return <div className="mt-2">
-		<textarea autoFocus value={comment} maxLength={1000} disabled={disabled} aria-label={t("chat.annotation.commentLabel")} className="w-full resize-y rounded border border-border bg-background p-1 text-xs" onChange={event => setComment(event.target.value)} onKeyDown={event => {
+		<textarea autoFocus value={comment} maxLength={1000} disabled={disabled} aria-label="Comment on the selected text" className="w-full resize-y rounded border border-border bg-background p-1 text-xs" onChange={event => setComment(event.target.value)} onKeyDown={event => {
 			event.stopPropagation();
 			if (event.key === "Escape") { event.preventDefault(); setEditing(false); }
 			if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); save(); }
 		}} />
-		<Button type="button" variant="link" disabled={disabled} onClick={save}>{t("chat.annotation.save")}</Button>
+		<Button type="button" variant="link" disabled={disabled} onClick={save}>Save comment</Button>
 	</div>;
 }

@@ -4,7 +4,6 @@ import {
 	ProjectSetupHeaderView,
 } from "@aoagents/product-ui";
 import { useUiStore } from "../stores/ui-store";
-import { useTranslation } from "react-i18next";
 import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useQuery } from "@tanstack/react-query";
@@ -33,7 +32,6 @@ import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import type { ProjectKind } from "../types/workspace";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { appI18n } from "../i18n";
 import { Button } from "./ui/button";
 
 type TrackerIntakeConfig = components["schemas"]["TrackerIntakeConfig"];
@@ -91,30 +89,30 @@ function projectSheetError(error: string, action: "create" | "clone"): SheetErro
 	switch (code) {
 		case "PROJECT_PATH_NOT_REPO_ROOT":
 			return {
-				title: appI18n.t("createProject.error.notRepoRootTitle"),
-				message: appI18n.t("createProject.error.notRepoRootBody"),
+				title: "Select the repository root",
+				message: "This folder is inside another Git repository. Choose the top-level folder and try again.",
 				tone: "warning",
 			};
 		case "PROJECT_BARE_REPOSITORY":
 			return {
-				title: appI18n.t("createProject.error.bareTitle"),
-				message: appI18n.t("createProject.error.bareBody"),
+				title: "Choose a normal checkout",
+				message: "Orchestrator needs a regular working folder, not a bare Git repository.",
 				tone: "warning",
 			};
 		case "UNSUPPORTED_GIT_REPO":
 			return {
-				title: appI18n.t("createProject.error.unsupportedTitle"),
-				message: appI18n.t("createProject.error.unsupportedBody"),
+				title: "Choose a valid Git folder",
+				message: "Orchestrator could not read the Git metadata here. Repair the repository or choose a plain folder.",
 				tone: "warning",
 			};
 		default:
 			return {
 				title: error.toLowerCase().startsWith("setup failed:")
-					? appI18n.t("createProject.error.setupFailedTitle")
+					? "Repository setup failed"
 					: action === "clone"
-						? appI18n.t("createProject.cloneFailedTitle")
-						: appI18n.t("createProject.error.createFailedTitle"),
-				message: message || appI18n.t("createProject.error.tryAgain"),
+						? "Could not clone repository"
+						: "Could not create project",
+				message: message || "Try again, or choose a different folder.",
 				tone: "error",
 			};
 	}
@@ -143,7 +141,6 @@ export function CreateProjectAgentSheet({
 	repositorySetupWarning = null,
 	shake = false,
 }: CreateProjectAgentSheetProps) {
-	const { t } = useTranslation();
 	// Settings opens as a page in the center pane; step aside so it is not hidden behind this modal.
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const [isExiting, setIsExiting] = useState(false);
@@ -180,12 +177,12 @@ export function CreateProjectAgentSheet({
 		[workspacesQuery.data],
 	);
 	const isLoadingAgents = chooseAgents && connected && agents === undefined && agentsQuery.isFetching;
-	const agentsError = !connected ? t("remote.connectBeforeStart") : agentsQuery.isError
+	const agentsError = !connected ? "Connect this remote host before starting a task." : agentsQuery.isError
 		? agentsQuery.error instanceof Error
 			? agentsQuery.error.message
-			: t("createProject.couldNotLoadAgents")
+			: "Could not load agent catalog."
 		: null;
-	const displayError = agentsError ?? (hostId && agents && selectableAgents.length === 0 ? t("agentSelector.noneReady") : null);
+	const displayError = agentsError ?? (hostId && agents && selectableAgents.length === 0 ? "No agents ready" : null);
 	const [workerAgent, setWorkerAgent] = useState("");
 	const [orchestratorAgent, setOrchestratorAgent] = useState("");
 	const [workerAgentTouched, setWorkerAgentTouched] = useState(false);
@@ -264,38 +261,34 @@ export function CreateProjectAgentSheet({
 						Description={Dialog.Description}
 						Title={Dialog.Title}
 						closeIcon={<X className="size-icon-base" aria-hidden="true" />}
-						closeLabel={t("createProject.closeAgents")}
+						closeLabel="Close project agents dialog"
 						disabled={isBusy}
-						leadingAction={
-							displayedOnBack.current ? (
+						leadingAction={displayedOnBack.current ? (
 								<Button
 									type="button"
 									variant="secondary"
 									size="icon"
-									aria-label={t("createProject.cloneBackToDetails")}
+									aria-label="Back to clone details"
 									disabled={isBusy}
 								onClick={displayedOnBack.current}
 								>
 									<ChevronLeft className="size-4" aria-hidden="true" />
 								</Button>
-							) : undefined
-						}
+							) : undefined}
 						path={path ?? ""}
 						showPath={false}
-						title={
-							kind === "workspace"
-								? t("createProject.setupWorkspace")
-								: t("createProject.setupProject")
-						}
+						title={kind === "workspace"
+								? "Set up workspace"
+								: "Set up project"}
 					/>
-					{preparedClonePath ? <p className="px-4 pt-3 text-[12px] text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
+					{preparedClonePath ? <p className="px-4 pt-3 text-[12px] text-muted-foreground">{`Repository cloned to ${preparedClonePath}. This step adds the project.`}</p> : null}
 					<ProjectSetupFormView
 						agentControls={chooseAgents ? {
 							worker: (
 								<RequiredAgentField
 									id="newProjectWorkerAgent"
-									label={t("createProject.workerAgent")}
-									placeholder={t("createProject.selectWorker")}
+									label="Worker agent"
+									placeholder="Select worker agent"
 									value={workerAgent}
 									agents={selectableAgents}
 									disabled={isLoadingAgents}
@@ -311,8 +304,8 @@ export function CreateProjectAgentSheet({
 							orchestrator: (
 								<RequiredAgentField
 									id="newProjectOrchestratorAgent"
-									label={t("createProject.orchestratorAgent")}
-									placeholder={t("createProject.selectOrchestrator")}
+									label="Orchestrator agent"
+									placeholder="Select orchestrator agent"
 									value={orchestratorAgent}
 									agents={selectableAgents}
 									disabled={isLoadingAgents}
@@ -329,13 +322,12 @@ export function CreateProjectAgentSheet({
 						agents={chooseAgents ? {
 							error: displayError,
 							loading: isLoadingAgents,
-							loadingMessage: t("createProject.loadingAgents"),
+							loadingMessage: "Loading agents...",
 							onRetry: () => void agentsQuery.refetch(),
 							retrying: agentsQuery.isFetching,
-							retryLabel: t("createProject.retry"),
+							retryLabel: "Retry",
 						} : undefined}
-						alert={
-							sheetError
+						alert={sheetError
 								? {
 										...sheetError,
 										icon: (
@@ -349,8 +341,7 @@ export function CreateProjectAgentSheet({
 											/>
 										),
 									}
-								: null
-						}
+								: null}
 						canSubmit={canSubmit}
 						intakeControl={
 							intakeVisible ? (
@@ -367,15 +358,11 @@ export function CreateProjectAgentSheet({
 							void onSubmit({
 								...(chooseAgents ? { workerAgent, orchestratorAgent } : {}),
 								trackerIntake: intakeVisible ? buildIntake(intake) : undefined,
-							})
-						}
-						setupNotice={
-							repositorySetupNeeded
-								? { message: t("createProject.gitSetupNotice"), warning: repositorySetupWarning }
-								: null
-						}
-						actions={
-							<Button
+							})}
+						setupNotice={repositorySetupNeeded
+								? { message: "If this folder needs Git setup, Orchestrator will initialize it and create the first commit before starting.", warning: repositorySetupWarning }
+								: null}
+						actions={<Button
 								type="submit"
 								variant="primary"
 								disabled={!canSubmit}
@@ -384,23 +371,20 @@ export function CreateProjectAgentSheet({
 									(isCreating || isInitializing) && "before:size-3.5 before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
 								)}
 							>
-								{
-									preparedClonePath && error && !isBusy ? t("createProject.cloneRetrySetup") : isInitializing
-										? t("createProject.settingUp")
+								{preparedClonePath && error && !isBusy ? "Retry project setup" : isInitializing
+										? "Setting up..."
 										: isCreating
 											? action === "clone"
-												? t("createProject.cloning")
-												: t("createProject.creating")
+												? "Cloning..."
+												: "Creating..."
 											: action === "clone"
-												? t("createProject.clone")
+												? "Clone"
 												: kind === "workspace"
-													? t("createProject.createWorkspaceAndStart")
-													: t("createProject.createAndStart")
-								}
-							</Button>
-						}
+													? "Create workspace and start"
+													: "Create and start"}
+							</Button>}
 					/>
-					{onKeepCheckout ? <div className="px-4 pb-4"><Button type="button" variant="secondary" disabled={isBusy} onClick={onKeepCheckout}>{t("createProject.cloneKeepCheckout")}</Button></div> : null}
+					{onKeepCheckout ? <div className="px-4 pb-4"><Button type="button" variant="secondary" disabled={isBusy} onClick={onKeepCheckout}>Keep checkout and close</Button></div> : null}
 				</Dialog.Content>
 			</Dialog.Portal>
 		</NavigationDialog>
@@ -467,7 +451,6 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	value: string;
 	variant?: "stacked" | "settings-row" | "settings-control" | "chip";
 }) {
-	const { t } = useTranslation();
 	const fallbackAgents: AgentInfo[] = AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent)));
 	const options = buildRankedAgentOptions({
 		agents,
@@ -480,9 +463,9 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	const needsSetup = manageAgents && hasReadinessSnapshot && Boolean(selectedOption && !isLaunchableAgent(selectedOption));
 	const visibleOptions = manageAgents && hasReadinessSnapshot ? options.filter(isLaunchableAgent) : options;
 	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId);
-	const manageLabel = managementLabelOverride ?? t("agentSelector.manage");
+	const manageLabel = managementLabelOverride ?? "Manage agents…";
 	const managementAction = manageAgents ? { label: manageLabel, onSelect: management.requestManagement } : undefined;
-	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null;
+	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">Needs setup</span> : null;
 
 	if (variant === "settings-row" || variant === "settings-control") {
 		const menuOptions = visibleOptions.map((agent) => ({
@@ -498,7 +481,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 					placeholder={placeholder}
 					options={menuOptions}
 					action={managementAction}
-					emptyLabel={manageAgents ? t("agentSelector.noneReady") : undefined}
+					emptyLabel={manageAgents ? "No agents ready" : undefined}
 					triggerRef={management.triggerRef}
 					onCloseAutoFocus={management.onCloseAutoFocus}
 					disabled={disabled}
@@ -552,7 +535,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 				placeholder={placeholder}
 				options={menuOptions}
 				action={managementAction}
-				emptyLabel={manageAgents ? t("agentSelector.noneReady") : undefined}
+				emptyLabel={manageAgents ? "No agents ready" : undefined}
 				triggerRef={management.triggerRef}
 				onCloseAutoFocus={management.onCloseAutoFocus}
 				disabled={disabled}
@@ -653,7 +636,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 							/>
 						</SelectItem>
 					))}
-					{manageAgents && visibleOptions.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("agentSelector.noneReady")}</p>}
+					{manageAgents && visibleOptions.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">No agents ready</p>}
 					{manageAgents && <SelectItem value="__manage_agents__" className="mt-1 border-t border-border">{manageLabel}</SelectItem>}
 				</SelectContent>
 			</Select>

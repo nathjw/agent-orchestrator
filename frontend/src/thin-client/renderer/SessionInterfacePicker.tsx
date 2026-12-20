@@ -1,5 +1,4 @@
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
-import { useTranslation } from "react-i18next";
 import type { ApprovalMode } from "../../renderer/types/conversation";
 
 export function SessionInterfacePicker({ value, onChange, chatAvailable, terminalAvailable, disabled }: {
@@ -31,7 +30,6 @@ export function SessionApprovalPicker({ value, modes, disabled, onChange }: {
 	disabled: boolean;
 	onChange: (value: ApprovalMode) => void;
 }) {
-	const { t } = useTranslation();
 	const available: ApprovalMode[] = modes ?? ["default", "auto", "accept-edits", "bypass-permissions"];
 	const visible = available.includes(value) ? available : [value, ...available];
 	return <SettingsOptionMenu
@@ -43,7 +41,7 @@ export function SessionApprovalPicker({ value, modes, disabled, onChange }: {
 		options={visible.map((mode) => ({
 			value: mode,
 			disabled: !available.includes(mode),
-			label: t(mode === "default" ? "settings.project.permissionUseAgent" : mode === "auto" ? "settings.project.permissionAuto" : mode === "accept-edits" ? "settings.project.permissionAcceptEdits" : "settings.project.permissionBypass"),
+			label: (mode === "default" ? "Use agent permissions" : mode === "auto" ? "Auto" : mode === "accept-edits" ? "Accept edits" : "Bypass permissions"),
 		}))}
 	/>;
 }

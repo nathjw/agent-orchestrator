@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { Dialog as SheetPrimitive } from "radix-ui";
-import { useTranslation } from "react-i18next";
 
 import { CloseButton } from "./close-button";
 import { cn } from "@/lib/utils";
@@ -46,7 +45,6 @@ function SheetContent({
 	side?: "top" | "right" | "bottom" | "left";
 	showCloseButton?: boolean;
 }) {
-	const { t } = useTranslation();
 	return (
 		<SheetPortal>
 			<SheetOverlay />
@@ -69,7 +67,7 @@ function SheetContent({
 				{children}
 				{showCloseButton && (
 					<SheetPrimitive.Close asChild>
-						<CloseButton aria-label={t("common.close")} className="absolute top-3 right-3" size="icon-sm" />
+						<CloseButton aria-label="Close" className="absolute top-3 right-3" size="icon-sm" />
 					</SheetPrimitive.Close>
 				)}
 			</SheetPrimitive.Content>

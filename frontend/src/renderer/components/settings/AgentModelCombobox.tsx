@@ -2,7 +2,6 @@ import { Check, ChevronDown, Loader2, RefreshCw, Search } from "@/components/app
 import { Fragment, type ReactNode, useMemo, useRef, useState } from "react";
 import { useUiStore } from "../../stores/ui-store";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
-import { useTranslation } from "react-i18next";
 import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useSuppressStrayFocusRing } from "../../hooks/useSuppressStrayFocusRing";
 import { isConcreteModelID, modelChoiceLabel, splitClaudeModels } from "../../lib/agent-model-choices";
@@ -134,7 +133,6 @@ export function AgentModelCombobox({
 	disabled?: boolean;
 	"aria-label": string;
 }) {
-	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const concreteModels = useMemo(
 		() => models.filter((model) => isConcreteModelID(model.id)),
@@ -165,7 +163,7 @@ export function AgentModelCombobox({
 		tuning?.onEffortChange ?? ignoreEffortChange,
 		{ disabled: disabled || !tuning },
 	);
-	const currentEffortLabel = effectiveEffort ? formatEffortLabel(effectiveEffort, t) : t("settings.models.effortNotReported");
+	const currentEffortLabel = effectiveEffort ? formatEffortLabel(effectiveEffort) : "Effort not reported";
 	const entryMode = customModelEntry ?? (allowCustom ? "direct" : "none");
 	const allowDirectCustom = entryMode === "direct";
 	const [search, setSearch] = useState("");
@@ -224,15 +222,15 @@ export function AgentModelCombobox({
 			compact
 				? [{ key: "all", label: "", kind: "provider" as const, models: visibleModels }]
 				: groupModels(visibleModels, normalizedSearch === "", shownModel, recentModelIDs, {
-						pinned: t("settings.models.currentDefaults"),
-						recent: t("settings.models.recent"),
+						pinned: "Pinned models",
+						recent: "Recent",
 					}),
-		[compact, shownModel, normalizedSearch, recentModelIDs, t, visibleModels],
+		[compact, shownModel, normalizedSearch, recentModelIDs, visibleModels],
 	);
 	const customSearchValue = search.trim();
 	const showCustomSearchAction = allowDirectCustom && customSearchValue !== "" && rankedModels.length === 0;
 	// With no identified model, nothing is selected and the menu just lists models.
-	const currentLabel = (triggerLabel ?? selected?.label ?? explicitModel) || emptyLabel || t("settings.models.selectModel");
+	const currentLabel = (triggerLabel ?? selected?.label ?? explicitModel) || emptyLabel || "Select model";
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const effortTriggerRef = useRef<HTMLDivElement>(null);
@@ -333,7 +331,7 @@ export function AgentModelCombobox({
 								<input
 									ref={searchInputRef}
 									type="search"
-									aria-label={t("settings.models.searchAria", { label: ariaLabel.toLocaleLowerCase() })}
+									aria-label={`Search ${ariaLabel.toLocaleLowerCase()}`}
 									value={search}
 									onChange={(event) => setSearch(event.target.value)}
 									onKeyDown={(event) => {
@@ -349,11 +347,7 @@ export function AgentModelCombobox({
 											event.stopPropagation();
 										}
 									}}
-									placeholder={t(
-										hasMultipleProviders
-											? "settings.models.searchModelsOrProvidersPlaceholder"
-											: "settings.models.searchPlaceholder",
-									)}
+									placeholder={hasMultipleProviders ? "Search models or providers" : "Search models"}
 									className="menu-search-input pl-8!"
 								/>
 							</div>
@@ -361,7 +355,7 @@ export function AgentModelCombobox({
 						{showManualRefresh && (
 							<DropdownMenuItem
 								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:cursor-not-allowed disabled:opacity-50"
-								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
+								aria-label={refreshBusy ? "Refreshing..." : "Refresh models"}
 								disabled={refreshBusy}
 								onSelect={(event) => {
 									event.preventDefault();
@@ -388,9 +382,9 @@ export function AgentModelCombobox({
 							}}
 							disabled={refreshBusy}
 						>
-							{t("settings.models.retry")}
+							Retry refresh
 							{retryAt
-								? ` · ${new Date(retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+								? ` · ${new Date(retryAt).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" })}`
 								: ""}
 						</DropdownMenuItem>
 					</div>
@@ -405,7 +399,7 @@ export function AgentModelCombobox({
 							<>
 								<DropdownMenuItem onSelect={onUseDefault} className={modelItemClass(explicitModel === "")}>
 									<span className="truncate text-settings-label">
-										{t("settings.models.useConfiguredDefault")}
+										Use project or agent default
 									</span>
 								</DropdownMenuItem>
 								{visibleModels.length > 0 && <DropdownMenuSeparator />}
@@ -460,7 +454,7 @@ export function AgentModelCombobox({
 											onSelect={() => openGlobalSettings("harness", { hostId, focusAgentId: agentId, preserveProject: true })}
 											className="pl-6 text-xs text-settings-label"
 										>
-											{t("settings.models.updateClaudeCode", { defaultValue: "Update Claude Code" })}
+											Update Claude Code
 										</DropdownMenuItem>
 									)}
 									</Fragment>
@@ -477,30 +471,28 @@ export function AgentModelCombobox({
 								className={cn(modelItemClass(false), "[&_svg]:size-icon-sm")}
 								aria-expanded={otherOpen}
 							>
-								<span className="truncate text-settings-muted">{t("settings.models.otherModels")}</span>
+								<span className="truncate text-settings-muted">Other models</span>
 								<ChevronDown className={cn("ml-auto opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 							</DropdownMenuItem>
 						) : null}
 
 						{showCustomSearchAction && (
 							<DropdownMenuItem onSelect={() => onCustom?.(customSearchValue)} className={modelItemClass(false)}>
-								{t("settings.models.useCustom", { model: customSearchValue })}
+								{`Use “${customSearchValue}” as a custom model`}
 							</DropdownMenuItem>
 						)}
 						{normalizedSearch !== "" && rankedModels.length === 0 && !allowDirectCustom && (
-							<p className="px-2 py-1.5 text-xs text-settings-muted">{t("settings.models.noMatches")}</p>
+							<p className="px-2 py-1.5 text-xs text-settings-muted">No matching models.</p>
 						)}
 						{normalizedSearch === "" && entryMode !== "direct" && !(compact && entryMode === "none") && (
 							<>
 								<DropdownMenuSeparator />
 								<div className="space-y-1 px-2 py-1.5 text-xs text-settings-muted">
-									<p className="text-settings-label">{t("settings.models.cantFind")}</p>
+									<p className="text-settings-label">Can’t find your model?</p>
 									<p>
 										{entryMode === "configured"
-											? t("settings.models.configureThenRefresh", {
-													agent: agentLabel || t("settings.models.selectedAgent"),
-												})
-											: t("settings.models.unavailable")}
+											? `Configure the model in ${agentLabel || "the selected agent"}, then refresh.`
+											: "This model isn’t available for this account or agent version."}
 									</p>
 									{onRefresh && !refreshError && !showManualRefresh && (
 										<DropdownMenuItem
@@ -511,7 +503,7 @@ export function AgentModelCombobox({
 											}}
 											disabled={refreshBusy}
 										>
-											{refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
+											{refreshBusy ? "Refreshing..." : "Refresh models"}
 										</DropdownMenuItem>
 									)}
 								</div>
@@ -519,12 +511,9 @@ export function AgentModelCombobox({
 						)}
 						{showSearch && !compact && (
 							<p className="px-2 py-1.5 text-xs text-settings-muted" aria-live="polite">
-								{t("settings.models.matchingCount", {
-									visible: visibleModels.length.toLocaleString(),
-									total: rankedModels.length.toLocaleString(),
-								})}
+								{`Showing ${visibleModels.length.toLocaleString("en")} of ${rankedModels.length.toLocaleString("en")} matching models`}
 								{normalizedSearch === "" && rankedModels.length > MAX_VISIBLE_MODELS
-									? t("settings.models.typeToNarrow")
+									? " — type to narrow"
 									: ""}
 							</p>
 						)}
@@ -542,7 +531,7 @@ export function AgentModelCombobox({
 						<OptionMenuSub open={effortMenuOpen} onOpenChange={(open) => {
 							if (open || !awaitingEffort) setEffortMenuOpen(open);
 						}}>
-							<OptionMenuSubTrigger ref={effortTriggerRef} label={t("settings.models.reasoningEffort", { defaultValue: "Reasoning effort" })} value={currentEffortLabel} />
+							<OptionMenuSubTrigger ref={effortTriggerRef} label="Reasoning effort" value={currentEffortLabel} />
 							<OptionMenuSubContent onEscapeKeyDown={(event) => {
 								event.preventDefault();
 								event.stopPropagation();
@@ -558,7 +547,7 @@ export function AgentModelCombobox({
 											setAwaitingEffort(false);
 											setMenuOpen(false);
 										}} className="gap-3 text-xs">
-										{formatEffortLabel(effort, t)}
+										{formatEffortLabel(effort)}
 										{effort === effectiveEffort && <Check className="ml-auto size-icon-sm shrink-0" aria-hidden="true" />}
 									</OptionMenuItem>
 								))}
@@ -579,7 +568,7 @@ export function AgentModelCombobox({
 				<div className="flex min-w-0 flex-wrap items-center gap-2">
 					{menu}
 					{effortChip && showEffort && tuning && <EffortPicker
-						label={`${effortRoleLabel}${t("settings.models.effort")}`}
+						label={`${effortRoleLabel}Effort`}
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
 						defaultEffort={defaultEffort || undefined}
@@ -592,7 +581,7 @@ export function AgentModelCombobox({
 				</div>
 			) : menu}
 			{tuning && invalidEffort && <p role="alert" className={cn("px-1 text-xs leading-row text-warning", warningClassName)}>
-				{t("settings.models.unsupportedTuning", { role: effortRoleLabel })}
+				{`${effortRoleLabel}model tuning is no longer supported by the selected model. Choose a supported value before saving.`}
 			</p>}
 		</>
 	);

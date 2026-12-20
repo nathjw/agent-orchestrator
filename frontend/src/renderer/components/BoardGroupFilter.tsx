@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { boardLifecycle, type BoardFilters } from "../lib/board-filters";
 import type { WorkspaceSession } from "../types/workspace";
 import type { Group } from "./TaskGroups";
@@ -17,31 +16,30 @@ export function BoardGroupFilter({ groups, filters, sessions, empty, loading, fa
 	retry?: () => void;
 	change: (next: BoardFilters) => void;
 }) {
-	const { t } = useTranslation();
 	const { group, lifecycle } = filters;
 	const selected = groups?.find(entry => entry.id === group);
 	const unavailable = group !== undefined && (!groups || (group !== "" && !selected));
 	const sections = [
-		["active", t("taskGroup.active")],
-		["on_hold", t("taskGroup.onHold")],
-		["completed", t("taskPresentation.completed")],
+		["active", "Active"],
+		["on_hold", "On hold"],
+		["completed", "Completed"],
 	] as const;
-	const status = loading ? t("common.loading")
-		: failed || unavailable ? t("taskGroup.unavailable")
-		: group !== undefined && sessions.length === 0 ? t("taskGroup.empty")
-		: empty ? t("taskGroup.noMatches") : undefined;
+	const status = loading ? "Loading…"
+		: failed || unavailable ? "Group unavailable"
+		: group !== undefined && sessions.length === 0 ? "No current tasks in this group"
+		: empty ? "No tasks match these filters" : undefined;
 	return (
 		<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-			<select aria-label={t("taskGroup.filter")} title={selected?.name}
+			<select aria-label="Filter by task group" title={selected?.name}
 				className="h-7 w-44 min-w-0 max-w-full truncate rounded-md border border-border bg-background px-2 text-foreground"
 				value={group === undefined ? "all" : group === "" ? "none" : `id:${group}`}
 				onChange={event => {
 					const value = event.target.value;
 					change({ taskType: filters.taskType, group: value === "all" ? undefined : value === "none" ? "" : value.slice(3) });
 				}}>
-				<option value="all">{t("taskGroup.all")}</option>
-				<option value="none">{t("taskGroup.none")}</option>
-				{group && !selected && <option value={`id:${group}`} disabled>{loading ? t("common.loading") : t("taskGroup.unavailable")}</option>}
+				<option value="all">All groups</option>
+				<option value="none">Ungrouped</option>
+				{group && !selected && <option value={`id:${group}`} disabled>{loading ? "Loading…" : "Group unavailable"}</option>}
 				{groups?.map(entry => <option key={entry.id} value={`id:${entry.id}`}>{entry.name}</option>)}
 			</select>
 			{group !== undefined && !unavailable && sections.map(([state, label]) => {
@@ -57,7 +55,7 @@ export function BoardGroupFilter({ groups, filters, sessions, empty, loading, fa
 			{group !== undefined && archive}
 			<div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>
 			{status && <span role="status">{status}</span>}
-			{failed && retry && <button type="button" className="underline" onClick={retry}>{t("taskGroup.retry")}</button>}
+			{failed && retry && <button type="button" className="underline" onClick={retry}>Retry loading groups</button>}
 		</div>
 	);
 }

@@ -28,20 +28,16 @@ const toneClass: Record<PRDisplayTone, string> = {
 	error: "text-error",
 };
 
-export type CountNounLabel = (count: number, noun: PRNoun) => string;
-
-const defaultCountNounLabel: CountNounLabel = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const countNounLabel = (count: number, noun: PRNoun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 export function PRSummaryMeta({
 	className,
-	countNounLabel = defaultCountNounLabel,
 	externalLink: ExternalLink,
 	inline = false,
 	leading,
 	pr,
 }: {
 	className?: string;
-	countNounLabel?: CountNounLabel;
 	externalLink: ExternalLinkComponent;
 	/** The author and the diff stats share one line, as the PR view's card shows them. */
 	inline?: boolean;
@@ -49,7 +45,7 @@ export function PRSummaryMeta({
 	pr: PRSummaryMetadata;
 }) {
 	if (inline) {
-		return <PRCompactMeta className={className} countNounLabel={countNounLabel} externalLink={ExternalLink} leading={leading} pr={pr} />;
+		return <PRCompactMeta className={className} externalLink={ExternalLink} leading={leading} pr={pr} />;
 	}
 	const branchRange = prBranchRange(pr);
 	const hasDiff = hasDiffMetadata(pr);
@@ -90,7 +86,7 @@ export function PRSummaryMeta({
 				</div>
 			) : null}
 			{author ? <div className="mt-0.5 min-w-0 break-words [overflow-wrap:anywhere] text-muted-foreground">{author}</div> : null}
-			{hasDiff ? <PRDiffMeta countNounLabel={countNounLabel} pr={pr} /> : null}
+			{hasDiff ? <PRDiffMeta pr={pr} /> : null}
 		</div>
 	);
 }
@@ -114,13 +110,11 @@ const formatCount = (value: number) => value.toLocaleString("en-US");
  */
 function PRCompactMeta({
 	className,
-	countNounLabel,
 	externalLink: ExternalLink,
 	leading,
 	pr,
 }: {
 	className?: string;
-	countNounLabel: CountNounLabel;
 	externalLink: ExternalLinkComponent;
 	leading?: string;
 	pr: PRSummaryMetadata;
@@ -194,10 +188,8 @@ function PRCompactMeta({
 }
 
 function PRDiffMeta({
-	countNounLabel,
 	pr,
 }: {
-	countNounLabel: CountNounLabel;
 	pr: PRSummaryMetadata;
 }) {
 	const parts: ReactNode[] = [];
@@ -592,7 +584,6 @@ function PRCardStatusLink({
 
 export function PRSummaryParts({
 	className,
-	countNounLabel = defaultCountNounLabel,
 	externalLink,
 	interactiveLinks = true,
 	maxLinks = 3,
@@ -601,7 +592,6 @@ export function PRSummaryParts({
 	variant = "compact",
 }: {
 	className?: string;
-	countNounLabel?: CountNounLabel;
 	externalLink: ExternalLinkComponent;
 	interactiveLinks?: boolean;
 	maxLinks?: number;

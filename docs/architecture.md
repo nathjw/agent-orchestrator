@@ -25,4 +25,6 @@ Work requests, completion delivery, review panels and cooperative pauses persist
 
 ## Presentation
 
-Use existing shared UI primitives, theme tokens, typography and spacing. Keep status and actions legible in the sidebar, task views and terminal. Product UI components receive neutral models and translated labels; they do not own API clients, credentials, routing or daemon policy. Avoid one-off styling and preserve keyboard/focus behavior when simplifying screens.
+AO uses English throughout the desktop. Keep UI text with the components or shared formatters that use it.
+
+Use existing shared UI primitives, theme tokens, typography and spacing. Keep status and actions legible in the sidebar, task views and terminal. Product UI components receive neutral models and English labels; they do not own API clients, credentials, routing or daemon policy. Avoid one-off styling and preserve keyboard/focus behavior when simplifying screens.

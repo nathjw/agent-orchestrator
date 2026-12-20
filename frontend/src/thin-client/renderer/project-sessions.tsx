@@ -1,5 +1,4 @@
 import { useId, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { isArchivedSession } from "../../renderer/lib/standalone-archive";
 import { ChevronRight, AlertCircle } from "../../renderer/components/app-icons";
 import { SidebarMenuSubItem } from "../../renderer/components/ui/sidebar";
@@ -101,7 +100,6 @@ const nestedListClass = "ml-2 border-l border-sidebar-border pl-0.5";
 function TaskGroupRows({ id, rows, props, section, label }: {
 	id: string; rows: WorkspaceSession[]; props: ProjectSessionsProps; section: Section; label: string;
 }) {
-	const { t } = useTranslation();
 	const spend = props.spend?.(id);
 	const spendId = useId();
 	const name = props.names?.get(id) ?? props.groupFallback ?? id;
@@ -111,16 +109,16 @@ function TaskGroupRows({ id, rows, props, section, label }: {
 		getSessionRowIndicator(row) === "attention"
 	).length : 0;
 	const count = `${label} (${rows.length})`;
-	const notice = attention ? `${t("command.group.attention")} (${attention})` : "";
+	const notice = attention ? `Needs attention (${attention})` : "";
 	const description = [name, count, notice].filter(Boolean).join(" · ");
 	return <SidebarMenuSubItem>
 		<div className="flex h-7 min-w-0 items-center rounded-md text-xs text-muted-foreground hover:bg-sidebar-accent">
-			<button type="button" {...button} aria-label={t("taskGroup.toggle", { name, section: label })}
+			<button type="button" {...button} aria-label={`Toggle ${name} · ${label}`}
 				className="flex size-7 shrink-0 items-center justify-center rounded-md hover:text-foreground">
 				<ChevronRight aria-hidden className={`size-3.5 ${open ? "rotate-90" : ""}`} />
 			</button>
 			<button type="button" disabled={!props.onGroup} onClick={() => props.onGroup?.(id)}
-				aria-describedby={spend ? spendId : undefined} title={description} aria-label={t("taskGroup.board", { name: description })}
+				aria-describedby={spend ? spendId : undefined} title={description} aria-label={`Open on board · ${description}`}
 				aria-current={props.activeGroup === id ? "page" : undefined}
 				className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pr-2 text-left tabular-nums hover:text-foreground aria-[current=page]:bg-interactive-active aria-[current=page]:text-foreground">
 				<span className="min-w-0 flex-1 truncate font-medium">{name}</span>
@@ -174,7 +172,6 @@ function SectionRows({ props, section, rows, label, disclosure }: {
 }
 
 export function ProjectSessions(props: ProjectSessionsProps) {
-	const { t } = useTranslation();
 	const groups = projectSessionGroups(props.sessions);
 	const onHold = useDisclosure(props, JSON.stringify(["section", props.scope, "onHold"]), groups.onHold, false);
 	const completed = useDisclosure(props, JSON.stringify(["section", props.scope, "completed"]), groups.completed, false);
@@ -187,8 +184,8 @@ export function ProjectSessions(props: ProjectSessionsProps) {
 		{props.queueItem}
 		{props.artifactsItem}
 		{[...forkRows(groups.orchestrators, props.renderSession).values()]}
-		<SectionRows props={props} section="active" label={t("taskGroup.active")} rows={groups.active} />
-		{groups.onHold.length > 0 && <SectionRows props={heldProps} disclosure={onHold} section="onHold" label={t("taskGroup.onHold")} rows={groups.onHold} />}
-		{groups.completed.length > 0 && <SectionRows props={completedProps} disclosure={completed} section="completed" label={t("taskPresentation.completed")} rows={groups.completed} />}
+		<SectionRows props={props} section="active" label="Active" rows={groups.active} />
+		{groups.onHold.length > 0 && <SectionRows props={heldProps} disclosure={onHold} section="onHold" label="On hold" rows={groups.onHold} />}
+		{groups.completed.length > 0 && <SectionRows props={completedProps} disclosure={completed} section="completed" label="Completed" rows={groups.completed} />}
 	</>;
 }

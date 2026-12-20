@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { components } from "../../../api/schema";
@@ -27,7 +26,6 @@ export function SessionCostMeter(props: Props) {
 }
 
 function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }: Props) {
-	const { t } = useTranslation();
 	// Reviewer snapshots carry the lead's sessionId. Their own reported usage is
 	// authoritative here; the session cost endpoint prices only the lead.
 	const canRead = Boolean(!reviewId && sessionId && hostId && hostId !== LOCAL_HOST);
@@ -77,26 +75,26 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 	const amount = cost?.source === "claude" && fallback !== undefined && (newerNative || !validAmount(cost.amount)) ? fallback : validAmount(cost?.amount) ? cost.amount : undefined;
 	const subscription = validAmount(cost?.subscriptionAmount) ? cost.subscriptionAmount : undefined;
 	const planValue = cost?.source === "claude" && cost.subscriptionMetered;
-	const label = t(planValue ? "sessionCost.planLabel" : "sessionCost.label");
+	const label = planValue ? "Plan value" : "Session cost";
 	const partial = Boolean(cost?.incomplete);
 	const unavailable = query.isError || Boolean(cost?.warnings?.length);
-	const accessibleValue = `${label}: ${amount === undefined ? t("sessionCost.unavailableAmount") : t("sessionCost.estimatedAmount", { amount: money(amount) })}`;
-	const displayValue = amount === undefined ? t(unavailable ? "sessionCost.unavailable" : "sessionCost.pending") : planValue ? t("sessionCost.planAmount", { amount: money(amount) }) : `≈ ${money(amount)}`;
+	const accessibleValue = `${label}: ${amount === undefined ? "unavailable" : `${money(amount)} USD estimated`}`;
+	const displayValue = amount === undefined ? (unavailable ? "Cost unavailable" : "Cost pending") : planValue ? `Plan ≈ ${money(amount)}` : `≈ ${money(amount)}`;
 	return (
 		<TooltipProvider>
 			<Tooltip>
-				<ChatCostMenu label={partial ? t("sessionCost.partialValue", { value: accessibleValue }) : accessibleValue}>
-					{partial ? t("sessionCost.partialValue", { value: displayValue }) : displayValue}
-					{subscription !== undefined && subscription > 0 ? <span>{t("sessionCost.subscriptionAmount", { amount: money(subscription) })}</span> : null}
+				<ChatCostMenu label={partial ? `Partial ${accessibleValue}` : accessibleValue}>
+					{partial ? `Partial ${displayValue}` : displayValue}
+					{subscription !== undefined && subscription > 0 ? <span>{`+ ${money(subscription)} plan`}</span> : null}
 					{partial || unavailable ? <AlertTriangle aria-hidden="true" className="size-3 text-status-needs-you" /> : null}
 				</ChatCostMenu>
 				<TooltipContent className="max-w-sm space-y-1 border border-(--color-border-overlay) shadow-none">
-					<p className="font-medium">{t("sessionCost.heading", { label })}</p>
-					<p>{t(cost?.source === "status-line" || cost?.source === "transcript" ? "sessionCost.helperEstimate" : "sessionCost.nativeEstimate")}</p>
-					{cost?.subscriptionMetered ? <p>{t("sessionCost.subscriptionHint")}</p> : null}
+					<p className="font-medium">{`${label} estimate (USD)`}</p>
+					<p>{cost?.source === "status-line" || cost?.source === "transcript" ? "Uses your Claude status-line pricing helper and this native session's transcript, including its subagents." : "Claude Code's reported estimate. Proxy prices and actual charges can differ."}</p>
+					{cost?.subscriptionMetered ? <p>Subscription usage consumes plan limits; its value is separate from API spend.</p> : null}
 					{cost?.warnings?.map((warning) => <p key={warning}>{warning}</p>)}
-					{query.isError ? <p>{t("sessionCost.refreshFailed")}</p> : null}
-					{amount === undefined ? <p>{t("sessionCost.notReported")}</p> : null}
+					{query.isError ? <p>Could not refresh pricing from this session's host.</p> : null}
+					{amount === undefined ? <p>No cost has been reported yet. An unknown amount is not shown as zero.</p> : null}
 				</TooltipContent>
 			</Tooltip>
 		</TooltipProvider>

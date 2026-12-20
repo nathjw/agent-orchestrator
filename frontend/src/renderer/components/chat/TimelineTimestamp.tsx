@@ -1,20 +1,11 @@
 import { useCostGutter } from "./ChatCostGutter";
-import { useTranslation } from "react-i18next";
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 
 const TimestampOwner = createContext<string | undefined>(undefined);
-const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const clock = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const day = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
 
-const labelKeys = {
-	Recorded: "chat.messageRow.recorded",
-	Sent: "chat.messageRow.sent",
-	Started: "inspector.started",
-	Ended: "chat.timestamp.ended",
-	"Group started": "chat.timestamp.groupStarted",
-	"Turn ended": "chat.timestamp.turnEnded",
-} as const;
-type TimestampLabel = keyof typeof labelKeys;
+type TimestampLabel = "Recorded" | "Sent" | "Started" | "Ended" | "Group started" | "Turn ended";
 
 /**
  * Cadence follows visible disclosure order, including mounted virtual rows. Keeping
@@ -76,13 +67,12 @@ export function TimelineClockScope({ children, className = "contents", costs = f
 
 /** A recorded event clock, independent of delivery receipts and elapsed durations. */
 export function TimelineTimestamp({ at, label = "Recorded", important = false }: { at?: string; label?: TimestampLabel; important?: boolean }) {
-	const { t } = useTranslation();
 	const date = at ? new Date(at) : undefined;
 	if (!date || Number.isNaN(date.getTime())) {
-		return <span className="chat-timestamp text-caption tabular-nums" data-important={important} title={t("chat.messageRow.timeUnavailable")} aria-label={t("chat.messageRow.timeUnavailable")}>—</span>;
+		return <span className="chat-timestamp text-caption tabular-nums" data-important={important} title="Time unavailable" aria-label="Time unavailable">—</span>;
 	}
 	const today = new Date();
-	const full = `${t(labelKeys[label])} ${date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" })}`;
+	const full = `${label} ${date.toLocaleString("en", { dateStyle: "full", timeStyle: "long" })}`;
 	return <time className="chat-timestamp text-caption tabular-nums" data-important={important} dateTime={at} title={full} aria-label={full}>
 		<span className="chat-timestamp-date text-micro">{day.format(date)}{date.getFullYear() !== today.getFullYear() && <span className="block">{date.getFullYear()}</span>}</span>
 		<span>{clock.format(date)}</span>

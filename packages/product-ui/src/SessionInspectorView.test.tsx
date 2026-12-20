@@ -239,7 +239,6 @@ describe("portable inspector presentations", () => {
   it("drops the frame, title and number when the host draws its own header", () => {
     render(
       <InspectorPullRequestCardView
-        countNounLabel={(count, noun) => `${count} ${noun}s`}
         description={<p>Body preview</p>}
         externalLink={ExternalLink}
         headerless
@@ -270,7 +269,7 @@ describe("portable inspector presentations", () => {
   });
 
   it.each([false,true])("keeps initials without external image loading (compact=%s)", (compact) => {
-    const {container}=render(<InspectorPullRequestCardView compact={compact} countNounLabel={(count,noun)=>`${count} ${noun}`} externalLink={ExternalLink} openLabel="Open PR" pr={{provider:"github",author:"ada",authorAvatarUrl:null,number:12,href:"https://example.com/pull/12",state:"open",stateLabel:"open",changedFiles:2,additions:4,deletions:1,card:{primary:{key:"review",label:"Review completed",links:[],tone:"success"},supporting:[]}}} />);
+    const {container}=render(<InspectorPullRequestCardView compact={compact} externalLink={ExternalLink} openLabel="Open PR" pr={{provider:"github",author:"ada",authorAvatarUrl:null,number:12,href:"https://example.com/pull/12",state:"open",stateLabel:"open",changedFiles:2,additions:4,deletions:1,card:{primary:{key:"review",label:"Review completed",links:[],tone:"success"},supporting:[]}}} />);
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("A")).toBeInTheDocument();
   });
@@ -278,7 +277,6 @@ describe("portable inspector presentations", () => {
   it("renders PR facts and host-owned actions from a neutral view model", () => {
     render(
       <InspectorPullRequestCardView
-        countNounLabel={(count, noun) => `${count} ${noun}s`}
         externalLink={ExternalLink}
         mergeAction={<button type="button">Merge</button>}
         openLabel="Open PR #12"

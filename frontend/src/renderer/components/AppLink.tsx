@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Copy, Download, ExternalLink, FileText, } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { useArtifactDownload, type ArtifactDownloadTarget } from "../hooks/useArtifactDownload";
 import { aoBridge } from "../lib/bridge";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
@@ -40,7 +39,6 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	/** For links in a dense list, where a preview card would cover the rows around it. */
 	noHoverPreview?: boolean;
 }) {
-	const { t } = useTranslation();
 	const download = useArtifactDownload(artifactDownload);
 	const sessionBrowserOpen = useContext(AppBrowserLinkContext);
 	const pathMenuContext = useContext(ChatPathMenuContext);
@@ -105,31 +103,31 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 			{trigger}
 			<ContextMenuContent className="min-w-52">
 				{download.available && <ContextMenuItem disabled={download.pending} onSelect={() => void download.download()}>
-					<Download aria-hidden="true" />{t(download.pending ? "artifacts.downloading" : "artifacts.download")}
+					<Download aria-hidden="true" />{download.pending ? "Downloading…" : "Download"}
 				</ContextMenuItem>}
 				{filePath && onFileOpen && (
 					<ContextMenuItem onSelect={() => onFileOpen(filePath)}>
 						<FileText aria-hidden="true" />
-						{t("link.openInAO")}
+						Open in Orchestrator
 					</ContextMenuItem>
 				)}
 				{webLink && (
 					<ContextMenuItem onSelect={() => void openLinkInSystemBrowser(href)}>
 						<ExternalLink aria-hidden="true" />
-						{t("link.openInExternalBrowser")}
+						Open in external browser
 					</ContextMenuItem>
 				)}
 				{(filePath && onFileOpen) && <ContextMenuSeparator />}
 				{contextPath && pathMenuContext ? <ChatPathMenuItems path={contextPath} /> : (
 					<ContextMenuItem onSelect={() => void aoBridge.clipboard.writeText(href)}>
 						<Copy aria-hidden="true" />
-						{t("link.copy")}
+						Copy link
 					</ContextMenuItem>
 				)}
 			</ContextMenuContent>
 		</ContextMenu>
 	);
-	const feedback = <>{download.error && <span role="alert" className="text-caption text-destructive">{download.error}</span>}{download.saved && <span role="status" className="sr-only">{t("artifacts.downloaded")}</span>}</>;
+	const feedback = <>{download.error && <span role="alert" className="text-caption text-destructive">{download.error}</span>}{download.saved && <span role="status" className="sr-only">Artifact downloaded</span>}</>;
 	if (!hasHoverPreview) return <>{menu}{feedback}</>;
 	return (
 		<HoverCard onOpenChange={setPreviewOpen}>

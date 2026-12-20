@@ -9,7 +9,6 @@
 
 import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { ActivityRun } from "./ActivityRun";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -31,7 +30,6 @@ export function SubagentTranscript({
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	const sections = useMemo(() => stepSections(agent.steps), [agent.steps]);
 	const working = agent.state === "working";
 	const empty = !working && sections.length === 0 && !agent.report && !agent.error;
@@ -60,13 +58,13 @@ export function SubagentTranscript({
 			{working ? (
 				<TimelineRow at={currentStep?.createdAt ?? agent.launch.createdAt}><LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} /></TimelineRow>
 			) : null}
-			{empty ? <p className="chat-timeline-inset text-caption text-muted-foreground/70">{t("chat.subagent.empty")}</p> : null}
+			{empty ? <p className="chat-timeline-inset text-caption text-muted-foreground/70">No steps recorded</p> : null}
 			{agent.error ? (
 				<p className="chat-timeline-inset whitespace-pre-wrap text-sm leading-relaxed text-destructive">{agent.error}</p>
 			) : null}
 			{agent.report ? (
 				<TimelineRow at={agent.reportCreatedAt} important><div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
-					<span className="text-caption text-muted-foreground/70">{t("chat.subagent.report")}</span>
+					<span className="text-caption text-muted-foreground/70">Report</span>
 					<ChatMarkdown text={agent.report} />
 				</div></TimelineRow>
 			) : null}
@@ -76,13 +74,12 @@ export function SubagentTranscript({
 
 /** The parent's instructions, drawn as the message that opened this conversation. */
 function SubagentPrompt({ prompt }: { prompt: string }) {
-	const { t } = useTranslation();
 	const foldable = prompt.length > PROMPT_FOLD_CHARS || prompt.split("\n").length > PROMPT_FOLD_LINES;
 	const [expanded, setExpanded] = useState(false);
 	const folded = foldable && !expanded;
 	return (
 		<div className="flex min-w-0 flex-col items-end gap-1">
-			<span className="text-caption text-muted-foreground/70">{t("chat.subagent.sentBy")}</span>
+			<span className="text-caption text-muted-foreground/70">Sent by the parent agent</span>
 			{/* `wrap-anywhere`, not `break-words`: a long path must shrink the fit-content width too, or it spills out. */}
 			<div className="cursor-chat-human-message flex w-fit min-w-0 max-w-[min(92%,560px)] flex-col gap-1 rounded-[10px] border px-3 py-2.5 wrap-anywhere">
 				<div
@@ -98,7 +95,7 @@ function SubagentPrompt({ prompt }: { prompt: string }) {
 						onClick={() => setExpanded((current) => !current)}
 						className="self-end text-caption text-muted-foreground hover:text-foreground focus-visible:text-foreground"
 					>
-						{t(expanded ? "chat.subagent.showLessPrompt" : "chat.subagent.showFullPrompt")}
+						{expanded ? "Show less" : "Show full message"}
 					</button>
 				) : null}
 			</div>

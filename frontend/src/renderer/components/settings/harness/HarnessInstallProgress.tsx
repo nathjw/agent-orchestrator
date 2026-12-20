@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { isActiveInstallJob, type InstallJob } from "../../../lib/harness-installs";
 import { cn } from "../../../lib/utils";
 import { installPercent, type InstallStage } from "./describe-harness";
@@ -34,10 +33,9 @@ export function useInstallJustFinished(job?: Pick<InstallJob, "status" | "starte
  * percentage (or sweeps when it states none) and the installer's latest line.
  * The stage and percentage are named on the action button, not repeated here. */
 export function HarnessInstallProgress({ job, stage, label }: { job: InstallJob; stage?: InstallStage; label: string }) {
-	const { t } = useTranslation();
 	const done = stage === "done";
 	const percent = installPercent(job);
-	const detail = done ? t("settings.harness.progress.done") : stage === "verifying" ? t("settings.harness.progress.verifyingDetail") : job.progress?.detail;
+	const detail = done ? "Done" : stage === "verifying" ? "Checking the installed version" : job.progress?.detail;
 	return <div data-harness-install-progress={stage ?? "starting"} className={cn(HARNESS_CARD_ROW_CLASS, "flex-col items-stretch gap-2.5")}>
 		{/* Keyed apart so the fill starts from its value, not from the sweep's width. */}
 		{done || percent !== undefined ? <div

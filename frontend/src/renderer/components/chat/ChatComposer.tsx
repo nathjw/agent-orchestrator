@@ -3,7 +3,6 @@ import { MAX_CHAT_ANNOTATIONS, excerptSizeError, fitExcerptContext, LOCAL_CHAT_M
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
-import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 /**
  * The Chat composer.
  *
@@ -130,6 +129,10 @@ import { subscribeChatComposerReferences, subscribeChatComposerText } from "../.
 // follow durable acceptance and must keep the original delivery ID for recovery.
 /** The agent switch that runs before a send failed, so the message never left. */
 export const AGENT_SWITCH_FAILED = "AGENT_SWITCH_FAILED";
+const draftSaveFailed = "Draft couldn’t be saved. Keep this chat open or copy it before leaving.";
+const recordMessageFailed = "Message acceptance couldn’t be recorded locally. Retry safely to reconcile it with the same delivery ID.";
+const messageAccepted = "Message was accepted, but its local draft still needs to be cleared.";
+
 const DEFINITIVE_SEND_REJECTIONS = new Set([
 	AGENT_SWITCH_FAILED,
 	// The new chat page could not create the session this brief would start.
@@ -247,11 +250,11 @@ function restoredDeliveryNotice(delivery: ChatComposerDelivery | undefined, park
 	// The unsent strip says it instead.
 	if (parks) return null;
 	if (delivery.state === "accepted") {
-		return "chat.draft.acceptedMessage";
+		return messageAccepted;
 	}
 	return delivery.kind === "steer"
-		? "chat.draft.steerRestart"
-		: "chat.draft.sendRestart";
+		? "Orchestrator can’t determine whether the agent may already have received this guidance before Chat restarted. Retry safely with the same delivery ID, or abandon recovery to edit it. Sending it again after abandonment may duplicate it."
+		: "Message delivery wasn’t confirmed before Chat restarted. Retry safely to reuse the same delivery ID.";
 }
 /** A retained server-owned attachment; image bytes stay in durable storage. */
 export type StoredComposerAttachment = ChatDraftRetainedAttachment & { dataUrl?: string };
@@ -487,7 +490,6 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	parkUnsentSends?: boolean;
 }) {
-	const translateDraft = useChatDraftTranslation();
 	const draftScope = useMemo<ChatDraftScope | undefined>(
 		() =>
 			draftSessionId
@@ -618,13 +620,13 @@ export const ChatComposer = memo(function ChatComposer({
    if (getChatComposerMutation(draftScope).pending || draft.composer.delivery) return false;
    const files = draft.composer.fileReferences ?? [];
 			if(files.some(file => file.path===reference.path && file.side===reference.side && file.line===reference.line && file.endLine===reference.endLine && file.scope===reference.scope && file.commitSha===reference.commitSha && JSON.stringify(file.source)===JSON.stringify(reference.source) && JSON.stringify(file.lines)===JSON.stringify(reference.lines) && JSON.stringify(file.markdown)===JSON.stringify(reference.markdown) && file.comment===reference.comment))return true;
-   if (files.length + (draft.composer.excerpts?.length ?? 0) >= MAX_CHAT_ANNOTATIONS) { setSendError("chat.draft.annotationLimit"); return false; }
+   if (files.length + (draft.composer.excerpts?.length ?? 0) >= MAX_CHAT_ANNOTATIONS) { setSendError("You can attach up to 25 annotations. Remove one before adding another."); return false; }
 			const sizeError = excerptSizeError(draft.composer.excerpts ?? [], [...files, reference]);
 			if (sizeError) { setSendError(sizeError); return false; }
    const order = Math.max(Date.now(), ...files.map(item => item.order + 1), ...(draft.composer.excerpts ?? []).map(item => (item.order ?? 0) + 1));
    const result = writeChatFileReferences(draftScope, [...files, { ...reference, order }]);
    composerRevision.current = result.draft.composer.revision;
-   setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+   setTextDraftPersistenceError(result.ok ? null : draftSaveFailed);
 			if (!result.ok) return false;
 			// The Chat surface may only now be coming forward from behind a file tab.
 			if (reveal) window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
@@ -690,7 +692,7 @@ export const ChatComposer = memo(function ChatComposer({
 			setAttachmentDraftPersistenceError(
 				result.ok
 					? null
-					: "chat.draft.saveFailed",
+					: draftSaveFailed,
 			);
 		},
 		[draftScope, onQueuedAttachmentsChange],
@@ -891,13 +893,13 @@ export const ChatComposer = memo(function ChatComposer({
 		Boolean(canSteer && onSteer) && !savingQueuedEdit && contextReferences.length === 0;
 	const steersDraft = enterSends && modifierHeld && canSteerDraft;
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;
-	const sendActionLabel = translateDraft(durableDelivery && !submitting
+	const sendActionLabel = durableDelivery && !submitting
 		? durableDelivery.state === "accepted"
-			? "chat.draft.clearMessage"
-			: "chat.draft.retryMessage"
+			? "Finish clearing accepted message"
+			: "Retry message safely"
 		: queuedEditRecovery
-			? "chat.draft.retryEdit"
-			: showsSteer ? "Steer message" : queuesDraft ? "Queue message" : "Send message");
+			? "Retry edit safely"
+			: showsSteer ? "Steer message" : queuesDraft ? "Queue message" : "Send message";
 	const canStopTurn = Boolean(
 		willQueue && onInterrupt && !controlsDisabled && !hasDraft && !savingQueuedEdit,
 	);
@@ -1033,15 +1035,15 @@ export const ChatComposer = memo(function ChatComposer({
 			setDurableDelivery(result.draft.composer.delivery);
 			if (!result.ok) {
 				setDeliveryRecoveryNotice(
-					"chat.draft.acceptedMessage",
+					messageAccepted,
 				);
 				setTextDraftPersistenceError(
-					"chat.draft.clearMessageFailed",
+					"Message was accepted, but its local draft couldn’t be cleared. Retry clearing before leaving; Orchestrator will not send it again.",
 				);
 				return false;
 			}
 			if (!unsavedText.current) composerRevision.current = result.draft.composer.revision;
-			setTextDraftPersistenceError(unsavedText.current ? "chat.draft.saveFailed" : null);
+			setTextDraftPersistenceError(unsavedText.current ? draftSaveFailed : null);
 			setDeliveryRecoveryNotice(null);
 			// A receipt from the old surface must not clear this surface's unsaved draft.
 			if (!unsavedText.current && !result.cleared) {
@@ -1123,7 +1125,7 @@ export const ChatComposer = memo(function ChatComposer({
 				if (mutationToken) cancelChatComposerMutation(draftScope, mutationToken);
 				setDurableDelivery(delivery);
 				setTextDraftPersistenceError(
-					"chat.draft.recordMessageFailed",
+					recordMessageFailed,
 				);
 				return false;
 			}
@@ -1142,7 +1144,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setDurableDelivery(result.draft.composer.delivery);
 		if (!result.ok) {
 			setTextDraftPersistenceError(
-				"chat.draft.abandonFailed",
+				"Recovery couldn’t be abandoned because its local record could not be cleared. Nothing will be resent automatically.",
 			);
 			return;
 		}
@@ -1150,7 +1152,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setTextDraftPersistenceError(null);
 		setDeliveryRecoveryNotice(null);
 		setSteerOutcomeNotice(
-			"chat.draft.abandonedSteer",
+			"Recovery was abandoned. The earlier guidance may already have been delivered; sending this draft now may duplicate it.",
 		);
 	}, [draftScope, durableDelivery]);
 
@@ -1230,7 +1232,7 @@ export const ChatComposer = memo(function ChatComposer({
 			setTextDraftPersistenceError(
 				result.ok
 					? null
-					: "chat.draft.saveFailed",
+					: draftSaveFailed,
 			);
 		}
 	}, [
@@ -1280,7 +1282,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// The slot frees for this send only once a discarded one can no longer be undone.
 		if (unsent || discardedUnsent) return;
 		// The daemon took it; only the local record failed, so it isn't unsent.
-		if (textDraftPersistenceError === "chat.draft.recordMessageFailed") return;
+		if (textDraftPersistenceError === recordMessageFailed) return;
 		// The effect above clears a send the chat already holds.
 		if (acceptedClientMessageIds?.has(durableDelivery.clientMessageId)) return;
 		const result = parkChatComposerDelivery(draftScope, durableDelivery.clientMessageId);
@@ -1330,7 +1332,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!draftScope || !unsent || durableDelivery) return;
 		const result = reviveUnsentChatComposerDelivery(draftScope, unsent.clientMessageId);
 		if (!result.ok) {
-			setTextDraftPersistenceError("chat.draft.unsentSaveFailed");
+			setTextDraftPersistenceError("The unsent message couldn’t be updated locally. Try again.");
 			return;
 		}
 		setSendError(null);
@@ -1355,7 +1357,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const discardUnsent = () => {
 		if (!draftScope || !unsent) return;
 		if (!discardUnsentChatComposerDelivery(draftScope, unsent.clientMessageId).ok) {
-			setTextDraftPersistenceError("chat.draft.unsentSaveFailed");
+			setTextDraftPersistenceError("The unsent message couldn’t be updated locally. Try again.");
 			return;
 		}
 		setUnsent(undefined);
@@ -1403,7 +1405,7 @@ export const ChatComposer = memo(function ChatComposer({
 			setTextDraftPersistenceError(
 				result.ok
 					? null
-					: "chat.draft.saveFailed",
+					: draftSaveFailed,
 			);
 		}
 	}, [draftScope]);
@@ -1681,7 +1683,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 
 		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact) {
-			if (fileReferences.length) { setSendError("chat.draft.fileReferencesCompactUnsupported"); return; }
+			if (fileReferences.length) { setSendError("Remove file annotations before running /compact."); return; }
 			if (draftScope && !mutationToken) return;
 			let mutationFinished = false;
 			setSubmitting(true);
@@ -1762,7 +1764,7 @@ export const ChatComposer = memo(function ChatComposer({
 			? settledAttachments.flatMap(({ stagedPath, mimeType, data, name }) => !stagedPath && data ? [{ mimeType, data, name }] : [])
 			: [];
 		if (hasAttachments && settledPaths.length + heldPayloads.length !== settledAttachments.length) {
-			setSendError("chat.draft.filesUnavailable");
+			setSendError("The files are not durably available. Nothing was sent.");
 			return;
 		}
 		const sendPayloads = (native: FileAttachmentPayload[]) => {
@@ -1822,7 +1824,7 @@ export const ChatComposer = memo(function ChatComposer({
 				nativePayloads = restored;
 				return true;
 			} catch {
-				setSendError("chat.draft.readAttachmentFailed");
+				setSendError("The saved attachment could not be read. Your draft was kept.");
 				return false;
 			}
 		};
@@ -1870,10 +1872,10 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				setSendError(
 					savingQueuedEdit
-						? apiErrorMessage(error, "chat.draft.queueSaveFailed")
+						? apiErrorMessage(error, "Could not save that queued message edit. Your draft was kept.")
 						: staged
-						? "chat.draft.sendAttachmentsFailed"
-						: "chat.draft.sendFailed",
+						? "Message not sent. Your draft and attachments were kept so you can retry."
+						: "Message not sent. Your draft was kept so you can retry.",
 				);
 			} finally {
 				setSubmitting(false);
@@ -1882,7 +1884,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 
 		if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) {
-			setSendError("chat.draft.fileReferencesUnsupported");
+			setSendError("This chat does not support file annotations. Remove the file annotations before sending.");
 			return;
 		}
 		const sizeError = !recoveringDelivery && excerptSizeError(chatReferences, fileReferences);
@@ -1905,7 +1907,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (draftScope && JSON.stringify(capturedReferences) !== JSON.stringify(chatReferences)) {
 				const saved = writeChatExcerptReferences(draftScope, capturedReferences);
 				if (!saved.ok) {
-					setTextDraftPersistenceError("chat.draft.saveFailed");
+					setTextDraftPersistenceError(draftSaveFailed);
 					return;
 				}
 			}
@@ -1933,7 +1935,7 @@ export const ChatComposer = memo(function ChatComposer({
 		});
 		if (!prepared.ok) {
 			setTextDraftPersistenceError(
-				"chat.draft.prepareFailed",
+				"This exact draft and its recovery ID couldn’t be saved locally. Nothing was sent. Restore local storage and try again.",
 			);
 			return;
 		}
@@ -1949,7 +1951,7 @@ export const ChatComposer = memo(function ChatComposer({
 		setTextDraftPersistenceError(null);
 		setDeliveryRecoveryNotice(
 			delivery.state === "accepted"
-				? "chat.draft.acceptedMessage"
+				? messageAccepted
 				: null,
 		);
 		if (delivery.state === "accepted") {
@@ -1981,7 +1983,7 @@ export const ChatComposer = memo(function ChatComposer({
 						setSteerOutcomeNotice(outcome.reason);
 					} else {
 						setTextDraftPersistenceError(
-							"chat.draft.clearRefusedSteerFailed",
+							"The steer was refused, but its local recovery record couldn’t be cleared. Nothing will be resent automatically.",
 						);
 					}
 					return;
@@ -2029,21 +2031,21 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				setDeliveryUncertain(false);
 				setDeliveryRecoveryNotice(null);
-				setTextDraftPersistenceError(cleared.ok ? null : "chat.draft.saveFailed");
+				setTextDraftPersistenceError(cleared.ok ? null : draftSaveFailed);
 				// A failed agent switch is reported in its own strip above the box.
 				setSendError(apiErrorCode(error) === AGENT_SWITCH_FAILED ? null : apiErrorMessage(error));
 				return;
 			}
 			console.warn("[chat] send got no answer", { sessionId: draftScope.sessionId, code: apiErrorCode(error) ?? (error instanceof Error ? error.name : "unknown"), retry: prepared.recovered });
 			if (parks) {
-				if (prepared.recovered) setSendError("chat.draft.unsentRetryFailed");
+				if (prepared.recovered) setSendError("Retry got no answer. The message is still unsent.");
 				return;
 			}
 			setDeliveryUncertain(true);
 			setDeliveryRecoveryNotice(
 				delivery.kind === "steer"
-					? "chat.draft.steerUncertain"
-					: "chat.draft.sendUncertain",
+					? "Orchestrator can’t determine whether the agent may already have received this guidance. Retry safely with the same delivery ID, or abandon recovery to edit it. Sending it again after abandonment may duplicate it."
+					: "Message delivery wasn’t confirmed. Retry safely to reuse the same delivery ID; your draft remains locked until it is reconciled.",
 			);
 		} finally {
 			if (!mutationFinished) cancelChatComposerMutation(draftScope, mutationToken);
@@ -2270,7 +2272,7 @@ export const ChatComposer = memo(function ChatComposer({
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		sendError ??
 		(fileAttachments.attachments.some((file) => !file.data && !file.stagedPath)
-			? "chat.draft.filesUnavailable" : null) ??
+			? "The files are not durably available. Nothing was sent." : null) ??
 		commandError;
 	// The strip shows the unsent message, the same message while its retry runs, or a short undo after a discard.
 	const retryingDelivery = retryingUnsent && durableDelivery?.clientMessageId === retryingUnsent ? durableDelivery : undefined;
@@ -2481,33 +2483,32 @@ export const ChatComposer = memo(function ChatComposer({
 									const current = readChatSessionDraft(draftScope).composer.fileReferences ?? [];
 									const result = writeChatFileReferences(draftScope, current.map(ref => ref.id === reference.id ? { ...ref, comment } : ref));
 									composerRevision.current = result.draft.composer.revision;
-									setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+									setTextDraftPersistenceError(result.ok ? null : draftSaveFailed);
 									return result.ok;
-								}
-								}
+								}}
 								onSelect={onSelectAnnotation}
 								disabled={controlsDisabled || draftMutationPending}
 								onRemoveAll={() => {
 									if (!draftScope || submitInFlight.current) return;
          const removedFiles = writeChatFileReferences(draftScope, []);
-         if (!removedFiles.ok) { setTextDraftPersistenceError("chat.draft.saveFailed"); return; }
+         if (!removedFiles.ok) { setTextDraftPersistenceError(draftSaveFailed); return; }
          const result = writeChatExcerptReferences(draftScope, []);
 									composerRevision.current = result.draft.composer.revision;
-									setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+									setTextDraftPersistenceError(result.ok ? null : draftSaveFailed);
 								}}
 								onRemove={(excerpt) => {
 									if (!draftScope || submitInFlight.current || !excerpt.id) return;
          if (fileReferences.some(ref => ref.id === excerpt.id)) {
           const result = writeChatFileReferences(draftScope, fileReferences.filter(ref => ref.id !== excerpt.id));
           composerRevision.current = result.draft.composer.revision;
-          setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed"); return;
+          setTextDraftPersistenceError(result.ok ? null : draftSaveFailed); return;
          }
 									const result = writeChatExcerptReferences(
 										draftScope,
 										chatReferences.filter((item) => item.id !== excerpt.id),
 									);
 									composerRevision.current = result.draft.composer.revision;
-									setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+									setTextDraftPersistenceError(result.ok ? null : draftSaveFailed);
 								}}
 							/>
 						) : null}
@@ -2559,7 +2560,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 				{attachmentError ? (
 					<p role="alert" className="px-1.5 text-xs leading-snug text-destructive">
-						{translateDraft(attachmentError)}
+						{attachmentError}
 					</p>
 				) : null}
 				{canAbandonUncertainSteer ? (
@@ -2570,7 +2571,7 @@ export const ChatComposer = memo(function ChatComposer({
 							size="sm"
 							onClick={abandonUncertainSteer}
 						>
-							{translateDraft("chat.draft.abandon")}
+							{"Abandon recovery"}
 						</Button>
 					</div>
 				) : null}
@@ -2581,7 +2582,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
-						{translateDraft(steerRefusal ?? steerOutcomeNotice)}
+						{steerRefusal ?? steerOutcomeNotice}
 					</p>
 				) : null}
 

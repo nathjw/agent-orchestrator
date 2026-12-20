@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import type { WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { cn } from "../lib/utils";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
@@ -6,12 +5,12 @@ import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 /** Files listed in place; the rest are left to the full changes view. */
 export const CHANGED_FILES_SHOWN = 8;
 
-const statusMark: Record<WorkspaceFileSummary["status"], { letter: string; className: string; key: "added" | "modified" | "deleted" | "renamed" }> = {
-	added: { letter: "A", className: "text-success", key: "added" },
-	modified: { letter: "M", className: "text-status-in-review", key: "modified" },
-	deleted: { letter: "D", className: "text-error", key: "deleted" },
-	renamed: { letter: "R", className: "text-status-merged", key: "renamed" },
-	unmodified: { letter: "M", className: "text-passive", key: "modified" },
+const statusMark: Record<WorkspaceFileSummary["status"], { letter: string; className: string; label: string }> = {
+	added: { letter: "A", className: "text-success", label: "added" },
+	modified: { letter: "M", className: "text-status-in-review", label: "modified" },
+	deleted: { letter: "D", className: "text-error", label: "deleted" },
+	renamed: { letter: "R", className: "text-status-merged", label: "renamed" },
+	unmodified: { letter: "M", className: "text-passive", label: "modified" },
 };
 
 /** +/− for a file or row, leaving out a side with nothing on it. */
@@ -37,13 +36,12 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 	/** Opens one file's diff; without it, a file opens the full view. */
 	onOpenFile?: (path: string) => void;
 }) {
-	const { t } = useTranslation();
 	const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
 	const shown = sorted.slice(0, CHANGED_FILES_SHOWN);
 	const hidden = files.length - shown.length;
 	const rowClass = "-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md pr-1.5 pl-[27px] text-left text-xs transition-colors hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 	return (
-		<ul aria-label={t("inspector.git.changedFiles")} className="m-0 flex min-w-0 list-none flex-col p-0 pb-1" data-testid="changed-files-list" id={id}>
+		<ul aria-label="Changed files" className="m-0 flex min-w-0 list-none flex-col p-0 pb-1" data-testid="changed-files-list" id={id}>
 			{shown.map((file) => {
 				const mark = statusMark[file.status] ?? statusMark.modified;
 				const slash = file.path.lastIndexOf("/");
@@ -65,14 +63,14 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 							</span>
 							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-micro" />
 							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-micro font-semibold", mark.className)}>{mark.letter}</span>
-							<span className="sr-only">, {t(`inspector.git.fileStatus.${mark.key}`)}</span>
+							<span className="sr-only">, {mark.label}</span>
 						</button>
 					</li>
 				);
 			})}
 			<li className="min-w-0">
 				<button className={cn(rowClass, "text-muted-foreground hover:text-foreground")} onClick={onOpenAll} type="button">
-					{hidden > 0 ? t("inspector.git.viewAllChangesMore", { count: hidden }) : t("inspector.git.viewAllChanges")}
+					{hidden > 0 ? (hidden === 1 ? `View all changes (+${hidden} more file)` : `View all changes (+${hidden} more files)`) : "View all changes"}
 				</button>
 			</li>
 		</ul>

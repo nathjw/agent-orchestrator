@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ChevronDown, Copy, Download, Ellipsis, ExternalLink, FolderOpen, MoreVertical, Pencil, Pin, PinOff, SquareTerminal, Trash2 } from "@/components/app-icons";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { isBrowserArtifactPath } from "../../shared/editor-handoff";
@@ -67,7 +66,6 @@ export function ArtifactActionsMenu({
 	className?: string;
 	children?: ReactNode;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const download = useArtifactDownload({ hostId, sessionId: session.id, path: artifact.path, version: downloadVersion });
 	const open = useOpenSessionArtifacts();
@@ -110,7 +108,7 @@ export function ArtifactActionsMenu({
 		open.reset();
 		setCopyError("");
 		try {
-			const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, t("files.error.loadArtifact")));
+			const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, "Unable to load artifact file"));
 			await aoBridge.clipboard.writeText(detail.content);
 		} catch (error) {
 			setCopyError(error instanceof Error ? error.message : String(error));
@@ -135,7 +133,7 @@ export function ArtifactActionsMenu({
 	const menuTrigger = (
 		<DropdownMenuTrigger asChild>
 			<Button
-				aria-label={iconOnly ? `${t("files.moreFileActions")}: ${artifact.name}` : undefined}
+				aria-label={iconOnly ? `More actions: ${artifact.name}` : undefined}
 				className={cn(!iconOnly && "min-w-0 gap-1 px-1.5", actionClassName)}
 				size={iconOnly ? "icon-sm" : "sm"}
 				title={iconOnly ? undefined : artifact.path}
@@ -156,12 +154,12 @@ export function ArtifactActionsMenu({
 			{sidebar ? (
 				<>
 					{onEdit && !fileMediaKind(artifact.path) ? (
-						<Button aria-label={`${t("files.editFile")}: ${artifact.name}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
+						<Button aria-label={`Edit file: ${artifact.name}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
 							<Pencil aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					) : null}
 					{(
-						<Button aria-label={`${t("artifacts.delete")}: ${artifact.name}`} className={actionClassName} onClick={confirmDelete} size="icon-sm" type="button" variant="destructive-ghost">
+						<Button aria-label={`Delete artifact: ${artifact.name}`} className={actionClassName} onClick={confirmDelete} size="icon-sm" type="button" variant="destructive-ghost">
 							<Trash2 aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					)}
@@ -171,7 +169,7 @@ export function ArtifactActionsMenu({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifact.name}`}
+							aria-label={`${(pinned ? "Unpin artifact" : "Pin artifact")}: ${artifact.name}`}
 							aria-pressed={pinned}
 							className={actionClassName}
 							onClick={onTogglePin}
@@ -182,14 +180,14 @@ export function ArtifactActionsMenu({
 							{pinned ? <PinOff aria-hidden="true" className="size-icon-sm" /> : <Pin aria-hidden="true" className="size-icon-sm" />}
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{t(pinned ? "artifacts.unpin" : "artifacts.pin")}</TooltipContent>
+					<TooltipContent side="bottom">{pinned ? "Unpin artifact" : "Pin artifact"}</TooltipContent>
 				</Tooltip>
 			) : null}
 			{onOpenInSession ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
-							aria-label={`${t("artifacts.openInSession")}: ${artifact.name}`}
+							aria-label={`Open in session: ${artifact.name}`}
 							className={actionClassName}
 							onClick={onOpenInSession}
 							size="icon-sm"
@@ -199,7 +197,7 @@ export function ArtifactActionsMenu({
 							<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("artifacts.openInSession")}</TooltipContent>
+					<TooltipContent side="bottom">Open in session</TooltipContent>
 				</Tooltip>
 			) : null}
 			{!sidebar || local || download.available ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -216,13 +214,13 @@ export function ArtifactActionsMenu({
 							{onTogglePin ? (
 								<DropdownMenuItem onSelect={onTogglePin}>
 									{pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
-									{t(pinned ? "artifacts.unpin" : "artifacts.pin")}
+									{pinned ? "Unpin artifact" : "Pin artifact"}
 								</DropdownMenuItem>
 							) : null}
 							{onOpenInSession ? (
 								<DropdownMenuItem onSelect={onOpenInSession}>
 									<ArrowUpRight aria-hidden="true" />
-									{t("artifacts.openInSession")}
+									Open in session
 								</DropdownMenuItem>
 							) : null}
 							<DropdownMenuSeparator />
@@ -230,24 +228,24 @@ export function ArtifactActionsMenu({
 					) : null}
 					{download.available && <DropdownMenuItem disabled={download.pending} onSelect={() => void download.download()}>
 						<Download aria-hidden="true" />
-						{t(download.pending ? "artifacts.downloading" : "artifacts.download")}
+						{download.pending ? "Downloading…" : "Download"}
 					</DropdownMenuItem>}
 					{local ? (
 						<>
 							<DropdownMenuItem onSelect={() => reveal("file-manager")}>
 								<FolderOpen aria-hidden="true" />
-								{t("artifacts.showIn", { name: fileManagerName() })}
+								{`Show in ${fileManagerName()}`}
 							</DropdownMenuItem>
 							{!sidebar ? (
 								<>
 									<DropdownMenuItem onSelect={() => reveal("terminal")}>
 										<SquareTerminal aria-hidden="true" />
-										{t("artifacts.showIn", { name: terminalName() })}
+										{`Show in ${terminalName()}`}
 									</DropdownMenuItem>
 									{browserReadable ? (
 										<DropdownMenuItem disabled={browserOpening} onSelect={() => void openInBrowser()}>
 											<ExternalLink aria-hidden="true" />
-											{t("artifacts.openInBrowser")}
+											Open in browser
 										</DropdownMenuItem>
 									) : null}
 									{copyable ? <DropdownMenuSeparator /> : null}
@@ -258,7 +256,7 @@ export function ArtifactActionsMenu({
 					{!sidebar && copyable ? (
 						<DropdownMenuItem onSelect={() => void copy()}>
 							<Copy aria-hidden="true" />
-							{t(markdown ? "artifacts.copyMarkdown" : "artifacts.copyContents")}
+							{markdown ? "Copy as Markdown" : "Copy contents"}
 						</DropdownMenuItem>
 					) : null}
 					{!sidebar ? (
@@ -269,23 +267,23 @@ export function ArtifactActionsMenu({
 								variant="destructive"
 							>
 								<Trash2 aria-hidden="true" />
-								{t("artifacts.delete")}
+								Delete artifact
 							</DropdownMenuItem>
 						</>
 					) : null}
 				</DropdownMenuContent>
 			</DropdownMenu> : null}
-			{download.saved && <span className="sr-only" role="status">{t("artifacts.downloaded")}</span>}
+			{download.saved && <span className="sr-only" role="status">Artifact downloaded</span>}
 			<ConfirmDialog
 				busy={remove.isPending}
-				confirmLabel={t("artifacts.delete")}
-				description={t("artifacts.deleteDescription", { name: artifact.name })}
+				confirmLabel="Delete artifact"
+				description={`This permanently deletes ${artifact.name} from this session's artifacts folder.`}
 				destructive
 				error={remove.error?.message ?? null}
 				onConfirm={() => remove.mutate()}
 				onOpenChange={setConfirmingDelete}
 				open={confirmingDelete}
-				title={t("artifacts.deleteTitle")}
+				title="Delete artifact?"
 			/>
 			{error ? (
 				<span className={cn(
@@ -301,7 +299,6 @@ export function ArtifactActionsMenu({
 		</>
 	);
 }
-
 
 type ArtifactActionsMenuProps = Parameters<typeof ArtifactActionsMenu>[0];
 
@@ -319,7 +316,6 @@ type ArtifactActionsMenuProps = Parameters<typeof ArtifactActionsMenu>[0];
  * session that starts first keeps them in place until its click lands.
  */
 export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
-	const { t } = useTranslation();
 	const { artifact, className, pinned = false, onTogglePin, pinInMenu = false, onOpenInSession, verticalDots = false } = props;
 	const [active, setActive] = useState(false);
 	const pinRef = useRef<HTMLButtonElement>(null);
@@ -471,7 +467,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 			{onTogglePin && !pinInMenu ? (
 				<Button
 					ref={pinRef}
-					aria-label={`${t(pinned ? "artifacts.unpin" : "artifacts.pin")}: ${artifact.name}`}
+					aria-label={`${(pinned ? "Unpin artifact" : "Pin artifact")}: ${artifact.name}`}
 					aria-pressed={pinned}
 					className={actionClassName}
 					data-slot="tooltip-trigger"
@@ -486,7 +482,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 			{onOpenInSession ? (
 				<Button
 					ref={openRef}
-					aria-label={`${t("artifacts.openInSession")}: ${artifact.name}`}
+					aria-label={`Open in session: ${artifact.name}`}
 					className={actionClassName}
 					data-slot="tooltip-trigger"
 					data-state="closed"
@@ -502,7 +498,7 @@ export function DeferredArtifactActionsMenu(props: ArtifactActionsMenuProps) {
 					ref={menuRef}
 					aria-expanded={false}
 					aria-haspopup="menu"
-					aria-label={`${t("files.moreFileActions")}: ${artifact.name}`}
+					aria-label={`More actions: ${artifact.name}`}
 					className={actionClassName}
 					data-state="closed"
 					size="icon-sm"

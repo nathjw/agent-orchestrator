@@ -1,5 +1,4 @@
 import { ChevronRight, Package } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { ArtifactVersionPreview } from "./ArtifactHistory";
 import { createContext, useContext, useState, type ReactNode } from "react";
@@ -55,7 +54,6 @@ function ConnectedTaskResultsProvider({ sessionId, hostId, children }: { session
 }
 export function ChatTaskResults({ hostId }: { hostId?: string }) {
 	const task = useTaskResults();
-	const { t } = useTranslation();
 	if (!hostId || !task) return null;
 	const { current, history } = resultEntries(task.planningResults ?? []);
 	if (!current.length && !history.length) return null;
@@ -71,10 +69,10 @@ export function ChatTaskResults({ hostId }: { hostId?: string }) {
 		>
 			<Package aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="min-w-0 flex-1 truncate text-left font-medium">
-				{current.length ? t("results.primaryCount", { count: current.length }) : t("results.history", { total: history.length })}
+				{current.length ? (current.length === 1 ? `${current.length} primary result` : `${current.length} primary results`) : `Result history (${history.length})`}
 			</span>
 			{" "}
-			<span className="shrink-0">{t("results.viewInInspector")}</span>
+			<span className="shrink-0">View in inspector</span>
 			<ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
 		</button>
 	);
@@ -85,15 +83,14 @@ export function InspectorTaskResults({ sessionId, hostId }: { sessionId: string;
 }
 /** Full result hierarchy for the inspector; Chat links here through a compact bar. */
 export function TaskResults({ task, hostId }: { task: Workflow; hostId: string }) {
-	const { t } = useTranslation();
 	const { current, history } = resultEntries(task.planningResults ?? []);
 	if (!current.length && !history.length) return null;
 	const entry = (value: (typeof current)[number], historical = false) => (
 		<article key={`${value.result.id}:${resultReferenceKey(value.reference)}`} className="min-w-0 space-y-2 rounded-md border p-3">
 			<div className="text-xs text-muted-foreground">
-				{historical ? t("results.historical") : t("results.primary")}
+				{historical ? "Historical result" : "Primary result"}
 				{" · "}
-				{value.result.presentationOnly ? t("results.presented") : t("results.delivered")}
+				{value.result.presentationOnly ? "Presented" : "Delivered"}
 			</div>
 			{!value.result.presentationOnly && value.result.summary && <p className="text-sm text-muted-foreground">{value.result.summary}</p>}
 			<ResultCard reference={value.reference} hostId={hostId} taskId={task.taskId} primary />
@@ -103,22 +100,22 @@ export function TaskResults({ task, hostId }: { task: Workflow; hostId: string }
 	return (
 		<ChatImageViewerScope>
 			<section
-				aria-label={t("results.region")}
+				aria-label="Task results"
 				className="max-h-[60vh] shrink-0 space-y-2 overflow-y-auto p-3"
 				data-chat-find-exclude=""
 				data-excerpt-exclude=""
 			>
 				<div className="flex flex-wrap justify-between gap-2 text-sm">
-					<strong>{t("results.title")}</strong>
+					<strong>Results</strong>
 					<span className="text-xs text-muted-foreground">
-						{t("results.task", { state: task.lifecycle })}
-						{task.outputReady ? ` · ${t("results.ready")}` : ""}
+						{`Task: ${task.lifecycle}`}
+						{task.outputReady ? ` · Output ready` : ""}
 					</span>
 				</div>
 				{current.map((value) => entry(value))}
 				{!!history.length && (
 					<details>
-						<summary className="cursor-pointer text-sm">{t("results.history", { total: history.length })}</summary>
+						<summary className="cursor-pointer text-sm">{`Result history (${history.length})`}</summary>
 						<div className="space-y-2 pt-2">{history.map((value) => entry(value, true))}</div>
 					</details>
 				)}
@@ -127,7 +124,6 @@ export function TaskResults({ task, hostId }: { task: Workflow; hostId: string }
 	);
 }
 function Evidence({ references, hostId, taskId }: { references: ResultReference[]; hostId: string; taskId: string }) {
-	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const render = (refs: ResultReference[]) =>
 		evidenceGroups(refs).map(({ label, references: group }) => (
@@ -151,7 +147,7 @@ function Evidence({ references, hostId, taskId }: { references: ResultReference[
 						aria-expanded={expanded}
 						onClick={() => setExpanded((value) => !value)}
 					>
-						{t("results.showAll", { total: references.length })}
+						{`Show all evidence (${references.length})`}
 					</button>
 					<div hidden={!expanded} className="space-y-2 pt-2">
 						{render(references.slice(SUPPORT_PREVIEW_LIMIT))}
@@ -172,7 +168,6 @@ function ResultCard({
 	taskId: string;
 	primary?: boolean;
 }) {
-	const { t } = useTranslation();
 	if (ref.kind === "artifact") return <ArtifactResult reference={ref} hostId={hostId} primary={primary} />;
 	if (ref.kind === "proposal") return <ProposalResult reference={ref} hostId={hostId} />;
 	const sessionId = ref.sessionId || taskId;
@@ -180,16 +175,15 @@ function ResultCard({
 	return (
 		<div className="rounded border p-2 text-sm">
 			<a className="underline" href={href} onClick={() => useUiStore.getState().requestChatMessageFocus(sessionUiKey(sessionId, hostId), ref.reference, "")}>
-				{ref.caption || t("results.response")}
+				{ref.caption || "Conversation answer"}
 			</a>
 			<div className="text-xs text-muted-foreground">
-				{sessionId} · {t("results.savedResponse")}
+				{sessionId} · Saved response
 			</div>
 		</div>
 	);
 }
 function ProposalResult({ reference: ref, hostId }: { reference: ResultReference; hostId: string }) {
-	const { t } = useTranslation();
 	const query = useQuery({
 		queryKey: ["result-proposal", hostId, ref.projectId, ref.reference],
 		retry: false,
@@ -213,18 +207,17 @@ function ProposalResult({ reference: ref, hostId }: { reference: ResultReference
 				{ref.reference} ·{" "}
 				{query.data
 					? query.data.draft
-						? t("results.draft")
+						? "Draft · Requires human approval"
 						: query.data.state
 					: query.isError
-						? t("results.unavailable")
-						: t("results.loadingProposal")}{" "}
+						? "Unavailable"
+						: "Loading proposal"}{" "}
 				· {ref.sessionId}
 			</div>
 		</div>
 	);
 }
 function ArtifactResult({ reference: ref, hostId, primary }: { reference: ResultReference; hostId: string; primary: boolean }) {
-	const { t } = useTranslation();
 	const { resolution, artifact, contentUrl, retry } = useArtifactReference({
 		hostId,
 		projectId: ref.projectId,
@@ -253,7 +246,7 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 				<Dialog open={versionOpen} onOpenChange={setVersionOpen}>
 					<DialogContent className="flex h-[80vh] max-w-4xl flex-col" aria-describedby={undefined}>
 						<DialogTitle>
-							{label} · {t("results.savedVersion", { version: ref.version })}
+							{label} · {`Saved version ${ref.version}`}
 						</DialogTitle>
 						<ArtifactVersionPreview
 							rawUrl={contentUrl}
@@ -287,16 +280,16 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 				<>
 					{link}
 					<button type="button" className="ml-1 text-xs" onClick={retry}>
-						{t("results.retry")}
+						Preview unavailable · Retry
 					</button>
 				</>
 			)}
 			<div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
 				<span>
-					{ref.sessionId} · {ref.version ? t("results.savedVersion", { version: ref.version }) : t("results.live")}
+					{ref.sessionId} · {ref.version ? `Saved version ${ref.version}` : "Live document"}
 				</span>
 				<button type="button" disabled={!artifact} className="underline disabled:no-underline" onClick={open}>
-					{t("results.latest")}
+					View latest
 				</button>
 				{resource && <ArtifactDownloadButton
 					hostId={hostId}

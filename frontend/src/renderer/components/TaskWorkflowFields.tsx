@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { taskTypeLabels, useTaskTypes, changeWorkflow, type WorkflowDraft, type TaskType } from "../hooks/useTaskTypes";
 import { SettingsOptionMenu, type SettingsOption } from "./settings/SettingsOptionMenu";
 import { Input } from "./ui/input";
@@ -19,35 +18,34 @@ function WorkflowSelect<T extends string>({ label, value, options, onChange, com
 export function TaskWorkflowFields({ value, onChange, hostId, disabled = false, allowReview = true, compact = false }: {
 	value: WorkflowDraft; onChange: (value: WorkflowDraft) => void; hostId?: string; disabled?: boolean; allowReview?: boolean; compact?: boolean;
 }) {
-	const { t } = useTranslation();
 	const types = useTaskTypes(hostId);
 	const selected = value.taskType ?? "implementation";
 	const supported = selected === "implementation" || types.data?.some(option => option.type === selected);
 	return <fieldset disabled={disabled} className={compact ? "flex min-w-0 w-full flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground" : "flex w-full flex-wrap items-start gap-3 text-sm"}>
-		<WorkflowSelect label={t("taskWorkflow.type")} value={selected} compact={compact} disabled={disabled} onChange={type => onChange(changeWorkflow(type))} options={
+		<WorkflowSelect label="Task type" value={selected} compact={compact} disabled={disabled} onChange={type => onChange(changeWorkflow(type))} options={
 			(Object.keys(taskTypeLabels) as TaskType[]).map(type => ({ value: type, label: taskTypeLabels[type], disabled: type !== "implementation" && (!types.data?.some(option => option.type === type) || (type === "pr_review" && !allowReview)) }))
 		} />
 		{!types.isPending && (!supported || types.isError) && (
 			<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
-				{types.error?.message ?? t("taskWorkflow.prReviewUnavailable")}
+				{types.error?.message ?? "PR Review is temporarily unavailable."}
 			</p>
 		)}
-		{!allowReview && <p className="text-xs text-muted-foreground">{t("taskWorkflow.chooseProject")}</p>}
-		{selected === "planning" && <WorkflowSelect label={t("taskWorkflow.output")} value={value.requestedOutput ?? ""} compact={compact} disabled={disabled} onChange={requestedOutput => onChange({ ...value, requestedOutput: requestedOutput || undefined })} options={[
-			{ value: "", label: t("taskWorkflow.noPreference") },
-			{ value: "plan", label: t("taskWorkflow.plan") },
-			{ value: "exploration", label: t("taskWorkflow.exploration") },
-			{ value: "artifact", label: t("taskWorkflow.artifact") },
-			{ value: "work_proposals", label: t("taskWorkflow.proposals") },
+		{!allowReview && <p className="text-xs text-muted-foreground">Choose a project to create a PR Review task.</p>}
+		{selected === "planning" && <WorkflowSelect label="Expected output" value={value.requestedOutput ?? ""} compact={compact} disabled={disabled} onChange={requestedOutput => onChange({ ...value, requestedOutput: requestedOutput || undefined })} options={[
+			{ value: "", label: "No preference" },
+			{ value: "plan", label: "Plan" },
+			{ value: "exploration", label: "Exploration" },
+			{ value: "artifact", label: "Artifact" },
+			{ value: "work_proposals", label: "Work proposals" },
 		]} />}
 		{selected === "pr_review" && <div className="w-full min-w-0 space-y-2">
-			<label className="flex flex-col gap-1.5">{t("taskWorkflow.target")}
-				<Input aria-label={t("taskWorkflow.target")} required className={compact ? "h-8 text-xs" : undefined} placeholder={t("taskWorkflow.targetPlaceholder")} value={value.review?.pr ?? ""} onChange={event => onChange({ ...value, review: { publish: true, ...value.review, pr: event.target.value } })} />
+			<label className="flex flex-col gap-1.5">Target PR
+				<Input aria-label="Target PR" required className={compact ? "h-8 text-xs" : undefined} placeholder="Pull request URL or number in this project" value={value.review?.pr ?? ""} onChange={event => onChange({ ...value, review: { publish: true, ...value.review, pr: event.target.value } })} />
 			</label>
-			<p className="text-xs leading-relaxed text-muted-foreground">{t("taskWorkflow.briefHelp")}</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Enter the review brief in the task prompt. One automatic review is requested; later commits require a new explicit request. The task stays open after review.</p>
 			<div className={compact ? "flex flex-wrap items-center gap-x-4 gap-y-2" : "space-y-2"}>
-				<label className="flex items-center gap-2"><input type="checkbox" className={compact ? "size-3 accent-primary" : undefined} checked={value.review?.publish ?? true} onChange={event => onChange({ ...value, review: { pr: "", ...value.review, publish: event.target.checked } })} />{t("taskReview.publish")}</label>
-				<label className="flex items-center gap-2"><input type="checkbox" className={compact ? "size-3 accent-primary" : undefined} checked={value.review?.autoArchiveOnMerge ?? true} onChange={event => onChange({ ...value, review: { pr: "", publish: true, ...value.review, autoArchiveOnMerge: event.target.checked } })} />{t("taskWorkflow.archive")}</label>
+				<label className="flex items-center gap-2"><input type="checkbox" className={compact ? "size-3 accent-primary" : undefined} checked={value.review?.publish ?? true} onChange={event => onChange({ ...value, review: { pr: "", ...value.review, publish: event.target.checked } })} />Publish review to provider</label>
+				<label className="flex items-center gap-2"><input type="checkbox" className={compact ? "size-3 accent-primary" : undefined} checked={value.review?.autoArchiveOnMerge ?? true} onChange={event => onChange({ ...value, review: { pr: "", publish: true, ...value.review, autoArchiveOnMerge: event.target.checked } })} />Auto-archive on merge</label>
 			</div>
 		</div>}
 	</fieldset>;

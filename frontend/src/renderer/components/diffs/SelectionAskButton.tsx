@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
 import { selectionRangesEqual, selectionToolbarClass, selectionToolbarPosition, selectionViewport } from "../../lib/selection-toolbar";
 import { isMacPlatform } from "../../lib/platform";
 import { effectiveShortcutBindings, matchesAppShortcut, shortcutBindingLabel } from "../../../shared/shortcuts";
@@ -31,7 +30,6 @@ function placement(selection: CodeSelection, button: HTMLElement, bounds = bound
 export function SelectionAskButton({ onAsk, onDismiss, source }: {
 	onAsk: () => boolean | void; onDismiss?: () => void; source: CodeSelectionSource;
 }) {
-	const { t } = useTranslation();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	const shortcutHint = effectiveShortcutBindings("add-selection-to-chat", isMacPlatform(), overrides)
 		.map((binding) => shortcutBindingLabel(binding, isMacPlatform())).join(" / ");
@@ -144,7 +142,7 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 		};
 	}, [selection]);
 	if (!selection) return null;
-	const label = t("files.askInChat");
+	const label = "Add to chat";
 	return createPortal(
 		<div
 			className={selectionToolbarClass}
@@ -171,7 +169,7 @@ export function SelectionAskButton({ onAsk, onDismiss, source }: {
 			>
 				{label}
 			</Button>
-			{rejected ? <span role="alert" className="max-w-56 px-2 text-xs text-muted-foreground">{t("files.addToChatRejected")}</span> : null}
+			{rejected ? <span role="alert" className="max-w-56 px-2 text-xs text-muted-foreground">Selection not added. Check for an unsupported filename or control character in the selection, or wait for the current send to finish.</span> : null}
 		</div>,
 		document.body,
 	);

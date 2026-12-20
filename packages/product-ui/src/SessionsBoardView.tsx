@@ -13,12 +13,9 @@ import {
 	MessageSquareIcon,
 } from "./icons";
 import {
-	defaultProductUITranslator,
-	getDisplayStatusLabel,
 	getKanbanColumnView,
 	getSessionStatusView,
 	type KanbanColumnView,
-	type ProductUITranslator,
 } from "./session-presentation";
 import type { KanbanColumn, SessionActivity, SessionStatus } from "./session-models";
 import { branchTopic } from "./formatting";
@@ -240,7 +237,6 @@ export type SessionCardViewProps = {
 	session: BoardSessionPresentation;
 	/** A short label above the title, such as whose session this is. */
 	tag?: ReactNode;
-	translate?: ProductUITranslator;
 	usage?: BoardUsagePresentation;
 };
 
@@ -267,15 +263,13 @@ export function SessionCardView({
 	session,
 	tag,
 	still = false,
-	translate,
 	usage,
 }: SessionCardViewProps) {
-	const translateStatus = translate ?? defaultProductUITranslator;
-	const badge = getSessionStatusView(session.status, translate);
+	const badge = getSessionStatusView(session.status);
 	const statusPresentation = session.statusPresentation;
 	const needsAttention = boardSessionNeedsAttention(session);
 	const needsAttentionChip = needsAttention;
-	const column = getKanbanColumnView(session.kanbanColumn ?? "building", translate);
+	const column = getKanbanColumnView(session.kanbanColumn ?? "building");
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
@@ -289,11 +283,10 @@ export function SessionCardView({
 	const showBranch = Boolean(branchLabel) || (branch !== "" && !sameLabel(topic, session.title) && !sameLabel(topic, session.id));
 	const renderedStatusLabel =
 		session.statusReadiness === "checking"
-			? translateStatus("session.statusChecking")
+			? "Checking…"
 			: session.statusReadiness === "unavailable"
-				? translateStatus("session.statusUnavailable")
-				: (statusPresentation?.label ??
-					getDisplayStatusLabel(session.displayStatus ?? "", translate));
+				? "Unable to verify"
+				: (statusPresentation?.label ?? session.displayStatus ?? "");
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can

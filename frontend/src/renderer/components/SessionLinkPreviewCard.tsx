@@ -6,8 +6,6 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { FileText, LoaderCircle, Play, Sheet } from "@/components/app-icons";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
@@ -40,20 +38,17 @@ const prToneClasses = {
 	error: { dot: "bg-destructive", text: "text-destructive" },
 } as const;
 
-// Time phrase comes from formatTimeCompact (appI18n catalogs), not Intl locale
-// resolution, so the card never leaks the OS language into the app UI.
-function relativeTime(timestamp: string | undefined, format: (key: "shell.updatedAt", values?: Record<string, unknown>) => string): string {
+function relativeTime(timestamp: string | undefined): string {
 	if (!timestamp) return "";
-	return format("shell.updatedAt", { time: formatTimeCompact(timestamp) });
+	return `Updated ${formatTimeCompact(timestamp)}`;
 }
 
 const SESSION_CARD_CLASS = "w-64 max-h-48 overflow-y-auto p-2";
 
 function LoadingCard() {
-	const { t } = useTranslation();
 	return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className={SESSION_CARD_CLASS}>
-			<div role="status" aria-label={t("session.statusChecking")} className="flex items-center gap-2">
+			<div role="status" aria-label="Checking…" className="flex items-center gap-2">
 				<Skeleton className="size-6 shrink-0 rounded-md" />
 				<div className="min-w-0 flex-1 space-y-1.5"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-24" /></div>
 			</div>
@@ -62,21 +57,19 @@ function LoadingCard() {
 }
 
 function UnavailableCard() {
-	const { t } = useTranslation();
 	return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className={SESSION_CARD_CLASS}>
-			<p role="status" className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
+			<p role="status" className="text-xs font-medium text-foreground">Unable to verify</p>
 		</HoverCardContent>
 	);
 }
 
 function ErrorCard() {
-	const { t } = useTranslation();
 	return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className={SESSION_CARD_CLASS}>
 			<div role="alert" className="space-y-0.5">
-				<p className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
-				<p className="text-caption leading-4 text-muted-foreground">{t("shell.couldNotLoadSessions")}</p>
+				<p className="text-xs font-medium text-foreground">Unable to verify</p>
+				<p className="text-caption leading-4 text-muted-foreground">Could not load sessions.</p>
 			</div>
 		</HoverCardContent>
 	);
@@ -89,11 +82,10 @@ function statusDot(session: WorkspaceSession) {
 
 function compactPRStatus(
 	pr: ReturnType<typeof sessionPRDisplaySummaries>[number],
-	t: TFunction,
 ): { label: string; tone: PRDisplayTone } {
 	const primary = prCardPresentation(pr).primary;
 	if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return primary;
-	if (prCanMerge(pr)) return { label: t("pr.card.readyToMerge"), tone: "success" };
+	if (prCanMerge(pr)) return { label: "Ready to merge", tone: "success" };
 	const blocked = pr.ci.state === "failing"
 		|| pr.mergeability.state === "conflicting"
 		|| pr.mergeability.state === "blocked"
@@ -102,18 +94,17 @@ function compactPRStatus(
 		|| pr.review.decision === "review_required"
 		|| pr.review.hasUnresolvedHumanComments;
 	return blocked
-		? { label: t("pr.merge.blocked"), tone: primary.tone }
-		: { label: t("pr.card.open"), tone: "neutral" };
+		? { label: "Blocked", tone: primary.tone }
+		: { label: "Pull request open", tone: "neutral" };
 }
 
 function SessionCardBody({ session }: { session: WorkspaceSession }) {
-	const { t } = useTranslation();
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
 	const status = session.statusReadiness === "unavailable"
-		? t("session.statusUnavailable")
+		? "Unable to verify"
 		: session.needsResume && !session.isTerminated
-			? t("session.importedNotOpened")
-			: session.displayStatus || getSessionStatusView(session.status, t).label;
+			? "Imported, not opened yet"
+			: session.displayStatus || getSessionStatusView(session.status).label;
 	return (
 		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
 			<div className="flex min-w-0 items-start gap-2">
@@ -129,18 +120,18 @@ function SessionCardBody({ session }: { session: WorkspaceSession }) {
 			<div className="flex items-center gap-1.5 text-xs">
 				<span aria-hidden="true" className={statusDot(session)} />
 				<span className="min-w-0 truncate font-medium text-popover-foreground">{status}</span>
-				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt, t)}</span>
+				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt)}</span>
 			</div>
 			{prs.length > 0 && (
 				<div className="border-t border-border pt-1.5">
-					<p className="sr-only">{t("pr.count", { count: prs.length })}</p>
+					<p className="sr-only">{prs.length === 1 ? `${prs.length} PR` : `${prs.length} PRs`}</p>
 					<div className="space-y-1">
 						{prs.map((pr) => {
-							const status = compactPRStatus(pr, t);
+							const status = compactPRStatus(pr);
 							const tone = prToneClasses[status.tone];
 							return (
 								<div key={`${pr.url}-${pr.number}`} className="flex min-h-5 items-center gap-1.5 text-xs">
-									<span className="font-mono font-semibold text-popover-foreground">{t("pr.short")} #{pr.number}</span>
+									<span className="font-mono font-semibold text-popover-foreground">PR #{pr.number}</span>
 									<span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", tone.dot)} />
 									<span className={cn("truncate", tone.text)}>{status.label}</span>
 								</div>
@@ -154,7 +145,6 @@ function SessionCardBody({ session }: { session: WorkspaceSession }) {
 }
 
 function TerminatedCard({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
-	const { t } = useTranslation();
 	const restoreSession = useRestoreSession();
 	const [restoring, setRestoring] = useState(false);
 	const [error, setError] = useState<string>();
@@ -166,14 +156,14 @@ function TerminatedCard({ session, hostId }: { session: WorkspaceSession; hostId
 			const result = await restoreSession(session.id, hostId);
 			if (result.status !== "success") setError(result.message);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : t("terminal.unableRestore"));
+			setError(cause instanceof Error ? cause.message : "Unable to restore session");
 		} finally {
 			setRestoring(false);
 		}
 	};
 	return (
-		<div className="space-y-2" role="status" aria-label={t("session.agentTerminated")}>
-			<p className="text-xs font-semibold text-popover-foreground">{t("session.agentTerminated")}</p>
+		<div className="space-y-2" role="status" aria-label="Agent terminated">
+			<p className="text-xs font-semibold text-popover-foreground">Agent terminated</p>
 			<Button
 				className="w-full"
 				disabled={restoring}
@@ -188,7 +178,7 @@ function TerminatedCard({ session, hostId }: { session: WorkspaceSession; hostId
 				{restoring
 					? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
 					: <Play aria-hidden="true" className="size-icon-sm" />}
-				{t(restoring ? "inspector.resumingAgent" : "inspector.resumeAgent")}
+				{restoring ? "Resuming agent" : "Resume agent"}
 			</Button>
 			{error ? <p className="text-xs leading-4 text-destructive" role="alert">{error}</p> : null}
 		</div>
@@ -319,7 +309,6 @@ function ArtifactPagePreview({ url, title }: { url: string; title: string }) {
 
 /** An image artifact, fit inside the card. Its update time keys the URL so a rewrite refetches. */
 function ArtifactImagePreview({ rawUrl, name, updatedAt }: { rawUrl: string; name: string; updatedAt: string }) {
-	const { t } = useTranslation();
 	const src = useMemo(() => {
 		try {
 			const url = new URL(rawUrl);
@@ -330,7 +319,7 @@ function ArtifactImagePreview({ rawUrl, name, updatedAt }: { rawUrl: string; nam
 		}
 	}, [rawUrl, updatedAt]);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
-	if (failedSrc === src) return <p className="text-xs text-muted-foreground">{t("artifactLink.noPreview")}</p>;
+	if (failedSrc === src) return <p className="text-xs text-muted-foreground">No preview available</p>;
 	return (
 		<div className="grid max-h-40 place-items-center overflow-hidden rounded-sm text-passive" style={{ background: IMAGE_CHECKERBOARD }}>
 			<img crossOrigin={mediaCrossOrigin(src)} alt={name} className="max-h-40 max-w-full object-contain" onError={() => setFailedSrc(src)} src={src} />
@@ -359,7 +348,6 @@ function ArtifactTablePreview({ rows }: { rows: string[][] }) {
 }
 
 function ArtifactContentPreview({ artifact, session, remote }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind">; remote: boolean }) {
-	const { t } = useTranslation();
 	// The frame allows same-origin, which is only safe on the dedicated inline artifact
 	// origin. A remote host's page URL carries a proxy capability token the page could
 	// read, so a remote or Cloud session shows the text excerpt instead.
@@ -379,7 +367,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	const description = frontmatter?.description ? clampPreviewText(frontmatter.description) : undefined;
 	const markdown = artifact.kind === "markdown" && content ? markdownPreviewSource(content) : "";
 	const excerpt = content && !markdown ? artifactExcerpt(artifact.kind, content) : "";
-	if (!title && !description && !markdown && !excerpt) return <p className="text-xs text-muted-foreground">{t("artifactLink.noPreview")}</p>;
+	if (!title && !description && !markdown && !excerpt) return <p className="text-xs text-muted-foreground">No preview available</p>;
 	return (
 		<div className="space-y-1.5">
 			{title || description ? (
@@ -397,15 +385,14 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 }
 
 function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind">; remote: boolean }) {
-	const { t } = useTranslation();
 	const Icon = artifact.kind === "html" ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
-	const author = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title;
+	const author = session.kind === "orchestrator" ? "Orchestrator" : session.title;
 	return (
 		<div className="space-y-2" role="status" aria-label={artifact.name}>
 			<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
 				<Icon aria-hidden="true" className="size-icon-sm text-muted-foreground" />
 				<p className="truncate text-sm font-semibold text-foreground">{artifact.name}</p>
-				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt, t)}</span>
+				<span className="shrink-0 text-xs text-muted-foreground">{relativeTime(artifact.updatedAt)}</span>
 				<p className="col-start-2 col-end-4 truncate text-xs text-muted-foreground">
 					{author}
 					{author !== session.id ? <span> · {session.id}</span> : null}
@@ -436,7 +423,6 @@ export function ArtifactLinkPreviewCard({
 	href: string;
 	sourceHostId?: string;
 }) {
-	const { t } = useTranslation();
 	const { resolution, artifact, ownerTitle, ownerKind } = useArtifactReference(artifactReference(href, sourceHostId ?? LOCAL_HOST));
 	if (resolution.status === "resolved" && artifact) {
 		const resource = resolution.resource;
@@ -447,5 +433,5 @@ export function ArtifactLinkPreviewCard({
 	}
 	if (resolution.status === "loading") return <LoadingCard />;
 	if (resolution.status === "error") return <ErrorCard />;
-	return <HoverCardContent collisionPadding={8} sideOffset={6} className="p-3"><p role="status" className="text-sm font-medium text-foreground">{t("artifactLink.unavailable")}</p></HoverCardContent>;
+	return <HoverCardContent collisionPadding={8} sideOffset={6} className="p-3"><p role="status" className="text-sm font-medium text-foreground">Artifact unavailable</p></HoverCardContent>;
 }

@@ -12,7 +12,6 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { useTabListTabStop } from "../hooks/useTabListTabStop";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -246,7 +245,6 @@ export function CenterPane({
 	terminalSwitchingLabel,
 	onSessionTerminalAttached,
 }: CenterPaneProps) {
-	const { t } = useTranslation();
 	const paneRef = useRef<HTMLDivElement | null>(null);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const wheelZoomRemainderRef = useRef(0);
@@ -313,16 +311,16 @@ export function CenterPane({
 	const workerInputDisabled = target.kind === "worker" && agentInputDisabled;
 	const sessionTabLabel = session
 		? isOrchestratorSession(session)
-			? t("shell.orchestrator")
+			? "Orchestrator"
 			: session.title
-		: t("terminal.noSession");
+		: "No session";
 	const activeTerminalLabel =
 		reviewerChatSelected && reviewerChat
-			? `${t("terminal.reviewer")} · ${reviewerChat.harness}`
+			? `Reviewer · ${reviewerChat.harness}`
 			: target.kind === "shell"
 			? (shellTerminals.find((shell) => shell.handleId === target.handleId)?.title ?? target.title)
 			: target.kind === "reviewer"
-				? `${t("terminal.reviewer")} · ${target.harness}`
+				? `Reviewer · ${target.harness}`
 				: (session?.title ?? sessionTabLabel);
 	const reorderAuxiliaryTabs = useCallback(
 		(nextKeys: string[]) => {
@@ -552,9 +550,8 @@ export function CenterPane({
 			tabsTrailing={tabStripAction}
 			hideActions={isFullscreen}
 			regionWidth={terminalBounds.width > 0 ? terminalBounds.width : "100%"}
-			tabs={
-					<div
-							aria-label={t("terminal.tabsAria")}
+			tabs={<div
+							aria-label="Open terminals"
 							className="flex h-full min-w-0 items-stretch"
 							onKeyDown={handleTerminalTabListKeyDown}
 							ref={tabListRef}
@@ -606,12 +603,11 @@ export function CenterPane({
 															/>
 														}
 																		isActive={tab.kind === "reviewer" ? target.kind === "reviewer" && !workspaceActiveTabKey : reviewerChatSelected && !workspaceActiveTabKey}
-														label={t("terminal.reviewer")}
+														label="Reviewer"
 														onSelect={() =>
 															tab.kind === "reviewer"
 																? onSelectReviewerTerminal?.(tab.terminal)
-																: onSelectReviewerChat?.(tab.terminal)
-														}
+																: onSelectReviewerChat?.(tab.terminal)}
 														tabKey={tab.key}
 														tabMenu
 														title={tab.terminal.harness}
@@ -644,8 +640,7 @@ export function CenterPane({
 								</div>
 							</motion.div>
 							</div>
-					</div>
-			}
+					</div>}
 		/>
 	);
 
@@ -657,7 +652,7 @@ export function CenterPane({
 		>
 			{isFullscreen ? terminalTopbar : <SessionTopbarPortal>{terminalTopbar}</SessionTopbarPortal>}
 			<div
-				aria-label={t("terminal.panelAria", { title: activeTerminalLabel })}
+				aria-label={`${activeTerminalLabel} terminal`}
 				className="relative min-h-0 flex-1"
 				role="tabpanel"
 			>
@@ -743,9 +738,8 @@ export function SessionPaneTab({
 	tabMenu = false,
 	tabKey = SESSION_TAB_KEY,
 }: SessionPaneTabProps) {
-	const { t } = useTranslation();
 	const { ref, isTruncated } = useTruncatedText<HTMLButtonElement>(label);
-	const activityLabel = session ? getAgentActivityView(session.activity, t).label : undefined;
+	const activityLabel = session ? getAgentActivityView(session.activity).label : undefined;
 	const providerLabel = provider ? agentLabel(provider) : undefined;
 	const tabIcon = session?.activity?.state === "active"
 		? <Loader2 aria-label={activityLabel} className="size-icon-sm animate-spin" />
@@ -758,7 +752,7 @@ export function SessionPaneTab({
 	const rename = useSessionRename(renameSession, onRenamed);
 	const editingContent = renameSession && rename.isEditing ? (
 		<input
-			aria-label={t("shell.renameSession", { title: renameSession.title })}
+			aria-label={`Rename ${renameSession.title}`}
 			autoFocus
 			className={terminalTabRenameInputClassName}
 			maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
@@ -809,7 +803,7 @@ export function SessionPaneTab({
 					: undefined,
 				role: "tab",
 				tabIndex: isActive ? 0 : -1,
-				title: title ?? (isTruncated ? label : t("terminal.sessionAria")),
+				title: title ?? (isTruncated ? label : "Session terminal"),
 				type: "button",
 			}}
 			buttonRef={ref}

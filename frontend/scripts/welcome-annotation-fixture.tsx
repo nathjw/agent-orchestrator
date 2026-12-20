@@ -2,7 +2,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import "../src/renderer/styles.css";
-import "../src/renderer/i18n/instance";
 import { ChatWorkspace } from "../src/renderer/components/chat/ChatWorkspace";
 import { TooltipProvider } from "../src/renderer/components/ui/tooltip";
 import { captureFileReference } from "../src/shared/chat-file-reference";

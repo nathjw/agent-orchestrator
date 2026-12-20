@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { Button } from "../components/ui/button";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp, Loader2, Search, X } from "lucide-react";
@@ -34,7 +33,6 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 	onScrollWritten?: (top: number) => void;
 	reveal: (hit: FindOccurrence) => void;
 }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false), [query, setQuery] = useState("");
 	const [engaged, setEngaged] = useState(false);
 	const engagedRef = useRef(false), barRef = useRef<HTMLDivElement>(null);
@@ -179,9 +177,9 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 					params: { path: { conversationId: snapshot.conversationId }, query: { sequence: hit.sequence } }, signal: controller.signal,
 				});
 				if (!engagedRef.current || controller.signal.aborted || token !== navigation.current || queryRef.current !== navigationQuery || hostRef.current !== hostId || sourceRef.current.conversationId !== snapshot.conversationId || sourceRef.current.activeBranchId !== snapshot.activeBranchId) return;
-				if (error || !data) throw error ?? new Error(t("chat.find.historyUnavailable"));
+				if (error || !data) throw error ?? new Error("History is unavailable.");
 				const page = toSnapshot(data);
-				if (page.conversationId !== snapshot.conversationId || page.activeBranchId !== snapshot.activeBranchId || !page.items.some((item) => item.kind === "message" && item.id === hit.messageId && item.revision === hit.revision)) throw new Error(t("chat.find.resultChanged"));
+				if (page.conversationId !== snapshot.conversationId || page.activeBranchId !== snapshot.activeBranchId || !page.items.some((item) => item.kind === "message" && item.id === hit.messageId && item.revision === hit.revision)) throw new Error("This result changed. Retry the search.");
 				setWindowPage(page);
 			} catch (error) {
 				if (!controller.signal.aborted && token === navigation.current) setState((current) => ({ ...current, phase: "error", error: apiErrorMessage(error) }));
@@ -189,7 +187,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			}
 		}
 		if (engagedRef.current && scroll && token === navigation.current) revealRef.current(hit);
-	}, [hostId, t]);
+	}, [hostId]);
 
 	// Load only the occurrence page around the reader or active hit. A common
 	// query can match millions of times; counts must not imply downloading them.
@@ -207,9 +205,9 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			if (!engagedRef.current || stopped || running || paging.current || !dirty.current && !streamDue) return;
 			dirty.current = false; streamDirty.current = false; lastSearchAt.current = performance.now();
 			if (isEmptyFindQuery(query)) { commit(initial); setActive(undefined); finishRefresh(true); return; }
-			if (unavailable) { commit({ ...initial, phase: "error", error: t("chat.find.transportUnavailable") }); finishRefresh(false); return; }
+			if (unavailable) { commit({ ...initial, phase: "error", error: "Full-history search is not available for this chat transport." }); finishRefresh(false); return; }
 			if (!sourceRef.current.conversationId && !sourceRef.current.items.length) { commit({ ...initial, phase: "ready" }); setActive(undefined); finishRefresh(true); return; }
-			if (Array.from(query).length > 512) { commit({ ...initial, phase: "error", error: t("chat.find.queryTooLong") }); finishRefresh(false); return; }
+			if (Array.from(query).length > 512) { commit({ ...initial, phase: "error", error: "Search supports up to 512 characters." }); finishRefresh(false); return; }
 			running = true;
 			const token = ++generation.current;
 			const current = stateRef.current;
@@ -240,11 +238,11 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 					params: { path: { conversationId: snapshot.conversationId }, query: { query, anchorMessageId, anchorBlock, anchorOffset, anchorSequence: prior?.sequence, fallbackToPrevious: Boolean(prior) } }, signal: controller.signal,
 				});
 				if (!engagedRef.current || controller.signal.aborted || stopped || token !== generation.current || queryRef.current !== query || hostRef.current !== hostId || sourceRef.current.conversationId !== snapshot.conversationId || sourceRef.current.activeBranchId !== snapshot.activeBranchId) return;
-				if (result.error || !result.data) throw result.error ?? new Error(t("chat.find.searchUnavailable"));
+				if (result.error || !result.data) throw result.error ?? new Error("Complete history search is unavailable for this chat.");
 				const page: FindPage = result.data;
 				const hits = page.occurrences;
 				const next = prior && hits.find((hit) => occurrenceKey(hit) === occurrenceKey(prior)) || hits[(page.initialIndex ?? page.offset ?? 0) - (page.offset ?? 0)] || hits[0];
-				if (!changedQuery && prior && (!next || occurrenceKey(next) !== occurrenceKey(prior))) setAnnouncement(t("chat.find.activeChanged"));
+				if (!changedQuery && prior && (!next || occurrenceKey(next) !== occurrenceKey(prior))) setAnnouncement("The active match changed. Moved to the nearest available match.");
 				lastQuery.current = query;
 				commit({ phase: "ready", hits, total: page.total, page });
 				if (windowPageRef.current && prior && !hits.some((hit) => hit.messageId === prior.messageId)) setWindowPage(undefined);
@@ -256,14 +254,14 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 				if (!stopped && engagedRef.current && token === generation.current) finishRefresh(true);
 			} catch (error) {
 				if (!stopped && engagedRef.current && !controller.signal.aborted && token === generation.current) {
-					commit({ ...stateRef.current, phase: "error", updating: false, error: apiErrorMessage(error) || t("chat.find.searchFailed") }); finishRefresh(false);
+					commit({ ...stateRef.current, phase: "error", updating: false, error: apiErrorMessage(error) || "Could not search complete history. Retry." }); finishRefresh(false);
 				}
 			} finally { running = false; }
 		};
 		dirty.current = true;
 		const timer = window.setInterval(() => void run(), 150);
 		return () => { stopped = true; controller.abort(); window.clearInterval(timer); };
-	}, [open, engaged, composing, query, identity, branch, retry, hostId, go, root, viewport, unavailable, finishRefresh, t]);
+	}, [open, engaged, composing, query, identity, branch, retry, hostId, go, root, viewport, unavailable, finishRefresh]);
 
 	const move = (direction: number) => {
 		activate();
@@ -287,8 +285,8 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 						params: { path: { conversationId: sourceRef.current.conversationId }, query: { query: queryRef.current, cursor } }, signal: controller.signal,
 					});
 					if (epoch !== lifetime.current || controller.signal.aborted) return;
-					if (result.response.status === 409 || result.data && result.data.transcriptRevision !== page.transcriptRevision) { prepareRefresh(); setRetry((value) => value + 1); setAnnouncement(t("chat.find.resultsChanged")); return; }
-					if (result.error || !result.data) throw result.error ?? new Error(t("chat.find.nextFailed"));
+					if (result.response.status === 409 || result.data && result.data.transcriptRevision !== page.transcriptRevision) { prepareRefresh(); setRetry((value) => value + 1); setAnnouncement("Results changed. Updating matches."); return; }
+					if (result.error || !result.data) throw result.error ?? new Error("Could not load the next matches.");
 					page = result.data;
 					commit({ phase: "ready", hits: page.occurrences, total: page.total, page });
 				} catch (error) {
@@ -299,7 +297,7 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			if (epoch !== lifetime.current) return;
 			const hit = page.occurrences[desired - (page.offset ?? 0)];
 			if (!hit) return;
-			setAnnouncement(desired === 0 && direction > 0 ? t("chat.find.wrappedFirst") : desired === current.total - 1 && direction < 0 ? t("chat.find.wrappedLast") : "");
+			setAnnouncement(desired === 0 && direction > 0 ? "Wrapped to the first match." : desired === current.total - 1 && direction < 0 ? "Wrapped to the last match." : "");
 			await go(hit); input.current?.focus({ preventScroll: true });
 		});
 	};
@@ -373,14 +371,14 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 		const timeout = window.setTimeout(() => {
 			if (engagedRef.current && active && requestedScroll.current === occurrenceKey(active)) {
 				requestedScroll.current = undefined;
-				setState((current) => ({ ...current, phase: "error", error: t("chat.find.notRevealed") }));
+				setState((current) => ({ ...current, phase: "error", error: "This match could not be revealed. Retry the search." }));
 			}
 		}, 3000);
 		// Pausing retains the existing browser ranges, without rescanning or copying text.
 		const disconnect = () => { observer.disconnect(); resize.disconnect(); window.clearTimeout(timer); window.clearTimeout(timeout); };
 		stopHighlights.current = disconnect;
 		return disconnect;
-	}, [open, engaged, query, active, state.page, windowPage, root, viewport, t]);
+	}, [open, engaged, query, active, state.page, windowPage, root, viewport]);
 	useEffect(() => () => { engagedRef.current = false; cancelWork(); clearHighlights(); }, [cancelWork, clearHighlights]);
 
 	// Closing find leaves the reader in place; the jumped-to page goes when they return to the latest.
@@ -420,9 +418,9 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 	const bar = open ? <div ref={barRef} role="search" style={noticeClearance ? { right: noticeClearance, maxWidth: `calc(100% - 12px - ${noticeClearance}px)` } : undefined} onFocusCapture={activate} onPointerDownCapture={activateControl} onClickCapture={activateControl} onKeyDownCapture={activate} onBlurCapture={(event) => {
 		if (event.relatedTarget instanceof Node) { if (!event.currentTarget.contains(event.relatedTarget)) deactivate(); }
 		else queueMicrotask(() => { if (!barRef.current?.contains(document.activeElement)) deactivate(); });
-	}} aria-label={t("shortcut.find-in-chat")} aria-busy={engaged && (state.updating || state.phase === "searching")} className="z-overlay absolute top-3 right-3 flex w-[320px] max-w-[calc(100%-24px)] shrink-0 items-center gap-1 rounded-lg border border-(--color-border-overlay) bg-overlay px-3 py-2 text-sm leading-5 shadow-(--shadow-popover) focus-within:ring-1 focus-within:ring-ring/40">
+	}} aria-label="Find in chat" aria-busy={engaged && (state.updating || state.phase === "searching")} className="z-overlay absolute top-3 right-3 flex w-[320px] max-w-[calc(100%-24px)] shrink-0 items-center gap-1 rounded-lg border border-(--color-border-overlay) bg-overlay px-3 py-2 text-sm leading-5 shadow-(--shadow-popover) focus-within:ring-1 focus-within:ring-ring/40">
 		<Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-		<input ref={input} type="search" aria-label={t("shortcut.find-in-chat")} placeholder={t("shortcut.find-in-chat")} value={query} className="min-w-0 flex-1 bg-transparent px-1 outline-none [&::-webkit-search-cancel-button]:hidden" onChange={(event) => {
+		<input ref={input} type="search" aria-label="Find in chat" placeholder="Find in chat" value={query} className="min-w-0 flex-1 bg-transparent px-1 outline-none [&::-webkit-search-cancel-button]:hidden" onChange={(event) => {
 			const value = event.target.value;
 			cancelWork(); activate(); prepareRefresh();
 			setQuery(value); setAnnouncement(""); setActive(undefined); setState({ ...initial, phase: isEmptyFindQuery(value) ? "idle" : "searching" });
@@ -431,14 +429,14 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 			if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); move(event.shiftKey ? -1 : 1); }
 		}} />
 		<span role="status" aria-live="polite" className={`inline-flex min-h-4 min-w-16 max-w-24 shrink-0 items-center ${state.phase === "searching" ? "justify-center" : "justify-end"} overflow-hidden px-2 whitespace-nowrap text-muted-foreground tabular-nums`}>
-			{state.phase === "searching" ? engaged ? <><Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null : state.phase === "error" ? t("chat.find.incomplete") : isEmptyFindQuery(query) ? "" : state.total ? <><span aria-hidden="true">{activeIndex}/{state.total}</span><span className="sr-only">{t("browser.find.matchCount", { active: activeIndex, total: state.total })}</span></> : state.phase === "ready" ? t("browser.find.noResults") : ""}
+			{state.phase === "searching" ? engaged ? <><Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" /><span className="sr-only">Searching…</span></> : null : state.phase === "error" ? "Search incomplete" : isEmptyFindQuery(query) ? "" : state.total ? <><span aria-hidden="true">{activeIndex}/{state.total}</span><span className="sr-only">{`${activeIndex} of ${state.total}`}</span></> : state.phase === "ready" ? "No results" : ""}
 		</span>
 		<div className="flex shrink-0 items-center gap-1 border-l border-border pl-2">
-			<Button type="button" variant="quiet" size="icon-sm" aria-label={t("browser.find.previous")} disabled={state.phase !== "ready" || !state.total} onClick={() => move(-1)} className="focus-visible:ring-1 focus-visible:ring-ring"><ChevronUp className="size-3.5" /></Button>
-			<Button type="button" variant="quiet" size="icon-sm" aria-label={t("browser.find.next")} disabled={state.phase !== "ready" || !state.total} onClick={() => move(1)} className="focus-visible:ring-1 focus-visible:ring-ring"><ChevronDown className="size-3.5" /></Button>
-			<Button type="button" variant="quiet" size="icon-sm" aria-label={t("browser.find.close")} onClick={() => close()} className="focus-visible:ring-1 focus-visible:ring-ring"><X className="size-3.5" /></Button>
+			<Button type="button" variant="quiet" size="icon-sm" aria-label="Previous match" disabled={state.phase !== "ready" || !state.total} onClick={() => move(-1)} className="focus-visible:ring-1 focus-visible:ring-ring"><ChevronUp className="size-3.5" /></Button>
+			<Button type="button" variant="quiet" size="icon-sm" aria-label="Next match" disabled={state.phase !== "ready" || !state.total} onClick={() => move(1)} className="focus-visible:ring-1 focus-visible:ring-ring"><ChevronDown className="size-3.5" /></Button>
+			<Button type="button" variant="quiet" size="icon-sm" aria-label="Close find" onClick={() => close()} className="focus-visible:ring-1 focus-visible:ring-ring"><X className="size-3.5" /></Button>
 		</div>
-		{state.error ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{state.error} <button type="button" className="underline" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</button></span> : null}
+		{state.error ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{state.error} <button type="button" className="underline" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>Retry</button></span> : null}
 		<span className="sr-only" role="status" aria-live="polite">{announcement}</span>
 	</div> : null;
 	return { snapshot, bar, active, open, engaged, gapBeforeSequence, dropWindow, showWindowAt, openWith };

@@ -21,8 +21,8 @@ describe("Chat draft risk IPC payloads", () => {
 	);
 });
 
-it("validates translated dialog fields before native use", () => {
-	const copy = { title: "Brouillon", message: "Non enregistré", detail: "Copiez le brouillon", stay: "Rester", leave: "Quitter" };
+it("validates dialog fields before native use", () => {
+	const copy = { title: "Draft", message: "Unsaved", detail: "Copy the draft", stay: "Stay", leave: "Leave" };
 	expect(parseChatDraftDialogCopy(copy)).toEqual(copy);
 	for (const invalid of [null, [], { ...copy, detail: 42 }, { ...copy, leave: undefined }]) {
 		expect(parseChatDraftDialogCopy(invalid)).toBeUndefined();

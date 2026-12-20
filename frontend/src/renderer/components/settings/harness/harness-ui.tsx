@@ -1,5 +1,4 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
@@ -73,14 +72,13 @@ export function HarnessStateText({ tone, children }: { tone: HarnessTone; childr
 
 /** A short local date and time; the full one shows on hover. Nothing for a missing or invalid value. */
 export function HarnessTimestamp({ value }: { value?: string | null }) {
-	const { i18n } = useTranslation();
 	if (!value || !Number.isFinite(Date.parse(value))) return null;
 	const date = new Date(value);
 	return <Tooltip>
 		<TooltipTrigger asChild>
-			<time dateTime={value}>{date.toLocaleString(i18n.resolvedLanguage, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</time>
+			<time dateTime={value}>{date.toLocaleString("en", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</time>
 		</TooltipTrigger>
-		<TooltipContent>{date.toLocaleString(i18n.resolvedLanguage)}</TooltipContent>
+		<TooltipContent>{date.toLocaleString("en")}</TooltipContent>
 	</Tooltip>;
 }
 

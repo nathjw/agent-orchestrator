@@ -1,7 +1,6 @@
 import { Dialog } from "radix-ui";
 import { Loader2 } from "@/components/app-icons";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useWorkspaceScope } from "../hooks/useWorkspaceQuery";
 import { spawnOrchestrator } from "../lib/spawn-orchestrator";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
@@ -26,7 +25,6 @@ type RestoreUnavailableDialogProps = {
 };
 
 export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, onRecreated }: RestoreUnavailableDialogProps) {
-	const { t } = useTranslation();
 	const workspaceQuery = useWorkspaceScope(session.workspaceId, undefined, hostId);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | undefined>();
@@ -54,7 +52,7 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 			onOpenChange(false);
 			onRecreated(id);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("restoreUnavailable.createFailed"));
+			setError(err instanceof Error ? err.message : "Failed to create orchestrator");
 		} finally {
 			setBusy(false);
 		}
@@ -67,11 +65,11 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 				<Dialog.Content
 					className={`${settingsDialogContentClass} fixed left-1/2 top-1/2 w-dialog-md -translate-x-1/2 -translate-y-1/2 data-[state=open]:animate-modal-in`}
 				>
-					<CloseButton floating aria-label={t("common.close")} disabled={busy} onClick={() => onOpenChange(false)} />
+					<CloseButton floating aria-label="Close" disabled={busy} onClick={() => onOpenChange(false)} />
 					<div className={settingsDialogHeaderClass}>
-						<Dialog.Title className="settings-dialog-title">{t("restoreUnavailable.title")}</Dialog.Title>
+						<Dialog.Title className="settings-dialog-title">Session can no longer be restored</Dialog.Title>
 						<Dialog.Description className="text-control text-settings-muted">
-							{orchestrator ? t("restoreUnavailable.orchestratorBody") : t("restoreUnavailable.sessionBody")}
+							{orchestrator ? "This orchestrator has no saved agent session to resume. You can create a new orchestrator while Orchestrator preserves any workspace data it cannot safely clean." : "This session has no saved agent session or prompt to resume from."}
 						</Dialog.Description>
 					</div>
 					{error ? (
@@ -81,7 +79,7 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 					) : null}
 					<div className={settingsDialogFooterClass}>
 						<Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
-							{orchestrator ? t("confirm.cancel") : t("restoreUnavailable.close")}
+							{orchestrator ? "Cancel" : "Close"}
 						</Button>
 						{orchestrator ? (
 							<Button
@@ -92,10 +90,10 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 							>
 								{busy ? <Loader2 className="size-icon-base animate-spin" aria-hidden="true" /> : null}
 								{checkingProject
-									? t("restoreUnavailable.checkingProject")
+									? "Checking project…"
 									: hasOrchestratorAgent
-										? t("restoreUnavailable.createOrchestrator")
-										: t("restoreUnavailable.configureOrchestrator")}
+										? "Create new orchestrator"
+										: "Configure orchestrator agent"}
 							</Button>
 						) : null}
 					</div>

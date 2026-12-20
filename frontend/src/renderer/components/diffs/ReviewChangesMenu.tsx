@@ -1,6 +1,5 @@
 import { markFileMenuPainted, markFileViewerPerformance } from "../../lib/file-viewer-performance";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { Check } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { SettingsMenuTrigger } from "../settings/SettingsMenuTrigger";
@@ -90,7 +89,6 @@ const COMMITS_PANEL = "w-[min(20rem,calc(100vw-2rem))]";
 const keepMenuOpen = (event: Event) => event.preventDefault();
 
 export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable = true, onSelectScope, commits, className }: ReviewChangesMenuProps) {
-	const { t } = useTranslation();
 	const [menuOpen, setMenuOpen] = useState(false);
  useLayoutEffect(()=>{if(menuOpen) markFileMenuPainted();},[menuOpen]);
 	const [visibleCount, setVisibleCount] = useState(COMMIT_PAGE);
@@ -100,17 +98,17 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 	const scopeLabel = (scope: ReviewChangesScope) => {
 		switch (scope) {
 			case "uncommitted":
-				return t("files.changes.uncommitted");
+				return "Uncommitted";
 			case "staged":
-				return t("files.section.staged");
+				return "Staged";
 			case "unstaged":
-				return t("files.section.unstaged");
+				return "Unstaged";
 			case "combined":
-				return t("files.reviewChanges");
+				return "Changes";
 		}
 	};
 	const recent = commits.rangeMode === "recent" && commits.state === "ready" && commits.rows.length > 0;
-	const allLabel = recent ? t("files.changes.latestCommits", { count: commits.rows.length }) : t("files.changes.allCommits");
+	const allLabel = recent ? (commits.rows.length === 1 ? `Latest ${commits.rows.length} commit` : `Latest ${commits.rows.length} commits`) : "All commits";
 	const tickedShas = value.kind === "commits" ? value.shas : [];
 	const ticked = new Set(tickedShas);
 	const allTicked = value.kind === "commits" && tickedShas.length === 0;
@@ -132,13 +130,13 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 		triggerValue = subject ? `${triggerLabel} ${subject}` : triggerLabel;
 		monoLabel = true;
 	} else {
-		triggerLabel = t("files.changes.commitCount", { count: tickedShas.length });
+		triggerLabel = (tickedShas.length === 1 ? `${tickedShas.length} commit` : `${tickedShas.length} commits`);
 		triggerValue = triggerLabel;
 	}
 
 	const emptyLabel = mode === "view" && commits.rangeMode !== "recent" && commits.baseRef
-		? t("files.changes.noBranchCommits", { base: commits.baseRef })
-		: t("files.noCommits");
+		? `No commits that aren't on ${commits.baseRef}`
+		: "No commits found.";
 	// A ticked commit further down than the shown page stays reachable without
 	// paging to it.
 	const lastTickedIndex = commits.rows.reduce((last, row, index) => (ticked.has(row.sha) ? index : last), -1);
@@ -162,10 +160,10 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 				</DropdownMenuCheckboxItem>
 			)}
 			{commits.state === "loading" ? (
-				<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>{t("files.changes.loadingCommits")}</DropdownMenuItem>
+				<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>Loading commits…</DropdownMenuItem>
 			) : commits.state === "error" ? (
 				<>
-					<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>{t("files.changes.commitsError")}</DropdownMenuItem>
+					<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>Couldn't load commits</DropdownMenuItem>
 					<DropdownMenuItem
 						className={REVIEW_MENU_ROW}
 						onSelect={(event) => {
@@ -173,7 +171,7 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 							commits.onRetry();
 						}}
 					>
-						{t("files.retry")}
+						Retry
 					</DropdownMenuItem>
 				</>
 			) : noCommits ? (
@@ -199,10 +197,10 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 								setVisibleCount(shownCount + COMMIT_PAGE);
 							}}
 						>
-							{t("files.changes.showMore", { count: Math.min(COMMIT_PAGE, hiddenCount) })}
+							{`Show ${Math.min(COMMIT_PAGE, hiddenCount)} more`}
 						</DropdownMenuItem>
 					) : commits.truncated ? (
-						<DropdownMenuItem className={cn(REVIEW_MENU_MORE, COMMIT_ROW)} disabled>{t("files.changes.olderNotListed")}</DropdownMenuItem>
+						<DropdownMenuItem className={cn(REVIEW_MENU_MORE, COMMIT_ROW)} disabled>Older commits aren't listed</DropdownMenuItem>
 					) : null}
 				</div>
 			)}
@@ -230,7 +228,7 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 		>
 			<DropdownMenuTrigger asChild>
 				<SettingsMenuTrigger
-					aria-label={t("files.changes.trigger", { value: triggerValue })}
+					aria-label={`Changes to review: ${triggerValue}`}
 					className={cn(REVIEW_MENU_TRIGGER, "min-w-0 max-w-56 shrink-[0.1]", className)}
 					title={triggerValue}
 				>
@@ -262,13 +260,13 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 							    long history scrolls in its own panel. */}
 							<DropdownMenuSub>
 								<DropdownMenuSubTrigger className={cn(REVIEW_MENU_ROW, value.kind === "commits" && "text-foreground")}>
-									<span className="min-w-0 flex-1 truncate">{t("files.commits")}</span>
+									<span className="min-w-0 flex-1 truncate">Commits</span>
 									{/* The same reserved check slot as the scope rows. */}
 									<span className="flex size-4 shrink-0 items-center justify-center">
 										{value.kind === "commits" ? <Check aria-hidden="true" className="text-logo-accent!" /> : null}
 									</span>
 								</DropdownMenuSubTrigger>
-								<DropdownMenuSubContent aria-label={t("files.commits")} className={COMMITS_PANEL} {...modalityHandlers}>
+								<DropdownMenuSubContent aria-label="Commits" className={COMMITS_PANEL} {...modalityHandlers}>
 									{commitBlock}
 								</DropdownMenuSubContent>
 							</DropdownMenuSub>

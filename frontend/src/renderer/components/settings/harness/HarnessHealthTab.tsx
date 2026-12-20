@@ -1,5 +1,4 @@
 import { Check, Copy, LoaderCircle, RefreshCw } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { Button } from "../../ui/button";
 import type { HarnessDetails } from "./describe-harness";
 import { detectedCredential } from "./harness-diagnostics";
@@ -16,47 +15,46 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 	onCheckAgain: () => void;
 	onCopyReport: () => void;
 }) {
-	const { t } = useTranslation();
 	const { readinessAgent, isInstalled, renewsOnRun } = details;
 	const installation = readinessAgent?.installation;
-	const installState: { tone: HarnessTone; label: string } = installation?.state === "installed" ? { tone: "ok", label: t("settings.harness.installed") }
-		: installation?.state === "not_installed" ? { tone: "off", label: t("settings.harness.notInstalled") }
-		: { tone: "off", label: t("settings.harness.installationUnknown") };
+	const installState: { tone: HarnessTone; label: string } = installation?.state === "installed" ? { tone: "ok", label: "Installed" }
+		: installation?.state === "not_installed" ? { tone: "off", label: "Not installed" }
+		: { tone: "off", label: "Installation status unknown" };
 	const { authTone } = details;
-	const authLabel = renewsOnRun ? t("settings.harness.health.authRenewsOnRun")
-		: details.authStatus === "configured" && !details.unverifiedProvider ? t("settings.harness.health.connectionNotChecked")
+	const authLabel = renewsOnRun ? "Connected · token renews on next run"
+		: details.authStatus === "configured" && !details.unverifiedProvider ? "Connection not checked"
 		: details.authSummary;
 	// Only facts AO has observed: a row with nothing to report is left out rather than filled with a placeholder.
-	const credential = detectedCredential(details, t);
+	const credential = detectedCredential(details);
 	const executable = details.job?.expectedDestination;
 	return <div className="flex flex-col gap-6">
 		{updateError ? <p role="alert" className="break-words text-xs text-error">{updateError}</p> : null}
-		<HarnessDetailGroup title={t("settings.harness.health.status")}>
-			<HarnessDetailRow label={t("settings.harness.installation")} description={installation?.state !== "installed" ? installation?.reason || undefined : undefined}>
+		<HarnessDetailGroup title="Status">
+			<HarnessDetailRow label="Installation" description={installation?.state !== "installed" ? installation?.reason || undefined : undefined}>
 				<HarnessStateText tone={installState.tone}>{installState.label}</HarnessStateText>
 			</HarnessDetailRow>
-			{isInstalled ? <HarnessDetailRow label={t("settings.harness.health.authentication")}>
+			{isInstalled ? <HarnessDetailRow label="Authentication">
 				<HarnessStateText tone={authTone}>{authLabel}</HarnessStateText>
 			</HarnessDetailRow> : null}
-			{executable ? <HarnessDetailRow label={t("settings.harness.health.executable")}>
+			{executable ? <HarnessDetailRow label="Executable">
 				<span className="min-w-0 break-all font-mono text-xs text-settings-label">{executable}</span>
 			</HarnessDetailRow> : null}
-			{isInstalled && credential ? <HarnessDetailRow label={t("settings.harness.health.detectedCredential")}>
+			{isInstalled && credential ? <HarnessDetailRow label="Detected credential">
 				<span className="min-w-0 break-all font-mono text-xs text-settings-label">{credential}</span>
 			</HarnessDetailRow> : null}
-			{hasValidTimestamp(installation?.checkedAt) ? <HarnessDetailRow label={t("settings.harness.health.lastChecked")}>
-				<span className="text-xs text-settings-label"><HarnessTimestamp value={installation?.checkedAt} />{installation?.freshness === "stale" ? ` · ${t("settings.harness.health.stale")}` : ""}</span>
+			{hasValidTimestamp(installation?.checkedAt) ? <HarnessDetailRow label="Last checked">
+				<span className="text-xs text-settings-label"><HarnessTimestamp value={installation?.checkedAt} />{installation?.freshness === "stale" ? ` · stale` : ""}</span>
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup>
 		<div className="flex flex-wrap gap-2">
 			<Button type="button" size="sm" variant="secondary" disabled={checking || details.busy} onClick={onCheckAgain}>
 				{checking ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
-				{t(checking ? "settings.harness.health.checking" : "settings.harness.health.checkAgain")}
+				{checking ? "Checking…" : "Check again"}
 			</Button>
 			<Button type="button" size="sm" variant="ghost" onClick={onCopyReport}>
-				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.copied" : "settings.harness.copyDiagnostics")}
+				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{copied ? "Copied" : "Copy diagnostics"}
 			</Button>
 		</div>
-		{authCheckFailed ? <p role="alert" className="text-xs text-error">{t("settings.harness.health.checkFailed")}</p> : null}
+		{authCheckFailed ? <p role="alert" className="text-xs text-error">Could not complete the check. Try again or copy diagnostics.</p> : null}
 	</div>;
 }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/ui/button";
@@ -76,7 +75,6 @@ function chatLeaveTransitionMatches(lock: ChatLeaveLock, transition: Transition 
 
 /** The admission, draft, and settlement boundaries for daemon sessions. */
 export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceSession | undefined, hostId?: string) {
-	const { t } = useTranslation();
 	const owner = sessionUiKey(sessionId, hostId);
 	const interfaceSwitch = useSessionInterfaceTransition(session?.id, hostId ?? (session ? null : undefined));
 	const [dialogScope, setDialogScope] = useState<DialogScope>();
@@ -372,9 +370,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const unsupported = interfaceSwitch.status?.reasonCode === "CHAT_UNSUPPORTED" ||
 		(target === "chat" && session !== undefined && chatHarnesses.length > 0 && !chatHarnesses.includes(session.provider));
 	const blockedReason = interfaceSwitch.status?.reasonCode === "INTERFACE_HANDOFF_UNSUPPORTED"
-		? target === "chat" ? t("session.interfaceHandoffUnsupported", {
-			defaultValue: "This agent can't switch a running terminal session to chat. Start a new chat session instead.",
-		})
+		? target === "chat" ? "This agent can't switch a running terminal session to chat. Start a new chat session instead."
 		: interfaceSwitch.status.reason ?? "This harness cannot switch a running chat session to terminal UI. Start a new terminal session instead."
 		: undefined;
 	const showAction = Boolean(!unsupported && (interfaceSwitch.status || interfaceSwitch.isLoading || interfaceSwitch.statusError));
@@ -402,10 +398,10 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			className="absolute left-1/2 top-3 z-20 flex w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-3 rounded-lg border border-destructive/40 bg-popover px-3 py-2.5 text-xs shadow-md"
 		>
 			<div className="min-w-0 flex-1">
-				<p className="font-medium">{t("session.interfaceSwitchFailed")}</p>
+				<p className="font-medium">Could not switch interfaces</p>
 				<p className="mt-1 break-words text-muted-foreground">{startError}</p>
 			</div>
-			<Button type="button" aria-label={t("session.dismissInterfaceSwitchError")} className="px-1" onClick={interfaceSwitch.resetStartError} size="xs" variant="quiet">{t("session.dismissInterfaceSwitchNotice")}</Button>
+			<Button type="button" aria-label="Dismiss interface switch error" className="px-1" onClick={interfaceSwitch.resetStartError} size="xs" variant="quiet">Dismiss</Button>
 		</div> : null}
 		{(!interfaceSwitch.startError || historyRecoveryNotice || restartRequiredNotice) && hasNotice ? <SessionInterfaceTransitionNotice
 			transition={interfaceSwitch.transition}
@@ -440,9 +436,9 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		/>
 		<ConfirmDialog
 			open={draftConfirmation?.owner === owner}
-			title={t("chat.draftDiscard.title")}
+			title="Discard unsafe Chat draft state?"
 			description={<p className="whitespace-pre-line">{chatDraftDiscardWarning(draftConfirmation?.boundaries ?? [])}</p>}
-			confirmLabel={t("chat.draftDiscard.leave")}
+			confirmLabel="Leave chat"
 			destructive
 			onConfirm={() => settleUnsafeDraftLeave(true)}
 			onOpenChange={(open) => { if (!open) settleUnsafeDraftLeave(false); }}
@@ -471,9 +467,9 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			run: request,
 		} : undefined,
 		switchErrorNotice: startErrorInComposer && startError ? <ComposerErrorNotice
-			title={t("session.interfaceSwitchFailed")}
+			title="Could not switch interfaces"
 			message={startError}
-			dismissLabel={t("session.dismissInterfaceSwitchError")}
+			dismissLabel="Dismiss interface switch error"
 			onDismiss={interfaceSwitch.resetStartError}
 		/> : undefined,
 		optimisticTarget,

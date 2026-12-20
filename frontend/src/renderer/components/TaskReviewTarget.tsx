@@ -1,7 +1,6 @@
 import { useTaskTypes } from "../hooks/useTaskTypes";
 import { useTaskWorkflow, taskWorkflowKey } from "../hooks/useTaskWorkflow";
 import { reviewArchiveStatus } from "../lib/task-presentation";
-import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -18,7 +17,6 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import { Button } from "./ui/button";
-import { prNounKeys } from "../lib/pr-display";
 import { cn } from "../lib/utils";
 import {
 	InspectorPullRequestCardView,
@@ -38,31 +36,31 @@ const reviewStatusStyle = {
 		icon: Clock3,
 		color: "text-muted-foreground",
 		tone: "passive",
-		label: "taskReview.pending",
+		label: "Review pending",
 	},
 	running: {
 		icon: Loader2,
 		color: "text-working",
 		tone: "review",
-		label: "taskReview.running",
+		label: "Review running",
 	},
 	completed: {
 		icon: CircleCheck,
 		color: "text-success",
 		tone: "success",
-		label: "taskReview.completed",
+		label: "Review completed",
 	},
 	failed: {
 		icon: CircleX,
 		color: "text-error",
 		tone: "error",
-		label: "taskReview.failed",
+		label: "Review failed",
 	},
 	cancelled: {
 		icon: CircleX,
 		color: "text-muted-foreground",
 		tone: "passive",
-		label: "taskReview.cancelled",
+		label: "Review cancelled",
 	},
 } as const;
 
@@ -73,13 +71,12 @@ export function ReviewTargetDetails({
 	task: Workflow;
 	compact?: boolean;
 }) {
-	const { t } = useTranslation();
 	const target = task.reviewTarget;
 	const attempt = task.reviewRequests?.[0];
 	if (!target)
 		return (
 			<span className="text-xs text-muted-foreground">
-				{t("taskReview.none")}
+				PR Review · No review target
 			</span>
 		);
 	const status = attempt?.status ?? "pending";
@@ -89,24 +86,19 @@ export function ReviewTargetDetails({
 	const StatusIcon = changes ? TriangleAlert : style.icon;
 	const color = changes ? "text-warning" : style.color;
 	const label =
-		t(style.label) + (changes ? ` · ${t("taskReview.changes")}` : "");
-	const head = t(
-		status === "completed"
-			? "taskReview.reviewedHead"
-			: "taskReview.targetHead",
-		{ sha: attempt?.targetSha.slice(0, 12) ?? "—" },
-	);
+		style.label + (changes ? ` · Changes requested` : "");
+	const head = (status === "completed" ? `Reviewed head: ${attempt?.targetSha.slice(0, 12) ?? "—"}` : `Target head: ${attempt?.targetSha.slice(0, 12) ?? "—"}`);
 	const changed = status === "completed" && attempt && target.headSha && target.headSha !== attempt.targetSha;
 	const changedNotice = changed ? (
 		<p className="flex items-start gap-1.5 text-xs leading-relaxed text-warning">
 			<TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
-			{t("taskReview.changed")}
+			New commits since review · No review of the new head requested
 		</p>
 	) : null;
     const evidence = <div className="space-y-1 text-[11px] text-muted-foreground">
-        {target.observationUnavailable ? <p role="status" className="text-warning">{t("taskPresentation.providerUnavailable")}</p> : null}
-        <p>{t("taskPresentation.evidence",{ci:target.ciObservedAt ? target.ci || t("taskPresentation.unknown") : t("taskPresentation.unavailable"),review:target.reviewObservedAt ? target.review?.replaceAll("_", " ") || t("taskPresentation.none") : t("taskPresentation.unavailable"),partial:target.reviewPartial ? t("taskPresentation.partial") : ""})}</p>
-        {!compact ? <><p>{t("taskPresentation.observedAt",{time:new Date(target.updatedAt).toLocaleString()})}</p>{target.observationUnavailable && target.lastAttemptAt ? <p>{t("taskPresentation.attemptedAt",{time:new Date(target.lastAttemptAt).toLocaleString()})}</p> : null}</> : null}
+        {target.observationUnavailable ? <p role="status" className="text-warning">Provider observation unavailable · showing last confirmed facts</p> : null}
+        <p>{`CI: ${target.ciObservedAt ? target.ci || "unknown" : "unavailable"} · Provider review: ${target.reviewObservedAt ? target.review?.replaceAll("_", " ") || "none" : "unavailable"}${target.reviewPartial ? " (partial)" : ""}`}</p>
+        {!compact ? <><p>{`Last confirmed observation: ${new Date(target.updatedAt).toLocaleString("en")}`}</p>{target.observationUnavailable && target.lastAttemptAt ? <p>{`Last attempt: ${new Date(target.lastAttemptAt).toLocaleString("en")}`}</p> : null}</> : null}
     </div>;
 	const statusIcon = (
 		<StatusIcon
@@ -123,7 +115,7 @@ export function ReviewTargetDetails({
 			<div className="min-w-0 space-y-2 text-xs" data-testid="review-target">
 				<div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
 					<Eye aria-hidden="true" className="size-3 shrink-0" />
-					{t("taskPresentation.reviewOnly")}
+					Review target · Review only
 				</div>
 				<ProductExternalLink
 					className="flex min-w-0 items-start gap-1.5 rounded-sm font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -155,10 +147,10 @@ export function ReviewTargetDetails({
 					<GitCommitHorizontal aria-hidden="true" className="size-3 shrink-0" />
 					{head}
 				</p>
-                <p className="text-muted-foreground">{t(`pr.state.${target.state ?? "open"}`)}</p>
+                <p className="text-muted-foreground">{target.state ?? "open"}</p>
 				{changedNotice}
                 {evidence}
-				<p className="text-muted-foreground">{t("taskPresentation.lifecycleArchive",{lifecycle:task.lifecycle,archive:reviewArchiveStatus(task,t)})}</p>
+				<p className="text-muted-foreground">{`Task ${task.lifecycle} · ${reviewArchiveStatus(task)}`}</p>
 			</div>
 		);
 	const state = target.state ?? "open";
@@ -168,7 +160,7 @@ export function ReviewTargetDetails({
 		// Provider images are outside the thin client CSP; use the shared initials fallback.
 		authorAvatarUrl: null,
 		state,
-		stateLabel: t(`pr.state.${state}`),
+		stateLabel: state,
 		repositoryLabel: target.repo,
 		changedFiles: target.changedFiles ?? 0,
 		additions: target.additions ?? 0,
@@ -190,23 +182,19 @@ export function ReviewTargetDetails({
 		<div className="min-w-0 space-y-2" data-testid="review-target">
 			<p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
 				<Eye aria-hidden="true" className="size-3.5" />
-				{t("taskPresentation.reviewOnly")}
+				Review target · Review only
 			</p>
 			{state === "merged" ? <p className={cn("text-xs font-medium", color)}>{label}</p> : null}
 			<InspectorPullRequestCardView
 				pr={pr}
 				externalLink={ProductExternalLink}
-				openLabel={t("inspector.openPR", { number: target.number })}
+				openLabel={`Open PR #${target.number}`}
 				pullRequestIcon={<GitPullRequest aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-				countNounLabel={(count, noun) =>
-					`${count} ${t(prNounKeys[noun], { count })}`
-				}
-				statusNotice={
-					<div className="mt-2 space-y-2 border-t border-border pt-2 text-xs leading-relaxed">
+				statusNotice={<div className="mt-2 space-y-2 border-t border-border pt-2 text-xs leading-relaxed">
 						{changedNotice}
                         {evidence}
-                        <p className="font-mono break-all">{t("taskPresentation.currentHead",{sha:target.headSha || t("taskPresentation.unavailable")})}</p>
-                        <p className="text-muted-foreground">{t("taskPresentation.lifecycleArchive",{lifecycle:task.lifecycle,archive:reviewArchiveStatus(task,t)})}</p>
+                        <p className="font-mono break-all">{`Current head: ${target.headSha || "unavailable"}`}</p>
+                        <p className="text-muted-foreground">{`Task ${task.lifecycle} · ${reviewArchiveStatus(task)}`}</p>
                         {attempt ? (
 							<>
 								<p
@@ -223,9 +211,9 @@ export function ReviewTargetDetails({
 									/>
 									{attempt.publish
 										? attempt.result?.githubReviewId
-											? t("taskReview.verified")
-											: t("taskReview.publicationPending")
-										: t("taskReview.internal")}
+											? "Provider publication verified"
+											: "Provider publication pending"
+										: "Internal review only"}
 								</p>
 								{attempt.error || attempt.publicationError ? (
 									<p className="text-error" role="alert">
@@ -235,7 +223,7 @@ export function ReviewTargetDetails({
 								{attempt.result?.body ? (
 									<details className="rounded-md border border-border bg-background/40 px-2.5 py-2">
 										<summary className="cursor-pointer font-medium text-foreground">
-											{t("chat.messageRow.report")}
+											Report
 										</summary>
 										<p className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">
 											{attempt.result.body}
@@ -243,23 +231,20 @@ export function ReviewTargetDetails({
 									</details>
 								) : null}
 								{attempt.result?.githubReviewId && target.provider === "github" ? (
-                                    <ProductExternalLink href={`${target.prUrl}#pullrequestreview-${encodeURIComponent(attempt.result.githubReviewId)}`} stopPropagation>{t("taskPresentation.publication")}</ProductExternalLink>
+                                    <ProductExternalLink href={`${target.prUrl}#pullrequestreview-${encodeURIComponent(attempt.result.githubReviewId)}`} stopPropagation>Published review</ProductExternalLink>
                                 ) : null}
-                                <p className="text-muted-foreground">{t("taskPresentation.attempt",{id:attempt.id,result:attempt.result?.verdict?.replaceAll("_", " ") || status})}</p>
+                                <p className="text-muted-foreground">{`Attempt: ${attempt.id} · ${attempt.result?.verdict?.replaceAll("_", " ") || status}`}</p>
                                 {attempt.publicationId ? (
 									<p className="font-mono text-muted-foreground">
-										{t("taskReview.publicationId", {
-											id: attempt.publicationId,
-										})}
+										{`Provider review ID: ${attempt.publicationId}`}
 									</p>
 								) : null}
 							</>
 						) : null}
-					</div>
-				}
+					</div>}
 			/>
 			<p className="text-[11px] leading-relaxed text-muted-foreground">
-				{t("taskReview.explanation")} {t("taskPresentation.evidenceHelp")}
+				Internal verdicts are separate from provider approval. Review completion leaves this task open. CI and provider reviews are evidence only. Review completion does not mean approval or merge readiness.
 			</p>
 		</div>
 	);
@@ -276,7 +261,6 @@ export function TaskReviewTarget({
 	compact?: boolean;
 	live?: boolean;
 }) {
-	const { t } = useTranslation();
 	const hosts = useConnectedHosts();
 	const connected = !hostId || hosts.includes(hostId);
 	const cache = useQueryClient();
@@ -317,20 +301,20 @@ export function TaskReviewTarget({
 		<ReviewTargetDetails task={query.data} compact={compact} />
 	) : (
 		<span className="text-xs text-muted-foreground">
-			{t(query.isError ? "taskReview.unavailable" : "taskReview.loading")}
+			{query.isError ? "PR Review · Target unavailable" : "PR Review · Loading target"}
 		</span>
 	);
 	if (compact)
-		return <div className="border-t border-border px-3 py-2.5">{content}{query.isError && query.data ? <p role="status" className="text-xs text-warning">{t("taskPresentation.refreshUnavailable")}</p> : null}</div>;
+		return <div className="border-t border-border px-3 py-2.5">{content}{query.isError && query.data ? <p role="status" className="text-xs text-warning">Refresh unavailable · showing saved review evidence</p> : null}</div>;
 	return (
-		<InspectorSection title={t("taskReview.title")}>
+		<InspectorSection title="PR Review">
 			{content}
-            {query.isError && query.data ? <p role="status" className="text-xs text-warning">{t("taskPresentation.refreshUnavailable")}</p> : null}
-   {query.data ? <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={query.data.reviewAutoArchiveOnMerge} disabled={!connected||archive.isPending} onChange={event=>archive.mutate(event.target.checked)}/>{t("taskWorkflow.archive")}</label> : null}
+            {query.isError && query.data ? <p role="status" className="text-xs text-warning">Refresh unavailable · showing saved review evidence</p> : null}
+   {query.data ? <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={query.data.reviewAutoArchiveOnMerge} disabled={!connected||archive.isPending} onChange={event=>archive.mutate(event.target.checked)}/>Auto-archive on merge</label> : null}
    {archive.error ? <p role="alert" className="text-xs text-error">{archive.error.message}</p> : null}
 			{canRequest && !types.isPending && !reviewAvailable ? (
 				<p role="status" className="mt-2 text-xs text-muted-foreground">
-					{t("taskWorkflow.prReviewUnavailable")}
+					PR Review is temporarily unavailable.
 				</p>
 			) : null}
 			{canRequest && reviewAvailable ? (
@@ -343,10 +327,10 @@ export function TaskReviewTarget({
 				>
 					{!target ? (
 						<label className="block">
-							{t("taskReview.url")}
+							Pull request URL
 							<input
 								className="mt-1 w-full rounded border bg-background p-2"
-								aria-label={t("taskReview.url")}
+								aria-label="Pull request URL"
 								value={pr}
 								onChange={(event) => setPR(event.target.value)}
 								required
@@ -359,7 +343,7 @@ export function TaskReviewTarget({
 							checked={publish}
 							onChange={(event) => setPublish(event.target.checked)}
 						/>
-						{t("taskReview.publish")}
+						Publish review to provider
 					</label>
 					<Button
 						type="submit"
@@ -373,11 +357,7 @@ export function TaskReviewTarget({
 						}
 					>
 						<Eye aria-hidden="true" className="size-3.5" />
-						{t(
-							target
-								? "taskReview.again"
-								: "taskReview.attach",
-						)}
+						{target ? "Request another review" : "Attach target and request review"}
 					</Button>
 					{request.error ? <p role="alert">{request.error.message}</p> : null}
 				</form>

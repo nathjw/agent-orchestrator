@@ -1,144 +1,10 @@
-import { isDisplayStatus } from "./session-models";
 import type {
-	DisplayStatus,
 	KanbanColumn,
 	SessionActivity,
 	SessionActivityState,
 	SessionStatus,
 	SessionStatusModel,
 } from "./session-models";
-
-export type SessionPresentationMessageKey =
-	| "session.statusChecking"
-	| "session.statusUnavailable"
-	| `activity.${SessionActivityState}`
-	| `status.${SessionStatus}`
-	| `zone.${AttentionZone}`
-	| `column.${KanbanColumn}`
-	| `timeline.${SessionTimelinePillStatus}`
-	| (typeof displayStatusLabelKeys)[DisplayStatus];
-
-export type ProductUITranslator = (
-	key: SessionPresentationMessageKey,
-	values?: Readonly<Record<string, string | number>>,
-) => string;
-
-const englishLabels: Record<SessionPresentationMessageKey, string> = {
-	"session.statusChecking": "Checking…",
-	"session.statusUnavailable": "Unable to verify",
-	"activity.active": "Working",
-	"activity.idle": "Idle",
-	"activity.waiting_input": "Input Needed",
-	"activity.blocked": "Awaiting Decision",
-	"activity.exited": "Exited",
-	"activity.unknown": "Unknown",
-	"status.working": "Working",
-	"status.idle": "Idle",
-	"status.needs_input": "Input needed",
-	"status.exited": "Exited",
-	"status.no_signal": "No signal",
-	"status.ci_failed": "CI failed",
-	"status.changes_requested": "Changes requested",
-	"status.commented": "Commented",
-	"status.review_pending": "Review pending",
-	"status.draft": "Draft PR",
-	"status.pr_open": "PR open",
-	"status.approved": "Approved",
-	"status.mergeable": "Ready",
-	"status.merged": "Merged",
-	"status.terminated": "Terminated",
-	"status.unknown": "Unknown status",
-	"zone.merge": "Ready to merge",
-	"zone.action": "Needs you",
-	"zone.pending": "In review",
-	"zone.working": "Working",
-	"zone.done": "Terminated",
-	"column.building": "Building",
-	"column.validating": "Validating",
-	// Deliberate: this lane is the review-feedback loop, not a queue of PRs
-	// awaiting a first human review. It is the fallthrough of
-	// derivePRKanbanColumn, so a card lands here whenever the PR is in its
-	// review cycle and no AO loop is turning it -- awaiting review, carrying
-	// feedback someone has to answer, or holding a failing check someone has to
-	// decide about. The next turn is a person's, but the loop is the same one
-	// "validating" holds while AO turns it. The enum stays needs_review, so
-	// different wording later is one string per locale.
-	"column.needs_review": "In review",
-	"column.ready": "Ready",
-	"column.archive": "Archive",
-	"timeline.no_signal": "No Signal",
-	"timeline.ci_failed": "CI Failed",
-	"timeline.changes_requested": "Changes Requested",
-	"timeline.commented": "Commented",
-	"displayStatus.working": "Working",
-	"displayStatus.blocked": "Blocked",
-	"displayStatus.needsInput": "Needs input",
-	"displayStatus.exited": "Exited",
-	"displayStatus.noSignal": "No signal",
-	"displayStatus.interrupted": "Interrupted",
-	"displayStatus.idle": "Idle",
-	"displayStatus.fixingCiFailures": "Fixing CI failures",
-	"displayStatus.addressingComments": "Addressing comments",
-	"displayStatus.reviewScheduled": "Review scheduled",
-	"displayStatus.reviewing": "Reviewing",
-	"displayStatus.retryingReview": "Retrying review",
-	"displayStatus.draft": "Draft",
-	"displayStatus.awaitingReview": "Awaiting review",
-	"displayStatus.reviewFailed": "Review failed",
-	"displayStatus.reviewCancelled": "Review cancelled",
-	"displayStatus.ciFailing": "CI failing",
-	"displayStatus.mergeConflicts": "Merge conflicts",
-	"displayStatus.commented": "Commented",
-	"displayStatus.changesRequested": "Changes requested",
-	"displayStatus.mergeable": "Mergeable",
-	"displayStatus.approved": "Approved",
-	"displayStatus.merged": "Merged",
-	"displayStatus.closedWithoutMerge": "Closed without merge",
-	"displayStatus.terminated": "Terminated",
-};
-
-/**
- * Exhaustive mapping from the daemon's wire phrase to a stable, namespaced
- * translation key -- decoupled from the exact English wording so a future
- * phrase edit on the daemon does not silently break every locale's lookup.
- */
-export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${string}`> = {
-	Working: "displayStatus.working",
-	Blocked: "displayStatus.blocked",
-	"Needs input": "displayStatus.needsInput",
-	Exited: "displayStatus.exited",
-	"No signal": "displayStatus.noSignal",
-	Interrupted: "displayStatus.interrupted",
-	Idle: "displayStatus.idle",
-	"Fixing CI failures": "displayStatus.fixingCiFailures",
-	"Addressing comments": "displayStatus.addressingComments",
-	"Review scheduled": "displayStatus.reviewScheduled",
-	Reviewing: "displayStatus.reviewing",
-	"Retrying review": "displayStatus.retryingReview",
-	Draft: "displayStatus.draft",
-	"Awaiting review": "displayStatus.awaitingReview",
-	"Review failed": "displayStatus.reviewFailed",
-	"Review cancelled": "displayStatus.reviewCancelled",
-	"CI failing": "displayStatus.ciFailing",
-	"Merge conflicts": "displayStatus.mergeConflicts",
-	Commented: "displayStatus.commented",
-	"Changes requested": "displayStatus.changesRequested",
-	Mergeable: "displayStatus.mergeable",
-	Approved: "displayStatus.approved",
-	Merged: "displayStatus.merged",
-	"Closed without merge": "displayStatus.closedWithoutMerge",
-	Terminated: "displayStatus.terminated",
-};
-
-export function getDisplayStatusLabel(
-	displayStatus: string,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): string {
-	if (!isDisplayStatus(displayStatus)) return displayStatus;
-	return translate(displayStatusLabelKeys[displayStatus]);
-}
-
-export const defaultProductUITranslator: ProductUITranslator = (key) => englishLabels[key];
 
 export type AgentActivityView = {
 	state: SessionActivityState;
@@ -149,65 +15,58 @@ export type AgentActivityView = {
 	breathe: boolean;
 };
 
-type AgentActivityBase = Omit<AgentActivityView, "label" | "indicatorClassName"> & {
-	labelKey: SessionPresentationMessageKey;
-};
+type AgentActivityBase = Omit<AgentActivityView, "indicatorClassName">;
 
 const agentActivityBases: Record<SessionActivityState, AgentActivityBase> = {
 	active: {
 		state: "active",
-		labelKey: "activity.active",
+		label: "Working",
 		tone: "var(--color-status-working)",
 		dotClassName: "bg-status-working",
 		breathe: true,
 	},
 	idle: {
 		state: "idle",
-		labelKey: "activity.idle",
+		label: "Idle",
 		tone: "var(--color-status-idle)",
 		dotClassName: "bg-status-idle",
 		breathe: false,
 	},
 	waiting_input: {
 		state: "waiting_input",
-		labelKey: "activity.waiting_input",
+		label: "Input Needed",
 		tone: "var(--color-status-needs-you)",
 		dotClassName: "bg-status-needs-you",
 		breathe: false,
 	},
 	blocked: {
 		state: "blocked",
-		labelKey: "activity.blocked",
+		label: "Awaiting Decision",
 		tone: "var(--color-status-needs-you)",
 		dotClassName: "bg-status-needs-you",
 		breathe: false,
 	},
 	exited: {
 		state: "exited",
-		labelKey: "activity.exited",
+		label: "Exited",
 		tone: "var(--color-status-exited)",
 		dotClassName: "bg-status-exited",
 		breathe: false,
 	},
 	unknown: {
 		state: "unknown",
-		labelKey: "activity.unknown",
+		label: "Unknown",
 		tone: "var(--color-status-unknown)",
 		dotClassName: "bg-status-unknown",
 		breathe: false,
 	},
 };
 
-export function getAgentActivityView(
-	activity?: SessionActivity | null,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): AgentActivityView {
+export function getAgentActivityView(activity?: SessionActivity | null): AgentActivityView {
 	const state = activity?.state ?? "unknown";
-	const base = agentActivityBases[state] ?? agentActivityBases.unknown;
-	const { labelKey, ...view } = base;
+	const view = agentActivityBases[state] ?? agentActivityBases.unknown;
 	return {
 		...view,
-		label: translate(labelKey),
 		indicatorClassName: `${view.dotClassName}${view.breathe ? " animate-status-pulse" : ""}`,
 	};
 }
@@ -224,38 +83,33 @@ export type SessionStatusView = {
 	cardClassName?: string;
 };
 
-const sessionStatusStyles: Record<SessionStatus, Omit<SessionStatusView, "label">> = {
-	working: { className: "text-status-working", dotClassName: "bg-status-working" },
-	idle: { className: "text-status-idle", dotClassName: "bg-status-idle" },
-	needs_input: { className: "text-status-needs-you", dotClassName: "bg-status-needs-you" },
-	exited: { className: "text-status-exited", dotClassName: "bg-status-exited" },
-	no_signal: { className: "text-status-unknown", dotClassName: "bg-status-unknown" },
-	ci_failed: { className: "text-status-exited", dotClassName: "bg-status-exited" },
-	changes_requested: { className: "text-status-needs-you", dotClassName: "bg-status-needs-you" },
-	commented: { className: "text-status-in-review", dotClassName: "bg-status-in-review" },
-	review_pending: { className: "text-status-in-review", dotClassName: "bg-status-in-review" },
-	draft: { className: "text-status-in-review", dotClassName: "bg-status-in-review" },
-	pr_open: { className: "text-status-in-review", dotClassName: "bg-status-in-review" },
-	approved: { className: "text-status-ready", dotClassName: "bg-status-ready" },
-	mergeable: { className: "text-status-ready", dotClassName: "bg-status-ready" },
-	merged: { className: "text-status-merged", dotClassName: "bg-status-merged" },
+const sessionStatusStyles: Record<SessionStatus, SessionStatusView> = {
+	working: { label: "Working", className: "text-status-working", dotClassName: "bg-status-working" },
+	idle: { label: "Idle", className: "text-status-idle", dotClassName: "bg-status-idle" },
+	needs_input: { label: "Input needed", className: "text-status-needs-you", dotClassName: "bg-status-needs-you" },
+	exited: { label: "Exited", className: "text-status-exited", dotClassName: "bg-status-exited" },
+	no_signal: { label: "No signal", className: "text-status-unknown", dotClassName: "bg-status-unknown" },
+	ci_failed: { label: "CI failed", className: "text-status-exited", dotClassName: "bg-status-exited" },
+	changes_requested: { label: "Changes requested", className: "text-status-needs-you", dotClassName: "bg-status-needs-you" },
+	commented: { label: "Commented", className: "text-status-in-review", dotClassName: "bg-status-in-review" },
+	review_pending: { label: "Review pending", className: "text-status-in-review", dotClassName: "bg-status-in-review" },
+	draft: { label: "Draft PR", className: "text-status-in-review", dotClassName: "bg-status-in-review" },
+	pr_open: { label: "PR open", className: "text-status-in-review", dotClassName: "bg-status-in-review" },
+	approved: { label: "Approved", className: "text-status-ready", dotClassName: "bg-status-ready" },
+	mergeable: { label: "Ready", className: "text-status-ready", dotClassName: "bg-status-ready" },
+	merged: { label: "Merged", className: "text-status-merged", dotClassName: "bg-status-merged" },
 	terminated: {
+		label: "Terminated",
 		className: "text-status-terminated-foreground",
 		dotClassName: "bg-status-terminated",
 		cardClassName: "session-card-terminated",
 	},
-	unknown: { className: "text-status-unknown", dotClassName: "bg-status-unknown" },
+	unknown: { label: "Unknown status", className: "text-status-unknown", dotClassName: "bg-status-unknown" },
 };
 
-export function getSessionStatusView(
-	status: SessionStatus,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): SessionStatusView {
+export function getSessionStatusView(status: SessionStatus): SessionStatusView {
 	const normalizedStatus = sessionStatusStyles[status] ? status : "unknown";
-	return {
-		...sessionStatusStyles[normalizedStatus],
-		label: translate(`status.${normalizedStatus}`),
-	};
+	return sessionStatusStyles[normalizedStatus];
 }
 
 export type AttentionZone = "merge" | "action" | "pending" | "working" | "done";
@@ -270,14 +124,10 @@ export type AttentionZoneView = {
 	dotClassName: string;
 };
 
-type AttentionZoneBase = Omit<AttentionZoneView, "label"> & {
-	labelKey: SessionPresentationMessageKey;
-};
-
-const attentionZoneBases: Record<AttentionZone, AttentionZoneBase> = {
+const attentionZoneBases: Record<AttentionZone, AttentionZoneView> = {
 	working: {
 		zone: "working",
-		labelKey: "zone.working",
+		label: "Working",
 		glow: "color-mix(in srgb, var(--color-status-working) 7%, transparent)",
 		dot: "var(--color-status-working)",
 		dotGlow: true,
@@ -286,7 +136,7 @@ const attentionZoneBases: Record<AttentionZone, AttentionZoneBase> = {
 	},
 	action: {
 		zone: "action",
-		labelKey: "zone.action",
+		label: "Needs you",
 		glow: "color-mix(in srgb, var(--color-status-needs-you) 6%, transparent)",
 		dot: "var(--color-status-needs-you)",
 		dotGlow: true,
@@ -295,7 +145,7 @@ const attentionZoneBases: Record<AttentionZone, AttentionZoneBase> = {
 	},
 	pending: {
 		zone: "pending",
-		labelKey: "zone.pending",
+		label: "In review",
 		glow: "color-mix(in srgb, var(--color-status-in-review) 5%, transparent)",
 		dot: "var(--color-status-in-review)",
 		dotGlow: false,
@@ -304,7 +154,7 @@ const attentionZoneBases: Record<AttentionZone, AttentionZoneBase> = {
 	},
 	merge: {
 		zone: "merge",
-		labelKey: "zone.merge",
+		label: "Ready to merge",
 		glow: "color-mix(in srgb, var(--color-status-ready) 7%, transparent)",
 		dot: "var(--color-status-ready)",
 		dotGlow: true,
@@ -313,7 +163,7 @@ const attentionZoneBases: Record<AttentionZone, AttentionZoneBase> = {
 	},
 	done: {
 		zone: "done",
-		labelKey: "zone.done",
+		label: "Terminated",
 		glow: "var(--color-overlay-faint)",
 		dot: "var(--color-status-terminated)",
 		dotGlow: false,
@@ -349,14 +199,10 @@ export type KanbanColumnView = {
 	dotClassName: string;
 };
 
-type KanbanColumnBase = Omit<KanbanColumnView, "label"> & {
-	labelKey: SessionPresentationMessageKey;
-};
-
-const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
+const kanbanColumnBases: Record<KanbanColumn, KanbanColumnView> = {
 	building: {
 		column: "building",
-		labelKey: "column.building",
+		label: "Building",
 		glow: "color-mix(in srgb, var(--color-status-working) 7%, transparent)",
 		dot: "var(--color-status-working)",
 		dotGlow: true,
@@ -365,7 +211,7 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 	},
 	validating: {
 		column: "validating",
-		labelKey: "column.validating",
+		label: "Validating",
 		glow: "color-mix(in srgb, var(--color-status-validating) 5%, transparent)",
 		dot: "var(--color-status-validating)",
 		dotGlow: false,
@@ -374,7 +220,7 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 	},
 	needs_review: {
 		column: "needs_review",
-		labelKey: "column.needs_review",
+		label: "In review",
 		glow: "color-mix(in srgb, var(--color-status-in-review) 5%, transparent)",
 		dot: "var(--color-status-in-review)",
 		dotGlow: false,
@@ -383,7 +229,7 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 	},
 	ready: {
 		column: "ready",
-		labelKey: "column.ready",
+		label: "Ready",
 		glow: "color-mix(in srgb, var(--color-status-ready) 7%, transparent)",
 		dot: "var(--color-status-ready)",
 		dotGlow: true,
@@ -392,7 +238,7 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 	},
 	archive: {
 		column: "archive",
-		labelKey: "column.archive",
+		label: "Archive",
 		glow: "var(--color-overlay-faint)",
 		dot: "var(--color-status-terminated)",
 		dotGlow: false,
@@ -401,12 +247,8 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 	},
 };
 
-export function getKanbanColumnView(
-	column: KanbanColumn,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): KanbanColumnView {
-	const { labelKey, ...view } = kanbanColumnBases[column];
-	return { ...view, label: translate(labelKey) };
+export function getKanbanColumnView(column: KanbanColumn): KanbanColumnView {
+	return kanbanColumnBases[column];
 }
 
 export function attentionZone(input: SessionStatus | SessionStatusModel): AttentionZone {
@@ -436,19 +278,12 @@ export function attentionZone(input: SessionStatus | SessionStatusModel): Attent
 	}
 }
 
-export function getAttentionZoneView(
-	status: SessionStatus,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): AttentionZoneView {
-	return getAttentionZoneViewForZone(attentionZone(status), translate);
+export function getAttentionZoneView(status: SessionStatus): AttentionZoneView {
+	return getAttentionZoneViewForZone(attentionZone(status));
 }
 
-export function getAttentionZoneViewForZone(
-	zone: AttentionZone,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): AttentionZoneView {
-	const { labelKey, ...view } = attentionZoneBases[zone];
-	return { ...view, label: translate(labelKey) };
+export function getAttentionZoneViewForZone(zone: AttentionZone): AttentionZoneView {
+	return attentionZoneBases[zone];
 }
 
 export type SessionTimelinePillStatus = Extract<
@@ -464,40 +299,32 @@ export type SessionTimelinePillView = {
 
 const sessionTimelinePillBases: Record<
 	SessionTimelinePillStatus,
-	{ labelKey: SessionPresentationMessageKey; tone: string; breathe: boolean }
+	SessionTimelinePillView
 > = {
 	no_signal: {
-		labelKey: "timeline.no_signal",
+		label: "No Signal",
 		tone: "var(--color-status-unknown)",
 		breathe: false,
 	},
 	ci_failed: {
-		labelKey: "timeline.ci_failed",
+		label: "CI Failed",
 		tone: "var(--color-status-exited)",
 		breathe: false,
 	},
 	changes_requested: {
-		labelKey: "timeline.changes_requested",
+		label: "Changes Requested",
 		tone: "var(--color-status-needs-you)",
 		breathe: false,
 	},
 	commented: {
-		labelKey: "timeline.commented",
+		label: "Commented",
 		tone: "var(--color-status-in-review)",
 		breathe: false,
 	},
 };
 
-export function getSessionTimelinePillView(
-	status: SessionTimelinePillStatus,
-	translate: ProductUITranslator = defaultProductUITranslator,
-): SessionTimelinePillView {
-	const base = sessionTimelinePillBases[status];
-	return {
-		label: translate(base.labelKey),
-		tone: base.tone,
-		breathe: base.breathe,
-	};
+export function getSessionTimelinePillView(status: SessionTimelinePillStatus): SessionTimelinePillView {
+	return sessionTimelinePillBases[status];
 }
 
 export function isSessionIdle(session: SessionStatusModel): boolean {

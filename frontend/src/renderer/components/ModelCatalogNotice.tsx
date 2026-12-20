@@ -1,5 +1,4 @@
 import { useId, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { LoaderCircle, LogIn, RotateCw } from "@/components/app-icons";
 import type { ModelCatalogAuthIssue } from "../hooks/useAgentModelsQuery";
 import { cn } from "../lib/utils";
@@ -20,13 +19,12 @@ export type ModelCatalogNoticeProps = {
  * instead of a raw provider error and a retry buried in the model menu.
  */
 export function ModelCatalogNotice({ agentLabel, issue, detail, onLogin, onRetry }: ModelCatalogNoticeProps) {
-	const { t } = useTranslation();
 	const detailId = useId();
 	const [showDetail, setShowDetail] = useState(false);
 	const [retrying, setRetrying] = useState(false);
 	const headline = issue === "expired"
-		? t("newTask.modelNotice.expired", { agent: agentLabel })
-		: t("newTask.modelNotice.signedOut", { agent: agentLabel });
+		? `${agentLabel}'s saved login has expired. It renews the next time ${agentLabel} runs, or you can log in again now.`
+		: `${agentLabel} isn't logged in on this computer, so its models couldn't load.`;
 	const retry = async () => {
 		if (retrying) return;
 		setRetrying(true);
@@ -51,13 +49,13 @@ export function ModelCatalogNotice({ agentLabel, issue, detail, onLogin, onRetry
 				<span className="inline-flex shrink-0 items-center gap-1">
 					<Button type="button" size="xs" variant="secondary" onClick={onLogin}>
 						<LogIn aria-hidden="true" className="size-3.5" />
-						{issue === "expired" ? t("newTask.modelNotice.loginAgain") : t("newTask.modelNotice.login")}
+						{issue === "expired" ? "Log in again" : "Log in"}
 					</Button>
 					<Button type="button" size="xs" variant="ghost" disabled={retrying} onClick={() => void retry()}>
 						{retrying
 							? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
 							: <RotateCw aria-hidden="true" className="size-3.5" />}
-						{retrying ? t("newTask.modelNotice.retrying") : t("newTask.modelNotice.retry")}
+						{retrying ? "Retrying…" : "Retry"}
 					</Button>
 					{detail ? (
 						<Button
@@ -68,7 +66,7 @@ export function ModelCatalogNotice({ agentLabel, issue, detail, onLogin, onRetry
 							aria-expanded={showDetail}
 							onClick={() => setShowDetail((current) => !current)}
 						>
-							{showDetail ? t("newTask.modelNotice.hideDetails") : t("newTask.modelNotice.details")}
+							{showDetail ? "Hide details" : "Details"}
 						</Button>
 					) : null}
 				</span>

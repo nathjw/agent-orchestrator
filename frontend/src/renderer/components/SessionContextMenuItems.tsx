@@ -3,7 +3,6 @@ import { canGroup, groupRef, useTaskGroups, type RelatedTask } from "./TaskGroup
 import { useOrchestratorContextEntries } from "../../thin-client/renderer/OrchestratorContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { Archive, Brain, Clock3, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Plus, Pin, PinOff, Play, Square } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
@@ -26,16 +25,15 @@ import { useForkSessionFromMenu, useSessionForkOptions } from "./SessionForkCont
 
 /** Copy from a menu, which has no inline place to confirm the copy. */
 export function useCopyToClipboard() {
-	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	return useCallback(
 		(text: string) => {
 			void aoBridge.clipboard.writeText(text).then(
-				() => showGlobalToast(t("shell.copied")),
-				() => showGlobalToast(t("shell.copyFailed"), undefined, "error"),
+				() => showGlobalToast("Copied to clipboard"),
+				() => showGlobalToast("Could not copy", undefined, "error"),
 			);
 		},
-		[showGlobalToast, t],
+		[showGlobalToast],
 	);
 }
 
@@ -55,7 +53,6 @@ export type SessionMenuOptions = {
  * per sidebar row. An absent session yields no entries.
  */
 export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();
@@ -83,7 +80,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const resume = () => {
 		void resumeAgentOnOpen(session.id)
 			.catch((error: unknown) => {
-				showGlobalToast(t("inspector.resumeAgent"), error instanceof Error ? error.message : undefined, "error");
+				showGlobalToast("Resume agent", error instanceof Error ? error.message : undefined, "error");
 			})
 			.finally(() => {
 				void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
@@ -110,10 +107,10 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		{
 			kind: "item",
 			id: "session-rename",
-			ariaLabel: t("shell.renameSession", { title: session.title }),
+			ariaLabel: `Rename ${session.title}`,
 			disabled: !onRename,
 			icon: <Pencil aria-hidden="true" />,
-			label: t("shell.rename"),
+			label: "Rename",
 			onSelect: onRename,
 			shortcut: renameShortcut,
 		},
@@ -121,7 +118,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			kind: "item",
 			id: "session-pin",
 			icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-			label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+			label: session.isPinned ? "Unpin session" : "Pin session",
 			onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
 		},
 	);
@@ -129,7 +126,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
   for (const view of ["context", "timeline"] as const) entries.push({kind:"item", id:`session-${view}`,label:`Session ${view}`,icon:view === "context" ? <Brain aria-hidden="true" /> : <Clock3 aria-hidden="true" />,onSelect:()=>useSessionInsightsStore.getState().open({hostId:session.hostId!,sessionId:session.id,title:session.title,view})});
  }
 	if (canResume) {
-		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
+		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: "Resume agent", onSelect: resume });
 	}
 	if (session.hostId && !session.isTerminated) {
 		if (session.activity?.state === "exited" && session.taskLifecycle !== "on_hold" && !session.taskCostLimitReached) entries.push({
@@ -192,7 +189,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
    kind: "item",
    id: "new-related-task",
    icon: <Plus aria-hidden="true" />,
-   label: t("taskGroup.related"),
+   label: "New related task",
    disabled: Boolean(session.taskGroupId && !selected),
    onSelect: () => {
     const related: RelatedTask = {
@@ -213,7 +210,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			kind: "item",
 			id: "session-fork",
 			icon: <GitFork aria-hidden="true" />,
-			label: t("sessionFork.forkSession"),
+			label: "Fork session",
 			disabled: Boolean(refused),
 			description: refused?.refusal?.message,
 			onSelect: () => forkSession(session),
@@ -226,25 +223,25 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-open-pr",
 				icon: <ExternalLink aria-hidden="true" />,
-				label: t("command.openPr", { number: pr.number }),
-				onSelect: () => openPullRequest(pr.url, t("command.openPr", { number: pr.number })),
+				label: `Open PR #${pr.number}`,
+				onSelect: () => openPullRequest(pr.url, `Open PR #${pr.number}`),
 			},
 			{
 				kind: "item",
 				id: "session-copy-pr",
 				icon: <Copy aria-hidden="true" />,
-				label: t("command.copyPrUrl", { number: pr.number }),
+				label: `Copy PR URL #${pr.number}`,
 				onSelect: () => copyToClipboard(pr.url),
 			},
 		);
 	}
 	if (showBranch && branch) {
-		entries.push({ kind: "item", id: "session-copy-branch", icon: <GitBranch aria-hidden="true" />, label: t("command.copyBranch"), onSelect: () => copyToClipboard(branch) });
+		entries.push({ kind: "item", id: "session-copy-branch", icon: <GitBranch aria-hidden="true" />, label: "Copy branch name", onSelect: () => copyToClipboard(branch) });
 	}
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
-			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive },
+			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: "Archive session", onSelect: onArchive },
 		);
 	}
 	return entries;
@@ -260,7 +257,6 @@ export function SessionContextMenuItems({ session, ...options }: SessionMenuOpti
  *  editor button. The editor row holds its place while the lookup runs so the
  *  menu does not jump when it resolves. No session, no lookup and no entries. */
 function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): MenuEntry[] {
-	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	// An empty id leaves the query disabled.
 	const handoff = useEditorHandoffState(session?.id ?? "", {
@@ -281,14 +277,14 @@ function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): Menu
 	// promise rather than from mutate callbacks that only run while mounted.
 	const launch = (target: OpenTarget) => {
 		open.mutateAsync({ sessionId: session.id, projectId: session.workspaceId, targetId: target.id }).catch((error: unknown) => {
-			showGlobalToast(t("editor.openInTarget", { name: target.name }), error instanceof Error ? error.message : undefined, "error");
+			showGlobalToast(`Open in ${target.name}`, error instanceof Error ? error.message : undefined, "error");
 		});
 	};
 	const copyPath = () => {
 		aoBridge.editorHandoff.copyWorkspacePath(session.id).then(
-			() => showGlobalToast(t("shortcut.sessionPathCopied")),
+			() => showGlobalToast("Session path copied"),
 			(error: unknown) =>
-				showGlobalToast(t("shortcut.sessionPathCopyFailed"), editorHandoffErrorMessage(error) ?? undefined, "error"),
+				showGlobalToast("Could not copy session path", editorHandoffErrorMessage(error) ?? undefined, "error"),
 		);
 	};
 	const targetEntry = (target: OpenTarget): MenuEntry => ({
@@ -300,7 +296,7 @@ function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): Menu
 	});
 	const entries: MenuEntry[] = [];
 	if (isPending) {
-		entries.push({ kind: "item", id: "open-in-pending", disabled: true, icon: <Code2 aria-hidden="true" />, label: t("editor.preparingWorkspace") });
+		entries.push({ kind: "item", id: "open-in-pending", disabled: true, icon: <Code2 aria-hidden="true" />, label: "Preparing workspace…" });
 	} else if (targets.length > 0) {
 		// Opening the submenu is all this row does, so it names no single target;
 		// the default editor leads the list.
@@ -308,7 +304,7 @@ function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): Menu
 			kind: "submenu",
 			id: "open-in",
 			icon: <OpenTargetIcon target={preferred} />,
-			label: t("editor.openIn"),
+			label: "Open in",
 			items: [...editorTargets.map(targetEntry), { kind: "separator", id: "open-in-sep" }, ...otherTargets.map(targetEntry)],
 			onOpenChange: (isOpen) => {
 				// Like the topbar menu, look for newly installed terminals, once per menu.
@@ -319,7 +315,7 @@ function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): Menu
 		});
 	}
 	if (state?.workspaceAvailable !== false) {
-		entries.push({ kind: "item", id: "copy-workspace-path", icon: <Copy aria-hidden="true" />, label: t("editor.copyPath"), onSelect: copyPath });
+		entries.push({ kind: "item", id: "copy-workspace-path", icon: <Copy aria-hidden="true" />, label: "Copy path", onSelect: copyPath });
 	}
 	return entries;
 }

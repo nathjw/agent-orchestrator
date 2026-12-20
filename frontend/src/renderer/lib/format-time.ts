@@ -1,5 +1,4 @@
 import { formatTimeCompact as formatPortableTimeCompact } from "@aoagents/product-ui";
-import { appI18n, type MessageKey } from "../i18n";
 
 const DAY_MS = 86_400_000;
 
@@ -15,13 +14,10 @@ export function formatTimeCompact(
 	if (longUnits && isoDate) {
 		const nowMs = now instanceof Date ? now.getTime() : now;
 		const days = Math.floor((nowMs - new Date(isoDate).getTime()) / DAY_MS);
-		if (days >= 365) return appI18n.t("time.yearsAgo", { n: Math.floor(days / 365) });
-		if (days >= 30) return appI18n.t("time.monthsAgo", { n: Math.floor(days / 30) });
+		if (days >= 365) return `${Math.floor(days / 365)}y ago`;
+		if (days >= 30) return `${Math.floor(days / 30)}mo ago`;
 	}
-	return formatPortableTimeCompact(isoDate, {
-		now,
-		translate: (key, values) => appI18n.t(key as MessageKey, values),
-	});
+	return formatPortableTimeCompact(isoDate, { now });
 }
 
 /** Extra-terse relative time for space-constrained navigation rows. */

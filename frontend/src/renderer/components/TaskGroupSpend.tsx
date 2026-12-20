@@ -3,7 +3,6 @@ import { TaskCostLimitField } from "./TaskCostLimit";
 import { Button } from "./ui/button";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useMutation, useQueryClient, useQuery, type QueryFunctionContext } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { clientForSessionHost, connectionRevisionForHost } from "../lib/host-clients";
@@ -45,8 +44,8 @@ export function groupCostsQuery(hostId: string, projectId: string, connected: bo
 	};
 }
 
-function usd(value: number, locale: string, compact = false) {
-	const currency = new Intl.NumberFormat(locale, {
+function usd(value: number, compact = false) {
+	const currency = new Intl.NumberFormat("en", {
 		style: "currency", currency: "USD", currencyDisplay: "narrowSymbol",
 		notation: compact && value >= 10_000 ? "compact" : "standard",
 		minimumFractionDigits: compact ? 0 : 2, maximumFractionDigits: 2,
@@ -57,15 +56,14 @@ function usd(value: number, locale: string, compact = false) {
 export function GroupSpendLabel({ cost, compact = false, loading = false }: {
 	cost?: Cost; compact?: boolean; loading?: boolean;
 }) {
-	const { t, i18n } = useTranslation();
 	const amount = cost?.reportedCostUsd;
-	const value = loading ? t("common.loading") : !cost ? t("taskGroup.costFailed")
-		: amount == null ? t("taskGroup.noUsd") : usd(amount, i18n.language, compact);
-	const progress = cost?.maxCostUsd == null ? value : `${value} / ${usd(cost.maxCostUsd, i18n.language, compact)}`;
-	const label = t("taskGroup.reported", { amount: progress });
+	const value = loading ? "Loading…" : !cost ? "Unavailable"
+		: amount == null ? "No reported USD" : usd(amount, compact);
+	const progress = cost?.maxCostUsd == null ? value : `${value} / ${usd(cost.maxCostUsd, compact)}`;
+	const label = `Group spend · ${progress}`;
 	const held = cost?.reached || cost?.resumeRequired;
 	return <span className={`shrink-0 whitespace-nowrap tabular-nums ${held && compact ? "text-error" : ""}`} title={label}>
-		{held && <span className={compact ? "sr-only" : "mr-1 text-error"}>{t("taskGroup.onHold")}</span>}
+		{held && <span className={compact ? "sr-only" : "mr-1 text-error"}>On hold</span>}
 		{compact ? <>
 			<span aria-hidden>{amount == null ? "—" : value}</span>
 			<span className="sr-only">{label}</span>
@@ -92,22 +90,21 @@ export function TaskGroupSpend({ hostId, group }: Scope) {
 }
 
 function GroupBreakdown({ hostId, group, connected }: Scope & { connected: boolean }) {
-	const { t, i18n } = useTranslation();
 	const open = useNavigateToSession();
 	const query = useQuery(groupCostsQuery(hostId, group.projectId, connected, group.id));
 	const cost = connected && !query.isError ? query.data?.get(group.id) : undefined;
 	return <>
-		<DialogDescription>{t("taskGroup.accounting")}</DialogDescription>
+		<DialogDescription>Only USD reported by included harnesses counts. This includes past and archived work by leads, helpers and reviewers. Estimates are excluded. Reports may be delayed or incomplete.</DialogDescription>
 		<div className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium" role="status">
 			<GroupSpendLabel cost={cost} loading={query.isLoading} />
 			{cost && <span className="text-xs font-normal text-muted-foreground">
-				{t("taskGroup.coverage", { reporting: cost.reportingTaskCount, total: cost.taskCount })}
+				{`Tasks reporting USD · ${cost.reportingTaskCount} of ${cost.taskCount}`}
 			</span>}
 			{connected && query.isError && <button type="button" className="underline"
-				onClick={() => void query.refetch()}>{t("remote.retry")}</button>}
+				onClick={() => void query.refetch()}>Retry</button>}
 		</div>
 		{cost?.revision && <GroupBudget hostId={hostId} group={group} cost={cost} revision={cost.revision} />}
-		{cost?.taskCount === 0 && <p className="text-sm">{t("taskGroup.empty")}</p>}
+		{cost?.taskCount === 0 && <p className="text-sm">No current tasks in this group</p>}
 		<ul className="min-h-0 divide-y divide-border overflow-y-auto text-sm">
 			{cost?.tasks?.map(task => <li key={task.taskId} className="flex items-start justify-between gap-3 py-2">
 				<div className="min-w-0 break-words">
@@ -118,19 +115,18 @@ function GroupBreakdown({ hostId, group, connected }: Scope & { connected: boole
 							{task.taskId !== task.displayName && <span className="ml-2 text-xs text-muted-foreground">{task.taskId}</span>}
 						</button>
 					</DialogClose>
-					{task.archived && <span className="ml-2 text-xs text-muted-foreground">{t("taskPresentation.archived")}</span>}
+					{task.archived && <span className="ml-2 text-xs text-muted-foreground">Archived</span>}
 					{!!task.excludedHarnesses?.length && <p className="text-xs text-muted-foreground">
-						{t("taskGroup.excluded", { harnesses: task.excludedHarnesses.join(", ") })}
+						{`Excluded · ${task.excludedHarnesses.join(", ")}`}
 					</p>}
 				</div>
-				<span className="shrink-0 tabular-nums">{task.reportedCostUsd == null ? t("taskGroup.noUsd") : usd(task.reportedCostUsd, i18n.language)}</span>
+				<span className="shrink-0 tabular-nums">{task.reportedCostUsd == null ? "No reported USD" : usd(task.reportedCostUsd)}</span>
 			</li>)}
 		</ul>
 	</>;
 }
 
 function GroupBudget({ hostId, group, cost, revision }: Scope & { cost: Cost; revision: number }) {
-	const { t } = useTranslation();
 	const cache = useQueryClient();
 	const [draft, setDraft] = useState<{ limit: number | null; revision: number }>();
 	const [valid, setValid] = useState(true);
@@ -146,7 +142,7 @@ function GroupBudget({ hostId, group, cost, revision }: Scope & { cost: Cost; re
 				: await client.PUT("/api/v1/projects/{projectId}/task-groups/{groupId}/cost-limit", {
 					params, body: { revision: draft!.revision, maxCostUsd: draft!.limit },
 				});
-			if (response.error || !response.data?.ok) throw new Error(t("taskGroup.failed"));
+			if (response.error || !response.data?.ok) throw new Error("Couldn’t save this group. Check for changes and try again.");
 		},
 		onSuccess: () => setDraft(undefined),
 		onSettled: async () => {
@@ -158,28 +154,28 @@ function GroupBudget({ hostId, group, cost, revision }: Scope & { cost: Cost; re
 	});
 	return <div className="space-y-2 border-y border-border py-3 text-xs">
 		<div className="flex flex-wrap items-center gap-2">
-			<TaskCostLimitField inline label={t("taskGroup.limit")}
+			<TaskCostLimitField inline label="Group limit (USD)"
 				value={draft ? draft.limit : cost.maxCostUsd}
 				onChange={limit => setDraft({ limit, revision: draft?.revision ?? revision })}
 				onValidityChange={setValid} disabled={save.isPending} />
 			<Button type="button" size="sm" variant="secondary"
 				disabled={!valid || !draft || stale || save.isPending} onClick={() => save.mutate("save")}>
-				{t("taskCost.save")}
+				Save cost limit
 			</Button>
 			{draft && <Button type="button" size="sm" variant="ghost" disabled={save.isPending}
-				onClick={() => { setDraft(undefined); save.reset(); }}>{t("confirm.cancel")}</Button>}
+				onClick={() => { setDraft(undefined); save.reset(); }}>Cancel</Button>}
 		</div>
-		<p className="text-muted-foreground">{t("taskGroup.overshoot")}</p>
+		<p className="text-muted-foreground">The daemon stops all teams at the reported limit. Delayed reports and in-flight calls can cause overspending.</p>
 		{draft?.limit != null && valid && draft.limit <= (cost.reportedCostUsd ?? 0) &&
-			<p role="alert" className="text-error">{t("taskGroup.warning")}</p>}
+			<p role="alert" className="text-error">This would put all teams in the group on hold.</p>}
 		{cost.reached ? <p role="alert" className="text-error">
-			{cost.pendingStops ? t("taskGroup.stopping", { pending: cost.pendingStops }) : t("taskGroup.held")}
+			{cost.pendingStops ? `Group limit reached. Teams still stopping · ${cost.pendingStops}` : "Group limit reached. Raise or remove it in Group spend."}
 		</p> : cost.resumeRequired && <>
-			<p>{t("taskGroup.recovery")}</p>
+			<p>In Group spend, allow resumption. Then resume stopped agents individually.</p>
 			<Button type="button" size="sm" disabled={!!draft || save.isPending} onClick={() => save.mutate("resume")}>
-				{t("taskGroup.resume")}
+				Allow resumption
 			</Button>
 		</>}
-		{(stale || save.error) && <p role="alert" className="text-error">{t("taskGroup.failed")}</p>}
+		{(stale || save.error) && <p role="alert" className="text-error">Couldn’t save this group. Check for changes and try again.</p>}
 	</div>;
 }

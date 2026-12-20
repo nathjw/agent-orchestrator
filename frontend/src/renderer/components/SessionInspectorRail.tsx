@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useReducedMotion } from "motion/react";
-import { useTranslation } from "react-i18next";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
@@ -71,7 +70,6 @@ export function SessionInspectorRail({
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 }) {
-	const { t } = useTranslation();
 	const [isMaximized, setIsMaximized] = useState(false);
 	const leaveMaximized = useCallback(() => setIsMaximized(false), []);
 	const prefersReducedMotion = useReducedMotion();
@@ -145,7 +143,7 @@ export function SessionInspectorRail({
 	// Expansion is temporary: keep the resize hook's preferred width untouched.
 	// CSS follows the live limit, including sidebar changes without a window resize.
 	const width = isMaximized ? "var(--session-inspector-max-width)" : `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
-	const toggleLabel = t(isMaximized ? "shell.restoreInspectorWidth" : "shell.expandInspectorWidth");
+	const toggleLabel = isMaximized ? "Restore previous inspector width" : "Expand inspector to maximum width";
 
 	return <>
 		<div aria-hidden="true" className="relative max-w-(--session-inspector-max-width) shrink-0" data-motion={motionMode} data-slot="inspector-gap" ref={gapRef} style={{ width: isOpen ? width : 0 }} />

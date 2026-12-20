@@ -2,7 +2,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CornerDownRight, Plus } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
-import { useTranslation } from "react-i18next";
 import { prStackQueryKey } from "../hooks/usePRStack";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -27,7 +26,6 @@ export type PRStackSectionData = {
 
 /** What the side column shows of a PR's stack; nothing when there's nothing to do with one. */
 export function usePRStackSection(pr: SessionPRSummary, info: PRStackInfo | undefined): PRStackSectionData | undefined {
-	const { t } = useTranslation();
 	// Not read yet is not the same as no stack: a mid-stack PR can't take a new task.
 	if (pr.provider !== "github" || !info) return undefined;
 	const canStartTask = (pr.state === "open" || pr.state === "draft") && Boolean(pr.sourceBranch) && canStackOn(info.stack, pr.number);
@@ -35,7 +33,7 @@ export function usePRStackSection(pr: SessionPRSummary, info: PRStackInfo | unde
 	return {
 		canStartTask,
 		info,
-		label: info.stack ? t("pr.stack.title", { number: info.stack.number }) : t("pr.stack.label"),
+		label: info.stack ? `Stack #${info.stack.number}` : "Stack",
 	};
 }
 
@@ -57,7 +55,6 @@ function LayerName({ layer }: { layer: PRStackLayer }) {
  * as a tab in that session, and the rest open on GitHub.
  */
 function LayerRow({ current, hostId, layer, session }: { current: boolean; hostId?: string; layer: PRStackLayer; session: WorkspaceSession }) {
-	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
 	const state = prStateIcon[layer.state];
 	const title = layer.title ? `#${layer.number} ${layer.title}` : `#${layer.number}`;
@@ -70,7 +67,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 	return (
 		<li aria-current={current ? "true" : undefined} className={rowClass} title={title}>
 			<state.icon aria-hidden="true" className={cn(markClass, state.className)} />
-			<span className="sr-only">{t(`pr.tab.state.${layer.state}`)}</span>
+			<span className="sr-only">{stateLabels[layer.state]}</span>
 			{current ? (
 				<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"><LayerName layer={layer} /></span>
 			) : layer.sessionId ? (
@@ -92,7 +89,6 @@ function StackTaskDialog({ hostId, onOpenChange, open, pr, session }: {
 	pr: SessionPRSummary;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
 	const [brief, setBrief] = useState("");
 	const textRef = useRef<HTMLTextAreaElement>(null);
@@ -109,7 +105,7 @@ function StackTaskDialog({ hostId, onOpenChange, open, pr, session }: {
 					projectId: session.workspaceId,
 				},
 			});
-			if (error || !data?.workerId) throw apiErrorException(error, t("pr.stack.newTaskFailed"));
+			if (error || !data?.workerId) throw apiErrorException(error, "Could not start the task.");
 			return data.workerId;
 		},
 		onSuccess: (workerId) => {
@@ -127,21 +123,21 @@ function StackTaskDialog({ hostId, onOpenChange, open, pr, session }: {
 		<ConfirmDialog
 			busy={start.isPending}
 			confirmDisabled={!ready}
-			confirmLabel={t("pr.stack.newTaskStart")}
-			description={t("pr.stack.newTaskDescription", { branch: pr.sourceBranch })}
+			confirmLabel="Start task"
+			description={`It starts from ${pr.sourceBranch}, and its pull request will target this one.`}
 			error={start.error instanceof Error ? start.error.message : null}
 			initialFocusRef={textRef}
 			onConfirm={() => start.mutate()}
 			onOpenChange={(next) => { onOpenChange(next); if (!next) start.reset(); }}
 			open={open}
-			title={t("pr.stack.newTaskTitle", { number: pr.number })}
+			title={`New task on #${pr.number}`}
 		>
 			<textarea
-				aria-label={t("pr.stack.newTaskPlaceholder")}
+				aria-label="What should the agent do?"
 				className="min-h-24 w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm text-foreground outline-none placeholder:text-passive focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
 				onChange={(event) => setBrief(event.target.value)}
 				onKeyDown={onKeyDown}
-				placeholder={t("pr.stack.newTaskPlaceholder")}
+				placeholder="What should the agent do?"
 				ref={textRef}
 				value={brief}
 			/>
@@ -160,7 +156,6 @@ export function PRStackSection({ hostId, pr, section, session }: {
 	section: PRStackSectionData;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [composing, setComposing] = useState(false);
 	const { info } = section;
@@ -171,7 +166,7 @@ export function PRStackSection({ hostId, pr, section, session }: {
 				params: { path: { id: String(pr.number) } },
 				body: { prUrl: pr.url },
 			});
-			if (error) throw apiErrorException(error, t("pr.stack.addFailed"));
+			if (error) throw apiErrorException(error, "Could not add this pull request to the stack.");
 			return data;
 		},
 		onSuccess: (data) => queryClient.setQueryData(prStackQueryKey(pr.url, hostId), data),
@@ -192,10 +187,10 @@ export function PRStackSection({ hostId, pr, section, session }: {
 			{info.parent ? (
 				<div className={cn(rowClass, "justify-between")}>
 					<ProductExternalLink className="min-w-0 truncate text-muted-foreground underline-offset-2 hover:underline" href={info.parent.url}>
-						{t("pr.stack.basedOn", { number: info.parent.number })}
+						{`Based on #${info.parent.number}`}
 					</ProductExternalLink>
 					<Button className="h-6 shrink-0 px-2 text-xs" disabled={add.isPending} onClick={() => add.mutate()} size="sm" type="button" variant="secondary">
-						{t("pr.stack.add")}
+						Add to stack
 					</Button>
 				</div>
 			) : null}
@@ -204,7 +199,7 @@ export function PRStackSection({ hostId, pr, section, session }: {
 				<>
 					<button className={cn(rowClass, linkClass, "w-fit")} onClick={() => setComposing(true)} type="button">
 						<Plus aria-hidden="true" className={markClass} />
-						{t("pr.stack.newTask")}
+						New task on this PR
 					</button>
 					<StackTaskDialog hostId={hostId} onOpenChange={setComposing} open={composing} pr={pr} session={session} />
 				</>
@@ -212,3 +207,10 @@ export function PRStackSection({ hostId, pr, section, session }: {
 		</div>
 	);
 }
+
+const stateLabels = {
+	draft: "Draft",
+	open: "Open",
+	closed: "Closed",
+	merged: "Merged",
+};

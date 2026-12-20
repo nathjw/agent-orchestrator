@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { isConcreteModelID } from "../../lib/agent-model-choices";
 import { EffortPicker } from "./EffortPicker";
@@ -61,16 +60,15 @@ export function useModelTuning(props: Omit<ModelTuningControlsProps, "variant" |
 }
 
 export function ModelTuningControls(props: ModelTuningControlsProps) {
-	const { t } = useTranslation();
 	const { effort, onEffortChange, variant, roleLabel, disabled } = props;
 	const { selected, invalidEffort } = useModelTuning(props);
 	const prefix = roleLabel ? `${roleLabel} ` : "";
 	const warning = invalidEffort
-		? t("settings.models.unsupportedTuning", { role: roleLabel ? `${roleLabel} ` : "" })
+		? `${roleLabel ? `${roleLabel} ` : ""}model tuning is no longer supported by the selected model. Choose a supported value before saving.`
 		: null;
 	const effortOptions = selected?.efforts?.filter((value) => value && value.toLowerCase() !== "default") ?? [];
 	const effortControl = <EffortPicker
-		label={`${prefix}${t("settings.models.effort")}`}
+		label={`${prefix}Effort`}
 		value={effort.toLowerCase() === "default" ? "" : effort}
 		choices={effortOptions.map((value) => ({ value }))}
 		defaultEffort={selected?.defaultEffort}
@@ -84,7 +82,7 @@ export function ModelTuningControls(props: ModelTuningControlsProps) {
 	}
 	return (
 		<>
-			{effortControl ? <SettingsRow label={`${prefix}${t("settings.models.effort")}`}>{effortControl}</SettingsRow> : null}
+			{effortControl ? <SettingsRow label={`${prefix}Effort`}>{effortControl}</SettingsRow> : null}
 			{warning ? <p role="alert" className="px-1 text-xs leading-row text-warning">{warning}</p> : null}
 		</>
 	);

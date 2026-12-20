@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { GitFork } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useRef } from "react";
-import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -28,7 +27,6 @@ export const LatestForkTurnContext = createContext<string | undefined>(undefined
 
 /** Whether a session can be forked, where it came from, and its forks. */
 export function useSessionForkOptions(session: WorkspaceSession | undefined, enabled = true) {
-	const { t } = useTranslation();
 	// A remote host's connection is in the key too, so options that failed
 	// while it was offline are asked for again once it reconnects.
 	const host = useHostConnection(session?.hostId);
@@ -44,14 +42,13 @@ export function useSessionForkOptions(session: WorkspaceSession | undefined, ena
 			const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/fork-options", {
 				params: { path: { sessionId: session?.id ?? "" } },
 			});
-			if (error || !data) throw apiErrorException(error, t("sessionFork.unavailable"));
+			if (error || !data) throw apiErrorException(error, "Fork options are unavailable");
 			return data;
 		},
 	});
 }
 
 function useSessionFork(session: WorkspaceSession, turnId?: string) {
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	// One id per click, so a retried request returns the fork the first made.
@@ -67,7 +64,7 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 				params: { path: { sessionId: session.id } },
 				body: { clientRequestId: requestId.current, ...(turnId ? { turnId } : {}) },
 			});
-			if (error || !data) throw apiErrorException(error, t("sessionFork.failed"));
+			if (error || !data) throw apiErrorException(error, "Couldn't fork this session");
 			return data;
 		},
 		onSuccess: (data) => {
@@ -78,7 +75,7 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 	});
 	const refusal = options.data?.refusal?.message;
 	const unavailable = !options.data?.allowed || fork.isPending;
-	const tooltip = refusal ?? (options.error ? options.error.message : fork.isPending ? t("sessionFork.forking") : t("sessionFork.tooltip"));
+	const tooltip = refusal ?? (options.error ? options.error.message : fork.isPending ? "Forking…" : "Fork this session into a new one");
 	const start = () => {
 		if (unavailable || inFlight.current) return;
 		inFlight.current = true;
@@ -100,7 +97,6 @@ export function TurnForkButton() {
 }
 
 function TurnForkButtonInner({ session, turnId, latest }: { session: WorkspaceSession; turnId: string; latest: boolean }) {
-	const { t } = useTranslation();
 	const fork = useSessionFork(session, turnId);
 	// Older turns fork only where the agent can cut its copy at a turn.
 	if (!latest && !fork.anyTurn) return null;
@@ -113,7 +109,7 @@ function TurnForkButtonInner({ session, turnId, latest }: { session: WorkspaceSe
 					size="icon-sm"
 					onClick={fork.start}
 					aria-disabled={fork.unavailable}
-					aria-label={t("sessionFork.fork")}
+					aria-label="Fork"
 					title={fork.refusal}
 					data-testid="fork-turn"
 					className={cn(fork.unavailable && "opacity-40")}
@@ -132,7 +128,6 @@ function TurnForkButtonInner({ session, turnId, latest }: { session: WorkspaceSe
  * any mounted component; a refusal or failure shows as a toast.
  */
 export function useForkSessionFromMenu() {
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -145,14 +140,14 @@ export function useForkSessionFromMenu() {
 					body: { clientRequestId: crypto.randomUUID() },
 				});
 				if (error || !data) {
-					showGlobalToast(t("sessionFork.failed"), apiErrorException(error, t("sessionFork.failed")).message, "error");
+					showGlobalToast("Couldn't fork this session", apiErrorException(error, "Couldn't fork this session").message, "error");
 					return;
 				}
 				void queryClient.invalidateQueries({ queryKey: ["session-fork-options"] });
 				void navigate(sessionNavigateTarget(session.workspaceId, data.sessionId, session.hostId));
 			})();
 		},
-		[navigate, queryClient, showGlobalToast, t],
+		[navigate, queryClient, showGlobalToast],
 	);
 }
 
@@ -167,12 +162,11 @@ export function ForkTextCopyNotice() {
 }
 
 function ForkTextCopyNoticeInner({ session }: { session: WorkspaceSession }) {
-	const { t } = useTranslation();
 	const origin = useSessionForkOptions(session).data?.forkedFrom;
 	if (!origin?.textHandoff) return null;
 	return (
 		<p className="mx-auto mb-4 max-w-md px-4 text-center text-sm text-muted-foreground" data-testid="fork-text-copy-notice">
-			{t("sessionFork.textCopyNotice", { title: origin.title })}
+			{`Forked from ${origin.title}. This agent can't copy its own conversation, so it was given the original's conversation as text.`}
 		</p>
 	);
 }

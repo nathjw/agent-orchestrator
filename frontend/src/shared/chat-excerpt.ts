@@ -75,9 +75,9 @@ export function isFlowchartOnlySnapshot(snapshot: ChatExcerptSnapshot | undefine
 }
 
 export function excerptSizeError(refs: readonly { text: string; snapshot?: ChatExcerptSnapshot }[], files: readonly ChatFileReference[] = []): string | undefined {
-	if (refs.length + files.length > MAX_CHAT_ANNOTATIONS) return "chat.draft.annotationLimit";
-	if (refs.reduce((n, ref) => n + utf8Bytes(ref.text), 0) + files.reduce((n, ref) => n + utf8Bytes(ref.markdown?.text ?? ""), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptTextLimit";
-	if (refs.reduce((n, ref) => n + utf8Bytes(ref.snapshot?.rawText ?? ""), 0) + files.reduce((n, ref) => n + utf8Bytes(ref.markdown?.rawText ?? ""), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptSourceLimit";
+	if (refs.length + files.length > MAX_CHAT_ANNOTATIONS) return "You can attach up to 25 annotations. Remove one before adding another.";
+	if (refs.reduce((n, ref) => n + utf8Bytes(ref.text), 0) + files.reduce((n, ref) => n + utf8Bytes(ref.markdown?.text ?? ""), 0) > EXCERPT_TEXT_BYTES) return "Selected text exceeds 24 KiB. Select a smaller excerpt.";
+	if (refs.reduce((n, ref) => n + utf8Bytes(ref.snapshot?.rawText ?? ""), 0) + files.reduce((n, ref) => n + utf8Bytes(ref.markdown?.rawText ?? ""), 0) > EXCERPT_TEXT_BYTES) return "Captured raw source exceeds 24 KiB. Select a smaller excerpt.";
 	return undefined;
 }
 
@@ -121,6 +121,6 @@ export function fitExcerptContext<T extends { text: string; comment?: string; or
 		const ref = result[i];
 		if (ref.snapshot?.turn) result[i] = { ...ref, snapshot: { ...ref.snapshot, turn: undefined, contextOmitted: true } };
 	}
-	if (size() > limit) throw new Error("chat.draft.excerptMessageLimit");
+	if (size() > limit) throw new Error("Message and captured excerpts exceed the message size limit. Shorten the message or remove an excerpt.");
 	return result;
 }

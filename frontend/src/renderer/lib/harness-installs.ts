@@ -1,7 +1,6 @@
 import { apiErrorException } from "./api-error-exception";
 import { queryOptions } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { appI18n } from "../i18n";
 import type { AgentId } from "./agent-options";
 import { apiErrorCode, apiErrorDetails } from "./api-client";
 import { clientForSessionHost } from "./host-clients";
@@ -17,13 +16,13 @@ const INSTALL_JOB_POLL_MS = 1_000;
 
 async function fetchInstallers(hostId?: string): Promise<components["schemas"]["AgentInstallPlan"][]> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/installers");
-	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.loadFailed"));
+	if (error || !data) throw apiErrorException(error, "Could not load harness installation status.");
 	return data.agents;
 }
 
 async function fetchInstallJobs(hostId?: string): Promise<InstallJob[]> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/install-jobs");
-	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.loadFailed"));
+	if (error || !data) throw apiErrorException(error, "Could not load harness installation status.");
 	return data.jobs;
 }
 

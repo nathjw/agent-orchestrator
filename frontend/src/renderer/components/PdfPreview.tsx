@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { formatBytes } from "./ReadOnlyFileView";
@@ -82,7 +81,6 @@ export function PdfPreview({ cover = false, firstPageOnly = false, onError, path
 	path: string;
 	src: string;
 }) {
-	const { t } = useTranslation();
 	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[] } | null>(null);
 	const [width, setWidth] = useState(0);
 	const [height, setHeight] = useState(0);
@@ -174,11 +172,11 @@ export function PdfPreview({ cover = false, firstPageOnly = false, onError, path
 			</div>
 		);
 	}
-	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
+	if (tooLarge !== null) return <PanelMessage>{`File is too large to preview (${formatBytes(tooLarge)}).`}</PanelMessage>;
 	return (
 		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" ref={scrollRef} role="document">
 			{!loaded ? (
-				<PanelMessage>{t("files.loading")}</PanelMessage>
+				<PanelMessage>Loading files...</PanelMessage>
 			) : width > 0 ? (
 				// w-max keeps pages wider than the pane scrollable from their left edge.
 				<div className="mx-auto flex w-max min-w-full flex-col items-center" data-selection-feedback="" style={{ gap: PAGE_GAP }}>

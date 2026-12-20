@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { Gauge, Loader2, Play } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationUsageLimit } from "../../types/conversation";
@@ -17,11 +16,10 @@ export interface UsageLimitNoticeProps {
 }
 
 export function UsageLimitMarker() {
-	const { t } = useTranslation();
 	return (
 		<div data-testid="usage-limit-marker" className="flex min-w-0 items-center gap-2.5 py-1">
 			<Gauge aria-hidden="true" className="size-4 shrink-0 text-warning" />
-			<strong className="text-balance text-xs font-medium text-foreground">{t("chat.usageLimit.title")}</strong>
+			<strong className="text-balance text-xs font-medium text-foreground">Usage limit reached</strong>
 		</div>
 	);
 }
@@ -36,7 +34,6 @@ export function UsageLimitNotice({
 	error,
 	className,
 }: UsageLimitNoticeProps) {
-	const { t } = useTranslation();
 	const [now, setNow] = useState(Date.now);
 	const parsedReset = usageLimit.resetsAt ? Date.parse(usageLimit.resetsAt) : NaN;
 	const resetAt = Number.isFinite(parsedReset) ? parsedReset : undefined;
@@ -68,7 +65,7 @@ export function UsageLimitNotice({
 		>
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
-					{t(ready ? "chat.usageLimit.waiting" : "chat.usageLimit.scheduled")}
+					{ready ? "Auto-resume is waiting to retry." : "Auto-resume is scheduled."}
 				</span>
 			) : null}
 			{showResume ? (
@@ -77,7 +74,7 @@ export function UsageLimitNotice({
 					disabled={pending || disabled}
 				>
 					{pending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}
-					{t("chat.usageLimit.resume")}
+					Resume
 				</Button>
 			) : null}
 			{showAutoResume ? (
@@ -86,7 +83,7 @@ export function UsageLimitNotice({
 					onClick={() => onAutoResumeChange?.(!usageLimit.autoResume)}
 					disabled={pending || (!scheduled && disabled)}
 				>
-					{t(usageLimit.autoResume ? "chat.usageLimit.cancelAutoResume" : "chat.usageLimit.autoResume")}
+					{usageLimit.autoResume ? "Cancel auto-resume" : "Auto-resume at reset"}
 				</Button>
 			) : null}
 			{actionError ? <p role="alert" className="basis-full whitespace-pre-wrap wrap-anywhere text-pretty text-xs text-destructive">{actionError}</p> : null}

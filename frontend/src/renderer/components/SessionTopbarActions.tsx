@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ChevronDown, Code2, Play, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
@@ -52,7 +51,6 @@ export function SessionTopbarActions({
 	startingOrchestrator = false,
 	route,
 }: SessionTopbarActionsProps = {}) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const routeParams = useParams({ strict: false }) as SessionTopbarRoute;
@@ -113,15 +111,15 @@ export function SessionTopbarActions({
 			{startingOrchestrator && !hostId ? (
 				<>
 					<div aria-hidden="true" className={`${GHOST_PILL_CLASS} inline-flex items-center gap-0 rounded-md before:hidden`} style={noDragStyle}>
-						<Button type="button" size="icon-sm" variant="quiet" className="before:hidden" aria-label={t("editor.chooseEditor")} disabled tabIndex={-1}>
+						<Button type="button" size="icon-sm" variant="quiet" className="before:hidden" aria-label="Choose editor" disabled tabIndex={-1}>
 							<Code2 className="size-icon-md" aria-hidden="true" />
 						</Button>
-						<Button type="button" size="icon-sm" variant="quiet" className="before:hidden" aria-label={t("editor.openOptionsAria")} disabled tabIndex={-1}>
+						<Button type="button" size="icon-sm" variant="quiet" className="before:hidden" aria-label="Open workspace options" disabled tabIndex={-1}>
 							<ChevronDown className="size-icon-sm" aria-hidden="true" />
 						</Button>
 					</div>
 					<span className="inline-flex" style={noDragStyle}>
-						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("cues.run")} data-priority="secondary" disabled tabIndex={-1}>
+						<Button type="button" size="icon-sm" variant="quiet" aria-label="Run a cue" data-priority="secondary" disabled tabIndex={-1}>
 							<Play className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</span>
@@ -175,7 +173,7 @@ export function SessionTopbarActions({
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
 							<Button type="button" size="sm"
-								aria-label={t("shell.newTask")}
+								aria-label="New task"
 								data-priority="primary"
 								disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
 								onClick={() => {
@@ -184,11 +182,11 @@ export function SessionTopbarActions({
 								variant="primary"
 							>
 								<Plus className="size-icon-md" aria-hidden="true" />
-								<span data-compact-label>{t("newTask.task")}</span>
+								<span data-compact-label>Task</span>
 							</Button>
 						</span>
 					</TooltipTrigger>
-					<TooltipContent shortcut="new-session" side="bottom">{t("shell.newTask")}</TooltipContent>
+					<TooltipContent shortcut="new-session" side="bottom">New task</TooltipContent>
 				</Tooltip>
 			) : null}
 			{/* Separates the session's actions from the inspector and global
@@ -239,12 +237,11 @@ export function SessionArchiveShortcut({
 }
 
 export function ProjectTerminationFeedback({ projectId, hostId }: { projectId: string | undefined; hostId?: string }) {
-	const { t } = useTranslation();
 	const states = useProjectTerminateSessionStates(projectId, hostId);
 	if (states.length === 0) return null;
 
 	return (
-		<div aria-label={t("shell.sessionTerminationStatus")} className="flex max-w-content-max items-center gap-2">
+		<div aria-label="Session termination status" className="flex max-w-content-max items-center gap-2">
 			{states.map((state) =>
 				state.error ? (
 					<TopbarActionError className="max-w-48 truncate" key={state.session.id} title={`${state.session.title}: ${state.error}`}>
@@ -255,9 +252,9 @@ export function ProjectTerminationFeedback({ projectId, hostId }: { projectId: s
 						className="max-w-40 truncate text-caption text-muted-foreground"
 						key={state.session.id}
 						role="status"
-						title={t(state.cleanupPending ? "shell.workspaceCleanupPending" : "shell.archivingNamed", { title: state.session.title })}
+						title={state.cleanupPending ? `Cleanup pending: ${state.session.title}` : `Archiving ${state.session.title}…`}
 					>
-						{t(state.cleanupPending ? "shell.workspaceCleanupPending" : "shell.archivingNamed", { title: state.session.title })}
+						{state.cleanupPending ? `Cleanup pending: ${state.session.title}` : `Archiving ${state.session.title}…`}
 					</span>
 				),
 			)}

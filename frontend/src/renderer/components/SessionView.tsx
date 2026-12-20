@@ -19,7 +19,6 @@ import {
 	type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { isFileViewCapture } from "../../shared/chat-file-reference";
 import { SessionPaneTab, CenterPane } from "./CenterPane";
@@ -238,7 +237,6 @@ type SessionViewProps = {
 const CHAT_VIEW_LEASE_MS = 30_000;
 
 export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }: SessionViewProps) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
 	const fileRevealGeneration = useRef(0);
@@ -292,7 +290,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, hostId);
 	const accountLabel = useAgentAccountLabel(Boolean(interfaceUi.accountMoveTarget), hostId);
 	const accountSwitchingLabel = interfaceUi.accountMoveTarget
-		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
+		? `Switching to ${accountLabel(interfaceUi.accountMoveTarget)}…`
 		: undefined;
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
@@ -317,7 +315,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	});
 	useEffect(() => {
 		aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
-	}, [chatDraftBoundaries, t]);
+	}, [chatDraftBoundaries]);
 	useEffect(
 		() => () => aoBridge.app.setChatDraftRisk?.([]),
 		[sessionId],
@@ -535,7 +533,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		: [], [session, reviewerQuery.data, reviewerChat?.reviewId, reviewerTerminal?.handleId]);
 	const additionalReviewerTabs = additionalReviewerSurfaces.map((surface, index) => {
 		const key = surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`;
-		return { key, surface, label: `${t("terminal.reviewer")} ${index + 2} · ${surface.harness}` };
+		return { key, surface, label: `Reviewer ${index + 2} · ${surface.harness}` };
 	});
 	const renderReviewerChat = (reviewId: string) => (
 		<ReviewerChatSurface
@@ -552,7 +550,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			// Open shell opens the same shell the worker's banner does.
 			onOpenShell={addShellTerminal}
 			openingShell={openShellTerminal.isPending}
-			shellError={openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined}
+			shellError={
+										openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined
+									}
 		/>
 	);
 
@@ -1136,7 +1136,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<Button size="icon-sm"
-						aria-label={t("shortcut.new-shell-terminal")}
+						aria-label="New terminal"
 						data-terminal-focus-handoff="true"
 						onClick={addShellTerminal}
 						type="button"
@@ -1146,11 +1146,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 					</Button>
 				</TooltipTrigger>
 				<TooltipContent shortcut={newTerminalError ? undefined : "new-shell-terminal"} side="bottom">
-					{newTerminalError ?? t("terminal.new")}
+					{newTerminalError ?? "New terminal"}
 				</TooltipContent>
 			</Tooltip>
 		) : null,
-		[addShellTerminal, isOrchestrator, newTerminalError, session, t],
+		[addShellTerminal, isOrchestrator, newTerminalError, session],
 	);
 	const fileAnnotation = useFileAnnotation(sessionId, { hostId });
 	const centerFileTabs = useMemo(
@@ -1229,7 +1229,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				};
 			}),
 		],
-		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, additionalReviewerSurfaces, reviewerChatId, terminalTarget, selectReviewerChat, selectReviewerTerminal, t],
+		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, additionalReviewerSurfaces, reviewerChatId, terminalTarget, selectReviewerChat, selectReviewerTerminal],
 	);
 	// Opening a PR's tab from the card puts the file tab in front away, and
 	// lets go of a selected shell, which would take the view back when it changes.
@@ -1351,7 +1351,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		splittableKeys,
 		selectTab,
 		updateGroups,
-		labels: { split: t("splitPane.dropSplit"), join: t("splitPane.dropJoin"), unsplit: t("splitPane.dropUnsplit") },
+		labels: { split: "Release to split here", join: "Release to show it next to this tab", unsplit: "Release to make it its own tab again" },
 	};
 	useEffect(
 		() =>
@@ -1473,7 +1473,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	// The group tabs only change with the groups, the selection and the
 	// members' names, so the strips do not redo their work on every render.
-	const sessionLabel = session ? (isOrchestrator ? t("shell.orchestrator") : session.title) : t("terminal.noSession");
+	const sessionLabel = session ? (isOrchestrator ? "Orchestrator" : session.title) : "No session";
 	const sessionProvider = session?.provider;
 	const leadWorking = session?.activity?.state === "active";
 	const reviewerHarness = reviewerTerminal?.harness ?? reviewerChat?.harness;
@@ -1486,7 +1486,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 					onSelect,
 					onClose,
 					label: sessionLabel,
-					icon: leadWorking ? <Loader2 aria-label={t("activity.active")} className="size-icon-sm animate-spin" /> : sessionProvider ? <AgentAvatar className="size-icon-sm!" decorative provider={sessionProvider} /> : null,
+					icon: leadWorking ? <Loader2 aria-label="Working" className="size-icon-sm animate-spin" /> : sessionProvider ? <AgentAvatar className="size-icon-sm!" decorative provider={sessionProvider} /> : null,
 				};
 			}
 			if (key.startsWith("file:")) {
@@ -1503,7 +1503,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 					key,
 					onSelect,
 					onClose,
-					label: additional?.label ?? t("terminal.reviewer"),
+					label: additional?.label ?? "Reviewer",
 					icon: harness ? <AgentAvatar className="size-icon-sm!" decorative provider={harness} /> : null,
 				};
 			}
@@ -1519,7 +1519,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				icon: <SquareTerminal aria-hidden="true" className="size-icon-sm" />,
 				agentHandleId: tracksAgent ? key : undefined,
 			};
-	}, [additionalReviewerSurfaces, centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, leadWorking, shellTerminals, t, uiSessionId]);
+	}, [additionalReviewerSurfaces, centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, leadWorking, shellTerminals, uiSessionId]);
 	// Pressing a file pane's title bar moves keyboard focus into that file.
 	const [paneFocusRequests, setPaneFocusRequests] = useState<Record<string, number>>({});
 	const groupWorkspaceTabs = useMemo(() => {
@@ -1575,7 +1575,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		sessionProvider,
 		shellTerminals,
 		shownGroup,
-		t,
 		uiSessionId,
 		updateGroups,
 	]);
@@ -1612,7 +1611,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			const path = key.slice("file:".length);
 			return { key, kind: "file", title: centerFileRequestsBySession[uiSessionId]?.[path]?.path ?? path };
 		}
-		if (key.startsWith("reviewer")) return { key, kind: "reviewer", title: t("terminal.reviewer") };
+		if (key.startsWith("reviewer")) return { key, kind: "reviewer", title: "Reviewer" };
 		const shell = shellTerminals.find((candidate) => candidate.handleId === key);
 		const agent = useShellAgentStore.getState().agents[key]?.harness;
 		return { key, kind: "terminal", title: shell?.title ?? key, ...(agent ? { agent } : {}) };
@@ -1872,9 +1871,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const fetchWorkspaceFiles = useCallback(async () => {
 		return queryClient.fetchQuery(
-			sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
+			sessionWorkspaceFilesQueryOptions(sessionId, "Unable to load workspace files", hostId),
 		);
-	}, [hostId, queryClient, sessionId, t]);
+	}, [hostId, queryClient, sessionId]);
 
 	const openArtifactForOwner = useCallback(
 		(target: { feedback?: boolean; path: string }, ownerId: string) => {
@@ -1957,15 +1956,15 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		const open = () => openArtifactForOwner({ path: newest.file.path }, newest.ownerId);
 		if (busy) {
 			setArtifactsUnseen(uiSessionId, true);
-			showGlobalToast(t("artifacts.newArtifact", { name: newest.file.name }), undefined, {
+			showGlobalToast(`New artifact: ${newest.file.name}`, undefined, {
 				tone: "info",
 				dedupeKey: `artifact-registered:${uiSessionId}`,
-				action: { label: t("artifacts.openNew"), run: open },
+				action: { label: "Open", run: open },
 			});
 			return;
 		}
 		open();
-	}, [agentArtifactsUnsettled, agentSessions, artifactOwnerId, artifactFiles, artifactListUnsettled, creatingTaskAgent, filesPoppedOut, hasInspector, openArtifactForOwner, sessionId, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+	}, [agentArtifactsUnsettled, agentSessions, artifactOwnerId, artifactFiles, artifactListUnsettled, creatingTaskAgent, filesPoppedOut, hasInspector, openArtifactForOwner, sessionId, setArtifactsUnseen, showGlobalToast, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -2179,9 +2178,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		() => {
 			if (!session || hostId) return;
 			aoBridge.editorHandoff.copyWorkspacePath(sessionId).then(
-				() => showGlobalToast(t("shortcut.sessionPathCopied")),
+				() => showGlobalToast("Session path copied"),
 				(error: unknown) =>
-					showGlobalToast(t("shortcut.sessionPathCopyFailed"), error instanceof Error ? error.message : undefined, "error"),
+					showGlobalToast("Could not copy session path", error instanceof Error ? error.message : undefined, "error"),
 			);
 		},
 		hasInspector,
@@ -2233,15 +2232,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		};
 	}, [hasInspector, uiSessionId]);
 	if (!session && (hostId ? !remoteSessionQuery.isLoading : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading)) {
-		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
-			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
-			: hostUnreachable
-				? "remote.hostOffline" : remoteSessionQuery.isError ? "remote.loadSessionFailed" : "session.notFound") : undefined;
+		const remoteError = hostId ? (remoteCode === "BAD_PASSWORD" ? "The host rejected this device. Pair again with a new pairing code from the host." : remoteCode === "HOST_API_INCOMPATIBLE" ? "Orchestrator versions are incompatible. Update Orchestrator on this computer and the remote host." : hostUnreachable ? "Host is offline. Check its address and password." : remoteSessionQuery.isError ? "Could not load this remote session." : "Session not found. It may have been cleaned up — pick another from the sidebar.") : undefined;
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
 				<div className="grid min-h-0 flex-1 place-items-center p-6 text-center font-mono text-xs text-passive" role={remoteError ? "alert" : undefined}>
-					{remoteError ?? t("session.notFound")}
+					{remoteError ?? "Session not found. It may have been cleaned up — pick another from the sidebar."}
 				</div>
 			</div>
 		);
@@ -2351,9 +2347,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 									interfaceSwitch={{ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }}
 									onOpenShell={addShellTerminal}
 									openingShell={openShellTerminal.isPending}
-									shellError={
-										openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined
-									}
+									shellError={openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined}
 									onOpenFiles={handleOpenFiles}
 									onOpenFile={handleOpenFile}
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
@@ -2614,7 +2608,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				{hasInspector ? <Tooltip>
 					<TooltipTrigger asChild>
 						<Button type="button" size="icon-sm"
-							aria-label={isInspectorOpen ? t("shell.closeInspector") : t("shell.openInspector")}
+							aria-label={isInspectorOpen ? "Close inspector panel" : "Open inspector panel"}
 							aria-pressed={isInspectorOpen}
 							onClick={() => {
 								handleToggleInspector();
@@ -2628,7 +2622,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent shortcut="toggle-inspector" side="bottom">
-						{isInspectorOpen ? t("shell.closeInspector") : t("shell.openInspector")}
+						{isInspectorOpen ? "Close inspector panel" : "Open inspector panel"}
 					</TooltipContent>
 				</Tooltip> : null}
 			</PageTopbarTrailingAction>
@@ -2654,8 +2648,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 										split={filesSplit}
 									/>
 								)}
-							</FilesTopbarHostContext.Provider>
-						}</SessionFilesPopOut>,
+							</FilesTopbarHostContext.Provider>}</SessionFilesPopOut>,
 						document.body,
 					)
 				: null}

@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import type { components } from "../../../../api/schema";
 import type { AgentAuthPlan } from "../../../hooks/useAgentAuth";
 import type { AgentReadinessSnapshot } from "../../../hooks/useAgentReadinessQuery";
@@ -20,8 +19,6 @@ export type AgentAuthState = { pending: boolean; error: string | null };
 
 export type HarnessDescribeInput = {
 	agentId: AgentId;
-	t: TFunction;
-	language: string;
 	plan?: AgentInstallPlan;
 	job?: InstallJob;
 	installed: boolean;
@@ -46,7 +43,7 @@ export type HarnessDescribeInput = {
 
 /** Everything the list row and the harness page show for one harness. */
 export function describeHarness(input: HarnessDescribeInput) {
-	const { agentId, t, plan, job, readinessAgent, authPlan, authState, attempt, actionError, pending } = input;
+	const { agentId, plan, job, readinessAgent, authPlan, authState, attempt, actionError, pending } = input;
 	const isInstalled = input.installed;
 	const availableMethods = plan?.methods.filter((method) => method.available) ?? [];
 	// The recommended method unless the user picked another, so an install
@@ -61,7 +58,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const jobFailed = isFailedInstallJob(job);
 	const failed = jobFailed || Boolean(actionError);
 	const availableMethodsLabel = availableMethods.length > 0
-		? new Intl.ListFormat(input.language, { style: "short", type: "conjunction" }).format(availableMethods.map((method) => method.label))
+		? new Intl.ListFormat("en", { style: "short", type: "conjunction" }).format(availableMethods.map((method) => method.label))
 		: undefined;
 	// Unknown inventory is not proof that installing is safe. Preserve the
 	// existing cached-readiness fallback when fetching the snapshot fails.
@@ -77,10 +74,10 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// Who and how the harness is signed in. Where the credential was found
 	// stays in the readiness data for diagnostics; the row does not show it.
 	const accountDescription = account ? [
-		accountWho ? t("settings.harness.signedInAs", { account: accountWho })
-			: account.method === "api_key" ? t("settings.harness.usingApiKey")
-			: account.method === "token" ? t("settings.harness.usingToken")
-			: account.method === "account" ? t("settings.harness.signedInWithAccount") : undefined,
+		accountWho ? `Signed in as ${accountWho}`
+			: account.method === "api_key" ? "Using an API key"
+			: account.method === "token" ? "Using a token"
+			: account.method === "account" ? "Signed in with an account" : undefined,
 		account.plan ? account.plan.charAt(0).toUpperCase() + account.plan.slice(1) : undefined,
 		account.organization,
 		account.provider,
@@ -105,37 +102,37 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const authTone: HarnessTone = input.authCheckFailed || readinessAgent?.authentication.freshness !== "fresh" || loginUnconfirmed ? "off"
 		: renewsOnRun || authStatus === "authorized" || authStatus === "not_applicable" ? "ok"
 		: authStatus === "unauthorized" ? "error" : "off";
-	const authSummary = renewsOnRun ? t("settings.harness.loggedIn")
-		: loginUnconfirmed ? t("settings.harness.loginUnconfirmed")
-		: authStatus === "configured" ? t(unverifiedProvider ? "settings.harness.health.authUnverified" : isSetupAction ? "settings.harness.configured" : "settings.harness.installed")
-		: authStatus === "authorized" ? t("settings.harness.loggedIn")
-		: authStatus === "not_applicable" || (!input.authPlansPending && (!authPlan || authPlan.action === "instructions")) ? t("settings.harness.installed")
-		: authPlan && !authPlan.available ? (authPlan.reason ?? t("settings.harness.authFailed"))
-		: authStatus === "unauthorized" ? t(isSetupAction ? "settings.harness.notConfigured" : "settings.harness.loginRequired")
-		: t(isSetupAction ? "settings.harness.configurationUnknown" : "settings.harness.loginUnknown");
+	const authSummary = renewsOnRun ? "Connected"
+		: loginUnconfirmed ? "Login not confirmed"
+		: authStatus === "configured" ? (unverifiedProvider ? "Credentials not verified" : isSetupAction ? "Configured" : "Installed")
+		: authStatus === "authorized" ? "Connected"
+		: authStatus === "not_applicable" || (!input.authPlansPending && (!authPlan || authPlan.action === "instructions")) ? "Installed"
+		: authPlan && !authPlan.available ? (authPlan.reason ?? "Authentication failed.")
+		: authStatus === "unauthorized" ? (isSetupAction ? "Not set up" : "Login required")
+		: (isSetupAction ? "Setup status unavailable" : "Login status unavailable");
 	// Once the installer reports progress, the label names its step, with a
 	// percentage only when its output stated one.
 	const stage = installStage(job);
 	const percent = installPercent(job);
-	const progressLabel = job?.status === "verifying" ? t("settings.harness.verifying")
-		: stage === "downloading" ? (percent === undefined ? t("settings.harness.progress.downloadingNow") : t("settings.harness.progress.downloadingPercent", { percent }))
-		: stage === "installing" ? (percent === undefined ? t("settings.harness.installing") : t("settings.harness.progress.installingPercent", { percent }))
-		: currentOperation === "update" ? t("settings.harness.updating")
-		: currentOperation === "install" ? t("settings.harness.installing") : t("settings.harness.working");
-	const rowError = actionError ?? authState?.error ?? (jobFailed ? job?.error ?? t("settings.harness.installFailed") : undefined);
+	const progressLabel = job?.status === "verifying" ? "Verifying…"
+		: stage === "downloading" ? (percent === undefined ? "Downloading…" : `Downloading ${percent}%`)
+		: stage === "installing" ? (percent === undefined ? "Installing…" : `Installing ${percent}%`)
+		: currentOperation === "update" ? "Updating…"
+		: currentOperation === "install" ? "Installing…" : "Working…";
+	const rowError = actionError ?? authState?.error ?? (jobFailed ? job?.error ?? "Installation failed." : undefined);
 	const listTone: HarnessTone = !isInstalled ? (rowError ? "error" : "off")
 		: rowError || needsLogin ? "error" : "ok";
-	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
-		: rowAuthWorkflow?.phase === "closing" ? t("settings.harness.authClosing")
-		: rowAuthWorkflow && rowAuthWorkflow.phase !== "running" ? rowAuthWorkflow.reason ?? t("settings.harness.loginUnknown")
-		: t(rowAuthWorkflow?.action === "logout" ? "settings.harness.logoutInProgress" : "settings.harness.loginInProgress");
+	const authProgress = rowAuthWorkflow?.phase === "verifying" ? (rowAuthWorkflow.action === "logout" ? "Checking logout…" : "Checking…")
+		: rowAuthWorkflow?.phase === "closing" ? "Closing authentication terminal…"
+		: rowAuthWorkflow && rowAuthWorkflow.phase !== "running" ? rowAuthWorkflow.reason ?? "Login status unavailable"
+		: (rowAuthWorkflow?.action === "logout" ? "Logging out…" : "Logging in…");
 	// Why a harness is not installed (or cannot be), without repeating the error alert.
 	const installNote = isInstalled || installationPending ? undefined
-		: job?.status === "interrupted" ? t("settings.harness.interrupted")
-		: installMethod && availableMethodsLabel ? t("settings.harness.availableWith", { method: availableMethodsLabel }) : plan?.reason ?? t("settings.harness.manualRequired");
+		: job?.status === "interrupted" ? "Interrupted"
+		: installMethod && availableMethodsLabel ? `Available via ${availableMethodsLabel}` : plan?.reason ?? "Manual installation required.";
 	const statusLabel = isInstalled ? rowError ?? (authBusy ? authProgress : authSummary)
-		: installationPending ? t("settings.harness.installationUnknown")
-		: job?.status === "interrupted" ? t("settings.harness.interrupted")
+		: installationPending ? "Installation status unknown"
+		: job?.status === "interrupted" ? "Interrupted"
 		: rowError ?? installNote;
 	const canRelogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && (authStatus === "authorized" || authStatus === "configured"));
 	return {

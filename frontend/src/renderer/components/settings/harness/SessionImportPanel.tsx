@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "@/components/app-icons";
@@ -20,7 +19,6 @@ const folderFilter = "folder:";
  * chat from a Git folder that is not a project yet adds that folder as a
  * project on import. */
 export function SessionImportPanel({ harness }: { harness: AgentId }) {
-	const { t } = useTranslation();
 	const [project, setProject] = useState("all");
 	const [query, setQuery] = useState("");
 	const [selected, setSelected] = useState(new Set<string>());
@@ -68,8 +66,8 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 		c.projectId
 			? (names.get(c.projectId) ?? c.projectId)
 			: c.folder
-				? t("sessionImport.newProject", { name: folderName(c.folder) })
-				: t("remote.standalone");
+				? `${folderName(c.folder)} (new project)`
+				: "Standalone";
 	const needle = query.trim().toLocaleLowerCase();
 	const visible = candidates.filter(
 		(c) =>
@@ -120,43 +118,42 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 			setSelected(new Set(imported.filter((r) => r.status === "failed").map((r) => r.id)));
 		} catch (err) {
 			setError(
-				err instanceof Error ? err.message : t("sessionImport.failed"),
+				err instanceof Error ? err.message : "Import failed. Try again.",
 			);
 		} finally {
 			importingRef.current = false;
 			setImporting(false);
 		}
 	};
-	const summarize = (items: ImportResult[]) =>
-		([
-			["created", "sessionImport.result"],
-			["already_imported", "sessionImport.resultExisting"],
-			["failed", "sessionImport.resultFailed"],
-		] as const)
-			.map(([status, key]) => [items.filter((r) => r.status === status).length, key] as const)
-			.filter(([n]) => n > 0)
-			.map(([n, key]) => t(key, { count: n }))
-			.join(" ");
+	const summarize = (items: ImportResult[]) => {
+		const created = items.filter(item => item.status === "created").length;
+		const existing = items.filter(item => item.status === "already_imported").length;
+		const failed = items.filter(item => item.status === "failed").length;
+		return [
+			created && `${created} conversation${created === 1 ? "" : "s"} imported.`,
+			existing && `${existing} already in Orchestrator.`,
+			failed && `${failed} could not be imported.`,
+		].filter(Boolean).join(" ");
+	};
 	return (
 		// Only the list scrolls; the filter stays on top and the actions stay on the bottom.
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
 			<div className="flex shrink-0 flex-col gap-3">
 				<p className="text-xs text-muted-foreground">
-					{t("sessionImport.description", { agent: agentLabel(harness) })}
+					{`Import ${agentLabel(harness)} chats from this computer. A chat from a Git folder that is not a project yet adds that folder as a project.`}
 				</p>
 				<SettingsSearch
 					value={query}
 					onChange={setQuery}
-					placeholder={t("sessionImport.searchPlaceholder")}
-					aria-label={t("sessionImport.searchPlaceholder")}
-					trailing={
-						<Select value={project} onValueChange={setProject} disabled={importing}>
-							<SelectTrigger size="sm" className="w-56 text-control" aria-label={t("newTask.project")}>
+					placeholder="Search chats"
+					aria-label="Search chats"
+					trailing={<Select value={project} onValueChange={setProject} disabled={importing}>
+							<SelectTrigger size="sm" className="w-56 text-control" aria-label="Project">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent position="popper" side="bottom" align="start" sideOffset={4} className="max-h-64">
-								<SelectItem value="all">{t("sessionImport.allProjects")}</SelectItem>
-								<SelectItem value="standalone">{t("remote.standalone")}</SelectItem>
+								<SelectItem value="all">All projects and Standalone</SelectItem>
+								<SelectItem value="standalone">Standalone</SelectItem>
 								{projects.map((p) => (
 									<SelectItem key={p.id} value={p.id}>
 										{p.name}
@@ -164,20 +161,19 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 								))}
 								{folders.map((path) => (
 									<SelectItem key={path} value={folderFilter + path}>
-										{t("sessionImport.newProject", { name: folderName(path) })}
+										{`${folderName(path)} (new project)`}
 									</SelectItem>
 								))}
 							</SelectContent>
-						</Select>
-					}
+						</Select>}
 				/>
 				<p className="text-xs text-muted-foreground">
-					{t("sessionImport.selectionHelp")}
+					Only conversations active in the last 30 days are listed. Each import takes up to 100 per project. Import leaves every session idle.
 				</p>
 				{preview.isFetching ? (
 					<p role="status" className="flex items-center gap-2 text-sm">
 						<Loader2 className="size-4 animate-spin" aria-hidden="true" />
-						{t("sessionImport.reading")}
+						Reading local histories…
 					</p>
 				) : null}
 				{preview.error || error ? (
@@ -191,7 +187,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 					{/* Outside the scroller: rows never pass under it, so no fill is needed. */}
 					<label className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2 text-xs">
 						<Checkbox
-							aria-label={t("sessionImport.selectAllAria")}
+							aria-label="Select all shown conversations"
 							checked={
 								eligible.length > 0 && eligible.every((c) => selected.has(c.id))
 							}
@@ -199,11 +195,10 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 								toggle(
 									eligible.map((c) => c.id),
 									checked === true,
-								)
-							}
+								)}
 							disabled={importing || !eligible.length}
 						/>
-						{t("sessionImport.selectAll", { count: eligible.length })}
+						{eligible.length === 1 ? `Select all shown · ${eligible.length} conversation` : `Select all shown · ${eligible.length} conversations`}
 					</label>
 					<div className="settings-thin-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
 						{visible.map((c) => (
@@ -220,7 +215,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 						))}
 						{!preview.isFetching && !visible.length ? (
 							<p className="p-6 text-sm text-muted-foreground">
-								{needle ? t("sessionImport.noMatches", { query: query.trim() }) : t("sessionImport.empty")}
+								{needle ? `No chats match “${query.trim()}”.` : "No readable conversations match this selection."}
 							</p>
 						) : null}
 					</div>
@@ -230,10 +225,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 				<div className="flex shrink-0 flex-col gap-3">
 					{newFolders.length ? (
 						<p className="text-xs text-muted-foreground">
-							{t("sessionImport.addsProjects", {
-								count: newFolders.length,
-								names: newFolders.map(folderName).join(", "),
-							})}
+							{newFolders.length === 1 ? `Adds ${newFolders.length} folder as a project: ${newFolders.map(folderName).join(", ")}` : `Adds ${newFolders.length} folders as projects: ${newFolders.map(folderName).join(", ")}`}
 						</p>
 					) : null}
 					{results.length ? (
@@ -243,7 +235,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 							</p>
 							{created.length === 1 ? (
 								<Button size="sm" variant="secondary" onClick={() => openSession(created[0].candidate, created[0].sessionId)}>
-									{t("sessionImport.openChat")}
+									Open chat
 								</Button>
 							) : onlyProject ? (
 								<Button
@@ -254,7 +246,7 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 										void navigate(projectNavigateTarget(onlyProject));
 									}}
 								>
-									{t("sessionImport.showProject")}
+									Show project
 								</Button>
 							) : null}
 						</div>
@@ -276,15 +268,15 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 							}}
 							disabled={importing || preview.isFetching}
 						>
-							{t("sessionImport.scanAgain")}
+							Scan again
 						</Button>
 						<Button
 							onClick={() => void importSelected()}
 							disabled={!selectedVisible.length || importing}
 						>
 							{importing
-								? t("sessionImport.importing")
-								: t("sessionImport.import", { count: selectedVisible.length })}
+								? "Importing…"
+								: (selectedVisible.length === 1 ? `Import ${selectedVisible.length} conversation` : `Import ${selectedVisible.length} conversations`)}
 						</Button>
 					</div>
 				</div>
@@ -310,7 +302,6 @@ function ImportRow({
 	onSelect: (checked: boolean) => void;
 	onOpen: (sessionId: string) => void;
 }) {
-	const { t, i18n } = useTranslation();
 	const imported = Boolean(
 		c.sessionId || (result && result.status !== "failed"),
 	);
@@ -318,7 +309,7 @@ function ImportRow({
 	return (
 		<label className="flex cursor-pointer items-start gap-3 border-b border-border px-3 py-3 last:border-0">
 			<Checkbox
-				aria-label={t("sessionImport.selectConversation", { title: c.title })}
+				aria-label={`Import ${c.title}`}
 				className="mt-0.5"
 				checked={selected && !imported}
 				disabled={disabled || imported}
@@ -327,19 +318,19 @@ function ImportRow({
 			<span className="min-w-0 flex-1">
 				<span className="block truncate text-sm font-medium">{c.title}</span>
 				<span className="block truncate text-xs text-muted-foreground">
-					<span title={c.folder}>{projectName}</span> · {t("sessionImport.messages", { count: c.messageCount })} ·{" "}
-					<time dateTime={c.lastActivity} title={new Date(c.lastActivity).toLocaleString(i18n.resolvedLanguage)}>
+					<span title={c.folder}>{projectName}</span> · {c.messageCount === 1 ? `${c.messageCount} message` : `${c.messageCount} messages`} ·{" "}
+					<time dateTime={c.lastActivity} title={new Date(c.lastActivity).toLocaleString("en")}>
 						{formatTimeCompact(c.lastActivity, { longUnits: true })}
 					</time>
 				</span>
 				{c.shortened ? (
 					<span className="block text-xs text-warning">
-						{t("sessionImport.shortened")}
+						Some text in this chat is too large to import.
 					</span>
 				) : null}
 				{imported ? (
 					<span className="flex items-center gap-2 text-xs text-muted-foreground">
-						{t("sessionImport.alreadyImported")}
+						Already in Orchestrator
 						{sessionId ? (
 							<Button
 								size="xs"
@@ -349,7 +340,7 @@ function ImportRow({
 									onOpen(sessionId);
 								}}
 							>
-								{t("sessionImport.open")}
+								Open
 							</Button>
 						) : null}
 					</span>

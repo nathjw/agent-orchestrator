@@ -2,7 +2,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpFromLine, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { prStackQueryKey, usePRStack } from "../hooks/usePRStack";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
@@ -65,7 +64,6 @@ function useRefreshPR(sessionId: string, hostId?: string) {
  * seconds) without holding the control.
  */
 function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: string, onChanged?: () => void) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const refresh = useRefreshPR(sessionId, hostId);
 	const showState = (state: SessionPRSummary["state"], changedAt: string) => {
@@ -84,7 +82,7 @@ function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: stri
 				params: { path: { id: String(pr.number) } },
 				body: { prUrl: pr.url, action },
 			});
-			if (error) throw apiErrorException(error, t(`pr.state.failed.${action}`, { number: pr.number }));
+			if (error) throw apiErrorException(error, failureMessage[action](pr.number));
 			return data;
 		},
 		onSuccess: (result) => {
@@ -115,7 +113,6 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	pr: SessionPRSummary;
 	sessionId: string;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const repoKey = pr.repo || pr.url;
 	const [method, setMethod] = useState<PRMergeMethod>(() => chosenMethod.get(repoKey) ?? "squash");
@@ -134,7 +131,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 				// The PR view merges a PR nothing checks; the daemon confirms it first.
 				body: { prUrl: pr.url, expectedHeadSha: pr.headSha, method, allowNoChecks: true },
 			});
-			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
+			if (error) throw apiErrorException(error, `Could not merge PR #${pr.number}.`);
 			return data;
 		},
 		onSuccess: async (result) => {
@@ -154,7 +151,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 				params: { path: { id: String(pr.number) } },
 				body: { prUrl: pr.url, method, allowNoChecks: true, expectedHeads: (landing ?? []).map(({ headSha, number }) => ({ headSha, number })) },
 			});
-			if (error) throw apiErrorException(error, t("pr.stack.mergeFailed"));
+			if (error) throw apiErrorException(error, "Could not merge the stack.");
 			return data;
 		},
 		onSuccess: async (result) => {
@@ -169,17 +166,17 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 	const open = pr.state === "open" || pr.state === "draft";
 	const lowerBlock = landing ? stackBlocker(landing, pr.number) : undefined;
 	const blocker = lowerBlock
-		? t("pr.stack.blocked", { number: lowerBlock.number, reason: t(blockReasonLabel[lowerBlock.reason]) })
-		: canMerge ? undefined : t(blockedSentence[prSummaryBlockReason(pr) ?? "provider"]);
+		? `#${lowerBlock.number}: ${blockReasonLabel[lowerBlock.reason]}`
+		: canMerge ? undefined : blockedSentence[prSummaryBlockReason(pr) ?? "provider"];
 	// Until the stack is known, a merge can't say what it would land. A failed read
 	// doesn't hold it up: the daemon re-checks before merging.
 	const mergeAllowed = canMerge && !lowerBlock && !stackQuery.isLoading;
 	const severalLayers = landing && landing.length > 1 ? landing : undefined;
 	const mergeNow = severalLayers ? () => setConfirmStack(true) : landing ? () => mergeStack.mutate() : () => merge.mutate();
 	const merging = merge.isPending || mergeStack.isPending;
-	const mergeNotice = mergeStack.data?.status === "enqueued" ? t("pr.stack.queued") : mergeStack.data?.status === "pending" ? t("pr.stack.pending") : null;
-	const methodLabel = t(`pr.merge.method.${method}`);
-	const mergeLabel = severalLayers ? t("pr.stack.mergeThrough", { layers: severalLayers.length, number: pr.number }) : methodLabel;
+	const mergeNotice = mergeStack.data?.status === "enqueued" ? "The stack joined the merge queue." : mergeStack.data?.status === "pending" ? "Still merging on GitHub." : null;
+	const methodLabel = mergeMethods[method];
+	const mergeLabel = severalLayers ? `Merge through #${pr.number} · ${severalLayers.length} PRs` : methodLabel;
 	const choose = (next: string) => {
 		const value = next as PRMergeMethod;
 		chosenMethod.set(repoKey, value);
@@ -193,14 +190,14 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 			? { label: git.primary.label, aria: git.primary.label, icon: gitIcon[git.primary.kind], run: () => git.run(git.primary!.kind), disabled: busy, tone: "secondary" as const, spinning: false }
 			: undefined;
 	const prPrimary = pr.state === "draft"
-		? { label: t("pr.state.action.ready"), aria: t("pr.state.action.ready"), icon: GitPullRequest, run: () => change.mutate("ready"), disabled: busy, tone: "secondary" as const }
+		? { label: "Ready for review", aria: "Ready for review", icon: GitPullRequest, run: () => change.mutate("ready"), disabled: busy, tone: "secondary" as const }
 		: pr.state === "closed"
-			? { label: t("pr.state.action.reopen"), aria: t("pr.state.action.reopen"), icon: GitPullRequest, run: () => change.mutate("reopen"), disabled: busy, tone: "secondary" as const }
-			: { label: merging ? t("pr.merge.merging") : mergeLabel, aria: severalLayers ? mergeLabel : t("pr.merge.methodFor", { method: methodLabel, number: pr.number }), icon: GitMerge, run: mergeNow, disabled: busy || !mergeAllowed, tone: mergeAllowed ? "go" as const : "secondary" as const };
+			? { label: "Reopen pull request", aria: "Reopen pull request", icon: GitPullRequest, run: () => change.mutate("reopen"), disabled: busy, tone: "secondary" as const }
+			: { label: merging ? "Merging…" : mergeLabel, aria: severalLayers ? mergeLabel : `${methodLabel}: PR #${pr.number}`, icon: GitMerge, run: mergeNow, disabled: busy || !mergeAllowed, tone: mergeAllowed ? "go" as const : "secondary" as const };
 	const primary = gitPrimary ?? { ...prPrimary, spinning: false };
 	const gitMenu = (git?.menu ?? []).filter((step) => step.kind !== git?.primary?.kind);
 	// Ready for review, when branch work holds the button on a draft.
-	const stateSteps = pr.state === "draft" && gitPrimary ? [{ key: "ready" as const, label: t("pr.state.action.ready"), icon: GitPullRequest }] : [];
+	const stateSteps = pr.state === "draft" && gitPrimary ? [{ key: "ready" as const, label: "Ready for review", icon: GitPullRequest }] : [];
 	const errorText = [merge.error, change.error, confirmStack ? null : mergeStack.error].find((value): value is Error => value instanceof Error && !confirmClose)?.message ?? git?.error ?? null;
 
 	return (
@@ -228,7 +225,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<Button
-							aria-label={t("pr.actions.menu", { number: pr.number })}
+							aria-label={`More actions for PR #${pr.number}`}
 							className={cn(
 								"rounded-l-none border-l px-1",
 								"w-control-md px-0",
@@ -245,7 +242,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					<DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)]">
 						{gitMenu.length > 0 ? (
 							<>
-								<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.actions.branch")}</DropdownMenuLabel>
+								<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">Branch</DropdownMenuLabel>
 								{gitMenu.map((step) => {
 									const Icon = gitIcon[step.kind];
 									return <DropdownMenuItem key={step.kind} onSelect={() => git?.run(step.kind)}><Icon aria-hidden="true" />{step.label}</DropdownMenuItem>;
@@ -255,10 +252,10 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 						) : null}
 						{open ? (
 							<>
-								<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">{t("pr.merge.methodTitle")}</DropdownMenuLabel>
+								<DropdownMenuLabel className="text-micro font-medium text-muted-foreground">Merge method</DropdownMenuLabel>
 								<DropdownMenuRadioGroup onValueChange={choose} value={method}>
 									{MERGE_METHODS.map((value) => (
-										<DropdownMenuRadioItem key={value} value={value}>{t(`pr.merge.method.${value}`)}</DropdownMenuRadioItem>
+										<DropdownMenuRadioItem key={value} value={value}>{mergeMethods[value]}</DropdownMenuRadioItem>
 									))}
 								</DropdownMenuRadioGroup>
 								{/* With branch work on the button, merging is still one pick away. */}
@@ -277,13 +274,13 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 								))}
 								<DropdownMenuItem className="text-error focus:text-error" onSelect={() => setConfirmClose(true)}>
 									<GitPullRequestClosed aria-hidden="true" />
-									{t("pr.actions.close")}
+									Close pull request
 								</DropdownMenuItem>
 							</>
 						) : (
 							<DropdownMenuItem onSelect={() => change.mutate("reopen")}>
 								<GitPullRequest aria-hidden="true" />
-								{t("pr.state.action.reopen")}
+								Reopen pull request
 							</DropdownMenuItem>
 						)}
 					</DropdownMenuContent>
@@ -293,29 +290,25 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 			{mergeNotice ? <p className="m-0 text-xs leading-normal text-muted-foreground" role="status">{mergeNotice}</p> : null}
 			<ConfirmDialog
 				busy={change.isPending}
-				confirmLabel={t("pr.actions.close")}
-				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
+				confirmLabel="Close pull request"
+				description={`This closes PR #${pr.number} without merging it. You can reopen it later.`}
 				destructive
 				error={change.error instanceof Error && confirmClose ? change.error.message : null}
 				onConfirm={() => change.mutate("close")}
 				onOpenChange={(next) => { setConfirmClose(next); if (!next) change.reset(); }}
 				open={confirmClose}
-				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
+				title={`Close PR #${pr.number}?`}
 			/>
 			{severalLayers ? (
 				<ConfirmDialog
 					busy={mergeStack.isPending}
-					confirmLabel={t("pr.stack.confirmAction")}
-					description={t("pr.stack.confirmDescription", {
-						branch: stack?.baseBranch ?? pr.targetBranch,
-						method: methodLabel,
-						numbers: severalLayers.map(({ number }) => `#${number}`).join(", "),
-					})}
+					confirmLabel="Merge stack"
+					description={`${severalLayers.map(({ number }) => `#${number}`).join(", ")} will land on ${stack?.baseBranch ?? pr.targetBranch} together using ${methodLabel}. If one can't merge, none will.`}
 					error={mergeStack.error instanceof Error ? mergeStack.error.message : null}
 					onConfirm={() => mergeStack.mutate()}
 					onOpenChange={(next) => { setConfirmStack(next); if (!next) mergeStack.reset(); }}
 					open={confirmStack}
-					title={t("pr.stack.confirmTitle", { layers: severalLayers.length })}
+					title={`Merge ${severalLayers.length} pull requests?`}
 				/>
 			) : null}
 		</div>
@@ -331,10 +324,10 @@ const stateTint: Record<SessionPRSummary["state"], string> = {
 };
 
 const stateLabel = {
-	draft: "pr.tab.state.draft",
-	open: "pr.tab.state.open",
-	merged: "pr.tab.state.merged",
-	closed: "pr.tab.state.closed",
+	draft: "Draft",
+	open: "Open",
+	merged: "Merged",
+	closed: "Closed",
 } as const;
 
 /**
@@ -344,22 +337,21 @@ const stateLabel = {
  * first, as it does on the card. A merged PR is done, so its pill is only a label.
  */
 export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: SessionPRSummary; sessionId: string }) {
-	const { t } = useTranslation();
 	const [confirmClose, setConfirmClose] = useState(false);
 	const { change } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false));
 	const { icon: Icon, className } = prStateIcon[pr.state];
 	const pill = cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-control font-medium", stateTint[pr.state], className);
-	const label = t(stateLabel[pr.state]);
+	const label = stateLabel[pr.state];
 	if (pr.state === "merged" || !pr.url) {
 		return <span className={pill} data-testid="pr-state"><Icon aria-hidden="true" className="size-icon-sm" />{label}</span>;
 	}
 	const actions: { key: PRStateAction; label: string; icon: LucideIcon; destructive?: boolean }[] = pr.state === "closed"
-		? [{ key: "reopen", label: t("pr.state.action.reopen"), icon: GitPullRequest }]
+		? [{ key: "reopen", label: "Reopen pull request", icon: GitPullRequest }]
 		: [
 			pr.state === "draft"
-				? { key: "ready", label: t("pr.state.action.ready"), icon: GitPullRequest }
-				: { key: "draft", label: t("pr.state.action.draft"), icon: GitPullRequestDraft },
-			{ key: "close", label: t("pr.actions.close"), icon: GitPullRequestClosed, destructive: true },
+				? { key: "ready", label: "Ready for review", icon: GitPullRequest }
+				: { key: "draft", label: "Convert to draft", icon: GitPullRequestDraft },
+			{ key: "close", label: "Close pull request", icon: GitPullRequestClosed, destructive: true },
 		];
 	const choose = (action: PRStateAction) => {
 		if (action === "close") setConfirmClose(true);
@@ -371,7 +363,7 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<button
-						aria-label={t("pr.tab.state.menu", { number: pr.number, state: label })}
+						aria-label={`Change the state of PR #${pr.number}, now ${label}`}
 						className={cn(pill, "transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-60")}
 						data-testid="pr-state"
 						disabled={change.isPending}
@@ -394,14 +386,14 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 			{error ? <p className="m-0 basis-full text-xs text-error" role="status">{error}</p> : null}
 			<ConfirmDialog
 				busy={change.isPending}
-				confirmLabel={t("pr.actions.close")}
-				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
+				confirmLabel="Close pull request"
+				description={`This closes PR #${pr.number} without merging it. You can reopen it later.`}
 				destructive
 				error={change.error instanceof Error && confirmClose ? change.error.message : null}
 				onConfirm={() => change.mutate("close")}
 				onOpenChange={(next) => { setConfirmClose(next); if (!next) change.reset(); }}
 				open={confirmClose}
-				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
+				title={`Close PR #${pr.number}?`}
 			/>
 		</>
 	);
@@ -409,25 +401,38 @@ export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: Se
 
 /** Why Merge is greyed out, as one plain line. */
 const blockedSentence = {
-	draft: "pr.actions.blockedDraft",
-	conflict: "pr.actions.blockedConflict",
-	checks: "pr.actions.blockedChecks",
-	cancelled: "pr.merge.checksCancelledDetail",
-	checking: "pr.actions.blockedChecking",
-	changes: "pr.actions.blockedChanges",
-	review: "pr.actions.blockedReview",
-	threads: "pr.actions.blockedThreads",
-	provider: "pr.actions.blockedProvider",
+	draft: "Mark it ready for review to merge.",
+	conflict: "Merging opens once the conflict with the base branch is resolved.",
+	checks: "Merging opens once the failing checks pass.",
+	cancelled: "A check was cancelled and nothing replaced it. Re-run it to get a result.",
+	checking: "Waiting for checks and mergeability.",
+	changes: "Merging opens once the requested changes are addressed.",
+	review: "Merging opens once a required review approves it.",
+	threads: "Merging opens once the open review threads are resolved.",
+	provider: "GitHub doesn't allow merging this pull request yet.",
 } as const;
 
 /** The same reasons as a label, short enough for a row. */
-export const blockReasonLabel: Record<PRBlockReason, "pr.blocker.draft" | "pr.blocker.conflict" | "pr.blocker.checks" | "pr.card.checksCancelled" | "pr.blocker.checking" | "pr.blocker.changes" | "pr.blocker.review" | "pr.blocker.threads"> = {
-	draft: "pr.blocker.draft",
-	conflict: "pr.blocker.conflict",
-	checks: "pr.blocker.checks",
-	cancelled: "pr.card.checksCancelled",
-	checking: "pr.blocker.checking",
-	changes: "pr.blocker.changes",
-	review: "pr.blocker.review",
-	threads: "pr.blocker.threads",
+export const blockReasonLabel: Record<PRBlockReason, "Draft" | "Merge conflict" | "Checks failing" | "Checks cancelled" | "Checks running" | "Changes requested" | "Review required" | "Unresolved threads"> = {
+	draft: "Draft",
+	conflict: "Merge conflict",
+	checks: "Checks failing",
+	cancelled: "Checks cancelled",
+	checking: "Checks running",
+	changes: "Changes requested",
+	review: "Review required",
+	threads: "Unresolved threads",
+};
+
+const failureMessage = {
+	ready: (number: number) => `Could not mark PR #${number} ready for review.`,
+	draft: (number: number) => `Could not convert PR #${number} to a draft.`,
+	close: (number: number) => `Could not close PR #${number}.`,
+	reopen: (number: number) => `Could not reopen PR #${number}.`,
+};
+
+const mergeMethods = {
+	squash: "Squash and merge",
+	merge: "Create a merge commit",
+	rebase: "Rebase and merge",
 };

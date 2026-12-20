@@ -1,6 +1,5 @@
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { ChevronRight } from "@/components/app-icons";
 import { TooltipTrigger } from "../ui/tooltip";
@@ -91,7 +90,7 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 			const cost = turns.get(item.turnId);
 			if (!cost) continue;
 			const title = item.kind === "message" && item.role === "user" ? item.text.trim().slice(0, 120) : "";
-			visible.set(item.turnId, { title: title || new Date(item.createdAt).toLocaleString(), turnId: item.turnId, amount: cost.amount });
+			visible.set(item.turnId, { title: title || new Date(item.createdAt).toLocaleString("en"), turnId: item.turnId, amount: cost.amount });
 		}
 		return [...visible.values()].sort((a, b) => b.amount - a.amount);
 	}, [snapshot.items, turns]);
@@ -101,12 +100,11 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 /** One desktop preference, shown after loading chat costs. */
 export function CostDisplayToggle() {
 	const costs = useContext(ChatCosts);
-	const { t } = useTranslation();
 	if (!costs?.loaded) return null;
 	return (
 		<label
 			className="mx-2 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground"
-			title={t("chatCost.showAllHint")}
+			title="Show every turn cost in the chat rail. When off, only costs of $0.50 or more stay visible; smaller costs appear on hover. Saved for this desktop."
 		>
 			<input
 				type="checkbox"
@@ -114,7 +112,7 @@ export function CostDisplayToggle() {
 				onChange={(event) => costs.setDisplay(event.target.checked ? "all" : "high")}
 				className="size-3 accent-primary"
 			/>
-			{t("chatCost.showAll")}
+			Show all costs
 		</label>
 	);
 }
@@ -122,7 +120,6 @@ export function CostDisplayToggle() {
 export function ChatCostMenu({ children, label }: { children: ReactNode; label: string }) {
 	const costs = useContext(ChatCosts);
 	const ranks = useContext(ChatCostRanks);
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const className = "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded text-xs tabular-nums text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring";
 	if (!costs || !ranks.length) return <TooltipTrigger asChild>
@@ -137,19 +134,19 @@ export function ChatCostMenu({ children, label }: { children: ReactNode; label: 
 				</button>
 			</TooltipTrigger>
 		</PopoverTrigger>
-		<PopoverContent side="top" align="start" className="max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1rem)] space-y-3 overflow-auto p-3 text-xs" aria-label={t("chatCost.title")}>
+		<PopoverContent side="top" align="start" className="max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1rem)] space-y-3 overflow-auto p-3 text-xs" aria-label="Chat costs">
 			<div className="flex flex-wrap items-center justify-between gap-1">
-				<span>{t("chatCost.title")}</span>
+				<span>Chat costs</span>
 				<div className="flex rounded-md bg-background p-0.5">
 					{(["high", "all", "hover"] as const).map(mode =>
 						<button type="button" key={mode} aria-pressed={costs.display === mode}
 							className="rounded px-2 py-1 text-muted-foreground hover:text-foreground aria-pressed:bg-raised aria-pressed:text-foreground"
-							onClick={() => costs.setDisplay(mode)}>{mode === "high" ? "$0.50+" : t(mode === "all" ? "chatCost.all" : "chatCost.hover")}</button>)}
+							onClick={() => costs.setDisplay(mode)}>{mode === "high" ? "$0.50+" : (mode === "all" ? "All" : "On hover")}</button>)}
 				</div>
 			</div>
-			<p className="text-muted-foreground">{t("chatCost.source")}</p>
+			<p className="text-muted-foreground">Claude’s reported USD estimate. The session meter may use different proxy or plan pricing.</p>
 			<div>
-				<p className="mb-1 font-medium">{t("chatCost.ranking")}</p>
+				<p className="mb-1 font-medium">Most expensive loaded turns</p>
 				<div className="max-h-48 overflow-y-auto">
 					{ranks.map(({ turnId, title, amount }) => <button key={turnId} type="button"
 						className="grid w-full grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 rounded p-1.5 text-left hover:bg-raised"
@@ -159,7 +156,7 @@ export function ChatCostMenu({ children, label }: { children: ReactNode; label: 
 					</button>)}
 				</div>
 			</div>
-			{costs.truncated && <p className="text-muted-foreground">{t("chatCost.truncated")}</p>}
+			{costs.truncated && <p className="text-muted-foreground">Only the latest 2,000 cost readings are available.</p>}
 		</PopoverContent>
 	</Popover>;
 }

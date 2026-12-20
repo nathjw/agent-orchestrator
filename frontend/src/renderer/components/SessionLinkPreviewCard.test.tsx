@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { appI18n } from "../i18n";
 import type { SessionLinkSource } from "../lib/use-session-link-navigation";
 import type { PullRequestFacts, SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, artifactExcerpt, markdownPreviewSource } from "./SessionLinkPreviewCard";
@@ -200,21 +199,11 @@ describe("SessionLinkPreviewCard", () => {
 		expect(onOpen).not.toHaveBeenCalled();
 	});
 
-	it("localizes the PR count instead of adding an English suffix", () => {
-		expect(appI18n.t("pr.count", { count: 1, lng: "es" })).toBe("1 PR");
-		expect(appI18n.t("pr.count", { count: 2, lng: "es" })).toBe("2 PR");
-	});
-
-	it("formats the updated-at time in the app language, not the OS locale", async () => {
+	it("shows the elapsed time since the last update", () => {
 		const worker = session({ updatedAt: new Date(Date.now() - 42 * 60_000).toISOString() });
 		mocks.source.mockReturnValue(source({ workspaces: [workspace(worker)] }));
-		await appI18n.changeLanguage("zh-CN");
-		try {
-			render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
-			expect(screen.getByText("更新于 42 分钟前")).toBeInTheDocument();
-		} finally {
-			await appI18n.changeLanguage("en");
-		}
+		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
+		expect(screen.getByText("Updated 42m ago")).toBeInTheDocument();
 	});
 });
 

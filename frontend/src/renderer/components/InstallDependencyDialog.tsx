@@ -1,11 +1,8 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { RadioGroup } from "radix-ui";
 import { Check, Copy, XCircle } from "@/components/app-icons";
-import type { TFunction } from "i18next";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
-import type { MessageKey } from "../i18n";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
@@ -26,9 +23,6 @@ type InstallJob = components["schemas"]["InstallJob"];
 type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
 type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
 
-// Labels are the CLIs' own product names — not translated, same treatment as
-// "Agent Orchestrator" itself. Descriptions are ordinary UI copy and go
-// through t() at render time (see AGENT_INSTALL_DESCRIPTION_KEYS below).
 const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }> = [
 	{ target: "claude", label: "Claude Code" },
 	{ target: "codex", label: "Codex" },
@@ -37,12 +31,12 @@ const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }
 	{ target: "copilot", label: "Copilot CLI" },
 ];
 
-const AGENT_INSTALL_DESCRIPTION_KEYS: Record<AgentInstallTarget, MessageKey> = {
-	claude: "startup.agentDescClaude",
-	codex: "startup.agentDescCodex",
-	opencode: "startup.agentDescOpencode",
-	"opencode-v2": "startup.agentDescOpencode",
-	copilot: "startup.agentDescCopilot",
+const AGENT_INSTALL_DESCRIPTIONS: Record<AgentInstallTarget, string> = {
+	claude: "Anthropic Claude Code CLI",
+	codex: "OpenAI command-line agent",
+	opencode: "Open-source terminal agent",
+	"opencode-v2": "Open-source terminal agent",
+	copilot: "GitHub Copilot CLI",
 };
 
 const POLL_INTERVAL_MS = 1_000;
@@ -154,7 +148,6 @@ export function InstallDependencyDialog({
 	requirements: SystemRequirement[];
 	onRefetchRequirements: () => Promise<unknown> | void;
 }) {
-	const { t } = useTranslation();
 	const [selectedAgent, setSelectedAgent] = useState<AgentInstallTarget | null>(null);
 	const [isCheckingAgain, setIsCheckingAgain] = useState(false);
 	const [checkAgainError, setCheckAgainError] = useState<string | undefined>();
@@ -190,7 +183,7 @@ export function InstallDependencyDialog({
 		}
 	};
 
-	const title = harnessBlocking ? t("startup.blockedTitleAgent") : t("startup.blockedTitleDependency");
+	const title = harnessBlocking ? "No coding agent found" : "Missing dependency";
 	const opencodeV2Notice = selectedAgent === "opencode-v2" ? install.jobFor("opencode-v2")?.notice : undefined;
 
 	return (
@@ -204,35 +197,34 @@ export function InstallDependencyDialog({
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">{title}</DialogTitle>
 					<DialogDescription asChild>
-						<div className="text-control leading-4 text-settings-muted">{t("startup.blockedBody")}</div>
+						<div className="text-control leading-4 text-settings-muted">Orchestrator needs a few things on this machine before it can run sessions. Install what's missing below, or quit and finish setup yourself.</div>
 					</DialogDescription>
 				</div>
 
 				<div className={cn(settingsDialogBodyClass, "gap-5")}>
 					{gitBlocking && git ? (
-						<IssueSection label={requirementDisplayLabel(git, t)} detail={requirementDetailText(git, t)}>
-							<p className="text-caption leading-snug text-settings-muted">{t("startup.installGitInstructions")}</p>
+						<IssueSection label={requirementDisplayLabel(git)} detail={requirementDetailText(git)}>
+							<p className="text-caption leading-snug text-settings-muted">Install git from git-scm.com, then restart Orchestrator.</p>
 						</IssueSection>
 					) : null}
 
 					{tmuxBlocking && tmux ? (
-						<IssueSection label={requirementDisplayLabel(tmux, t)} detail={requirementDetailText(tmux, t)}>
+						<IssueSection label={requirementDisplayLabel(tmux)} detail={requirementDetailText(tmux)}>
 							<InstallAction
-								primaryLabel={t("startup.installTmux")}
+								primaryLabel="Install tmux"
 								disabled={install.running && install.target !== "tmux"}
 								job={install.jobFor("tmux")}
 								planChecked={install.inspectionFinished("tmux")}
 								error={install.target === "tmux" ? install.startError : undefined}
 								onInstall={() => void install.start("tmux")}
-								t={t}
 							/>
 						</IssueSection>
 					) : null}
 
 					{harnessBlocking && harness ? (
-						<IssueSection label={requirementDisplayLabel(harness, t)} detail={requirementDetailText(harness, t)}>
+						<IssueSection label={requirementDisplayLabel(harness)} detail={requirementDetailText(harness)}>
 							<RadioGroup.Root
-								aria-label={t("startup.chooseAgentAriaLabel")}
+								aria-label="Choose a coding agent to install"
 								className="mt-2 flex flex-col gap-1.5"
 								value={selectedAgent ?? ""}
 								onValueChange={(value) => setSelectedAgent(value as AgentInstallTarget)}
@@ -253,7 +245,7 @@ export function InstallDependencyDialog({
 										<span className="min-w-0">
 											<span className="block text-control font-medium text-settings-title">{option.label}</span>
 											<span className="block text-caption text-settings-muted">
-												{t(AGENT_INSTALL_DESCRIPTION_KEYS[option.target])}
+												{AGENT_INSTALL_DESCRIPTIONS[option.target]}
 											</span>
 										</span>
 									</RadioGroup.Item>
@@ -264,7 +256,7 @@ export function InstallDependencyDialog({
 							) : null}
 							<div className="mt-2">
 								<InstallAction
-									primaryLabel={t("startup.installSelected")}
+									primaryLabel="Install selected"
 									disabled={
 										!selectedAgent || (install.running && install.target !== selectedAgent)
 									}
@@ -272,7 +264,6 @@ export function InstallDependencyDialog({
 									planChecked={selectedAgent ? install.inspectionFinished(selectedAgent) : true}
 									error={selectedAgent && install.target === selectedAgent ? install.startError : undefined}
 									onInstall={() => selectedAgent && void install.start(selectedAgent)}
-									t={t}
 								/>
 							</div>
 						</IssueSection>
@@ -290,7 +281,7 @@ export function InstallDependencyDialog({
 						variant="secondary"
 						onClick={() => void window.ao?.menu?.action("app.quit")}
 					>
-						{t("startup.quit")}
+						Quit
 					</Button>
 					<Button
 						type="button"
@@ -298,7 +289,7 @@ export function InstallDependencyDialog({
 						disabled={isCheckingAgain || install.running}
 						onClick={() => void checkAgain()}
 					>
-						{isCheckingAgain ? t("startup.checkingAgain") : t("startup.checkAgain")}
+						{isCheckingAgain ? "Checking…" : "Check again"}
 					</Button>
 				</div>
 			</DialogContent>
@@ -336,7 +327,6 @@ export function InstallAction({
 	planChecked,
 	error,
 	onInstall,
-	t,
 }: {
 	primaryLabel: string;
 	disabled: boolean;
@@ -344,21 +334,20 @@ export function InstallAction({
 	planChecked: boolean;
 	error: string | undefined;
 	onInstall: () => void;
-	t: TFunction;
 }) {
 	const running = isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
 
 	if (!planChecked) {
-		return <p className="text-caption text-settings-muted">{t("startup.checkingInstallOptions")}</p>;
+		return <p className="text-caption text-settings-muted">Checking install options…</p>;
 	}
 
 	if (running) {
 		return (
 			<div className="flex flex-col gap-1.5">
 				<p className="text-caption text-settings-muted">
-					{job?.command ? t("startup.installingCommand", { command: job.command }) : t("startup.installingEllipsis")}
+					{job?.command ? `Installing — ${job.command}` : "Installing…"}
 				</p>
 				<div className="ao-install-progress" aria-hidden="true">
 					<div className="ao-install-progress__bar" />
@@ -371,7 +360,7 @@ export function InstallAction({
 		return (
 			<div className="flex flex-col gap-1.5">
 				{job.error ? <p className="text-caption text-settings-muted">{job.error}</p> : null}
-				{job.command ? <ManualCommand command={job.command} t={t} /> : null}
+				{job.command ? <ManualCommand command={job.command} /> : null}
 			</div>
 		);
 	}
@@ -385,7 +374,7 @@ export function InstallAction({
 				disabled={disabled}
 				onClick={onInstall}
 			>
-				{failed ? t("startup.retryPrefix", { label: primaryLabel }) : primaryLabel}
+				{failed ? `Retry: ${primaryLabel}` : primaryLabel}
 			</Button>
 			{error ? <p className="text-caption text-error">{error}</p> : null}
 			{failed ? (
@@ -402,7 +391,7 @@ export function InstallAction({
 	);
 }
 
-function ManualCommand({ command, t }: { command: string; t: TFunction }) {
+function ManualCommand({ command }: { command: string; }) {
 	const [copied, setCopied] = useState(false);
 	const resetTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -428,11 +417,11 @@ function ManualCommand({ command, t }: { command: string; t: TFunction }) {
 				type="button"
 				variant="secondary"
 				className="shrink-0"
-				aria-label={copied ? t("startup.commandCopied") : t("startup.copyCommand")}
+				aria-label={copied ? "Copied" : "Copy command"}
 				onClick={copy}
 			>
 				{copied ? <Check className="size-icon-sm" aria-hidden="true" /> : <Copy className="size-icon-sm" aria-hidden="true" />}
-				{copied ? t("startup.commandCopied") : t("startup.copyCommand")}
+				{copied ? "Copied" : "Copy command"}
 			</Button>
 		</div>
 	);

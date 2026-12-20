@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useUiStore } from "../stores/ui-store";
@@ -8,7 +7,6 @@ import { taskWorkflowKey } from "./useTaskWorkflow";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export function useSwitchToImplementation(session?: WorkspaceSession) {
-	const { t } = useTranslation();
 	const cache = useQueryClient();
 	const toast = useUiStore(state => state.showGlobalToast);
 	const change = useMutation({
@@ -26,9 +24,9 @@ export function useSwitchToImplementation(session?: WorkspaceSession) {
 		onSuccess: (task, { hostId, sessionId }) => {
 			cache.setQueryData(taskWorkflowKey(sessionId, hostId), task);
 			cache.setQueryData(["task-results", hostId, sessionId], task);
-			toast(t("taskPresentation.switched"), t("taskPresentation.reloadInstructions"));
+			toast("Switched to Implementation", "Stop and resume running agents to reload their instructions.");
 		},
-		onError: error => toast(t("taskPresentation.switchFailed"), error.message, "error"),
+		onError: error => toast("Could not switch to Implementation", error.message, "error"),
 		onSettled: (_, error, { hostId, sessionId }) => {
 			void cache.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 			if (error) void cache.invalidateQueries({ queryKey: taskWorkflowKey(sessionId, hostId) });
@@ -40,11 +38,11 @@ export function useSwitchToImplementation(session?: WorkspaceSession) {
 	const busy = session.hasActiveTaskAgent || session.activity?.state === "active" || session.activity?.state === "blocked" ||
 		session.provisionState === "provisioning" || session.taskCostLimitReached;
 	return {
-		label: t("taskPresentation.switchToImplementation"),
+		label: "Switch to Implementation",
 		disabled: Boolean(busy || change.isPending),
-		description: busy ? t("taskPresentation.switchWait") : undefined,
+		description: busy ? "Switch when all agents are idle and the task is active." : undefined,
 		onSelect: () => {
-			if (window.confirm(t("taskPresentation.switchConfirm", { title: session.title }))) {
+			if (window.confirm(`Switch “${session.title}” to Implementation? This is permanent. Your conversation, workspace and plan history stay here. PR reviews become available. Automatic actions stay off and no work starts.`)) {
 				change.mutate({ hostId, sessionId });
 			}
 		},

@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { ChatSelectionActions } from "./ChatSelectionActions";
-import { appI18n } from "../../i18n/instance";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isMacPlatform } from "../../lib/platform";
 
@@ -56,19 +55,16 @@ describe("chat selection actions", () => {
 		await act(async () => { expect(fireEvent.keyDown(viewport, { key: "l", ...primary })).toBe(false); });
 		expect(props.onAdd).toHaveBeenCalledTimes(3);
 	});
-	it("translates excerpt errors without dismissing the selected text", async () => {
+	it("shows excerpt errors without dismissing the selected text", async () => {
 		const props = setup();
-		props.onAdd.mockRejectedValue(new Error("chat.draft.excerptTextLimit"));
+		props.onAdd.mockRejectedValue(new Error("Selected text exceeds 24 KiB. Select a smaller excerpt."));
 		const view = render(<ChatSelectionActions {...props} />);
 		try {
 			await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add to chat" })));
 			expect(screen.getByRole("alert")).toHaveTextContent("Selected text exceeds 24 KiB");
-			await act(async () => { await appI18n.changeLanguage("fr"); });
-			expect(screen.getByRole("alert")).toHaveTextContent("Le texte sélectionné dépasse 24 Kio");
 			expect(props.onInvalid).not.toHaveBeenCalled();
 		} finally {
 			view.unmount();
-			await appI18n.changeLanguage("en");
 		}
 	});
 	it.each(["{Enter}", " "])("supports native keyboard activation with %s", async (key) => {

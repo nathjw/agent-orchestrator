@@ -19,7 +19,6 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import type { ConversationMessage } from "../../types/conversation";
-import { useTranslation } from "react-i18next";
 import { labelInlineImages } from "./messageAttachments";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from "../../../shared/browser-annotations";
 
@@ -122,16 +121,15 @@ function QueuedMessageRowContent({
 	dragHandleRef?: (element: HTMLButtonElement | null) => void;
 	dragHandleProps?: Record<string, unknown>;
 }) {
-	const { t } = useTranslation();
 	const annotations = message.origin === "human" ? null : parseBrowserAnnotationMessage(message.text);
 	// Lead with what the user wrote: page titles and counts alone leave two
 	// batches from the same page indistinguishable.
 	const annotationLabel = (item: ParsedBrowserAnnotationItem) =>
-		item.comment || (item.changes.length > 0 ? t("chat.automation.visualChanges", { count: item.changes.length }) : item.target);
+		item.comment || (item.changes.length > 0 ? (item.changes.length === 1 ? `${item.changes.length} visual change` : `${item.changes.length} visual changes`) : item.target);
 	const text = annotations
 		? [annotations.items[0] ? annotationLabel(annotations.items[0]) : annotations.pageTitle,
-			t("browser.annotationCount", { count: annotations.items.length })].join(" · ")
-		: labelInlineImages(message.text, (index) => t("chat.image.numbered", { index }));
+			(annotations.items.length === 1 ? `${annotations.items.length} annotation` : `${annotations.items.length} annotations`)].join(" · ")
+		: labelInlineImages(message.text, (index) => `Image ${index}`);
 	const tooltip = annotations
 		? [annotations.pageTitle, ...annotations.items.map((item) => `${item.number}. ${annotationLabel(item)}`)].join("\n")
 		: text;

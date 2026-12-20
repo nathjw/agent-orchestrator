@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { Loader2, MessageSquare, Pencil, Plus, TerminalSquare, Trash2 } from "@/components/app-icons";
 import { apiErrorMessage } from "../lib/api-client";
 import { useUiStore } from "../stores/ui-store";
@@ -72,14 +71,13 @@ export function CuesSettings(props: CuesSettingsProps) {
 }
 
 function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCreated, onCancel, hideCueActions = false }: CuesSettingsProps) {
-	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const cuesQuery = useProjectCuesQuery(projectId, !createOnly);
 	useEffect(() => {
 		if (!createOnly && cuesQuery.isError && !cuesQuery.isFetching) {
-			showGlobalToast(t("cues.loadFailed"), apiErrorMessage(cuesQuery.error, t("cues.loadFailed")), { tone: "error", dedupeKey: `cues.load.${projectId}` });
+			showGlobalToast("Could not load cues.", apiErrorMessage(cuesQuery.error, "Could not load cues."), { tone: "error", dedupeKey: `cues.load.${projectId}` });
 		}
-	}, [projectId, createOnly, cuesQuery.isError, cuesQuery.isFetching, cuesQuery.error, showGlobalToast, t]);
+	}, [projectId, createOnly, cuesQuery.isError, cuesQuery.isFetching, cuesQuery.error, showGlobalToast]);
 	const createMutation = useCreateCueMutation(projectId);
 	const updateMutation = useUpdateCueMutation(projectId);
 	const deleteMutation = useDeleteCueMutation(projectId);
@@ -120,7 +118,7 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 		if (formOpen === null || pending.current) return;
 		const trimmedName = draft.name.trim();
 		if (!trimmedName) {
-			setFormError(t("cues.nameRequired"));
+			setFormError("A cue needs a name.");
 			return;
 		}
 		const input: CueInput = {
@@ -134,13 +132,13 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 		}
 		const content = draft.type === "command" ? draft.command : draft.prompt;
 		if (!content.trim()) {
-			setFormError(t(draft.type === "command" ? "cues.commandRequired" : "cues.promptRequired"));
+			setFormError((draft.type === "command" ? "A command is required." : "A prompt is required."));
 			return;
 		}
 		const encoder = new TextEncoder();
-		for (const [value, limit, field] of [[trimmedName, CUE_LIMITS.name, t("cues.nameLabel")], [content, draft.type === "command" ? CUE_LIMITS.command : CUE_LIMITS.prompt, t(draft.type === "command" ? "cues.commandLabel" : "cues.agentLabel")]] as const) {
+		for (const [value, limit, field] of [[trimmedName, CUE_LIMITS.name, "Name"], [content, draft.type === "command" ? CUE_LIMITS.command : CUE_LIMITS.prompt, (draft.type === "command" ? "Command" : "Agent instruction")]] as const) {
 			if (encoder.encode(value).length > limit) {
-				setFormError(t("cues.fieldTooLong", { field, limit }));
+				setFormError(`${field} must be at most ${limit} UTF-8 bytes.`);
 				return;
 			}
 		}
@@ -159,7 +157,7 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 			else setFormOpen(null);
 		} catch (error) {
 			if (!mounted.current) return;
-			showGlobalToast(t("cues.saveFailed"), apiErrorMessage(error, t("cues.saveFailed")), "error");
+			showGlobalToast("Could not save the cue.", apiErrorMessage(error, "Could not save the cue."), "error");
 		} finally {
 			pending.current = false;
 			if (mounted.current) setSaving(false);
@@ -176,7 +174,7 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 			setDeletingCue(null);
 		} catch (error) {
 			if (!mounted.current) return;
-			showGlobalToast(t("cues.deleteFailed"), apiErrorMessage(error, t("cues.deleteFailed")), "error");
+			showGlobalToast("Could not delete the cue.", apiErrorMessage(error, "Could not delete the cue."), "error");
 		} finally {
 			pending.current = false;
 			if (mounted.current) setDeleting(false);
@@ -187,7 +185,7 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 		if (!cuesQuery.isFetchedAfterMount || cuesQuery.isFetching) {
 			// Hold the list's footprint while loading so nothing flashes before the real rows.
 			return (
-				<div className="project-settings-form" aria-busy="true" aria-label={t("cues.loading")}>
+				<div className="project-settings-form" aria-busy="true" aria-label="Loading cues…">
 					<section><div className="settings-grouped-rows flex w-full flex-col"><div className="settings-row-bar" /></div></section>
 				</div>
 			);
@@ -197,10 +195,10 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 				<div className="settings-grouped-rows flex w-full flex-col">
 					<div className="settings-row-bar">
 						<p role="alert" className="min-w-0 text-sm text-error">
-							{apiErrorMessage(cuesQuery.error, t("cues.loadFailed"))}
+							{apiErrorMessage(cuesQuery.error, "Could not load cues.")}
 						</p>
 						<Button type="button" variant="quiet" size="sm" onClick={() => void cuesQuery.refetch()}>
-							{t("cues.retry")}
+							Try again
 						</Button>
 					</div>
 				</div>
@@ -213,10 +211,10 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 					<section>
 						<div className="settings-grouped-rows flex w-full flex-col">
 							<div className="settings-row-bar">
-								<span className="text-sm leading-5 text-settings-label">{t("cues.empty")}</span>
+								<span className="text-sm leading-5 text-settings-label">No cues set up yet</span>
 								<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={openNew}>
 									<Plus aria-hidden="true" />
-									{t("cues.newCue")}
+									New cue
 								</Button>
 							</div>
 						</div>
@@ -236,7 +234,7 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 									<div className="min-w-0 flex-1">
 										<div className="flex items-baseline gap-2 text-sm leading-5 text-foreground">
 											<span className="truncate font-medium">{cue.name}</span>
-											<span className="shrink-0 text-xs text-settings-muted">{cueKind === "agent" ? t("cues.typeName.agent") : t("cues.typeName.command")}</span>
+											<span className="shrink-0 text-xs text-settings-muted">{cueKind === "agent" ? "Agent" : "Command"}</span>
 										</div>
 									</div>
 									{hideCueActions ? null : <div className="flex shrink-0 items-center gap-0.5">
@@ -246,8 +244,8 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 											size="icon-sm"
 											disabled={busy}
 											onClick={() => openEdit(cue)}
-											aria-label={t("cues.edit")}
-											title={t("cues.edit")}
+											aria-label="Edit"
+											title="Edit"
 											className="shrink-0"
 										>
 											<Pencil className="size-3.5" aria-hidden="true" />
@@ -258,8 +256,8 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 											size="icon-sm"
 											disabled={busy}
 											onClick={() => { if (!pending.current) { deleteMutation.reset(); setDeletingCue(cue); } }}
-											aria-label={t("cues.delete")}
-											title={t("cues.delete")}
+											aria-label="Delete"
+											title="Delete"
 											className="shrink-0"
 										>
 											<Trash2 className="size-3.5" aria-hidden="true" />
@@ -280,26 +278,26 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 		return <div className="flex flex-col gap-(--size-settings-section-inner-gap)">
 			<div className="flex flex-col gap-1.5">
 				<label htmlFor="cue-name" className="settings-field-label">
-					{t("cues.nameLabel")}
+					Name
 				</label>
 				<input
 					id="cue-name"
 					value={draft.name}
 					onChange={(event) => setDraft((d) => ({ ...d, name: event.target.value }))}
-					placeholder={t("cues.namePlaceholder")}
+					placeholder="Cue name"
 					className="settings-field-control h-(--size-settings-action-height) rounded-md!"
 					autoFocus
 				/>
 			</div>
 
 			<div className="flex flex-col gap-1.5">
-				<span className="settings-field-label">{t("cues.typeLabel")}</span>
+				<span className="settings-field-label">Type</span>
 				<SettingsOptionMenu
-					aria-label={t("cues.typeLabel")}
+					aria-label="Type"
 					value={draft.type}
 					options={[
-						{ value: "command", label: t("cues.typeName.command"), icon: <CueTypeIcon type="command" className="size-3! shrink-0 text-settings-muted" /> },
-						{ value: "agent", label: t("cues.typeName.agent"), icon: <CueTypeIcon type="agent" className="size-3! shrink-0 text-settings-muted" /> },
+						{ value: "command", label: "Command", icon: <CueTypeIcon type="command" className="size-3! shrink-0 text-settings-muted" /> },
+						{ value: "agent", label: "Agent", icon: <CueTypeIcon type="agent" className="size-3! shrink-0 text-settings-muted" /> },
 					]}
 					onChange={(type) => setDraft((current) => ({ ...current, type }))}
 					triggerClassName="w-fit self-start"
@@ -309,7 +307,7 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 
 			<div className="flex flex-col gap-1.5">
 				<label htmlFor={contentId} className="settings-field-label">
-					{t(command ? "cues.commandLabel" : "cues.agentLabel")}
+					{command ? "Command" : "Agent instruction"}
 				</label>
 				<textarea
 					id={contentId}
@@ -318,11 +316,10 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 						const value = event.target.value;
 						setDraft((d) => command ? { ...d, command: value } : { ...d, prompt: value });
 					}}
-					placeholder={t(command ? "cues.commandPlaceholder" : "cues.promptPlaceholder")}
+					placeholder={command ? "e.g. /status or npm test" : "e.g. Summarize what changed since the last commit"}
 					className="settings-field-control min-h-(--size-textarea-min) resize-none overflow-y-auto py-2.5 rounded-md! disabled:cursor-not-allowed disabled:opacity-50"
 				/>
 			</div>
-
 
 			{formError ? (
 				<p role="alert" className="text-caption leading-4 text-error">
@@ -336,24 +333,24 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 	const empty = !formOpen && !cuesQuery.isError && (!cuesQuery.isFetchedAfterMount || (cuesQuery.data ?? []).length === 0);
 	return (
 		<div className="flex flex-col gap-(--size-settings-section-inner-gap)">
-			<p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">{t("cues.settingsDescription")}</p>
+			<p className="px-(--settings-row-inset) text-sm leading-5 text-settings-muted">Save commands and agent prompts as reusable shortcuts for this project.</p>
 			<fieldset className="min-w-0" disabled={busy}>{formOpen ? createOnly ? renderForm() : <div className="settings-grouped-rows flex w-full flex-col"><div className="settings-content-row">{renderForm()}</div></div> : renderList()}</fieldset>
 			{empty ? null : (
 			<div className="flex items-center justify-end gap-2">
 				{formOpen ? (
 					<>
 						<Button type="button" variant="quiet" size="sm" disabled={saving} onClick={() => createOnly ? onCancel?.() : setFormOpen(null)}>
-							{t("cues.cancel")}
+							Cancel
 						</Button>
 						<Button type="button" size="sm" disabled={saving} onClick={() => void handleSave()}>
 							{saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
-							{formOpen === "new" ? t("cues.create") : t("cues.save")}
+							{formOpen === "new" ? "Create" : "Save"}
 						</Button>
 					</>
 				) : (
 					<Button type="button" size="sm" disabled={busy} onClick={openNew}>
 						<Plus aria-hidden="true" />
-						{t("cues.newCue")}
+						New cue
 					</Button>
 				)}
 			</div>
@@ -361,12 +358,12 @@ function ProjectCuesSettings({ projectId, onBusyChange, createOnly = false, onCr
 
 			<ConfirmDialog
 				open={deletingCue !== null}
-				title={t("cues.deleteTitle")}
-				description={deletingCue ? t("cues.deleteBody", { name: deletingCue.name }) : ""}
-				confirmLabel={t("cues.delete")}
+				title="Delete this cue?"
+				description={deletingCue ? `${deletingCue.name} will be removed. This cannot be undone.` : ""}
+				confirmLabel="Delete"
 				destructive
 				busy={deleting}
-				error={deleteMutation.isError ? apiErrorMessage(deleteMutation.error, t("cues.deleteFailed")) : null}
+				error={deleteMutation.isError ? apiErrorMessage(deleteMutation.error, "Could not delete the cue.") : null}
 				onConfirm={() => void handleDelete()}
 				onOpenChange={(nextOpen) => {
 					if (!nextOpen && !pending.current) setDeletingCue(null);
@@ -383,7 +380,6 @@ export function CreateCueDialog({ projectId, open, onOpenChange, onClosed }: {
 	onOpenChange: (open: boolean) => void;
 	onClosed?: () => void;
 }) {
-	const { t } = useTranslation();
 	const [busy, setBusy] = useState(false);
 	return (
 		<Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
@@ -394,8 +390,8 @@ export function CreateCueDialog({ projectId, open, onOpenChange, onClosed }: {
 					onClosed();
 				}}>
 				<DialogHeader className={`${settingsDialogHeaderClass} flex flex-row items-center justify-between`}>
-					<DialogTitle className="text-2xl font-bold text-foreground">{t("cues.newCue")}</DialogTitle>
-					<CloseButton aria-label={t("settings.close")} disabled={busy} onClick={() => onOpenChange(false)} />
+					<DialogTitle className="text-2xl font-bold text-foreground">New cue</DialogTitle>
+					<CloseButton aria-label="Close settings" disabled={busy} onClick={() => onOpenChange(false)} />
 				</DialogHeader>
 				{open ? <div className={settingsDialogBodyClass}>
 					<CuesSettings projectId={projectId} createOnly hideCueActions onBusyChange={setBusy}

@@ -45,7 +45,7 @@ function guidance(row: UpdateBlocker) {
 	}
 }
 
-const timestamp = new Intl.DateTimeFormat(undefined, {
+const timestamp = new Intl.DateTimeFormat("en", {
 	month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 }).format;
 

@@ -51,7 +51,7 @@ export function TaskUsageBadge({ hostId, projectId, sessionId }: { hostId?: stri
 						<Coins aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
 						<span>
 							≈
-							{new Intl.NumberFormat(undefined, {
+							{new Intl.NumberFormat("en", {
 								style: "currency",
 								currency: "USD",
 								minimumFractionDigits: 2,

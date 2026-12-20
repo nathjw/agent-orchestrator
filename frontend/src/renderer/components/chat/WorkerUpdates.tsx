@@ -11,7 +11,6 @@
 
 import { ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Split, Tag } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Trans, useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { PullRequestFacts, WorkspaceSession } from "../../types/workspace";
@@ -409,7 +408,6 @@ export function FromAgent({ item, queued, children, sessionId, apiBaseUrl }: {
  * way to open it.
  */
 export function Folded({ watch, children }: { watch: unknown; children: ReactNode }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [folds, setFolds] = useState(false);
 	const body = useRef<HTMLDivElement>(null);
@@ -436,7 +434,7 @@ export function Folded({ watch, children }: { watch: unknown; children: ReactNod
 					}}
 					className="mt-1 inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
 				>
-					{t(open ? "shell.showLess" : "shell.showMore")}
+					{open ? "Show less" : "Show more"}
 					<ChevronDown aria-hidden="true" className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-180")} />
 				</Pressable>
 			) : null}
@@ -446,12 +444,11 @@ export function Folded({ watch, children }: { watch: unknown; children: ReactNod
 
 /** A task-naming prompt and its rename, drawn as the one fact they produced. */
 export function TaskNamedLine({ title }: { title: string }) {
-	const { t } = useTranslation();
 	return (
 		<p className="flex h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground">
 			<Tag aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="min-w-0 truncate">
-				<Trans t={t} i18nKey="chat.taskNamed" values={{ title }} components={{ task: <span className="font-medium text-foreground" /> }} />
+				New task named <span className="font-medium text-foreground">{title}</span>
 			</span>
 		</p>
 	);

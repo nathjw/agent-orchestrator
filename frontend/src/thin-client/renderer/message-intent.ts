@@ -1,44 +1,43 @@
 import type { components } from "../../api/schema";
-import type { MessageKey } from "../../renderer/i18n/messages";
 
 type Metadata = components["schemas"]["MessageMetadata"];
 export interface IntentContent {
 	text: string;
 	/** Readable producer body; the original message may contain further detail. */
 	bodyText?: string;
-	label?: MessageKey;
-	explanation?: MessageKey;
+	label?: string;
+	explanation?: string;
 	diagnostic?: string;
 	attention?: boolean;
 	artifacts?: { path: string; href: string }[];
 	children?: { requestId: string; outcome?: string; sessionId?: string }[];
 	requestId?: string;
 }
-const outcomes: Record<string, MessageKey> = {
-	completed: "chat.intent.completed", failed: "chat.intent.failed", interrupted: "chat.intent.interrupted",
-	cancelled: "chat.intent.cancelled", delivery_unknown: "chat.intent.deliveryUnknown",
+const outcomes: Record<string, string> = {
+	completed: "Response finished", failed: "Response failed", interrupted: "Response interrupted",
+	cancelled: "Request cancelled", delivery_unknown: "Response delivery unconfirmed",
 };
-const reports: Record<string, MessageKey> = {
-	done: "chat.intent.done", needs_input: "chat.intent.needsInput", stuck: "chat.intent.stuck",
-	checkpoint: "chat.intent.checkpoint", information: "chat.messageRow.report",
+const reports: Record<string, string> = {
+	done: "Task reported complete", needs_input: "Needs your input", stuck: "Blocked",
+	checkpoint: "Checkpoint report", information: "Report",
 };
-const pauses: Record<string, MessageKey> = {
-	requested: "chat.pause.requested", acknowledged: "chat.pause.acknowledged", paused: "chat.pause.paused",
-	resuming: "chat.intent.releaseRequested", resumed: "chat.pause.resumed", cancelled: "chat.pause.cancelled",
+const pauses: Record<string, string> = {
+	requested: "Pause requested", acknowledged: "Pausing at checkpoint", paused: "Paused at checkpoint",
+	resuming: "Resume requested", resumed: "Resumed", cancelled: "Pause cancelled",
 };
-const lookup = (map: Record<string, MessageKey>, key: string, fallback: MessageKey) => Object.hasOwn(map, key) ? map[key] : fallback;
+const lookup = (map: Record<string, string>, key: string, fallback: string) => Object.hasOwn(map, key) ? map[key] : fallback;
 
 export function messageIntent(text: string, metadata?: Metadata | null, reportState?: string): IntentContent {
 	if (metadata && (metadata.version !== 1 || !["agent_message", "agent_progress", "worker_report", "work_result", "queue_notice", "pause_notice", "joined_request"].includes(metadata.sourceKind) || !["unknown", "request", "guidance", "decision_request", "answer", "progress", "report", "response_result", "combined_result", "task_start_request", "workflow_followup"].includes(metadata.intent))) return { text };
 	const source = metadata?.sourceKind;
 	const result = source === "work_result" ? metadata?.result : undefined;
 	const state = source === "worker_report" ? metadata?.reportState : reportState;
-	if (state) return { text: ["stuck", "needs_input"].includes(state) ? text : metadata?.summary?.trim() || text, label: lookup(reports, state, "chat.messageRow.report"), attention: ["stuck", "needs_input"].includes(state), explanation: state === "done" ? "chat.intent.reportClaim" : undefined };
+	if (state) return { text: ["stuck", "needs_input"].includes(state) ? text : metadata?.summary?.trim() || text, label: lookup(reports, state, "Report"), attention: ["stuck", "needs_input"].includes(state), explanation: state === "done" ? "Reported completion does not confirm task or PR completion." : undefined };
 	if (source === "work_result") {
 		const outcome = metadata?.requestedTurnOutcome ?? "unknown";
 		const body = result?.text ?? text;
 		return { text: body, bodyText: body,
-			label: lookup(outcomes, outcome, "chat.intent.outcomeUnknown"), explanation: outcome === "completed" ? "chat.intent.responseOnly" : undefined,
+			label: lookup(outcomes, outcome, "Outcome unavailable"), explanation: outcome === "completed" ? "This response ended; the wider task or PR may still need work." : undefined,
 			diagnostic: result?.diagnostic, attention: outcome !== "completed",
 			artifacts: result?.artifacts,
 			children: result?.children,
@@ -48,14 +47,14 @@ export function messageIntent(text: string, metadata?: Metadata | null, reportSt
 	if (pause) {
 		const { state, checkpoint, reason, continuation } = pause;
 		const body = [checkpoint, reason, continuation].filter(Boolean).join("\n");
-		return { text: body, bodyText: body, label: lookup(pauses, state, "chat.pause.title"), attention: state === "requested" };
+		return { text: body, bodyText: body, label: lookup(pauses, state, "Checkpoint pause"), attention: state === "requested" };
 	}
 	const workflow = source === "queue_notice" ? metadata?.workflow : undefined;
 	if (workflow) {
 		const body = [workflow.title, workflow.reason].filter(Boolean).join("\n") || metadata?.summary || text;
 		return { text: body, bodyText: body,
-			label: workflow.state === "started" ? "chat.intent.started" : workflow.state === "start_requested" ? "chat.intent.startRequested" : "chat.messageRow.followup",
-			explanation: workflow.state === "start_requested" ? "chat.intent.startOnly" : undefined };
+			label: workflow.state === "started" ? "Task started" : workflow.state === "start_requested" ? "Task start requested" : "Follow-up",
+			explanation: workflow.state === "start_requested" ? "This request does not confirm the task has started." : undefined };
 	}
 	if (metadata?.intent === "decision_request") {
 		const lines = text.split(/\n+/).filter(Boolean);

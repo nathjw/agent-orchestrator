@@ -4,6 +4,13 @@ import type { ApprovalMode } from "../../renderer/types/conversation";
 
 export type SessionDefaults = { harness: string; model: string; mode: string; effort: string; approvalMode: ApprovalMode };
 export type StarterPrompt = { label: string; prompt: string };
+export const defaultStarterPrompts: StarterPrompt[] = [
+	{ label: "Review my changes", prompt: "Review my recent changes for bugs" },
+	{ label: "Add tests", prompt: "Add tests for the code I am working on" },
+	{ label: "Trace a request", prompt: "Walk me through how a request flows through this code" },
+	{ label: "Simplify my code", prompt: "Clean up and simplify the code I am working on" },
+];
+
 const changed = "ao:thin-session-preferences";
 const sessionKey = (hostId: string) => `ao.thin.session-defaults.${hostId}`;
 const promptsKey = "ao.thin.starter-prompts.v1";

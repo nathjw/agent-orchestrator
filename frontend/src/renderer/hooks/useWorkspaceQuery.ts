@@ -1,7 +1,6 @@
 import { useQueries, useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
@@ -12,7 +11,6 @@ import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "../lib/remote-hosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
 import { applyOptimisticProjectRemovals, optimisticProjectRemovalsVersion, subscribeOptimisticProjectRemovals } from "./optimistic-project-removals";
-import { appI18n } from "../i18n";
 import {
 	type PRState,
 	type PullRequestFacts,
@@ -30,7 +28,7 @@ import {
 } from "../types/workspace";
 
 function standaloneWorkspaceName(): string {
-	return appI18n.t("standalone.workspaceName");
+	return "Sessions";
 }
 
 function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRequestFacts {
@@ -304,15 +302,15 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 	// Every render of the shell would otherwise hand out new lists, which
 	// re-renders the sidebar and its rows even with no remote hosts. Rebuild
 	// them only when something the mapping reads changed: a host's data, a
-	// pending unpin, the language (the Scratchpad name), an in-flight kill or
+	// pending unpin, an in-flight kill or
 	// project removal (a remote row hides at once).
-	const language = useTranslation().i18n.language;
+
 	const killVersion = useSyncExternalStore(subscribeOptimisticSessionKills, optimisticSessionKillsVersion);
 	const removalVersion = useSyncExternalStore(subscribeOptimisticProjectRemovals, optimisticProjectRemovalsVersion);
 	const dataInputs = useStableArray([
 		hostIds,
 		unpins,
-		language,
+
 		killVersion,
 		removalVersion,
 		...projects.map((query) => query.data),
@@ -323,7 +321,7 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 			? toRemoteWorkspaces(hostId, projects[index].data, sessions[index]?.data ?? []).map((workspace) => withRemoteUnpins(workspace, unpins))
 			: []),
 		// dataInputs holds every value read here, including the ones the mapping
-		// reads outside React (the language, in-flight kills and removals).
+		// reads outside React (in-flight kills and removals).
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[dataInputs],
 	);

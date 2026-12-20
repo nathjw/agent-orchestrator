@@ -1,12 +1,11 @@
 import type { AoBridge } from "../../shared/renderer-bridge";
-import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
+import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-settings";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 
-
 const fallbackBridge = ({
 		triage: {
-			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
+			launch: async () => ({ ok: false, error: "desktop-required" as const }),
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",

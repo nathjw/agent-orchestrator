@@ -12,7 +12,6 @@ import {
 import {
 	PRCardStatusSummary,
 	PRSummaryMeta,
-	type CountNounLabel,
 } from "./PRSummaryDisplay";
 import type {
 	PRCardPresentation,
@@ -326,7 +325,6 @@ const prStateTone: Record<InspectorPullRequestState, string> = {
 
 export function InspectorPullRequestCardView({
 	compact = false,
-	countNounLabel,
 	description,
 	details,
 	externalIcon,
@@ -345,7 +343,6 @@ export function InspectorPullRequestCardView({
 	 * dropdown for the facts that decide the merge instead of every status row.
 	 */
 	compact?: boolean;
-	countNounLabel: CountNounLabel;
 	/** The PR body, shown under the number and state, before the branches. */
 	description?: ReactNode;
 	/** Shown under the author and diff stats, such as labels and requested reviewers. */
@@ -406,7 +403,6 @@ export function InspectorPullRequestCardView({
 			{description}
 			<PRSummaryMeta
 				className="mt-1.5"
-				countNounLabel={countNounLabel}
 				externalLink={ExternalLink}
 				inline={compact}
 				pr={pr}

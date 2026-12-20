@@ -54,47 +54,6 @@ export function isKanbanColumn(value: string): value is KanbanColumn {
 	return KANBAN_COLUMNS.some((column) => column === value);
 }
 
-export const DISPLAY_STATUSES = [
-	"Working",
-	"Blocked",
-	"Needs input",
-	"Exited",
-	"No signal",
-	"Interrupted",
-	"Idle",
-	"Fixing CI failures",
-	"Addressing comments",
-	"Review scheduled",
-	"Reviewing",
-	"Retrying review",
-	"Draft",
-	"Awaiting review",
-	"Review failed",
-	"Review cancelled",
-	"CI failing",
-	"Merge conflicts",
-	"Commented",
-	"Changes requested",
-	"Mergeable",
-	"Approved",
-	"Merged",
-	"Closed without merge",
-	"Terminated",
-] as const;
-
-/**
- * The daemon's phrase for what is happening inside a session's
- * {@link KanbanColumn} right now. The wire value is already an English phrase.
- * {@link isDisplayStatus} narrows it to this known set so
- * `getDisplayStatusLabel` can look up a locale string instead of printing that
- * English text unconditionally.
- */
-export type DisplayStatus = (typeof DISPLAY_STATUSES)[number];
-
-export function isDisplayStatus(value: string): value is DisplayStatus {
-	return DISPLAY_STATUSES.some((status) => status === value);
-}
-
 export type SessionStatusModel = {
 	status: SessionStatus;
 };

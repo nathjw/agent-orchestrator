@@ -1,6 +1,5 @@
 import { Fragment, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { useSuppressStrayFocusRing } from "../../hooks/useSuppressStrayFocusRing";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -66,7 +65,6 @@ export function SettingsOptionMenu<T extends string>({
 	onCloseAutoFocus?: (event: Event) => void;
 	"aria-label": string;
 }) {
-	const { t } = useTranslation();
 	const [search, setSearch] = useState("");
 	const [menuOpen, setMenuOpen] = useState(false);
 	const selected = options.find((option) => option.value === value);
@@ -122,10 +120,10 @@ export function SettingsOptionMenu<T extends string>({
 					<div className="shrink-0 p-1" onKeyDown={(event) => event.stopPropagation()}>
 						<input
 							type="search"
-							aria-label={t("settings.options.searchAria", { label: ariaLabel.toLocaleLowerCase() })}
+							aria-label={`Search ${ariaLabel.toLocaleLowerCase()}`}
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
-							placeholder={searchPlaceholder ?? t("settings.options.searchPlaceholder")}
+							placeholder={searchPlaceholder ?? "Search options"}
 							className="menu-search-input"
 						/>
 					</div>
@@ -148,15 +146,13 @@ export function SettingsOptionMenu<T extends string>({
 								onFocus={menuOpen && onHighlight ? () => onHighlight(option.value) : undefined}
 								// Hovering off the options (or into the search box) ends the
 								// preview; moving to another option hands it straight over.
-								onBlur={
-									onHighlight
+								onBlur={onHighlight
 										? (event) => {
 												const next = event.relatedTarget;
 												if (next instanceof Element && next.closest('[role="menuitem"]')) return;
 												onHighlight(null);
 											}
-										: undefined
-								}
+										: undefined}
 								className={cn(
 									SETTINGS_MENU_ITEM,
 									option.value === value && "bg-interactive-active text-foreground",
@@ -175,7 +171,7 @@ export function SettingsOptionMenu<T extends string>({
 							</Fragment>
 						))}
 						{visibleOptions.length === 0 && (
-							<p className="px-2 py-1.5 text-xs text-settings-muted">{emptyLabel ?? t("settings.options.noMatches")}</p>
+							<p className="px-2 py-1.5 text-xs text-settings-muted">{emptyLabel ?? "No matching options."}</p>
 						)}
 					</div>
 				</div>

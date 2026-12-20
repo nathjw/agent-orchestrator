@@ -12,7 +12,6 @@ import {
 } from "react";
 import { agentLabel } from "@aoagents/product-ui";
 import { GripVertical, X } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { beginPaneTabDrag } from "../lib/pane-drag";
 import { MIN_PANE_PX, ratioVar, type CssDivider } from "../lib/pane-split";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../lib/terminal-font-size";
@@ -210,7 +209,6 @@ export function SplitDivider({
 	divider: CssDivider;
 	onResize: (path: string, ratio: number) => void;
 }) {
-	const { t } = useTranslation();
 	const row = divider.dir === "row";
 	const dragRef = useRef<{ frame: number | null; ratio: number } | null>(null);
 	useEffect(() => () => {
@@ -269,7 +267,7 @@ export function SplitDivider({
 	};
 	return (
 		<div
-			aria-label={t("splitPane.resize")}
+			aria-label="Resize split"
 			aria-orientation={row ? "vertical" : "horizontal"}
 			aria-valuemax={100}
 			aria-valuemin={0}
@@ -341,7 +339,6 @@ export function SplitPaneHeader({
 	/** The header was pressed: the pane should take keyboard focus. */
 	onPress?: () => void;
 }) {
-	const { t } = useTranslation();
 	useShellAgentStream(Boolean(member.agentHandleId));
 	const agents = useShellAgentStore((state) => state.agents);
 	const shown = withMemberAgent(member, agents);
@@ -361,7 +358,7 @@ export function SplitPaneHeader({
 				beginPaneTabDrag(event, member.key, event.currentTarget, undefined, { immediate: true });
 			}}
 			style={style}
-			title={t("splitPane.dragHint", { name: shown.label })}
+			title={`Drag ${shown.label} to move it`}
 		>
 			<span
 				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-none"
@@ -374,7 +371,7 @@ export function SplitPaneHeader({
 			<span className="min-w-1 flex-1" />
 			{closable ? (
 				<Pressable
-					aria-label={t("splitPane.closePane", { name: shown.label })}
+					aria-label={`Close ${shown.label}`}
 					className={cn(terminalTabActionClassName, "shrink-0")}
 					onClick={(event) => {
 						event.stopPropagation();
@@ -410,7 +407,6 @@ export function SplitGroupTab({
 	members: SplitGroupMember[];
 	menu: TabMenuSpec & { kind: "group" };
 }) {
-	const { t } = useTranslation();
 	// A shell in a split has no strip tab of its own, so the group tab keeps
 	// the agent watch open and shows the agent as that tab would.
 	useShellAgentStream(members.some((member) => member.agentHandleId));
@@ -418,7 +414,7 @@ export function SplitGroupTab({
 	const shown = members.map((member) => withMemberAgent(member, agents));
 	const frame = (
 		<span
-			aria-label={t("splitPane.group", { names: shown.map((member) => member.label).join(", ") })}
+			aria-label={`Split: ${shown.map((member) => member.label).join(", ")}`}
 			className={cn(
 				"group relative inline-flex h-full shrink-0 self-stretch items-stretch border-r border-border",
 				active ? "bg-overlay text-foreground" : "text-passive hover:bg-raised",
@@ -432,7 +428,7 @@ export function SplitGroupTab({
 			{shown.map((member, index) => {
 				const focused = member.key === focusedKey;
 				// The aria-label hides the badge's own text, so it names the agent's state too.
-				const stateLabel = member.agent ? shellAgentStateLabel(t, member.agent, false) : undefined;
+				const stateLabel = member.agent ? shellAgentStateLabel(member.agent, false) : undefined;
 				const segment = (
 					<Pressable
 						aria-label={stateLabel ? `${member.label} · ${stateLabel}` : member.label}
@@ -488,7 +484,7 @@ export function SplitGroupTab({
 									data-terminal-tab-action
 								>
 									<Pressable
-										aria-label={t("splitPane.closePane", { name: member.label })}
+										aria-label={`Close ${member.label}`}
 										className={terminalTabActionClassName}
 										onClick={(event) => {
 											event.stopPropagation();

@@ -1,7 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
@@ -53,15 +51,13 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 
 export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex" };
 
-type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken", options?: { provider: string }) => string;
-
 /** An account's name: its email. A Claude login without one is a
  * CLAUDE_CODE_OAUTH_TOKEN login, which reports no identity. */
-export function agentAccountName(account: Pick<AgentAccount, "email" | "provider"> & { signedIn?: boolean }, t: AccountNameT): string {
+export function agentAccountName(account: Pick<AgentAccount, "email" | "provider"> & { signedIn?: boolean }): string {
 	if (account.email) return account.email;
 	return account.provider === "claude" && account.signedIn
-		? t("settings.agentAccounts.oauthToken")
-		: t("settings.agentAccounts.cliLoginOf", { provider: agentAccountProviderNames[account.provider] });
+		? "OAuth token"
+		: `${agentAccountProviderNames[account.provider]} CLI login`;
 }
 
 export function withoutSameLogins<T extends Pick<AgentAccount, "id" | "sameLoginAs">>(accounts: T[], keepId?: string): T[] {
@@ -70,8 +66,8 @@ export function withoutSameLogins<T extends Pick<AgentAccount, "id" | "sameLogin
 	return accounts.filter((account) => account.id === keepId || !twinOf(account));
 }
 
-export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName"> & { signedIn?: boolean }, peers: readonly Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">[], t: AccountNameT): string {
-	const name = agentAccountName(account, t);
+export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName"> & { signedIn?: boolean }, peers: readonly Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">[]): string {
+	const name = agentAccountName(account);
 	const email = account.email?.toLowerCase();
 	const orgKnown = (peer: Pick<AgentAccount, "orgId" | "orgName">) => Boolean(peer.orgId || peer.orgName);
 	const twins = email ? peers.filter((peer) => peer.id !== account.id && peer.email?.toLowerCase() === email && orgKnown(peer) === orgKnown(account)) : [];
@@ -81,7 +77,7 @@ export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "
 	const parts = [name];
 	if (otherOrgs.length > 0 && account.orgName) parts.push(account.orgName);
 	if (account.orgId && otherOrgs.some((twin) => (twin.orgName ?? "") === (account.orgName ?? ""))) parts.push(account.orgId.slice(0, 8));
-	if (account.device && twins.some((twin) => org(twin) === org(account))) parts.push(t("settings.agentAccounts.cliLoginOf", { provider: agentAccountProviderNames[account.provider] }));
+	if (account.device && twins.some((twin) => org(twin) === org(account))) parts.push(`${agentAccountProviderNames[account.provider]} CLI login`);
 	return parts.join(" · ");
 }
 
@@ -90,27 +86,26 @@ export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "
  * clears on a later check. */
 export type AgentAccountProblem = { text: string; detail: string | null; actionable: boolean };
 
-export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "problemKind" | "provider">, t: TFunction): AgentAccountProblem | null {
+export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "problemKind" | "provider">): AgentAccountProblem | null {
 	const detail = account.problem?.trim() || null;
 	if (!account.problemKind) return null;
 	const provider = agentAccountProviderNames[account.provider];
 	switch (account.problemKind) {
-		case "slow": return { text: t("settings.agentAccounts.problem.slow", { provider }), detail, actionable: false };
-		case "rate_limited": return { text: t("settings.agentAccounts.problem.rateLimited", { provider }), detail, actionable: false };
-		case "cli_missing": return { text: t("settings.agentAccounts.problem.cliMissing", { provider }), detail, actionable: true };
-		case "other_login": return { text: t("settings.agentAccounts.problem.otherLogin"), detail, actionable: true };
-		case "other_org": return { text: t("settings.agentAccounts.problem.otherOrg"), detail, actionable: true };
-		default: return { text: t("settings.agentAccounts.problem.unavailable"), detail, actionable: false };
+		case "slow": return { text: `${provider} took too long to report its limits. Trying again shortly.`, detail, actionable: false };
+		case "rate_limited": return { text: `${provider} is limiting how often its limits can be checked. Trying again later.`, detail, actionable: false };
+		case "cli_missing": return { text: `${provider} isn't installed, so its limits can't be checked.`, detail, actionable: true };
+		case "other_login": return { text: "This account's folder is now signed in to a different login. Sign in again to use it.", detail, actionable: true };
+		case "other_org": return { text: "This account's folder is now signed in to a different organization. Sign in again to use it.", detail, actionable: true };
+		default: return { text: "Couldn't check limits right now. Trying again shortly.", detail, actionable: false };
 	}
 }
 
 /** Names an account by id in status text, such as "Moved from … to …". */
 export function useAgentAccountLabel(enabled = true, hostId?: HostId) {
-	const { t } = useTranslation();
 	const accounts = useAgentAccounts(enabled, hostId);
 	return (id: string | undefined) => {
 		const account = accounts.data?.find((candidate) => candidate.id === id);
-		return account ? agentAccountName(account, t) : t("settings.agentAccounts.removedAccount");
+		return account ? agentAccountName(account) : "a removed account";
 	};
 }
 

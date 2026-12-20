@@ -1,5 +1,4 @@
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
-import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -258,7 +257,6 @@ describe("send keys", () => {
 		await waitFor(() => expect(getChatDraftBoundaries(sessionId)).toContain("pending-attachments"));
 		expect(screen.getByRole("button", { name: "Cancel attaching slow.txt" })).toBeInTheDocument();
 	});
-
 
 	it("lays attachments beside annotations and clears only annotation references", async () => {
 		const sessionId = "composer-shared-attachment-row";
@@ -533,7 +531,6 @@ describe("send keys", () => {
 		await user.hover(send);
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("Enter to send");
 	});
-
 
 	it("keeps a taller resting field for the redesigned composer", () => {
 		const { field } = renderComposer();
@@ -840,7 +837,6 @@ describe("send keys", () => {
 			vi.useRealTimers();
 		}
 	});
-
 
  it("keeps a file annotation out of prompt text and sends its captured rows durably", async () => {
   const sessionId = "composer-file-annotation";
@@ -1787,7 +1783,6 @@ describe("steering", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 
-
 	it("steers on Ctrl+Enter, so the chord exists off macOS too", async () => {
 		const { onSend, onSteer, field } = renderSteerable();
 
@@ -2532,8 +2527,6 @@ describe("attachments", () => {
 		]);
 	});
 
-
-
 	// A send whose answer was lost retains its identity and files across remounts.
 	it("retries a pending send with the same identity and files after remounting", async () => {
 		const sessionId = "composer-files-pending-retry";
@@ -3054,8 +3047,7 @@ describe("attachments", () => {
 				onStageAttachments={() =>
 					new Promise<string[]>((resolve) => {
 						finishStaging = resolve;
-					})
-				}
+					})}
 			/>,
 		);
 		try {
@@ -3352,8 +3344,8 @@ describe("unavailable states", () => {
 	});
 });
 
-it("keeps oversized excerpt sends in the draft and translates the error", async () => {
-	const sessionId = "composer-excerpt-size-localized";
+it("keeps oversized excerpt sends in the draft and shows the error", async () => {
+	const sessionId = "composer-excerpt-size";
 	const refs = [{ id: "large", conversationId: "c", messageId: "m", revision: 1, text: "文".repeat(8200), role: "assistant" as const }];
 	writeChatExcerptReferences(sessionId, refs);
 	const onSend = vi.fn();
@@ -3363,30 +3355,24 @@ it("keeps oversized excerpt sends in the draft and translates the error", async 
 		await typeInComposer(field, "explain this");
 		fireEvent.keyDown(field, { key: "Enter" });
 		expect(await screen.findByRole("alert")).toHaveTextContent("Selected text exceeds 24 KiB");
-		await act(async () => { await appI18n.changeLanguage("fr"); });
-		expect(screen.getByRole("alert")).toHaveTextContent("Le texte sélectionné dépasse 24 Kio");
 		expect(onSend).not.toHaveBeenCalled();
 		expect(readChatSessionDraft(sessionId).composer).toMatchObject({ text: "explain this", excerpts: refs });
 		expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined();
 	} finally {
 		view.unmount();
-		await appI18n.changeLanguage("en");
 	}
 });
 
-it("shows restored composer recovery notices and actions in the selected language", async () => {
-	const sessionId = "composer-localized-recovery";
+it("shows restored composer recovery notices and actions", async () => {
+	const sessionId = "composer-recovery";
 	prepareChatComposerDelivery(sessionId, { kind: "send", composerText: "bonjour", attachments: [], requestText: "bonjour", clientMessageId: "fr-recovery" });
 	const view = render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={vi.fn()} />);
 	try {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Message delivery wasn’t confirmed");
-		await act(async () => { await appI18n.changeLanguage("fr"); });
-		expect(await screen.findByRole("alert")).toHaveTextContent("La livraison du message n’a pas été confirmée");
-		expect(screen.getByRole("button", { name: "Réessayer sans risque de doublon" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled();
 		expect(getChatDraftBoundaries(sessionId)).toEqual([]);
 	} finally {
 		view.unmount();
-		await appI18n.changeLanguage("en");
 	}
 });
 
@@ -3544,7 +3530,6 @@ it("does not dispatch a restored image after its session incarnation was replace
 		reader.mockRestore();
 	}
 });
-
 
 it.each([
 	{ name: "local", draftSessionId: "composer-restored-thumbnail" },
@@ -3768,7 +3753,6 @@ describe("unsent message strip", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 });
-
 
 it("accepts the 25th mixed annotation and refuses the 26th file selection", async () => {
  const sessionId = "annotation-count-selection";

@@ -1,6 +1,5 @@
 import { Loader2, Paperclip } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { markdownCodeRanges } from "../lib/markdown-code";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -107,7 +106,6 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 	roomy?: boolean;
 	submitLabel: string;
 }) {
-	const { t } = useTranslation();
 	const [value, setValue] = useState(initial);
 	// The files the text links, by the number in their link.
 	const [files, setFiles] = useState<ReadonlyMap<number, File>>(() => new Map());
@@ -136,10 +134,10 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 			element.setSelectionRange(next.selectionStart, next.selectionEnd);
 		});
 	};
-	const bold = () => apply((v, s, e) => wrapSelection(v, s, e, "**", t("pr.comments.format.boldPlaceholder")));
-	const italic = () => apply((v, s, e) => wrapSelection(v, s, e, "_", t("pr.comments.format.italicPlaceholder")));
-	const code = () => apply((v, s, e) => (v.slice(s, e).includes("\n") ? wrapSelection(v, s, e, "\n```\n", "") : wrapSelection(v, s, e, "`", t("pr.comments.format.codePlaceholder"))));
-	const link = () => apply((v, s, e) => insertLink(v, s, e, t("pr.comments.format.linkPlaceholder")));
+	const bold = () => apply((v, s, e) => wrapSelection(v, s, e, "**", "bold text"));
+	const italic = () => apply((v, s, e) => wrapSelection(v, s, e, "_", "italic text"));
+	const code = () => apply((v, s, e) => (v.slice(s, e).includes("\n") ? wrapSelection(v, s, e, "\n```\n", "") : wrapSelection(v, s, e, "`", "code")));
+	const link = () => apply((v, s, e) => insertLink(v, s, e, "link text"));
 
 	// Set before the first await, so a second click or ⌘↵ can't post twice
 	// while the parent is still asking or posting.
@@ -161,15 +159,15 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 		const accepted: File[] = [];
 		for (const file of picked) {
 			if (count >= PR_ATTACHMENTS_MAX_FILES) {
-				setUploadError(t("pr.comments.attach.tooMany", { count: PR_ATTACHMENTS_MAX_FILES }));
+				setUploadError(`A comment can have up to ${PR_ATTACHMENTS_MAX_FILES} files.`);
 				break;
 			}
 			if (file.size > PR_ATTACHMENT_MAX_BYTES) {
-				setUploadError(t("pr.comments.attach.tooLarge", { name: file.name }));
+				setUploadError(`${file.name} is larger than 10 MB.`);
 				continue;
 			}
 			if (total + file.size > PR_ATTACHMENTS_TOTAL_MAX_BYTES) {
-				setUploadError(t("pr.comments.attach.tooLargeTotal"));
+				setUploadError("A comment's files can be 25 MB together.");
 				continue;
 			}
 			total += file.size;
@@ -285,12 +283,12 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 							{submitLabel}
 						</Button>
 						{attachments ? (
-							<button className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50" aria-disabled={attachments.blockedReason ? true : undefined} disabled={posting} onClick={() => (attachments.blockedReason ? setUploadError(attachments.blockedReason) : fileRef.current?.click())} onMouseDown={(event) => event.preventDefault()} title={attachments.blockedReason ?? t("pr.comments.simpleHint")} type="button">
+							<button className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50" aria-disabled={attachments.blockedReason ? true : undefined} disabled={posting} onClick={() => (attachments.blockedReason ? setUploadError(attachments.blockedReason) : fileRef.current?.click())} onMouseDown={(event) => event.preventDefault()} title={attachments.blockedReason ?? "Paste or drop images · ⌘↵ to post"} type="button">
 								<Paperclip aria-hidden="true" className="size-icon-xs" />
-								{t("pr.comments.attach.short")}
+								Attach
 							</button>
 						) : null}
-						{onCancel || value ? <Button className="h-7 rounded-full px-2.5 text-xs" disabled={posting} onClick={clear} onMouseDown={(event) => event.preventDefault()} size="sm" type="button" variant="ghost">{t("pr.comments.cancel")}</Button> : null}
+						{onCancel || value ? <Button className="h-7 rounded-full px-2.5 text-xs" disabled={posting} onClick={clear} onMouseDown={(event) => event.preventDefault()} size="sm" type="button" variant="ghost">Cancel</Button> : null}
 					</div>
 				</div>
 			</div>

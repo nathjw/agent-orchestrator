@@ -17,7 +17,6 @@ import { TimelineRow } from "./TimelineTimestamp";
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { ActivityTransition, ResponseSpinner } from "./ChatTimelineItems";
@@ -68,7 +67,6 @@ export function SubagentTeam({
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const openSubagent = useContext(OpenSubagentContext);
 	const agents = useMemo(
@@ -125,7 +123,7 @@ export function SubagentTeam({
 				</span>
 				<span className="flex min-w-0 items-baseline gap-2">
 					<span className="shrink-0 text-xs font-medium text-foreground/85 group-hover/run:text-foreground">
-						{t("chat.subagent.count", { count: agents.length })}
+						{agents.length === 1 ? `${agents.length} subagent` : `${agents.length} subagents`}
 					</span>
 					<TeamSummary counts={counts} />
 				</span>
@@ -204,19 +202,18 @@ function countStates(agents: readonly Subagent[]): StateCounts {
 
 /** "2 working · 1 done": only the states someone is in, working first, adding up to the team. */
 function TeamSummary({ counts }: { counts: StateCounts }) {
-	const { t } = useTranslation();
 	const parts: { key: string; text: string; className: string }[] = [];
 	if (counts.done) {
-		parts.push({ key: "done", text: t("chat.subagent.summary.done", { count: counts.done }), className: "text-muted-foreground" });
+		parts.push({ key: "done", text: `${counts.done} done`, className: "text-muted-foreground" });
 	}
 	if (counts.failed) {
-		parts.push({ key: "failed", text: t("chat.subagent.summary.failed", { count: counts.failed }), className: "text-destructive" });
+		parts.push({ key: "failed", text: `${counts.failed} failed`, className: "text-destructive" });
 	}
 	if (counts.stopped) {
-		parts.push({ key: "stopped", text: t("chat.subagent.summary.stopped", { count: counts.stopped }), className: "text-muted-foreground/70" });
+		parts.push({ key: "stopped", text: `${counts.stopped} stopped`, className: "text-muted-foreground/70" });
 	}
 	if (counts.unknown) {
-		parts.push({ key: "unknown", text: t("chat.subagent.summary.unknown", { count: counts.unknown }), className: "text-muted-foreground/70" });
+		parts.push({ key: "unknown", text: `${counts.unknown} no report`, className: "text-muted-foreground/70" });
 	}
 	if (parts.length === 0) return null;
 	return (
@@ -385,12 +382,11 @@ export function SubagentAvatar({ harness, state, centered = false }: { harness?:
  * check on every row is noise. Screen readers still hear it.
  */
 export function StateGlyph({ state }: { state: SubagentState }) {
-	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	let glyph: ReactNode;
 	if (state === "working") {
 		glyph = (
-			<span role="img" aria-label={t("chat.subagent.state.working")} className="flex">
+			<span role="img" aria-label="Working" className="flex">
 				<ResponseSpinner />
 			</span>
 		);
@@ -398,21 +394,21 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 		glyph = undefined;
 	} else if (state === "failed") {
 		glyph = (
-			<span className="text-caption text-destructive">{t("chat.subagent.state.failed")}</span>
+			<span className="text-caption text-destructive">Failed</span>
 		);
 	} else if (state === "stopped") {
 		glyph = (
 			<span className="flex items-center gap-1 text-caption text-muted-foreground/70">
 				<Square aria-hidden="true" className="size-2.5" />
-				{t("chat.subagent.state.stopped")}
+				Stopped
 			</span>
 		);
 	} else {
-		glyph = <span className="text-caption text-muted-foreground/70">{t("chat.subagent.state.unknown")}</span>;
+		glyph = <span className="text-caption text-muted-foreground/70">No report</span>;
 	}
 	return (
 		<>
-			{state === "done" ? <span className="sr-only">{t("chat.subagent.state.done")}</span> : null}
+			{state === "done" ? <span className="sr-only">Done</span> : null}
 			{/* Stays mounted when the slot empties, so the spinner still fades out. */}
 			<AnimatePresence initial={false} mode="popLayout">
 				{glyph ? (
@@ -434,7 +430,6 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 
 /** The one line under the name: the report once it is in, otherwise the latest step. */
 function SubagentLineText({ agent }: { agent: Subagent }) {
-	const { t } = useTranslation();
 	let text: ReactNode;
 	let value: string;
 	if (agent.state === "failed" && agent.error) {
@@ -449,13 +444,13 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 		if (line.kind === "starting") {
 			// Only a child still at work is starting; one that ended before any step says so.
 			if (agent.state !== "working") value = "empty";
-			text = t(agent.state === "working" ? "chat.subagent.line.starting" : "chat.subagent.empty");
+			text = (agent.state === "working" ? "Starting" : "No steps recorded");
 		} else if (line.kind === "said") text = line.text;
 		else if (line.kind === "tool") text = line.name;
 		else {
 			const verb = line.kind === "command"
-				? t(line.running ? "chat.subagent.line.running" : "chat.subagent.line.ran")
-				: t(line.running ? "chat.subagent.line.editing" : "chat.subagent.line.edited");
+				? (line.running ? "Running" : "Ran")
+				: (line.running ? "Editing" : "Edited");
 			text = (
 				<>
 					{verb}{" "}

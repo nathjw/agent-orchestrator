@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Loader2 } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { agentLabel } from "../lib/agent-options";
@@ -74,7 +73,6 @@ export function SessionImportDialog() {
 }
 
 export function useImportRun(onDone: (results: ImportResult[]) => void, onImporting?: (importing: boolean) => void) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [importing, setImporting] = useState(false);
 	const [error, setError] = useState<string>();
@@ -92,11 +90,11 @@ export function useImportRun(onDone: (results: ImportResult[]) => void, onImport
 			const failed = results.filter((result) => result.status === "failed");
 			const titles = new Map((queryClient.getQueryData(sessionImportPreviewQuery.queryKey)?.candidates ?? []).map((chat) => [chat.id, chat.title]));
 			setFailures(failed.map((result) => ({ id: result.id, title: titles.get(result.id) ?? result.id, error: result.error })));
-			if (failed.length) setError(t("sessionImport.resultFailed", { count: failed.length }));
+			if (failed.length) setError(`${failed.length} could not be imported.`);
 			onDone(results);
 			if (failed.length) void queryClient.invalidateQueries({ queryKey: sessionImportPreviewQuery.queryKey });
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("sessionImport.failed"));
+			setError(err instanceof Error ? err.message : "Import failed. Try again.");
 		} finally {
 			busy(false);
 		}
@@ -105,13 +103,12 @@ export function useImportRun(onDone: (results: ImportResult[]) => void, onImport
 }
 
 function useImportedToast() {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	return (results: ImportResult[]): ImportCandidate[] => {
 		const created = new Set(results.flatMap((result) => (result.status === "created" ? [result.id] : [])));
 		if (!created.size) return [];
-		showGlobalToast(t("sessionImport.foldersImported", { count: created.size }), undefined, "success");
+		showGlobalToast((created.size === 1 ? `Imported ${created.size} chat` : `Imported ${created.size} chats`), undefined, "success");
 		return (queryClient.getQueryData(sessionImportPreviewQuery.queryKey)?.candidates ?? []).filter((chat) => chat.sessionId && created.has(chat.id));
 	};
 }
@@ -122,7 +119,6 @@ function useAgentBlocks() {
 }
 
 function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; onClose: () => void; onImporting: (importing: boolean) => void }) {
-	const { t } = useTranslation();
 	const workspaces = useQuery(workspaceQueryOptions);
 	const name = workspaces.data?.find((workspace) => workspace.id === projectId)?.name ?? projectId;
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000 });
@@ -141,10 +137,10 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 	return (
 		<>
 			<div className={settingsDialogHeaderClass}>
-				<DialogTitle>{t("sessionImport.projectDialogTitle", { project: name })}</DialogTitle>
+				<DialogTitle>{`Import chats into ${name}`}</DialogTitle>
 			</div>
 			<div className={settingsDialogBodyClass}>
-				<PreviewState pending={preview.isPending} error={preview.error} empty={!chats.length} emptyText={t("sessionImport.projectEmpty")}>
+				<PreviewState pending={preview.isPending} error={preview.error} empty={!chats.length} emptyText="No chats from this folder are left to import.">
 					<div className="shrink-0 overflow-hidden rounded-md border border-border">
 						{chats.map((chat) => (
 							<ChatRow
@@ -159,8 +155,7 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 										if (checked) next.delete(chat.id);
 										else next.add(chat.id);
 										return next;
-									})
-								}
+									})}
 							/>
 						))}
 					</div>
@@ -169,10 +164,10 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 			<ImportError error={error} failures={failures} />
 			<div className={settingsDialogFooterClass}>
 				<Button variant="secondary" disabled={importing} onClick={onClose}>
-					{t("sessionImport.cancel")}
+					Cancel
 				</Button>
 				<Button variant="primary" disabled={importing || !selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importChats", { count: selected.length })}
+					{importing ? "Importing…" : (selected.length === 1 ? `Import ${selected.length} chat` : `Import ${selected.length} chats`)}
 				</Button>
 			</div>
 		</>
@@ -180,16 +175,13 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 }
 
 function Folders({ onClose, onImporting }: { onClose: () => void; onImporting: (importing: boolean) => void }) {
-	const { t } = useTranslation();
 	return (
 		<FolderImport
-			header={
-				<div className={settingsDialogHeaderClass}>
-					<DialogTitle>{t("sessionImport.foldersTitle")}</DialogTitle>
-					<DialogDescription>{t("sessionImport.foldersDescription")}</DialogDescription>
-				</div>
-			}
-			cancelLabel={t("sessionImport.cancel")}
+			header={<div className={settingsDialogHeaderClass}>
+					<DialogTitle>Import projects and their chats</DialogTitle>
+					<DialogDescription>Each folder you pick becomes a project with its earlier chats.</DialogDescription>
+				</div>}
+			cancelLabel="Cancel"
 			onCancel={onClose}
 			onImported={onClose}
 			onImporting={onImporting}
@@ -218,7 +210,6 @@ export function FolderImport({
 	bodyClassName?: string;
 	footerClassName?: string;
 }) {
-	const { t } = useTranslation();
 	const workspaces = useQuery(workspaceQueryOptions);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000 });
 	const blockOf = useAgentBlocks();
@@ -277,7 +268,7 @@ export function FolderImport({
 		<>
 			{header}
 			<div className={bodyClassName}>
-				<PreviewState pending={preview.isPending} error={preview.error} empty={!folders.length} emptyText={t("sessionImport.foldersEmpty")}>
+				<PreviewState pending={preview.isPending} error={preview.error} empty={!folders.length} emptyText="No chats from Git folders were found on this computer.">
 					<div className="flex flex-col gap-3">
 						{suggested.length ? <div className="overflow-hidden rounded-md border border-border">{suggested.map(row)}</div> : null}
 						{other.length ? (
@@ -289,7 +280,7 @@ export function FolderImport({
 										onClick={() => setShowOther(!showOther)}
 									>
 										<ChevronRight aria-hidden="true" className={cn("size-3.5 transition-transform", otherOpen && "rotate-90")} />
-										{t("sessionImport.otherFolders", { count: other.length })}
+										{`Other folders (${other.length})`}
 									</Pressable>
 								) : null}
 								{otherOpen ? <div className="overflow-hidden rounded-md border border-border">{other.map(row)}</div> : null}
@@ -314,7 +305,7 @@ export function FolderImport({
 						);
 					}}
 				>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importFolders", { count: chosen.length })}
+					{importing ? "Importing…" : (chosen.length === 1 ? `Import ${chosen.length} folder` : `Import ${chosen.length} folders`)}
 				</Button>
 			</div>
 		</>
@@ -322,7 +313,6 @@ export function FolderImport({
 }
 
 function ImportError({ error, failures }: { error?: string; failures: { id: string; title: string; error?: string }[] }) {
-	const { t } = useTranslation();
 	if (!error) return null;
 	return (
 		<div role="alert" className="max-h-[30svh] shrink-0 space-y-1 overflow-y-auto px-(--size-modal-padding) pb-(--size-modal-padding) text-sm text-destructive settings-thin-scrollbar">
@@ -333,18 +323,17 @@ function ImportError({ error, failures }: { error?: string; failures: { id: stri
 					{failure.error ? `: ${failure.error}` : null}
 				</p>
 			))}
-			{failures.length > MAX_LISTED_FAILURES ? <p className="text-xs">{t("sessionImport.offerMore", { count: failures.length - MAX_LISTED_FAILURES })}</p> : null}
+			{failures.length > MAX_LISTED_FAILURES ? <p className="text-xs">{`+${failures.length - MAX_LISTED_FAILURES}`}</p> : null}
 		</div>
 	);
 }
 
 function PreviewState({ pending, error, empty, emptyText, children }: { pending: boolean; error: Error | null; empty: boolean; emptyText: string; children: ReactNode }) {
-	const { t } = useTranslation();
 	if (pending) {
 		return (
 			<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
 				<Loader2 className="size-4 animate-spin" aria-hidden="true" />
-				{t("sessionImport.reading")}
+				Reading local histories…
 			</p>
 		);
 	}
@@ -360,9 +349,8 @@ function PreviewState({ pending, error, empty, emptyText, children }: { pending:
 }
 
 function When({ at }: { at: string }) {
-	const { i18n } = useTranslation();
 	return (
-		<time dateTime={at} title={new Date(at).toLocaleString(i18n.resolvedLanguage)}>
+		<time dateTime={at} title={new Date(at).toLocaleString("en")}>
 			{formatTimeCompact(at, { longUnits: true })}
 		</time>
 	);
@@ -381,11 +369,10 @@ function ChatRow({
 	disabled: boolean;
 	onCheckedChange: (checked: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	return (
 		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
-				aria-label={t("sessionImport.selectConversation", { title: chat.title })}
+				aria-label={`Import ${chat.title}`}
 				checked={checked}
 				disabled={disabled}
 				onCheckedChange={(next) => onCheckedChange(next === true)}
@@ -394,10 +381,10 @@ function ChatRow({
 			<span className="min-w-0 flex-1">
 				<span className="block truncate text-sm">{chat.title}</span>
 				<span className="block truncate text-xs text-muted-foreground">
-					{agentLabel(chat.harness)} · {t("sessionImport.messages", { count: chat.messageCount })} · <When at={chat.lastActivity} />
-					{block ? <span className="text-warning"> · {t(block === "signed_out" ? "sessionImport.agentSignedOut" : "sessionImport.agentMissing")}</span> : null}
+					{agentLabel(chat.harness)} · {chat.messageCount === 1 ? `${chat.messageCount} message` : `${chat.messageCount} messages`} · <When at={chat.lastActivity} />
+					{block ? <span className="text-warning"> · {block === "signed_out" ? "Sign in to continue" : "Not installed"}</span> : null}
 				</span>
-				{chat.shortened ? <span className="block text-xs text-warning">{t("sessionImport.shortened")}</span> : null}
+				{chat.shortened ? <span className="block text-xs text-warning">Some text in this chat is too large to import.</span> : null}
 			</span>
 		</label>
 	);
@@ -414,11 +401,10 @@ function FolderRow({
 	disabled: boolean;
 	onCheckedChange: (checked: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	return (
 		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
-				aria-label={t("sessionImport.selectFolder", { name: folder.name })}
+				aria-label={`Import ${folder.name}`}
 				checked={checked}
 				disabled={disabled}
 				onCheckedChange={(next) => onCheckedChange(next === true)}
@@ -435,10 +421,10 @@ function FolderRow({
 						<AgentAvatar key={agent} className="size-3.5" decorative provider={agent} />
 					))}
 					{folder.agents.length > MAX_FOLDER_LOGOS ? (
-						<span className="pl-0.5 tabular-nums">{t("sessionImport.offerMore", { count: folder.agents.length - MAX_FOLDER_LOGOS })}</span>
+						<span className="pl-0.5 tabular-nums">{`+${folder.agents.length - MAX_FOLDER_LOGOS}`}</span>
 					) : null}
 				</span>
-				<span className="tabular-nums">{t("sessionImport.chats", { count: folder.chats.length })}</span>
+				<span className="tabular-nums">{folder.chats.length === 1 ? `${folder.chats.length} chat` : `${folder.chats.length} chats`}</span>
 				<When at={folder.lastActivity} />
 			</span>
 		</label>

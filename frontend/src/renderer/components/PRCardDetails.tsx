@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { prChecksUrl, prCheckState, prCheckStates } from "../lib/pr-display";
@@ -44,7 +43,6 @@ export function sortedChecks(checks: Check[]): Check[] {
  * diff stats. A label keeps its provider colour as a dot, not a pill.
  */
 export function PRLabelsAndReviewers({ pr }: { pr: SessionPRSummary }) {
-	const { t } = useTranslation();
 	// Details are absent until the observer loads them.
 	const labels = pr.labels ?? [];
 	const reviewers = pr.requestedReviewers ?? [];
@@ -52,7 +50,7 @@ export function PRLabelsAndReviewers({ pr }: { pr: SessionPRSummary }) {
 	return (
 		<div className="mt-1.5 flex min-w-0 flex-col gap-1 text-xs leading-4" data-testid="pr-labels-reviewers">
 			{labels.length > 0 ? (
-				<ul aria-label={t("pr.labels")} className="m-0 flex min-w-0 list-none flex-wrap gap-x-2.5 gap-y-1 p-0 text-muted-foreground">
+				<ul aria-label="Labels" className="m-0 flex min-w-0 list-none flex-wrap gap-x-2.5 gap-y-1 p-0 text-muted-foreground">
 					{labels.map((label) => (
 						<li className="inline-flex min-w-0 items-center gap-1" key={label.name}>
 							<span
@@ -67,7 +65,7 @@ export function PRLabelsAndReviewers({ pr }: { pr: SessionPRSummary }) {
 			) : null}
 			{reviewers.length > 0 ? (
 				<p className="m-0 min-w-0 truncate text-muted-foreground">
-					{t("pr.reviewRequestedFrom", { names: reviewers.map((reviewer) => reviewer.login).join(", ") })}
+					{`Review requested from ${reviewers.map((reviewer) => reviewer.login).join(", ")}`}
 				</p>
 			) : null}
 		</div>
@@ -102,17 +100,16 @@ export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
 }
 
 function PRChecksGroup({ checks, checksUrl, folded, state }: { checks: Check[]; checksUrl?: string; folded: boolean; state: PRCheckState }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(!folded);
 	const heading = (
 		<>
-			<span>{t(`pr.checks.group.${state}`)}</span>
+			<span>{checkLabels[state]}</span>
 			<span className="font-normal tabular-nums text-passive">{checks.length}</span>
 		</>
 	);
 	const hidden = checks.length - PR_CHECKS_SHOWN;
 	return (
-		<section aria-label={t(`pr.checks.count.${state}`, { count: checks.length })} className="min-w-0" data-state={state}>
+		<section aria-label={`${checks.length} ${state === "failed" ? "failing" : state}`} className="min-w-0" data-state={state}>
 			{folded ? (
 				<button
 					aria-expanded={open}
@@ -132,7 +129,7 @@ function PRChecksGroup({ checks, checksUrl, folded, state }: { checks: Check[]; 
 						const name = (
 							<>
 								<span className="min-w-0 truncate">{check.name}</span>
-								<span className="sr-only"> {t(`pr.checks.status.${checkTone[check.status].key}`)}</span>
+								<span className="sr-only"> {checkTone[check.status].key}</span>
 							</>
 						);
 						return (
@@ -153,10 +150,10 @@ function PRChecksGroup({ checks, checksUrl, folded, state }: { checks: Check[]; 
 						<li className="pl-5 text-passive">
 							{checksUrl ? (
 								<ProductExternalLink className="inline-flex items-center gap-0.5 underline-offset-2 hover:text-foreground hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={checksUrl}>
-									{t("pr.checks.more", { count: hidden })}
+									{`+${hidden} more`}
 									<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" />
 								</ProductExternalLink>
-							) : t("pr.checks.more", { count: hidden })}
+							) : `+${hidden} more`}
 						</li>
 					) : null}
 				</ul>
@@ -164,3 +161,11 @@ function PRChecksGroup({ checks, checksUrl, folded, state }: { checks: Check[]; 
 		</section>
 	);
 }
+
+const checkLabels = {
+	failed: "Failing",
+	running: "Running",
+	pending: "Pending",
+	passed: "Passed",
+	skipped: "Skipped",
+};

@@ -10,8 +10,6 @@ import { BOARD_STACK_REFRESH_MS, useTaskPRStacks } from "../../thin-client/rende
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import {
 	scmUserAvatarUrl,
 	SessionCardView,
@@ -20,10 +18,9 @@ import {
 	type BoardSessionPresentation,
 	type BoardColumnLabels,
 	type BoardUsagePresentation,
-	type ProductUITranslator,
+
 } from "@aoagents/product-ui";
 import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Trash2 } from "@/components/app-icons";
-import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
@@ -45,7 +42,6 @@ import {
 	useTerminateSessionState,
 } from "../hooks/useTerminateSession";
 import { cn } from "../lib/utils";
-import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -84,7 +80,7 @@ export function toBoardSessionPresentation(
 		? {
 				className: "text-status-idle",
 				indicatorClassName: "bg-status-idle",
-				label: appI18n.t("session.importedNotOpened"),
+				label: "Imported, not opened yet",
 				tone: "var(--color-status-idle)",
 			}
 		: undefined;
@@ -106,11 +102,9 @@ export function toBoardSessionPresentation(
 	};
 }
 
-export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
-	return {
-		columnAria: (label) => t("shell.sessionsAria", { label }),
-	};
-}
+export const sessionsBoardLabels: BoardColumnLabels = {
+	columnAria: (label) => `${label} sessions`,
+};
 
 export function BoardSessionCardAdapter({
 	groupName,
@@ -183,7 +177,6 @@ export function ArchivedSessionCardAdapter({
 	selected?: boolean;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const branch = sessionBranchPresentation(session).branch ?? "";
 	return (
 		<DesktopSessionCard
@@ -195,26 +188,22 @@ export function ArchivedSessionCardAdapter({
 			selected={selected}
 			hidePullRequestProgress={hidePullRequestProgress}
 			hideTerminatedStatus={hideTerminatedStatus}
-			action={
-				<div className="flex items-center">
+			action={<div className="flex items-center">
 					<ArchiveRestoreButton
 						isDisabled={isRestoreDisabled}
 						isRestoring={isRestoring}
-						label={t("shell.restoreNamed", { title: session.title })}
+						label={`Restore ${session.title}`}
 						onClick={restoreAction}
 					/>
 					<ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} onRequest={onDelete} session={session} />
-				</div>
-			}
-			branchAction={
-				branch ? (
+				</div>}
+			branchAction={branch ? (
 					<CopyActionButton
-						copiedLabel={t("shell.copiedBranchNamed", { branch })}
-						copyLabel={t("shell.copyBranchNamed", { branch })}
+						copiedLabel={`Copied branch ${branch}`}
+						copyLabel={`Copy branch ${branch}`}
 						value={branch}
 					/>
-				) : undefined
-			}
+				) : undefined}
 			footer={<ArchiveRestoreError message={restoreError} />}
 			interactive={Boolean(onOpen)}
 			onOpen={onOpen}
@@ -263,13 +252,12 @@ function DesktopSessionCard({
 	session: WorkspaceSession;
 	still?: boolean;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [renameOpen, setRenameOpen] = useState(false);
 	const scm = useSessionScmSummary(session.id, live, session.hostId);
 	const workflow = useTaskWorkflow(session.taskParentId ?? session.id, session.hostId, Boolean(session.taskType && session.taskType !== "implementation"));
-	const progress = taskProgress(session, workflow.data, t);
+	const progress = taskProgress(session, workflow.data);
 	const presentation = toBoardSessionPresentation(session);
 	if (progress) presentation.displayStatus = progress;
 	const summaries = sessionPRDisplaySummaries(session, scm.data?.prs);
@@ -278,8 +266,7 @@ function DesktopSessionCard({
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
 	const showTerminate = interactive && session.isTerminated !== true && onTerminate;
 	const keepTerminateVisible = session.status === "merged";
-	const resourcePresentation = toResourcePresentation(memory, session.activity?.state === "active", memoryTone, t);
-	const translate: ProductUITranslator = (key, values) => t(key as MessageKey, values);
+	const resourcePresentation = toResourcePresentation(memory, session.activity?.state === "active", memoryTone);
 
 	const terminationOverlay = showTerminate ? (
 		<SessionArchiveDialog
@@ -290,16 +277,13 @@ function DesktopSessionCard({
 			onOpenChange={setConfirmOpen}
 			open={confirmOpen}
 			session={session}
-			trigger={
-				<Tooltip>
+			trigger={<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex">
 							<Button
-								aria-label={
-									termination.isPending
-										? t("shell.archivingNamedAria", { title: session.title })
-										: t("shell.archiveNamed", { title: session.title })
-								}
+								aria-label={termination.isPending
+										? `Archiving ${session.title}`
+										: `Archive ${session.title}`}
 								className={cn(
 									"rounded-sm",
 									keepTerminateVisible || termination.isPending
@@ -326,10 +310,9 @@ function DesktopSessionCard({
 						</span>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">
-						{termination.isPending ? t("shell.archivingSession") : t("shell.archiveSession")}
+						{termination.isPending ? "Archiving session" : "Archive session"}
 					</TooltipContent>
-				</Tooltip>
-			}
+				</Tooltip>}
 		/>
 	) : undefined;
 
@@ -354,22 +337,20 @@ function DesktopSessionCard({
 			compact={compact}
 			error={termination.error ?? undefined}
 			externalLink={ProductExternalLink}
-			footer={
-				<>
+			footer={<>
 					{footer}
                     {session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={session} compact /> : null}
-                    {summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">{t("taskPresentation.owned")}</p> : null}
+                    {summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">Implementation owned</p> : null}
  {session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live /> : null}
 {session.hostId ? <><TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} /><TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /></> : null}
-				</>
-			}
+				</>}
 			interactive={interactive}
 			labels={{
 				formatTime: formatTimeCompact,
-				intakeIssue: (id) => t("shell.intakeIssue", { id }),
-				pr: hidePullRequestProgress ? { ...pullRequestLabels(t), progress: undefined } : pullRequestLabels(t),
+				intakeIssue: (id) => `Intake issue: ${id}`,
+				pr: hidePullRequestProgress ? { ...pullRequestLabels, progress: undefined } : pullRequestLabels,
 				updatedAt: (timestamp: string) =>
-					t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
+					`Last message ${formatTimeCompact(timestamp)}`,
 			}}
 			onOpen={onOpen}
 			resource={resourcePresentation}
@@ -396,7 +377,7 @@ function DesktopSessionCard({
 			}
 			selected={selected}
 			still={still}
-			translate={translate}
+
 		/>
 	);
 	if (!interactive) return card;
@@ -432,7 +413,6 @@ function SessionRenameDialog({
 	open: boolean;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [draft, setDraft] = useState(session.title);
@@ -475,16 +455,16 @@ function SessionRenameDialog({
 		<ConfirmDialog
 			busy={busy}
 			confirmDisabled={!name}
-			confirmLabel={t("shell.rename")}
+			confirmLabel="Rename"
 			description={null}
 			error={error}
 			onConfirm={() => void save()}
 			onOpenChange={onOpenChange}
 			open={open}
-			title={t("shell.renameSession", { title: session.title })}
+			title={`Rename ${session.title}`}
 		>
 			<Input
-				aria-label={t("shell.renameSession", { title: session.title })}
+				aria-label={`Rename ${session.title}`}
 				maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
 				onChange={(event) => setDraft(event.target.value)}
 				onKeyDown={(event) => {
@@ -524,7 +504,6 @@ function BoardArtifactLinks({
 	onOpenInspector?: () => void;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const [previewPath, setPreviewPath] = useState<string | null>(null);
 	const suppressedPointer = useRef<{ x: number; y: number } | null>(null);
@@ -571,7 +550,7 @@ function BoardArtifactLinks({
 							>
 								<HoverCardTrigger asChild>
 									<Pressable
-										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										aria-label={`Open artifact ${artifact.name}`}
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
@@ -620,7 +599,7 @@ function BoardArtifactLinks({
 						}}
 						type="button"
 					>
-						{expanded ? t("shell.showLess") : t("shell.moreArtifacts", { count: artifacts.length - BOARD_ARTIFACT_LIMIT })}
+						{expanded ? "Show less" : `+${artifacts.length - BOARD_ARTIFACT_LIMIT} more`}
 					</Pressable>
 					{expanded && artifacts.length > BOARD_ARTIFACT_EXPANDED_LIMIT && onOpenInspector ? (
 						<Pressable
@@ -631,7 +610,7 @@ function BoardArtifactLinks({
 							}}
 							type="button"
 						>
-							{t("shell.openArtifactsInInspector")}
+							Open in inspector
 						</Pressable>
 					) : null}
 				</div>
@@ -657,28 +636,20 @@ function hideTerminatedCardStatus(session: BoardSessionPresentation): BoardSessi
 	};
 }
 
-function pullRequestLabels(t: TFunction): BoardPullRequestLabels {
-	return {
-		progress: (progress) => pullRequestProgressLabel(progress, t),
-		short: t("pr.short"),
-		states: {
-			closed: t("pr.state.closed"),
-			draft: t("pr.state.draft"),
-			merged: t("pr.state.merged"),
-			open: t("pr.state.open"),
-		},
-	};
-}
+const pullRequestLabels: BoardPullRequestLabels = {
+	progress: pullRequestProgressLabel,
+	short: "PR",
+	states: { closed: "closed", draft: "draft", merged: "merged", open: "open" },
+};
 
 function pullRequestProgressLabel(
 	{ closed, draft, merged, open, total }: BoardPullRequestProgress,
-	t: TFunction,
 ): string {
 	return [
-		t("pr.progress.merged", { count: total, merged }),
-		open > 0 ? t("pr.progress.open", { count: open }) : undefined,
-		draft > 0 ? t("pr.progress.draft", { count: draft }) : undefined,
-		closed > 0 ? t("pr.progress.closed", { count: closed }) : undefined,
+		(total === 1 ? `${merged} of ${total} PR merged` : `${merged} of ${total} PRs merged`),
+		open > 0 ? `${open} open` : undefined,
+		draft > 0 ? (draft === 1 ? `${draft} draft` : `${draft} drafts`) : undefined,
+		closed > 0 ? `${closed} closed` : undefined,
 	]
 		.filter((part): part is string => part !== undefined)
 		.join(" · ");
@@ -690,16 +661,15 @@ function toResourcePresentation(
 	memory: SessionMemoryReading | undefined,
 	working: boolean,
 	tone: ChipTone | undefined,
-	t: TFunction,
 ): (BoardUsagePresentation & { tone?: ChipTone }) | undefined {
 	if (!memory || memory.rssBytes <= 0) return undefined;
 	const size = formatMemory(memory.rssBytes);
 	if (!working) {
-		return { accessibleLabel: t("shell.sessionMemoryAria", { size }), compactLabel: size, tone };
+		return { accessibleLabel: `Using ${size} of memory`, compactLabel: size, tone };
 	}
 	const cpu = formatCPU(memory.cpuPercent);
 	return {
-		accessibleLabel: t("shell.sessionResourceAria", { size, cpu }),
+		accessibleLabel: `Using ${size} of memory and ${cpu} of one core`,
 		compactLabel: `${size} · ${cpu}`,
 		tone,
 	};
@@ -720,7 +690,6 @@ function ArchiveDeleteButton({
 	onRequest?: () => void;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	return (
 		<>
@@ -728,7 +697,7 @@ function ArchiveDeleteButton({
 				<TooltipTrigger asChild>
 					<span className="inline-flex">
 						<Button
-							aria-label={t("shell.deleteSessionNamed", { title: session.title })}
+							aria-label={`Delete ${session.title} permanently`}
 							className="size-control-board-sm"
 							size="none"
 							variant="destructive-ghost"
@@ -744,7 +713,7 @@ function ArchiveDeleteButton({
 						</Button>
 					</span>
 				</TooltipTrigger>
-				<TooltipContent side="top">{t("shell.deleteSession")}</TooltipContent>
+				<TooltipContent side="top">Delete permanently</TooltipContent>
 			</Tooltip>
 			{onRequest ? null : <DeleteArchivedSessionDialog onOpenChange={setOpen} open={open} session={session} />}
 		</>
@@ -763,7 +732,6 @@ export function DeleteArchivedSessionDialog({
 	open: boolean;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -782,14 +750,14 @@ export function DeleteArchivedSessionDialog({
 				params: { path: { sessionId: session.id }, query: { cleanup: true } },
 			});
 			if (deleteError) {
-				setError(apiErrorMessage(deleteError, t("deleteSession.failed")));
+				setError(apiErrorMessage(deleteError, "Unable to delete the session"));
 				return;
 			}
 			onOpenChange(false);
 			onDeleted?.();
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("deleteSession.failed"));
+			setError(err instanceof Error ? err.message : "Unable to delete the session");
 		} finally {
 			setDeleting(false);
 		}
@@ -797,15 +765,15 @@ export function DeleteArchivedSessionDialog({
 	return (
 		<ConfirmDialog
 			busy={deleting}
-			confirmAriaLabel={t("deleteSession.confirmAria")}
-			confirmLabel={deleting ? t("deleteSession.deleting") : t("deleteSession.confirm")}
-			description={released ? t("deleteSession.body") : t("deleteSession.bodyCleanup")}
+			confirmAriaLabel="Confirm, delete session permanently"
+			confirmLabel={deleting ? "Deleting…" : "Delete"}
+			description={released ? "Its conversation, attachments and artifacts are deleted for good. Its branch, pull requests and usage totals are kept." : "Its worktree is cleaned up first; uncommitted changes stop the delete. Then its conversation, attachments and artifacts are deleted for good. Its branch, pull requests and usage totals are kept."}
 			destructive
 			error={error}
 			onConfirm={() => void confirmDelete()}
 			onOpenChange={onOpenChange}
 			open={open}
-			title={t("deleteSession.dialog")}
+			title="Delete this session permanently?"
 		/>
 	);
 }
@@ -821,7 +789,6 @@ function ArchiveRestoreButton({
 	isRestoring: boolean;
 	isDisabled: boolean;
 }) {
-	const { t } = useTranslation();
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -840,7 +807,7 @@ function ArchiveRestoreButton({
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top">
-				{isRestoring ? t("shell.restoringSession") : t("shell.restoreSession")}
+				{isRestoring ? "Restoring session" : "Restore session"}
 			</TooltipContent>
 		</Tooltip>
 	);

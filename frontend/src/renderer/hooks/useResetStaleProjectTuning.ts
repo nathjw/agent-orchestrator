@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
@@ -34,7 +33,6 @@ export function useResetStaleProjectTuning(args: {
 	config?: TuningConfig;
 	catalog: Catalog;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const attempted = useRef(new Set<string>());
 	const latest = useRef(args);
@@ -80,7 +78,7 @@ export function useResetStaleProjectTuning(args: {
 			if (error) throw error;
 			void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId, projectId] : ["project", projectId] });
 			useUiStore.getState().showGlobalToast(
-				t("newTask.staleTuningReset.title", { defaultValue: "Project model settings reset" }),
+				"Project model settings reset",
 				undefined, { tone: "success" },
 			);
 		};
@@ -91,29 +89,23 @@ export function useResetStaleProjectTuning(args: {
 			void reset().catch(() => {
 				confirmed = false;
 				useUiStore.getState().showGlobalToast(
-					t("newTask.staleTuningReset.failed", { defaultValue: "Could not reset saved model settings" }), undefined,
-					{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("common.retry", { defaultValue: "Retry" }), run: runReset } },
+					"Could not reset saved model settings", undefined,
+					{ tone: "error", durationMs: 0, dismissible: true, action: { label: "Retry", run: runReset } },
 				);
 			});
 		};
 		useUiStore.getState().showGlobalToast(
-			t("newTask.staleTuningReset.proposalTitle", { defaultValue: "Saved model settings need attention" }),
+			"Saved model settings need attention",
 			stale.model
-				? t("newTask.staleTuningReset.proposalModel", {
-					defaultValue: "{{model}} is not listed for {{agent}}. Reset this project's saved model and effort?",
-					model, agent: agentLabel,
-				})
-				: t("newTask.staleTuningReset.proposalEffort", {
-					defaultValue: "{{model}} does not support {{effort}} effort. Reset this project's saved effort?",
-					model: model || t("settings.models.default", { defaultValue: "Agent default" }), effort,
-				}),
+				? `${model} is not listed for ${agentLabel}. Reset this project's saved model and effort?`
+				: `${model || "Agent default"} does not support ${effort} effort. Reset this project's saved effort?`,
 			{
 				tone: "info", durationMs: 0, dismissible: true,
 				action: {
-					label: t("newTask.staleTuningReset.confirm", { defaultValue: "Reset saved settings" }),
+					label: "Reset saved settings",
 					run: runReset,
 				},
 			},
 		);
-	}, [agent, agentLabel, effort, effortSlot, hostId, model, modelSlot, projectAgent, projectId, queryClient, stale, t]);
+	}, [agent, agentLabel, effort, effortSlot, hostId, model, modelSlot, projectAgent, projectId, queryClient, stale]);
 }

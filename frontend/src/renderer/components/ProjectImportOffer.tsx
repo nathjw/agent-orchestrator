@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check, Download } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { agentLabel } from "../lib/agent-options";
 import { cn } from "../lib/utils";
@@ -12,7 +11,6 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 
 export function ProjectImportOffer({ projectId, className }: { projectId: string; className?: string }) {
-	const { t } = useTranslation();
 	const workspaces = useQuery(workspaceQueryOptions);
 	const project = workspaces.data?.find((workspace) => workspace.id === projectId);
 	const dismissed = useSessionImportStore((state) => state.dismissedProjects.includes(projectId));
@@ -29,7 +27,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 	});
 	if (!enabled || !project) return null;
 	const dismiss = (
-		<CloseButton size="icon-xs" className="shrink-0" aria-label={t("sessionImport.projectOfferDismiss")} onClick={() => dismissProject(projectId)} />
+		<CloseButton size="icon-xs" className="shrink-0" aria-label="Hide for this project" onClick={() => dismissProject(projectId)} />
 	);
 	const alert = error ? (
 		<p role="alert" className="mt-1.5 px-1 text-xs text-destructive">
@@ -41,7 +39,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 			<div className={className}>
 				<div role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
 					<Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-					<span className="min-w-0 flex-1 truncate">{t("sessionImport.projectImported", { count: importedCount, project: project.name })}</span>
+					<span className="min-w-0 flex-1 truncate">{importedCount === 1 ? `Imported ${importedCount} chat into ${project.name}` : `Imported ${importedCount} chats into ${project.name}`}</span>
 					{dismiss}
 				</div>
 				{alert}
@@ -55,7 +53,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 			<div className="flex items-center gap-3 rounded-lg border border-border bg-surface py-1.5 pl-3 pr-1.5">
 				<Download aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
-					<span className="whitespace-nowrap text-sm text-foreground">{t("sessionImport.projectOffer", { count: chats.length })}</span>
+					<span className="whitespace-nowrap text-sm text-foreground">{chats.length === 1 ? `${chats.length} earlier chat in this folder` : `${chats.length} earlier chats in this folder`}</span>
 					<span className="flex items-center gap-2 text-xs text-muted-foreground">
 						{[...perAgent].map(([harness, count]) => (
 							<span key={harness} className="flex items-center gap-1 whitespace-nowrap">
@@ -66,10 +64,10 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 					</span>
 				</div>
 				<Button size="sm" variant="quiet" disabled={importing} onClick={() => openProjectImport(projectId)}>
-					{t("sessionImport.review")}
+					Review
 				</Button>
 				<Button size="sm" variant="primary" disabled={importing} onClick={() => void run(chats.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importShort")}
+					{importing ? "Importing…" : "Import"}
 				</Button>
 				{dismiss}
 			</div>

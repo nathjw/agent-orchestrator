@@ -1,6 +1,5 @@
 import { HostMemoryDirectory } from "../../renderer/components/MemoryOptIn";
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { ProjectSettingsEditor } from "../../renderer/components/ProjectSettingsEditor";
 import { LocalAgentPicker, type ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { SettingsRow } from "../../renderer/components/settings/SettingsRow";
@@ -11,20 +10,18 @@ import { useAgentReadinessQuery } from "../../renderer/hooks/useAgentReadinessQu
 import { useSettings, useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import type { ApprovalMode } from "../../renderer/types/conversation";
 import { emptyProjectDefaults } from "./project-defaults";
-import { useSessionDefaults, saveSessionDefaults, useStarterPrompts, saveStarterPrompts, resetStarterPrompts, type StarterPrompt } from "./session-preferences";
+import { defaultStarterPrompts, useSessionDefaults, saveSessionDefaults, useStarterPrompts, saveStarterPrompts, resetStarterPrompts, type StarterPrompt } from "./session-preferences";
 
 export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, saveError }: {
 	hostId: string; hostLabel: string; connected: boolean;
 	onSaveState?: (state: ProjectSettingsSaveState) => void; saveError?: string;
 }) {
-	const { t } = useTranslation();
 	const saved = useSessionDefaults(hostId);
 	const agents = useAgentReadinessQuery(connected, hostId);
 	const initial = useMemo(() => ({ ...emptyProjectDefaults, displayName: "New sessions", workerAgent: saved?.harness ?? "", workerModel: saved?.model ?? "", workerMode: saved?.mode ?? "", workerEffort: saved?.effort ?? "", workerPermissions: saved?.approvalMode ?? "auto" }), [hostId]);
 	const { settings } = useSettings(hostId, connected);
 	const interfaceSetting = useUpdateSessionInterface(hostId);
-	const customPrompts = useStarterPrompts();
-	const prompts = customPrompts ?? (["review", "tests", "trace", "simplify"] as const).map((key) => ({ label: t(`chat.welcome.chip.${key}`), prompt: t(`chat.welcome.prompt.${key}`) }));
+	const prompts = useStarterPrompts() ?? defaultStarterPrompts;
 	const [promptError, setPromptError] = useState("");
 	const updatePrompts = (next: StarterPrompt[]) => {
 		try { saveStarterPrompts(next); setPromptError(""); }

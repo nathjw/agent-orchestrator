@@ -21,7 +21,6 @@ import {
 	chatFixtureSettled as baseChatFixtureSettled,
 	chatFixtureThreadError as baseChatFixtureThreadError,
 } from "../../lib/chat-fixture";
-import { appI18n } from "../../i18n";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
@@ -291,7 +290,6 @@ afterEach(async () => {
 	restoreTimelineGeometry?.();
 	restoreTimelineGeometry = undefined;
 	setApiBaseUrl(null);
-	await appI18n.changeLanguage("en");
 	vi.restoreAllMocks();
 });
 
@@ -1074,13 +1072,13 @@ describe("ChatWorkspace timeline", () => {
 		const view = render(<ChatWorkspace snapshot={reported} />);
 		const composer = screen.getByLabelText("Message the agent").closest("form") as HTMLElement;
 		const gauge = within(composer).getByRole("progressbar", { name: "Context window used" });
-		expect(gauge).toHaveAttribute("aria-valuetext", `18,055 / ${(258400).toLocaleString()} tokens (7%)`);
+		expect(gauge).toHaveAttribute("aria-valuetext", `18,055 / ${(258400).toLocaleString("en")} tokens (7%)`);
 		gauge.focus();
 		fireEvent.click(gauge.querySelector("svg") as SVGSVGElement);
 		expect(gauge).toHaveFocus();
 
 		view.rerender(<ChatWorkspace snapshot={{ ...reported, usage: { ...reported.usage, contextUsed: 129_200 } }} />);
-		expect(within(composer).getByRole("progressbar", { name: "Context window used" })).toHaveAttribute("aria-valuetext", `${(129200).toLocaleString()} / ${(258400).toLocaleString()} tokens (50%)`);
+		expect(within(composer).getByRole("progressbar", { name: "Context window used" })).toHaveAttribute("aria-valuetext", `${(129200).toLocaleString("en")} / ${(258400).toLocaleString("en")} tokens (50%)`);
 	});
 
 	// The meter can warn about the account's quota, but only if it is handed it.
@@ -3455,8 +3453,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("The controller is not connected")).not.toBeInTheDocument();
 	});
 
-	it("localizes the startup composer queue hint", async () => {
-		await appI18n.changeLanguage("zh-CN");
+	it("shows the startup composer queue hint", () => {
 		render(
 			<ChatWorkspace
 				snapshot={startingSnapshot("queued")}
@@ -3464,7 +3461,7 @@ describe("ChatWorkspace timeline", () => {
 				onResumeAgent={vi.fn()}
 			/>,
 		);
-		expect(screen.getByText("Codex 准备期间可先排队发送消息")).toBeInTheDocument();
+		expect(screen.getByText("Queue a follow-up while Codex gets ready")).toBeInTheDocument();
 	});
 
 	// The checklist keeps the working slot until the agent is up and its first
@@ -3596,7 +3593,7 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	it("uses the report heading only while the welcome override is supplied", () => {
-		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading={appI18n.t("report.heading")} />);
+		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading="What went wrong?" />);
 		expect(screen.getByRole("heading", { name: "What went wrong?" })).toBeInTheDocument();
 		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
 		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} />);

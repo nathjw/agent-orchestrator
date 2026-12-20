@@ -5,7 +5,6 @@ import {
 	X,
 } from "@/components/app-icons";
 import { type CSSProperties, type ReactNode, useCallback, useState } from "react";
-import { useTranslation } from "react-i18next";
 import type {
 	SessionInterfaceMode,
 	SessionInterfaceTransition,
@@ -294,7 +293,6 @@ export function SessionInterfaceSwitchDialog({
 	);
 }
 
-
 export function interfaceTransitionOffersHistoryRecovery(transition?: SessionInterfaceTransition): boolean {
 	return interfaceTransitionHistoryRecoveryPolicy(transition) !== undefined;
 }
@@ -350,7 +348,6 @@ export function SessionInterfaceTransitionNotice({
 	onUseProviderHistory?: () => void;
 	recoveryError?: string;
 }) {
-	const { t } = useTranslation();
 	// Centered at the top of the session pane, under the harness update notice
 	// pinned to the app's top-right edge in a narrow window: then it centers in
 	// the part of the pane the notice leaves clear, so its dismiss stays reachable.
@@ -481,7 +478,7 @@ export function SessionInterfaceTransitionNotice({
 					</p>
 				) : null}
 				{dismissError && !needsRestart ? (
-					<p className="mt-1 text-caption leading-4 text-destructive">{t("session.dismissInterfaceNoticeFailed")}</p>
+					<p className="mt-1 text-caption leading-4 text-destructive">Could not dismiss this message. Try again.</p>
 				) : null}
 			</div>
 			{!needsRestart ? (
@@ -492,7 +489,6 @@ export function SessionInterfaceTransitionNotice({
 }
 
 function NoticeDismissButton({ dismissing, onDismiss }: { dismissing?: boolean; onDismiss: () => void }) {
-	const { t } = useTranslation();
 	return (
 		<Button
 			type="button"
@@ -501,7 +497,7 @@ function NoticeDismissButton({ dismissing, onDismiss }: { dismissing?: boolean; 
 			className="size-control-xs rounded"
 			onClick={onDismiss}
 			disabled={dismissing}
-			aria-label={t("session.dismissInterfaceNotice")}
+			aria-label="Dismiss interface switch message"
 		>
 			{dismissing ? (
 				<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />

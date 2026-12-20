@@ -10,8 +10,6 @@ import {
 	type RefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
 import { Check, LoaderCircle, Plus, Send as SendIcon, type AppIcon } from "@/components/app-icons";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import {
@@ -73,11 +71,9 @@ export function canSplitCompare(status: WorkspaceFileStatus): boolean {
 	return status === "modified" || status === "renamed";
 }
 
-
-function emptyDiffMessage(compareMode: WorkspaceCompareMode | undefined, t: TFunction): string {
-	return compareMode === "base" ? t("files.noChangesBase") : t("files.noChangesHead");
+function emptyDiffMessage(compareMode: WorkspaceCompareMode | undefined): string {
+	return compareMode === "base" ? "No changes against base." : "No changes against HEAD.";
 }
-
 
 export function ReviewDiffBody({
 	annotation,
@@ -102,7 +98,6 @@ export function ReviewDiffBody({
 	split: boolean;
 	wrap: boolean;
 }) {
-	const { t } = useTranslation();
 	void filePath;
 	const { rows, pending } = useParsedDiff(detail.diff);
 	// An image has no readable line diff, so it renders as the images themselves
@@ -120,13 +115,13 @@ export function ReviewDiffBody({
 		);
 	}
 	if (detail.binary) {
-		return <PanelMessage compact>{t("files.binaryUnavailable")}</PanelMessage>;
+		return <PanelMessage compact>Binary file preview is not available.</PanelMessage>;
 	}
 	if (pending) {
-		return <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage>;
+		return <PanelMessage compact>Loading diff...</PanelMessage>;
 	}
 	if (rows.length === 0) {
-		return emptyFallback ?? <PanelMessage compact>{emptyDiffMessage(detail.compareMode, t)}</PanelMessage>;
+		return emptyFallback ?? <PanelMessage compact>{emptyDiffMessage(detail.compareMode)}</PanelMessage>;
 	}
 	return (
 		<DiffView
@@ -259,7 +254,6 @@ function DiffView({
 	truncated?: boolean;
 	wrap: boolean;
 }) {
-	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [hasSelection, setHasSelection] = useState(false);
 	const shouldVirtualize = !split && rows.length > ROW_VIRTUALIZE_THRESHOLD;
@@ -286,7 +280,7 @@ function DiffView({
 		<div>
 			{truncated ? (
 				<div className="shrink-0 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
-					{t("files.diffTruncated")}
+					Diff preview truncated.
 				</div>
 			) : null}
 			<div
@@ -301,7 +295,6 @@ function DiffView({
 						path={path}
 						previousPath={previousPath}
 						rows={rows}
-						t={t}
 					/>
 				) : shouldVirtualize ? (
 					<div
@@ -331,7 +324,6 @@ function DiffView({
 										previousPath={previousPath}
 										row={row}
 										runs={runs[virtualRow.index]}
-										t={t}
 										wrap={wrap}
 									/>
 								</div>
@@ -349,7 +341,6 @@ function DiffView({
 								previousPath={previousPath}
 								row={row}
 								runs={runs[index]}
-								t={t}
 								wrap={wrap}
 							/>
 						))}
@@ -376,13 +367,12 @@ type DiffRowContentProps = {
 	previousPath?: string;
 	row: DiffRow;
 	runs: DiffRun[];
-	t: TFunction;
 	wrap: boolean;
 };
 
 // One unified-view diff row, shared between the plain (non-virtualized) and
 // virtualized render paths so they can't drift apart from each other.
-function DiffRowContentInner({ annotation, index, path, previousPath, row, runs, t, wrap }: DiffRowContentProps) {
+function DiffRowContentInner({ annotation, index, path, previousPath, row, runs, wrap }: DiffRowContentProps) {
 	if (row.kind === "hunk") return <HunkBand row={row} />;
 	return (
 		<div>
@@ -397,7 +387,6 @@ function DiffRowContentInner({ annotation, index, path, previousPath, row, runs,
 				<LineFeedbackButton
 					active={rowAnnotationTargets(annotation.targets, path, index).length > 0}
 					onClick={() => annotation.begin(lineAnnotationTarget(path, previousPath, row, index))}
-					t={t}
 					target={lineAnnotationTarget(path, previousPath, row, index)}
 				/>
 				<span className="w-9 shrink-0 select-none border-r border-border/50 bg-terminal px-1.5 text-right text-passive/70 tabular-nums">
@@ -431,7 +420,7 @@ function DiffRowContentInner({ annotation, index, path, previousPath, row, runs,
 // `annotation` changes; every other row only cares about `row`/`index`/
 // `path`/`previousPath`/`wrap`, which are stable across scroll-driven
 // re-renders. This is what actually lets scrolling skip re-running the
-// i18next calls, cn() calls, and nested Button for rows that are already
+// cn() calls and nested Button for rows that are already
 // mounted and unchanged.
 const DiffRowContent = memo(DiffRowContentInner, (prev, next) => {
 	if (
@@ -501,7 +490,6 @@ function SplitDiff({
 	path,
 	previousPath,
 	rows,
-	t,
 }: {
 	annotation: FileAnnotationModel;
 	newRuns: DiffRun[][];
@@ -509,7 +497,6 @@ function SplitDiff({
 	path: string;
 	previousPath?: string;
 	rows: DiffRow[];
-	t: TFunction;
 }) {
 	const splitRows = useMemo(() => toSplitRows(rows), [rows]);
 	return (
@@ -528,7 +515,6 @@ function SplitDiff({
 								rowIndex={splitRow.leftIndex}
 								runs={splitRow.leftIndex === null ? null : oldRuns[splitRow.leftIndex]}
 								side="old"
-								t={t}
 							/>
 							<SplitSide
 								annotation={annotation}
@@ -538,7 +524,6 @@ function SplitDiff({
 								rowIndex={splitRow.rightIndex}
 								runs={splitRow.rightIndex === null ? null : newRuns[splitRow.rightIndex]}
 								side="new"
-								t={t}
 							/>
 						</div>
 						{[splitRow.leftIndex, splitRow.leftIndex === splitRow.rightIndex ? null : splitRow.rightIndex].flatMap((rowIndex) =>
@@ -561,7 +546,6 @@ function SplitSide({
 	rowIndex,
 	runs,
 	side,
-	t,
 }: {
 	annotation: FileAnnotationModel;
 	path: string;
@@ -570,7 +554,6 @@ function SplitSide({
 	rowIndex: number | null;
 	runs: DiffRun[] | null;
 	side: "old" | "new";
-	t: TFunction;
 }) {
 	if (!row || rowIndex === null || !runs) return <div className="bg-surface-faint/20" aria-hidden="true" />;
 	const lineNo = side === "old" ? row.oldNo : row.newNo;
@@ -589,7 +572,6 @@ function SplitSide({
 				<LineFeedbackButton
 					active={rowAnnotationTargets(annotation.targets, path, rowIndex).some((open) => open.side === side)}
 					onClick={() => annotation.begin(target)}
-					t={t}
 					target={target}
 				/>
 			) : null}
@@ -626,24 +608,17 @@ function rowAnnotationTargets(targets: ActiveFileAnnotationTarget[], path: strin
 	return targets.filter((target) => target.surface !== "review" && target.path === path && target.side !== "file" && target.rowIndex === rowIndex);
 }
 
-// `t` comes from the caller (which already holds one useTranslation()
-// subscription) rather than calling useTranslation() here: this button is
-// invisible until hover on every diff row, and a virtualized file can mount
-// dozens of them per scroll tick — a separate i18n context subscription per
-// row added up on large files.
 function LineFeedbackButton({
 	active,
 	onClick,
-	t,
 	target,
 }: {
 	active: boolean;
 	onClick: () => void;
-	t: TFunction;
 	target: ActiveFileAnnotationTarget;
 }) {
-	const side = t(target.side === "old" ? "files.oldSide" : "files.newSide");
-	const label = t("files.addLineFeedback", { file: target.path, line: target.line, side });
+	const side = target.side;
+	const label = `Add feedback on ${side} line ${target.line} in ${target.path}`;
 	return <LineFeedbackButtonControl expanded={active} label={label} onClick={onClick} />;
 }
 
@@ -695,7 +670,6 @@ export function LineFeedbackButtonControl({
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
 export function FileAnnotationComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
-	const { t } = useTranslation();
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// Typing stays local to the box, so the diffs that read the shared model
 	// don't re-render per keystroke; the model hears the text on send, when the
@@ -739,13 +713,13 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 		observer.observe(textarea);
 		return () => observer.disconnect();
 	}, [fitHeight, target]);
-	const side = target.side === "file" ? "" : t(target.side === "old" ? "files.oldSide" : "files.newSide");
+	const side = target.side === "file" ? "" : target.side;
 	const targetLabel =
 		target.quote != null
-			? t("files.selectionFeedbackTarget", { file: target.path })
+			? `${target.path} · selected text`
 			: target.side === "file"
-			? t("files.fileFeedbackTarget", { file: target.path })
-			: t("files.lineFeedbackTarget", { file: target.path, line: target.line, side });
+			? `${target.path} · whole file`
+			: `${target.path} · ${side} line ${target.line}`;
 	// The quoted page selection, unless the box has its own text selected.
 	const quoteToCopy = (box: HTMLTextAreaElement) => (box.selectionStart === box.selectionEnd ? target.quote : undefined);
 	const status = annotation.statusFor(target);
@@ -774,7 +748,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				}}
 			>
 				<textarea
-					aria-label={t("files.feedbackLabel", { target: targetLabel })}
+					aria-label={`Feedback for ${targetLabel}`}
 					className={cn(
 						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
 						// Empty, a placeholder that wraps in a narrow column is clipped rather
@@ -813,7 +787,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 							void aoBridge.clipboard.writeText(quote);
 						}
 					}}
-					placeholder={t("files.feedbackPlaceholder")}
+					placeholder="Describe what the agent should change"
 					ref={textareaRef}
 					rows={1}
 					title={targetLabel}
@@ -826,7 +800,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
-					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? "⌘/Ctrl + Enter to send all" : "⌘/Ctrl + Enter to send"}</span>
 					<Button
 						className="px-2"
 						disabled={sending}
@@ -835,14 +809,14 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						type="button"
 						variant="quiet"
 					>
-						{t("files.cancelFeedback")}
+						Cancel
 					</Button>
 					<Button
-						aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+						aria-label={sent ? "Sent to agent" : "Send feedback"}
 						className="disabled:opacity-100"
 						disabled={!text.trim() || sending || sent}
 						size="icon-sm"
-						title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+						title={sent ? "Sent to agent" : "Send feedback"}
 						type="submit"
 						variant="quiet"
 					>
@@ -858,7 +832,6 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 // or drops them all together. `surface` keeps it to the pane that holds
 // comments; the send covers every pane's.
 export function FileAnnotationSendBar({ annotation, className, surface }: { annotation: FileAnnotationModel; className?: string; surface: "focused" | "review" }) {
-	const { t } = useTranslation();
 	const written = annotation.targets.filter((target) => annotation.draftFor(target).trim());
 	const here = written.some((target) => (surface === "review" ? target.surface !== "focused" : target.surface !== "review"));
 	if (!here || written.length < 2) return null;
@@ -867,14 +840,14 @@ export function FileAnnotationSendBar({ annotation, className, surface }: { anno
 	return (
 		<div className={cn("flex min-h-9 shrink-0 items-center gap-1 border-t border-border bg-background px-3 py-1 font-sans", className)} data-testid="file-feedback-bar">
 			<span className="mr-auto min-w-0 truncate text-xs text-muted-foreground" role="status">
-				{annotation.status === "error" ? <span className="text-error">{annotation.error}</span> : sent ? t("files.feedbackSent") : null}
+				{annotation.status === "error" ? <span className="text-error">{annotation.error}</span> : sent ? "Sent to agent" : null}
 			</span>
 			<Button className="px-2" disabled={sending || sent} onClick={() => annotation.cancel()} size="sm" type="button" variant="destructive-ghost">
-				{t("files.discardFeedback")}
+				Discard all
 			</Button>
 			<Button className="px-2" disabled={sending || sent} onClick={() => void annotation.submit()} size="sm" type="button" variant="primary">
 				{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
-				{t("files.sendAllFeedback", { count: written.length })}
+				{`Send all ${written.length}`}
 			</Button>
 		</div>
 	);
@@ -939,16 +912,14 @@ export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; tit
 }
 
 export function RetryButton({ onClick }: { onClick: () => void }) {
-	const { t } = useTranslation();
 	return (
 		<Button onClick={onClick} size="sm" type="button" variant="secondary">
-			{t("files.retry")}
+			Retry
 		</Button>
 	);
 }
 
 export function StatusMark({ status }: { status: WorkspaceFileStatus }) {
-	const { t } = useTranslation();
 	const label = statusLabel[status];
 	return (
 		<span
@@ -956,9 +927,17 @@ export function StatusMark({ status }: { status: WorkspaceFileStatus }) {
 				"inline-flex w-5 shrink-0 items-center justify-center font-mono text-caption font-medium",
 				statusTone[status],
 			)}
-			title={t(`files.status.${status}`)}
+			title={fileStatuses[status]}
 		>
 			{label}
 		</span>
 	);
 }
+
+const fileStatuses = {
+	added: "Added",
+	deleted: "Deleted",
+	modified: "Modified",
+	renamed: "Renamed",
+	unmodified: "Unmodified",
+};

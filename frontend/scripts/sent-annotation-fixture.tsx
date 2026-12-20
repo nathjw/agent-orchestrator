@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/renderer/styles.css";
-import "../src/renderer/i18n/instance";
 import { HumanMessage, SteerMessage } from "../src/renderer/components/chat/ChatTimelineItems";
 import { withAttachmentReferences } from "../src/renderer/components/chat/messageAttachments";
 import { TooltipProvider } from "../src/renderer/components/ui/tooltip";

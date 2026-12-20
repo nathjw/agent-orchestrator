@@ -1,6 +1,5 @@
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sortedPRs, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
-import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
 	PRCardStatus,
@@ -43,15 +42,6 @@ const mergeabilityStates = new Set<SessionPRSummary["mergeability"]["state"]>([
 	"blocked",
 	"unstable",
 ]);
-
-export const prNounKeys: Record<PRNoun, PluralMessageKey> = {
-	check: "pr.noun.check",
-	comment: "pr.noun.comment",
-	file: "pr.noun.file",
-	line: "pr.noun.line",
-	reason: "pr.noun.reason",
-	reviewer: "pr.noun.reviewer",
-};
 
 export function comparePRDisplaySummaries(a: SessionPRSummary, b: SessionPRSummary): number {
 	return prStateRank[a.state] - prStateRank[b.state] || a.number - b.number;
@@ -230,90 +220,90 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks;
 	let primary: PRCardStatus;
 	if (pr.state === "merged") {
-		primary = cardStatus("lifecycle", "pr.card.merged", "merged");
+		primary = cardStatus("lifecycle", "Pull request merged", "merged");
 	} else if (pr.state === "closed") {
-		primary = cardStatus("lifecycle", "pr.card.closed", "passive");
+		primary = cardStatus("lifecycle", "Pull request closed", "passive");
 	} else if (pr.ci.state === "failing") {
-		primary = cardStatus("ci", "pr.card.checksFailing", "error", ciSummary(pr), ciLinks(pr));
+		primary = cardStatus("ci", "Checks failing", "error", ciSummary(pr), ciLinks(pr));
 	} else if (pr.mergeability.state === "conflicting") {
-		primary = cardStatus("merge", "pr.card.mergeConflict", "error", mergeSummary(pr), mergeLinks(pr));
+		primary = cardStatus("merge", "Merge conflict", "error", mergeSummary(pr), mergeLinks(pr));
 	} else if (pr.review.decision === "changes_requested" || pr.review.hasUnresolvedHumanComments) {
-		primary = cardStatus("review", "pr.card.changesRequested", "warning", reviewSummary(pr), reviewLinks(pr));
+		primary = cardStatus("review", "Changes requested", "warning", reviewSummary(pr), reviewLinks(pr));
 	} else if (pr.review.decision === "review_required") {
-		primary = cardStatus("review", "pr.card.reviewRequired", "review", appI18n.t("pr.card.reviewRequiredDetail"));
+		primary = cardStatus("review", "Review required", "review", "Merge blocked until a required review is submitted.");
 	} else if (pr.ci.state === "pending") {
-		primary = cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], prChecksUrl(pr), true);
+		primary = cardStatus("ci", "Checks running", "neutral", undefined, [], prChecksUrl(pr), true);
 	} else if (ciCancelled(pr)) {
-		primary = cardStatus("ci", "pr.card.checksCancelled", "passive", undefined, [], prChecksUrl(pr));
+		primary = cardStatus("ci", "Checks cancelled", "passive", undefined, [], prChecksUrl(pr));
 	} else if (awaitingChecks) {
-		primary = cardStatus("ci", "pr.card.checksLoading", "passive", undefined, [], prChecksUrl(pr), true);
+		primary = cardStatus("ci", "Checking merge readiness", "passive", undefined, [], prChecksUrl(pr), true);
 	} else if (pr.mergeability.state === "blocked" || pr.mergeability.state === "unstable") {
 		primary = cardStatus(
 			"merge",
-			visibleMergeReasons(pr).length === 0 ? "pr.card.mergeUnavailable" : "pr.card.mergeBlocked",
+			visibleMergeReasons(pr).length === 0 ? "Merge unavailable" : "Merge blocked",
 			"warning",
 			mergeSummary(pr),
 			mergeLinks(pr),
 		);
 	} else if (pr.state === "draft") {
-		primary = cardStatus("lifecycle", "pr.card.draft", "neutral");
+		primary = cardStatus("lifecycle", "Draft pull request", "neutral");
 	} else if (pr.mergeability.state === "mergeable") {
-		primary = cardStatus("merge", "pr.card.readyToMerge", "success");
+		primary = cardStatus("merge", "Ready to merge", "success");
 	} else if (pr.review.decision === "approved") {
-		primary = cardStatus("review", "pr.card.reviewApproved", "success");
+		primary = cardStatus("review", "Review approved", "success");
 	} else {
-		primary = cardStatus("lifecycle", "pr.card.open", "neutral");
+		primary = cardStatus("lifecycle", "Pull request open", "neutral");
 	}
 
 	const supporting: PRCardStatus[] = [];
 	if (pr.state === "open" && primary.key !== "ci") {
 		if (pr.ci.state === "passing") {
-			supporting.push(cardStatus("ci", "pr.card.checksPassing", "success", undefined, [], prChecksUrl(pr)));
+			supporting.push(cardStatus("ci", "Checks passing", "success", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "pending") {
-			supporting.push(cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], prChecksUrl(pr), true));
+			supporting.push(cardStatus("ci", "Checks running", "neutral", undefined, [], prChecksUrl(pr), true));
 		} else if (ciCancelled(pr)) {
-			supporting.push(cardStatus("ci", "pr.card.checksCancelled", "passive", undefined, [], prChecksUrl(pr)));
+			supporting.push(cardStatus("ci", "Checks cancelled", "passive", undefined, [], prChecksUrl(pr)));
 		} else if (awaitingChecks) {
-			supporting.push(cardStatus("ci", "pr.card.checksLoading", "passive", undefined, [], prChecksUrl(pr), true));
+			supporting.push(cardStatus("ci", "Checking merge readiness", "passive", undefined, [], prChecksUrl(pr), true));
 		}
 	}
 	if (pr.state === "open") {
 		const statusRows: PRCardStatus[] = [];
 		if (pr.mergeability.state === "conflicting") {
-			statusRows.push(cardStatus("merge", "pr.card.mergeConflict", "error", "Resolve before merging", mergeLinks(pr)));
+			statusRows.push(cardStatus("merge", "Merge conflict", "error", "Resolve before merging", mergeLinks(pr)));
 		}
 		if (pr.ci.state === "passing") {
-			statusRows.push(cardStatus("ci", "pr.card.checksPassing", "success", undefined, [], prChecksUrl(pr)));
+			statusRows.push(cardStatus("ci", "Checks passing", "success", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "failing") {
-			statusRows.push(cardStatus("ci", "pr.card.checksFailing", "error", undefined, [], prChecksUrl(pr)));
+			statusRows.push(cardStatus("ci", "Checks failing", "error", undefined, [], prChecksUrl(pr)));
 		} else if (mergeReasons(pr).includes("github_checks_unavailable")) {
-			statusRows.push(cardStatus("ci", "pr.card.checksUnavailable", "warning", undefined, [], prChecksUrl(pr)));
+			statusRows.push(cardStatus("ci", "Checks unavailable", "warning", undefined, [], prChecksUrl(pr)));
 		} else if (ciCancelled(pr)) {
-			statusRows.push(cardStatus("ci", "pr.card.checksCancelled", "neutral", undefined, [], prChecksUrl(pr)));
+			statusRows.push(cardStatus("ci", "Checks cancelled", "neutral", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "pending" || awaitingChecks) {
-			statusRows.push(cardStatus("ci", pr.ci.state === "pending" ? "pr.card.checksPending" : "pr.card.checksLoading", "neutral", undefined, [], prChecksUrl(pr), true));
+			statusRows.push(cardStatus("ci", pr.ci.state === "pending" ? "Checks running" : "Checking merge readiness", "neutral", undefined, [], prChecksUrl(pr), true));
 		}
-		statusRows.push(cardStatus("review", "pr.card.reviewStatus", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
+		statusRows.push(cardStatus("review", "Review status", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
 		const readinessRows = mergeReadinessRows(pr, options);
 		const mergeable = prCanMerge(pr, options);
 		if (mergeReasons(pr).includes("github_checks_unavailable")) {
 			return { primary, supporting, statusRows, readinessRows, readiness: {
-				label: appI18n.t("pr.merge.accessLost"),
-				detail: appI18n.t("pr.merge.checksUnavailableDetail"),
+				label: "Status unavailable",
+				detail: "GitHub did not return complete CI status. Verify the GitHub App has Checks and Commit statuses read access.",
 				tone: "warning",
 			} };
 		}
 		if (hasLostGitHubAccess(pr)) {
 			return { primary, supporting, statusRows, readinessRows, readiness: {
-				label: appI18n.t("pr.merge.accessLost"),
-				detail: appI18n.t("pr.merge.accessLostDetail"),
+				label: "Status unavailable",
+				detail: "GitHub access to this repository is unavailable, so merge readiness cannot be checked.",
 				tone: "warning",
 			} };
 		}
 		if (ciCancelled(pr)) {
 			return { primary, supporting, statusRows, readiness: {
-				label: appI18n.t("pr.card.checksCancelled"),
-				detail: appI18n.t("pr.merge.checksCancelledDetail"),
+				label: "Checks cancelled",
+				detail: "A check was cancelled and nothing replaced it. Re-run it to get a result.",
 				tone: "neutral",
 			} };
 		}
@@ -324,8 +314,8 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 			? readinessRows.some((row) => row.tone !== "passive" && row.tone !== "success")
 			: mergeable || readinessRows.some((row) => row.tone === "error" || row.tone === "warning" || row.tone === "review");
 		return { primary, supporting, statusRows, readinessRows, readinessExplained, readiness: {
-			label: appI18n.t(checkingReadiness ? "pr.merge.checkingReadiness" : mergeable ? "pr.merge.mergeable" : "pr.merge.notMergeableYet"),
-			detail: checkingReadiness ? appI18n.t("pr.merge.checkingDetail") : mergeReadinessDetail(pr),
+			label: (checkingReadiness ? "Checking merge readiness" : mergeable ? "Mergeable" : "Not mergeable yet"),
+			detail: checkingReadiness ? "Waiting for the latest checks and review state." : mergeReadinessDetail(pr),
 			tone: checkingReadiness ? "neutral" : mergeable ? "success" : "error",
 		} };
 	}
@@ -339,27 +329,27 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardStatus[] {
 	const merge = pr.mergeability.state;
 	const conflictsKnown = merge !== "unknown";
-	const conflicts = (value: "pr.merge.conflictsWithBase" | "pr.fact.none" | "pr.fact.unknown", state: PRCheckState) =>
-		({ title: appI18n.t("pr.fact.conflicts"), value: appI18n.t(value), state });
+	const conflicts = (value: "Conflicts with the base branch" | "None" | "Unknown", state: PRCheckState) =>
+		({ title: "Conflicts", value, state });
 	const rows: PRCardStatus[] = [
 		merge === "conflicting"
-			? { ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.merge.conflictsWithBase", "failed") }
-			: { ...cardStatus("merge", conflictsKnown ? "pr.merge.noConflicts" : "pr.merge.conflictsUnknown", conflictsKnown ? "success" : "passive"), fact: conflicts(conflictsKnown ? "pr.fact.none" : "pr.fact.unknown", conflictsKnown ? "passed" : "pending") },
+			? { ...cardStatus("merge", "Merge conflict", "error", undefined, mergeLinks(pr)), fact: conflicts("Conflicts with the base branch", "failed") }
+			: { ...cardStatus("merge", conflictsKnown ? "No conflicts" : "Conflicts unknown", conflictsKnown ? "success" : "passive"), fact: conflicts(conflictsKnown ? "None" : "Unknown", conflictsKnown ? "passed" : "pending") },
 	];
 	// The row opens to the checks, each with its own link, so it carries no
 	// link of its own; it says the counts at each state in place of its label.
 	const checks = prChecksTally(pr);
 	const withChecks = (status: PRCardStatus): PRCardStatus => (checks ? { ...status, checks } : status);
 	if (mergeReasons(pr).includes("github_checks_unavailable")) {
-		rows.push(cardStatus("ci", "pr.card.checksUnavailable", "warning"));
+		rows.push(cardStatus("ci", "Checks unavailable", "warning"));
 	} else if (pr.ci.state === "passing") {
-		rows.push(withChecks(cardStatus("ci", "pr.card.checksPassing", "success")));
+		rows.push(withChecks(cardStatus("ci", "Checks passing", "success")));
 	} else if (pr.ci.state === "failing") {
-		rows.push(withChecks(cardStatus("ci", "pr.card.checksFailing", "error")));
+		rows.push(withChecks(cardStatus("ci", "Checks failing", "error")));
 	} else if (pr.ci.state === "pending") {
-		rows.push(withChecks(cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], undefined, true)));
+		rows.push(withChecks(cardStatus("ci", "Checks running", "neutral", undefined, [], undefined, true)));
 	} else {
-		rows.push(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive"));
+		rows.push(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "No checks reported" : "Checks unknown", "passive"));
 	}
 	rows.push(reviewReadinessRow(pr));
 	return rows;
@@ -391,10 +381,10 @@ export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 	const counts = prCheckStates
 		.map((state) => {
 			const count = checks.filter((check) => prCheckState[check.status] === state).length;
-			return { state, count, label: appI18n.t(`pr.checks.count.${state}`, { count }) };
+			return { state, count, label: `${count} ${state === "failed" ? "failing" : state}` };
 		})
 		.filter((entry) => entry.count > 0);
-	return { title: appI18n.t("pr.tab.checks"), counts };
+	return { title: "Checks", counts };
 }
 
 /**
@@ -405,15 +395,15 @@ export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 	const { approvedBy, changesRequestedBy } = latestReviewers(pr.review.reviews);
 	const unresolved = pr.review.hasUnresolvedHumanComments
-		? appI18n.t("inspector.unresolvedCount", { count: pr.review.unresolvedBy.reduce((sum, reviewer) => sum + reviewer.count, 0) })
+		? `${pr.review.unresolvedBy.reduce((sum, reviewer) => sum + reviewer.count, 0)} unresolved comments`
 		: undefined;
 	// The label is the whole fact in words; `value` is what follows "Review" on a row that splits it.
 	const row = (label: string, tone: PRDisplayTone, detail: string | undefined, state: PRCheckState, value = label): PRCardStatus =>
-		({ key: "review", label, detail, links: [], tone, fact: { title: appI18n.t("pr.fact.review"), value, state } });
+		({ key: "review", label, detail, links: [], tone, fact: { title: "Review", value, state } });
 	const decision = pr.review.decision;
 	if (decision === "changes_requested" || (decision === "none" && changesRequestedBy.length > 0)) {
 		return row(
-			changesRequestedBy.length > 0 ? appI18n.t("pr.review.changesRequestedBy", { names: changesRequestedBy.join(", ") }) : appI18n.t("pr.review.changesRequested"),
+			changesRequestedBy.length > 0 ? `Changes requested by ${changesRequestedBy.join(", ")}` : "Changes requested",
 			"warning",
 			unresolved,
 			"failed",
@@ -421,18 +411,18 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 	}
 	if (decision === "review_required") {
 		// A partial approval still counts for something when more reviews are needed.
-		return row(appI18n.t("pr.card.reviewRequired"), "review", approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : unresolved, "pending", appI18n.t("pr.fact.required"));
+		return row("Review required", "review", approvedBy.length > 0 ? `Approved by ${approvedBy.join(", ")}` : unresolved, "pending", "Required");
 	}
 	if (decision === "approved" || approvedBy.length > 0) {
 		return row(
-			approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : appI18n.t("pr.review.approved"),
+			approvedBy.length > 0 ? `Approved by ${approvedBy.join(", ")}` : "Approved",
 			unresolved ? "warning" : "success",
 			unresolved,
 			"passed",
 		);
 	}
 	// No rule and no verdict: unresolved comments still block the merge.
-	return unresolved ? row(unresolved, "warning", undefined, "pending") : row(appI18n.t("pr.review.noReviewsYet"), "passive", undefined, "skipped");
+	return unresolved ? row(unresolved, "warning", undefined, "pending") : row("No reviews yet", "passive", undefined, "skipped");
 }
 
 /** Who currently approves or blocks the PR: each reviewer's newest verdict, a later comment-only review not counting. */
@@ -449,36 +439,14 @@ function latestReviewers(reviews: SessionPRSummary["review"]["reviews"] = []): {
 
 function cardStatus(
 	key: PRCardStatus["key"],
-	labelKey:
-		| "pr.card.merged"
-		| "pr.card.closed"
-		| "pr.card.checksFailing"
-		| "pr.card.mergeConflict"
-		| "pr.card.changesRequested"
-		| "pr.card.reviewRequired"
-		| "pr.card.mergeBlocked"
-		| "pr.card.mergeUnavailable"
-		| "pr.card.checksPending"
-		| "pr.card.checksLoading"
-		| "pr.card.checksUnavailable"
-		| "pr.card.checksUnknown"
-		| "pr.tab.noChecks"
-		| "pr.merge.noConflicts"
-		| "pr.merge.conflictsUnknown"
-		| "pr.card.checksCancelled"
-		| "pr.card.draft"
-		| "pr.card.readyToMerge"
-		| "pr.card.reviewApproved"
-		| "pr.card.open"
-		| "pr.card.checksPassing"
-		| "pr.card.reviewStatus",
+	label: string,
 	tone: PRDisplayTone,
 	detail?: string,
 	links: PRSummaryLink[] = [],
 	href?: string,
 	breathe = false,
 ): PRCardStatus {
-	return { key, label: appI18n.t(labelKey), detail, href, breathe, links, tone };
+	return { key, label, detail, href, breathe, links, tone };
 }
 
 export type PRReviewer = { login: string; bot?: boolean; status: "pending" | "approved" | "changes_requested" | "commented" };
@@ -587,37 +555,37 @@ function reviewAllowsMerge(decision: SessionPRSummary["review"]["decision"]): bo
 
 function reviewStatusDetail(pr: SessionPRSummary): string {
 	switch (pr.review.decision) {
-		case "approved": return appI18n.t("pr.review.requirementSatisfied");
-		case "changes_requested": return appI18n.t("pr.review.changesActive");
-		case "review_required": return appI18n.t("pr.review.requiredNotSubmitted");
+		case "approved": return "PR approved";
+		case "changes_requested": return "Changes requested";
+		case "review_required": return "Required review not submitted";
 		// Unresolved comments hold a PR back (the row is a warning) even with no review required.
-		case "none": return appI18n.t(pr.review.hasUnresolvedHumanComments ? "pr.review.unresolvedComments" : "pr.review.notRequired");
+		case "none": return (pr.review.hasUnresolvedHumanComments ? "Unresolved review comments" : "No review required");
 	}
 }
 
 function mergeReadinessDetail(pr: SessionPRSummary): string {
-	if (pr.mergeability.state === "conflicting") return appI18n.t("pr.merge.reasonConflict");
+	if (pr.mergeability.state === "conflicting") return "One approval is sufficient, but the merge conflict still blocks this PR.";
 	// Review first: the checks-failing text states the review requirement is satisfied.
-	if (!reviewAllowsMerge(pr.review.decision)) return appI18n.t("pr.merge.reasonReview");
-	if (pr.ci.state === "failing") return appI18n.t("pr.merge.reasonChecksFailing");
-	if (pr.review.hasUnresolvedHumanComments) return appI18n.t("pr.merge.reasonComments");
+	if (!reviewAllowsMerge(pr.review.decision)) return "A required review must be completed before this PR can merge.";
+	if (pr.ci.state === "failing") return "The review requirement is satisfied, but failing checks still block this PR.";
+	if (pr.review.hasUnresolvedHumanComments) return "Unresolved review comments must be resolved before this PR can merge.";
 	if (pr.mergeability.state !== "mergeable") return providerBlockedDetail(pr);
-	return appI18n.t("pr.merge.reasonReady");
+	return "No merge conflict, checks are passing, and the review requirement is satisfied.";
 }
 
 function providerBlockedDetail(pr: SessionPRSummary): string {
-	return appI18n.t("pr.merge.providerBlocked", { provider: pr.provider === "gitlab" ? "GitLab" : "GitHub" });
+	return `${pr.provider === "gitlab" ? "GitLab" : "GitHub"} currently reports this pull request can't be merged.`;
 }
 
 export function prSummaryParts(pr: SessionPRSummary): PRSummaryPart[] {
 	return [
 		{
 			key: "ci",
-			label: appI18n.t("pr.section.ci"),
+			label: "CI",
 			status: mergeReasons(pr).includes("github_checks_unavailable")
-				? appI18n.t("pr.card.checksUnavailable")
-				: ciCancelled(pr) ? appI18n.t("pr.card.checksCancelled") : ciLabel(pr.ci.state),
-			summary: mergeReasons(pr).includes("github_checks_unavailable") ? appI18n.t("pr.merge.checksUnavailableDetail") : ciSummary(pr),
+				? "Checks unavailable"
+				: ciCancelled(pr) ? "Checks cancelled" : ciLabel(pr.ci.state),
+			summary: mergeReasons(pr).includes("github_checks_unavailable") ? "GitHub did not return complete CI status. Verify the GitHub App has Checks and Commit statuses read access." : ciSummary(pr),
 			links: ciLinks(pr),
 			linkTotal: pr.ci.state === "failing" ? pr.ci.failingChecks.length : 0,
 			overflowLabel: pr.ci.state === "failing" ? overflowLabel(pr.ci.failingChecks.length, 3, "check") : undefined,
@@ -626,9 +594,9 @@ export function prSummaryParts(pr: SessionPRSummary): PRSummaryPart[] {
 		},
 		{
 			key: "merge",
-			label: appI18n.t("pr.section.merge"),
-			status: hasLostGitHubAccess(pr) ? appI18n.t("pr.merge.accessLost") : mergeabilityLabel(pr.mergeability.state),
-			summary: hasLostGitHubAccess(pr) ? appI18n.t("pr.merge.accessLostDetail") : mergeSummary(pr),
+			label: "Merge",
+			status: hasLostGitHubAccess(pr) ? "Status unavailable" : mergeabilityLabel(pr.mergeability.state),
+			summary: hasLostGitHubAccess(pr) ? "GitHub access to this repository is unavailable, so merge readiness cannot be checked." : mergeSummary(pr),
 			links: mergeLinks(pr),
 			linkTotal: mergeLinkTotal(pr),
 			overflowLabel: mergeOverflowLabel(pr),
@@ -637,7 +605,7 @@ export function prSummaryParts(pr: SessionPRSummary): PRSummaryPart[] {
 		},
 		{
 			key: "review",
-			label: appI18n.t("pr.section.review"),
+			label: "Review",
 			status: reviewLabel(pr.review.decision),
 			summary: reviewSummary(pr),
 			links: reviewLinks(pr),
@@ -666,7 +634,7 @@ export function prDiffSummary(pr: SessionPRSummary): string | undefined {
 
 function ciSummary(pr: SessionPRSummary): string | undefined {
 	if (pr.ci.state === "failing") {
-		return pr.ci.failingChecks.length === 0 ? appI18n.t("pr.ci.noFailingLink") : undefined;
+		return pr.ci.failingChecks.length === 0 ? "No failing check link observed" : undefined;
 	}
 	return undefined;
 }
@@ -687,13 +655,13 @@ function reviewSummary(pr: SessionPRSummary): string | undefined {
 		return undefined;
 	}
 	if (pr.state === "draft") {
-		return appI18n.t("pr.review.draftNotReady");
+		return "Draft PR · Not ready for review";
 	}
 	if (pr.review.decision === "changes_requested" || pr.review.hasUnresolvedHumanComments) {
-		return reviewLinks(pr).length === 0 ? appI18n.t("pr.review.changesActive") : undefined;
+		return reviewLinks(pr).length === 0 ? "Changes requested" : undefined;
 	}
 	if (pr.review.decision === "review_required") {
-		return appI18n.t("pr.review.requiredNotSubmitted");
+		return "Required review not submitted";
 	}
 	return undefined;
 }
@@ -708,9 +676,9 @@ function reviewLinks(pr: SessionPRSummary): PRSummaryLink[] {
 	const links = pr.review.unresolvedBy.slice(0, 3).map((reviewer) => reviewAttentionLink(pr, reviewer));
 	if (links.length === 0 && pr.review.decision === "changes_requested") {
 		links.push({
-			label: appI18n.t("pr.short"),
+			label: "PR",
 			href: prBrowserUrl(pr),
-			title: appI18n.t("pr.review.openPR"),
+			title: "Open pull request",
 		});
 	}
 	return links;
@@ -721,7 +689,7 @@ function mergeSummary(pr: SessionPRSummary): string | undefined {
 		return formatDiffSummary(pr);
 	}
 	if (pr.mergeability.state === "conflicting") {
-		return mergeLinks(pr).length === 0 ? appI18n.t("pr.merge.conflictsWithBase") : undefined;
+		return mergeLinks(pr).length === 0 ? "Conflicts with the base branch" : undefined;
 	}
 	if (pr.mergeability.state === "blocked" || pr.mergeability.state === "unstable") {
 		return mergeLinks(pr).length === 0 ? providerBlockedDetail(pr) : undefined;
@@ -805,13 +773,13 @@ function toMergeabilityState(value: string): SessionPRSummary["mergeability"]["s
 function ciLabel(state: SessionPRSummary["ci"]["state"]): string {
 	switch (state) {
 		case "passing":
-			return appI18n.t("pr.ci.passing");
+			return "Passing";
 		case "failing":
-			return appI18n.t("pr.ci.failing");
+			return "Failing";
 		case "pending":
-			return appI18n.t("pr.ci.pending");
+			return "Pending";
 		case "unknown":
-			return appI18n.t("pr.ci.checking");
+			return "Checking";
 	}
 }
 
@@ -831,13 +799,13 @@ function ciTone(state: SessionPRSummary["ci"]["state"]): PRDisplayTone {
 function reviewLabel(decision: SessionPRSummary["review"]["decision"]): string {
 	switch (decision) {
 		case "approved":
-			return appI18n.t("pr.review.approved");
+			return "Approved";
 		case "changes_requested":
-			return appI18n.t("pr.review.changesRequested");
+			return "Changes requested";
 		case "review_required":
-			return appI18n.t("pr.review.pending");
+			return "Review pending";
 		case "none":
-			return appI18n.t("pr.review.none");
+			return "None";
 	}
 }
 
@@ -860,15 +828,15 @@ function reviewTone(
 function mergeabilityLabel(state: SessionPRSummary["mergeability"]["state"]): string {
 	switch (state) {
 		case "mergeable":
-			return appI18n.t("pr.merge.mergeable");
+			return "Mergeable";
 		case "conflicting":
-			return appI18n.t("pr.merge.conflict");
+			return "Conflict";
 		case "blocked":
-			return appI18n.t("pr.merge.blocked");
+			return "Blocked";
 		case "unstable":
-			return appI18n.t("pr.merge.unstable");
+			return "Unstable";
 		case "unknown":
-			return appI18n.t("pr.merge.checking");
+			return "Checking";
 	}
 }
 
@@ -915,7 +883,7 @@ function formatLineDelta(additions: number, deletions: number): string | undefin
 function mergeAttentionLinks(pr: SessionPRSummary, kind: "merge_conflict" | "merge_blocked"): PRSummaryLink[] {
 	const href =
 		kind === "merge_conflict" ? mergeConflictUrl(pr) : pr.mergeability.prUrl || pr.htmlUrl || pr.url || undefined;
-	const openConflicts = appI18n.t("pr.merge.openConflicts");
+	const openConflicts = "Open merge conflicts";
 	const fileLinks = (pr.mergeability.conflictFiles ?? []).slice(0, 3).map((file) => ({
 		label: file.path,
 		href: file.url || href,
@@ -930,7 +898,7 @@ function mergeAttentionLinks(pr: SessionPRSummary, kind: "merge_conflict" | "mer
 				}));
 	const fallbackLink =
 		kind === "merge_conflict" && href
-			? [{ label: appI18n.t("pr.merge.conflicts"), href, title: openConflicts }]
+			? [{ label: "conflicts", href, title: openConflicts }]
 			: [];
 	return fileLinks.length > 0 ? fileLinks : reasonLinks.length > 0 ? reasonLinks : fallbackLink;
 }
@@ -992,7 +960,7 @@ function reviewerLabel(reviewer: SessionPRSummary["review"]["unresolvedBy"][numb
 
 function reviewerDisplayName(reviewer: SessionPRSummary["review"]["unresolvedBy"][number]): string {
 	if (!reviewer.isBot) return reviewer.reviewerId;
-	return appI18n.t("pr.botSuffix", { name: reviewer.reviewerId });
+	return `${reviewer.reviewerId} bot`;
 }
 
 function reviewAttentionLink(
@@ -1005,7 +973,7 @@ function reviewAttentionLink(
 		return {
 			label: reviewerLabel(reviewer),
 			href: reviewer.reviewUrl,
-			title: appI18n.t("pr.openReviewFrom", { name }),
+			title: `Open requested-changes review from ${name}`,
 		};
 	}
 	if (inlineURL) {
@@ -1014,32 +982,29 @@ function reviewAttentionLink(
 			href: inlineURL,
 				title:
 					reviewer.count > 0
-						? appI18n.t("pr.unresolvedComments", {
-								count: reviewer.count,
-								name,
-							})
-					: appI18n.t("pr.openCommentsFrom", { name }),
+						? (reviewer.count === 1 ? `${reviewer.count} unresolved comment from ${name}` : `${reviewer.count} unresolved comments from ${name}`)
+					: `Open review comments from ${name}`,
 		};
 	}
 	return {
 		label: reviewerLabel(reviewer),
 		href: prBrowserUrl(pr),
-		title: appI18n.t("pr.openPRFor", { name }),
+		title: `Open pull request for ${name}`,
 	};
 }
 
 function mergeReasonLabel(reason: string): string {
 	switch (reason) {
 		case "behind_base":
-			return appI18n.t("pr.reason.behindBase");
+			return "branch behind base";
 		case "ci_failing":
-			return appI18n.t("pr.reason.ciFailing");
+			return "CI failing";
 		case "changes_requested":
-			return appI18n.t("pr.reason.changesRequested");
+			return "changes requested";
 		case "review_required":
-			return appI18n.t("pr.reason.reviewRequired");
+			return "review required";
 		case "blocked_by_provider":
-			return appI18n.t("pr.reason.providerBlocked");
+			return "merge unavailable";
 		default:
 			return reason.replaceAll("_", " ");
 	}
@@ -1050,11 +1015,11 @@ function overflowLabel(total: number, shown: number, noun: PRNoun): string | und
 	if (extra <= 0) {
 		return undefined;
 	}
-	return appI18n.t("pr.overflow", { n: extra, noun: pluralize(noun, extra) });
+	return `+${extra} ${pluralize(noun, extra)}`;
 }
 
 function pluralize(noun: PRNoun, count: number): string {
-	return appI18n.t(prNounKeys[noun], { count });
+	return count === 1 ? noun : `${noun}s`;
 }
 
 /**

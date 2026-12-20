@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AlignLeft, Images, PanelLeftOpen } from "lucide-react";
@@ -52,7 +51,6 @@ export function PRDescriptionPreview({ detailsFailed, pr, sessionKey }: {
 	pr: SessionPRSummary;
 	sessionKey: string;
 }) {
-	const { t } = useTranslation();
 	const [overflows, setOverflows] = useState(false);
 	const [imageIndex, setImageIndex] = useState<number | null>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -74,9 +72,9 @@ export function PRDescriptionPreview({ detailsFailed, pr, sessionKey }: {
 	let empty: string | undefined;
 	if (!pr.detailsObservedAt) {
 		// Only the local GitHub observer fetches details; elsewhere they never arrive.
-		empty = detailsFailed ? t("pr.description.unavailable") : pr.provider === "github" ? t("pr.description.pending") : t("pr.description.unsupported");
+		empty = detailsFailed ? "Couldn't load this PR's details." : pr.provider === "github" ? "Details load on the next sync." : "Not available for this pull request yet.";
 	} else if (!description) {
-		empty = t("pr.description.none");
+		empty = "No description.";
 	}
 	// The full view is worth opening when the card shows only part of the body;
 	// the full description opens in the PR tab.
@@ -89,7 +87,7 @@ export function PRDescriptionPreview({ detailsFailed, pr, sessionKey }: {
 		<article className="mt-2 flex min-w-0 flex-col gap-1 rounded-md border border-border/60 bg-background px-2.5 py-2.5" data-testid="pr-description">
 			<h4 className="inline-flex min-w-0 items-center gap-1 text-micro font-medium text-muted-foreground">
 				<AlignLeft aria-hidden="true" className="size-icon-2xs shrink-0" />
-				{t("pr.description.title")}
+				Description
 			</h4>
 			{empty ? (
 				<p className="text-xs leading-relaxed text-passive">{empty}</p>
@@ -108,7 +106,7 @@ export function PRDescriptionPreview({ detailsFailed, pr, sessionKey }: {
 							<Images aria-hidden="true" className="size-icon-2xs shrink-0" />
 							{images.length > 0 ? (
 								<button className="font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" onClick={() => setImageIndex(0)} type="button">
-									{t("pr.description.images", { count: images.length })}
+									{images.length === 1 ? `${images.length} image` : `${images.length} images`}
 								</button>
 							) : null}
 						</p>
@@ -116,7 +114,7 @@ export function PRDescriptionPreview({ detailsFailed, pr, sessionKey }: {
 					{hasMore ? (
 						<button aria-pressed={isOpen} className={footerLinkClass} data-testid="pr-description-read" onClick={() => openPRTab(sessionKey, pr.url)} type="button">
 							<PanelLeftOpen aria-hidden="true" className="size-icon-2xs" />
-							{t("pr.description.readFull")}
+							Read full description
 						</button>
 					) : null}
 				</div>

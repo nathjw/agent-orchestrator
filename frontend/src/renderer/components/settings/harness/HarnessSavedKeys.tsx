@@ -1,6 +1,5 @@
 import { LoaderCircle } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { removeProviderKey, type ProviderKey } from "../../../hooks/useProviderKeys";
 import type { AgentId } from "../../../lib/agent-options";
 import { Button } from "../../ui/button";
@@ -17,18 +16,17 @@ export function HarnessSavedKeys({ agentId, hostId, providerKeys, onProviderKeys
 	providerKeys?: ProviderKey[];
 	onProviderKeysChanged?: () => void;
 }) {
-	const { t } = useTranslation();
 	const [notice, setNotice] = useState<{ warn: boolean; text: string } | null>(null);
 	// Gemini's own key method saves GEMINI_API_KEY in AO too, though Gemini
 	// isn't listed among the key's readers.
 	const keys = providerKeys?.filter((key) => key.configured
 		&& (key.agents.includes(agentId) || (agentId === "gemini" && key.name === "GEMINI_API_KEY"))) ?? [];
 	if (!keys.length && !notice) return null;
-	return <HarnessDetailGroup title={t("settings.harness.loginUi.groupKeys")}>
+	return <HarnessDetailGroup title="API keys">
 		{keys.map((key) => <SavedKeyRow key={key.name} providerKey={key} hostId={hostId} onRemoved={(result) => {
 			setNotice(result.withdrawFailed
-				? { warn: true, text: t("settings.apiKeys.removedWithdrawFailed") }
-				: { warn: false, text: t("settings.apiKeys.removed") });
+				? { warn: true, text: "Removed, but apps outside AO can still see this key until you log out." }
+				: { warn: false, text: "Removed. Copies an agent saved in its own settings stay there." });
 			onProviderKeysChanged?.();
 		}} />)}
 		{notice ? <div className="px-3 py-2.5">{notice.warn
@@ -38,7 +36,6 @@ export function HarnessSavedKeys({ agentId, hostId, providerKeys, onProviderKeys
 }
 
 function SavedKeyRow({ providerKey, hostId, onRemoved }: { providerKey: ProviderKey; hostId?: string; onRemoved: (result: ProviderKey) => void }) {
-	const { t } = useTranslation();
 	const [confirm, setConfirm] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
@@ -64,7 +61,7 @@ function SavedKeyRow({ providerKey, hostId, onRemoved }: { providerKey: Provider
 			const result = await removeProviderKey(providerKey.name, hostId);
 			if (mounted.current) onRemoved(result);
 		} catch (err) {
-			if (mounted.current) setError(err instanceof Error ? err.message : t("settings.apiKeys.removeFailed"));
+			if (mounted.current) setError(err instanceof Error ? err.message : "Could not remove the key.");
 		} finally {
 			if (mounted.current) {
 				setConfirm(false);
@@ -74,12 +71,12 @@ function SavedKeyRow({ providerKey, hostId, onRemoved }: { providerKey: Provider
 	};
 	return <HarnessDetailRow
 		label={providerKey.label}
-		description={savedKeySummary(t, providerKey)}
+		description={savedKeySummary(providerKey)}
 		secondary={error ? <p role="alert" className="w-full text-xs leading-4 text-error">{error}</p> : undefined}
 	>
 		<Button type="button" size="sm" variant="destructive-ghost" disabled={busy} onClick={() => void remove()}>
 			{busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
-			{t(confirm ? "settings.apiKeys.confirmRemove" : "settings.apiKeys.remove")}
+			{confirm ? "Confirm remove" : "Remove"}
 		</Button>
 	</HarnessDetailRow>;
 }

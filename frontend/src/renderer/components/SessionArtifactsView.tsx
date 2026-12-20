@@ -4,7 +4,6 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { useBackNavigation } from "../lib/back-navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
@@ -61,7 +60,6 @@ function terminalName(): string {
 
 /** Opens the session's artifact directory in the file manager or a terminal. */
 function OpenArtifactsFolderButtons({ sessionId }: { sessionId: string }) {
-	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
 	const resetOpen = open.reset;
 	useEffect(() => {
@@ -70,8 +68,8 @@ function OpenArtifactsFolderButtons({ sessionId }: { sessionId: string }) {
 		return () => clearTimeout(timer);
 	}, [open.error, resetOpen]);
 	const targets: { id: OpenArtifactsTargetId; label: string; icon: typeof FolderOpen }[] = [
-		{ id: "file-manager", label: t("editor.openInTarget", { name: fileManagerName() }), icon: FolderOpen },
-		{ id: "terminal", label: t("editor.openInTarget", { name: terminalName() }), icon: SquareTerminal },
+		{ id: "file-manager", label: `Open in ${fileManagerName()}`, icon: FolderOpen },
+		{ id: "terminal", label: `Open in ${terminalName()}`, icon: SquareTerminal },
 	];
 	return (
 		<>
@@ -101,8 +99,6 @@ function OpenArtifactsFolderButtons({ sessionId }: { sessionId: string }) {
 	);
 }
 
-
-
 // The zoom toolbar fades out this long after the last zoom or pointer visit.
 const ZOOM_CONTROLS_IDLE_MS = 1_500;
 
@@ -116,7 +112,6 @@ const ZOOM_CONTROLS_IDLE_MS = 1_500;
  * keyboard focus keeps it up.
  */
 function ArtifactZoomControls({ controller }: { controller: ArtifactZoomController }) {
-	const { t } = useTranslation();
 	const { available, zoom } = useArtifactZoomState(controller);
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const hideTimer = useRef<number | undefined>(undefined);
@@ -151,8 +146,8 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 		reveal();
 	};
 	const controls = [
-		{ label: t("artifacts.zoomOut"), icon: ZoomOut, disabled: zoom <= MIN_ARTIFACT_ZOOM, onClick: () => controller.step(-1) },
-		{ label: t("artifacts.zoomIn"), icon: ZoomIn, disabled: zoom >= MAX_ARTIFACT_ZOOM, onClick: () => controller.step(1) },
+		{ label: "Zoom out", icon: ZoomOut, disabled: zoom <= MIN_ARTIFACT_ZOOM, onClick: () => controller.step(-1) },
+		{ label: "Zoom in", icon: ZoomIn, disabled: zoom >= MAX_ARTIFACT_ZOOM, onClick: () => controller.step(1) },
 	];
 	const button = ({ label, icon: Icon, disabled, onClick }: (typeof controls)[number]) => (
 		<Tooltip key={label}>
@@ -166,7 +161,7 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 	);
 	return (
 		<div
-			aria-label={t("artifacts.zoom")}
+			aria-label="Zoom"
 			className={cn(
 				"absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 text-popover-foreground shadow-(--shadow-popover)",
 				"transition-opacity duration-(--duration-normal) ease-out motion-reduce:transition-none",
@@ -187,11 +182,11 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 			{button(controls[0])}
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => controller.reset()} size="sm" type="button" variant="quiet">
+					<Button aria-label="Reset zoom" className="min-w-10 px-1 tabular-nums" onClick={() => controller.reset()} size="sm" type="button" variant="quiet">
 						{Math.round(zoom * 100)}%
 					</Button>
 				</TooltipTrigger>
-				<TooltipContent side="top">{t("artifacts.resetZoom")}</TooltipContent>
+				<TooltipContent side="top">Reset zoom</TooltipContent>
 			</Tooltip>
 			{button(controls[1])}
 		</div>
@@ -210,7 +205,6 @@ function ArtifactViewMenuItems({ fileActions, history, page }: {
 	history: ReactNode;
 	page?: { showingSource: boolean; onShowSource: (source: boolean) => void };
 }) {
-	const { t } = useTranslation();
 	const actions = fileActions.current;
 	const modes = actions.filter((action) => action.mode);
 	const others = actions.filter((action) => !action.mode);
@@ -218,8 +212,8 @@ function ArtifactViewMenuItems({ fileActions, history, page }: {
 	if (page) {
 		groups.push({ key: "page", node: (
 			<DropdownMenuRadioGroup onValueChange={(value) => page.onShowSource(value === "source")} value={page.showingSource ? "source" : "page"}>
-				<DropdownMenuRadioItem value="page"><Eye aria-hidden="true" />{t("files.rendered")}</DropdownMenuRadioItem>
-				<DropdownMenuRadioItem value="source"><Code2 aria-hidden="true" />{t("chat.render.viewSource")}</DropdownMenuRadioItem>
+				<DropdownMenuRadioItem value="page"><Eye aria-hidden="true" />Rich preview</DropdownMenuRadioItem>
+				<DropdownMenuRadioItem value="source"><Code2 aria-hidden="true" />View source</DropdownMenuRadioItem>
 			</DropdownMenuRadioGroup>
 		) });
 	}
@@ -456,7 +450,7 @@ function ArtifactViewerBody({
 						artifactOrigin={artifactOrigin}
 						hostId={hostId}
 						onBack={() => onPreviewVersion(null)}
-						onRestore={ () => {
+						onRestore={() => {
 							if (previewVersion !== null) restore.mutate({ version: previewVersion }, { onSuccess: () => onPreviewVersion(null) });
 						}}
 						path={artifact.path}
@@ -498,7 +492,6 @@ function ArtifactPageFeedback({
 	/** Sends feedback to the worker; without it feedback goes through the daemon. */
 	sessionId: string;
 }) {
-	const { t } = useTranslation();
 	const annotation = useFileAnnotation(sessionId, { hostId, source: name });
 	const begin = annotation.begin;
 	useEffect(() => {
@@ -506,7 +499,7 @@ function ArtifactPageFeedback({
 		begin({ path, side: "file", surface: "focused" });
 		onFeedbackRequestConsumed?.(feedbackRequestKey);
 	}, [feedbackRequestKey, onFeedbackRequestConsumed, path]);
-	const feedbackLabel = t("files.addFeedback");
+	const feedbackLabel = "Add feedback";
 	useLayoutEffect(() => {
 		menuActions.current = [{ id: "feedback", label: feedbackLabel, icon: <MessageSquarePlus aria-hidden="true" />, onSelect: () => begin({ path, side: "file", surface: "focused" }) }];
 		return () => { menuActions.current = []; };
@@ -545,7 +538,6 @@ export function SessionArtifactsView({
 	/** Optional owner navigation for an embedded artifact library. */
 	renderBreadcrumb?: (file?: ReactNode) => ReactNode;
 }) {
-	const { t } = useTranslation();
 	const artifacts = useMemo(() => sortedArtifacts(session.artifactFiles ?? []), [session.artifactFiles]);
 	// The grid lists deliverables only. `artifacts` stays whole, so a link to any
 	// other file of the session still opens below.
@@ -709,7 +701,7 @@ export function SessionArtifactsView({
 		setSelectedPath(artifact.path);
 	};
 	const selectedFile = useQuery({
-		...sessionArtifactFileQueryOptions(session.id, selected?.path ?? "", selected?.rawUrl, t("files.error.loadArtifact")),
+		...sessionArtifactFileQueryOptions(session.id, selected?.path ?? "", selected?.rawUrl, "Unable to load artifact file"),
 		enabled: Boolean(selected),
 	});
 	const hasSelection = Boolean(selected);
@@ -727,7 +719,7 @@ export function SessionArtifactsView({
 	// Only the cards in view and near it are built; the list itself scrolls.
 	const grid = useVirtualGridRows(listedArtifacts.length);
 	if (selected) {
-		const fullscreenLabel = t(fullscreen ? "common.returnToPanel" : "common.maximize");
+		const fullscreenLabel = fullscreen ? "Return to panel" : "Maximize";
 		const FullscreenIcon = fullscreen ? Minimize2 : Maximize2;
 		const hasHtmlPreview = selected.kind === "html" && (selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl));
 		const showingHtmlSource = htmlSourcePath === selected.path;
@@ -748,7 +740,7 @@ export function SessionArtifactsView({
 				<div className={cn("flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1", fullscreen && isMacPlatform() && FULLSCREEN_MAC_HEADER_CLASS)}>
 					{renderBreadcrumb ? renderBreadcrumb(artifactNameMenu) : <>
 					<Button
-						aria-label={t("artifacts.back")}
+						aria-label="Back to artifacts"
 						onClick={backToArtifacts}
 						size="icon-sm"
 						type="button"
@@ -770,7 +762,7 @@ export function SessionArtifactsView({
 								type="button"
 								variant={markdownFullWidth ? "secondary" : "quiet"}
 							>
-								{t("artifacts.fullWidth")}
+								Full width
 							</Button>
 						) : null}
 						<ArtifactDownloadButton key={`${selected.path}:${previewVersion}`} hostId={hostId} sessionId={session.id} path={selected.path} name={selected.name} version={previewVersion ?? undefined} />
@@ -823,7 +815,7 @@ export function SessionArtifactsView({
 				onKeyDown={(event) => onViewerKeyDown(event.nativeEvent)}
 				toolbarActions={image ? <Tooltip>
 					<TooltipTrigger asChild>
-						<Button variant="ghost" size="icon-sm" aria-label={t("common.returnToPanel")} onClick={() => {
+						<Button variant="ghost" size="icon-sm" aria-label="Return to panel" onClick={() => {
 							setImageSelection(null);
 							setEditingPath(null);
 							setHtmlSourcePath(null);
@@ -831,7 +823,7 @@ export function SessionArtifactsView({
 							setSelectedPath(image.artifact.path);
 						}}><Minimize2 aria-hidden="true" className="size-icon-sm" /></Button>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("common.returnToPanel")}</TooltipContent>
+					<TooltipContent side="bottom">Return to panel</TooltipContent>
 				</Tooltip> : undefined}
 				onRestoreFocus={() => {
 					const target = contentRef.current ?? imageOpener.current;
@@ -847,7 +839,7 @@ export function SessionArtifactsView({
 			</ChatImageDialog>
 			<InspectorTaskResults sessionId={session.taskParentId || session.id} hostId={hostId}/>
 			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
-				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
+				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">Artifacts</span>}
 				{/* The artifact directory is on this machine only for a local session. */}
 				{!hostId && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
 			</div>
@@ -855,14 +847,14 @@ export function SessionArtifactsView({
 			    shows once the session lists it; until then, say so rather than
 			    leave the gallery as if nothing was asked. */}
 			{selectedPath !== null && selectedPath === awaitedPath ? (
-				<PanelMessage action={<Button onClick={backToArtifacts} size="sm" type="button" variant="secondary">{t("artifacts.back")}</Button>}>
-					{t("artifacts.notListedYet", { name: selectedPath })}
+				<PanelMessage action={<Button onClick={backToArtifacts} size="sm" type="button" variant="secondary">Back to artifacts</Button>}>
+					{`${selectedPath} isn't in this session's artifacts yet. It opens here once the session lists it.`}
 				</PanelMessage>
 			) : artifacts.length === 0 ? (
-				<PanelMessage>{t("artifacts.sessionEmpty")}</PanelMessage>
+				<PanelMessage>No artifacts in this session yet.</PanelMessage>
 			) : (
 				<div className="flex min-h-0 flex-1 flex-col">
- <button type="button" aria-expanded={allFiles} className="mx-3 mb-2 text-left text-sm underline" onClick={() => setAllFiles(value => !value)}>{allFiles ? t("results.fewerFiles") : t("results.showFiles", { total: listedArtifacts.length })}</button>
+ <button type="button" aria-expanded={allFiles} className="mx-3 mb-2 text-left text-sm underline" onClick={() => setAllFiles(value => !value)}>{allFiles ? "Show fewer files" : `Show all files (${listedArtifacts.length})`}</button>
  <ul ref={grid.listRef} className="board-scrollbar grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto px-3 pb-3 pt-1">
 					<GridSpacer height={allFiles ? grid.before : 0} />
 					{(allFiles ? listedArtifacts.slice(grid.start, grid.end) : hasResults ? [] : listedArtifacts.slice(0, 4)).map((artifact) => {

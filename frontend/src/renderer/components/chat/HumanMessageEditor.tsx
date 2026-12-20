@@ -1,6 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Info, Loader2 } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import type { ConversationContentSummary } from "../../types/conversation";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -61,7 +60,6 @@ export function HumanMessageEditor({
 	onCancel,
 	onSend,
 }: HumanMessageEditorProps) {
-	const { t } = useTranslation();
 	// The textarea holds only what the person wrote. AO's attached-files block is
 	// shown as the bubble shows it and written back on every publish, so the agent
 	// still gets it.
@@ -83,7 +81,7 @@ export function HumanMessageEditor({
 		attachments.join("\n") === original.attachments.join("\n");
 	const sendDisabled =
 		pending || sendBlocked || busy || unchanged || composed.trim().length === 0 || (locked && !recoveryLabel);
-	const busyMessage = busy ? t("chat.edit.stopCurrentTurn") : undefined;
+	const busyMessage = busy ? "Stop the current turn before branching" : undefined;
 	// Delivery starts by recording the edit for recovery, which hands this editor
 	// Retry or Clear while the send is still in flight. Send keeps the label it was
 	// clicked with until the send settles, so the label under the spinner, and with
@@ -159,14 +157,14 @@ export function HumanMessageEditor({
 						paths={attachments}
 						sessionId={sessionId}
 						apiBaseUrl={apiBaseUrl}
-						ariaLabel={t("chat.attachment.list")}
+						ariaLabel="Attached files"
 						className="contents"
 						onRemove={pending || locked ? undefined : removeAttachment}
 					/>
 					<ConversationContentItems
 						content={otherContent}
-						ariaLabel={t("chat.edit.preservedContent")}
-						imageLabel={t("chat.edit.image")}
+						ariaLabel="Preserved message content"
+						imageLabel="Image"
 						className="contents"
 					/>
 				</AttachmentStrip>
@@ -190,7 +188,7 @@ export function HumanMessageEditor({
 								publish(event.target.value, attachments);
 							}}
 							onKeyDown={onKeyDown}
-							aria-label={t("chat.edit.label")}
+							aria-label="Edit message"
 							aria-describedby={error || busyMessage ? undefined : branchNoteId}
 							disabled={pending || locked}
 							autoFocus
@@ -213,7 +211,7 @@ export function HumanMessageEditor({
 				) : (
 					<>
 						<span id={branchNoteId} className="sr-only">
-							{t("chat.edit.branchNote")}
+							Starts a new conversation branch. Files stay as they are.
 						</span>
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -221,13 +219,13 @@ export function HumanMessageEditor({
 									<Info className="size-3.5" />
 								</span>
 							</TooltipTrigger>
-							<TooltipContent side="bottom">{t("chat.edit.branchNote")}</TooltipContent>
+							<TooltipContent side="bottom">Starts a new conversation branch. Files stay as they are.</TooltipContent>
 						</Tooltip>
 					</>
 				)}
 				{onAbandonRecovery ? (
 					<Button type="button" size="xs" variant="ghost" onClick={onAbandonRecovery}>
-						{t("chat.edit.abandonRecovery")}
+						Abandon edit recovery
 					</Button>
 				) : null}
 				<Button
@@ -236,9 +234,9 @@ export function HumanMessageEditor({
 					variant="ghost"
 					onClick={onCancel}
 					disabled={pending || locked}
-					aria-label={t("chat.edit.cancel")}
+					aria-label="Cancel edit"
 				>
-					{t("chat.edit.cancelAction")}
+					Cancel
 				</Button>
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -249,16 +247,16 @@ export function HumanMessageEditor({
 								size="xs"
 								onClick={submit}
 								disabled={sendDisabled}
-								aria-label={shownRecoveryLabel ?? t("chat.edit.send")}
+								aria-label={shownRecoveryLabel ?? "Send edited message"}
 								className="relative"
 							>
 								{/* The spinner sits over the label, so the button keeps its width. */}
-								<span className={cn(pending && "invisible")}>{shownRecoveryLabel ?? t("chat.edit.sendAction")}</span>
+								<span className={cn(pending && "invisible")}>{shownRecoveryLabel ?? "Send"}</span>
 								{pending ? <Loader2 aria-hidden="true" className="absolute size-3.5 animate-spin" /> : null}
 							</Button>
 						</span>
 					</TooltipTrigger>
-					<TooltipContent side="bottom">{busyMessage ?? shownRecoveryLabel ?? t("chat.edit.sendShortcut")}</TooltipContent>
+					<TooltipContent side="bottom">{busyMessage ?? shownRecoveryLabel ?? "Send edited message (⌘/Ctrl+Enter)"}</TooltipContent>
 				</Tooltip>
 			</div>
 		</>

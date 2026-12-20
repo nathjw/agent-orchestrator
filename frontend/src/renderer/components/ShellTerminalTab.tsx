@@ -1,8 +1,6 @@
 import { agentLabel } from "@aoagents/product-ui";
 import { SquareTerminal, X } from "@/components/app-icons";
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
-import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
 import { useTruncatedText } from "../hooks/useTruncatedText";
 import type { ShellTerminal } from "../hooks/useShellTerminals";
 import { cn } from "../lib/utils";
@@ -44,7 +42,6 @@ export function ShellTerminalTab({
 	onRename,
 	stripShellHandleIds,
 }: ShellTerminalTabProps) {
-	const { t } = useTranslation();
 	const [isEditing, setIsEditing] = useState(false);
 	const [draft, setDraft] = useState(shell.title);
 	const inputRef = useRef<HTMLInputElement | null>(null);
@@ -130,7 +127,7 @@ export function ShellTerminalTab({
 	};
 
 	const closeControl = {
-		"aria-label": t("terminal.closeNamed", { title }),
+		"aria-label": `Close terminal ${title}`,
 		"data-terminal-tab-action": true,
 		onClick: (event: MouseEvent) => {
 			event.stopPropagation();
@@ -147,7 +144,7 @@ export function ShellTerminalTab({
 		);
 		const editingContent = isEditing ? (
 			<input
-				aria-label={t("terminal.rename", { title })}
+				aria-label={`Rename terminal ${title}`}
 				className={terminalTabRenameInputClassName}
 				onBlur={commit}
 				onChange={(event) => setDraft(event.target.value)}
@@ -183,7 +180,7 @@ export function ShellTerminalTab({
 						tabIndex: isActive ? 0 : -1,
 						title: isTruncated
 							? title
-							: t("terminal.renameHintDoubleClick", { workingDir: shell.workingDir }),
+							: `${shell.workingDir} (double-click to rename)`,
 						type: "button",
 					}}
 					buttonRef={ref}
@@ -211,7 +208,7 @@ export function ShellTerminalTab({
 		>
 			{isEditing ? (
 				<input
-					aria-label={t("terminal.rename", { title })}
+					aria-label={`Rename terminal ${title}`}
 					className={cn("min-w-flex-min rounded-sm border border-accent bg-background px-1 font-mono text-control font-semibold text-foreground shadow-sm outline-none ring-1 ring-accent", agent ? "max-w-agent-shell-tab-max" : "max-w-shell-tab-max")}
 					onBlur={commit}
 					onChange={(event) => setDraft(event.target.value)}
@@ -241,11 +238,9 @@ export function ShellTerminalTab({
 					{...renameKeyProps}
 					role="tab"
 					tabIndex={isActive ? 0 : -1}
-					title={
-						isTruncated
+					title={isTruncated
 							? title
-							: t("terminal.renameHintDoubleClick", { workingDir: shell.workingDir })
-					}
+							: `${shell.workingDir} (double-click to rename)`}
 					type="button"
 				>
 					<span className="inline-flex min-w-0 -translate-y-px items-center">
@@ -267,9 +262,9 @@ export function ShellTerminalTab({
 // while it works, red while it waits on the user, muted for a finished turn
 // not yet seen. It sits on the icon, so it never moves the title.
 const AGENT_BADGE = {
-	working: { label: "terminal.agentWorking", className: "bg-foreground animate-pulse motion-reduce:animate-none" },
-	waiting: { label: "terminal.agentWaiting", className: "bg-destructive" },
-	done: { label: "terminal.agentDone", className: "bg-muted-foreground" },
+	working: { label: "is working", className: "bg-foreground animate-pulse motion-reduce:animate-none" },
+	waiting: { label: "is waiting for you", className: "bg-destructive" },
+	done: { label: "finished", className: "bg-muted-foreground" },
 } as const;
 
 function shellAgentBadgeState(agent: ShellAgent, done: boolean) {
@@ -277,14 +272,13 @@ function shellAgentBadgeState(agent: ShellAgent, done: boolean) {
 }
 
 /** The agent's state in words, for an accessible name that would hide the badge's own text. */
-export function shellAgentStateLabel(t: TFunction, agent: ShellAgent, done: boolean): string | undefined {
+export function shellAgentStateLabel(agent: ShellAgent, done: boolean): string | undefined {
 	const state = shellAgentBadgeState(agent, done);
-	return state ? t(AGENT_BADGE[state].label, { agent: agentLabel(agent.harness) }) : undefined;
+	return state ? `${agentLabel(agent.harness)} ${AGENT_BADGE[state].label}` : undefined;
 }
 
 /** A shell's agent logo, with its state as a badge on the logo's corner. */
 export function ShellAgentIcon({ agent, done }: { agent: ShellAgent; done: boolean }) {
-	const { t } = useTranslation();
 	const state = shellAgentBadgeState(agent, done);
 	return (
 		<span className="relative grid size-icon-base place-items-center" data-shell-agent-state={state}>
@@ -295,7 +289,7 @@ export function ShellAgentIcon({ agent, done }: { agent: ShellAgent; done: boole
 						aria-hidden="true"
 						className={cn("absolute -bottom-px -right-px size-1.5 rounded-full ring-1 ring-background", AGENT_BADGE[state].className)}
 					/>
-					<span className="sr-only">{shellAgentStateLabel(t, agent, done)}</span>
+					<span className="sr-only">{shellAgentStateLabel(agent, done)}</span>
 				</>
 			) : null}
 		</span>

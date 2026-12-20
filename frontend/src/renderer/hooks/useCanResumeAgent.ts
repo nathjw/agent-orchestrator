@@ -5,18 +5,17 @@ import {
 } from "./useSessionInterfaceTransition";
 import { sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { appI18n } from "../i18n";
 import { clientForSessionHost } from "../lib/host-clients";
 
 const resumesInFlight = new Map<string, Promise<void>>();
 
 export function resumeAgentErrorMessage(error: unknown, status?: number): string {
 	switch (apiErrorCode(error)) {
-		case "AGENT_NOT_EXITED": return appI18n.t("inspector.resumeAlreadyRunning");
-		case "AGENT_RESUME_IN_PROGRESS": return appI18n.t("inspector.resumeInProgress");
-		case "CHAT_RESUME_FAILED": return appI18n.t("inspector.resumeSavedConversationFailed");
+		case "AGENT_NOT_EXITED": return "The agent is already running. Refresh the session.";
+		case "AGENT_RESUME_IN_PROGRESS": return "The agent is already resuming. Wait for the session to refresh.";
+		case "CHAT_RESUME_FAILED": return "The saved conversation could not resume. Your Orchestrator history is available. Check the agent and try again.";
 		case "CHAT_AUTH_REQUIRED":
-		case "AGENT_AUTH_REQUIRED": return appI18n.t("inspector.resumeAuthRequired");
+		case "AGENT_AUTH_REQUIRED": return "The agent needs sign-in. Open Harness Settings, sign in, then try again.";
 		default: return apiErrorMessage(error, `Failed to resume agent (${status ?? "unknown"})`);
 	}
 }

@@ -22,7 +22,6 @@ import { ForkableTurnContext, ForkTextCopyNotice, LatestForkTurnContext } from "
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
-import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
@@ -64,8 +63,7 @@ import {
 import { createPortal } from "react-dom";
 import { Archive, ArrowDown, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, useReducedMotion } from "motion/react";
-import { useTranslation } from "react-i18next";
-import { useStarterPrompts } from "../../../thin-client/renderer/session-preferences";
+import { defaultStarterPrompts, useStarterPrompts } from "../../../thin-client/renderer/session-preferences";
 import { ChatSelectionActions } from "./ChatSelectionActions";
 import { ChatAnnotationMarkers, DraftAnnotationMarkers, numberedReferences } from "./ChatAnnotationMarkers";
 import { selectionRangesEqual } from "../../lib/selection-toolbar";
@@ -260,6 +258,10 @@ import {
 	type TurnDiff,
 	type TurnSettings,
 } from "../../types/conversation";
+
+const draftSaveFailed = "Draft couldn’t be saved. Keep this chat open or copy it before leaving.";
+const editAccepted = "Edited message was accepted, but its local draft still needs to be cleared.";
+const editSaveFailed = "Inline edit couldn’t be saved. Keep this chat open or copy it before leaving.";
 
 const NO_SKILLS: ChatSkill[] = [];
 
@@ -731,8 +733,7 @@ type ChatWorkspaceActivation =
 	| { key: string; state: "failed"; reason: "obsolete" | "storage" };
 
 function OfflineRemoteTerminal() {
-	const { t } = useTranslation();
-	return <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">{t("remote.hostOffline")}</div>;
+	return <div className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">Host is offline. Check its address and password.</div>;
 }
 
 /**
@@ -1350,7 +1351,7 @@ function ChatWorkspaceContent({
 		const previous = unprovenQueueWrite.current;
 		const result = writeChatQueuedEdit(draftScope, edit, expectedRevision, undefined,
 			previous?.expectedRevision === expectedRevision ? previous?.written : undefined);
-		setQueueDraftError(result.ok ? undefined : "chat.draft.queueSaveLocalFailed");
+		setQueueDraftError(result.ok ? undefined : "Queued edit could not be saved. Keep this chat open or copy it before leaving.");
 		if (result.ok) {
 			const retired = queueEditRef.current;
 			unprovenQueueWrite.current = undefined;
@@ -1413,14 +1414,14 @@ function ChatWorkspaceContent({
 		async (text: string, attachments?: Parameters<NonNullable<typeof onSend>>[1], clientMessageId?: string, retainedContent?: number[], excerpts?: ChatDraftExcerptReference[], fileReferences?: ChatFileReference[]) => {
 			if (queueEdit) {
 				if (!onEditQueuedTurn) {
-					throw new Error("chat.draft.queueUnavailable");
+					throw new Error("Queued message edits are unavailable right now.");
 				}
 				if (!queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) {
-					throw new Error("chat.draft.queueMissing");
+					throw new Error("This message is no longer queued. Copy or cancel this edit to continue.");
 				}
 				const currentEdit = queueEditRef.current;
 				if (!currentEdit || currentEdit.turnId !== queueEdit.turnId || currentEdit.ownerId !== queueEdit.ownerId) {
-					throw new Error("chat.draft.queueReplaced");
+					throw new Error("This queued edit was replaced. Nothing was sent.");
 				}
 				const prepared = updateQueueDraft({
 					...currentEdit,
@@ -1428,7 +1429,7 @@ function ChatWorkspaceContent({
 					clientMessageId: currentEdit.clientMessageId ?? crypto.randomUUID(),
 					nativeImages: currentEdit.nativeImages ?? Boolean(nativeImages),
 				}, currentEdit.revision);
-				if (!prepared.ok || !prepared.draft.queuedEdit) throw new Error("chat.draft.queuePrepareFailed");
+				if (!prepared.ok || !prepared.draft.queuedEdit) throw new Error("Queued edit could not be saved locally. Nothing was sent.");
 				try {
 					await onEditQueuedTurn(queueEdit.turnId, text, {
 						clientMessageId: prepared.draft.queuedEdit.clientMessageId,
@@ -1454,7 +1455,7 @@ function ChatWorkspaceContent({
 					throw error;
 				}
 				if (queueEditRef.current?.ownerId === queueEdit.ownerId) {
-					if (!updateQueueDraft(undefined, prepared.draft.queuedEdit.revision).ok) throw new Error("chat.draft.queueClearFailed");
+					if (!updateQueueDraft(undefined, prepared.draft.queuedEdit.revision).ok) throw new Error("The edit was saved, but its local draft could not be cleared.");
 				}
 				return;
 			}
@@ -2004,7 +2005,6 @@ function ChatWorkspaceContent({
 	if (settledDocked === undefined && !shellActive) setSettledDocked(historyUnread);
 	const openedDocked = settledDocked !== false;
 	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.every(isBackgroundTaskEvent) && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
-	const { t } = useTranslation();
 	const [emptyChatPlaceholder] = useState(
 		() => sessionRole === "orchestrator"
 			? "Ask anything about this project"
@@ -2256,7 +2256,7 @@ function ChatWorkspaceContent({
 					{!draftPersistenceAvailable ? (
 						<div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
 							<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-							{t("chat.draft.storageUnavailable")}
+							Drafts can’t be saved right now. You can keep chatting, but unsent text won’t be kept if you leave this chat.
 						</div>
 					) : null}
 					{hideControllerBanner ? null : savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : savedCopy || importBlock ? null : (
@@ -2386,7 +2386,7 @@ function ChatWorkspaceContent({
 								) : null}
 								{conversationEmpty ? (
 									<h1 className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
-										{welcomeHeading ?? t(artifactSession ? "chat.welcome.artifactHeading" : "chat.welcome.heading")}
+										{welcomeHeading ?? (artifactSession ? "What do you want to create?" : "What do you want to work on?")}
 									</h1>
 								) : null}
 								{conversationEmpty ? (typeof welcomeFields === "function" ? welcomeFields(() => composerFocusRef.current?.submit()) : welcomeFields) : null}
@@ -2404,7 +2404,7 @@ function ChatWorkspaceContent({
 											aria-hidden="true"
 											className="chat-welcome-leaving pointer-events-none absolute inset-x-0 bottom-full mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl"
 										>
-											{welcomeHeading ?? t(artifactSession ? "chat.welcome.artifactHeading" : "chat.welcome.heading")}
+											{welcomeHeading ?? (artifactSession ? "What do you want to create?" : "What do you want to work on?")}
 										</h1>
 									) : null}
 									<McpServerBanner
@@ -2418,7 +2418,7 @@ function ChatWorkspaceContent({
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
-										<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
+										<p className="py-3 text-sm text-muted-foreground" role="status">Saved history. This conversation continues in Terminal when the agent resumes.</p>
 								) : <ChatComposer
 										hideThinkingToggle={Boolean(!draftSettings && composerSettings)}
 										notice={composerNotice}
@@ -2451,7 +2451,7 @@ function ChatWorkspaceContent({
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
 										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
-										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
+										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "This message is no longer queued. Copy or cancel this edit to continue." : commandError)}
 										settings={draftSettings ?? <>
 											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter reviewId={inspectionReviewId} sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
 											{composerSettings}
@@ -2469,19 +2469,16 @@ function ChatWorkspaceContent({
 										) : undefined}
 										busy={busy}
 										willQueue={Boolean(turn) || startupQueues || accountMoveQueues}
-										queuePlaceholder={
-											session?.provisionState === "provisioning" || accountMoveQueues
-												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
-												: undefined
-										}
+										queuePlaceholder={session?.provisionState === "provisioning" || accountMoveQueues
+												? `Queue a follow-up while ${agentLabel(snapshot.harness)} gets ready`
+												: undefined}
 										starting={orchestratorStarting || arrivingInChat}
 										disabled={(orchestratorBlocksComposer || (openingStarting && !session) || loadingQuietly || (snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues && (!resumingAgent || session?.provisionState === "failed" || terminated)) || (controllerTransitioning && !accountMoveQueues) || (newWorkDisabled && sendBlockedReason === undefined) || composerLockedPlaceholder !== undefined) && !queueEdit?.clientMessageId}
 										sendBlockedReason={sendBlockedReason}
 										// Signed out: nothing typed could be sent until the login takes. The box
 										// keeps its look; the agent and model can still be changed.
 										typingLocked={chatLogin.locked}
-										disabledPlaceholder={
-											composerLockedPlaceholder !== undefined
+										disabledPlaceholder={composerLockedPlaceholder !== undefined
 												? composerLockedPlaceholder
 												: sendBlockedReason !== undefined
 												? sendBlockedReason
@@ -2489,26 +2486,25 @@ function ChatWorkspaceContent({
 												? arrivingPlaceholder
 												: (openingStarting && !session)
 												// Same words the session shows once it can queue, so nothing changes on handoff.
-												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
+												? `Queue a follow-up while ${agentLabel(snapshot.harness)} gets ready`
 												: orchestratorBlocksComposer
 												? setupPlaceholder
 												: controllerTransitioning || newWorkDisabled
 												? ""
 												: terminated && snapshot.controller.state === "stopped"
-												? t(resumingAgent ? "shell.restoringSession" : "chat.archived.placeholder")
+												? (resumingAgent ? "Restoring session" : "Restore the session to continue")
 												: agentResuming
 													? (sessionRole === "orchestrator" ? "Starting the orchestrator" : "Resuming agent")
 													: startupReconnecting
 														? "Reconnecting to the agent…"
 														: signInRequired && snapshot.controller.state === "stopped"
-															? t("chat.reauth.composerPlaceholder")
-															: undefined
-										}
+															? "Log in to continue"
+															: undefined}
 										// Keep the composer useful outside the centered welcome state too. A
 										// task can have non-message activity before its first visible chat
 										// message, and the generic placeholder makes a still-empty composer
 										// look like a regression.
-										emptyPlaceholder={conversationEmpty ? (artifactSession ? t("chat.welcome.artifactPlaceholder") : emptyChatPlaceholder) : undefined}
+										emptyPlaceholder={conversationEmpty ? (artifactSession ? "Describe the page or document you want" : emptyChatPlaceholder) : undefined}
 										skills={skills}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
@@ -2689,13 +2685,12 @@ function RollbackConfirmation({
 }
 
 function OrchestratorStartupStatus({ error, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
-	const { t } = useTranslation();
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
 			<div role="alert" className="flex items-center gap-2">
 				<TriangleAlert aria-hidden="true" className="size-3.5 text-destructive" />
-				<span>{t("chat.startup.failed")}</span>
-				{onRetry ? <Button type="button" variant="link" className="ml-auto text-xs text-foreground" onClick={onRetry} disabled={retrying}>{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}</Button> : null}
+				<span>Session setup failed</span>
+				{onRetry ? <Button type="button" variant="link" className="ml-auto text-xs text-foreground" onClick={onRetry} disabled={retrying}>{retrying ? "Retrying" : "Retry start"}</Button> : null}
 			</div>
 			{error ? <details className="mt-2"><summary className="cursor-pointer">Error details</summary><p className="mt-1 break-words">{error}</p></details> : null}
 			{retryError ? <p role="alert" className="mt-1 text-destructive">{retryError}</p> : null}
@@ -2935,12 +2930,11 @@ function ChatHeader({
 	slideIn?: boolean;
 	fullscreen?: boolean;
 }) {
-	const { t } = useTranslation();
 	const sessionIsOrchestrator = session
 		? isOrchestratorSession(session)
 		: sessionRole === "orchestrator";
 	const label = sessionIsOrchestrator
-		? t("shell.orchestrator")
+		? "Orchestrator"
 		: (sessionTitle || session?.title || snapshot.title || snapshot.sessionId);
 	const tabScrollWatch = `${session?.id ?? ""}|${orderedAuxiliaryTabs.map((tab) => tab.key).join("|")}`;
 	const {
@@ -2968,8 +2962,7 @@ function ChatHeader({
 			fullscreen={fullscreen}
 			actions={headerActions}
 			tabsTrailing={tabStripAction}
-			tabs={
-					<div
+			tabs={<div
 						aria-label="Chat tabs"
 						className="flex h-full min-w-0 items-stretch"
 						onKeyDown={onTabsKeyDown ?? handleTerminalTabListKeyDown}
@@ -3027,7 +3020,7 @@ function ChatHeader({
 												<SessionPaneTab
 													icon={<AgentAvatar className="size-icon-sm!" decorative provider={tab.terminal.harness} />}
 													isActive={Boolean(reviewerActive && !workspaceActiveTabKey)}
-													label={t("terminal.reviewer")}
+													label="Reviewer"
 													onSelect={() => tab.kind === "reviewer" ? onOpenReviewerTerminal?.(tab.terminal) : onOpenReviewerChat?.(tab.terminal)}
 													tabKey={tab.key}
 													tabMenu
@@ -3047,8 +3040,7 @@ function ChatHeader({
 								</div>
 							</motion.div>
 						</div>
-					</div>
-			}
+					</div>}
 		/>
 	);
 	return inline ? header : <SessionTopbarPortal>{header}</SessionTopbarPortal>;
@@ -3102,7 +3094,6 @@ function ControllerBanner({
 	shellError?: string;
 	signInRequired?: boolean;
 }) {
-	const { t } = useTranslation();
 	// An earlier failure can outlive a later successful resume; only a stopped agent is still held elsewhere.
 	// An archived session is restored, never resumed, so it is not "open elsewhere".
 	const openElsewhere = Boolean(resumeOpenElsewhere) && controller.state === "stopped" && !terminated;
@@ -3131,9 +3122,9 @@ function ControllerBanner({
 		return (
 			<div role="alert" className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-border bg-surface px-4 py-2.5 text-xs">
 				<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-				<span className="min-w-40 flex-1 font-medium">{t("taskCost.reached")}</span>
+				<span className="min-w-40 flex-1 font-medium">Cost limit reached. Raise or remove the limit, save, then resume the task.</span>
 				<Button type="button" size="sm" variant="secondary" onClick={onOpenCostLimit}>
-					{t("shell.openInspector")}
+					Open inspector panel
 				</Button>
 				{controller.state === "stopped" ? shellButton : null}
 				{shellError ? <span className="basis-full text-destructive">{shellError}</span> : null}
@@ -3168,15 +3159,15 @@ function ControllerBanner({
 		},
 		stopped: {
 			title: terminated
-				? t(waking ? "shell.restoringSession" : "terminal.sessionTerminated")
+				? (waking ? "Restoring session" : "Session terminated")
 				: waking
 					? "Waking agent…"
 					: restarting
 						? "Reconnecting to the agent…"
 						: openElsewhere
-							? t("chat.controller.openElsewhere")
+							? "This is open elsewhere"
 							: needsResume
-								? t("chat.controller.couldNotConnect")
+								? "Could not connect to the agent"
 								: "The agent controller stopped",
 			tone: terminated || waking || restarting || needsResume ? "text-muted-foreground" : "text-destructive",
 		},
@@ -3216,14 +3207,14 @@ function ControllerBanner({
 					<>
 						<span className="text-xs leading-snug text-muted-foreground">
 							{terminated
-								? t("chat.archived.body")
+								? "History is kept. Restore the session to continue."
 								: openElsewhere
 									? [
-										t("chat.controller.openElsewhereBody"),
-										harness === "codex" ? t("chat.controller.openElsewhereCodex") : "",
-										t("chat.controller.openElsewhereRecheck", { seconds: OPEN_ELSEWHERE_RECHECK_MS / 1000 }),
+										"Close it there to continue here.",
+										harness === "codex" ? "Codex can keep a closed chat for a while." : "",
+										`Orchestrator checks again every ${OPEN_ELSEWHERE_RECHECK_MS / 1000} seconds.`,
 									].filter(Boolean).join(" ")
-									: needsResume ? t("chat.controller.retryBody") : "History is kept. Resume the agent or open a shell in the same worktree."}
+									: needsResume ? "Retry to continue this conversation." : "History is kept. Resume the agent or open a shell in the same worktree."}
 						</span>
 						{!openElsewhere && (resumeError || shellError) ? (
 							<span className="text-xs leading-snug text-destructive">
@@ -3239,7 +3230,7 @@ function ControllerBanner({
 									onClick={resumeClick}
 									disabled={resuming}
 								>
-									{terminated ? t("terminal.restoreSession") : resuming ? "Resuming…" : needsResume || openElsewhere ? t("chat.controller.retry") : "Resume agent"}
+									{terminated ? "Restore session" : resuming ? "Resuming…" : needsResume || openElsewhere ? "Retry" : "Resume agent"}
 								</Button>
 							) : null}
 							{shellButton}
@@ -3486,7 +3477,6 @@ export function Timeline({
 	useEffect(() => {
 		entranceGate.settled = true;
 	}, [entranceGate]);
-	const translateDraft = useChatDraftTranslation();
 	const uiSessionId = draftScope.sessionId;
 	// The transcript fades out under the top bar once it is scrolled, and above
 	// the composer while there is more below. A callback ref, not an effect: the
@@ -3805,7 +3795,7 @@ export function Timeline({
 			return;
 		}
 		const composer = readChatSessionDraft(draftScope).composer;
-		if (getChatComposerMutation(draftScope).pending && !composer.delivery) throw new Error("chat.draft.excerptPendingDelivery");
+		if (getChatComposerMutation(draftScope).pending && !composer.delivery) throw new Error("Wait for the pending message before adding an excerpt.");
 		const current = composer.excerpts ?? [];
 		const duplicate = current.find(
 			(item) =>
@@ -3823,8 +3813,8 @@ export function Timeline({
 		const sizeError = excerptSizeError(next, composer.fileReferences);
 		if (sizeError) throw new Error(sizeError);
 		const result = writeChatExcerptReferences(draftScope, next);
-		setDraftPersistenceError(result.ok ? undefined : "chat.draft.saveFailed");
-		if (!result.ok) throw new Error("chat.draft.excerptSaveFailed");
+		setDraftPersistenceError(result.ok ? undefined : draftSaveFailed);
+		if (!result.ok) throw new Error("Could not save the captured excerpt. Your selection is unchanged.");
 		setSelectionAction(null);
 		window.getSelection()?.removeAllRanges();
 	}, [draftScope, onAddToChat, selectionAction, snapshot]);
@@ -3840,10 +3830,10 @@ export function Timeline({
 			return;
 		}
 		const composer = readChatSessionDraft(draftScope).composer;
-		if (getChatComposerMutation(draftScope).pending && !composer.delivery) throw new Error("chat.draft.excerptPendingDelivery");
+		if (getChatComposerMutation(draftScope).pending && !composer.delivery) throw new Error("Wait for the pending message before adding an excerpt.");
 		const result = writeChatExcerptReferences(draftScope, apply(composer.excerpts ?? []));
-		setDraftPersistenceError(result.ok ? undefined : "chat.draft.saveFailed");
-		if (!result.ok) throw new Error("chat.draft.excerptSaveFailed");
+		setDraftPersistenceError(result.ok ? undefined : draftSaveFailed);
+		if (!result.ok) throw new Error("Could not save the captured excerpt. Your selection is unchanged.");
 		setEditingAnnotation(null);
 	}, [annotations, draftScope, onAnnotationsChange]);
 	const openAnnotation = useCallback((excerpt: ChatDraftExcerptReference, range: Range) => {
@@ -3854,8 +3844,8 @@ export function Timeline({
 	}, []);
 	const inlineEditRecoveryLabel = durableInlineEditDelivery
 		? durableInlineEditDelivery.state === "accepted"
-			? "chat.draft.clearEdit"
-			: "chat.draft.retryEdit"
+			? "Finish clearing accepted edit"
+			: "Retry edit safely"
 		: undefined;
 	const canAbandonInlineEditRecovery = Boolean(
 		inlineEditUncertain && durableInlineEditDelivery?.state === "dispatching",
@@ -3913,7 +3903,6 @@ export function Timeline({
 		const frame = window.requestAnimationFrame(() => setMinimapRevealed(true));
 		return () => window.cancelAnimationFrame(frame);
 	}, [minimapEnabled, minimapRevealed]);
-	const { t } = useTranslation();
 	const openingTurnId = startup?.openingTurnId;
 	// The checklist holds the working slot until the agent is up and its first
 	// turn is live; a clean start then leaves no trace.
@@ -4076,8 +4065,8 @@ export function Timeline({
 		setInlineEditRecoveryNotice(
 			restored?.inlineEditDelivery
 				? restored.inlineEditDelivery.state === "accepted"
-					? "chat.draft.acceptedEdit"
-					: "chat.draft.editRestart"
+					? editAccepted
+					: "Orchestrator can’t determine whether the earlier edit may already have been delivered before Chat restarted. Retry safely with the same delivery ID, or abandon recovery to edit it. Sending it again after abandonment may duplicate it."
 				: undefined,
 		);
 		setAppliedEditAcceptanceSequence(0);
@@ -4089,10 +4078,10 @@ export function Timeline({
 		setDurableInlineEditDelivery(result.draft.inlineEditDelivery);
 		if (!result.ok) {
 			setInlineEditRecoveryNotice(
-				"chat.draft.acceptedEdit",
+				editAccepted,
 			);
 			setDraftPersistenceError(
-				"chat.draft.clearEditFailed",
+				"Edited message was accepted, but its local draft couldn’t be cleared. Retry clearing before leaving; Orchestrator will not branch it again.",
 			);
 			return;
 		}
@@ -4116,7 +4105,7 @@ export function Timeline({
 				}
 				setDurableInlineEditDelivery(delivery);
 				setDraftPersistenceError(
-					"chat.draft.recordEditFailed",
+					"Edited-message acceptance couldn’t be recorded locally. Retry safely to reconcile it with the same delivery ID.",
 				);
 				return false;
 			}
@@ -4149,7 +4138,7 @@ export function Timeline({
 		setDurableInlineEditDelivery(result.draft.inlineEditDelivery);
 		if (!result.ok) {
 			setDraftPersistenceError(
-				"chat.draft.abandonEditFailed",
+				"Edit recovery couldn’t be abandoned because its local record could not be cleared. Nothing will be resent automatically.",
 			);
 			return;
 		}
@@ -4157,7 +4146,7 @@ export function Timeline({
 		setDraftPersistenceError(undefined);
 		setInlineEditRecoveryNotice(undefined);
 		setInlineEditOutcomeNotice(
-			"chat.draft.abandonedEdit",
+			"Recovery was abandoned. The earlier edit may already have been delivered; sending this edit again may duplicate it.",
 		);
 	}, [draftScope, durableInlineEditDelivery]);
 
@@ -4201,7 +4190,7 @@ export function Timeline({
 		setDraftPersistenceError(
 			result.ok
 				? undefined
-				: "chat.draft.editSaveFailed",
+				: editSaveFailed,
 		);
 	}, [draftScope, inlineEditLocked]);
 	const updateMessageEdit = useCallback((text: string) => {
@@ -4222,7 +4211,7 @@ export function Timeline({
 		setDraftPersistenceError(
 			result.ok
 				? undefined
-				: "chat.draft.editSaveFailed",
+				: editSaveFailed,
 		);
 	}, [draftScope, inlineEditLocked]);
 	const cancelMessageEdit = useCallback(() => {
@@ -4230,7 +4219,7 @@ export function Timeline({
 		const result = writeChatInlineEdit(draftScope, undefined);
 		if (!result.ok) {
 			setDraftPersistenceError(
-				"chat.draft.editDiscardFailed",
+				"Inline edit couldn’t be discarded. Keep this chat open and try again.",
 			);
 			return;
 		}
@@ -4259,7 +4248,7 @@ export function Timeline({
 			});
 			if (!prepared.ok) {
 				setDraftPersistenceError(
-					"chat.draft.prepareEditFailed",
+					"This exact inline edit and its recovery ID couldn’t be saved locally. Nothing was sent. Restore local storage and try again.",
 				);
 				return;
 			}
@@ -4269,7 +4258,7 @@ export function Timeline({
 			setDraftPersistenceError(undefined);
 			setInlineEditRecoveryNotice(
 				delivery.state === "accepted"
-					? "chat.draft.acceptedEdit"
+					? editAccepted
 					: undefined,
 			);
 			if (delivery.state === "accepted") {
@@ -4298,7 +4287,7 @@ export function Timeline({
 							setInlineEditOutcomeNotice(outcome.reason);
 						} else {
 						setDraftPersistenceError(
-							"chat.draft.clearRefusedEditFailed",
+							"The edit was rejected, but its local recovery record couldn’t be cleared. Nothing will be resent automatically.",
 						);
 					}
 					return;
@@ -4308,7 +4297,7 @@ export function Timeline({
 			} catch {
 				setInlineEditUncertain(true);
 				setInlineEditRecoveryNotice(
-					"chat.draft.editUncertain",
+					"Orchestrator can’t determine whether the earlier edit may already have been delivered. Retry safely with the same delivery ID, or abandon recovery to edit it. Sending it again after abandonment may duplicate it.",
 				);
 			} finally {
 				if (!mutationFinished) {
@@ -5712,7 +5701,7 @@ export function Timeline({
 								data-chat-turn={group.key}
 								data-cost-turn={group.turnId}
 							>
-								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
+								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">Messages in between aren't loaded</div> : null}
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
@@ -5748,12 +5737,12 @@ export function Timeline({
 									onSubmitMessageEdit={stableSubmitMessageEdit}
 									editPending={inlineEditPending}
 									editSendBlocked={inlineEditSendBlocked}
-									editRecoveryLabel={translateDraft(inlineEditRecoveryLabel)}
+									editRecoveryLabel={inlineEditRecoveryLabel}
 									editBusy={turnEditing(group, messageEdit) && Boolean(editBusy || newWorkDisabled)}
-									editError={translateDraft(editError ??
+									editError={editError ??
 										draftPersistenceError ??
 										inlineEditRecoveryNotice ??
-										inlineEditOutcomeNotice)}
+										inlineEditOutcomeNotice}
 									branchPoints={branchPoints}
 									editableTurns={editableTurns}
 									newHumanMessageIds={turnNewHumanMessageIds(group, newHumanMessageIds)}
@@ -5780,7 +5769,7 @@ export function Timeline({
 					{/* Normally drawn inside the opening turn's group; this covers a start
 					    whose brief is not in the timeline. */}
 					{rowStartup && (openingSetup || showStartup) && !startupGroupKey ? (
-						<LiveResponseStatus startupLabel={rowStartup.label ?? t(rowStartup.failed ? "chat.startup.failed" : "chat.startup.running")} failed={rowStartup.failed}>
+						<LiveResponseStatus startupLabel={rowStartup.label ?? (rowStartup.failed ? "Session setup failed" : "Setting up session")} failed={rowStartup.failed}>
 							{rowStartup.steps.length > 0 || rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
 						</LiveResponseStatus>
 					) : turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
@@ -5804,13 +5793,13 @@ export function Timeline({
 								actionsClassName="flex h-7 items-center gap-1"
 								pending={inlineEditPending}
 								locked={Boolean(inlineEditRecoveryLabel)}
-								recoveryLabel={translateDraft(inlineEditRecoveryLabel)}
+								recoveryLabel={inlineEditRecoveryLabel}
 								sendBlocked={inlineEditSendBlocked}
 								busy={Boolean(editBusy || newWorkDisabled)}
-								error={translateDraft(editError ??
+								error={editError ??
 									draftPersistenceError ??
 									inlineEditRecoveryNotice ??
-									inlineEditOutcomeNotice)}
+									inlineEditOutcomeNotice}
 								onDraftChange={updateMessageEdit}
 								onCancel={cancelMessageEdit}
 								onAbandonRecovery={
@@ -6114,7 +6103,6 @@ const TurnGroup = memo(function TurnGroup({
 }) {
 	const hostId = useContext(ChatHostId);
 	const batched = useContext(BatchedReportsContext);
-	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
 	const runs = useMemo(
@@ -6353,7 +6341,7 @@ const TurnGroup = memo(function TurnGroup({
 			<LiveResponseStatus
 				entranceKey={`live:${group.key}`}
 				startedAt={group.liveStartedAt}
-				startupLabel={startup ? startup.label ?? t(startup.failed ? "chat.startup.failed" : "chat.startup.running") : undefined}
+				startupLabel={startup ? startup.label ?? (startup.failed ? "Session setup failed" : "Setting up session") : undefined}
 				failed={startup?.failed}
 				// Between steps the agent is still working out what to do next, so the row
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
@@ -7849,18 +7837,16 @@ function rendersNothing(run: TimelineRun): boolean {
 
 // Each chip names its request in a few words; picking it fills in the whole request.
 const ARTIFACT_PROMPTS = [
-	{ prompt: "chat.welcome.artifactPrompt.plan", chip: "chat.welcome.chip.plan", icon: ListTodo },
-	{ prompt: "chat.welcome.artifactPrompt.compare", chip: "chat.welcome.chip.compare", icon: Columns2 },
-	{ prompt: "chat.welcome.artifactPrompt.notes", chip: "chat.welcome.chip.notes", icon: NotebookPen },
-	{ prompt: "chat.welcome.artifactPrompt.slides", chip: "chat.welcome.chip.slides", icon: Presentation },
+	{ prompt: "Write a one-page plan for a new feature", chip: "Write a plan", icon: ListTodo },
+	{ prompt: "Build an HTML page comparing three options side by side", chip: "Compare options", icon: Columns2 },
+	{ prompt: "Turn my rough notes into a polished Markdown document", chip: "Polish my notes", icon: NotebookPen },
+	{ prompt: "Make a short slide deck about my project", chip: "Make slides", icon: Presentation },
 ] as const;
 
-const CHAT_PROMPTS = [
-	{ prompt: "chat.welcome.prompt.review", chip: "chat.welcome.chip.review", icon: ScanSearch },
-	{ prompt: "chat.welcome.prompt.tests", chip: "chat.welcome.chip.tests", icon: FlaskConical },
-	{ prompt: "chat.welcome.prompt.trace", chip: "chat.welcome.chip.trace", icon: Route },
-	{ prompt: "chat.welcome.prompt.simplify", chip: "chat.welcome.chip.simplify", icon: WandSparkles },
-] as const;
+const promptIcons = [ScanSearch, FlaskConical, Route, WandSparkles];
+const CHAT_PROMPTS = defaultStarterPrompts.map(({ prompt, label }, index) => ({
+	prompt, chip: label, icon: promptIcons[index] ?? ScanSearch,
+}));
 
 /**
  * Sample requests above an empty chat's composer; picking one fills the composer.
@@ -7868,13 +7854,12 @@ const CHAT_PROMPTS = [
  * centered composer glides instead of jumping.
  */
 function WelcomePromptSuggestions({ open, artifact, unavailable = false, onPick }: { open: boolean; artifact: boolean; unavailable?: boolean; onPick: (text: string) => void }) {
-	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const prompts = artifact ? ARTIFACT_PROMPTS : CHAT_PROMPTS;
 	const custom = useStarterPrompts();
 	const shown = !artifact && custom !== undefined
 		? custom.filter((item) => item.label.trim() && item.prompt.trim()).map((item) => ({ prompt: item.prompt, chip: item.label, icon: ScanSearch }))
-		: prompts.map((item) => ({ ...item, prompt: t(item.prompt), chip: t(item.chip) }));
+		: prompts;
 	return (
 		<AnimatePresence initial={false}>
 			{open ? (
@@ -7896,7 +7881,7 @@ function WelcomePromptSuggestions({ open, artifact, unavailable = false, onPick 
 					// padding inside, so it collapses with the height instead of snapping.
 					className="-mb-2 overflow-hidden"
 				>
-					<ul aria-label={t(artifact ? "chat.welcome.artifactPrompts" : "chat.welcome.prompts")} className="flex flex-wrap justify-center gap-2 pb-4">
+					<ul aria-label={artifact ? "Sample artifact requests" : "Sample requests"} className="flex flex-wrap justify-center gap-2 pb-4">
 						{shown.map(({ prompt, chip, icon: Icon }, index) => (
 							<li key={`${index}:${prompt}`}>
 								<Button

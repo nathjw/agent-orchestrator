@@ -59,7 +59,7 @@ Tests use fakes, recorded readers and disposable stores, never live prompts.
 | Main lead, Orchestrator, standalone, extra agents, reviewers | Frontend `MessageRow.test.tsx`, `ChatWorkspaceWorkerUpdates.test.tsx`, `SessionChatSurface.test.tsx`, `ReviewerChatSurface.test.tsx`; backend task-agent tests | Shared Chat contract plus surface tests; not every surface/provider combination has a separate native capture. |
 | Missing names, unknown metadata, human/tool text | Frontend `MessageRow.test.tsx`, `message-intent.test.tsx`; backend `TestPresentationDoesNotClassifyNativeOrHumanText` | No role=user/prose-only upgrade to structured agent provenance. |
 | Outgoing tool/structured duplication | Frontend `MessageRow.test.tsx` | Only exact single-command correlations deduplicate; compound, failed and ambiguous tools survive. |
-| Intents, urgent content, artifacts, keyboard, themes/widths | `frontend/scripts/message-intents-fixture.mjs`, `message-rows-fixture.mjs`, `message-history-fixture.mjs`; MessageRow/intent tests | Production renderer in sandboxed Electron with disposable fixtures; English visual captures, all locale catalogs remain covered by the frontend i18n suite. |
+| Intents, urgent content, artifacts, keyboard, themes/widths | `frontend/scripts/message-intents-fixture.mjs`, `message-rows-fixture.mjs`, `message-history-fixture.mjs`; MessageRow/intent tests | Production renderer in sandboxed Electron with disposable fixtures. |
 
 ## Provider evidence
 
@@ -110,5 +110,5 @@ stop/lock/archive rules, host authentication, CSP and sandboxing are unchanged.
 
 Final executed checks, screenshots, PR reference and precise platform/environment
 limits are recorded in the registered session handoff. Linux packaging does not
-establish macOS/Windows packaging; locale catalogs do not establish native layout
-verification in every language. No deployment or release publishing is validation.
+establish macOS/Windows packaging.
+No deployment or release publishing is validation.

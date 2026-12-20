@@ -1,6 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
@@ -56,13 +55,12 @@ export function AttachmentFileCard({ name, bytes }: { name: string; bytes?: numb
 
 /** The composer strip's image: a small square that opens the picture at full size. */
 export function AttachmentThumbnail({ src, name }: { src: string; name: string }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	return (
 		<>
 			<Pressable
 				onClick={() => setOpen(true)}
-				aria-label={t("chat.image.open", { name })}
+				aria-label={`Open image: ${name}`}
 				className="size-6 shrink-0 cursor-zoom-in overflow-hidden rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<img src={src} alt="" className="block size-full object-cover" />
@@ -133,7 +131,6 @@ function StagedAttachmentItem({
 	apiBaseUrl: string | null;
 	onRemove?: (path: string) => void;
 }) {
-	const { t } = useTranslation();
 	// A local copy that fails to draw hands the tile to the daemon's copy.
 	const local = useSentAttachmentPreview(path);
 	const url = local.url ?? (apiBaseUrl === null ? undefined : attachmentURL(apiBaseUrl, sessionId, path));
@@ -143,7 +140,7 @@ function StagedAttachmentItem({
 	const previewKind = attachmentPreviewKind(path);
 	return image && url ? (
 		<li className="max-w-full">
-			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />
+			<ChatImage src={url} alt={`Image ${imageIndex + 1}`} onError={local.onError} />
 		</li>
 	) : (
 		<li title={name} className={cn("group/attachment", ATTACHMENT_TILE_CLASS)}>
@@ -157,7 +154,7 @@ function StagedAttachmentItem({
 						variant="destructive-ghost"
 						size="icon-xs"
 						onClick={() => remove(path)}
-						aria-label={t("chat.attachment.remove", { name })}
+						aria-label={`Remove ${name}`}
 					>
 						<X aria-hidden="true" className="size-3" />
 					</Button>
