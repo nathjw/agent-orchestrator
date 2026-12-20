@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential bison pkg-config ca-certificates python3 util-linux git \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go-toolchain /usr/local/go /usr/local/go
-ENV PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=local GOPATH=/go CGO_ENABLED=0 GOOS=linux GOARCH=amd64 NODE_USE_ENV_PROXY=1
+ENV PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=local GOPATH=/go CGO_ENABLED=0 GOOS=linux NODE_USE_ENV_PROXY=1
 WORKDIR /work
 
 # Independent stages let backend-only edits reuse the complete native runtime.

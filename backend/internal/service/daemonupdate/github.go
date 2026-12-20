@@ -205,7 +205,7 @@ func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
 		}
 	}
 	// Load the installed verifier, never Python from the downloaded archive.
-	return process.CommandContext(ctx, "python3", "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag).Run()
+	return process.CommandContext(ctx, "python3", "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag, target).Run()
 }
 
 const verifyDownload = `
@@ -213,5 +213,5 @@ import sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
 from release_feed import verify_daemon_download
-verify_daemon_download(Path(sys.argv[2]), *sys.argv[3:])
+verify_daemon_download(Path(sys.argv[2]), *sys.argv[3:6], target=sys.argv[6])
 `

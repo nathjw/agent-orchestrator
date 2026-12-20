@@ -16,24 +16,26 @@ from test_release_client import TRANSPORT
 installer = module("install_release", HERE / "releases/install-daemon.py")
 local = installer.updater()
 COMMIT = "a" * 40
+ARCH = local.linux_arch()
+FEED = f"ao-{local.release_component()}.json"
 
 
 def package_release(home, tag, **fields):
-    def build(source, exported, dockerfile, info):
+    def build(source, exported, dockerfile, info, platform):
         resources = home / "resources"
-        fixture(resources)
+        fixture(resources, ARCH)
         version = f"{info['version']} commit {COMMIT} built {info['sourceDate']}"
         for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
             (resources / binary).write_text("#!/bin/sh\necho " + version + "\n")
-        packager.package_bundle(resources, exported, COMMIT, info["schemaCompatibility"])
+        packager.package_bundle(resources, exported, COMMIT, info["schemaCompatibility"], ARCH)
 
     directory = home / tag
     directory.mkdir()
     info = dict(INFO, tag=tag, version=tag[1:])
     with patch.object(release, "docker_build", side_effect=build):
-        release.daemon(HERE.parent, directory, info)
+        release.daemon(HERE.parent, directory, info, "daemon-linux-" + ARCH)
     manifest = json.loads(next(directory.glob("*.manifest.json")).read_bytes())
-    release.write_json(directory / "ao-daemon.json", {**next(release.feeds([manifest])), **fields})
+    release.write_json(directory / FEED, {**next(release.feeds([manifest])), **fields})
     return directory / manifest["archive"]
 
 
@@ -87,7 +89,7 @@ class InstallTests(unittest.TestCase):
         unit = {"ExecStart": f"{{ path={self.root}/ao ; argv[]={self.root}/ao daemon ; }}",
                 "ActiveState": "inactive", "KillMode": "process", "FragmentPath": str(self.root / self.args.service)}
         self.ready.return_value = {"ready": True, "pairedHost": None}
-        source = packager.package_bundle(self.home / "resources", self.home / "source", COMMIT, INFO["schemaCompatibility"])
+        source = packager.package_bundle(self.home / "resources", self.home / "source", COMMIT, INFO["schemaCompatibility"], ARCH)
         with patch.object(local, "service_info", return_value=unit), patch.object(local, "service_action") as action:
             local.main(["--root", str(self.root), "--bundle", str(source)])
             action.reset_mock()
@@ -440,7 +442,7 @@ echo "ActiveState=inactive"
 
     def test_auth_failure_or_interrupted_download_never_installs(self):
         self.package("v1.2.3")
-        for suffix in ("ao-daemon.json", ".tar.gz"):
+        for suffix in (FEED, ".tar.gz"):
             with patch.dict(os.environ, FAIL_DOWNLOAD=suffix):
                 result = self.bootstrap("--gh")
             self.assertIn("gh auth status", result.stderr)
@@ -455,11 +457,11 @@ echo "ActiveState=inactive"
 
     def test_feed_and_manifest_rejected_before_install(self):
         archive = self.package("v1.2.3")
-        path = archive.parent / "ao-daemon.json"
+        path = archive.parent / FEED
         original = local.read_json(path)
         for fields in (dict(publisher="foreign"), dict(schemaCompatibility="unknown"),
                        dict(component="client"), dict(apiCompatibility={"min": True, "max": 1}),
-                       dict(targets=[{**original["targets"][0], "target": "daemon-linux-arm64"}])):
+                       dict(targets=[{**original["targets"][0], "target": "daemon-linux-x64" if ARCH == "arm64" else "daemon-linux-arm64"}])):
             with self.subTest(fields=fields):
                 release.write_json(path, {**original, **fields})
                 self.assertNotEqual(self.bootstrap().returncode, 0)

@@ -3,14 +3,28 @@ package daemonupdate
 import (
 	"errors"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"golang.org/x/mod/semver"
 )
 
 const publisher = "nathjw/agent-orchestrator"
-const target = "daemon-linux-x64"
-const feedName = "ao-daemon.json"
+
+// Existing x64 hosts require a single target in ao-daemon.json.
+func linuxRelease(arch string) (string, string) {
+	switch arch {
+	case "arm64":
+		return "daemon-linux-arm64", "daemon-linux-arm64"
+	case "amd64":
+		return "daemon-linux-x64", "daemon"
+	default:
+		return "", ""
+	}
+}
+
+var target, component = linuxRelease(runtime.GOARCH)
+var feedName = "ao-" + component + ".json"
 
 var (
 	commitPattern = regexp.MustCompile("^[0-9a-f]{40}$")
@@ -50,15 +64,17 @@ type Offer struct {
 	Size                        int64
 }
 
-func validTag(tag string) bool  { return tag != "" && len(tag) < 160 && semver.Canonical(tag) == tag }
-func stable(tag string) bool    { return validTag(tag) && semver.Prerelease(tag) == "" }
-func (o Offer) stem() string    { return "ao-daemon-" + o.Tag + "-linux-x64" }
+func validTag(tag string) bool { return tag != "" && len(tag) < 160 && semver.Canonical(tag) == tag }
+func stable(tag string) bool   { return validTag(tag) && semver.Prerelease(tag) == "" }
+func (o Offer) stem() string {
+	return "ao-daemon-" + o.Tag + "-" + strings.TrimPrefix(target, "daemon-")
+}
 func (o Offer) archive() string { return o.stem() + ".tar.gz" }
 
 func (f Feed) selectTarget(tag string) (Offer, error) {
 	api := f.APICompatibility
 	if !stable(tag) || f.Tag != tag || f.Version != tag[1:] ||
-		f.FormatVersion != 1 || f.Channel != "stable" || f.Publisher != publisher || f.Component != "daemon" ||
+		f.FormatVersion != 1 || f.Channel != "stable" || f.Publisher != publisher || target == "" || f.Component != component ||
 		!commitPattern.MatchString(f.SourceCommit) || !schemaPattern.MatchString(f.SchemaCompatibility) ||
 		strings.TrimSpace(f.ReleaseNotes) == "" || api.Min < 1 || api.Max < api.Min {
 		return Offer{}, ErrInvalid

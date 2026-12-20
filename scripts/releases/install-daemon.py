@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a verified Linux x64 release without a source checkout or build tools."""
+"""Install a verified Linux x64/arm64 release without a source checkout or build tools."""
 import argparse
 import importlib.util
 import os
@@ -112,7 +112,7 @@ def rollback_sandbox(local, root, service, saved, compatible):
 
 
 def install(args, local):
-    feed = local.read_json(args.bundle.parent / "ao-daemon.json")
+    feed = local.read_json(args.bundle.parent / f"ao-{local.release_component()}.json")
     request = feed["tag"], feed["targets"][0]["sha256"]
     if args.update:
         return local.update_release(args.root, args.service, args.bundle, *request, timeout=args.timeout, adopt=args.adopt)
@@ -230,7 +230,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--restore-sandbox", action="store_true", help="open an existing sandbox installation")
-    source.add_argument("--bundle", type=Path, help="downloaded archive with adjacent checksum, manifest and ao-daemon.json")
+    source.add_argument("--bundle", type=Path, help="downloaded archive with adjacent checksum, manifest and matching daemon feed")
     parser.add_argument("--sandbox", action="store_true", help="install in the persistent sandbox home")
     parser.add_argument("--root", type=Path, default=Path.home() / ".ao/local-host")
     parser.add_argument("--service", default="ao-host.service")

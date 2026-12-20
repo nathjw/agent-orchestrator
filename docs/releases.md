@@ -20,19 +20,20 @@ git push origin refs/tags/v1.0.0
 
 A `v*` tag push starts the same workflow. It validates the version and builds
 Windows x64, Linux x64, macOS Intel and Apple Silicon clients, both Mac daemon
-architectures and a Linux x64 daemon for bare hosts and ASB. The tag sets the version in the build export.
+architectures and Linux x64 and ARM64 daemons for bare hosts and ASB. The tag sets the version in the build export.
 Pull requests build [temporary Mac daemon installers](macos-daemon.md) without publishing a release.
 
 ## What gets published
 
 Each platform uploads its tested files directly to a draft, avoiding duplicate
-storage in Actions. Once all seven jobs pass, the publisher verifies the archives
+storage in Actions. Once all eight jobs pass, the publisher verifies the archives
 against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
 [release](https://github.com/nathjw/agent-orchestrator/releases).
 Both components ship with the license and upstream acknowledgements. Desktop
 archives include notices for bundled JavaScript, fonts and agent artwork
 under `licenses/`.
-Each archive has a SHA-256 file and build manifest. `ao-client.json`, `ao-daemon.json` (Linux) and
+Each archive has a SHA-256 file and build manifest. `ao-client.json`, `ao-daemon.json` (Linux x64),
+`ao-daemon-linux-arm64.json` (Linux ARM64) and
 `ao-daemon-macos.json` (Mac) list the exact files, sizes, hashes and compatibility for updaters.
 Downloads rely on GitHub repository access and HTTPS. Checksums detect corruption.
 
@@ -56,6 +57,8 @@ daemon without publishing. For a native client install Node 24 and npm too.
 python3 scripts/release.py build --tag v1.0.0 --target daemon-linux-x64 --directory ./out
 python3 scripts/release.py verify --tag v1.0.0 --target daemon-linux-x64 --directory ./out
 ```
+
+Use `--target daemon-linux-arm64` to build and verify the ARM64 variant.
 
 On a Mac with Go from `backend/go.mod`, Node 24, npm, Python 3.12+ and
 Xcode Command Line Tools, use the native target. For Intel substitute
