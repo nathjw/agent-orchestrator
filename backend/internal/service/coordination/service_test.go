@@ -184,8 +184,11 @@ func TestQueueStartupLeaseExcludesReceiptProcessing(t *testing.T) {
 		return false, nil
 	}
 	svc.d.Spawner.(*testSpawner).onSpawn = func() {
-		if !svc.QueueRequestInFlight(id, "coord") || !svc.QueueRequestInFlight(id, "coord") || !svc.QueueRequestInFlight(id, "other") {
-			t.Error("seedless spawn did not reserve its startup lease")
+		// Two Stop passes for one project and one for the other endpoint.
+		for _, project := range []domain.ProjectID{"coord", "coord", "other"} {
+			if !svc.QueueRequestInFlight(id, project) {
+				t.Error("seedless spawn did not reserve its startup lease")
+			}
 		}
 	}
 	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
