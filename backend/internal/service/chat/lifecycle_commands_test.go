@@ -87,8 +87,7 @@ func TestQueueDrainRejectsRetainedResetCommands(t *testing.T) {
 				if err != nil || next.State != domain.TurnStateQueued {
 					t.Fatalf("next queue: %+v, %v", next, err)
 				}
-				// Simulate durable input accepted by the older queue-edit path.
-				// Only the isolated store is changed; no live agent is involved.
+				// Seed the command directly to exercise validation during queue drain.
 				text, content := command, ""
 				if tc.content {
 					text = "retained command"
