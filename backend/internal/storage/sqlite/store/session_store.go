@@ -1414,6 +1414,19 @@ func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]d
 	return mapListSessionsByProjectRows(rows), nil
 }
 
+// ListTaskAgentSessions lists one task's children in session order, including archived agents.
+func (s *Store) ListTaskAgentSessions(ctx context.Context, parent domain.SessionID) ([]domain.SessionRecord, error) {
+	rows, err := s.qr.ListTaskAgentSessions(ctx, sql.NullString{String: string(parent), Valid: parent != ""})
+	if err != nil {
+		return nil, fmt.Errorf("list task agents for %s: %w", parent, err)
+	}
+	out := make([]domain.SessionRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, rowToRecord(gen.GetSessionRow(row)))
+	}
+	return out, nil
+}
+
 // ListAllSessions returns every session across all projects.
 func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListAllSessions(ctx)

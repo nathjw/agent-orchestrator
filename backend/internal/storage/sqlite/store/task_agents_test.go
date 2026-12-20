@@ -160,6 +160,10 @@ func TestStandaloneTaskAgentsPersistAndNeverReuseDeletedIDs(t *testing.T) {
 	if err != nil || len(roster) != 3 {
 		t.Fatalf("NULL-project roster = %+v, %v", roster, err)
 	}
+	agents, err := s.ListTaskAgentSessions(ctx, parent.ID)
+	if err != nil || len(agents) != 2 || agents[0].ID != children[0].ID || agents[1].ID != children[1].ID {
+		t.Fatalf("task roster = %+v, %v", agents, err)
+	}
 	for _, child := range children {
 		saved, found, err := s.GetSession(ctx, child.ID)
 		if err != nil || !found || saved.Kind != domain.KindTaskAgent || saved.TaskParentID != parent.ID || saved.ProjectID != "" {

@@ -17,13 +17,13 @@ func (s *Service) TaskAgents(ctx context.Context, id domain.SessionID) ([]domain
 	if parent.TaskParentID != "" || parent.Kind != domain.KindWorker {
 		return nil, apierr.Invalid("TASK_REQUIRED", "Choose a task or standalone session", nil)
 	}
-	recs, err := s.store.ListSessions(ctx, parent.ProjectID)
+	recs, err := s.store.ListTaskAgentSessions(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]domain.Session, 0)
 	for _, rec := range recs {
-		if rec.TaskParentID != id {
+		if rec.ProjectID != parent.ProjectID || rec.TaskParentID != id {
 			continue
 		}
 		sess, err := s.toSession(ctx, rec)
