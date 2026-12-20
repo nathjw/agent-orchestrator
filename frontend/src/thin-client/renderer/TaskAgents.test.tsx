@@ -1,4 +1,6 @@
 import {
+	act,
+	renderHook,
 	cleanup,
 	fireEvent,
 	render,
@@ -435,4 +437,30 @@ it("falls back to the lead when the remembered agent no longer exists", async ()
 	setup();
 	await screen.findByRole("tab", { name: "Replacement" });
 	await waitFor(() => expect(screen.queryByTestId("task-agent-surface")).not.toBeInTheDocument());
+});
+
+it("keeps the lead view stable during an unchanged roster poll and updates it for a new agent", async () => {
+	const client = new QueryClient();
+	const session = { ...parent, id: "poll-task" };
+	const renderLead = vi.fn();
+	agents = [];
+	vi.useFakeTimers();
+	try {
+		const { result, unmount } = renderHook(() => {
+			renderLead();
+			return useTaskAgents(session, "asb");
+		}, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		expect(result.current.artifactsUnsettled).toBe(false);
+		renderLead.mockClear();
+		await act(async () => { await vi.advanceTimersByTimeAsync(2010); });
+		expect(mocks.get).toHaveBeenCalledTimes(2);
+		expect(renderLead).not.toHaveBeenCalled();
+		agents.push({ id: "new-agent", taskParentId: session.id, displayName: "Second", harness: "codex" });
+		await act(async () => { await vi.advanceTimersByTimeAsync(2010); });
+		expect(result.current.hasAgent("new-agent")).toBe(true);
+		unmount();
+	} finally {
+		vi.useRealTimers();
+	}
 });

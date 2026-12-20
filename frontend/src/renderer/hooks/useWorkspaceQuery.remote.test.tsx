@@ -317,3 +317,23 @@ it("uses Sessions for the remote list and its standalone workspace", () => {
 	expect(result.current.data.map((project) => project.name)).toEqual(["Sessions"]);
 	expect(result.current.data[0]?.sessions[0]?.workspaceName).toBe("Sessions");
 });
+
+it("shares one pair of reads for a sidebar and open session refreshed together", async () => {
+	await prepareTwoHosts();
+	const client = new QueryClient();
+	const { result, rerender } = renderHook(() => ({
+		sidebar: useRemoteWorkspaces({ cachedHostIds: ["box-a"] }),
+		detail: useWorkspaceSession("session-1", "box-a"),
+	}), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+	await waitFor(() => expect(result.current.detail.data?.id).toBe("session-1"));
+	await waitFor(() => expect(result.current.sidebar.data[0]?.sessions).toHaveLength(1));
+	const first = result.current.sidebar.data;
+	rerender();
+	expect(result.current.sidebar.data).toBe(first);
+	vi.mocked(fetch).mockClear();
+	await act(async () => { await client.invalidateQueries({ queryKey: remoteWorkspaceQueryKey("box-a") }); });
+	expect(vi.mocked(fetch).mock.calls.map(([request]) => (request as Request).url).sort()).toEqual([
+		"http://127.0.0.1:4000/api/v1/projects",
+		"http://127.0.0.1:4000/api/v1/sessions",
+	]);
+});

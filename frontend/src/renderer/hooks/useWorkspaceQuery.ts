@@ -168,8 +168,24 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	return [];
 }
 
-async function fetchRemoteProjects(hostId: string) {
-	const { data, error, response } = await clientForHost(hostId).GET("/api/v1/projects").catch((cause: unknown) => {
+// One invalidation starts separate sidebar and detail queries synchronously.
+// Share their transport work only until the next microtask. A later refresh
+// (even while this read is in flight) may follow a mutation and needs fresh data.
+function shareWorkspaceRead<T>(read: (hostId: string, client: ReturnType<typeof clientForHost>) => Promise<T>) {
+	const reads = new WeakMap<ReturnType<typeof clientForHost>, Promise<T>>();
+	return async (hostId: string) => {
+		const client = clientForHost(hostId);
+		const pending = reads.get(client);
+		if (pending) return pending;
+		const request = read(hostId, client);
+		reads.set(client, request);
+		queueMicrotask(() => reads.delete(client));
+		return request;
+	};
+}
+
+const fetchRemoteProjects = shareWorkspaceRead(async (hostId, client) => {
+	const { data, error, response } = await client.GET("/api/v1/projects").catch((cause: unknown) => {
 		recheckRemoteHost(hostId);
 		throw cause;
 	});
@@ -178,10 +194,10 @@ async function fetchRemoteProjects(hostId: string) {
 		throw error;
 	}
 	return data?.projects ?? [];
-}
+});
 
-async function fetchRemoteSessions(hostId: string) {
-	const { data, error, response } = await clientForHost(hostId).GET("/api/v1/sessions").catch((cause: unknown) => {
+const fetchRemoteSessions = shareWorkspaceRead(async (hostId, client) => {
+	const { data, error, response } = await client.GET("/api/v1/sessions").catch((cause: unknown) => {
 		recheckRemoteHost(hostId);
 		throw cause;
 	});
@@ -199,7 +215,7 @@ async function fetchRemoteSessions(hostId: string) {
 			inlineUrl: undefined,
 		}))),
 	})));
-}
+});
 
 function toRemoteWorkspaces(
 	hostId: string,
@@ -272,10 +288,7 @@ export function useRemoteWorkspaces(options: WorkspaceSubscriptionOptions & {
 } = {}) {
 	const connected = useConnectedHosts();
 	const cachedHostIds = options.cachedHostIds;
-	const hostIds = useMemo(
-		() => cachedHostIds?.length ? [...new Set([...connected, ...cachedHostIds])] : connected,
-		[cachedHostIds, connected],
-	);
+	const hostIds = useStableArray(cachedHostIds?.length ? [...new Set([...connected, ...cachedHostIds])] : connected);
 	const projects = useQueries({
 		queries: hostIds.map((hostId) => ({
 			queryKey: remoteProjectsQueryKey(hostId),

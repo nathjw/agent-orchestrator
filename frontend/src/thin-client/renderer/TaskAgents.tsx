@@ -164,11 +164,14 @@ export function useTaskAgents(
 		if (agents?.some((agent) => agent.id === id && agent.taskAgentArchived)) setShowArchived(true);
 	}, [agents, setSelected, setShowArchived]);
 	const selectedAgent = agents?.find((agent) => agent.id === selected);
+	// React Query tracks property reads. The lead only needs roster changes,
+	// while an agent selection must wait for an in-flight read before clearing.
+	const selectionFetching = Boolean(selected && selected !== "new" && query.isFetching);
 	useEffect(() => {
-		if (!selected || selected === "new" || !query.isSuccess || query.isFetching) return;
+		if (!selected || selected === "new" || !query.isSuccess || selectionFetching) return;
 		if (!selectedAgent) clear();
 		else if (selectedAgent.taskAgentArchived) setShowArchived(true);
-	}, [selected, selectedAgent, query.isSuccess, query.isFetching, clear, setShowArchived]);
+	}, [selected, selectedAgent, query.isSuccess, selectionFetching, clear, setShowArchived]);
 	const sessions = useMemo(
 		() => session ? (agents ?? []).map((agent) => workspaceAgent(agent, session, hostId)) : [],
 		[agents, session, hostId],
@@ -517,7 +520,7 @@ export function useTaskAgents(
 							fileSessionId={session.id}
 						/>
 					</>
-				) : query.isFetching ? (
+				) : selectionFetching ? (
 					<p className="p-6 text-sm">Loading agent…</p>
 				) : (
 					<div className="p-6 text-sm">
