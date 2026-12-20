@@ -56,6 +56,7 @@ def smoke(bundle):
             git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
             bash = git_exec.parents[2] / "bin/bash.exe"
             env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp,
+                       PROCESSOR_ARCHITECTURE=os.environ["PROCESSOR_ARCHITECTURE"], PATHEXT=os.environ["PATHEXT"],
                        SystemRoot=os.environ["SystemRoot"], ComSpec=os.environ["ComSpec"],
                        PATH=os.path.dirname(sys.executable) + os.pathsep + env["PATH"])
         installer = Path(__file__).resolve().parents[2] / "install-daemon.sh"
@@ -65,7 +66,7 @@ def smoke(bundle):
         acp = resources / "acp-runtime"
         subprocess.run([acp / ("node/node.exe" if windows else "node/bin/node"), "--check",
                         acp / "node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js"], check=True)
-        process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp)
         try:
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
