@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -15,7 +16,9 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/tmux-version.mjs"]
+RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/download-archive.mjs", "scripts/runtime/tmux-version.mjs"]
+MACHINES = {"aarch64": "arm64", "arm64": "arm64", "amd64": "x64", "x86_64": "x64"}
+GOARCH = {"x64": "amd64", "arm64": "arm64"}
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
 CONTAINER_SOURCES = ("frontend/package.json", "backend", *RUNTIME_INPUTS, "scripts/asb-container")
 
@@ -153,7 +156,7 @@ def build_container(args, cache):
     commit = source_snapshot(args.ref, cache)
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Could not resolve a full source commit")
-    artifact = cache / "artifacts" / "docker" / (commit + "-local-linux-x64.tar.gz")
+    artifact = cache / "artifacts" / "docker" / (commit + f"-local-linux-{args.arch}.tar.gz")
     if not args.rebuild and verify_checksum(artifact):
         print("Using cached complete Docker bundle " + commit, file=sys.stderr)
         return artifact
@@ -168,13 +171,13 @@ def build_container(args, cache):
         export = stage / "export"
         # Buildx parses --output as CSV, so quote paths containing commas/quotes.
         destination = 'type=local,"dest=' + str(export).replace('"', '""') + '"'
-        command = [args.docker, "buildx", "build", "--platform", "linux/amd64", "--progress", "plain",
+        command = [args.docker, "buildx", "build", "--platform", "linux/" + GOARCH[args.arch], "--progress", "plain",
                    "--file", "scripts/asb-container/Dockerfile", "--output", destination,
                    "--build-arg", "SOURCE_COMMIT=" + commit,
                    "--build-arg", "SOURCE_VERSION=" + version,
                    "--build-arg", "SOURCE_DATE=" + git("show", "-s", "--format=%cI", commit),
                    "--build-arg", "SCHEMA_COMPATIBILITY=" + schema(commit), "-"]
-        print("Building complete Linux x64 bundle from " + commit + "; no ASB connection required", file=sys.stderr)
+        print(f"Building complete Linux {args.arch} bundle from " + commit + "; no ASB connection required", file=sys.stderr)
         with context.open("rb") as source:
             run(command, stdin=source, stdout=sys.stderr)
         built = export / artifact.name
@@ -184,7 +187,7 @@ def build_container(args, cache):
             metadata = json.load(archive.extractfile("resources/asb-bundle.json"))
             required = {"resources/daemon/ao", "resources/acp-runtime/node/bin/node", "resources/tmux/bin/tmux"}
             if not required.issubset(archive.getnames()) or any(metadata.get(key) != value for key, value in
-                    (("profile", "ao_local"), ("sourceCommit", commit), ("runtimeSourceCommit", commit), ("compatibility", schema(commit)))):
+                    (("profile", "ao_local"), ("target", "linux/" + GOARCH[args.arch]), ("sourceCommit", commit), ("runtimeSourceCommit", commit), ("compatibility", schema(commit)))):
                 raise ValueError("Docker bundle provenance/components do not match the selected source")
         artifact.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.replace(built, artifact)
@@ -197,7 +200,7 @@ def build_reusing_runtime(args, asb, cache):
     commit = source_snapshot(args.ref, cache)
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Could not resolve a full source commit")
-    artifact = cache / "artifacts" / (commit + "-local-linux-x64.tar.gz")
+    artifact = cache / "artifacts" / (commit + f"-local-linux-{args.arch}.tar.gz")
     if artifact.is_file():
         checksum = artifact.with_suffix(artifact.suffix + ".sha256")
         with artifact.open("rb") as stream:
@@ -218,7 +221,7 @@ def build_reusing_runtime(args, asb, cache):
                 raise ValueError("Local runtime must belong to an installed ao_local bundle")
             with (local_runtime / "daemon/ao").open("rb") as source:
                 digest = hashlib.file_digest(source, "sha256").hexdigest()
-            info = {"arch": "x86_64", "sha256": digest,
+            info = {"arch": metadata.get("target", "linux/amd64").removeprefix("linux/"), "sha256": digest,
                     "version": "commit " + metadata["sourceCommit"]}
         else:
             run([asb, "start", args.sandbox], stdout=sys.stderr)
@@ -230,8 +233,8 @@ if not os.path.isfile(r+"/daemon/ao"):
 with open(r+"/daemon/ao","rb") as f:h=hashlib.file_digest(f,"sha256").hexdigest()
 print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],text=True).strip(),"sha256":h,"arch":platform.machine(),"acp":json.load(open(r+"/acp-runtime/.ao-acp-runtime.json")),"tmux":json.load(open(r+"/tmux/VERSIONS.json"))}))
 ''')
-        if info["arch"] != "x86_64":
-            raise ValueError("This builder currently targets Linux x64 ASB guests")
+        if MACHINES.get(info["arch"]) != args.arch:
+            raise ValueError("Runtime architecture differs from --arch")
         match = re.search(r"\bcommit ([0-9a-f]{7,40})\b", info["version"])
         previous_commit = git("rev-parse", "--verify", match[1] + "^{commit}") if match else ""
         runtime_ref = (metadata.get("runtimeSourceCommit", previous_commit) if local_runtime
@@ -259,12 +262,12 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         runtime = runtime_members(runtime_tar, resources.parent)
         acp = json.load(runtime_tar.extractfile(runtime["resources/acp-runtime/.ao-acp-runtime.json"]))
         tmux = json.load(runtime_tar.extractfile(runtime["resources/tmux/VERSIONS.json"]))
-        if not acp.get("signature") or tmux.get("platform") != "linux" or tmux.get("arch") != "x64":
-            raise ValueError("Runtime provenance does not identify a Linux x64 ACP/tmux bundle")
+        if not acp.get("signature") or tmux.get("platform") != "linux" or tmux.get("arch") != args.arch:
+            raise ValueError(f"Runtime provenance does not identify a Linux {args.arch} ACP/tmux bundle")
         source = stage / "source"
         git("worktree", "add", "--detach", str(source), commit)
         try:
-            env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64", GOCACHE=str(cache / "go-build"), GOMODCACHE=str(cache / "go-mod"), GOPATH=str(cache / "go"))
+            env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=GOARCH[args.arch], GOCACHE=str(cache / "go-build"), GOMODCACHE=str(cache / "go-mod"), GOPATH=str(cache / "go"))
             (resources / "daemon").mkdir(exist_ok=True)
             version = source_version(commit)
             date = output(["git", "-C", source, "show", "-s", "--format=%cI", commit])
@@ -278,7 +281,7 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
             build_info = output(["go", "version", "-m", resources / "daemon" / "ao"], env=env)
             if "CGO_ENABLED=0" not in build_info or "ao_local" not in build_info:
                 raise ValueError("Daemon build did not retain static-build provenance")
-            metadata = {"formatVersion": 1, "profile": "ao_local", "sourceCommit": commit, "compatibility": schema(commit), "previousExecutableSHA256": info["sha256"], "previousCompatibility": schema(previous_commit) if previous_commit else "", "runtimeSourceCommit": runtime_commit, "acpSignature": acp["signature"], "tmux": tmux}
+            metadata = {"formatVersion": 1, "profile": "ao_local", "target": "linux/" + GOARCH[args.arch], "sourceCommit": commit, "compatibility": schema(commit), "previousExecutableSHA256": info["sha256"], "previousCompatibility": schema(previous_commit) if previous_commit else "", "runtimeSourceCommit": runtime_commit, "acpSignature": acp["signature"], "tmux": tmux}
             (resources / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n", newline="\n")
             artifact.parent.mkdir(parents=True, exist_ok=True)
             with artifact.open("wb") as target, gzip.GzipFile(fileobj=target, mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
@@ -325,6 +328,8 @@ def main():
     parser.add_argument("mode", choices=["build", "deploy"])
     parser.add_argument("sandbox_name", nargs="?", help="ASB sandbox to deploy to (or use --sandbox)")
     parser.add_argument("--sandbox")
+    parser.add_argument("--arch", choices=GOARCH, default=MACHINES.get(platform.machine().lower(), "x64"),
+                        help="Linux guest architecture (default: host architecture)")
     parser.add_argument("--ref", help="build this committed ref instead of current working-directory source (default; includes uncommitted changes, no fetch)")
     parser.add_argument("--builder", choices=("docker", "reuse"), default="docker", help="docker builds all runtime components; reuse is the legacy native-Go builder")
     parser.add_argument("--docker", default="docker", help="Docker CLI executable (uses the selected Docker context/DOCKER_HOST)")

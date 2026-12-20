@@ -76,7 +76,11 @@ Use the Bash daemon flags in Git Bash. Windows hosts stay pinned until you updat
 Follow the [Mac install, pairing and manual update guide](macos-daemon.md).
 Mac hosts stay pinned until you update them locally.
 
-## Linux x64 daemon
+## Linux daemon
+
+The installer selects x64 or ARM64 from the Linux machine running it. For an
+ASB sandbox, run `asb harness orchestrator` on the host. The guest handles installation
+and subsequent updates. An existing x64 sandbox keeps its x64 release feed.
 
 Run as the service user on the host. Updates preserve the existing `ao-host.service` settings.
 

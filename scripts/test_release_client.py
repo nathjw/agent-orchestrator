@@ -207,10 +207,12 @@ class ClientTests(unittest.TestCase):
 
     def install(self, *, access="gh", windows=False, error=None, cpu=None, version=None):
         (self.work / "routes").write_text(json.dumps(self.routes))
+        # Both offline desktop packages are x64 fixtures, even on an ARM64 daemon runner.
         if windows:
             # Exercise the real pwsh 7.4 byte pipeline, ZIP and activation on Linux.
-            # Substitute only Windows OS detection and the Start Menu COM writer.
+            # Substitute platform detection and the Start Menu COM writer.
             script = (ROOT / "install-client.ps1").read_text().replace("-not $IsWindows", "$false")
+            script = script.replace("[Runtime.InteropServices.RuntimeInformation]::OSArchitecture", repr(cpu or "X64"))
             script = script.replace("[Environment]::GetFolderPath('Programs')", "$HOME")
             script = script.replace("(New-Object -ComObject WScript.Shell)", "$shell")
             run = """
@@ -245,8 +247,7 @@ class ClientTests(unittest.TestCase):
             command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", run]
         else:
             script = (ROOT / "install-client.sh").read_text()
-            if cpu:
-                script = script.replace("platform.machine()", repr(cpu))
+            script = script.replace("platform.machine()", repr(cpu or "x86_64"))
             command = ["bash", "-s", "--"] + ([access] if access else [])
             if version is not None:
                 command.extend(["--version", version])
@@ -303,8 +304,12 @@ class ClientTests(unittest.TestCase):
         self.assertIn('Name=Agent Orchestrator\n', self.desktop.read_text())
         self.assertIn('StartupWMClass=orchestrator', self.desktop.read_text())
         self.assertFalse(self.desktop.with_name("ao-remote.desktop").exists())
+        # The packaged shell launcher detects its CPU independently of the installer.
+        uname = self.work / "uname"
+        uname.write_text('#!/bin/sh\nif [ "$1" = -m ]; then echo x86_64; else exec /usr/bin/uname "$@"; fi\n')
+        uname.chmod(0o755)
         for override in ("", str(self.work / "custom data")):
-            env = dict(self.env, PATH="/usr/bin:/bin", AO_DATA_DIR="wrong", ELECTRON_RUN_AS_NODE="1",
+            env = dict(self.env, PATH=f"{self.work}:/usr/bin:/bin", AO_DATA_DIR="wrong", ELECTRON_RUN_AS_NODE="1",
                        CHROME_DEVEL_SANDBOX="", AO_THIN_DATA_DIR=override)
             result = subprocess.run([self.root / "launch", "an argument"], env=env, cwd=self.work,
                                     check=True, capture_output=True, text=True)
@@ -505,6 +510,7 @@ class ClientTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
     def test_powershell_pipeline(self):
+        self.install(windows=True, cpu="Arm64", error="Unsupported platform")
         self.package(target=WINDOWS)
         self.package("v1.9.0")
         self.install(windows=True)

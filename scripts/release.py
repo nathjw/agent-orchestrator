@@ -17,7 +17,7 @@ import tempfile
 from urllib.parse import quote
 import zipfile
 
-from release_feed import (COMPONENTS, PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
+from release_feed import (COMPONENTS, LINUX_TARGETS, PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
                           feed_name, feeds, verify_daemon_layout, verify_daemon_runtime, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,10 +149,10 @@ def client(source, destination, info, target):
         finish(archive, info, target)
 
 
-def docker_build(source, destination, dockerfile, info):
+def docker_build(source, destination, dockerfile, info, platform="linux/amd64"):
     # This directory is a fresh Git export, never the user's checkout or node_modules.
     export = 'type=local,"dest=' + str(destination).replace('"', '""') + '"'
-    run(["docker", "buildx", "build", "--platform", "linux/amd64", "--progress", "plain",
+    run(["docker", "buildx", "build", "--platform", platform, "--progress", "plain",
          "--file", source / dockerfile, "--output", export,
          "--build-arg", "SOURCE_COMMIT=" + info["sourceCommit"],
          "--build-arg", "SOURCE_VERSION=" + info["version"],
@@ -160,15 +160,16 @@ def docker_build(source, destination, dockerfile, info):
          "--build-arg", "SCHEMA_COMPATIBILITY=" + info["schemaCompatibility"], source])
 
 
-def daemon(source, destination, info):
+def daemon(source, destination, info, target="daemon-linux-x64"):
+    arch = target.split("-")[-1]
     with tempfile.TemporaryDirectory(prefix="ao-daemon-export-") as temporary:
         exported = Path(temporary)
-        docker_build(source, exported, "scripts/asb-container/Dockerfile", info)
-        original = exported / (info["sourceCommit"] + "-local-linux-x64.tar.gz")
+        docker_build(source, exported, "scripts/asb-container/Dockerfile", info, LINUX_TARGETS[target])
+        original = exported / (info["sourceCommit"] + f"-local-linux-{arch}.tar.gz")
         checksum = original.with_name(original.name + ".sha256").read_text().split()[0]
         if digest(original) != checksum:
             raise ValueError("Docker bundle checksum mismatch")
-        archive = destination / archive_name(info, "daemon-linux-x64")
+        archive = destination / archive_name(info, target)
         additions = {
             "resources/install/install-daemon.py": (source / "scripts/releases/install-daemon.py").read_bytes(),
             "resources/install/local-daemon.py": (source / "scripts/local-daemon.py").read_bytes(),
@@ -177,7 +178,7 @@ def daemon(source, destination, info):
             "resources/LICENSE": (source / "LICENSE").read_bytes(),
             "resources/ACKNOWLEDGEMENTS.md": (source / "ACKNOWLEDGEMENTS.md").read_bytes(),
             "resources/README.md": (source / "docs/release-install.md").read_bytes(),
-            "resources/BUILD_INFO.json": (json.dumps({**info, "target": "daemon-linux-x64"}, indent=2) + "\n").encode(),
+            "resources/BUILD_INFO.json": (json.dumps({**info, "target": target}, indent=2) + "\n").encode(),
         }
         # Never extract a Linux runtime onto Windows: that loses POSIX modes and
         # requires host symlink privileges. Copy original tar headers and data.
@@ -191,7 +192,7 @@ def daemon(source, destination, info):
                 member.mode = 0o600
                 member.size = len(data)
                 packed.addfile(member, io.BytesIO(data))
-        finish(archive, info, "daemon-linux-x64")
+        finish(archive, info, target)
 
 
 def native_daemon(source, destination, info, target):
@@ -228,7 +229,7 @@ def build(args, *, snapshot=False):
     targets = args.target or default_targets()
     native = native_target()
     for target in targets:
-        if target not in ("daemon-linux-x64", "client-linux-x64", native, native.replace("client-", "daemon-")):
+        if target not in (*LINUX_TARGETS, "client-linux-x64", native, native.replace("client-", "daemon-")):
             raise ValueError(f"Build {target} on its native OS/architecture or use GitHub Actions")
     destination = args.directory.expanduser().resolve()
     destination.mkdir(parents=True, exist_ok=True)
@@ -258,8 +259,8 @@ def build(args, *, snapshot=False):
             write_json(source / ".release-source.json", info)
             exported = stage / "artifacts"
             exported.mkdir()
-            if target == "daemon-linux-x64":
-                daemon(source, exported, info)
+            if target in LINUX_TARGETS:
+                daemon(source, exported, info, target)
             elif target.startswith("daemon-"):
                 native_daemon(source, exported, info, target)
             elif target == "client-linux-x64" and args.linux_client_builder == "docker":

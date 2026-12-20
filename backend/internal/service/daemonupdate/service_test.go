@@ -48,8 +48,8 @@ func (f *fakeInstaller) Result(context.Context, Offer, string) string { return f
 func (f *fakeInstaller) Clean(string)                                 { f.cleans++ }
 
 func testFeed(tag string) Feed {
-	f := Feed{FormatVersion: 1, Publisher: publisher, Component: "daemon", Tag: tag, Version: tag[1:], Channel: "stable", ReleaseNotes: "Changes", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40),
-		Targets: []Target{{target, "ao-daemon-" + tag + "-linux-x64.tar.gz", 42, strings.Repeat("c", 64)}}}
+	f := Feed{FormatVersion: 1, Publisher: publisher, Component: component, Tag: tag, Version: tag[1:], Channel: "stable", ReleaseNotes: "Changes", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40),
+		Targets: []Target{{target, (Offer{Tag: tag}).archive(), 42, strings.Repeat("c", 64)}}}
 	f.APICompatibility.Min = 1
 	f.APICompatibility.Max = 1
 	return f

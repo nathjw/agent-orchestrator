@@ -23,10 +23,11 @@ PUBLISHER = "nathjw/agent-orchestrator"
 mac = platform.system() == "Darwin"
 windows = platform.system() == "Windows"
 linux = platform.system() == "Linux"
-component = "daemon-macos" if mac else "daemon-windows" if windows else "daemon"
+arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine().lower())
+system = "macos" if mac else platform.system().lower()
+target = f"daemon-{system}-{arch}"
+component = ("daemon" if arch == "x64" else target) if linux else f"daemon-{system}"
 FEED = f"ao-{component}.json"
-arch = {"arm64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine().lower())
-target = "daemon-linux-x64" if linux else f"{component}-{arch}"
 parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux, macOS or Windows Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
 access = parser.add_mutually_exclusive_group()
@@ -41,8 +42,8 @@ mode.add_argument("--update", action="store_true", help="update an existing serv
 parser.add_argument("--adopt", action="store_true", help="switch an existing local service from source to releases")
 mode.add_argument("--foreground", action="store_true", help="install without a service")
 args = parser.parse_args()
-if sys.version_info < (3, 12) or not arch or not (mac or ((linux or windows) and arch == "x64")):
-    parser.error("Linux x64, Windows x64 or macOS arm64/x64 with Python 3.12+ required")
+if sys.version_info < (3, 12) or not arch or not (mac or linux or (windows and arch == "x64")):
+    parser.error("Windows x64 or Linux/macOS arm64/x64 with Python 3.12+ required")
 if not linux and (args.sandbox or args.adopt):
     parser.error("--sandbox and --adopt require Linux")
 if args.bundle and (linux or args.tag):

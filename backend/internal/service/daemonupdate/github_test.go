@@ -17,6 +17,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLinuxReleaseSelection(t *testing.T) {
+	for _, tc := range []struct{ arch, target, component string }{
+		{"amd64", "daemon-linux-x64", "daemon"},
+		{"arm64", "daemon-linux-arm64", "daemon-linux-arm64"},
+		{"386", "", ""},
+	} {
+		gotTarget, gotComponent := linuxRelease(tc.arch)
+		require.Equal(t, tc.target, gotTarget)
+		require.Equal(t, tc.component, gotComponent)
+	}
+}
+
 func TestStableFeedIdentity(t *testing.T) {
 	for _, edit := range []func(*Feed){
 		func(f *Feed) { f.Publisher = "other/repo" },
@@ -27,7 +39,13 @@ func TestStableFeedIdentity(t *testing.T) {
 		func(f *Feed) { f.SourceCommit = "a" },
 		func(f *Feed) { f.SchemaCompatibility = "other" },
 		func(f *Feed) { f.APICompatibility.Min = 2; f.APICompatibility.Max = 3 },
-		func(f *Feed) { f.Targets[0].Target = "daemon-linux-arm64" },
+		func(f *Feed) {
+			if target == "daemon-linux-arm64" {
+				f.Targets[0].Target = "daemon-linux-x64"
+			} else {
+				f.Targets[0].Target = "daemon-linux-arm64"
+			}
+		},
 		func(f *Feed) { f.Targets[0].Archive = "../archive" },
 		func(f *Feed) { f.Targets[0].Size = 0 },
 		func(f *Feed) { f.Targets[0].SHA256 = "a" },

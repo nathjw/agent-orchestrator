@@ -28,7 +28,7 @@ COMMIT = "a" * 40
 COMPATIBILITY = "ao-sqlite-" + "b" * 40
 
 
-def fixture(root):
+def fixture(root, arch="x64"):
     for filename in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux",
                      "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
                      "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js"):
@@ -37,7 +37,7 @@ def fixture(root):
         path.write_text("test content\n")
         path.chmod(0o755 if filename in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux") else 0o644)
     (root / "acp-runtime/.ao-acp-runtime.json").write_text(json.dumps({"signature": "c" * 64}))
-    (root / "tmux/VERSIONS.json").write_text(json.dumps({"platform": "linux", "arch": "x64", "tmux": "test"}))
+    (root / "tmux/VERSIONS.json").write_text(json.dumps({"platform": "linux", "arch": arch, "tmux": "test"}))
 
 
 class PackagingTests(unittest.TestCase):
@@ -162,7 +162,7 @@ class BuildTests(unittest.TestCase):
                             "commit", "-qm", "fixture"], check=True)
             (source / "backend/secret.env").write_text("must not enter Docker")
             (source / "backend/tracked").write_text("uncommitted modification")
-            args = argparse.Namespace(ref="HEAD", docker=sys.executable, rebuild=False)
+            args = argparse.Namespace(ref="HEAD", arch="x64", docker=sys.executable, rebuild=False)
             cache = stage / "cache"
             cache.mkdir()
             calls = []
@@ -234,7 +234,7 @@ class BuildTests(unittest.TestCase):
             packager.package_bundle(resources, root / "old-bundle", COMMIT, COMPATIBILITY)
             cache = root / "cache"
             cache.mkdir()
-            args = argparse.Namespace(ref="HEAD", local_runtime=resources, runtime_bundle=None, runtime_ref=None, sandbox=None)
+            args = argparse.Namespace(ref="HEAD", arch="x64", local_runtime=resources, runtime_bundle=None, runtime_ref=None, sandbox=None)
 
             def git(*args):
                 if args[:2] == ("worktree", "add"):

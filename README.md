@@ -30,7 +30,7 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 
 ## 2. Install the daemon
 
-**Windows x64, macOS (Apple Silicon or Intel), and Linux x64** · Git, Bash, curl, Python 3.12+
+**Windows x64, macOS (Apple Silicon or Intel), and Linux (x64 or ARM64)** · Git, Bash, curl, Python 3.12+
 
 Run this command as your regular user on the host. It downloads the latest compatible
 stable daemon for your machine and starts it. No repository checkout is needed.
@@ -38,6 +38,9 @@ On Windows, run it in **Git Bash** from [Git for Windows](https://gitforwindows.
 with Windows `python.exe` on PATH. It starts again at [sign-in](docs/windows-daemon.md).
 On macOS, use a logged-in desktop session for the [LaunchAgent](docs/macos-daemon.md).
 Linux requires glibc 2.36+ and a systemd user session.
+
+For an Agent Sandbox VM, run `asb harness orchestrator` on the host instead.
+On Apple Silicon this installs the Linux ARM64 daemon inside the guest.
 
 The host can be your desktop. Agents inherit your permissions.
 Keep upstream data separate. [Already installed?](docs/release-install.md)

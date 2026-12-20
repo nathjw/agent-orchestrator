@@ -86,7 +86,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        if: startsWith(matrix.target, 'daemon-') && matrix.target != 'daemon-linux-x64'
+        if: startsWith(matrix.target, 'daemon-macos-') || matrix.target == 'daemon-windows-x64'
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -99,10 +99,10 @@ jobs:
           python scripts/release.py build --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release" --linux-client-builder native
           python scripts/release.py verify --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release"
       - name: Smoke Linux daemon with scratch state
-        if: matrix.target == 'daemon-linux-x64'
-        run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-linux-x64.tar.gz"
+        if: startsWith(matrix.target, 'daemon-linux-')
+        run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-${RELEASE_TARGET#daemon-}.tar.gz"
       - name: Smoke native daemon installer and device pairing
-        if: startsWith(matrix.target, 'daemon-') && matrix.target != 'daemon-linux-x64'
+        if: startsWith(matrix.target, 'daemon-macos-') || matrix.target == 'daemon-windows-x64'
         run: python scripts/releases/smoke-native.py "$RUNNER_TEMP"/release/*.tar.gz
       - name: Upload verified files to the draft
         env:

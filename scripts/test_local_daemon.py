@@ -34,8 +34,8 @@ class DeploymentTests(unittest.TestCase):
         self.home = Path(self.temp.name) / "home"
         self.root = self.home / ".ao/local-host"
         self.old = self.root / "releases/old"
-        fixture(self.old / "resources")
-        packager.package_bundle(self.old / "resources", self.home / "old-artifacts", OLD, SCHEMA)
+        fixture(self.old / "resources", local.linux_arch())
+        packager.package_bundle(self.old / "resources", self.home / "old-artifacts", OLD, SCHEMA, local.linux_arch())
         self.metadata = local.read_json(self.old / "resources/asb-bundle.json")
         (self.root / "current").symlink_to(self.old)
         (self.root / "ao").write_text("#!/bin/sh\n")
@@ -75,8 +75,8 @@ class DeploymentTests(unittest.TestCase):
     def bundle(self, compatibility=SCHEMA):
         resources = self.home / "package/resources"
         resources.mkdir(parents=True, exist_ok=True)
-        fixture(resources)
-        return packager.package_bundle(resources, self.home / "artifacts", NEW, compatibility)
+        fixture(resources, local.linux_arch())
+        return packager.package_bundle(resources, self.home / "artifacts", NEW, compatibility, local.linux_arch())
 
     def deploy(self, bundle):
         return local.deploy(self.root, "ao-host.service", bundle, self.old, self.metadata, True, 1)

@@ -66,9 +66,17 @@ def command(args, timeout=45):
                           capture_output=True, text=True, timeout=timeout).stdout.strip()
 
 
+def linux_arch():
+    return {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine())
+
+
+def release_component():
+    return "daemon-linux-arm64" if linux_arch() == "arm64" else "daemon"
+
+
 def prerequisites(foreground=False):
-    if sys.version_info < (3, 12) or platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
-        raise ValueError("Linux x64 and Python 3.12+ required")
+    if sys.version_info < (3, 12) or platform.system() != "Linux" or not linux_arch():
+        raise ValueError("Linux x64/arm64 and Python 3.12+ required")
     try:
         libc = re.fullmatch(r"glibc (\d+)\.(\d+)", os.confstr("CS_GNU_LIBC_VERSION") or "")
     except (ValueError, OSError):
@@ -104,8 +112,8 @@ def state_path(path):
 
 
 def preflight(root, service):
-    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
-        raise ValueError("Local deployment currently supports Linux x64 with a systemd user service")
+    if platform.system() != "Linux" or not linux_arch():
+        raise ValueError("Local deployment currently supports Linux x64/arm64 with a systemd user service")
     if not re.fullmatch(r"ao-[A-Za-z0-9_.-]+\.service", service):
         raise ValueError("Expected an ao-*.service user service")
     if any((root / name).is_symlink() for name in (service, "releases", "ao", "data", "data/ao.db")):
@@ -179,10 +187,10 @@ def build(args, previous):
             selected = "reuse" if matching and shutil.which("go") else "docker"
         print("Building local daemon with " + selected + " from " + commit, flush=True)
         if selected == "reuse":
-            options = argparse.Namespace(ref=commit, local_runtime=previous / "resources",
+            options = argparse.Namespace(ref=commit, arch=linux_arch(), local_runtime=previous / "resources",
                                          runtime_bundle=None, runtime_ref=None, sandbox=None)
             return builder.build_reusing_runtime(options, None, cache)
-        return builder.build_container(argparse.Namespace(ref=commit, docker=args.docker, rebuild=False), cache)
+        return builder.build_container(argparse.Namespace(ref=commit, arch=linux_arch(), docker=args.docker, rebuild=False), cache)
 
 
 def release_feed():
@@ -196,13 +204,13 @@ def stage_release(bundle, stage, tag, sha256, installed=None):
     # Verify the private copy that will actually be extracted and retained.
     download = stage / "download"
     download.mkdir(mode=0o700)
-    for path in (bundle, bundle.with_suffix(".gz.sha256"), bundle.parent / "ao-daemon.json",
+    for path in (bundle, bundle.with_suffix(".gz.sha256"), bundle.parent / f"ao-{release_component()}.json",
                  bundle.with_name(bundle.name.removesuffix(".tar.gz") + ".manifest.json")):
         if path.is_symlink() or not path.is_file():
             raise ValueError("Missing release file: " + path.name)
         shutil.copyfile(path, download / path.name)
     archive = download / bundle.name
-    info = release_feed().verify_daemon_download(archive, tag, sha256, installed)
+    info = release_feed().verify_daemon_download(archive, tag, sha256, installed, target="daemon-linux-" + linux_arch())
     return extract_bundle(archive, stage, info)
 
 
@@ -238,7 +246,7 @@ def extract_bundle(bundle, stage, info=None):
     resources = stage / "resources"
     metadata = read_json(resources / "asb-bundle.json")
     if (metadata.get("formatVersion") != 1 or metadata.get("profile") != "ao_local"
-            or metadata.get("target", "linux/amd64") != "linux/amd64"
+            or metadata.get("target", "linux/amd64") != ("linux/arm64" if linux_arch() == "arm64" else "linux/amd64")
             or not re.fullmatch(r"[0-9a-f]{40}", metadata.get("sourceCommit", ""))
             or not re.fullmatch(r"ao-sqlite-[0-9a-f]{40}", metadata.get("compatibility", ""))):
         raise ValueError("Expected a private ao_local bundle with source and schema provenance")
@@ -246,7 +254,7 @@ def extract_bundle(bundle, stage, info=None):
     tmux = read_json(resources / "tmux/VERSIONS.json")
     if (not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", ""))
             or acp["signature"] != metadata.get("acpSignature")
-            or metadata.get("tmux") != tmux or tmux.get("platform") != "linux" or tmux.get("arch") != "x64"):
+            or metadata.get("tmux") != tmux or tmux.get("platform") != "linux" or tmux.get("arch") != linux_arch()):
         raise ValueError("Bundle runtime is missing, incompatible or has inconsistent provenance")
     for name in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
         path = resources / name
@@ -604,8 +612,8 @@ def main(argv=None):
         parser.error("--timeout must be between 0 and 300 seconds")
     if args.bundle and args.ref:
         parser.error("--bundle and --ref cannot be combined")
-    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
-        parser.error("Local deployment currently supports Linux x64 with a systemd user service")
+    if platform.system() != "Linux" or not linux_arch():
+        parser.error("Local deployment currently supports Linux x64/arm64 with a systemd user service")
     os.umask(0o077)
     root = state_path(args.root)
     with deployment_lock(root):

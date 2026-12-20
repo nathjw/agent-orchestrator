@@ -50,9 +50,6 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Check release tools and Linux daemon installation
-        working-directory: .
-        run: python3 -m unittest discover -s scripts -p 'test_release*.py'
       - name: Install test shells
         run: sudo apt-get update && sudo apt-get install -y zsh fish
       - run: test -z "$(gofmt -l .)"
@@ -126,6 +123,52 @@ jobs:
         with:
           name: ao-${{ env.TARGET }}
           path: ${{ runner.temp }}/installer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  linux-daemon:
+    name: Linux ${{ matrix.label }} daemon
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, arch: x64, label: x64}
+          - {os: ubuntu-24.04-arm, arch: arm64, label: ARM64}
+    env:
+      TARGET: daemon-linux-${{ matrix.arch }}
+      TAG: v0.0.0-ci.${{ github.run_id }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Test release tools, native updates and installation
+        run: |
+          node --test scripts/runtime/download-archive.test.mjs
+          python3 -m unittest discover -s scripts -p 'test_release*.py'
+          python3 -m unittest discover -s scripts -p 'test_local_daemon.py'
+          cd backend
+          go test -count=1 ./internal/service/daemonupdate
+      - name: Build and smoke-test Linux daemon and runtime
+        run: |
+          python3 scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/linux-release"
+          python3 scripts/asb-container/smoke.py "$RUNNER_TEMP"/linux-release/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ao-${{ env.TARGET }}
+          path: ${{ runner.temp }}/linux-release/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

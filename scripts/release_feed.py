@@ -7,6 +7,7 @@ import tarfile
 PUBLISHER = "nathjw/agent-orchestrator"
 RUNNERS = {
     "daemon-linux-x64": "ubuntu-24.04",
+    "daemon-linux-arm64": "ubuntu-24.04-arm",
     "daemon-windows-x64": "windows-2025",
     "daemon-macos-arm64": "macos-15",
     "daemon-macos-x64": "macos-15-intel",
@@ -48,10 +49,13 @@ def feed_name(component):
 
 
 # Installed Linux updaters require exactly one target in ao-daemon.json.
-COMPONENTS = ("client", "daemon", "daemon-macos", "daemon-windows")
+LINUX_TARGETS = {"daemon-linux-x64": "linux/amd64", "daemon-linux-arm64": "linux/arm64"}
+COMPONENTS = ("client", "daemon", "daemon-linux-arm64", "daemon-macos", "daemon-windows")
 
 
 def component_for(target):
+    if target == "daemon-linux-arm64":
+        return target
     if target.startswith(("daemon-macos-", "daemon-windows-")):
         return target.rsplit("-", 1)[0]
     return target.split("-")[0]
@@ -71,7 +75,7 @@ def feeds(manifests):
                 "sourceCommit": info["sourceCommit"], "apiCompatibility": API,
                 "releaseNotes": f"Agent Orchestrator {component} {tag}. Installation instructions are included.",
                 "targets": targets}
-        if component.startswith("daemon"):
+        if component != "client":
             feed["schemaCompatibility"] = info["schemaCompatibility"]
         yield feed
 
@@ -88,7 +92,7 @@ def verify_feed(payload, component, tag):
             or type(api["min"]) is not int or type(api["max"]) is not int
             or not 0 < api["min"] <= api["max"] or api["min"] > API["max"] or api["max"] < API["min"]):
         raise ValueError("Invalid feed identity or API compatibility")
-    if component.startswith("daemon") and not re.fullmatch("ao-sqlite-[0-9a-f]{40}", feed["schemaCompatibility"]):
+    if component != "client" and not re.fullmatch("ao-sqlite-[0-9a-f]{40}", feed["schemaCompatibility"]):
         raise ValueError("Invalid daemon schema compatibility")
     seen = set()
     for entry in feed["targets"]:
@@ -150,7 +154,7 @@ def verify_daemon_layout(packed, target="daemon-linux-x64"):
     if target == "daemon-windows-x64":
         required += WINDOWS_BINARIES
         executables = ()
-    if target == "daemon-linux-x64":
+    if target in LINUX_TARGETS:
         required += ("asb-bundle.json", "install/local-daemon.py", "install/release_feed.py",
                      "install/update-daemon.py", "tmux/VERSIONS.json")
         executables += ("tmux/bin/tmux",)
@@ -190,21 +194,23 @@ def verify_daemon_runtime(packed, item):
     if (bundle.get("sourceCommit") != item["sourceCommit"]
             or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
             or bundle.get("compatibility") != item["schemaCompatibility"]
-            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
+            or bundle.get("target") != LINUX_TARGETS[item["target"]] or bundle.get("profile") != "ao_local"):
         raise ValueError("Daemon provenance mismatch")
     if acp["signature"] != bundle.get("acpSignature"):
         raise ValueError("Invalid or inconsistent ACP runtime signature")
     tmux = json.load(packed.extractfile("resources/tmux/VERSIONS.json"))
-    if tmux.get("platform") != "linux" or tmux.get("arch") != "x64" or tmux != bundle.get("tmux"):
+    if tmux.get("platform") != "linux" or tmux.get("arch") != item["target"].split("-")[-1] or tmux != bundle.get("tmux"):
         raise ValueError("Incompatible or inconsistent tmux runtime metadata")
 
 
-def verify_daemon_download(bundle, tag, sha256, installed=None):
+def verify_daemon_download(bundle, tag, sha256, installed=None, *, target):
     """Check a complete local release against the caller's selected tag and digest."""
-    feed_path = bundle.parent / feed_name("daemon")
-    feed = verify_feed(feed_path.read_bytes(), "daemon", tag)
+    if target not in LINUX_TARGETS:
+        raise ValueError("Expected a supported Linux daemon target")
+    component = component_for(target)
+    feed_path = bundle.parent / feed_name(component)
+    feed = verify_feed(feed_path.read_bytes(), component, tag)
     assets = {p.name for p in bundle.parent.iterdir() if p.is_file() and not p.is_symlink()}
-    target = "daemon-linux-x64"
     _, entry = resolve([(feed, assets)], target, tag, installed)
     manifest = json.loads((bundle.parent / (basename(feed, target) + ".manifest.json")).read_bytes())
     checksum = bundle.with_suffix(".gz.sha256").read_text().split()
@@ -218,7 +224,7 @@ def verify_daemon_download(bundle, tag, sha256, installed=None):
         if bundle.stat().st_size != entry["size"] or hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
             raise ValueError("Daemon archive size or SHA-256 mismatch")
     with tarfile.open(bundle, "r:gz") as packed:
-        info = json.load(packed.extractfile(verify_daemon_layout(packed)))
+        info = json.load(packed.extractfile(verify_daemon_layout(packed, target)))
         if type(info["formatVersion"]) is not int or info != {k: v for k, v in manifest.items() if k not in ("archive", "size", "sha256")}:
             raise ValueError("Daemon build identity mismatch")
         verify_daemon_runtime(packed, manifest)

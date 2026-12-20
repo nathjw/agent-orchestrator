@@ -61,6 +61,11 @@ The bundle includes the daemon and its ACP/Node/tmux runtime. It does not includ
 ./build-asb-daemon.sh --ref HEAD
 ```
 
+The builder defaults to the host architecture. To target a different Linux guest,
+specify `--arch arm64` or `--arch x64`. The Docker builder needs native or emulated
+execution for that architecture. To check a guest, use `asb exec -- uname -m`
+(`aarch64` selects ARM64 and `x86_64` selects x64).
+
 The default snapshots eligible working-directory source; `--ref HEAD` builds committed source. PowerShell entry points use the same basename with `.ps1`. Version pins and packaging inputs live in `scripts/asb-container`, `runtime/acp`, and `scripts/runtime/build-acp-runtime*`; do not duplicate them in documentation.
 
 ## Deploy explicitly
@@ -72,7 +77,7 @@ Deployment changes a running service and is separate from build validation. Back
 ./deploy-local-daemon.sh --bundle /path/to/bundle.tar.gz
 ```
 
-Use ASB deployment for pinned development sandboxes only. It cannot replace an Orchestrator-managed installation. The local updater supports an **existing** Linux x64 installation under `~/.ao/local-host`, with its service unit and runtime layout already configured; it is not a fresh-install wizard. Its default build can reuse matching runtime inputs or use Docker. A supplied bundle needs its adjacent checksum file.
+Use ASB deployment for pinned development sandboxes only. It cannot replace an Orchestrator-managed installation. The local updater supports an **existing** Linux x64 or ARM64 installation under `~/.ao/local-host`, with its service unit and runtime layout already configured; it is not a fresh-install wizard. Its default build can reuse matching runtime inputs or use Docker. A supplied bundle needs its adjacent checksum file.
 
 The local updater validates the archive and runtime before stopping the daemon, backs up SQLite/settings/pairing state, activates an immutable release, and checks the executable and authenticated endpoint. Automatic rollback is permitted only when schema compatibility matches. A schema-changing failure leaves the service stopped and prints the matching backup path; do not run an older executable against a newer schema.
 
@@ -88,13 +93,14 @@ Provider processes and the desktop have separate lifecycles. Changed provider ru
 
 ## Release helper contract for Linux and ASB
 
-The download consists of `ao-daemon.json`, the Linux x64 manifest, the original
+Use `ao-daemon.json` for x64 or `ao-daemon-linux-arm64.json` for ARM64.
+The download consists of this feed, the matching Linux manifest, the original
 `.tar.gz` and its adjacent `.tar.gz.sha256`, under their published names in
 one private directory. The managed installer retains all four under
 `current/download/`. The active `current/resources/local-install.json` receipt
 records `managedBy` (`release` or `source`), commit, compatibility and digests.
 Release receipts also record the tag. Missing ownership requires explicit
-[adoption](release-install.md#linux-x64-daemon).
+[adoption](release-install.md#linux-daemon).
 
 ### Bare host update from the daemon
 
@@ -153,7 +159,7 @@ before restarting either service.
 
 ## Daemon update API
 
-The packaged Linux x64 `ao-host.service` checks at startup when due and every
+The packaged Linux x64 or ARM64 `ao-host.service` checks at startup when due and every
 30 minutes even with no client connected. Failed checks retry after 15 minutes.
 The daemon keeps these deadlines across restarts.
 Fresh managed installs default to anonymous HTTPS with curl. Install with
