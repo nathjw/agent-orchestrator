@@ -1,14 +1,54 @@
-# Operations
+# Manage a Linux host
+
+[First install](../README.md) · [Manual updates and recovery](release-install.md) · [Security](security.md)
 
 ## Connect the client
 
-Run the daemon as a service on the agent host. Configure its authenticated secondary endpoint, then add that address in the thin client's Remote hosts settings and pair it. Host identity and contract checks must pass. An offline host must never fall back to another daemon or the desktop's localhost.
+Run these commands on the Linux host as the daemon user.
 
-For a daemon on the same machine, `ao remote-host enable --loopback-only` binds the authenticated endpoint to loopback. Use that endpoint, not the unauthenticated primary API. Disable an existing LAN-bound secondary listener before changing its bind mode. Use `ao remote-host pair` to obtain a pairing code. Consult `ao remote-host --help` for current options and ports.
+| Need | Command |
+| --- | --- |
+| Check the service | `~/.ao/local-host/ao status --json` |
+| Check the address and port | `~/.ao/local-host/ao remote-host status` |
+| Enable pairing on loopback | `~/.ao/local-host/ao remote-host enable --loopback-only` |
+| Get a fresh one-time code | `~/.ao/local-host/ao remote-host pair` |
+| Keep running after logout | `loginctl enable-linger "$USER"` |
 
-For a host reached over SSH, forward the authenticated endpoint through the existing SSH connection. The client does not own the daemon or tunnel lifecycle. Keep pairing codes and credentials out of logs, screenshots, and commits.
+Pairing codes expire after ten minutes. Keep them private.
+If switching from a LAN listener, run `~/.ao/local-host/ao remote-host disable` before enabling loopback.
 
-GitHub access uses `AO_GITHUB_TOKEN` in the daemon environment or `gh auth login` on the daemon host. Managed desktop updates use the desktop machine’s own GitHub CLI keyring for private downloads. The thin client keeps no GitHub token store.
+- **Same machine** — In **Settings → Remote hosts**, enter a name, the printed address and the code. Select **Add host**.
+- **Another machine** — Keep the [SSH tunnel](../README.md#3-pair-and-start-a-task) open on the desktop. If the host prints a different port, change the last `3011` in the SSH command. Use `http://127.0.0.1:3011` in the app.
+- **GitHub access** — Run `gh auth login` on the host or set `AO_GITHUB_TOKEN` in the service environment. Private desktop downloads use the desktop’s own GitHub CLI login.
+
+Forward only the authenticated port. Never expose the primary API.
+
+## Managing daemon updates
+
+Open **Settings → Remote hosts** or select **Manage** on a version notice.
+
+| Action | Effect |
+| --- | --- |
+| **Check for updates now** | Look for a compatible stable release. Check GitHub access on the host if this fails. |
+| **Update when idle** | Download this version and wait for work to finish. |
+| **Cancel update** | Discard a waiting download. Future policy stays unchanged. |
+| **Auto-update when idle** | Apply future releases even with the desktop closed. Off by default per host. |
+| **Update now** | Skip activity checks once. **Save first. Restarting can interrupt work and lose unsaved changes.** |
+
+### Inspect a waiting update
+
+1. Choose **Refresh status** and expand a blocker. Check agents, reviewers, jobs, terminals and side chats. Unknown activity can delay an update.
+2. After 15 minutes, **Keep waiting** dismisses the reminder. No timer forces a restart.
+3. To override the wait, confirm the host, address and version in **Update now**. You need a paired, online, release-managed host. A forced update cannot be cancelled.
+
+Keep the host address available during restart. After reconnecting, check the running version.
+If the request went unanswered, refresh before retrying the same action.
+If the identity changed, verify the address and restore the original host.
+For a stalled restart or failed rollback, follow [recovery](release-install.md#recovery).
+
+---
+
+For source deployments and integrations, see [build](#build-a-daemon-bundle), [deploy](#deploy-explicitly), [release helper](#release-helper-contract-for-linux-and-asb), [update API](#daemon-update-api) and [publishing](releases.md).
 
 ## Build a daemon bundle
 
@@ -43,12 +83,6 @@ systemctl --user restart ao-host.service
 ```
 
 Provider processes and the desktop have separate lifecycles. Changed provider runtime components take effect when those providers restart.
-
-## Packaged downloads
-
-See the [quick start](../README.md) for installation and pairing,
-[manual installs](release-install.md) for specific versions and
-[releases](releases.md) for publishing from a branch or tag.
 
 ## Release helper contract for Linux and ASB
 
@@ -114,126 +148,6 @@ can then restart a previously active system service. The backup stays in
 `data/private-update-backups`. If the installer cannot confirm a safe rollback,
 check `update-status.json` and the [recovery procedure](release-install.md#recovery)
 before restarting either service.
-
-## Managing daemon updates
-
-For the desktop, open **Settings → Client updates** even if no host is paired.
-For daemons, open **Settings → Remote hosts** to see installed and available versions for
-each host. **Manage** on a version notice opens the same controls. Dismissing
-a notice leaves the host policy unchanged. The desktop update prompt controls
-only the client.
-
-- **Check for updates now** asks the selected machine to look for compatible
-  stable releases, even immediately after a successful check or a failure.
-  **Refresh status** only reads the paired daemon’s status. A check leaves the
-  installation decision and idle policy unchanged. A previously enabled
-  policy can still install a new offer when idle.
-- The times shown are local to the desktop. A failed lookup leaves the last
-  successful check unchanged. Check GitHub access on the machine performing
-  the lookup. On a desktop using private downloads, unlock the OS keyring
-  and run `gh auth login --hostname github.com`. For public downloads,
-  verify network access to GitHub and check API rate limits.
-- **Update when idle** downloads and verifies the displayed version once.
-  The daemon keeps the download while waiting. **Cancel update** withdraws
-  this request and clears the download. The same release then needs a new
-  manual decision. Future releases still follow the saved policy.
-- **Update now** skips the idle check once. Use it for an available
-  release, during download or while waiting for idle. The request reuses any
-  download in progress. Save work first. The
-  restart can interrupt running agents, terminals and jobs and lose unsaved
-  work. Confirm the host, address and version. **Cancel** sends no request.
-  A pending automatic update becomes a manual installation of the same
-  release. The saved idle policy stays unchanged. No timer forces an update.
-- **Auto-update when idle** is off by default. Each daemon saves its own policy
-  and can act while the desktop is closed. Turning it off cancels a pending
-  automatic attempt before switching. Manual requests are independent.
-- For a pinned build, change the installation on the host. If pairing is required,
-  use **Edit** with a new pairing code for that host.
-
-During a switch, the connection may drop. Keep the existing address available.
-The desktop reconnects using the saved pairing and verifies the daemon's
-reported result and running version. If identity changes, check the address
-and restore the original host before reconnecting. After a lost response,
-**Refresh status** reads status. For an unconfirmed policy change, open **Manage**
-and retry with **Auto-update when idle**. For an unconfirmed ordinary request,
-retry with **Update when idle**. Each retry reuses the original request ID. After
-a rejection, check the refreshed version before deciding again.
-For an unconfirmed force decision, refresh first. If the original offer or
-waiting request is still shown, choose **Update now** and confirm again to
-replay the same decision. A waiting ordinary request alone does not confirm
-escalation. Once confirmed, follow download and restart progress.
-For a stalled restart or failed rollback, check the daemon service journal and
-[recovery procedure](release-install.md#recovery) before retrying.
-
-### When an update has waited 15 minutes
-
-On the first fresh status at or after **15 minutes**, the desktop changes
-the host's version notice to offer **Update now** or **Keep waiting**.
-It uses the daemon's clock and the start of the accepted manual or automatic
-request. Changing blockers, deferred retries, brief staging attempts and
-daemon restarts do not restart the clock for that request. If the desktop
-was closed, it checks on reconnect. A release offer alone has no wait time.
-
-Choose **Manage** to inspect the latest findings. A long wait measures how
-long installation has been pending. It cannot establish that a reviewer,
-job or receipt is stale. If decisions stop advancing, check the daemon
-service journal. The reminder never delays access to **Update now**.
-
-- **Keep waiting** dismisses the notice for this request on this desktop,
-  including after reconnect. Normal retries and policy continue unchanged.
-  **Update now** remains available in **Settings → Remote hosts**. A new
-  request for the same version gets its own clock and prompt.
-- **Update now** opens the usual confirmation. Save work before confirming
-  because the restart can interrupt running work. **Cancel** leaves the
-  prompt open. The daemon rejects a confirmation for a completed or replaced
-  request.
-
-### Force update prerequisites
-
-Use a desktop with **Update now** and a running, release-managed daemon
-that returns `forceToken` for the displayed offer.
-An offline, unpaired or pinned installation cannot be forced from the desktop.
-
-Force skips busy, stale and inconclusive activity checks, including the one
-after staging. It does not settle receipts, release holds, restore archived
-tasks or mark agents stopped. At takeover the daemon blocks new dispatch,
-allows up to two seconds for admitted operations to drain, then proceeds
-even if work remains. The installer stops the service before backup. The
-ordinary identity, deployment lock, backup, readiness, pairing and rollback
-checks still apply. During a switch or recovery, wait for verification or
-follow host recovery instructions. A second installation cannot start.
-
-### Inspect a waiting update
-
-Open **Settings → Remote hosts** or choose **Manage** in the version notice.
-Manage brings that host to the top. Expand a finding to see record IDs, its
-evaluation time and available session or queue links. Archived sessions open
-on the same host. **Refresh status** checks current activity without sending
-a Chat message, looking up releases, starting installation or changing policy.
-A disconnected host shows its last snapshot with navigation disabled.
-
-The request clock starts when the daemon accepts or schedules installation.
-It continues across restarts and changes of reason. Times use the
-desktop time zone. Release discovery can predate the request. The install
-decision and the latest idle check can also differ. A session active at a
-later inspection does not explain an earlier decision. A repeated deferral
-advances the decision time even when the reason stays the same. Neither a
-coordination record's update time nor the release timestamp measures work
-duration.
-
-- **Review or queue work** can outlive the owning session. Check the reviewer
-  separately from its archived worker. A running coordination request can
-  refer to a completed turn on a terminated owner and a cancelled item.
-  Inspect those records before deciding whether any work needs to stop.
-- **Chat providers** may report background work after a turn settles.
-  A missing controller, pending operation, open side chat, inventory change,
-  failed or unsupported check cannot establish idle. An idle reviewer with
-  a saved conversation can still require a controller. DeepSeek Harness and
-  OpenCode v2 currently lack native background inventory through ACP.
-  Review live work and save anything needed before stopping a provider.
-  A safely exited provider with ownership released needs no idle probe.
-- **No blockers at this check** means the installer still needs to retry.
-  The daemon normally checks again after one minute. **Update now** wakes it immediately.
 
 ## Daemon update API
 
