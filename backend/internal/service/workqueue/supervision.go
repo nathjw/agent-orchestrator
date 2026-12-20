@@ -109,7 +109,7 @@ func (s *Service) Message(ctx context.Context, id string, caller domain.SessionI
 	}
 	work, err := s.d.Runtime.Message(ctx, item, requestID, message, delivery)
 	if err == nil {
-		s.Wake()
+		s.WakeProject(item.ProjectID)
 	}
 	return work, err
 }

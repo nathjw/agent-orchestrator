@@ -36,7 +36,7 @@ func (s *Service) SetRunning(ctx context.Context, project domain.ProjectID, revi
 		return domain.ProjectWorkQueue{}, err
 	}
 	q, err := s.d.Store.SetWorkQueueRunning(ctx, project, revision, running, "ready", s.d.Now().UTC())
-	s.Wake()
+	s.WakeProject(project)
 	return q, changed(err)
 }
 
@@ -51,7 +51,7 @@ func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id strin
 	}
 	if i.State == "completed" && i.Revision == revision {
 		err := s.d.Store.CancelCompletedWorkQueueFollowup(ctx, i, s.d.Now().UTC())
-		s.Wake()
+		s.WakeProject(project)
 		return changed(err)
 	}
 	if i.State != "in_progress" || i.Revision != revision {
@@ -62,7 +62,7 @@ func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id strin
 	i.Phase = "stopping"
 	i.UpdatedAt = s.d.Now().UTC()
 	err = s.d.Store.UpdateWorkQueueItem(ctx, i)
-	s.Wake()
+	s.WakeProject(project)
 	return changed(err)
 }
 
@@ -80,7 +80,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	}
 	if i.State == "pending" {
 		returnErr := s.d.Store.EditWorkQueueItem(ctx, i)
-		s.Wake()
+		s.WakeProject(project)
 		return changed(returnErr)
 	}
 	if i.Phase == "stopping" || i.CancelRequested && i.Phase == "blocked" {
@@ -96,7 +96,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 		i.Attempt = s.d.NewID()
 		i.RuntimeFailures = 0
 		_, err := s.save(ctx, i)
-		s.Wake()
+		s.WakeProject(project)
 		return changed(err)
 	}
 	if i.Phase != "blocked" {
@@ -119,7 +119,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	i.Error = ""
 	i.UpdatedAt = s.d.Now().UTC()
 	err = s.d.Store.UpdateWorkQueueItem(ctx, i)
-	s.Wake()
+	s.WakeProject(project)
 	return changed(err)
 }
 
@@ -185,7 +185,7 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 			}
 		}
 	}
-	s.Wake()
+	s.WakeProject(i.ProjectID)
 	return s.Item(ctx, i.ProjectID, id)
 }
 
@@ -347,7 +347,7 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 					_ = s.d.Store.SetWorkQueueError(ctx, project, domain.BoundCoordinationText(err.Error(), 1000), s.d.Now().UTC())
 				}
 				if changed || errors.Is(err, domain.ErrWorkQueueConflict) {
-					s.Wake()
+					s.WakeProject(project)
 				}
 
 				// Consume a pending pass or retire atomically with sweep admission.
@@ -361,8 +361,9 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 				mu.Unlock()
 			}
 		}
+		var projects []domain.ProjectID
 		for {
-			queues, err := s.d.Store.ListScheduledWorkQueues(ctx)
+			queues, err := s.d.Store.ListScheduledWorkQueues(ctx, projects...)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("work queue: list", "error", err)
 			}
@@ -381,7 +382,9 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-s.wake:
+				projects = s.takeWakeProjects()
 			case <-ticker.C:
+				projects = nil
 			}
 		}
 	}()

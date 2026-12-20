@@ -39,8 +39,16 @@ func (s *Store) GetWorkQueue(ctx context.Context, project domain.ProjectID) (dom
 }
 
 // ListScheduledWorkQueues includes stopped queues with unfinished stop work.
-func (s *Store) ListScheduledWorkQueues(ctx context.Context) ([]domain.ProjectWorkQueue, error) {
-	rows, err := s.qr.ListScheduledWorkQueues(ctx)
+func (s *Store) ListScheduledWorkQueues(ctx context.Context, projects ...domain.ProjectID) ([]domain.ProjectWorkQueue, error) {
+	ids := "[]"
+	if len(projects) != 0 {
+		b, err := json.Marshal(projects)
+		if err != nil {
+			return nil, err
+		}
+		ids = string(b)
+	}
+	rows, err := s.qr.ListScheduledWorkQueues(ctx, ids)
 	out := make([]domain.ProjectWorkQueue, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, workQueueFromGen(r))

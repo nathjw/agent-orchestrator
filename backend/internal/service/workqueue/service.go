@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +38,7 @@ type Store interface {
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	EnsureWorkQueue(context.Context, domain.ProjectID, string, time.Time) error
 	GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error)
-	ListScheduledWorkQueues(context.Context) ([]domain.ProjectWorkQueue, error)
+	ListScheduledWorkQueues(context.Context, ...domain.ProjectID) ([]domain.ProjectWorkQueue, error)
 	SetWorkQueueRunning(context.Context, domain.ProjectID, int64, bool, string, time.Time) (domain.ProjectWorkQueue, error)
 	SetWorkQueueError(context.Context, domain.ProjectID, string, time.Time) error
 	ListWorkQueueLanes(context.Context, domain.ProjectID) ([]domain.WorkQueueLane, error)
@@ -84,6 +86,9 @@ type Service struct {
 	DispatchGate    *dispatch.Gate
 	d               Deps
 	wake            chan struct{}
+	wakeMu          sync.Mutex
+	wakeAll         bool
+	wakeProjects    map[domain.ProjectID]struct{}
 	noticeLocks     sync.Map
 	mergeMu         sync.Mutex
 	attachmentLocks [64]sync.Mutex
@@ -101,12 +106,39 @@ func New(d Deps) *Service {
 	return &Service{d: d, wake: make(chan struct{}, 1), mergeAfter: make(map[string]time.Time)}
 }
 
-// Wake coalesces durable-change notifications for the scheduler.
-func (s *Service) Wake() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
+// Wake requests a global sweep for changes without a known project.
+func (s *Service) Wake() { s.WakeProject("") }
+
+// WakeProject coalesces changes while preserving every affected project. An
+// unscoped wake supersedes any narrower work already waiting for admission.
+func (s *Service) WakeProject(project domain.ProjectID) {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	if s.wakeAll {
+		return
 	}
+	waiting := len(s.wakeProjects) != 0
+	if project == "" {
+		s.wakeAll = true
+		clear(s.wakeProjects)
+	} else {
+		if s.wakeProjects == nil {
+			s.wakeProjects = make(map[domain.ProjectID]struct{})
+		}
+		s.wakeProjects[project] = struct{}{}
+	}
+	if !waiting {
+		s.wake <- struct{}{}
+	}
+}
+
+func (s *Service) takeWakeProjects() []domain.ProjectID {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	projects := slices.Collect(maps.Keys(s.wakeProjects))
+	s.wakeAll = false
+	clear(s.wakeProjects)
+	return projects
 }
 
 // ItemInput is an immutable create intent or a revision-fenced pending edit.
@@ -323,7 +355,7 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 		return out, err
 	}
 	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{TaskGroupChange: in.TaskGroup, DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
-	s.Wake()
+	s.WakeProject(project)
 	return out, changed(err)
 }
 
@@ -385,7 +417,7 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	if err := s.d.Store.EditWorkQueueItem(ctx, r); err != nil {
 		return r, changed(err)
 	}
-	s.Wake()
+	s.WakeProject(project)
 	return s.Item(ctx, project, id)
 }
 
@@ -396,7 +428,7 @@ func (s *Service) Delete(ctx context.Context, project domain.ProjectID, id strin
 	if _, err := s.project(ctx, project, true); err != nil {
 		return err
 	}
-	defer s.Wake()
+	defer s.WakeProject(project)
 	defer func() { err = errors.Join(err, s.pruneAttachments(ctx, project, id)) }()
 	return changed(s.d.Store.DeleteWorkQueueItem(ctx, project, id, revision))
 }
@@ -406,7 +438,7 @@ func (s *Service) Move(ctx context.Context, project domain.ProjectID, id, lane, 
 	if _, err := s.project(ctx, project, true); err != nil {
 		return err
 	}
-	defer s.Wake()
+	defer s.WakeProject(project)
 	return changed(s.d.Store.MoveWorkQueueItem(ctx, project, id, lane, before, revision, s.d.Now().UTC()))
 }
 
@@ -421,7 +453,7 @@ func (s *Service) AddLane(ctx context.Context, project domain.ProjectID, name st
 		return out, invalid(err)
 	}
 	out, err := s.d.Store.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: s.d.NewID(), ProjectID: project, Name: name, CreatedAt: s.d.Now().UTC()})
-	s.Wake()
+	s.WakeProject(project)
 	return out, changed(err)
 }
 
@@ -443,7 +475,7 @@ func (s *Service) SetLanePaused(ctx context.Context, project domain.ProjectID, i
 		return err
 	}
 	err := s.d.Store.SetWorkQueueLanePaused(ctx, project, id, paused)
-	s.Wake()
+	s.WakeProject(project)
 	return changed(err)
 }
 
