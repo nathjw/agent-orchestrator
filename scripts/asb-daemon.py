@@ -16,7 +16,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/tmux-version.mjs"]
+RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/download-archive.mjs", "scripts/runtime/tmux-version.mjs"]
 MACHINES = {"aarch64": "arm64", "arm64": "arm64", "amd64": "x64", "x86_64": "x64"}
 GOARCH = {"x64": "amd64", "arm64": "arm64"}
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")

@@ -7,12 +7,12 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
-	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { downloadArchive } from "./download-archive.mjs";
 import { BUNDLED_TMUX_SHA256, BUNDLED_TMUX_VERSION } from "./tmux-version.mjs";
 
 const TMUX = {
@@ -34,7 +34,11 @@ const LIBEVENT = {
 const NCURSES = {
 	name: "ncurses",
 	version: "6.6",
-	url: "https://invisible-mirror.net/archives/ncurses/ncurses-6.6.tar.gz",
+	url: "https://ftp.gnu.org/gnu/ncurses/ncurses-6.6.tar.gz",
+	mirrors: [
+		"https://invisible-island.net/archives/ncurses/ncurses-6.6.tar.gz",
+		"https://invisible-mirror.net/archives/ncurses/ncurses-6.6.tar.gz",
+	],
 	sha256: "355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11",
 	directory: "ncurses-6.6",
 	license: "COPYING",
@@ -120,7 +124,7 @@ verifyTerminfoAttach(outputBinary);
 console.log(`Bundled ${version} at ${outputBinary}`);
 
 async function build() {
-	for (const source of SOURCES) await download(source);
+	for (const source of SOURCES) await downloadArchive(source, archivePath(source));
 
 	rmSync(sourceRoot, { recursive: true, force: true });
 	rmSync(prefix, { recursive: true, force: true });
@@ -227,37 +231,8 @@ async function build() {
 	writeFileSync(stampPath, expectedStamp);
 }
 
-async function download(source) {
-	const archive = archivePath(source);
-	if (existsSync(archive) && sha256(archive) === source.sha256) return;
-	rmSync(archive, { force: true });
-	const part = `${archive}.part-${process.pid}`;
-	console.log(`Downloading ${source.name} ${source.version}...`);
-	let lastError;
-	for (let attempt = 1; attempt <= 3; attempt += 1) {
-		rmSync(part, { force: true });
-		try {
-			const response = await fetch(source.url, { redirect: "follow" });
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			writeFileSync(part, Buffer.from(await response.arrayBuffer()));
-			if (sha256(part) !== source.sha256) throw new Error("sha256 mismatch");
-			renameSync(part, archive);
-			return;
-		} catch (error) {
-			lastError = error;
-			if (attempt < 3) await new Promise((resolveDelay) => setTimeout(resolveDelay, attempt * 1000));
-		}
-	}
-	rmSync(part, { force: true });
-	fail(`failed to download ${source.url}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
-}
-
 function archivePath(source) {
 	return join(downloadsRoot, `${source.name}-${source.version}.tar.gz`);
-}
-
-function sha256(file) {
-	return createHash("sha256").update(readFileSync(file)).digest("hex");
 }
 
 function verifyPortableLinkage(binary, buildPrefix) {
