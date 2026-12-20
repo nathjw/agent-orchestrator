@@ -438,16 +438,10 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 		if !ok {
 			return fmt.Errorf("usage: unsupported harness %q", session.Harness)
 		}
-		changed, err := c.registerHookSource(
-			ctx,
-			binding,
-			kind,
-			signal.NativeSessionID,
-			"",
-			*mainArtifact,
-			now,
-			signal.Event == "session-start" || finalizing,
-		)
+		changed, err := c.registerArtifact(ctx, binding, *mainArtifact, now, sourceRegistration{
+			kind: kind, nativeSessionID: signal.NativeSessionID,
+			reactivateExisting: signal.Event == "session-start" || finalizing,
+		})
 		if err != nil {
 			c.notifySourceInventory(true)
 			return err
@@ -464,16 +458,10 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 		needsReconcile = true
 	}
 	if subagentArtifact != nil && session.Harness == domain.HarnessClaudeCode {
-		changed, err := c.registerHookSource(
-			ctx,
-			binding,
-			domain.UsageSourceClaudeSubagent,
-			signal.NativeSessionID,
-			boundedUsageMetadata(signal.SubagentID),
-			*subagentArtifact,
-			now,
-			finalizing || signal.Event == "subagent-stop",
-		)
+		changed, err := c.registerArtifact(ctx, binding, *subagentArtifact, now, sourceRegistration{
+			kind: domain.UsageSourceClaudeSubagent, nativeSessionID: signal.NativeSessionID,
+			subagentID: boundedUsageMetadata(signal.SubagentID), reactivateExisting: finalizing || signal.Event == "subagent-stop",
+		})
 		if err != nil {
 			c.notifySourceInventory(true)
 			return err
@@ -795,7 +783,9 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 	if !ok {
 		return fmt.Errorf("usage: unsupported harness %q", session.Harness)
 	}
-	if _, err := c.registerSource(ctx, binding, kind, nativeID, "", path, now, false); err != nil {
+	if _, err := c.registerSource(ctx, binding, path, now, sourceRegistration{
+		kind: kind, nativeSessionID: nativeID,
+	}); err != nil {
 		return err
 	}
 	switch session.Harness {
@@ -949,17 +939,10 @@ func (c *Collector) ReconcilePath(ctx context.Context, path string) error {
 		if !latestCodexSourceDiscovers(sources, meta.ParentThreadID, meta.NativeSessionID) {
 			continue
 		}
-		if _, registerErr := c.registerSourceWithExpectedParent(
-			ctx,
-			binding,
-			domain.UsageSourceCodexRollout,
-			meta.NativeSessionID,
-			meta.NativeSessionID,
-			resolved,
-			now,
-			false,
-			meta.ParentThreadID,
-		); registerErr != nil {
+		if _, registerErr := c.registerSource(ctx, binding, resolved, now, sourceRegistration{
+			kind: domain.UsageSourceCodexRollout, nativeSessionID: meta.NativeSessionID,
+			subagentID: meta.NativeSessionID, directParentID: meta.ParentThreadID,
+		}); registerErr != nil {
 			errs = append(errs, registerErr)
 		}
 	}
@@ -1024,9 +1007,9 @@ func (c *Collector) reconcileNativeSessionPath(
 	if err != nil {
 		return err
 	}
-	changed, err := c.registerSource(
-		ctx, binding, family.kind, meta.ID, "", resolved, now, false,
-	)
+	changed, err := c.registerSource(ctx, binding, resolved, now, sourceRegistration{
+		kind: family.kind, nativeSessionID: meta.ID,
+	})
 	if err != nil {
 		return err
 	}
@@ -1082,17 +1065,9 @@ func (c *Collector) reconcileRetiredCodexClaims(
 				if binding.ID != claim.BindingID || binding.NativeRootID != claim.NativeSessionID {
 					continue
 				}
-				if _, err := c.registerSourceWithExpectedParent(
-					ctx,
-					binding,
-					domain.UsageSourceCodexRollout,
-					claim.NativeSessionID,
-					"",
-					path,
-					now,
-					false,
-					"",
-				); err != nil {
+				if _, err := c.registerSource(ctx, binding, path, now, sourceRegistration{
+					kind: domain.UsageSourceCodexRollout, nativeSessionID: claim.NativeSessionID,
+				}); err != nil {
 					errs = append(errs, err)
 				}
 			}
@@ -1125,17 +1100,10 @@ func (c *Collector) reconcileRetiredCodexClaims(
 			if !latestCodexSourceDiscovers(sources, directParentID, meta.NativeSessionID) {
 				continue
 			}
-			if _, err := c.registerSourceWithExpectedParent(
-				ctx,
-				binding,
-				domain.UsageSourceCodexRollout,
-				claim.NativeSessionID,
-				claim.SubagentID,
-				path,
-				now,
-				false,
-				directParentID,
-			); err != nil {
+			if _, err := c.registerSource(ctx, binding, path, now, sourceRegistration{
+				kind: domain.UsageSourceCodexRollout, nativeSessionID: claim.NativeSessionID,
+				subagentID: claim.SubagentID, directParentID: directParentID,
+			}); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -1209,7 +1177,9 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 	if !ok {
 		return fmt.Errorf("usage: unsupported harness %q", binding.Harness)
 	}
-	if _, err := c.registerSource(ctx, binding, kind, binding.NativeRootID, "", path, now, false); err != nil {
+	if _, err := c.registerSource(ctx, binding, path, now, sourceRegistration{
+		kind: kind, nativeSessionID: binding.NativeRootID,
+	}); err != nil {
 		return err
 	}
 	switch binding.Harness {
@@ -1410,181 +1380,38 @@ func (i *bindingSourceInventory) snapshot() []domain.UsageSourceRecord {
 	return sources
 }
 
-func (c *Collector) registerSource(
-	ctx context.Context,
-	binding domain.UsageBindingRecord,
-	kind domain.UsageSourceKind,
-	nativeSessionID string,
-	subagentID string,
-	path string,
-	now time.Time,
-	reactivateExisting bool,
-) (bool, error) {
-	expectedParentID := ""
-	if kind == domain.UsageSourceCodexRollout && subagentID != "" {
-		expectedParentID = binding.NativeRootID
-	}
-	return c.registerSourceWithExpectedParent(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		path,
-		now,
-		reactivateExisting,
-		expectedParentID,
-	)
+type sourceRegistration struct {
+	kind               domain.UsageSourceKind
+	nativeSessionID    string
+	subagentID         string
+	directParentID     string
+	reactivateExisting bool
+	inventory          *bindingSourceInventory
 }
 
-func (c *Collector) registerHookSource(
-	ctx context.Context,
-	binding domain.UsageBindingRecord,
-	kind domain.UsageSourceKind,
-	nativeSessionID string,
-	subagentID string,
-	artifact validatedSourceArtifact,
-	now time.Time,
-	reactivateExisting bool,
-) (bool, error) {
-	expectedParentID := ""
-	if kind == domain.UsageSourceCodexRollout && subagentID != "" {
-		expectedParentID = binding.NativeRootID
-	}
-	if err := validateSourceAttribution(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		artifact.path,
-		expectedParentID,
-	); err != nil {
-		return false, err
-	}
-	sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
-	if err != nil {
-		return false, err
-	}
-	return c.registerValidatedSource(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		expectedParentID,
-		artifact.path,
-		artifact.identity,
-		artifact.size,
-		now,
-		reactivateExisting,
-		newBindingSourceInventory(sources),
-	)
-}
-
-func (c *Collector) registerSourceWithExpectedParent(
-	ctx context.Context,
-	binding domain.UsageBindingRecord,
-	kind domain.UsageSourceKind,
-	nativeSessionID string,
-	subagentID string,
-	path string,
-	now time.Time,
-	reactivateExisting bool,
-	expectedParentID string,
-) (bool, error) {
+func (c *Collector) registerSource(ctx context.Context, binding domain.UsageBindingRecord, path string, now time.Time, source sourceRegistration) (bool, error) {
 	resolved, identity, size, err := c.validateSourcePath(ctx, binding.Harness, path)
 	if err != nil {
 		return false, err
 	}
-	if err := validateSourceAttribution(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		resolved,
-		expectedParentID,
-	); err != nil {
-		return false, err
-	}
-	sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
-	if err != nil {
-		return false, err
-	}
-	return c.registerValidatedSource(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		expectedParentID,
-		resolved,
-		identity,
-		size,
-		now,
-		reactivateExisting,
-		newBindingSourceInventory(sources),
-	)
+	return c.registerArtifact(ctx, binding, validatedSourceArtifact{path: resolved, identity: identity, size: size}, now, source)
 }
 
-func (c *Collector) registerSourceWithInventory(
-	ctx context.Context,
-	binding domain.UsageBindingRecord,
-	kind domain.UsageSourceKind,
-	nativeSessionID string,
-	subagentID string,
-	path string,
-	now time.Time,
-	reactivateExisting bool,
-	inventory *bindingSourceInventory,
-	expectedParentID string,
-) (bool, error) {
-	resolved, identity, size, err := c.validateSourcePath(ctx, binding.Harness, path)
-	if err != nil {
+// Hooks have already validated the file before updating the binding. Both
+// hooks and discovery still have to prove attribution before registration.
+func (c *Collector) registerArtifact(ctx context.Context, binding domain.UsageBindingRecord, artifact validatedSourceArtifact, now time.Time, source sourceRegistration) (bool, error) {
+	kind, nativeSessionID, subagentID := source.kind, source.nativeSessionID, source.subagentID
+	if err := validateSourceAttribution(ctx, binding, kind, nativeSessionID, subagentID, artifact.path, source.directParentID); err != nil {
 		return false, err
 	}
-	if err := validateSourceAttribution(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		resolved,
-		expectedParentID,
-	); err != nil {
-		return false, err
+	inventory := source.inventory
+	if inventory == nil {
+		sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
+		if err != nil {
+			return false, err
+		}
+		inventory = newBindingSourceInventory(sources)
 	}
-	return c.registerValidatedSource(
-		ctx,
-		binding,
-		kind,
-		nativeSessionID,
-		subagentID,
-		expectedParentID,
-		resolved,
-		identity,
-		size,
-		now,
-		reactivateExisting,
-		inventory,
-	)
-}
-
-func (c *Collector) registerValidatedSource(
-	ctx context.Context,
-	binding domain.UsageBindingRecord,
-	kind domain.UsageSourceKind,
-	nativeSessionID string,
-	subagentID string,
-	directParentID string,
-	resolved string,
-	identity string,
-	size int64,
-	now time.Time,
-	reactivateExisting bool,
-	inventory *bindingSourceInventory,
-) (bool, error) {
 	if c.codexSourceBudgetExceeded(inventory, kind, nativeSessionID, subagentID) {
 		state := binding.State
 		if state == domain.UsageBindingDiscovering || state == domain.UsageBindingActive {
@@ -1599,13 +1426,13 @@ func (c *Collector) registerValidatedSource(
 		)
 		return false, err
 	}
-	latest := inventory.latestByPath[resolved]
+	latest := inventory.latestByPath[artifact.path]
 	latestNative := inventory.latestCodexByNative[nativeSessionID]
-	identityMatch := inventory.identityMatch(kind, nativeSessionID, identity, size)
+	identityMatch := inventory.identityMatch(kind, nativeSessionID, artifact.identity, artifact.size)
 	generation := inventory.maxGeneration
-	if latest != nil && latest.FileIdentity == identity && size >= latest.ByteOffset &&
+	if latest != nil && latest.FileIdentity == artifact.identity && artifact.size >= latest.ByteOffset &&
 		latest.LastErrorCode != domain.UsageErrorArtifactReplaced {
-		if reactivateExisting || latest.State == domain.UsageSourceError {
+		if source.reactivateExisting || latest.State == domain.UsageSourceError {
 			changed, err := c.store.ReactivateUsageSource(ctx, latest.ID, now)
 			if err == nil && changed {
 				inventory.reactivate(latest.ID, now)
@@ -1631,14 +1458,14 @@ func (c *Collector) registerValidatedSource(
 		Kind:            kind,
 		NativeSessionID: nativeSessionID,
 		SubagentID:      subagentID,
-		ArtifactPath:    resolved,
-		FileIdentity:    identity,
+		ArtifactPath:    artifact.path,
+		FileIdentity:    artifact.identity,
 		Generation:      generation,
 		State:           domain.UsageSourcePending,
 		UpdatedAt:       now,
 	}
 	if kind == domain.UsageSourceCodexRollout {
-		state, err := initialCodexParserState(nativeSessionID, directParentID)
+		state, err := initialCodexParserState(nativeSessionID, source.directParentID)
 		if err != nil {
 			return false, err
 		}
@@ -1648,7 +1475,7 @@ func (c *Collector) registerValidatedSource(
 		resumeState := true
 		if kind == domain.UsageSourceCodexRollout {
 			storedNativeID, storedParentID, ok := codexParserAttribution(identityMatch.ParserStateJSON)
-			resumeState = ok && storedNativeID == nativeSessionID && storedParentID == directParentID
+			resumeState = ok && storedNativeID == nativeSessionID && storedParentID == source.directParentID
 		}
 		if resumeState {
 			record.ByteOffset = identityMatch.ByteOffset
@@ -1797,16 +1624,9 @@ func (c *Collector) discoverClaudeContinuations(
 			errs = append(errs, err)
 			continue
 		}
-		if _, err := c.registerSource(
-			ctx,
-			newBinding,
-			domain.UsageSourceClaudeMain,
-			nativeID,
-			"",
-			resolved,
-			now,
-			false,
-		); err != nil {
+		if _, err := c.registerSource(ctx, newBinding, resolved, now, sourceRegistration{
+			kind: domain.UsageSourceClaudeMain, nativeSessionID: nativeID,
+		}); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -1933,16 +1753,10 @@ func (c *Collector) registerDiscoveredClaudeSubagents(
 	for _, path := range paths {
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		subagentID := strings.TrimPrefix(name, "agent-")
-		if _, err := c.registerSource(
-			ctx,
-			binding,
-			domain.UsageSourceClaudeSubagent,
-			binding.NativeRootID,
-			boundedUsageMetadata(subagentID),
-			path,
-			now,
-			reactivateExisting,
-		); err != nil {
+		if _, err := c.registerSource(ctx, binding, path, now, sourceRegistration{
+			kind: domain.UsageSourceClaudeSubagent, nativeSessionID: binding.NativeRootID,
+			subagentID: boundedUsageMetadata(subagentID), reactivateExisting: reactivateExisting,
+		}); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -2024,18 +1838,10 @@ func (c *Collector) registerDiscoveredCodexChildrenWithInventory(
 			if path == "" {
 				continue
 			}
-			if _, err := c.registerSourceWithInventory(
-				ctx,
-				binding,
-				domain.UsageSourceCodexRollout,
-				childID,
-				childID,
-				path,
-				now,
-				false,
-				inventory,
-				source.NativeSessionID,
-			); err != nil {
+			if _, err := c.registerSource(ctx, binding, path, now, sourceRegistration{
+				kind: domain.UsageSourceCodexRollout, nativeSessionID: childID,
+				subagentID: childID, directParentID: source.NativeSessionID, inventory: inventory,
+			}); err != nil {
 				errs = append(errs, err)
 			}
 		}

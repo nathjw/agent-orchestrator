@@ -976,16 +976,10 @@ func TestCollectorRejectsCodexChildPathWithWrongParent(t *testing.T) {
 	writeUsageFixture(t, path, codexSessionMetaFixture(t, "codex-child", "codex-wrong-parent"))
 	collector := NewCollector(store, SourceRoots{CodexSessions: root}, nil)
 
-	if _, err := collector.registerSource(
-		ctx,
-		binding,
-		domain.UsageSourceCodexRollout,
-		"codex-child",
-		"codex-child",
-		path,
-		now,
-		false,
-	); err == nil {
+	if _, err := collector.registerSource(ctx, binding, path, now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: "codex-child",
+		subagentID: "codex-child", directParentID: binding.NativeRootID,
+	}); err == nil {
 		t.Fatal("Codex child path with another parent was accepted")
 	}
 	assertNoUsageSourcesForSession(t, store, session.ID)
@@ -1006,17 +1000,10 @@ func TestCollectorPersistsCodexChildDirectParent(t *testing.T) {
 	writeUsageFixture(t, path, codexSessionMetaFixture(t, childID, parentID))
 	collector := NewCollector(store, SourceRoots{CodexSessions: root}, nil)
 
-	if _, err := collector.registerSourceWithExpectedParent(
-		ctx,
-		binding,
-		domain.UsageSourceCodexRollout,
-		childID,
-		childID,
-		path,
-		now,
-		false,
-		parentID,
-	); err != nil {
+	if _, err := collector.registerSource(ctx, binding, path, now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: childID,
+		subagentID: childID, directParentID: parentID,
+	}); err != nil {
 		t.Fatalf("register child: %v", err)
 	}
 	sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
@@ -1050,16 +1037,10 @@ func TestCollectorDoesNotDoubleAttributeCodexChildAsRoot(t *testing.T) {
 	parentBinding := seedCollectorUsageBinding(
 		t, store, parentSession, "codex-parent", domain.UsageBindingActive, now, "",
 	)
-	if _, err := collector.registerSource(
-		ctx,
-		parentBinding,
-		domain.UsageSourceCodexRollout,
-		"codex-child",
-		"codex-child",
-		childPath,
-		now,
-		false,
-	); err != nil {
+	if _, err := collector.registerSource(ctx, parentBinding, childPath, now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: "codex-child",
+		subagentID: "codex-child", directParentID: parentBinding.NativeRootID,
+	}); err != nil {
 		t.Fatalf("register child under parent: %v", err)
 	}
 
@@ -1737,16 +1718,9 @@ func TestCollectorDoesNotTransferCursorAcrossNativeSessions(t *testing.T) {
 		t.Skipf("hard links unavailable: %v", err)
 	}
 	collector := NewCollector(store, SourceRoots{CodexSessions: root}, nil)
-	if _, err := collector.registerSource(
-		context.Background(),
-		binding,
-		domain.UsageSourceCodexRollout,
-		"native-a",
-		"",
-		firstPath,
-		now,
-		false,
-	); err != nil {
+	if _, err := collector.registerSource(context.Background(), binding, firstPath, now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: "native-a",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	sources, err := store.ListUsageSourcesForBinding(context.Background(), binding.ID)
@@ -1762,16 +1736,9 @@ func TestCollectorDoesNotTransferCursorAcrossNativeSessions(t *testing.T) {
 	}
 	secondContent := codexSessionMetaFixture(t, "native-b", "") + strings.Repeat(" ", 256)
 	mustNoError(t, rewriteCollectorFixture(secondPath, secondContent))
-	if _, err := collector.registerSource(
-		context.Background(),
-		binding,
-		domain.UsageSourceCodexRollout,
-		"native-b",
-		"",
-		secondPath,
-		now.Add(time.Second),
-		false,
-	); err != nil {
+	if _, err := collector.registerSource(context.Background(), binding, secondPath, now.Add(time.Second), sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: "native-b",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	sources, err = store.ListUsageSourcesForBinding(context.Background(), binding.ID)

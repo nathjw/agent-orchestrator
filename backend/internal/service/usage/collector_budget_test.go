@@ -36,16 +36,10 @@ func TestCollectorCodexBudgetCountsLogicalIDsAndAllowsExistingGenerations(t *tes
 	childPath := filepath.Join(fixture.root, "active", "rollout-child.jsonl")
 	writeUsageFixture(t, childPath, codexSessionMetaFixture(t, testCodexChildID, testCodexRootID))
 
-	changed, err := fixture.collector.registerSource(
-		ctx,
-		fixture.binding,
-		domain.UsageSourceCodexRollout,
-		testCodexChildID,
-		testCodexChildID,
-		childPath,
-		fixture.now,
-		false,
-	)
+	changed, err := fixture.collector.registerSource(ctx, fixture.binding, childPath, fixture.now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: testCodexChildID,
+		subagentID: testCodexChildID, directParentID: fixture.binding.NativeRootID,
+	})
 	if err != nil || !changed {
 		t.Fatalf("register admitted child: changed=%v err=%v", changed, err)
 	}
@@ -53,16 +47,10 @@ func TestCollectorCodexBudgetCountsLogicalIDsAndAllowsExistingGenerations(t *tes
 	replaced := childPath + ".replaced"
 	mustNoError(t, os.Rename(childPath, replaced))
 	writeUsageFixture(t, childPath, codexSessionMetaFixture(t, testCodexChildID, testCodexRootID))
-	changed, err = fixture.collector.registerSource(
-		ctx,
-		fixture.binding,
-		domain.UsageSourceCodexRollout,
-		testCodexChildID,
-		testCodexChildID,
-		childPath,
-		fixture.now.Add(time.Second),
-		false,
-	)
+	changed, err = fixture.collector.registerSource(ctx, fixture.binding, childPath, fixture.now.Add(time.Second), sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: testCodexChildID,
+		subagentID: testCodexChildID, directParentID: fixture.binding.NativeRootID,
+	})
 	if err != nil || !changed {
 		t.Fatalf("register replacement generation: changed=%v err=%v", changed, err)
 	}
@@ -70,32 +58,20 @@ func TestCollectorCodexBudgetCountsLogicalIDsAndAllowsExistingGenerations(t *tes
 	archivePath := filepath.Join(fixture.root, "archive", "rollout-child.jsonl")
 	mustNoError(t, os.MkdirAll(filepath.Dir(archivePath), 0o700))
 	mustNoError(t, os.Rename(childPath, archivePath))
-	changed, err = fixture.collector.registerSource(
-		ctx,
-		fixture.binding,
-		domain.UsageSourceCodexRollout,
-		testCodexChildID,
-		testCodexChildID,
-		archivePath,
-		fixture.now.Add(2*time.Second),
-		false,
-	)
+	changed, err = fixture.collector.registerSource(ctx, fixture.binding, archivePath, fixture.now.Add(2*time.Second), sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: testCodexChildID,
+		subagentID: testCodexChildID, directParentID: fixture.binding.NativeRootID,
+	})
 	if err != nil || !changed {
 		t.Fatalf("register archive relocation: changed=%v err=%v", changed, err)
 	}
 
 	overflowPath := filepath.Join(fixture.root, "active", "rollout-overflow.jsonl")
 	writeUsageFixture(t, overflowPath, codexSessionMetaFixture(t, testCodexOverflowID, testCodexRootID))
-	changed, err = fixture.collector.registerSource(
-		ctx,
-		fixture.binding,
-		domain.UsageSourceCodexRollout,
-		testCodexOverflowID,
-		testCodexOverflowID,
-		overflowPath,
-		fixture.now.Add(3*time.Second),
-		false,
-	)
+	changed, err = fixture.collector.registerSource(ctx, fixture.binding, overflowPath, fixture.now.Add(3*time.Second), sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: testCodexOverflowID,
+		subagentID: testCodexOverflowID, directParentID: fixture.binding.NativeRootID,
+	})
 	if err != nil || changed {
 		t.Fatalf("register overflow child: changed=%v err=%v", changed, err)
 	}
@@ -334,16 +310,10 @@ func testCollectorCodexBudgetFinalizationWaitsThenPersistsPartialAcrossRestart(t
 		t.Fatal(err)
 	}
 	binding := onlyUsageBindingForBudget(t, store, session.ID)
-	if _, err := collector.registerSource(
-		ctx,
-		binding,
-		domain.UsageSourceCodexRollout,
-		testCodexChildID,
-		testCodexChildID,
-		childPath,
-		now,
-		false,
-	); err != nil {
+	if _, err := collector.registerSource(ctx, binding, childPath, now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: testCodexChildID,
+		subagentID: testCodexChildID, directParentID: binding.NativeRootID,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
@@ -363,16 +333,10 @@ func testCollectorCodexBudgetFinalizationWaitsThenPersistsPartialAcrossRestart(t
 		t.Fatalf("reload root source: ok=%v err=%v", ok, err)
 	}
 	rootSource = rootContext.Source
-	if _, err := collector.registerSource(
-		ctx,
-		binding,
-		domain.UsageSourceCodexRollout,
-		testCodexOverflowID,
-		testCodexOverflowID,
-		overflowPath,
-		now,
-		false,
-	); err != nil {
+	if _, err := collector.registerSource(ctx, binding, overflowPath, now, sourceRegistration{
+		kind: domain.UsageSourceCodexRollout, nativeSessionID: testCodexOverflowID,
+		subagentID: testCodexOverflowID, directParentID: binding.NativeRootID,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ApplyUsageChunk(ctx, rootSource.ID, rootSource.ByteOffset, rootSource.UpdatedAt, domain.SourceCursorState{
