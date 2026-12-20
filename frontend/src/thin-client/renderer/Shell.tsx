@@ -21,7 +21,7 @@ import { connectRemoteNotificationStreams } from "../../renderer/hooks/useRemote
 import { sidebarIsVisible, useUiStore } from "../../renderer/stores/ui-store";
 import { CreateProjectFlow, type CreateProjectInput } from "../../renderer/components/CreateProjectFlow";
 import { RemoteProjectSettings } from "./ProjectSettings";
-import { ProjectDefaults } from "./ProjectDefaults";
+import { HostSettings } from "./HostSettings";
 import {
 	readProjectDefaults,
 	defaultsConfig,
@@ -30,7 +30,6 @@ import {
 } from "./project-defaults";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
-import { RemoteHarnesses } from "./Harnesses";
 import { Button } from "../../renderer/components/ui/button";
 import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
@@ -48,8 +47,6 @@ import { useRemoveProject, isRemoveTarget } from "../../renderer/hooks/useRemove
 import { GlobalToast } from "../../renderer/components/GlobalToast";
 import { ProjectArchive } from "./ProjectArchive";
 import { ArchiveCompletedTasks } from "./ArchiveCompletedTasks";
-import { SessionDefaults } from "./SessionDefaults";
-import { WorkItemDefaults } from "./WorkItemDefaults";
 import { readWorkItemDefaults } from "./work-item-defaults";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
@@ -110,14 +107,13 @@ export function ThinShell() {
 	});
 	const afterDefaultsSaved = (action: () => void) => {
 		useSessionInsightsStore.getState().close();
-		const proceed = action;
-		if ((panel === "defaults" || panel === "sessionDefaults" || panel === "workItemDefaults") && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
-			pendingDefaultsNavigation.current = proceed;
+		if ((defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
+			pendingDefaultsNavigation.current = action;
 			if (!defaultsSave.requestPending)
 				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
 			pendingDefaultsNavigation.current = undefined;
-			proceed();
+			action();
 		}
 	};
 	useEffect(() => {
@@ -161,13 +157,7 @@ export function ThinShell() {
 			cancelled = true;
 		};
 	}, [newTask?.nonce]);
-	useEffect(() => {
-		if (settings?.scope === "global" && settings.section === "harness")
-			afterDefaultsSaved(() => {
-				setPanelHostId(settings.hostId);
-				setPanel("harnesses");
-			});
-	}, [settings]);
+	const harnessRequest = settings?.scope === "global" && settings.section === "harness" ? settings : undefined;
 	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) =>
 		afterDefaultsSaved(() => {
 			if (!target) {
@@ -268,10 +258,10 @@ export function ThinShell() {
 		retryRemoteHosts: () => void refresh(),
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
-	const visiblePanel = panel;
+	const visiblePanel = harnessRequest ? "hostSettings" : panel;
 	// Host panels cover the mounted route, including its queue editors. Dismiss
 	// the panel first, while dialogs opened above it retain their precedence.
-	useBackNavigation(Boolean(visiblePanel), () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
+	useBackNavigation(visiblePanel === "archive", () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
 	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
 	useEffect(() => {
 		if (!globalSettingsOpen) setManagedHost(undefined);
@@ -370,7 +360,7 @@ export function ThinShell() {
 							</Button>
 						</div>
 					)}
-					{visiblePanel && (
+					{visiblePanel === "archive" && (
 						<div className="absolute inset-0 z-20 overflow-y-auto bg-background">
 							<Button
 								className="m-3"
@@ -385,44 +375,25 @@ export function ThinShell() {
 							>
 								Back to sessions
 							</Button>
-							{visiblePanel === "harnesses" ? (
-								<div className="p-6">
-									<h1 className="mb-4 text-xl font-semibold">Harnesses on {host?.label ?? "a remote host"}</h1>
-									{hostId && host?.status === "connected" ? (
-										<RemoteHarnesses
-											key={hostId}
-											hostId={hostId}
-											focusAgentId={settings?.scope === "global" ? settings.focusAgentId : undefined}
-											startLogin={settings?.scope === "global" ? settings.startLogin : undefined}
-											showDiagnostics={settings?.scope === "global" ? settings.showDiagnostics : undefined}
-										/>
-									) : (
-										<p>Connect to a host first.</p>
-									)}
-								</div>
-							) : visiblePanel === "archive" ? (
-								hostId ? <Archive key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId} connected={host?.status === "connected"} /> : <p className="p-6">Connect to a host first.</p>
-							) : visiblePanel === "workItemDefaults" ? (
-								hostId ? <WorkItemDefaults key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId} onSaveState={setDefaultsSave} /> : <p className="p-6">Connect to a remote host first.</p>
-							) : visiblePanel === "sessionDefaults" ? (
-								hostId ? <SessionDefaults key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId}
-									connected={host?.status === "connected"} onSaveState={setDefaultsSave} saveError={defaultsSave.error} />
-								: <p className="p-6">Connect to a remote host first.</p>
-							) : visiblePanel === "defaults" ? (
-								hostId ? (
-									<ProjectDefaults
-										key={hostId}
-										hostId={hostId}
-										hostLabel={host?.label ?? hostId}
-										connected={host?.status === "connected"}
-										onSaveState={setDefaultsSave}
-										saveError={defaultsSave.error}
-									/>
-								) : (
-									<p className="p-6">Connect to a remote host first.</p>
-								)
-							) : null}
+							{hostId ? <Archive key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId} connected={host?.status === "connected"} /> : <p className="p-6">Connect to a host first.</p>}
 						</div>
+					)}
+					{visiblePanel === "hostSettings" && hostId && (
+						<HostSettings
+							key={hostId}
+							hostId={hostId}
+							hostLabel={host?.label ?? hostId}
+							connected={host?.status === "connected"}
+							afterSaved={afterDefaultsSaved}
+							saveState={defaultsSave}
+							onSaveState={setDefaultsSave}
+							harnessRequest={harnessRequest}
+							close={() => afterDefaultsSaved(() => {
+								setDefaultsSave({ phase: "idle" });
+								setPanel(null);
+								closeSettings();
+							})}
+						/>
 					)}
 					{listed && hosts.length === 0 ? (
 						<div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">

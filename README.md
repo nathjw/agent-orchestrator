@@ -55,7 +55,7 @@ ssh -N -L 3011:127.0.0.1:3011 user@host
 For SSH, use the **first** port in the app (`http://127.0.0.1:3011` here).
 
 1. Open **Agent Orchestrator → Add remote host**. Enter a name, the address and the code. Click **Add host**.
-2. Host **⋮ → Harnesses → Show all harnesses**. Install and sign in to [an agent](docs/harnesses.md).
+2. Host **⋮ → Host settings → Harnesses → Show all harnesses**. Install and sign in to [an agent](docs/harnesses.md).
 3. **Add project** → clone a repo or open a folder on the host.
 4. **New task** → choose your agent and ask “How do I run the tests?”
 

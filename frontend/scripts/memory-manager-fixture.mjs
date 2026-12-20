@@ -66,7 +66,7 @@ export async function verifyMemoryManager({ page, app, expect, evidence, openHos
  await page.getByRole("button", { name: "Delete memory", exact: true }).click();
  await expect.poll(() => fixture.writes.length).toBe(3);
  await editor.getByRole("button", { name: "Close", exact: true }).click();
- await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+ await closeSettings();
  await page.getByRole("button", { name: "Host settings for ASB smoke", exact: true }).click();
  await page.screenshot({ path: join(evidence, "memory-host-menu.png") });
  if (baseline) { await page.keyboard.press("Escape"); await expect(page.getByRole("menu")).toHaveCount(0); }

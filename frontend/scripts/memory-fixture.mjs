@@ -33,7 +33,6 @@ export async function verifyMemories({page,app,expect,evidence,openHostPanel,clo
  await shot('unconfigured');
  if(!baseline)await page.keyboard.press('Escape');
  await openHostPanel('Session defaults');
- await expect(page.getByRole('heading',{name:'Session defaults',exact:true})).toBeVisible();
  await shot('host-settings');
  if(!baseline){
   await page.getByRole('textbox',{name:'Memory folder on this host',exact:true}).fill('/host/memories');
@@ -41,7 +40,7 @@ export async function verifyMemories({page,app,expect,evidence,openHostPanel,clo
   await expect(page.getByRole('region',{name:'Memories',exact:true}).getByRole('button',{name:'Save',exact:true})).toBeDisabled();
   await shot('host-configured');
  }
- await page.getByRole('button',{name:'Back to sessions',exact:true}).click();
+ await closeSettings();
  await navigate('/new?host=smoke-asb&project=__standalone__');
  await expect(page.getByRole('heading',{name:'What do you want to work on?',exact:true})).toBeVisible();
  if(!baseline){await expect(checkbox()).toBeEnabled();await expect(checkbox()).toBeChecked({checked:defaultsOn});await shot('default-session');await checkbox().check();await page.getByRole('button',{name:'About memories'}).click();await expect(page.getByText(/Load memory guidance.*\/host\/memories/)).toBeVisible();}

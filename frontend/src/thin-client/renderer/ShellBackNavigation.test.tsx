@@ -12,7 +12,7 @@ import { ThinShell } from "./Shell";
 import type { ThinPanel } from "./Sidebar";
 import { WorkQueue } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
-import { saveWorkItemDefaults } from "./work-item-defaults";
+import { readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
 vi.mock("@tanstack/react-router", async (original) => ({
@@ -29,15 +29,16 @@ vi.mock("../../renderer/lib/host-clients", () => {
 	const client = () => ({ GET: mocks.get, POST: mocks.post, PUT: mocks.put, DELETE: mocks.delete });
 	return { clientForHost: client, clientForSessionHost: client };
 });
-vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
+vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
 vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({ useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }), remoteWorkspaceQueryKey: (host: string) => ["workspaces", host] }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
 vi.mock("./Sidebar", () => ({ ThinSidebar: ({ onPanel }: { onPanel: (panel: ThinPanel, host: string) => void }) => <>
 	<button onClick={() => onPanel("archive", "host")}>Archive</button>
-	<button onClick={() => onPanel("workItemDefaults", "host")}>Work item defaults</button>
+	<button onClick={() => onPanel("hostSettings", "host")}>Host settings</button>
 </> }));
+vi.mock("./Harnesses", () => ({ RemoteHarnesses: ({ hostId }: { hostId: string }) => <p>Harnesses for {hostId}</p> }));
 vi.mock("./CollapsedSidebar", () => ({ CollapsedSidebar: () => null }));
 vi.mock("./SessionInsights", () => ({ SessionInsights: () => null }));
 vi.mock("./AgentStopDialog", () => ({ AgentStopDialog: () => null }));
@@ -47,7 +48,6 @@ vi.mock("../../renderer/components/ArchiveModalHost", () => ({ ArchiveModalHost:
 vi.mock("../../renderer/components/CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({ RequiredAgentField: ({ label, value }: { label: string; value: string }) => <span aria-label={label}>{value}</span> }));
 vi.mock("../../renderer/components/settings/ProjectAgentRoleControls", () => ({ AgentModelField: () => null }));
-vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: () => null }));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor", () => ({ GeneralAgentPresetsEditor: () => null }));
 
 const settings = { lead: { agent: "codex" }, reviewer: { harness: "codex" }, autoReview: false, autoMerge: false, mode: "chat" as const, taskAgents: [] };
@@ -71,7 +71,27 @@ afterEach(() => {
 	useUiStore.setState({ settingsModal: null });
 });
 
-it.each(["Archive", "Work item defaults"])("dismisses covering host %s before the queue draft and attachments", async (panel) => {
+it("saves edits before switching pages in the same host dialog", async () => {
+	saveWorkItemDefaults("host", { ...settings, lead: { agent: "codex", agentConfig: { model: "fixture" } } });
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={cache}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("button", { name: "Host settings" }));
+	const dialog = await screen.findByRole("dialog", { name: /Project defaults.*Fixture host/ });
+	expect(screen.getByRole("button", { name: "Project defaults" })).toHaveAttribute("aria-current", "page");
+	await user.click(screen.getByRole("button", { name: "Work item defaults" }));
+	await user.selectOptions(await screen.findByRole("combobox", { name: "Lead interface" }), "tui");
+	await user.click(screen.getByRole("button", { name: "Harnesses" }));
+	expect(await screen.findByText("Harnesses for host")).toBeVisible();
+	expect(readWorkItemDefaults("host")?.mode).toBe("tui");
+	expect(screen.getByRole("dialog", { name: /Harnesses.*Fixture host/ })).toBe(dialog);
+	await user.click(screen.getByRole("button", { name: "Session defaults" }));
+	expect(screen.getByRole("dialog", { name: /Session defaults.*Fixture host/ })).toBe(dialog);
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["Archive", "Host settings"])("dismisses covering host %s before the queue draft and attachments", async (panel) => {
 	const clear = vi.spyOn(useWorkQueueDraftStore.getState(), "clearDraft");
 	const purge = vi.spyOn(attachmentHooks, "purgeFileAttachments");
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -85,7 +105,10 @@ it.each(["Archive", "Work item defaults"])("dismisses covering host %s before th
 	const draft = useWorkQueueDraftStore.getState().drafts[draftKey];
 	clear.mockClear(); purge.mockClear();
 	await user.click(screen.getByRole("button", { name: panel }));
-	expect(await screen.findByRole("heading", { name: panel })).toBeVisible();
+	if (panel === "Host settings") {
+		await user.click(await screen.findByRole("button", { name: "Work item defaults" }));
+		expect(await screen.findByRole("dialog", { name: /Work item defaults.*Fixture host/ })).toBeVisible();
+	} else expect(await screen.findByRole("heading", { name: panel })).toBeVisible();
 	const back = () => { fireEvent.mouseDown(window, { button: 3 }); fireEvent.mouseUp(window, { button: 3 }); };
 	back();
 	expect(screen.queryByRole("button", { name: "Back to sessions" })).toBeNull();

@@ -1,6 +1,6 @@
 # Set up an agent
 
-1. Open the Linux host’s **⋮ → Harnesses**. Select **Show all harnesses** to see uninstalled agents.
+1. Open the Linux host’s **⋮ → Host settings → Harnesses**. Select **Show all harnesses** to see uninstalled agents.
 2. Choose an agent. Under **Account**, follow the installation and sign-in prompts.
 3. Open **New task** and select that agent. Available models, modes and reviewer options vary by host.
 
@@ -16,7 +16,7 @@ If you install the CLI yourself, use the daemon account and keep it on the servi
 
 ## Shared file memories
 
-1. In **Session defaults**, set **Memory folder on this host** to an existing absolute path. A project can override it.
+1. In **Host settings → Session defaults**, set **Memory folder on this host** to an existing absolute path. A project can override it.
 2. Check **Use memories** before launch. With a folder configured, new tasks and task agents default to on, reviewers to off. Claude Code uses its own memories.
 3. Open **⋮ → Manage memories** on the host or project. Edit the Markdown files, update links in `MEMORY.md` yourself and select **Save**.
 

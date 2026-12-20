@@ -147,7 +147,7 @@ it("shares saved chat width with portaled documents and updates it from Settings
 	expect(width()).toBe("");
 });
 
-it("preserves a covered project draft when opening the Settings footer from Harnesses recovery", async () => {
+it("returns from the host Harnesses dialog to the covered project draft", async () => {
 	useUiStore.getState().openProjectSettings("project-a", "host-a");
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(<QueryClientProvider client={client}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
@@ -158,10 +158,8 @@ it("preserves a covered project draft when opening the Settings footer from Harn
 	act(() => useUiStore.getState().openGlobalSettings("harness", { hostId: "host-a", preserveProject: true }));
 	expect(await screen.findByText("Harness recovery")).toBeVisible();
 	expect(draft).not.toBeVisible();
-	await user.click(screen.getByRole("button", { name: "Settings" }));
-	expect(screen.getByRole("dialog", { name: "Appearance" })).toBeVisible();
-	expect(screen.getByLabelText("Project draft")).toBe(draft);
-	await user.click(screen.getByRole("button", { name: "Remote hosts" }));
+	expect(screen.getByRole("dialog", { name: /Harnesses.*Host A/ })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Harnesses" })).toHaveAttribute("aria-current", "page");
 	await user.click(screen.getByRole("button", { name: "Close settings" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "project", projectId: "project-a", hostId: "host-a" });
 	expect(screen.getByLabelText("Project draft")).toBe(draft);

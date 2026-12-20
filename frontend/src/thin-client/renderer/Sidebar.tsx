@@ -10,7 +10,6 @@ import { groupCostsQuery, GroupSpendLabel } from "../../renderer/components/Task
 import { ProjectSessions } from "./project-sessions";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-	Bot,
 	BookOpen,
 	Archive,
 	Columns2,
@@ -60,7 +59,7 @@ import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "harnesses" | "defaults" | "sessionDefaults" | "workItemDefaults" | "archive";
+export type ThinPanel = "hostSettings" | "archive";
 type Props = {
 	hosts: RemoteHost[];
 	notifications?: ReactNode;
@@ -457,21 +456,12 @@ export function ThinSidebar(props: Props) {
 												<DropdownMenuItem disabled={item.status !== "connected" || projectCreationPending} onSelect={() => props.onCreateProject(item.hostId)}>
 													<Plus aria-hidden="true" />New project
 												</DropdownMenuItem>
-												<DropdownMenuItem onSelect={() => props.onPanel("defaults", item.hostId)}>
-													<Settings aria-hidden="true" />Project defaults
-												</DropdownMenuItem>
-												<DropdownMenuItem onSelect={() => props.onPanel("workItemDefaults", item.hostId)}>
- <Settings aria-hidden="true" />Work item defaults
- </DropdownMenuItem>
- <DropdownMenuItem onSelect={() => props.onPanel("sessionDefaults", item.hostId)}>
-													<Settings aria-hidden="true" />Session defaults
+												<DropdownMenuItem onSelect={() => props.onPanel("hostSettings", item.hostId)}>
+													<Settings aria-hidden="true" />Host settings
 												</DropdownMenuItem>
 												<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onMemories(item.hostId)}><BookOpen aria-hidden="true" />Manage memories</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>
 													<Archive aria-hidden="true" />Archive
-												</DropdownMenuItem>
-												<DropdownMenuItem onSelect={() => props.onPanel("harnesses", item.hostId)}>
-													<Bot aria-hidden="true" />Harnesses
 												</DropdownMenuItem>
 											</DropdownMenuContent>
 										</DropdownMenu>

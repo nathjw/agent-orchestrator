@@ -11,7 +11,6 @@ export async function verifyPromptGuidance({ page, app, expect, evidence, openHo
  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1100));
  const shot = name => page.screenshot({ path: join(evidence, `guidance-${baseline ? "before" : "after"}-${name}.png`) });
  await openHostPanel("Project defaults");
- await expect(page.getByRole("heading", { name: "Project defaults", exact: true })).toBeVisible();
  if (!baseline) {
   await page.getByRole("heading", { name: "Prompt guidance", exact: true }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("textbox", { name: "Code review", exact: true })).toHaveAttribute("placeholder", promptGuidanceDefaults.review);
@@ -22,7 +21,7 @@ export async function verifyPromptGuidance({ page, app, expect, evidence, openHo
   await expect.poll(() => hostGuidance().review).toMatch(/Prioritize data loss/);
   await shot("host-custom");
  }
- await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+ await closeSettings();
  await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
  await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
  await page.getByRole("button", { name: "Agents", exact: true }).click();

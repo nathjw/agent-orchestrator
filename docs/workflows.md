@@ -14,7 +14,7 @@ Open a project, select **New task**, choose an [agent](harnesses.md) and describ
 | **New related task** | Start independent work in the same group with a fresh conversation and checkout. |
 | **Fork** | Start from an existing conversation. |
 
-Project tasks use project worker settings. General sessions use the host’s **Session defaults** and a scratch folder.
+Project tasks use project worker settings. General sessions use a scratch folder and the defaults in **Host settings → Session defaults**.
 One-off model and effort choices apply only to the current draft.
 
 ### Planning results
@@ -77,7 +77,7 @@ Stops, locks, pauses, archive and cost holds block it. Internal approval alone g
 | Group | **Group spend → Group limit (USD)** | Lifetime spend of all current members, including archived tasks |
 
 Choose whole US dollars or **Unlimited**. Only reported USD from enabled agents counts.
-Change what counts under **Harnesses → Account**. **Late reports and running calls can exceed the limit.**
+Change what counts under **Host settings → Harnesses → Account**. **Late reports and running calls can exceed the limit.**
 
 - Moving a task transfers its full spend. Remove a group limit before moving charged tasks out.
 - At the limit, the daemon stops the affected team or group. Raise or remove the limit and wait for shutdown.
@@ -104,7 +104,7 @@ Use the original request ID for exact retries. Saved joins wait for the requeste
 
 ## Set default instructions
 
-Use **Project defaults → Prompt guidance** on the host for implementation, review and planning advice.
+Use **Host settings → Project defaults → Prompt guidance** on the host for implementation, review and planning advice.
 Override each category in **Project settings → Agents → Prompt guidance**. Clear it to inherit the host setting.
 Changes take effect on launch or restore. Permissions stay the same.
 

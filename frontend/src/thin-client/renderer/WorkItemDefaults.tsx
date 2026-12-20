@@ -57,8 +57,15 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
   ]);
   return config.workQueueDefaults!;
  };
- return <div className="settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">
-  <div><h1 className="text-xl font-semibold">Work item defaults</h1><p className="mt-2 text-sm text-muted-foreground">{projectId?"Initial settings for new work items in this project. Saved items and open drafts keep their settings.":`Copied into new projects created from this desktop on ${hostLabel??hostId}. Existing projects keep their defaults.`}</p></div>
+ return <div className={projectId ? "settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6" : "flex flex-col gap-5"}>
+  {projectId ? (
+   <div>
+    <h1 className="text-xl font-semibold">Work item defaults</h1>
+    <p className="mt-2 text-sm text-muted-foreground">Initial settings for new work items in this project. Saved items and open drafts keep their settings.</p>
+   </div>
+  ) : (
+   <p className="text-sm text-muted-foreground">Copied into new projects created from this desktop on {hostLabel ?? hostId}. Existing projects keep their defaults.</p>
+  )}
   {!connected?<p role="alert">Connect to this host to edit defaults.</p>:!settings?<p>Loading host settings…</p>:query.error?<p role="alert">{query.error.message}</p>:query.data?<DefaultsForm projectId={projectId} key={`${hostId}/${projectId??"host"}`} initial={query.data} hostId={hostId} save={save} onSaveState={onSaveState}/>:<p>Loading work item defaults…</p>}
  </div>;
 }
