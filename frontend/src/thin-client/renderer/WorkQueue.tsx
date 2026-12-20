@@ -1,3 +1,4 @@
+import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { TaskGroupPicker, type GroupRef } from "../../renderer/components/TaskGroups";
 import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
 import { SettingsSection } from "../../renderer/components/settings/SettingsSection";
@@ -117,7 +118,11 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   return client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}},body:{title:saved.title,prompt:saved.prompt,laneId:saved.laneId,settings:saved.settings,draft:!item.draft,revision:item.revision}});
  });
  const move = (item: Summary,laneId: string,beforeId?: string) => run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/move",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision,laneId,beforeId}}));
- if (!data) return <div className="p-8 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>;
+ const queueTitle = <PageTopbarTitle as="h1" icon={<Columns2 className="size-4 shrink-0"/>}>Work queue</PageTopbarTitle>;
+ if (!data) return <>
+  <PageTopbar lead={queueTitle}/>
+  <div className="p-6 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>
+ </>;
  const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),title:"",category:"other",prompt:"",isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:Boolean(data.defaults.autoMerge)})});
  const closeEditor = () => {if(busy)return;if(!editor?.item)clearDraft(draftKey);setEditor(null);setError("");};
  const active = data.items.filter(item=>item.state==="in_progress");
@@ -125,15 +130,19 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
  const completedMatches = completed.filter(item=>[item.title,item.promptPreview,item.leadSessionId,item.raisedByAgent?.name].some(text=>text?.toLowerCase().includes(completedSearch.trim().toLowerCase())));
  const completedVisible = completedOpen&&!editor&&!confirmation;
  return <section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
-  <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-border/50 px-6 py-4">
-   <div><h1 className="flex items-center gap-2 text-base font-medium"><Columns2 className="size-4 text-muted-foreground"/>Work queue<span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${data.queue.running?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{data.queue.running?"Running":"Stopped"}</span></h1><p className="mt-1 text-xs text-muted-foreground">One task at a time in each lane. Lanes run in parallel.</p></div>
-   <div className="flex items-center gap-2"><Button variant="quiet" size="sm" disabled={busy||data.lanes.length>=16} onClick={()=>setLaneEditor({name:`Lane ${data.lanes.length+1}`})}><Plus/>Lane</Button>
-    <Button variant="secondary" size="sm" disabled={busy} onClick={()=>data.queue.running&&active.length?setConfirmation({title:"Stop work queue?",description:"Running leads, task agents and reviewers in this queue will stop. Starting the queue resumes their work. History and worktrees are retained.",action:()=>setRunning(false)}):void run(()=>setRunning(!data.queue.running))}>{data.queue.running?<Pause/>:<Play/>}{data.queue.running?"Stop queue":"Start queue"}</Button>
-    <Button size="sm" disabled={busy} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button></div>
-  </header>
+  {/* The floating title bar is transparent. Only the active view should paint or receive focus. */}
+  <div hidden={Boolean(editor)} className="flex min-h-0 flex-1 flex-col">
+  <PageTopbar
+   lead={<>{queueTitle}<span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${data.queue.running?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{data.queue.running?"Running":"Stopped"}</span></>}
+   actions={<>
+    <Button title="Add lane" aria-label="Lane" variant="quiet" size="sm" disabled={busy||data.lanes.length>=16} onClick={()=>setLaneEditor({name:`Lane ${data.lanes.length+1}`})}><Columns2/><span className="@max-[32rem]:hidden">Lane</span></Button>
+    <Button title={data.queue.running?"Stop queue":"Start queue"} aria-label={data.queue.running?"Stop queue":"Start queue"} variant="secondary" size="sm" disabled={busy} onClick={()=>data.queue.running&&active.length?setConfirmation({title:"Stop work queue?",description:"Running leads, task agents and reviewers in this queue will stop. Starting the queue resumes their work. History and worktrees are retained.",action:()=>setRunning(false)}):void run(()=>setRunning(!data.queue.running))}>{data.queue.running?<Pause/>:<Play/>}<span className="@max-[32rem]:hidden">{data.queue.running?"Stop queue":"Start queue"}</span></Button>
+    <Button size="sm" disabled={busy} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button>
+   </>}
+  />
   {!editor&&!laneEditor&&!confirmation&&!completedVisible&&(error||data.queue.error)&&<div role="alert" className="mx-6 mt-4 flex items-start justify-between gap-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"><div><p>{error||data.queue.error}</p>{data.queue.error&&<Button variant="quiet" size="sm" disabled={busy} onClick={()=>void run(()=>setRunning(data.queue.running))}><RefreshCw/>Retry queue</Button>}</div>{error&&<button aria-label="Dismiss error" onClick={()=>setError("")}><X className="size-4"/></button>}</div>}
   <div className="flex-1 overflow-auto p-6">
-   <div className="mb-4 flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{data.items.filter(item=>item.state==="pending"&&!item.draft).length} pending</span><span>{data.items.filter(item=>item.draft).length} draft</span><span>{active.length} in progress</span><span className="flex items-center gap-1"><CircleCheck className="size-3.5"/>Planning waits for accepted results; PR Review waits for review completion. Implementation follows PR readiness and merge settings.</span></div>
+   <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span>{data.items.filter(item=>item.state==="pending"&&!item.draft).length} pending</span><span>{data.items.filter(item=>item.draft).length} draft</span><span>{active.length} in progress</span><span>One task at a time in each lane. Lanes run in parallel.</span><span className="flex items-center gap-1"><CircleCheck className="size-3.5"/>Planning waits for accepted results; PR Review waits for review completion. Implementation follows PR readiness and merge settings.</span></div>
    <div className="grid min-w-fit grid-flow-col auto-cols-[minmax(300px,1fr)] items-start gap-4" style={{gridTemplateColumns:`repeat(${data.lanes.length}, minmax(300px, 1fr))`}}>
     {data.lanes.map(lane=>{
      const live=orderedQueueItems(data.items,lane.id).filter(item=>item.state!=="completed");
@@ -152,6 +161,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
    {data.hasMore&&<p className="mt-4 text-xs text-muted-foreground">Showing the latest 1,000 items. Pending and in-progress work is shown first.</p>}
   </div>
   <div className="flex shrink-0 items-center border-t border-border p-1"><Button ref={completedButton} aria-haspopup="dialog" aria-label={`Completed items, ${completed.length}${data.hasMore?" or more":""}`} className="h-7.5 gap-1 px-2 text-xs" size="none" variant="quiet" onClick={()=>{setCompletedSearch("");setCompletedOpen(true);}}><CircleCheck className="size-icon-sm" aria-hidden="true"/>Completed items<span className="tabular-nums text-passive">{completed.length}{data.hasMore?"+":""}</span></Button></div>
+  </div>
   <CommandDialog plain open={completedVisible} onOpenChange={open=>{if(!busy)setCompletedOpen(open);}} title="Completed items" description="Search completed work items and open their saved details or tasks." className="top-[6vh]! w-[min(1200px,calc(100vw-4rem))]!" contentProps={{onCloseAutoFocus:event=>{event.preventDefault();if(!editor&&!confirmation)completedButton.current?.focus();}}}>
    <CommandBar><Search className="size-icon-base shrink-0 text-muted-foreground" aria-hidden="true"/><input autoFocus aria-label="Search completed items" placeholder="Search completed items" className={commandInputClassName} value={completedSearch} onChange={event=>setCompletedSearch(event.target.value)}/><Button variant="quiet" size="icon-sm" aria-label="Close completed items" disabled={busy} onClick={()=>setCompletedOpen(false)}><X/></Button></CommandBar>
    <div className="max-h-[75vh] overflow-y-auto p-4">
@@ -161,8 +171,8 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
     {data.hasMore&&<p className="mt-4 text-xs text-muted-foreground">Only the latest completed items are shown. Pending and in-progress work takes priority in the 1,000-item limit.</p>}
    </div>
   </CommandDialog>
-  {laneEditor&&<div role="dialog" aria-modal="true" aria-label={laneEditor.id?"Rename lane":"New lane"} className="absolute inset-0 z-20 flex items-center justify-center bg-background/90 p-6"><form className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-lg" onSubmit={event=>{event.preventDefault();void run(()=>laneEditor.id?client().PUT("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:laneEditor.id}},body:{name:laneEditor.name}}):client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:laneEditor.name}}),()=>setLaneEditor(null));}}><h2 className="mb-4 font-medium">{laneEditor.id?"Rename lane":"New lane"}</h2><Input aria-label="Lane name" autoFocus maxLength={60} value={laneEditor.name} onChange={e=>setLaneEditor({...laneEditor,name:e.target.value})}/><div className="mt-4 flex justify-end gap-2"><Button type="button" variant="quiet" onClick={()=>setLaneEditor(null)}>Cancel</Button><Button disabled={busy||!laneEditor.name.trim()}>Save</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</form></div>}
-  {confirmation&&<div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 p-6" role="alertdialog" aria-modal="true" aria-label={confirmation.title}><div className="max-w-md rounded-xl border border-border bg-background p-5 shadow-lg"><h2 className="font-medium">{confirmation.title}</h2><p className="mt-2 text-sm text-muted-foreground">{confirmation.description}</p><div className="mt-5 flex justify-end gap-2"><Button variant="quiet" disabled={busy} onClick={()=>setConfirmation(null)}>Keep working</Button><Button disabled={busy} onClick={()=>void run(confirmation.action,()=>setConfirmation(null))}>Confirm</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</div></div>}
+  {laneEditor&&<div role="dialog" aria-modal="true" aria-label={laneEditor.id?"Rename lane":"New lane"} className="absolute inset-0 z-20 flex items-center justify-center bg-background/90 p-6"><form className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-lg" onSubmit={event=>{event.preventDefault();void run(()=>laneEditor.id?client().PUT("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:laneEditor.id}},body:{name:laneEditor.name}}):client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:laneEditor.name}}),()=>setLaneEditor(null));}}><h2 className="mb-4 font-medium">{laneEditor.id?"Rename lane":"New lane"}</h2><Input aria-label="Lane name" autoFocus maxLength={60} value={laneEditor.name} onChange={e=>setLaneEditor({...laneEditor,name:e.target.value})}/><div className="mt-4 flex justify-end gap-2"><Button type="button" variant="quiet" onClick={()=>setLaneEditor(null)}>Cancel</Button><Button disabled={busy||!laneEditor.name.trim()}>Save</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</form></div>}
+  {confirmation&&<div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 p-6" role="alertdialog" aria-modal="true" aria-label={confirmation.title}><div className="max-w-md rounded-xl border border-border bg-surface p-5 shadow-lg"><h2 className="font-medium">{confirmation.title}</h2><p className="mt-2 text-sm text-muted-foreground">{confirmation.description}</p><div className="mt-5 flex justify-end gap-2"><Button variant="quiet" disabled={busy} onClick={()=>setConfirmation(null)}>Keep working</Button><Button disabled={busy} onClick={()=>void run(confirmation.action,()=>setConfirmation(null))}>Confirm</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</div></div>}
   {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} items={data.items} hasMore={data.hasMore} draft={draft} onDraftChange={updateEditorDraft} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(title,prompt,laneId,settings,clientRequestId,isDraft,category,dependencyIds,taskGroup,files)=>void run(async()=>{
    return editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title:title||undefined,prompt,laneId,settings,draft:isDraft,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title,prompt,laneId,settings,clientRequestId,draft:isDraft}});
   },()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
@@ -247,21 +257,23 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
  const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings(settings),requestId,isDraft,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
  const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
- return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container absolute inset-0 z-20 flex min-w-0 flex-col bg-background">
-  <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 px-6 py-3">
-   <div className="flex items-center gap-3"><Columns2 aria-hidden="true" className="size-4 text-muted-foreground"/><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2></div>
-   <Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={close}><X/></Button>
-  </header>
-  <div className="min-h-0 flex-1 overflow-auto px-6 py-6 @min-[64rem]:px-8 @min-[64rem]:py-8">
-   <div className="mx-auto grid w-full max-w-6xl min-w-0 gap-8 @min-[64rem]:grid-cols-[minmax(0,1fr)_24rem] @min-[64rem]:gap-10">
-    <div className="min-w-0 space-y-6">
-     <div><h3 className="text-xl font-medium tracking-tight">{readOnly?title||"Work item details":"What do you want to work on?"}</h3><p className="mt-2 text-sm leading-relaxed text-muted-foreground">{readOnly?"Review the brief and settings saved with this item.":"Describe the outcome. Choose how the work gets done."}</p><RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/></div>
-     <div className="rounded-xl border border-border/60 bg-muted/20 p-4"><TaskWorkflowFields hostId={hostId} value={settings} disabled={readOnly||busy} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/></div>
-   <label className="block space-y-2 text-sm"><span>Title <span className="text-muted-foreground">{initial?"(optional)":"(required)"}</span></span><Input aria-label="Work item title" required={!initial} autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
+ return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+  <PageTopbar
+   lead={<PageTopbarTitle as="h1" icon={<Columns2 aria-hidden="true" className="size-4 shrink-0"/>}>
+    {initial?readOnly?"Saved work item":"Edit work item":"New work item"}
+   </PageTopbarTitle>}
+   actions={<Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={close}><X/></Button>}
+  />
+  <div className="min-h-0 flex-1 overflow-auto p-5 @min-[56rem]:p-6">
+   <div className="mx-auto grid w-full max-w-6xl min-w-0 grid-cols-1 gap-6 @min-[56rem]:grid-cols-[minmax(0,1fr)_24rem] @min-[64rem]:gap-8">
+    <div className="min-w-0 space-y-5">
+     <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
+     <TaskWorkflowFields hostId={hostId} value={settings} disabled={readOnly||busy} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/>
+   <label className="block space-y-2 text-sm"><span className="flex items-center justify-between font-medium">Title<span className="text-xs font-normal text-muted-foreground">{initial?"Optional":"Required"}</span></span><Input aria-label="Work item title" required={!initial} autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
      <section aria-label="Work brief" className="space-y-2">
       <div className="flex items-center justify-between"><label htmlFor="work-item-prompt" className="text-sm font-medium">{settings.taskType==="pr_review"?"Review brief":"Brief"}</label><span className="text-xs text-muted-foreground">Required</span></div>
    <div onDragOver={event=>{if(!attachmentDisabled&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();uploadFiles(Array.from(event.dataTransfer.files));}}} className="overflow-hidden rounded-xl border border-border bg-background focus-within:border-ring/50 focus-within:ring-2 focus-within:ring-ring/10">
-   <textarea id="work-item-prompt" onPaste={event=>{const selected=Array.from(event.clipboardData.files);if(selected.length&&!attachmentDisabled){event.preventDefault();uploadFiles(selected);}}} aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="block min-h-64 w-full resize-y bg-transparent p-4 text-sm leading-relaxed outline-none"/>
+   <textarea id="work-item-prompt" onPaste={event=>{const selected=Array.from(event.clipboardData.files);if(selected.length&&!attachmentDisabled){event.preventDefault();uploadFiles(selected);}}} aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="block min-h-40 h-[24vh] w-full resize-y bg-transparent p-4 text-sm leading-relaxed outline-none"/>
    <div className="flex flex-wrap items-center gap-2 px-3 empty:hidden">
     {files.attachments.map(file=><div key={file.id} className="flex max-w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-xs">
      {file.dataUrl&&<AttachmentThumbnail src={file.dataUrl} name={file.name}/>}
@@ -270,14 +282,14 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     </div>)}
     {files.pendingAttachments.map(file=><div key={file.id} className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3 animate-spin"/>{file.name}<Button variant="quiet" size="icon-sm" aria-label={`Cancel ${file.name}`} onClick={()=>files.cancelPending(file.id)}><X/></Button></div>)}
    </div>
-   {!readOnly&&<><input ref={picker} type="file" multiple hidden aria-label="Work item attachments" disabled={attachmentDisabled} onChange={event=>{uploadFiles(Array.from(event.target.files??[]));event.target.value="";}}/><div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-muted/20 px-3 py-2"><Button type="button" variant="quiet" size="sm" disabled={attachmentDisabled} onClick={()=>picker.current?.click()}><Paperclip/>Attach files</Button><p className="text-xs text-muted-foreground">Drop or paste files, or choose up to 8 files. 50 MB per file, 100 MB total.</p></div></>}
+   {!readOnly&&<><input ref={picker} type="file" multiple hidden aria-label="Work item attachments" disabled={attachmentDisabled} onChange={event=>{uploadFiles(Array.from(event.target.files??[]));event.target.value="";}}/><div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-muted/20 px-3 py-2"><Button type="button" variant="quiet" size="sm" disabled={attachmentDisabled} onClick={()=>picker.current?.click()}><Paperclip/>Attach files</Button><p className="text-xs text-muted-foreground">Drop or paste up to 8 files · 50 MB each · 100 MB total</p></div></>}
    {files.error&&<p role="alert" className="px-4 pb-3 text-sm text-destructive">{files.error}</p>}
    </div>
      </section>
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-4 disabled:opacity-75">
       <SettingsSection title="Queue placement" grouped>
     <div className="settings-content-row flex flex-wrap items-center justify-between gap-4 text-sm"><label className="flex min-w-0 flex-1 items-center justify-between gap-3">Lane<select aria-label="Work item lane" className="min-w-0 max-w-[70%] rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{initial?.state==="completed"?<option value={laneId}>Completed</option>:lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label></div>
-   <TaskGroupPicker className="settings-content-row" hostId={hostId} projectId={projectId} savedId={initial?.taskGroupId} value={taskGroup} disabled={readOnly||busy} onEditing={setEditingGroup} onChange={group=>setForm(current=>({...current,taskGroup:group}))}/>
+   <TaskGroupPicker className="settings-content-row [&_label]:justify-between [&_label]:text-sm [&_label]:text-foreground" hostId={hostId} projectId={projectId} savedId={initial?.taskGroupId} value={taskGroup} disabled={readOnly||busy} onEditing={setEditingGroup} onChange={group=>setForm(current=>({...current,taskGroup:group}))}/>
    <div className="settings-content-row space-y-2"><label className="flex items-center justify-between gap-3 text-sm">Category<select aria-label="Work item category" className="rounded-md border border-border bg-background px-3 py-1.5" disabled={readOnly||busy} value={category} onChange={event=>{const category=event.target.value as Category;setForm(current=>({...current,category}));}}>{Object.entries(categoryLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label></div>
     <div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="size-4 accent-primary" checked={isDraft} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">Draft items stay editable and won’t start while the queue is running.</p></div>
       </SettingsSection>
@@ -295,18 +307,17 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
      </fieldset>
     </div>
     <aside aria-label="Execution settings" className="min-w-0 space-y-5">
-     <div><h3 className="text-sm font-medium">Execution settings</h3><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{readOnly?"The configuration used for this work item.":"Saved with this item. Changes here apply only to this work."}</p></div>
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
       <WorkItemSettingsFields projectId={projectId} showWorkflow={false} settings={settings} setSettings={setSettings} hostId={hostId} onValidityChange={setSettingsValid}/>
      </fieldset>
     </aside>
    </div>
   </div>
-  <footer className="shrink-0 border-t border-border/60 bg-background px-6 py-3 @min-[64rem]:px-8">
+  <footer className="shrink-0 border-t border-border/60 px-5 py-3 @min-[56rem]:px-6">
    <div className="mx-auto max-w-6xl space-y-3">
     {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
-     <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Ready to run when the queue is running, the lane is free, and dependencies are complete."}</p>
+     <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Starts when the queue is running, the lane is free and dependencies are complete."}</p>
      <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
     </div>
    </div>

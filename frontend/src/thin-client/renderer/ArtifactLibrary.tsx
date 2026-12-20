@@ -1,3 +1,4 @@
+import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -162,13 +163,17 @@ export function ArtifactLibrary({
 			View transcript
 		</a>
 	);
-	if (!connection.baseUrl) return <p className="p-6 text-muted-foreground">Connect to this host to view artifacts.</p>;
+	const topbar = <PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-4 shrink-0" />}>Artifacts</PageTopbarTitle>} />;
+	if (!connection.baseUrl) return <>{topbar}<p className="p-6 text-muted-foreground">Connect to this host to view artifacts.</p></>;
 	if (query.isError)
 		return (
-			<div className="p-6">
-				<p role="alert">{query.error.message}</p>
-				<Button onClick={() => void query.refetch()}>Try again</Button>
-			</div>
+			<>
+				{topbar}
+				<div className="p-6">
+					<p role="alert">{query.error.message}</p>
+					<Button onClick={() => void query.refetch()}>Try again</Button>
+				</div>
+			</>
 		);
 	if (selected && selection) {
 		const session = {
@@ -178,7 +183,7 @@ export function ArtifactLibrary({
 		};
 		const parent = selected.taskParentId ? query.data?.find((item) => item.id === selected.taskParentId) : undefined;
 		const breadcrumb = (file?: ReactNode) => (
-			<nav aria-label="Artifact breadcrumbs" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
+			<nav style={noDragStyle} aria-label="Artifact breadcrumbs" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
 				<Button variant="quiet" size="sm" onClick={() => setSelection(null)}>
 					Artifacts
 				</Button>
@@ -188,7 +193,7 @@ export function ArtifactLibrary({
 						<Button
 							variant="quiet"
 							size="sm"
-							className="min-w-0 truncate"
+							className="min-w-0 shrink truncate"
 							title={artifactOwnerName(parent)}
 							onClick={() => openOverview(parent)}
 						>
@@ -200,7 +205,7 @@ export function ArtifactLibrary({
 				<Button
 					variant="quiet"
 					size="sm"
-					className="min-w-0 truncate"
+					className="min-w-0 shrink truncate"
 					title={artifactOwnerName(selected)}
 					onClick={() => openOverview(selected)}
 				>
@@ -267,58 +272,58 @@ export function ArtifactLibrary({
 		);
 	};
 	return (
-		<div className="h-full overflow-y-auto p-6">
-			<header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-				<div>
-					<h1 className="text-xl font-semibold">Artifacts</h1>
-					<p className="mt-1 text-sm text-muted-foreground">
+		<>
+			{topbar}
+			<div className="min-h-0 flex-1 overflow-y-auto p-6">
+				<div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+					<p className="text-sm text-muted-foreground">
 						{projectId === STANDALONE_WORKSPACE_ID
 							? "From standalone sessions"
 							: "From this project's orchestrator, tasks and agents"}
 					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-4">
-					<label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
-						<input
-							type="checkbox"
-							checked={showArchived}
-							onChange={(event) => setShowArchived(event.target.checked)}
-							className="size-3.5 accent-primary"
+					<div className="flex flex-wrap items-center gap-4">
+						<label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+							<input
+								type="checkbox"
+								checked={showArchived}
+								onChange={(event) => setShowArchived(event.target.checked)}
+								className="size-3.5 accent-primary"
+							/>
+							Show archived
+						</label>
+						<Input
+							aria-label="Search artifacts"
+							type="search"
+							value={search}
+							onChange={(event) => setSearch(event.target.value)}
+							placeholder="Search artifacts"
+							className="w-56"
 						/>
-						Show archived
-					</label>
-					<Input
-						aria-label="Search artifacts"
-						type="search"
-						value={search}
-						onChange={(event) => setSearch(event.target.value)}
-						placeholder="Search artifacts"
-						className="w-56"
-					/>
+					</div>
 				</div>
-			</header>
-			{query.isPending ? (
-				<p className="text-muted-foreground">Loading artifacts…</p>
-			) : groups.length === 0 ? (
-				<p className="text-muted-foreground">{search.trim() ? "No matching artifacts." : "No artifacts to show."}</p>
-			) : (
-				groups.map(({ parent, agents }) => (
-					<section key={parent.id} aria-label={artifactOwnerName(parent)} className="mb-6 rounded-xl bg-surface p-4">
-						{heading(parent)}
-						{files(parent)}
-						{agents.length > 0 && (
-							<div className="ml-2 mt-4 space-y-4 border-l border-border pl-4">
-								{agents.map((agent) => (
-									<section key={agent.id} aria-label={artifactOwnerName(agent)}>
-										{heading(agent, true)}
-										{files(agent)}
-									</section>
-								))}
-							</div>
-						)}
-					</section>
-				))
-			)}
-		</div>
+				{query.isPending ? (
+					<p className="text-muted-foreground">Loading artifacts…</p>
+				) : groups.length === 0 ? (
+					<p className="text-muted-foreground">{search.trim() ? "No matching artifacts." : "No artifacts to show."}</p>
+				) : (
+					groups.map(({ parent, agents }) => (
+						<section key={parent.id} aria-label={artifactOwnerName(parent)} className="mb-6 rounded-xl bg-surface p-4">
+							{heading(parent)}
+							{files(parent)}
+							{agents.length > 0 && (
+								<div className="ml-2 mt-4 space-y-4 border-l border-border pl-4">
+									{agents.map((agent) => (
+										<section key={agent.id} aria-label={artifactOwnerName(agent)}>
+											{heading(agent, true)}
+											{files(agent)}
+										</section>
+									))}
+								</div>
+							)}
+						</section>
+					))
+				)}
+			</div>
+		</>
 	);
 }

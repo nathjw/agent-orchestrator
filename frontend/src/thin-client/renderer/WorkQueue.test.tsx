@@ -31,7 +31,22 @@ beforeEach(()=>{
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
-async function setup(hostId="host",projectId="p",navigation:BackNavigation|"history"|null=null){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});const queue=<WorkQueue hostId={hostId} projectId={projectId}/>;render(<QueryClientProvider client={cache}>{navigation==="history"?<ThinBackNavigation>{queue}</ThinBackNavigation>:<BackNavigationContext.Provider value={navigation}>{queue}</BackNavigationContext.Provider>}</QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
+async function setup(hostId="host",projectId="p",navigation:BackNavigation|"history"|null=null){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});const queue=<WorkQueue hostId={hostId} projectId={projectId}/>;render(<QueryClientProvider client={cache}>{navigation==="history"?<ThinBackNavigation>{queue}</ThinBackNavigation>:<BackNavigationContext.Provider value={navigation}>{queue}</BackNavigationContext.Provider>}</QueryClientProvider>);await screen.findByRole("region",{name:"Project work queue"});return userEvent.setup();}
+it("shows one page header and keeps queue actions out of the open editor",async()=>{
+ const user=await setup();
+ const queue=screen.getByRole("heading",{name:"Work queue"});
+ expect(queue.closest("header")).toHaveClass("center-panel-titlebar");
+ expect(queue.closest("header")).not.toHaveTextContent("One task at a time");
+ await user.click(screen.getByRole("button",{name:"Work item"}));
+ expect(queue).not.toBeVisible();
+ expect(screen.queryByRole("button",{name:"Start queue"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/Completed items/})).toBeNull();
+ const editor=within(screen.getByRole("dialog",{name:"New work item"}));
+ expect(editor.getByRole("heading",{name:"New work item"}).closest("header")).toHaveClass("center-panel-titlebar");
+ expect(editor.getByRole("textbox",{name:"Work item title"})).toHaveFocus();
+ await user.click(editor.getByRole("button",{name:"Close work item"}));
+ expect(queue).toBeVisible();
+});
 it("orders active work before pending work and explains stop/cancel phases",()=>{
  const active=make("active",{state:"in_progress",phase:"running",position:4000});expect(orderedQueueItems([make("later",{position:2000}),active,make("first")],"a").map(i=>i.id)).toEqual(["active","first","later"]);
  expect(workQueuePhase(active,false)).toBe("Stopping");expect(workQueuePhase({...active,phase:"paused"},false)).toBe("Paused");expect(workQueuePhase({...active,cancelRequested:true},true)).toBe("Cancelling");
