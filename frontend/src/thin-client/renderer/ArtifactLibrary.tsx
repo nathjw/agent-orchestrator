@@ -1,5 +1,5 @@
 import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
@@ -11,7 +11,8 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
 import { SessionArtifactsView } from "../../renderer/components/SessionArtifactsView";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
-import { Package, ChevronRight, MessageSquare } from "../../renderer/components/app-icons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
+import { Package, ChevronRight, Ellipsis, MessageSquare } from "../../renderer/components/app-icons";
 import { Input } from "../../renderer/components/ui/input";
 import { Button } from "../../renderer/components/ui/button";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
@@ -157,10 +158,11 @@ export function ArtifactLibrary({
 				router.history.push(artifactTranscriptHref(hostId, session).slice(1));
 			}}
 			aria-label={`View transcript for ${artifactOwnerName(session)}`}
+			title={`View transcript for ${artifactOwnerName(session)}`}
 			className="inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-caption text-muted-foreground hover:bg-raised hover:text-foreground"
 		>
 			<MessageSquare aria-hidden="true" className="size-3.5" />
-			View transcript
+			<span className="whitespace-nowrap @max-[24rem]/crumbs:hidden">View transcript</span>
 		</a>
 	);
 	const topbar = <PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-4 shrink-0" />}>Artifacts</PageTopbarTitle>} />;
@@ -182,42 +184,47 @@ export function ArtifactLibrary({
 			hostId,
 		};
 		const parent = selected.taskParentId ? query.data?.find((item) => item.id === selected.taskParentId) : undefined;
+		const destinations = [
+			{ id: "library", label: "Artifacts", open: () => setSelection(null) },
+			...(parent ? [parent, selected] : [selected]).map(owner => ({
+				id: `session-${owner.id}`,
+				label: artifactOwnerName(owner),
+				open: () => openOverview(owner),
+			})),
+		];
+		// Editing adds Save and Cancel beside the nav. Use the width left for
+		// breadcrumbs so sidebar resizing and fullscreen changes work too.
 		const breadcrumb = (file?: ReactNode) => (
-			<nav style={noDragStyle} aria-label="Artifact breadcrumbs" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
-				<Button variant="quiet" size="sm" onClick={() => setSelection(null)}>
-					Artifacts
-				</Button>
-				{parent && (
-					<>
-						<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-						<Button
-							variant="quiet"
-							size="sm"
-							className="min-w-0 shrink truncate"
-							title={artifactOwnerName(parent)}
-							onClick={() => openOverview(parent)}
-						>
-							{artifactOwnerName(parent)}
-						</Button>
-					</>
-				)}
-				<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-				<Button
-					variant="quiet"
-					size="sm"
-					className="min-w-0 shrink truncate"
-					title={artifactOwnerName(selected)}
-					onClick={() => openOverview(selected)}
-				>
-					{artifactOwnerName(selected)}
-				</Button>
+			<nav style={noDragStyle} aria-label="Artifact breadcrumbs" className="@container/crumbs flex min-w-0 flex-1 items-center gap-1 text-sm">
+				<div className={file ? "contents @max-[30rem]/crumbs:hidden" : "contents"}>
+					{destinations.map(({ id, label, open }, index) => (
+						<Fragment key={id}>
+							{index > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+							<Button variant="quiet" size="sm" className={index ? "min-w-0 shrink" : undefined} title={label} onClick={open}>
+								<span className="truncate">{label}</span>
+							</Button>
+						</Fragment>
+					))}
+				</div>
 				{file && (
 					<>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button variant="quiet" size="icon-sm" className="hidden @max-[30rem]/crumbs:inline-flex" aria-label="Artifact navigation" title="Artifact navigation">
+									<Ellipsis aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="start">
+								{destinations.map(({ id, label, open }) => (
+									<DropdownMenuItem key={id} onSelect={open}><span className="truncate">{label}</span></DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
 						<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 						{file}
 					</>
 				)}
-				<span className="ml-auto pl-2">{transcript(selected)}</span>
+				<span className="ml-auto shrink-0">{transcript(selected)}</span>
 			</nav>
 		);
 		return (

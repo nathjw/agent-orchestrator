@@ -18,6 +18,7 @@ import { presentationFiles, presentationConversation, servePresentationFixture, 
 import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
 import { handleTaskAutoMergeFixture, verifyTaskAutoMerge } from "./task-auto-merge-fixture.mjs";
 import { costFixture, handleTaskCostFixture, verifyChatCostLimit, verifyTaskCosts } from "./task-cost-fixture.mjs";
+import { verifyNarrowArtifactEditor } from "./artifact-editor-fixture.mjs";
 import { verifyArtifactDownloads } from "./artifact-download-fixture.mjs";
 import { messageHistoryConversation, verifyMessageHistory } from "./message-history-fixture.mjs";
 import { messageIntentsConversation, verifyMessageIntents } from "./message-intents-fixture.mjs";
@@ -4478,6 +4479,10 @@ try {
  await expect(crumbs).toHaveCount(1);
  await expect(crumbs.getByRole("link",{name:"View transcript for Archived research agent",exact:true})).toHaveAttribute("href","#/host/smoke-asb/project/smoke-project/session/smoke-session?agent=smoke-library-child");
  await page.screenshot({path:join(evidence,"agent-artifact-breadcrumb.png")});
+ const originalSize = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+ const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
+ await verifyNarrowArtifactEditor({ page, expect, resize });
+ await resize(...originalSize);
  assert.equal(requests.slice(artifactReadsStart).some(([method,path])=>method==="POST" && /resume-agent|conversation\/messages/.test(path)),false);
  await crumbs.getByRole("button",{name:"Smoke agent",exact:true}).click();
  await expect(page.getByRole("button",{name:/^tldr-synthesis\.md/}).first()).toBeVisible();
