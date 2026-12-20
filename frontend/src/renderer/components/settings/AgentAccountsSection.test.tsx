@@ -268,14 +268,6 @@ it("says a slow check plainly, keeps the old numbers' age, and puts the CLI's er
 	expect(await screen.findByRole("tooltip")).toHaveTextContent("context deadline exceeded");
 });
 
-it("words an older daemon's bare error as a check that will be tried again", async () => {
-	renderWithAccounts([{ ...device, problem: "claude ended without answering get_usage" }]);
-
-	const note = await findProblem("device-claude");
-	expect(note).toHaveTextContent("Couldn't check limits right now. Trying again shortly.");
-	expect(note).not.toHaveTextContent("get_usage");
-});
-
 it("warns when the folder is signed in as another login or the CLI is missing", async () => {
 	renderWithAccounts([
 		{ ...saved, signedIn: false, problem: "the folder is now signed in as c@example.com, not b@example.com", problemKind: "other_login" },

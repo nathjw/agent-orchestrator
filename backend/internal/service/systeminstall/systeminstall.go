@@ -646,8 +646,7 @@ func (s *Service) startPlanLocked(target Target, plan Plan) Job {
 }
 
 // StartAgent begins a harness install using one server-owned method ID. An
-// empty method chooses the first currently viable method for compatibility
-// with older clients.
+// empty method chooses the first currently viable method.
 func (s *Service) StartAgent(ctx context.Context, target Target, method string) (Job, error) {
 	return s.StartAgentOperation(ctx, target, method, AgentOperationInstall, "")
 }

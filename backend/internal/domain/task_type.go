@@ -25,7 +25,7 @@ var PRReviewWorkflowEnabled = false
 // ErrTaskTypeIneligible rejects workflow actions without changing execution permissions.
 var ErrTaskTypeIneligible = errors.New("action is not eligible for this task type")
 
-// WithDefault preserves Implementation for omitted and legacy types.
+// WithDefault defaults an omitted type to Implementation.
 func (t TaskType) WithDefault() TaskType {
 	if t == "" {
 		return TaskImplementation

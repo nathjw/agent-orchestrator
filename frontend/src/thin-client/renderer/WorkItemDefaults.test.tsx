@@ -16,9 +16,9 @@ vi.mock("../../renderer/components/ProjectSettingsDialog", () => ({
   {layer.body()}
  </>,
 }));
-const mocks=vi.hoisted(()=>({get:vi.fn(),put:vi.fn(),host:vi.fn(),connected:true,supported:true,state:vi.fn()}));
+const mocks=vi.hoisted(()=>({get:vi.fn(),put:vi.fn(),host:vi.fn(),connected:true,state:vi.fn()}));
 vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
-vi.mock("../../renderer/hooks/useSettings",()=>({useSettings:()=>({settings:{workQueueDefaultsSupported:mocks.supported,generalAgents:[],defaultSessionMode:"chat"}})}));
+vi.mock("../../renderer/hooks/useSettings",()=>({useSettings:()=>({settings:{generalAgents:[],defaultSessionMode:"chat"}})}));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({loadProjectAgentDefaults:async()=>({workerAgent:"codex",reviewerAgent:"codex"})}));
 vi.mock("../../renderer/lib/host-clients",()=>({clientForHost:(host:string)=>{mocks.host(host);return {GET:mocks.get,PUT:mocks.put};}}));
 vi.mock("./WorkItemSettingsFields",()=>({WorkItemSettingsFields:({settings,setSettings,onValidityChange}:{settings:WorkItemSettings;setSettings:(update:(current:WorkItemSettings)=>WorkItemSettings)=>void;onValidityChange:(valid:boolean)=>void})=>{
@@ -26,7 +26,7 @@ vi.mock("./WorkItemSettingsFields",()=>({WorkItemSettingsFields:({settings,setSe
  return <><select aria-label="Lead interface" value={settings.mode} onChange={event=>{const mode=event.target.value as WorkItemSettings["mode"];setSettings(current=>({...current,mode}));}}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select><label><input type="checkbox" checked={settings.autoReview} onChange={event=>{const autoReview=event.target.checked;setSettings(current=>({...current,autoReview}));}}/>Automatic review</label><label><input type="checkbox" checked={Boolean(settings.autoMerge)} onChange={event=>{const autoMerge=event.target.checked;setSettings(current=>({...current,autoMerge}));}}/>Auto merge</label></>;
 }}));
 const defaults:WorkItemSettings={lead:{agent:"codex",agentConfig:{model:"model",effort:"high",permissions:"auto"}},reviewer:{harness:"codex",agentConfig:{model:"review"}},taskAgents:[{name:"Cross check",harness:"codex",agentConfig:{model:"model",permissions:"auto"}}],autoReview:true,autoMerge:true,mode:"tui"};
-beforeEach(()=>{vi.clearAllMocks();localStorage.clear();mocks.connected=true;mocks.supported=true;mocks.get.mockImplementation(async(path:string)=>({data:path==="/api/v1/settings"?{workQueueDefaultsSupported:true}:path.includes("work-queue")?{defaults}: {project:{config:{defaultBranch:"develop",autoReview:false}}}}));mocks.put.mockResolvedValue({data:{}});});
+beforeEach(()=>{vi.clearAllMocks();localStorage.clear();mocks.connected=true;mocks.get.mockImplementation(async(path:string)=>({data:path==="/api/v1/settings"?{}:path.includes("work-queue")?{defaults}: {project:{config:{defaultBranch:"develop",autoReview:false}}}}));mocks.put.mockResolvedValue({data:{}});});
 afterEach(cleanup);
 function setup(hostId="a",projectId?:string){render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><WorkItemDefaults hostId={hostId} projectId={projectId} onSaveState={mocks.state}/></QueryClientProvider>);return userEvent.setup();}
 it("keeps complete host templates isolated and preserves explicit false and empty overrides",()=>{
@@ -49,8 +49,8 @@ it("retains the draft after a failed project save and supports retry",async()=>{
  mocks.put.mockResolvedValueOnce({error:{message:"Cannot save now"}});const user=setup("a","project");await screen.findByRole("checkbox",{name:"Auto merge"});await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));await user.click(screen.getByRole("button",{name:"Save defaults"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("Cannot save now");expect(screen.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();await user.click(screen.getByRole("button",{name:"Save defaults"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Save defaults"})).toBeDisabled());expect(mocks.put).toHaveBeenCalledTimes(2);
 });
-it.each(["offline","old host"])("blocks editing defaults for an %s",async mode=>{
- mocks.connected=mode!=="offline";mocks.supported=false;setup("a","project");expect(await screen.findByRole("alert")).toHaveTextContent(mode==="offline"?"Connect to this host":"Update this host");expect(screen.queryByRole("button",{name:"Save defaults"})).not.toBeInTheDocument();expect(mocks.put).not.toHaveBeenCalled();
+it("blocks editing defaults when offline",async()=>{
+ mocks.connected=false;setup("a","project");expect(await screen.findByRole("alert")).toHaveTextContent("Connect to this host");expect(screen.queryByRole("button",{name:"Save defaults"})).not.toBeInTheDocument();expect(mocks.put).not.toHaveBeenCalled();
 });
 
 it.each([undefined,"project"])("reopens the saved defaults immediately for %s with a fresh cache",async projectId=>{
@@ -67,7 +67,7 @@ it("refreshes a clean cached form from the daemon before saving another setting"
  client.setQueryData(["thin-work-item-defaults","a","project"],defaults);
  const fresh:WorkItemSettings={...defaults,lead:{agent:"codex",agentConfig:{model:"new-model",permissions:"auto"}},taskAgents:[],autoReview:false,autoMerge:false,mode:"chat"};
  let finish!:(value:unknown)=>void;
- mocks.get.mockImplementation(path=>path.includes("work-queue")?new Promise(resolve=>{finish=resolve;}):Promise.resolve({data:path==="/api/v1/settings"?{workQueueDefaultsSupported:true}:{project:{config:{defaultBranch:"develop"}}}}));
+ mocks.get.mockImplementation(path=>path.includes("work-queue")?new Promise(resolve=>{finish=resolve;}):Promise.resolve({data:path==="/api/v1/settings"?{}:{project:{config:{defaultBranch:"develop"}}}}));
  render(<QueryClientProvider client={client}><WorkItemDefaults hostId="a" projectId="project" onSaveState={mocks.state}/></QueryClientProvider>);
  expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
  await waitFor(()=>expect(finish).toBeDefined());

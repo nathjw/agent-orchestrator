@@ -12,9 +12,6 @@ import (
 func TestDependenciesCreateEditSummaryAndAdmission(t *testing.T) {
 	s, _, _ := fixture(t)
 	v := view(t, s)
-	if !v.DependenciesSupported {
-		t.Fatal("missing capability")
-	}
 	draft := true
 	prerequisite, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "prerequisite", LaneID: v.Lanes[0].ID, Prompt: "First", Draft: &draft})
 	if err != nil {

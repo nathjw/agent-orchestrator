@@ -9,7 +9,7 @@ import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Mini
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
-import { useHostServesMediaVersions, useRestoreArtifactVersion } from "../hooks/useArtifactVersions";
+import { useRestoreArtifactVersion } from "../hooks/useArtifactVersions";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
@@ -712,12 +712,6 @@ export function SessionArtifactsView({
 		...sessionArtifactFileQueryOptions(session.id, selected?.path ?? "", selected?.rawUrl, t("files.error.loadArtifact")),
 		enabled: Boolean(selected),
 	});
-	const hostServesMediaVersions = useHostServesMediaVersions({
-		enabled: Boolean(hostId && selected && fileMediaKind(selected.path)),
-		hostId,
-		path: selected?.path ?? "",
-		sessionId: session.id,
-	});
 	const hasSelection = Boolean(selected);
 	useEffect(() => {
 		const content = imageContent ?? contentRef.current;
@@ -741,7 +735,7 @@ export function SessionArtifactsView({
 			<ArtifactActionsMenu downloadVersion={previewVersion ?? undefined} artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 				<ArtifactViewMenuItems
 					fileActions={fileMenuActions}
-					history={(fileMediaKind(selected.path) ? (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
+					history={!fileMediaKind(selected.path) && selectedFile.data?.binary ? null : (
 						<ArtifactHistoryMenu fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 					)}
 					page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}

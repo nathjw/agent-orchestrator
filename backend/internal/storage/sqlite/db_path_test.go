@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -66,83 +65,6 @@ func TestFragmentPathsKeepDatabasesIsolated(t *testing.T) {
 	defer second.Close()
 	if _, ok, err := second.GetProject(context.Background(), "private-to-first"); err != nil || ok {
 		t.Fatalf("distinct data paths shared records: found=%v err=%v", ok, err)
-	}
-}
-
-func TestOpenRefusesToHideLegacyDatabase(t *testing.T) {
-	for _, tc := range []struct{ name, directory string }{
-		{"fragment", "state#old"}, {"query", "state?old"}, {"percent", "state%23old"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if runtime.GOOS == "windows" && tc.name == "query" {
-				t.Skip("question mark is not a Windows filename character")
-			}
-			dir := filepath.Join(t.TempDir(), tc.directory)
-			createLegacyDatabase(t, dir)
-			st, err := Open(dir)
-			if st != nil {
-				_ = st.Close()
-			}
-			if err == nil || !strings.Contains(err.Error(), "recover the legacy database explicitly") {
-				t.Fatalf("expected actionable legacy-data error, got %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(dir, "ao.db")); !os.IsNotExist(err) {
-				t.Fatalf("must not create an empty replacement database: %v", err)
-			}
-			db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			var marker string
-			if err := db.QueryRow("SELECT value FROM legacy_marker").Scan(&marker); err != nil || marker != "preserved" {
-				t.Fatalf("legacy data changed: marker=%q err=%v", marker, err)
-			}
-		})
-	}
-}
-
-func TestOpenPrefersExistingIntendedDatabase(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state#old")
-	st, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpsertProject(context.Background(), domain.ProjectRecord{ID: "intended", Path: "/intended"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	createLegacyDatabase(t, dir)
-	st, err = Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, ok, err := st.GetProject(context.Background(), "intended"); err != nil || !ok {
-		t.Fatalf("existing intended database was not retained: found=%v err=%v", ok, err)
-	}
-}
-
-func createLegacyDatabase(t *testing.T, dir string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	// The old URI percent-decoded this directory before opening ao.db.
-	if strings.Contains(dir, "%23") {
-		if err := os.MkdirAll(strings.ReplaceAll(dir, "%23", "#"), 0o750); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db")+pragmas)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE legacy_marker(value TEXT); INSERT INTO legacy_marker VALUES ('preserved')"); err != nil {
-		t.Fatal(err)
 	}
 }
 

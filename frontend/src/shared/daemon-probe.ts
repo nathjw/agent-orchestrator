@@ -10,7 +10,7 @@ export type DaemonProbe = {
 	startupWorkingDirectory?: string;
 	/** Stable outer .AppImage path (AO_APPIMAGE), present only when the daemon's launcher runs under AppImage. */
 	appImagePath?: string;
-	/** The daemon also serves [::1] at its port; absent from an older daemon. */
+	/** The daemon also serves [::1] at its port. */
 	ipv6Loopback?: boolean;
 };
 

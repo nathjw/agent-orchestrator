@@ -11,7 +11,7 @@ The thin desktop never launches or manages a daemon, harness, interactive shell,
 - Local token/cost accounting for agent sessions is product data, not permission to restore external telemetry or a public pricing-catalog runtime.
 - Do not force-delete dirty registered worktrees, bypass agent locks, infer permission from credentials, or deploy while merely validating a build.
 
-Cloud accounts, telemetry exporters, public-tunnel setup, original desktop automation and upstream auto-update behavior are excluded from this fork. Remaining cleanup scaffolding is not authorization to re-enable them.
+Cloud accounts, telemetry exporters, public-tunnel setup, original desktop automation and upstream auto-update behavior are excluded from this fork.
 
 ## Managed desktop updates
 

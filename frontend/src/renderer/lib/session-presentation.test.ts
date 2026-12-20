@@ -184,26 +184,6 @@ describe("session presentation", () => {
 	});
 
 	it.each([
-		["idle", "bg-status-working"],
-		["working", "bg-status-working"],
-		["needs_input", "bg-status-needs-you"],
-		["exited", "bg-passive"],
-		["no_signal", "bg-status-needs-you"],
-		["ci_failed", "bg-status-needs-you"],
-		["changes_requested", "bg-status-needs-you"],
-		["unknown", "bg-status-needs-you"],
-		["draft", "bg-status-validating"],
-		["pr_open", "bg-status-validating"],
-		["review_pending", "bg-status-validating"],
-		["approved", "bg-status-ready"],
-		["mergeable", "bg-status-ready"],
-		["merged", "bg-status-merged"],
-		["terminated", "bg-status-terminated"],
-	] as const)("paints the %s session dot with its board-lane tone", (status, dotClassName) => {
-		expect(getSessionStatusDotView(sessionWith({ status }))).toMatchObject({ className: dotClassName });
-	});
-
-	it.each([
 		["building", "bg-status-working"],
 		["validating", "bg-status-validating"],
 		["needs_review", "bg-status-in-review"],
@@ -233,12 +213,14 @@ describe("session presentation", () => {
 		expect(needsYou({ status: "working", displayStatus: "Awaiting review" }).className).toBe("bg-status-in-review");
 	});
 
-	it("prefers SCM state over runtime status for the dot tone", () => {
+	it("uses the merged label and ready lane even during runtime activity", () => {
 		// A running agent drives status to `working`, which would erase every PR
 		// tone in the sidebar. SCM state wins so the row keeps its lane tone.
 		const merged = sessionWith({
 			status: "working",
 			scmStatus: "merged",
+			kanbanColumn: "ready",
+			displayStatus: "Merged",
 			activity: { state: "active", lastActivityAt: "" },
 		});
 
@@ -290,11 +272,11 @@ describe("session presentation", () => {
 		const scmStatus = "mergeable" as const;
 
 		expect(
-			getSessionStatusDotView(sessionWith({ status: "idle", scmStatus, activity: { state: "idle", lastActivityAt: "" } })),
+			getSessionStatusDotView(sessionWith({ status: "idle", scmStatus, kanbanColumn: "ready", activity: { state: "idle", lastActivityAt: "" } })),
 		).toEqual({ className: "bg-status-ready", breathe: false });
 		expect(
 			getSessionStatusDotView(
-				sessionWith({ status: "working", scmStatus, activity: { state: "active", lastActivityAt: "" } }),
+				sessionWith({ status: "working", scmStatus, kanbanColumn: "ready", activity: { state: "active", lastActivityAt: "" } }),
 			),
 		).toEqual({ className: "bg-status-ready", breathe: true });
 	});
@@ -305,17 +287,6 @@ describe("session presentation", () => {
 		const session = sessionWith({ status: "idle", scmStatus: "ci_failed", kanbanColumn: "ready", displayStatus: "Mergeable" });
 
 		expect(getSessionStatusDotView(session)).toEqual({ className: "bg-status-ready", breathe: false });
-	});
-
-	it.each(["Working", "", undefined])("falls back to SCM state for the phrase %s", (displayStatus) => {
-		const session = sessionWith({
-			status: "working",
-			scmStatus: "mergeable",
-			displayStatus,
-			activity: { state: "active", lastActivityAt: "" },
-		});
-
-		expect(getSessionStatusDotView(session)).toEqual({ className: "bg-status-ready", breathe: true });
 	});
 
 	it("uses a blinking blue dot when an idle-section session starts working", () => {

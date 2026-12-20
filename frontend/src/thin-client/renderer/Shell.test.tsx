@@ -107,7 +107,7 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 	} };
 });
 
-beforeEach(() => { vi.resetAllMocks(); defaultsMocks.workspaces = []; defaultsMocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-agents") ? { agents: [] } : { workQueueDefaultsSupported: true } })); });
+beforeEach(() => { vi.resetAllMocks(); defaultsMocks.workspaces = []; defaultsMocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-agents") ? { agents: [] } : { } })); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false, newTaskRequest: null }); });
 
 it("opens the full completed task count for the menu's project and host", async () => {
@@ -173,7 +173,7 @@ it("preserves a covered project draft when opening the Settings footer from Harn
 it("copies only the selected host's work-item template into a new project's config",async()=>{
  const defaults={lead:{agent:"codex",agentConfig:{model:"model-a",permissions:"auto"}},reviewer:{harness:"codex"},mode:"tui" as const,taskAgents:[],autoReview:false,autoMerge:false};
  saveWorkItemDefaults("host-a",defaults);saveWorkItemDefaults("host-b",{...defaults,autoMerge:true});
- defaultsMocks.get.mockResolvedValue({data:{workQueueDefaultsSupported:true}});defaultsMocks.post.mockResolvedValue({data:{project:{id:"new-project"}}});
+ defaultsMocks.get.mockResolvedValue({data:{}});defaultsMocks.post.mockResolvedValue({data:{project:{id:"new-project"}}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><TooltipProvider><ThinShell/></TooltipProvider></QueryClientProvider>);
  await userEvent.setup().click(screen.getByRole("button", { name: "New project on Host A" }));
  await userEvent.setup().click(screen.getByRole("button",{name:"Create on host-a"}));

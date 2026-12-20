@@ -718,7 +718,7 @@ describe("SessionArchiveShortcut", () => {
 
 		it("warns when the daemon does not confirm the delete", async () => {
 			useUiStore.setState({ globalToasts: [] });
-			// A failed delete and an older daemon both answer without artifactsDeleted.
+			// A failed delete answers without artifactsDeleted.
 			postMock.mockResolvedValue({ data: { ok: true, sessionId: "sess-1" }, error: undefined });
 			renderKill(withArtifacts(["report.md"]));
 

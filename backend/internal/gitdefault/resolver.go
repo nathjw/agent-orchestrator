@@ -14,10 +14,7 @@ import (
 )
 
 const (
-	defaultGitBinary             = "git"
-	legacyDefaultBranch          = "main"
-	legacyInitialCommitSubject   = "initial commit"
-	legacyWorkspaceCommitSubject = "chore: initialize AO workspace root"
+	defaultGitBinary = "git"
 	// ManagedDefaultConfigKey records the branch AO selected when it initialized
 	// a repository itself. It is intentionally repo-local and is only consulted
 	// when the repository has no remote branches yet.
@@ -274,16 +271,9 @@ func (r *Resolver) resolveAOInitialized(ctx context.Context, repo string) (Resol
 	out, err := r.run(ctx, r.binary, "-C", repo, "config", "--local", "--get", ManagedDefaultConfigKey)
 	branch := strings.TrimSpace(string(out))
 	if err != nil || branch == "" {
-		var ok bool
-		branch, ok = r.legacyAOInitializedBranch(ctx, repo)
-		if !ok {
-			return Resolution{}, unresolvedf(
-				"repository %q has no remote or Orchestrator-recorded default", repo,
-			)
-		}
-		if _, err := r.run(ctx, r.binary, "-C", repo, "config", "--local", ManagedDefaultConfigKey, branch); err != nil {
-			return Resolution{}, fmt.Errorf("backfill %s for repository %q: %w", ManagedDefaultConfigKey, repo, err)
-		}
+		return Resolution{}, unresolvedf(
+			"repository %q has no remote or Orchestrator-recorded default", repo,
+		)
 	}
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
 		return Resolution{}, unresolvedf("repository %q has invalid %s=%q", repo, ManagedDefaultConfigKey, branch)
@@ -295,40 +285,6 @@ func (r *Resolver) resolveAOInitialized(ctx context.Context, repo string) (Resol
 		)
 	}
 	return Resolution{Branch: branch, Ref: ref, Source: SourceAOInitialized}, nil
-}
-
-// legacyAOInitializedBranch recognizes the two initial commits written by AO
-// before ManagedDefaultConfigKey existed. Both legacy creation paths selected
-// main explicitly, so this is a compatibility backfill rather than a branch
-// guess. User-created remoteless repositories remain unresolved.
-func (r *Resolver) legacyAOInitializedBranch(ctx context.Context, repo string) (string, bool) {
-	ref := "refs/heads/" + legacyDefaultBranch
-	if !r.refExists(ctx, repo, ref) {
-		return "", false
-	}
-	out, err := r.run(
-		ctx,
-		r.binary,
-		"-C", repo,
-		"log", "--max-parents=0", "--format=%an%x00%ae%x00%s", ref,
-	)
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Split(line, "\x00")
-		if len(fields) != 3 {
-			continue
-		}
-		name := strings.TrimSpace(fields[0])
-		email := strings.TrimSpace(fields[1])
-		subject := strings.TrimSpace(fields[2])
-		if subject == legacyWorkspaceCommitSubject ||
-			(subject == legacyInitialCommitSubject && name == "Agent Orchestrator" && email == "ao@example.com") {
-			return legacyDefaultBranch, true
-		}
-	}
-	return "", false
 }
 
 func (r *Resolver) validateBranch(ctx context.Context, repo, branch string) error {

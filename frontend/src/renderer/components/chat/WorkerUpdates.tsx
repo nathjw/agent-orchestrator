@@ -45,15 +45,11 @@ export interface WorkerUpdate {
 }
 
 const REPORTS_HEADER = "Reports since your previous turn:";
-// One entry per `[state] [name](ao://sessions/<project>/<session>)`, as report.PreparedBatch.Render writes it,
-// or `[state] ao://sessions/<project>/<session>` with no name, as older daemons wrote it.
+// One entry per `[state] [name](ao://sessions/<project>/<session>)`, as report.PreparedBatch.Render writes it.
 // ponytail: parses the prompt text the daemon renders, so a worker's note can mimic an entry; structured report rows on the message would end the guess.
-const REPORT_ENTRY = /\n\n\[([a-z_]+)\] (?:\[((?:\\.|[^\]\\])*)\]\(ao:\/\/sessions\/([^/)\s]+)\/([^)\s]+)\)|ao:\/\/sessions\/([^/\s]+)\/(\S+))(?: \(repeated \d+ times\))?/g;
+const REPORT_ENTRY = /\n\n\[([a-z_]+)\] \[((?:\\.|[^\]\\])*)\]\(ao:\/\/sessions\/([^/)\s]+)\/([^)\s]+)\)(?: \(repeated \d+ times\))?/g;
 // The `artifact: <path>` line a report gets per attached artifact, as report.PreparedBatch.Render writes it.
 const ARTIFACT_LINE = /^artifact: (\S+)$/;
-// The `[from <session> "<name>"]` prefix `ao send` puts on a worker's message. Messages from before AO
-// stored the sender alongside carry only this.
-const SENDER_PREFIX = /^\[from (?:worker\s+)?([\w.-]+)(?:\s+"([^"]*)")?\]/;
 // The `[via <tool>]` or `[via <tool> #<tag>]` prefix an outside tool puts on what it sends through AO's API,
 // The tag lets the tool correlate its reply.
 const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
@@ -73,12 +69,12 @@ function parseReports(text: string, createdAt: string, keyPrefix: string): Worke
 	if (!text.startsWith(REPORTS_HEADER)) return [];
 	const entries = [...text.matchAll(REPORT_ENTRY)];
 	return entries.map((entry, index) => {
-		const sessionId = decode(entry[4] ?? entry[6]!);
+		const sessionId = decode(entry[4]!);
 		return {
 			key: `${keyPrefix}:${index}`,
 			state: entry[1],
 			name: entry[2]?.replace(/\\(.)/g, "$1") ?? sessionId,
-			projectId: decode(entry[3] ?? entry[5]!),
+			projectId: decode(entry[3]!),
 			sessionId,
 			body: text.slice(entry.index! + entry[0].length, entries[index + 1]?.index ?? text.length).trim(),
 			createdAt,
@@ -141,12 +137,11 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 		}];
 	}
 	if (item.role !== "user" || item.origin === "human") return [];
-	const prefix = SENDER_PREFIX.exec(item.text);
-	const sender = item.senderSessionId?.trim() || prefix?.[1];
+	const sender = item.senderSessionId?.trim();
 	if (sender) {
 		return [{
 			key: item.id,
-			name: item.senderDisplayName?.trim() || prefix?.[2]?.trim() || sender,
+			name: item.senderDisplayName?.trim() || sender,
 			sessionId: sender,
 			projectId: item.senderProjectId,
 			body: stripSteerSenderPrefix(item.text, sender).trim(),

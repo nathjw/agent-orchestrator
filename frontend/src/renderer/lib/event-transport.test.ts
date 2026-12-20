@@ -898,7 +898,7 @@ describe("createEventTransport", () => {
 		}
 	});
 
-	it("drops the cursor for a daemon that rejects ?after=latest", async () => {
+	it("retries the latest cursor without probing the stream", async () => {
 		vi.useFakeTimers();
 		const fetchMock = vi.fn().mockResolvedValue({ status: 400 });
 		vi.stubGlobal("fetch", fetchMock);
@@ -906,14 +906,14 @@ describe("createEventTransport", () => {
 			createEventTransport(fakeQueryClient()).connect();
 			const source = cdcSources()[0];
 
-			// An older daemon answers 400, so the stream closes without ever opening.
 			source.readyState = 2;
 			source.onerror?.();
-			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest", expect.anything());
+			expect(fetchMock).not.toHaveBeenCalled();
 
 			await vi.advanceTimersByTimeAsync(5_000);
 			const latest = EventSourceStub.instances.filter((s) => s.url.includes("/api/v1/events")).at(-1);
-			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events");
+			expect(latest).not.toBe(source);
+			expect(latest?.url).toBe("http://127.0.0.1:3001/api/v1/events?after=latest");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();

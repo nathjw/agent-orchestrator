@@ -1,19 +1,12 @@
 # Messaging history integration
 
-Messaging 6/6 verifies the merged metadata (#70), outgoing events (#71), delivery
-projection (#78), compact rows (#80) and specialized intents (#83). It fixes three
-integration defects without changing the daemon's delivery contract:
-
-- An older loaded page could retain a queued source after its promotion. Page
-  merge now retires exact source turns named by carrier links and removes the
+- Page merge retires exact source turns named by carrier links and removes the
   selected user prompt represented by an accepted steer. Earlier carried content
   remains at its carrier. Failed/pending steer attempts do not retire sources.
 - Turnless outgoing, passive-progress and pause activities between a turn's rows
-  previously sorted after all of its later output. Thin Chat now places them
-  inside that interval or at the still-active turn’s tail, retaining source sequence and recorded times. Notices
+  appear inside that interval or at the still-active turn’s tail, retaining source sequence and recorded times. Notices
   remain outside completed-work folds; ordinary prior commentary can still fold.
-- A settled source turn/activity could push unresolved message facts below the
-  remote refresh floor. Queued/unconfirmed v1 presentations now remain eligible
+- Queued/unconfirmed v1 presentations remain eligible
   for the existing bounded tail refresh. When the row/byte budget omits a cached
   unresolved source, the refresh reconciles its bounded history window (including
   older loaded pages). Truncated windows continue only over the omitted mutable
@@ -40,7 +33,7 @@ carrier is outside the loaded page.
 | Outgoing rejected/uncertain | Failed / Delivery unconfirmed | Diagnostics remain visible; tool success alone is insufficient. |
 | Passive progress/pause activity | Recorded | Activity recording time; no input/wake is implied. |
 | Coalesced source reports | Unknown unless separately proven | A carrier does not prove every retained report was included. |
-| Legacy/native/unknown version | Conservative fallback | Original text and identifiers remain readable; absent facts stay absent. |
+| Native/unknown version | Conservative fallback | Original text and identifiers remain readable; absent facts stay absent. |
 
 Processed means recorded inclusion in agent input. Intent, requested-response
 outcome, worker progress claim, and authoritative task/PR lifecycle remain
@@ -64,7 +57,7 @@ Tests use fakes, recorded readers and disposable stores, never live prompts.
 | Host reconnect and colliding IDs | Frontend `useConversation.remote-tail.test.ts`, `thin-client/renderer/MessageRow.test.tsx`, `Sidebar.test.tsx` | One host's history/disclosure does not leak into another. |
 | Native/provider reconciliation, hibernation | Backend `service/chat/controller_reconcile_test.go`, `controller_recovered_test.go`, `controller_persistent_test.go`; `session_manager/archive_chat_integration_test.go` | History remains readable; hibernation or completed native turns are not acceptance proof. |
 | Main lead, Orchestrator, standalone, extra agents, reviewers | Frontend `MessageRow.test.tsx`, `ChatWorkspaceWorkerUpdates.test.tsx`, `SessionChatSurface.test.tsx`, `ReviewerChatSurface.test.tsx`; backend task-agent tests | Shared Chat contract plus surface tests; not every surface/provider combination has a separate native capture. |
-| Missing names, legacy/unknown metadata, human/tool text | Frontend `MessageRow.test.tsx`, `message-intent.test.tsx`; backend `TestPresentationDoesNotClassifyNativeOrHumanText` | No role=user/prose-only upgrade to structured agent provenance. |
+| Missing names, unknown metadata, human/tool text | Frontend `MessageRow.test.tsx`, `message-intent.test.tsx`; backend `TestPresentationDoesNotClassifyNativeOrHumanText` | No role=user/prose-only upgrade to structured agent provenance. |
 | Outgoing tool/structured duplication | Frontend `MessageRow.test.tsx` | Only exact single-command correlations deduplicate; compound, failed and ambiguous tools survive. |
 | Intents, urgent content, artifacts, keyboard, themes/widths | `frontend/scripts/message-intents-fixture.mjs`, `message-rows-fixture.mjs`, `message-history-fixture.mjs`; MessageRow/intent tests | Production renderer in sandboxed Electron with disposable fixtures; English visual captures, all locale catalogs remain covered by the frontend i18n suite. |
 

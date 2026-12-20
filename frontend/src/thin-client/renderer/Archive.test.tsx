@@ -23,10 +23,10 @@ it("lists and restores only the selected host's archived registration, invalidat
 	fireEvent.click(screen.getByRole("button", { name: "Browse archived sessions" }));
 	expect(useUiStore.getState().archiveModal).toMatchObject({ hostId: "host-b" });
 });
-it("reports an unsupported upstream daemon without hiding the session archive browser", async () => {
+it("reports a project lookup error without hiding the session archive browser", async () => {
 	mocks.get.mockResolvedValue({ error: { code: "PROJECT_NOT_FOUND", message: "Unknown project" }, response: { status: 404 } });
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(<QueryClientProvider client={cache}><Archive hostId="old-host" hostLabel="Old host" connected /></QueryClientProvider>);
-	expect(await screen.findByRole("alert")).toHaveTextContent("latest private bundle");
+	expect(await screen.findByRole("alert")).toHaveTextContent("Unknown project");
 	expect(screen.getByRole("button", { name: "Browse archived sessions" })).toBeEnabled();
 });

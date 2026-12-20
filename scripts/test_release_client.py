@@ -167,7 +167,7 @@ class ClientTests(unittest.TestCase):
             self.routes[f"/assets/{asset}"] = str(path)
         self.routes[f"/{number}/assets?per_page=100&page=1"] = assets
 
-    def package(self, tag="v1.2.3", target=LINUX, bad_build=False, real_app=None, legacy=False):
+    def package(self, tag="v1.2.3", target=LINUX, bad_build=False, real_app=None):
         directory = self.work / tag
         directory.mkdir()
         info = {**INFO, "tag": tag, "version": tag[1:]}
@@ -190,8 +190,7 @@ class ClientTests(unittest.TestCase):
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, source / name)
         def launcher(_, path):
-            if not legacy:
-                path.write_text(tag)
+            path.write_text(tag)
 
         with patch.object(release, "native_target", return_value=target), patch.object(release, "run"), \
                 patch.object(release, "build_windows_launcher", side_effect=launcher):
@@ -355,12 +354,12 @@ class ClientTests(unittest.TestCase):
         def install(**kwargs):
             return self.install(windows=windows, **kwargs)
 
-        stable, preview, newer = "v0.0.9", "v0.1.0-rc.3", "v0.1.0-rc.10"
+        stable, preview, newer = "v0.9.0", "v1.0.0-rc.1", "v1.0.0-rc.10"
         self.package(stable, target)
         assets = self.package(preview, target)
         self.package(newer, target)
-        self.package("v0.1.0", target)
-        self.releases.append(dict(id=999, tag_name="v0.1.0-rc.2", draft=True, prerelease=True))
+        self.package("v1.0.0", target)
+        self.releases.append(dict(id=999, tag_name="v1.0.0-rc.2", draft=True, prerelease=True))
         install(version=stable)
         launcher = self.root / ("launch.cmd" if windows else "launch")
         launcher.write_text("old launcher")
@@ -369,9 +368,9 @@ class ClientTests(unittest.TestCase):
         if not windows:
             self.assertIn("Usage:", subprocess.check_output([launcher, "--help"], text=True))
         self.assertIn("already installed", install(version=preview))
-        install(version="v0.1.0-rc.2", error="No matching published")
-        install(version="v0.1.0-rc.4", error="No matching published")
-        install(version="v0.1.0-rc.01", error="version tag")
+        install(version="v1.0.0-rc.2", error="No matching published")
+        install(version="v1.0.0-rc.4", error="No matching published")
+        install(version="v1.0.0-rc.01", error="version tag")
         self.assertEqual((self.root / "versions").read_text(), f"{preview}\n{stable}\n")
         feed = assets / "ao-client.json"
         release.write_json(feed, {**json.loads(feed.read_bytes()), "channel": "stable"})
@@ -379,7 +378,7 @@ class ClientTests(unittest.TestCase):
         install(version=newer)
         install(version=stable, error="downgrade")
         install()
-        self.assertEqual((self.root / "versions").read_text(), f"v0.1.0\n{newer}\n")
+        self.assertEqual((self.root / "versions").read_text(), f"v1.0.0\n{newer}\n")
 
     def test_exact_versions(self):
         self.check_exact_versions(LINUX)
@@ -494,10 +493,10 @@ class ClientTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
     def test_public_powershell_pipeline(self):
-        self.package("v0.1.0-rc.3", WINDOWS, legacy=True)
-        self.install(windows=True, access=None, version="v0.1.0-rc.3")
+        self.package("v1.0.0-rc.1", WINDOWS)
+        self.install(windows=True, access=None, version="v1.0.0-rc.1")
         shortcut = self.home / "Agent Orchestrator.lnk"
-        self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], str(self.root / "launch.cmd"))
+        self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], str(self.root / "launch.exe"))
         self.package("v1.0.0", WINDOWS)
         self.install(windows=True, access=None)
         self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], str(self.root / "launch.exe"))
@@ -514,12 +513,9 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(link["TargetPath"], str(self.root / "launch.exe"))
         self.assertEqual((self.root / "launch.exe").read_text(), "v1.2.3")
         self.assertIn("already installed", self.install(windows=True))
-        legacy = self.home / "Orchestrator.lnk"
-        legacy.write_text(json.dumps({**link, "TargetPath": str(self.root / "launch.cmd")}))
         shortcut.write_text(json.dumps({**link, "TargetPath": "unrelated"}))
         directory = self.package("v1.10.0", WINDOWS)
         self.install(windows=True)
-        self.assertEqual(json.loads(legacy.read_text())["TargetPath"], str(self.root / "launch.exe"))
         self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], "unrelated")
         self.assertEqual((self.root / "launch.exe").read_text(), "v1.10.0")
         self.assertEqual((self.root / "versions").read_bytes(), (FIXTURES / "versions").read_bytes())

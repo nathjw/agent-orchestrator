@@ -6101,7 +6101,7 @@ export interface components {
             createdAt: string;
             /** @description Hex SHA-256 of the version's content. */
             fileFingerprint: string;
-            /** @description Best effort: the agent that was running the session when the version was recorded, which after an agent switch can differ from the agent that wrote it. Absent for older versions. */
+            /** @description Best effort: the agent that was running the session when the version was recorded, which after an agent switch can differ from the agent that wrote it. */
             harness?: string;
             path: string;
             /**
@@ -6126,7 +6126,7 @@ export interface components {
             createdAt: string;
             /** @description Hex SHA-256 of the version's content. */
             fileFingerprint: string;
-            /** @description Best effort: the agent that was running the session when the version was recorded, which after an agent switch can differ from the agent that wrote it. Absent for older versions. */
+            /** @description Best effort: the agent that was running the session when the version was recorded, which after an agent switch can differ from the agent that wrote it. */
             harness?: string;
             /**
              * Format: int64
@@ -6600,7 +6600,7 @@ export interface components {
             failureCode?: string;
             id: string;
             /** @enum {string} */
-            phase: "requested" | "checkpointing_source" | "activating_target" | "recovery_required" | "completed" | "failed";
+            phase: "requested" | "checkpointing_source" | "activating_target" | "completed" | "failed";
             sourceAccountId?: string;
             /** @enum {string} */
             sourceKind: "managed" | "device" | "none";
@@ -6703,11 +6703,6 @@ export interface components {
             /** @description Canonical input plus output. Null when either component is unknown. */
             processedTokens: null | number;
             sessionId: string;
-            /**
-             * Format: int64
-             * @description Deprecated compatibility alias for processedTokens.
-             */
-            totalTokens: number;
         };
         ConsumeAgentAccountResetCreditRequest: {
             idempotencyKey: string;
@@ -7365,9 +7360,6 @@ export interface components {
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
-            supportsExcerpts?: boolean;
-            supportsFileReferences?: boolean;
-            supportsMarkdownAnnotations?: boolean;
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
             title?: string;
             turns: components["schemas"]["ConversationTurnResponse"][];
@@ -7685,7 +7677,7 @@ export interface components {
             canCancel?: boolean;
             checkError?: string;
             /** @enum {string} */
-            checkState?: "idle" | "checking";
+            checkState: "idle" | "checking";
             /** Format: int64 */
             checkedAt: number;
             /**
@@ -8227,8 +8219,6 @@ export interface components {
             supported: components["schemas"]["AgentInfo"][];
         };
         ListArtifactVersionsResponse: {
-            /** @description This daemon serves a version's bytes on the preview route and restores any file type. Absent from an older daemon. */
-            mediaVersions?: boolean;
             path: string;
             versions: components["schemas"]["ArtifactVersionSummary"][];
         };
@@ -8357,8 +8347,6 @@ export interface components {
             ids?: string[];
         };
         MarkAllNotificationsReadResponse: {
-            /** @description Deprecated compatibility field. Always empty so mark-all responses stay bounded. */
-            notifications: components["schemas"]["NotificationResponse"][];
             /**
              * Format: int64
              * @description Number of notifications changed from unread to read.
@@ -9767,7 +9755,6 @@ export interface components {
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             trackerIntakeEnabled: boolean;
-            workQueueDefaultsSupported?: boolean;
         };
         ShellTerminalEnvelope: {
             shellTerminal: components["schemas"]["ShellTerminalResponse"];
@@ -10040,7 +10027,7 @@ export interface components {
             /** @description Server-issued installation method id. Omit to use the recommended viable method for an install or reinstall, and the method that owns the installed copy for an update. */
             method?: string;
             /**
-             * @description Requested operation. Defaults to install for older clients.
+             * @description Requested operation. Defaults to install.
              * @enum {string}
              */
             operation?: "install" | "reinstall" | "update";
@@ -10066,8 +10053,6 @@ export interface components {
             until?: null | string;
         };
         StartCodexAccountSwitchRequest: {
-            /** @deprecated */
-            expectedAccountRevision?: null | number;
             idempotencyKey: string;
             targetAccountId: string;
         };
@@ -10813,12 +10798,7 @@ export interface components {
             found: boolean;
         };
         WorkQueueResponse: {
-            attachmentsSupported?: boolean;
-            autoMergeSupported: boolean;
-            categorySupported?: boolean;
             defaults: components["schemas"]["WorkQueueSettings"];
-            dependenciesSupported?: boolean;
-            draftSupported?: boolean;
             hasMore: boolean;
             items: components["schemas"]["WorkQueueItemSummary"][];
             lanes: components["schemas"]["WorkQueueLane"][];
@@ -11052,7 +11032,7 @@ export interface components {
         WorkspaceFileSections: {
             committed: components["schemas"]["WorkspaceFileSummary"][];
             staged: components["schemas"]["WorkspaceFileSummary"][];
-            /** @description Worktree vs HEAD, untracked files included. Always present; a response without it comes from an older daemon. */
+            /** @description Worktree vs HEAD, untracked files included. */
             uncommitted: components["schemas"]["WorkspaceFileSummary"][];
             unstaged: components["schemas"]["WorkspaceFileSummary"][];
             untracked: components["schemas"]["WorkspaceFileSummary"][];

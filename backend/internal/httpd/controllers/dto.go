@@ -899,7 +899,7 @@ type ListWorkspaceFilesResponse struct {
 
 // WorkspaceManifestResponse is the compact, latency-sensitive response used
 // for the initial Changes paint. Complete repository inventory and commit
-// history remain on their dedicated/legacy routes.
+// history remain on their dedicated routes.
 type WorkspaceManifestResponse struct {
 	SessionID        domain.SessionID                `json:"sessionId"`
 	WorkspaceVersion string                          `json:"workspaceVersion"`
@@ -981,7 +981,7 @@ type ListPRFilesResponse struct {
 // (HEAD vs the compare base). A partially staged file can appear in both
 // staged and unstaged, but only once in uncommitted.
 type WorkspaceFileSections struct {
-	Uncommitted []WorkspaceFileSummary `json:"uncommitted" description:"Worktree vs HEAD, untracked files included. Always present; a response without it comes from an older daemon."`
+	Uncommitted []WorkspaceFileSummary `json:"uncommitted" description:"Worktree vs HEAD, untracked files included."`
 	Staged      []WorkspaceFileSummary `json:"staged"`
 	Unstaged    []WorkspaceFileSummary `json:"unstaged"`
 	Untracked   []WorkspaceFileSummary `json:"untracked"`
@@ -2204,9 +2204,7 @@ type CodexAccountLoginTerminalResponse struct {
 // StartCodexAccountSwitchRequest requests an idempotent global account change.
 type StartCodexAccountSwitchRequest struct {
 	TargetAccountID string `json:"targetAccountId" minLength:"1"`
-	// ExpectedAccountRevision is accepted temporarily for older clients and ignored.
-	ExpectedAccountRevision *int64 `json:"expectedAccountRevision,omitempty" minimum:"0" deprecated:"true"`
-	IdempotencyKey          string `json:"idempotencyKey" minLength:"1"`
+	IdempotencyKey  string `json:"idempotencyKey" minLength:"1"`
 }
 
 // CodexAccountSwitchPhase is the retained public switch lifecycle.
@@ -2218,7 +2216,7 @@ type CodexAccountSwitchResponse struct {
 	SourceKind             string                  `json:"sourceKind" enum:"managed,device,none"`
 	SourceAccountID        string                  `json:"sourceAccountId,omitempty"`
 	TargetAccountID        string                  `json:"targetAccountId"`
-	Phase                  CodexAccountSwitchPhase `json:"phase" enum:"requested,checkpointing_source,activating_target,recovery_required,completed,failed"`
+	Phase                  CodexAccountSwitchPhase `json:"phase" enum:"requested,checkpointing_source,activating_target,completed,failed"`
 	FailureCode            string                  `json:"failureCode,omitempty"`
 	CredentialsCommittedAt *time.Time              `json:"credentialsCommittedAt,omitempty"`
 	CreatedAt              time.Time               `json:"createdAt"`
@@ -2353,7 +2351,6 @@ type EstimatedCostResponse struct {
 type CompactSessionUsageResponse struct {
 	SessionID       domain.SessionID       `json:"sessionId"`
 	ProcessedTokens *int64                 `json:"processedTokens" minimum:"0" description:"Canonical input plus output. Null when either component is unknown."`
-	TotalTokens     int64                  `json:"totalTokens" minimum:"0" description:"Deprecated compatibility alias for processedTokens."`
 	Incomplete      bool                   `json:"incomplete"`
 	EstimatedCost   *EstimatedCostResponse `json:"estimatedCost"`
 }
@@ -2619,7 +2616,7 @@ type AgentInstallResponse = systeminstall.Job
 // catalog. The daemon still owns the argv behind the method id.
 type StartAgentInstallRequest struct {
 	Method          string                       `json:"method,omitempty" description:"Server-issued installation method id. Omit to use the recommended viable method for an install or reinstall, and the method that owns the installed copy for an update."`
-	Operation       systeminstall.AgentOperation `json:"operation,omitempty" enum:"install,reinstall,update" description:"Requested operation. Defaults to install for older clients."`
+	Operation       systeminstall.AgentOperation `json:"operation,omitempty" enum:"install,reinstall,update" description:"Requested operation. Defaults to install."`
 	ExpectedVersion string                       `json:"expectedVersion,omitempty" description:"For updates, the version explicitly requested by the user. Managed installations pin this version; other installers must reach at least this version. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION."`
 }
 
@@ -2823,8 +2820,7 @@ type MarkAllNotificationsReadRequest struct {
 
 // MarkAllNotificationsReadResponse is the body of POST /api/v1/notifications/read-all.
 type MarkAllNotificationsReadResponse struct {
-	Notifications []NotificationResponse `json:"notifications" description:"Deprecated compatibility field. Always empty so mark-all responses stay bounded."`
-	UpdatedCount  int64                  `json:"updatedCount" description:"Number of notifications changed from unread to read."`
+	UpdatedCount int64 `json:"updatedCount" description:"Number of notifications changed from unread to read."`
 }
 
 // ClearNotificationsResponse is the body of DELETE /api/v1/notifications.
@@ -3195,7 +3191,7 @@ type ResolveFileReferenceResponse sessionsvc.FileReferenceResolution
 // ConversationFileReferenceRequest carries bounded captured code or a rendered Markdown selection and comment.
 type ConversationFileReferenceRequest ports.ChatFileReference
 
-// ConversationExcerptReferenceRequest attaches a captured snapshot, or a legacy
+// ConversationExcerptReferenceRequest attaches a captured snapshot, or a
 // verified transcript reference, to the next message.
 type ConversationExcerptReferenceRequest struct {
 	Snapshot       *domain.ChatExcerptSnapshot `json:"snapshot,omitempty"`
@@ -3295,7 +3291,7 @@ type SteerConversationRequest struct {
 	// Text is the correction to hand the agent mid-turn.
 	Text string `json:"text"`
 	// SenderSessionID identifies the AO session that authored an automation steer.
-	// It is optional so older callers and in-app human steering remain unchanged.
+	// Omit it for in-app human steering.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	// Attachments are native image prompt blocks delivered with the correction.
 	Attachments []ConversationImageContentRequest `json:"attachments,omitempty"`
@@ -3720,16 +3716,11 @@ type ConversationActivityResponse struct {
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
 	// Goal is the current provider-reported objective, independent of history pagination.
-	Goal           *domain.ConversationGoal `json:"goal,omitempty"`
-	ContinueTurnID string                   `json:"continueTurnId"`
-	// SupportsExcerpts advertises daemon-owned source verification separately from
-	// provider capabilities. Older daemons silently ignore the excerpts input.
-	SupportsExcerpts            bool   `json:"supportsExcerpts,omitempty"`
-	SupportsMarkdownAnnotations bool   `json:"supportsMarkdownAnnotations,omitempty"`
-	SupportsFileReferences      bool   `json:"supportsFileReferences,omitempty"`
-	ConversationID              string `json:"conversationId"`
-	ActiveBranchID              string `json:"activeBranchId,omitempty"`
-	BranchedFromEarlierMessage  bool   `json:"branchedFromEarlierMessage"`
+	Goal                       *domain.ConversationGoal `json:"goal,omitempty"`
+	ContinueTurnID             string                   `json:"continueTurnId"`
+	ConversationID             string                   `json:"conversationId"`
+	ActiveBranchID             string                   `json:"activeBranchId,omitempty"`
+	BranchedFromEarlierMessage bool                     `json:"branchedFromEarlierMessage"`
 	// BatchedDeliveries links each queued turn AO batched into another turn's
 	// provider input. The turns list leaves those turns out.
 	BatchedDeliveries []domain.ConversationBatchedDelivery `json:"batchedDeliveries,omitempty"`
@@ -3988,7 +3979,7 @@ type ConversationBranchIDParam struct {
 // RestoreFiles also puts the worktree back to how it was before the turn; a
 // client sets it only after showing the user which files will change, and sends
 // that preview's PlanID with it. Without it only the conversation is rolled
-// back, which is all an older client promises.
+// back.
 type RollbackConversationRequest struct {
 	RestoreFiles bool `json:"restoreFiles,omitempty"`
 	// PlanID is the planId of the preview the user confirmed, required with
@@ -4052,8 +4043,6 @@ type SettingsResponse struct {
 	PromptGuidance         domain.PromptGuidance `json:"promptGuidance"`
 	PromptGuidanceDefaults domain.PromptGuidance `json:"promptGuidanceDefaults"`
 	MemoryDirectory        string                `json:"memoryDirectory"`
-	// WorkQueueDefaultsSupported advertises project work-item default persistence.
-	WorkQueueDefaultsSupported bool `json:"workQueueDefaultsSupported,omitempty"`
 	// GeneralAgents are named host defaults; projects may override this list.
 	GeneralAgents []domain.AgentPreset `json:"generalAgents"`
 	// HarnessDefaults are per-harness picker preferences, keyed by harness id.
@@ -4892,7 +4881,7 @@ type DaemonUpdateStatus struct {
 	OfferedTag         string                `json:"offeredTag"`
 	CheckedAt          int64                 `json:"checkedAt"`
 	CheckError         string                `json:"checkError,omitempty"`
-	CheckState         string                `json:"checkState,omitempty" enum:"idle,checking"`
+	CheckState         string                `json:"checkState" enum:"idle,checking"`
 	NextCheckAt        int64                 `json:"nextCheckAt,omitempty"`
 	AutoUpdateWhenIdle bool                  `json:"autoUpdateWhenIdle"`
 	Phase              string                `json:"phase" enum:"idle,pending,deferred,preparing,switching"`

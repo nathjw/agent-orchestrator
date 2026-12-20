@@ -22,7 +22,7 @@ type AgentAuthService interface {
 }
 
 // AgentUILoginService exposes background authentication without raw output or
-// commands. Kept separate so older services can continue offering terminal login.
+// commands.
 type AgentUILoginService interface {
 	StartLogin(context.Context, string, string, string) (agentauth.LoginSnapshot, error)
 	Login(context.Context, string, string) (agentauth.LoginSnapshot, error)

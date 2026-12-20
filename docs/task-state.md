@@ -36,16 +36,6 @@ separate command. New human work explicitly reopens a completed task before subm
 must retain queue, pause, lock, and correlation ownership when requesting a new
 work epoch.
 
-## Implementation sequence
-
-- [x] Inventory writers and characterize existing concurrency guarantees.
-- [x] Introduce task mutation ownership and eliminate stale general updates.
-- [x] Persist task lifecycle, operation progress, and generation-scoped effects.
-- [x] Route agent/input/review/queue/recovery mutations through admission.
-- [x] Implement verified completion, acceptance, and explicit reopening.
-- [x] Expose authoritative lifecycle/operations and simplify archive callers.
-- [x] Remove obsolete archive eligibility paths and exercise restart, race, API, and UI behavior.
-
 Keep the specialist Chat, interface-handoff, queue, coordination, checkpoint
 pause, and review state machines. Their task-affecting transitions use the
 coordinator; their provider-specific behavior stays in the existing adapters.
@@ -88,9 +78,7 @@ device, cursor and colour replies) do not represent work and do not create these
 receipts; mixed report/typed data remains input. Returning from the write records a timestamp but
 does not certify completion; a newer idle observation is required. Unfinished
 receipts survive restart. If the writer was interrupted, an explicit agent exit
-or a new runtime generation supplies the missing boundary. The upgrade marks
-older live TUI sessions as unverified because their writes were not journaled;
-existing completed tasks and stopped sessions retain their established state.
+or a new runtime generation supplies the missing boundary.
 Finished receipts compact to one watermark per generation, while concurrent
 unfinished writes remain individually tracked.
 
@@ -104,9 +92,9 @@ external effect and durable commit. Verify exact retries and stale-generation
 rejection. A completed task must have no path that can start work without first
 committing its reopen transition.
 
-## Migration progress
+## Operation ownership and recovery
 
-The foundation adds a root-task FIFO gate, revision-checked session writes,
+The daemon uses a root-task FIFO gate, revision-checked session writes,
 transactional session reducers, and durable workflow/operation/member records.
 Lifecycle activity observations use generation-checked admission so the owning
 operation can drain execution without deadlocking on its acknowledgements.
@@ -114,7 +102,7 @@ Operation requests are idempotent, only one active operation may own a task,
 and uncertain stops retain ownership for recovery. Stop receipts name the
 reserved runtime/controller generation and are revalidated at commit.
 
-The production command adapter now stops lead and child execution, side chats,
+The command adapter stops lead and child execution, side chats,
 reviewers, previews, shells, and non-spared containers before committing stop
 receipts. Confirmed completion freezes execution. Archive of completed tasks
 commits without another runtime inventory. Explicit stop-and-archive settles

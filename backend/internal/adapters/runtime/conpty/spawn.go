@@ -27,8 +27,7 @@ type HostOptions struct {
 type hostSpawner func(ctx context.Context, sessionID, cwd string, argv []string, env map[string]string, opts HostOptions) (addr string, pid int, err error)
 
 // Optional leading pty-host arguments. Session ids never contain "=", so they
-// cannot be mistaken for the positional session id; a host spawned without
-// them, for example by an older daemon, behaves as before.
+// cannot be mistaken for the positional session id.
 const (
 	startOnAttachArg = "--start=attach"
 	lazySurfaceArg   = "--surface=lazy"

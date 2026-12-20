@@ -136,8 +136,6 @@ describe("ChatWorkspace rollback", () => {
 		expect(onRollback).toHaveBeenCalledWith("turn-1", undefined);
 	});
 
-	// An older daemon has no preview route; the dialog must then promise only what
-	// that daemon does.
 	it("falls back to a conversation-only rollback when the preview fails", async () => {
 		const onRollback = vi.fn();
 		const onPreviewRollback = vi.fn(() => Promise.reject(new Error("Method Not Allowed")));

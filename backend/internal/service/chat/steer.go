@@ -615,11 +615,7 @@ func (c *Controller) SteerOrSend(
 			if err != nil {
 				return SteerOrSendResult{}, err
 			}
-			if existing.ClientPayloadHash != "" {
-				if existing.ClientPayloadHash != hash {
-					return SteerOrSendResult{}, domain.ErrClientMessageConflict
-				}
-			} else if !legacyMessageMatches(existing, msg) {
+			if existing.ClientPayloadHash != hash {
 				return SteerOrSendResult{}, domain.ErrClientMessageConflict
 			}
 		}

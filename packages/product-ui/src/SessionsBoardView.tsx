@@ -13,12 +13,10 @@ import {
 	MessageSquareIcon,
 } from "./icons";
 import {
-	attentionZone,
 	defaultProductUITranslator,
 	getDisplayStatusLabel,
 	getKanbanColumnView,
 	getSessionStatusView,
-	toKanbanColumn,
 	type KanbanColumnView,
 	type ProductUITranslator,
 } from "./session-presentation";
@@ -31,23 +29,7 @@ export type BoardSessionPresentation = {
 	activity?: SessionActivity;
 	branch?: string;
 	id: string;
-	/**
-	 * Daemon-derived lane placement. Absent only for fixtures and for a daemon
-	 * too old to send one; {@link toKanbanColumn} then keeps the placement the
-	 * session's status already implied.
-	 */
 	kanbanColumn?: KanbanColumn;
-	/**
-	 * Daemon-derived phrase for what is happening inside {@link kanbanColumn}
-	 * ("Fixing CI failures", "Awaiting review"), replacing {@link status} as
-	 * the card's status text. Translated via `getDisplayStatusLabel` for known
-	 * phrases (see {@link DisplayStatus}); an unrecognized one -- a newer
-	 * daemon that shipped a phrase before this build -- renders as the raw,
-	 * already-renderable English text the API guarantees. The card styles the
-	 * phrase with its daemon-owned Kanban column, so presentation never has to
-	 * infer lifecycle semantics from human-readable copy. A daemon too old to
-	 * send one falls back to the translated {@link status} label.
-	 */
 	displayStatus?: string;
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
@@ -140,7 +122,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 }: SessionsBoardGridViewProps<TSession>) {
 	const byColumn = new Map<KanbanColumn, TSession[]>();
 	for (const session of sessions) {
-		const column = toKanbanColumn(session.kanbanColumn, session.status);
+		const column = session.kanbanColumn ?? "building";
 		const sessionsForColumn = byColumn.get(column);
 		if (sessionsForColumn) sessionsForColumn.push(session);
 		else byColumn.set(column, [session]);
@@ -293,7 +275,7 @@ export function SessionCardView({
 	const statusPresentation = session.statusPresentation;
 	const needsAttention = boardSessionNeedsAttention(session);
 	const needsAttentionChip = needsAttention;
-	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status), translate);
+	const column = getKanbanColumnView(session.kanbanColumn ?? "building", translate);
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
@@ -311,7 +293,7 @@ export function SessionCardView({
 			: session.statusReadiness === "unavailable"
 				? translateStatus("session.statusUnavailable")
 				: (statusPresentation?.label ??
-					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
+					getDisplayStatusLabel(session.displayStatus ?? "", translate));
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can
@@ -323,15 +305,10 @@ export function SessionCardView({
 		prs.length > 0 && isFinishedForPullRequestProgress
 			? labels.pr.progress?.(countBoardPullRequests(prs))
 			: undefined;
-	// The loader follows the label: it spins only when the phrase itself names
-	// work in progress, so a card never spins beside a settled phrase. Fall back
-	// to `status` only for a daemon too old to send `displayStatus`.
+	// The loader follows the label: it spins only when the phrase itself names work in progress.
 	const showStatusLoader =
 		session.statusReadiness === "checking" || (session.statusReadiness !== "unavailable" &&
-		!needsAttention &&
-		(session.displayStatus
-			? IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus)
-			: session.status === "working" || session.status === "review_pending"));
+		!needsAttention && IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus ?? ""));
 
 	const listSelection = selected !== undefined;
 	const statusLabel = (
@@ -531,10 +508,6 @@ function boardSessionNeedsAttention(session: BoardSessionPresentation): boolean 
 		case "Merge conflicts":
 		case "Changes requested":
 			return true;
-		case undefined:
-			return (
-				attentionZone(session.status) === "action" || session.activity?.state === "blocked"
-			);
 		default:
 			return false;
 	}

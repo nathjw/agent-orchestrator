@@ -427,12 +427,11 @@ const inspectionItems = [
 ];
 const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},taskAgents:[],reviewer:{harness:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},autoReview:false,mode:"chat"};
 if(deepseekQueue){queueSettingsFixture.autoReview=true;delete queueSettingsFixture.reviewer.agentConfig.permissions;}
-const queueFixture={categorySupported:true,attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",paused:false,position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
+const queueFixture={queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",paused:false,position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
 const queueBriefs=new Map();
 const queueDependenciesFocus=process.env.AO_THIN_SMOKE_QUEUE_DEPENDENCIES_ONLY === "1";
 const queueDependenciesBaseline=process.env.AO_THIN_SMOKE_QUEUE_DEPENDENCIES_BASELINE === "1";
 if(queueDependenciesFocus){
- queueFixture.dependenciesSupported=true;
  queueFixture.lanes.push({id:"queue-lane-b",projectId:"smoke-project",name:"Foundation",paused:false,position:2048,createdAt:"2026-11-27T10:00:00Z"});
  for(const [index,id,title,laneId] of [[0,"dependent","Build the dashboard","queue-lane-a"],[1,"ready","Fix the help text","queue-lane-a"],[2,"foundation","Add the reporting API","queue-lane-b"]]){
   const item={id,projectId:"smoke-project",laneId,position:(index+1)*1024,title,category:"feature",prompt:`${title}. Preserve existing behavior.`,settings:queueSettingsFixture,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:"2026-11-27T10:00:00Z",updatedAt:"2026-11-27T10:00:00Z"};
@@ -1010,7 +1009,6 @@ const server = createServer(async (req, res) => {
  ...(promptGuidanceFocus ? { promptGuidance, promptGuidanceDefaults } : {}),
  memoryDirectory,
 			generalAgents,
-			workQueueDefaultsSupported: true,
 			defaultSessionMode: defaultInterface,
 			chatHarnesses: ["codex"],
 			localEnabled: true,
@@ -1155,7 +1153,6 @@ if (queueCompletedFocus) {
 }
 const workItemEditorFocus = process.env.AO_THIN_SMOKE_WORK_ITEM_EDITOR_ONLY === "1";
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
-if(workItemEditorFocus)queueFixture.dependenciesSupported=true;
 if(queueFocus||workItemEditorFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
 const queueDraftBaseline = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_BASELINE === "1";
@@ -3271,16 +3268,12 @@ try {
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Keep this attachment when the host changes.");
    await editor.getByLabel("Work item attachments").setInputFiles({name:"retained-draft.txt",mimeType:"text/plain",buffer:Buffer.from("keep me")});
    await expect(editor.getByRole("button",{name:"Remove retained-draft.txt",exact:true})).toBeVisible();
-   queueFixture.attachmentsSupported=false;
    await page.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
    await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
-   await expect(editor.getByRole("button",{name:"Attach files",exact:true})).toBeDisabled();
-   await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeDisabled();
-   await page.screenshot({path:join(evidence,"queue-attachments-older-host.png")});
+   await expect(editor.getByRole("button",{name:"Remove retained-draft.txt",exact:true})).toBeVisible();
    await editor.getByRole("button",{name:"Remove retained-draft.txt",exact:true}).click();
    await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
    await editor.getByRole("button",{name:"Cancel",exact:true}).click();
-   queueFixture.attachmentsSupported=true;
   }
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"queue attachments",baseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
  }

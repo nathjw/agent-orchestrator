@@ -546,7 +546,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		for (const [name, value] of Object.entries(upstreamHeaders)) {
 			if (!name.startsWith(":") && !HOP_BY_HOP_HEADERS.includes(name)) headers[name] = value;
 		}
-		// The host confines legacy API documents with this final CSP policy.
+		// The host confines API documents with this final CSP policy.
 		// Only our separately routed preview origins can shed that API-origin
 		// sandbox. Keep every upstream app policy, including its own sandbox.
 		if (kind !== undefined && kind !== "render" && upstreamHeaders["x-ao-preview-api-sandbox"] === "1") {

@@ -106,7 +106,7 @@ describe("ChatWorkspace continue", () => {
 		expect(continueButton()).toBeNull();
 	});
 
-	it("hides Continue when an older daemon omits eligibility", () => {
+	it("hides Continue without an eligible turn", () => {
 		const snapshot = stoppedSnapshot();
 		delete snapshot.continueTurnId;
 		render(<ChatWorkspace snapshot={snapshot} onContinueTurn={vi.fn()} />);

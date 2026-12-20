@@ -51,8 +51,7 @@ const (
 // not import httpd. Event carries the AO hook sub-command that produced the
 // state; ToolName/ToolUseID are the tool-use correlation facts lifted from the
 // native payload when present. AgentSessionID is a native resumable-session id
-// lifted from the payload when present. All four are optional: an old daemon
-// decodes the body leniently and simply ignores them.
+// lifted from the payload when present.
 type setActivityAPIRequest struct {
 	ObservedAt                   time.Time                           `json:"observedAt,omitempty"`
 	State                        string                              `json:"state,omitempty"`

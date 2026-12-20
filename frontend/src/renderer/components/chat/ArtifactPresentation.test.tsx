@@ -191,7 +191,7 @@ it.each(["completed", "interrupted"] as const)("keeps repeated final image and p
 
 it("shows pinned image evidence once beside its repeated live link and offers View latest", async () => {
  files = [{ ...file("before.png"), sha256: "sha" }];
- get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { mediaVersions: true, versions: [{ version: 1 }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
+ get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { versions: [{ version: 1 }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
  const event = { kind: "activity", id: "explicit", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Proof", detail: { event: "artifact", artifact: { artifactId: "before.png", savedVersion: 1, fingerprint: "sha", name: "Proof", path: "before.png", url: "/api/v1/sessions/owner/artifact-files/before.png" } } } as ConversationItem;
  render(view([event, message(`[Again](${href("before.png")})`)]));
  await screen.findByRole("button", { name: "Open image: Proof" });

@@ -139,7 +139,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		outputs = append(outputs, domain.ReportOutput{Kind: domain.ReportOutputPRReviewed, Reference: reference})
 	}
 
-	if len(args) == 1 && legacyReportStatus(args[0]) {
+	if len(args) == 1 && positionalReportStatus(args[0]) {
 		return usageError{errors.New("usage: positional report status is unsupported; use a state flag and --note")}
 	}
 	message := strings.Join(args, " ")
@@ -188,7 +188,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	return err
 }
 
-func legacyReportStatus(value string) bool {
+func positionalReportStatus(value string) bool {
 	switch strings.ToLower(strings.ReplaceAll(value, "-", "_")) {
 	case "working", "checkpoint", "needs_input", "stuck", "done", "pr_created", "pr_reviewed", "artifact":
 		return true

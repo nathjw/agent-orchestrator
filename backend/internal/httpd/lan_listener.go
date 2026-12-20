@@ -136,8 +136,7 @@ func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slo
 }
 
 // expectedHostGuard prevents a saved address from sending work to a different
-// AO installation after that address is reassigned. Older clients omit the
-// header; auth still applies to them as before.
+// AO installation after that address is reassigned.
 func expectedHostGuard(hostID string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -17,8 +17,6 @@ function failure(status: number) {
 	switch (status) {
 		case 401:
 		case 403: return unauthorized;
-		case 404:
-		case 405: return "This daemon has no update API. Upgrade it on the host.";
 		case 426: return incompatible;
 		case 503: return "Update service unavailable. Check the daemon on the host.";
 		default: return unavailable;
@@ -63,7 +61,7 @@ function valid(status: UpdateStatus) {
 		(status.forced === undefined || typeof status.forced === "boolean") &&
 		(status.canCancel === undefined || typeof status.canCancel === "boolean") &&
 		typeof status.autoUpdateWhenIdle === "boolean" && typeof status.automatic === "boolean" &&
-		(status.checkState === undefined || ["idle", "checking"].includes(status.checkState)) &&
+		["idle", "checking"].includes(status.checkState) &&
 		[status.nextCheckAt, status.waitingSince, status.decisionAt, status.hostTime, status.idleCheckedAt, status.nextIdleRetryAt]
 			.every(value => value === undefined || Number.isFinite(value)) &&
 		(status.blockers === undefined || Array.isArray(status.blockers) && status.blockers.every(validBlocker)) &&
@@ -207,7 +205,7 @@ export class DaemonUpdates {
 					return;
 				}
 				this.fail(failure(response.status));
-				if ([401, 403, 404, 405, 426].includes(response.status)) delay = 300_000;
+				if ([401, 403, 426].includes(response.status)) delay = 300_000;
 				return;
 			}
 			if (!data || data.hostId !== this.hostId || !valid(data)) {

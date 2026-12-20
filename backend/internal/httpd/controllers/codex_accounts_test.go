@@ -146,7 +146,7 @@ func TestCodexAccountRoutesExposeSafeCachedAndEnsureShapes(t *testing.T) {
 	fixture := codexAccountsFixture()
 	fixture.CurrentSwitch = &domain.CodexAccountSwitch{
 		ID: "switch-1", SourceAccountID: "source-account", TargetAccountID: "target-account",
-		Phase: domain.CodexAccountSwitchRecoveryRequired,
+		Phase: domain.CodexAccountSwitchActivatingAccount,
 	}
 	fake := &fakeCodexAccounts{result: fixture}
 	srv := newCodexAccountServer(t, fake)
@@ -454,11 +454,11 @@ func TestCodexAccountSwitchRequiresIdempotencyAndRedactsPrivateIdentity(t *testi
 	}}
 	srv := newCodexAccountServer(t, fake)
 	defer srv.Close()
-	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/codex/account-switches", `{"targetAccountId":"target","expectedAccountRevision":3,"idempotencyKey":""}`)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/codex/account-switches", `{"targetAccountId":"target","idempotencyKey":""}`)
 	if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"IDEMPOTENCY_KEY_REQUIRED"`) {
 		t.Fatalf("missing key status=%d body=%s", status, body)
 	}
-	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/agents/codex/account-switches", `{"targetAccountId":"target","expectedAccountRevision":3,"idempotencyKey":"request-key"}`)
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/agents/codex/account-switches", `{"targetAccountId":"target","idempotencyKey":"request-key"}`)
 	text := string(body)
 	if status != http.StatusAccepted || fake.switchConfig.IdempotencyKey != "request-key" || strings.Contains(text, `"sessions"`) {
 		t.Fatalf("switch status=%d config=%#v body=%s", status, fake.switchConfig, body)

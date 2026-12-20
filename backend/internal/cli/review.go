@@ -63,7 +63,6 @@ type listReviewsResponse struct {
 // commit it covers.
 type triggerReviewResponse struct {
 	Requested         *domain.ReviewRequest `json:"requested,omitempty"`
-	Created           bool                  `json:"created"`
 	AutoInjectEnabled bool                  `json:"autoInjectEnabled"`
 	Runs              []reviewRun           `json:"runs"`
 	Reviews           []reviewState         `json:"reviews"`
@@ -459,12 +458,6 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	out := cmd.OutOrStdout()
 	if res.Requested != nil {
 		_, err := fmt.Fprintf(out, "review request %s: %s at %s (%s)\n", res.Requested.RequestID, res.Requested.ID, res.Requested.TargetSHA, res.Requested.Status)
-		return err
-	}
-	if !res.Created {
-		// Only reachable from an older daemon that ignores the same-commit
-		// policy; a current daemon answers 409 instead.
-		_, err := fmt.Fprintf(out, "reused the existing review for %s\n", session)
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "started a new review for %s\n", session); err != nil {

@@ -65,7 +65,7 @@ it.each(["sent", "failed", "unconfirmed", "unknown", "recorded"] as const)("rend
 	if (state === "failed") expect(within(row).getByText("Recipient locked")).toBeVisible();
 });
 
-it("never substitutes creation time for a missing receipt, and legacy missing state remains unknown", () => {
+it("never substitutes creation time for a missing receipt, and missing state remains unknown", () => {
 	const p = presentation("outgoing", "sent"); delete p.delivery.sentAt;
 	render(<><MessageRow id="outgoing" text="Check focus" createdAt={queuedAt} presentation={p} /><MessageRow id="old" text="Old message" /></>);
 	expect(screen.getByText("Time unavailable")).toBeVisible();
@@ -74,7 +74,7 @@ it("never substitutes creation time for a missing receipt, and legacy missing st
 	expect(screen.getByLabelText(/^Recorded /)).toHaveAttribute("datetime", queuedAt);
 });
 
-it("propagates legacy queue state through OriginMessage", () => {
+it("propagates queue state through OriginMessage", () => {
 	const item = message(); delete item.presentation; delete item.senderSessionId;
 	render(<OriginMessage message={item} queued sessionId="receiver" />);
 	expect(screen.getByRole("article", { name: /· Queued$/ })).toBeVisible();
@@ -175,7 +175,7 @@ it("retains a question omitted from the summary once, in ordinary text", () => {
 
 it.each(["worker_report", "agent_message", "work_result"])("does not borrow the sender identity for an outgoing %s with no recipient", (sourceKind) => {
 	const p = presentation("outgoing", "unconfirmed"); delete p.metadata!.recipient; p.metadata!.sourceKind = sourceKind;
-	render(<MessageRow id="missing-recipient" text="Checks passed" presentation={p} legacyIdentity={p.metadata!.sender} />);
+	render(<MessageRow id="missing-recipient" text="Checks passed" presentation={p} senderIdentity={p.metadata!.sender} />);
 	expect(screen.getByRole("article")).toHaveAccessibleName(`To ${sourceKind === "worker_report" ? "Project orchestrator" : "Recipient not recorded"} · Delivery unconfirmed`);
 	expect(screen.queryByRole("link", { name: "Keyboard review" })).toBeNull();
 });

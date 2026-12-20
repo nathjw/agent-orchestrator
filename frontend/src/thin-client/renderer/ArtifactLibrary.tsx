@@ -110,16 +110,14 @@ export function ArtifactLibrary({
 				);
 				cursor = data?.nextCursor;
 			} while (cursor);
-			// Some daemon versions omit additional agents from the session list.
+			// The session list excludes children. Fetch each task’s roster, including archived agents.
 			const children = await Promise.all(
 				sessions
 					.filter((session) => session.kind === "worker" && !session.taskParentId)
 					.map(async (parent) => {
-						const { data, error, response } = await client.GET("/api/v1/sessions/{sessionId}/task-agents", {
+						const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/task-agents", {
 							params: { path: { sessionId: parent.id } },
 						});
-						// Older hosts support project tabs but reject standalone rosters.
-						if (!parent.projectId && (response?.status === 404 || response?.status === 501 || error?.code === "TASK_REQUIRED")) return [];
 						if (error) throw new Error(error.message ?? "Unable to load task-agent artifacts.");
 						return (data?.agents ?? []).filter(
 							(agent) => agent.taskParentId === parent.id && (agent.projectId ?? "") === (parent.projectId ?? ""),

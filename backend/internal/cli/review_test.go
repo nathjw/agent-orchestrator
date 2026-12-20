@@ -453,24 +453,6 @@ func TestReviewRestartPostsTriggerCreated(t *testing.T) {
 	}
 }
 
-func TestReviewRestartPostsTriggerReused(t *testing.T) {
-	cfg := setReviewEnv(t)
-	// 200 with created:false means an existing run for the same commit was reused.
-	srv, capture := reviewServer(t, http.StatusOK, `{"created":false}`)
-	writeRunFileFor(t, cfg, srv)
-
-	out, errOut, err := executeCLI(t, aliveDeps(), "review", "restart", "mer-1")
-	if err != nil {
-		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
-	}
-	if capture.method != http.MethodPost || capture.path != "/api/v1/sessions/mer-1/reviews/trigger" {
-		t.Fatalf("request = %s %s", capture.method, capture.path)
-	}
-	if !strings.Contains(out, "reused the existing review for mer-1") {
-		t.Fatalf("stdout = %q, want the reused message", out)
-	}
-}
-
 func TestReviewRestartUsesSessionFlag(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{}`)

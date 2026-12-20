@@ -60,10 +60,10 @@ beforeEach(() => {
 	useWorkQueueDraftStore.setState({ drafts: {}, clearDraft: originalClearDraft });
 	saveWorkItemDefaults("host", settings);
 	mocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/work-queue") ? {
-		attachmentsSupported: true, autoMergeSupported: true, defaults: settings,
+		defaults: settings,
 		queue: { projectId: "project", running: false, revision: 1 },
 		lanes: [{ id: "lane", projectId: "project", name: "Main", position: 1024 }], items: [],
-	} : path === "/api/v1/settings" ? { workQueueDefaultsSupported: true } : { projects: [] } }));
+	} : path === "/api/v1/settings" ? { } : { projects: [] } }));
 });
 afterEach(() => {
 	cleanup(); mocks.history.destroy(); vi.restoreAllMocks(); localStorage.clear();

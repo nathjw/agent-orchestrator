@@ -455,7 +455,6 @@ describe("sessionWorkspaceReady", () => {
 	it("follows the daemon's published workspace, not the start state", () => {
 		expect(sessionWorkspaceReady({ workspacePublished: false })).toBe(false);
 		expect(sessionWorkspaceReady({ workspacePublished: true })).toBe(true);
-		// An older daemon that does not report it.
-		expect(sessionWorkspaceReady({})).toBe(true);
+		expect(sessionWorkspaceReady({})).toBe(false);
 	});
 });

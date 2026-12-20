@@ -542,11 +542,11 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
 			const tail = toSnapshot(wire);
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
-			// An older daemon ignores afterSequence and answers with a whole live page.
-			const merged = wire.afterSequence === floor && current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
+			if (wire.afterSequence !== floor) throw new Error("Conversation tail cursor mismatch");
+			const merged = current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
 			// A truncated tail already is the newest bounded page. Reading it again
 			// cannot recover the omitted sources; reconcile their ranges below.
-			latest = merged ?? (wire.afterSequence && !tail.hasMoreBefore ? await fetchConversationPage(sessionId, hostId) : tail);
+			latest = merged ?? (!tail.hasMoreBefore ? await fetchConversationPage(sessionId, hostId) : tail);
 		} else {
 			latest = await fetchConversationPage(sessionId, hostId);
 		}
@@ -2038,8 +2038,6 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		goal: wire.goal,
 		continueTurnId: wire.continueTurnId,
 		conversationId: wire.conversationId,
-		supportsFileReferences: wire.supportsFileReferences,
-	supportsMarkdownAnnotations: wire.supportsMarkdownAnnotations,
 		sessionId: wire.sessionId,
 		harness: wire.harness ?? "",
 		mode: wire.mode as SessionMode,

@@ -92,7 +92,7 @@ describe("shared review eligibility helpers", () => {
 		expect(reviewHasLiveActivity(running, "idle", true)).toBe(false);
 		expect(reviewHasLiveActivity(running, "waiting_input", true)).toBe(false);
 		expect(reviewHasLiveActivity(running, "exited", true)).toBe(false);
-		expect(reviewHasLiveActivity(running, undefined, true)).toBe(true);
+		expect(reviewHasLiveActivity(running, undefined, true)).toBe(false);
 		expect(reviewHasLiveActivity(running, "active", false)).toBe(false);
 	});
 

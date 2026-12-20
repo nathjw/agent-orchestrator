@@ -44,10 +44,8 @@ type nativeLine struct {
 }
 
 // nativeFormat is the version of what the native readers extract. It is
-// recorded on each native source; a source read by an older version is reset
-// and read again from the start, because a native cursor is a byte offset and
-// would otherwise never revisit text an older reader skipped. Bump it when
-// the documents a transcript produces change.
+// recorded on each source. Changing the format invalidates byte offsets and
+// requires a full reread to index every document.
 //
 // v6: a Codex rollout keeps the turns written before its item stream began, and
 // an item record is recognised by its type; sources an earlier reader switched

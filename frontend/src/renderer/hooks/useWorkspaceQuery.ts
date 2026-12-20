@@ -18,7 +18,6 @@ import {
 	type PullRequestFacts,
 	type SessionArtifact,
 	toAgentProvider,
-	toKanbanColumn,
 	toProjectKind,
 	toSessionActivity,
 	toSessionStatus,
@@ -71,13 +70,10 @@ export function toWorkspaceSession(
 	const statusReadiness = session.statusReadiness ?? "ready";
 	const status = statusReadiness === "ready" ? toSessionStatus(session.status, session.isTerminated) : "unknown";
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
-	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
 	const activity = statusReadiness === "ready" ? toSessionActivity(session.activity) : undefined;
-	if (statusReadiness === "ready" && (!activity || activity.state === "unknown")) {
-	}
 	return {
 		id: session.id,
- taskType: session.taskType,
+		taskType: session.taskType,
 		taskLifecycle: session.taskLifecycle,
 		taskOperationId: session.taskOperationId,
 		taskGroupId: session.taskGroupId,
@@ -111,11 +107,11 @@ export function toWorkspaceSession(
 		branch: session.branch || undefined,
 		status,
 		scmStatus,
-		kanbanColumn,
-		displayStatus: session.displayStatus || undefined,
+		kanbanColumn: session.kanbanColumn,
+		displayStatus: session.displayStatus,
 		statusReadiness,
 		provisionState: session.provisionState,
-		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
+		workspacePublished: session.workspacePublished,
 		provisionError: session.provisionError || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,

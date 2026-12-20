@@ -6,7 +6,6 @@ import {
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
-import { toKanbanColumn } from "@aoagents/product-ui";
 import { appI18n } from "../i18n";
 
 // Instant motion updates so height tweens do not leave tests waiting on timers.
@@ -477,6 +476,7 @@ describe("SessionsBoard", () => {
 							provider: "claude-code",
 							branch: "ao/radic-5",
 							status: "idle",
+							displayStatus: "Idle",
 							activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" },
 							updatedAt: "2026-01-01T00:00:00Z",
 							prs: [],
@@ -508,6 +508,7 @@ describe("SessionsBoard", () => {
 						id: "s-active",
 						title: "active-card-task",
 						status: "working",
+						displayStatus: "Working",
 						activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" },
 					}),
 				]),
@@ -731,75 +732,6 @@ describe("SessionsBoard", () => {
 		expect(within(card).queryByText("Idle")).not.toBeInTheDocument();
 	});
 
-	it("styles legacy statuses from their status-implied Kanban columns", () => {
-		workspaceQueryMock.mockReturnValue({
-			data: [
-				{
-					id: "p1",
-					name: "radic",
-					path: "/tmp/radic",
-					sessions: [
-						{
-							id: "s0",
-							workspaceId: "p1",
-							workspaceName: "radic",
-							title: "idle-card-task",
-							provider: "claude-code",
-							branch: "ao/radic-5",
-							status: "idle",
-							activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" },
-							updatedAt: "2026-01-01T00:00:00Z",
-							prs: [],
-						},
-						{
-							id: "s1",
-							workspaceId: "p1",
-							workspaceName: "radic",
-							title: "no-signal-card-task",
-							provider: "claude-code",
-							branch: "ao/radic-6",
-							status: "no_signal",
-							activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" },
-							updatedAt: "2026-01-01T00:00:00Z",
-							prs: [],
-						},
-						{
-							id: "s2",
-							workspaceId: "p1",
-							workspaceName: "radic",
-							title: "draft-card-task",
-							provider: "claude-code",
-							branch: "ao/radic-7",
-							status: "draft",
-							activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" },
-							updatedAt: "2026-01-01T00:00:00Z",
-							prs: [],
-						},
-					],
-				},
-			],
-			isError: false,
-		});
-
-		renderBoard("p1");
-		const idleCard = screen.getByText("idle-card-task").closest('[data-testid="board-session-card"]') as HTMLElement;
-		const noSignalCard = screen.getByText("no-signal-card-task").closest('[data-testid="board-session-card"]') as HTMLElement;
-		const draftCard = screen.getByText("draft-card-task").closest('[data-testid="board-session-card"]') as HTMLElement;
-
-		expect(within(idleCard).getByText("Idle").parentElement).toHaveAttribute(
-			"data-kanban-column",
-			"building",
-		);
-		expect(within(noSignalCard).getByText("No signal").parentElement).toHaveAttribute(
-			"data-kanban-column",
-			"building",
-		);
-		expect(within(draftCard).getByText("Draft PR").parentElement).toHaveAttribute(
-			"data-kanban-column",
-			"validating",
-		);
-	});
-
 	it("places a no-signal display status alongside idle even with a review column", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
@@ -834,9 +766,7 @@ describe("SessionsBoard", () => {
 						provider: "codex",
 						branch: "ao/exited",
 						status: "exited",
-						// What the daemon derives for a worker with no PR, whatever its
-						// runtime status. Set explicitly so this covers the daemon path,
-						// not the older-daemon fallback.
+						displayStatus: "Exited",
 						kanbanColumn: "building",
 						activity: { state: "exited", lastActivityAt: "2026-01-01T00:00:00Z" },
 						updatedAt: "2026-01-01T00:00:00Z",
@@ -1561,7 +1491,7 @@ describe("SessionsBoard", () => {
 
 	it("keeps a live merged session in the ready lane and opens its card without restore", async () => {
 		workspaceQueryMock.mockReturnValue({
-			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
+			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" })])],
 			isError: false,
 			isSuccess: true,
 		});
@@ -1659,6 +1589,7 @@ describe("SessionsBoard", () => {
 							id: `s-${status}`,
 							kanbanColumn: "building",
 							status,
+							displayStatus: status === "ci_failed" ? "CI failing" : "Changes requested",
 							title: `${status} worker`,
 						}),
 					),
@@ -1689,37 +1620,6 @@ describe("SessionsBoard", () => {
 		expect(ordinaryCard).not.toHaveClass("animate-attention-card-pulse");
 	});
 
-	// Mixed-version upgrade: an older daemon sends no kanbanColumn at all. Cards
-	// must stay in the lanes their status already put them in, not pile into the
-	// leftmost one.
-	it("keeps an older daemon's sessions in their status-implied lanes", () => {
-		const legacy = (id: string, title: string, status: WorkspaceSession["status"]): WorkspaceSession => {
-			const session = boardSession({ id, title, status });
-			delete session.kanbanColumn;
-			return session;
-		};
-		workspaceQueryMock.mockReturnValue({
-			data: [
-				workspaceWithSessions([
-					legacy("s-ready", "legacy ready worker", "mergeable"),
-					legacy("s-action", "legacy action worker", "changes_requested"),
-					legacy("s-review", "legacy review worker", "review_pending"),
-					legacy("s-working", "legacy working worker", "working"),
-				]),
-			],
-			isError: false,
-			isSuccess: true,
-		});
-
-		renderBoard("p1");
-
-		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("legacy working worker")).toBeInTheDocument();
-		expect(within(lane("Validating sessions")).getByText("legacy review worker")).toBeInTheDocument();
-		expect(within(lane("In review sessions")).getByText("legacy action worker")).toBeInTheDocument();
-		expect(within(lane("Ready sessions")).getByText("legacy ready worker")).toBeInTheDocument();
-	});
-
 	it("orders the lanes building, validating, in review, then ready", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([boardSession({ id: "s-one", title: "worker one", status: "idle" })])],
@@ -1746,7 +1646,7 @@ describe("SessionsBoard", () => {
 					boardSession({ id: "s-action", title: "action worker", status: "needs_input" }),
 					boardSession({ id: "s-review", title: "review worker", status: "review_pending" }),
 					boardSession({ id: "s-ready", title: "ready worker", status: "mergeable" }),
-					boardSession({ id: "s-merged", title: "merged worker", status: "merged" }),
+					boardSession({ id: "s-merged", title: "merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" }),
 				]),
 			],
 			isError: false,
@@ -1768,7 +1668,7 @@ describe("SessionsBoard", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
-					boardSession({ id: "s-live-merged", title: "live merged worker", status: "merged" }),
+					boardSession({ id: "s-live-merged", title: "live merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" }),
 					terminatedSession({ id: "s-archived-merged", title: "archived merged worker", status: "merged" }),
 				]),
 			],
@@ -1809,7 +1709,7 @@ describe("SessionsBoard", () => {
 
 	it("returns focus to the archive control after backing out of the confirm", async () => {
 		workspaceQueryMock.mockReturnValue({
-			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
+			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" })])],
 			isError: false,
 			isSuccess: true,
 		});
@@ -1829,7 +1729,7 @@ describe("SessionsBoard", () => {
 
 	it("closes the card's archive confirm on the first Escape", async () => {
 		workspaceQueryMock.mockReturnValue({
-			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
+			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" })])],
 			isError: false,
 			isSuccess: true,
 		});
@@ -1844,7 +1744,7 @@ describe("SessionsBoard", () => {
 
 	it("terminates a live merged session from its card without opening the session", async () => {
 		workspaceQueryMock.mockReturnValue({
-			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
+			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" })])],
 			isError: false,
 			isSuccess: true,
 		});
@@ -1878,7 +1778,7 @@ describe("SessionsBoard", () => {
 			data: [
 				workspaceWithSessions([
 					boardSession({ id: "s-one", title: "worker one", status: "working" }),
-					boardSession({ id: "s-two", title: "worker two", status: "merged" }),
+					boardSession({ id: "s-two", title: "worker two", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" }),
 				]),
 			],
 			isError: false,
@@ -1903,7 +1803,7 @@ describe("SessionsBoard", () => {
 	it("keeps the merged-card confirmation dismissed and surfaces termination failures", async () => {
 		postMock.mockResolvedValueOnce({ error: { message: "runtime failed" }, response: { status: 500 } });
 		workspaceQueryMock.mockReturnValue({
-			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged" })])],
+			data: [workspaceWithSessions([boardSession({ id: "s-merged", title: "merged worker", status: "merged", kanbanColumn: "ready", displayStatus: "Merged" })])],
 			isError: false,
 			isSuccess: true,
 		});
@@ -2151,7 +2051,8 @@ function boardSession(
 		workspaceName: "radic",
 		provider: "claude-code",
 		branch: `ao/${overrides.id}`,
-		kanbanColumn: toKanbanColumn(undefined, overrides.status),
+		kanbanColumn: "building",
+		displayStatus: "Idle",
 		updatedAt: "2026-01-01T00:00:00Z",
 		prs: [],
 		...overrides,

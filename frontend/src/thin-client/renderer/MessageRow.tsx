@@ -19,8 +19,7 @@ export interface MessageRowProps {
 	/** Batch receipt, explicitly separate from this report's own unknown delivery. */
 	carrierDelivery?: MessagePresentation["delivery"];
 	pendingDelivery?: boolean;
-	legacyIdentity?: MessageIdentity;
-	/** Older hosts: queue/progress are positive evidence; absence proves nothing. */
+	senderIdentity?: MessageIdentity;
 	queued?: boolean;
 	progress?: boolean;
 	createdAt?: string;
@@ -30,7 +29,7 @@ export interface MessageRowProps {
 	children?: ReactNode;
 	notice?: ReactNode;
  intentContent?: IntentContent;
- legacyState?: string;
+ reportState?: string;
  superseded?: boolean;
  actions?: ReactNode;
 }
@@ -45,8 +44,7 @@ export function MessageRow(props: MessageRowProps) {
 	const p = props.presentation;
 	const outgoing = p?.direction === "outgoing";
 	const metadata = p?.metadata;
-	// Legacy report identity describes the author, never an outgoing recipient.
-	const identity = outgoing ? metadata?.recipient : metadata?.subject ?? metadata?.sender ?? metadata?.emitter ?? props.legacyIdentity;
+	const identity = outgoing ? metadata?.recipient : metadata?.subject ?? metadata?.sender ?? metadata?.emitter ?? props.senderIdentity;
 	const candidates = identity?.sessionId ? workspaces.filter((workspace) => !identity.projectId || workspace.id === identity.projectId)
 		.flatMap((workspace) => workspace.sessions.filter((session) => session.id === identity.sessionId)) : [];
 	const session = candidates.length === 1 ? candidates[0] : undefined;
@@ -67,7 +65,7 @@ export function MessageRow(props: MessageRowProps) {
 	const intentKeys = { request: "request", guidance: "guidance", decision_request: "decision", answer: "answer", progress: "progress", report: "report", response_result: "result", combined_result: "combined", task_start_request: "taskStart", workflow_followup: "followup" } as const;
 	const intentKey = Object.hasOwn(intentKeys, intent) ? intentKeys[intent as keyof typeof intentKeys] : "message";
 	const label = `${direction} ${name} · ${status}`;
-	const specialized = props.intentContent ?? (props.progress && !metadata ? { text: props.text } : messageIntent(props.text, metadata, props.legacyState));
+	const specialized = props.intentContent ?? messageIntent(props.text, metadata, props.reportState);
 	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !confirming && !batch) || intent === "decision_request";
 	const text = props.text;
 	// Questions stay visible even when a sender supplied a less useful summary.
@@ -147,10 +145,8 @@ export function MessageRow(props: MessageRowProps) {
 			{specialized.explanation && <p className="text-xs text-muted-foreground">{t(specialized.explanation)}</p>}
 			{props.superseded && <p className="text-xs text-muted-foreground">{t("chat.intent.superseded")}</p>}
 			{specialized.children?.filter(child => child.outcome !== "completed").map(child => <p key={child.requestId} className="text-status-needs-you">{t("chat.intent.childIssue", { outcome: child.outcome || t("chat.intent.outcomeUnknown") })}</p>)}
-			{specialized.childIssues?.map(issue => <p key={issue} className="text-status-needs-you">{issue}</p>)}
 			<div data-message-attachments className="space-y-2 empty:hidden">
 				{specialized.artifacts?.map(artifact => <div key={artifact.href}><ChatMarkdown text={`[${artifact.path.replace(/[\[\]\\]/g, "\\$&")}](${artifact.href})`} safeOrigin /></div>)}
-				{specialized.artifactText && <ChatMarkdown text={specialized.artifactText} safeOrigin />}
 				{props.children}
 				{props.actions}
 			</div>
@@ -168,7 +164,7 @@ export function MessageRow(props: MessageRowProps) {
 					{specialized.requestId && <p>{t("chat.intent.exactResult")} <code>ao work result {specialized.requestId}</code></p>}
 					{specialized.children?.map(child => <p key={child.requestId}><code>ao work result {child.requestId}</code> · {child.outcome}</p>)}
 					<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{props.originalText ?? props.text}</pre>
-					<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, carrierDelivery: props.carrierDelivery, pendingDelivery: props.pendingDelivery, identity, reportState: props.legacyState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
+					<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, carrierDelivery: props.carrierDelivery, pendingDelivery: props.pendingDelivery, identity, reportState: props.reportState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
 				</div>
 			</details>
 		</div>

@@ -1528,12 +1528,6 @@ func TestSessionsAPI_ArtifactRawURLIsUnambiguousUnderWorkspaceCollision(t *testi
 	}
 }
 
-// TestSessionsAPI_PreviewFileWorkspaceFileWinsOverArtifactNamespaceCollision
-// covers the legacy /preview/files/* route directly: __ao_artifacts__/ is a
-// reserved marker AO prepends itself, but it was a valid workspace-relative
-// path before artifact previews existed. A real workspace file at that exact
-// literal path must still be served, not silently swapped for the artifact
-// directory's unrelated content.
 func TestSessionsAPI_PreviewFileWorkspaceFileWinsOverArtifactNamespaceCollision(t *testing.T) {
 	workspace := t.TempDir()
 	collidingPath := filepath.Join(workspace, "__ao_artifacts__", "index.html")
@@ -1555,9 +1549,6 @@ func TestSessionsAPI_PreviewFileWorkspaceFileWinsOverArtifactNamespaceCollision(
 	s.Metadata.ArtifactDir = artifactDir
 	svc.sessions["ao-1"] = s
 
-	// A second session with no colliding workspace file at that literal path,
-	// to positively confirm the artifact directory still serves normally when
-	// there is nothing to collide with.
 	noCollisionArtifactDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(noCollisionArtifactDir, "index.html"), []byte("artifact content"), 0o644); err != nil {
 		t.Fatalf("write artifact file: %v", err)
@@ -1579,21 +1570,11 @@ func TestSessionsAPI_PreviewFileWorkspaceFileWinsOverArtifactNamespaceCollision(
 	}
 
 	noCollisionBody, noCollisionStatus, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-2/preview/files/__ao_artifacts__/index.html", "")
-	if noCollisionStatus != http.StatusOK {
-		t.Fatalf("GET non-colliding artifact preview = %d, want 200; body=%s", noCollisionStatus, noCollisionBody)
-	}
-	if !bytes.Contains(noCollisionBody, []byte("artifact content")) {
-		t.Fatalf("served body = %q, want artifact directory content", noCollisionBody)
+	if noCollisionStatus != http.StatusNotFound || bytes.Contains(noCollisionBody, []byte("artifact content")) {
+		t.Fatalf("workspace preview escaped its root: %d %s", noCollisionStatus, noCollisionBody)
 	}
 }
 
-// TestSessionsAPI_PreviewOriginWorkspaceFileWinsOverArtifactNamespaceCollision
-// covers the same __ao_artifacts__/ namespace collision as the legacy-route
-// test above, but on the isolated-origin PreviewOrigin route — the primary
-// Browser route the desktop app actually uses. A stored preview URL pointing
-// at that literal path must resolve to the real workspace file that existed
-// there before artifact previews did, not to the unrelated artifact
-// directory content.
 func TestSessionsAPI_PreviewOriginWorkspaceFileWinsOverArtifactNamespaceCollision(t *testing.T) {
 	workspace := t.TempDir()
 	collidingPath := filepath.Join(workspace, "__ao_artifacts__", "index.html")
@@ -1632,15 +1613,6 @@ func TestSessionsAPI_PreviewOriginWorkspaceFileWinsOverArtifactNamespaceCollisio
 	}
 }
 
-// TestSessionsAPI_PreviewOriginArtifactLinkRequestPathWorkspaceFileWins covers
-// the fast path in previewOriginEntry that decodes __ao_artifacts__/ directly
-// from the incoming request path (added for the Summary panel's artifact
-// links, which are built via previewutil.FileURL and navigated to directly —
-// independent of any stored session.Metadata.PreviewURL). The sibling test
-// above only exercises requestPath "/" against a stored PreviewURL and does
-// not reach this fast path at all, so it could not have caught this: a real
-// workspace file at the literal requested __ao_artifacts__/ path must still
-// win over the artifact directory here too.
 func TestSessionsAPI_PreviewOriginArtifactLinkRequestPathWorkspaceFileWins(t *testing.T) {
 	workspace := t.TempDir()
 	collidingPath := filepath.Join(workspace, "__ao_artifacts__", "index.html")
@@ -2542,8 +2514,6 @@ func TestSessionsAPI_GetWorkspaceManifestOmitsUnchangedInventory(t *testing.T) {
 	if len(got.Sections.Uncommitted) != 1 || got.Sections.Uncommitted[0].Path != "README.md" {
 		t.Fatalf("manifest uncommitted section = %+v, want README.md", got.Sections.Uncommitted)
 	}
-	// Empty sections still serialize as arrays, so a missing uncommitted key
-	// can only mean an older daemon.
 	if !strings.Contains(string(body), `"staged":[]`) {
 		t.Fatalf("manifest body = %s, want empty sections as arrays", body)
 	}
@@ -4004,7 +3974,7 @@ func TestSessionsAPI_SourceSelectorCannotFallBackToLiveFiles(t *testing.T) {
 	}
 }
 
-func TestSessionsAPI_LegacyPreviewDocumentsHaveNoAPIOrigin(t *testing.T) {
+func TestSessionsAPI_APIPreviewDocumentsHaveNoAPIOrigin(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"index.html", "report.md", "image.svg", "asset.js"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("<script>window.preview=true</script>"), 0600); err != nil {

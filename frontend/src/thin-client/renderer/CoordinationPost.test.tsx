@@ -3,7 +3,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CoordinationPost } from "./CoordinationPost";
-import { readCompletionPost, readQueuePost } from "./coordination-post";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { ChatLinkProvider } from "../../renderer/components/chat/ChatMarkdown";
 import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
@@ -17,7 +16,6 @@ import type { WorkspaceSummary } from "../../renderer/types/workspace";
 const createdAt = "2026-11-27T00:00:00Z";
 const requestId = "agent-orchestrator-27-analysis-3e134c71-86fa-469a-b23b-f6b46bd3c155";
 const footer = "No acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work.";
-const queueStart = "[AO project work queue] Start the saved work item by running this exact command once:\n'/home/daemon build/ao' work-queue launch wq-12 --attempt attempt-123456789\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.";
 const queueAttention = "[AO project work queue: needs attention]\nItem wq-12, existing lead proj-7: Queue workflow needs attention: review feedback still needs addressing.\nA completed prompt is not a completed queue workflow. Use this executable even if PATH has an older ao:\n'/home/daemon build/ao' work-queue inspect wq-12\nThen guide this lead with:\n'/home/daemon build/ao' work-queue message wq-12 --request-id followup-boundary-12345 --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction. Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.";
 function receipt(outcome = "completed", joined = false, response = "The accessibility check passed. Keyboard navigation works.") {
 	return [
@@ -33,88 +31,6 @@ function receipt(outcome = "completed", joined = false, response = "The accessib
 
 afterEach(() => { vi.restoreAllMocks(); cleanup(); vi.unstubAllEnvs(); });
 
-it("shows a queued resume without claiming the lead already resumed", () => {
-	const text = "[AO resume: checkpoint-1]\nCheckpoint: Before publication\nReason: Wait for a decision\nContinue from this checkpoint. Publish the change.";
-	const view = render(<CoordinationPost text={text} createdAt={createdAt} queued />);
-	expect(screen.getByText("Resume requested")).toBeVisible();
-	expect(screen.queryByText("Resumed")).not.toBeInTheDocument();
-	view.rerender(<CoordinationPost text={text} createdAt={createdAt} />);
-	expect(screen.getByText("Resume requested")).toBeVisible();
-});
-
-it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("reads the recorded %s outcome without claiming task completion", (outcome) => {
-	expect(readCompletionPost(receipt(outcome))).toMatchObject({ requestId, sessionId: "proj-7", outcome, joined: false, body: "The accessibility check passed. Keyboard navigation works." });
-});
-
-it("preserves failed child facts, multiline details and content resembling metadata", () => {
-	const text = receipt("failed", true, "Read exact final result: prose from the agent\nArtifact: prose stays in the response").replace("Provider disconnected", "Provider disconnected\nRetry after reconnecting");
-	expect(readCompletionPost(text)).toMatchObject({ joined: true, issue: "Provider disconnected\nRetry after reconnecting", childIssues: ["Child child-request: failed (proj-8)"], body: "Read exact final result: prose from the agent\nArtifact: prose stays in the response" });
-});
-
-it.each([
-	"A human wrote [AO completion] Request abc",
-	receipt().replace("Requested turn outcome:", "New outcome field:"),
-	receipt().replace(footer, "A future footer"),
-	receipt().replace("Artifact: [report.md]", "New field: [report.md]"),
-])("leaves unknown or partial envelopes as ordinary text", (text) => {
-	expect(readCompletionPost(text)).toBeUndefined();
-});
-
-it("leads with the result, keeps identifiers collapsed and offers the artifact", async () => {
-	render(<CoordinationPost text={receipt()} createdAt={createdAt} name="Accessibility review" sessionId="proj-7" projectId="proj" />);
-	const card = screen.getByRole("article", { name: "From Accessibility review · Delivery unknown" });
-	expect(within(card).getAllByText("The accessibility check passed. Keyboard navigation works.")[0]).toBeVisible();
-	expect(within(card).getByText(/wider task or PR may still need work/)).toBeVisible();
-	expect(within(card).getByRole("link", { name: "Accessibility review" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
-	expect(within(card).getAllByRole("link", { name: "report.md" })[0]).toHaveAttribute("href", "ao://sessions/proj/proj-7/artifacts/report.md");
-	const raw = card.querySelector("pre")!;
-	expect(raw).toHaveTextContent(requestId);
-	expect(raw).not.toBeVisible();
-	await userEvent.click(within(card).getByText("Details"));
-	expect(raw).not.toBeVisible();
-	await userEvent.click(within(card).getByText("Diagnostics"));
-	expect(raw).toBeVisible();
-	expect(raw.textContent).toBe(receipt());
-});
-
-it.each([
-	["failed", "Response failed"], ["interrupted", "Response interrupted"],
-	["cancelled", "Request cancelled"], ["delivery_unknown", "Response delivery unconfirmed"],
-	["future_status", "Outcome unavailable"],
-	["constructor", "Outcome unavailable"], ["toString", "Outcome unavailable"],
-])("presents %s without a success label, including a missing response", (outcome, label) => {
-	render(<CoordinationPost text={receipt(outcome, false, "")} createdAt={createdAt} />);
-	expect(screen.getByText(label)).toBeVisible();
- expect(screen.getByRole("article")).toHaveAccessibleName("From proj-7 · Delivery unknown");
-	expect(screen.getByText("No response text was included in this notice.")).toBeVisible();
-	expect(screen.queryByText("Response finished")).not.toBeInTheDocument();
-});
-
-it("keeps unsuccessful contributions visible even when a synthesis response finished", () => {
-	render(<CoordinationPost text={receipt("completed", true)} createdAt={createdAt} />);
-	expect(screen.getByText("Response finished")).toBeVisible();
-	expect(screen.getByText("Child child-request: failed (proj-8)")).toBeVisible();
-});
-
-it.each([
-	["Task start requested", queueStart], ["Follow-up", queueAttention],
-])("presents %s with commands retained in details", (label, text) => {
-	render(<CoordinationPost text={text} createdAt={createdAt} />);
-	expect(screen.getByText(label)).toBeVisible();
-	expect(document.querySelector("pre")?.textContent).toBe(text);
-	expect(document.querySelector("pre")).not.toBeVisible();
-	if (text === queueStart) expect(screen.getByText(/does not confirm the task has started/)).toBeVisible();
-	else expect(screen.getAllByText("Review feedback still needs addressing.")[0]).toBeVisible();
-});
-
-it.each([
-	queueStart.replace("--attempt", "--future-option"), queueStart + "\nAdditional field",
-	queueAttention.replace("work-queue inspect wq-12", "work-queue inspect wq-other"),
-	queueAttention.replace("Then guide this lead with:", "New instructions:"),
-])("leaves unfamiliar queue envelopes intact", (text) => {
-	expect(readQueuePost(text)).toBeUndefined();
-});
-
 it("keeps long content readable on demand and avoids automatic external images", async () => {
 	vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 200 : 0; });
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 40 : 0; });
@@ -126,7 +42,7 @@ it("keeps long content readable on demand and avoids automatic external images",
 });
 
 it("renders an agent's robot marker as the card icon while retaining the recorded text", () => {
-	render(<CoordinationPost text={`:robot: ${receipt()}`} createdAt={createdAt} />);
+	render(<CoordinationPost sessionId="proj-7" text={`:robot: ${receipt()}`} createdAt={createdAt} />);
 	expect(screen.getByRole("article", { name: "From proj-7 · Delivery unknown" })).toBeVisible();
 	expect(document.querySelector("pre")?.textContent).toBe(`:robot: ${receipt()}`);
 });
@@ -143,6 +59,12 @@ it.each(["worker", "orchestrator"] as const)("uses the readable card in the %s c
 	renderChat(<ChatWorkspace snapshot={chat(message(`[from proj-7 "Accessibility review"] ${receipt()}`))} sessionRole={sessionRole} />);
 	expect(await screen.findByRole("article", { name: "From Accessibility review · Delivery unknown" })).toBeVisible();
 	expect(screen.getAllByTestId("message-row")).toHaveLength(1);
+});
+
+it("does not infer results from an envelope without producer metadata", () => {
+	render(<CoordinationPost text={receipt()} createdAt={createdAt} />);
+	expect(screen.getByRole("article", { name: "From Unknown agent · Delivery unknown" })).toBeVisible();
+	expect(screen.queryByText("Completed")).toBeNull();
 });
 
 it("keeps human text that resembles a callback in the human message", () => {

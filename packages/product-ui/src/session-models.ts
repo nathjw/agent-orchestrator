@@ -84,9 +84,8 @@ export const DISPLAY_STATUSES = [
 
 /**
  * The daemon's phrase for what is happening inside a session's
- * {@link KanbanColumn} right now. The wire value is already an English phrase
- * (the API's deliberate shape, so an old client can print it with no mapping
- * table); {@link isDisplayStatus} narrows it to this known set so
+ * {@link KanbanColumn} right now. The wire value is already an English phrase.
+ * {@link isDisplayStatus} narrows it to this known set so
  * `getDisplayStatusLabel` can look up a locale string instead of printing that
  * English text unconditionally.
  */

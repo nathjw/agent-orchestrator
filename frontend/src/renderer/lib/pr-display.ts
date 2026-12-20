@@ -89,9 +89,6 @@ export function prChecksUrl(pr: SessionPRSummary): string | undefined {
 	}
 }
 
-// Older daemons and cloud responses can omit the provider's explanation list.
-// Keep the display layer tolerant of that wire-format drift because the PR
-// card is rendered as soon as the inspector tab opens.
 function mergeReasons(pr: SessionPRSummary): string[] {
 	return pr.mergeability.reasons ?? [];
 }

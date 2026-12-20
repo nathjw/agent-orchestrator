@@ -23,7 +23,7 @@ type UpdateBlocker struct {
 	Omitted       int64
 }
 
-// UpdateReason preserves the compact reason understood by older clients.
+// UpdateReason summarizes the update decision.
 func UpdateReason(rows []UpdateBlocker) string {
 	if len(rows) == 0 {
 		return ""

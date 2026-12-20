@@ -37,21 +37,13 @@ export const shellTerminalsQueryKey = ["shell-terminals"] as const;
 export const shellTerminalsQueryKeyForHost = (hostId?: HostId) =>
 	hostId && hostId !== LOCAL_HOST ? ["remote-shell-terminals", hostId] as const : shellTerminalsQueryKey;
 
-function isLegacyDirectoryTitle(title: string, workingDir: string): boolean {
-	const parts = workingDir.split(/[\\/]/).filter(Boolean);
-	return parts.at(-1) === title;
-}
-
 export function toShellTerminal(t: components["schemas"]["ShellTerminalResponse"], hostId?: HostId): ShellTerminal {
-	const title = isLegacyDirectoryTitle(t.title, t.workingDir) ? "Terminal" : t.title;
 	return {
 		handleId: t.handleId,
 		projectId: t.projectId,
 		sessionId: t.sessionId,
 		workingDir: t.workingDir,
-		// Shell tabs used to be named after their initial directory. Normalize
-		// those persisted legacy labels so existing tabs adopt the new idle state.
-		title: title === "Terminal" ? "Terminal 1" : title,
+		title: t.title === "Terminal" ? "Terminal 1" : t.title,
 		...(t.terminalTitle ? { terminalTitle: t.terminalTitle } : {}),
 		createdAt: t.createdAt,
 		...(hostId && hostId !== LOCAL_HOST ? { hostId } : {}),
@@ -204,8 +196,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
 		// The new tab opens in the pane the user is looking at, so send that
 		// pane's grid: the daemon starts the shell now, while this tab mounts
-		// xterm, at the width the tab will show. Without a known grid (or on a
-		// daemon that predates cols/rows) the shell waits for this renderer to
+		// xterm, at the width the tab will show. Without a known grid,
+		// the shell waits for this renderer to
 		// attach with its measured grid, so the first prompt is still laid out
 		// for the right width.
 		const body: components["schemas"]["OpenShellTerminalRequest"] = { startOnAttach: true };

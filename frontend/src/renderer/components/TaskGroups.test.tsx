@@ -109,14 +109,14 @@ it("fences inspector moves and clear on the selected root and exposes conflicts"
   }
 });
 
-it("keeps unsupported hosts ungrouped", async () => {
+it("offers retry when loading groups fails", async () => {
   api.GET.mockResolvedValue({ error: {}, response: { status: 404 } });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TaskGroupPicker {...props} onChange={vi.fn()} />
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(api.GET).toHaveBeenCalled());
+  expect(await screen.findByRole("button", { name: "Retry loading groups" })).toBeVisible();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(api.PUT).not.toHaveBeenCalled();
 });

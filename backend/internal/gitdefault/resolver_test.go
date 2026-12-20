@@ -3,7 +3,6 @@ package gitdefault
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,38 +81,6 @@ func TestResolveUsesBranchAORecordedAtInitialization(t *testing.T) {
 	}
 	if resolution.Branch != "main" || resolution.Ref != "refs/heads/main" || resolution.Source != SourceAOInitialized {
 		t.Fatalf("resolution = %#v, want AO-initialized main", resolution)
-	}
-}
-
-func TestResolveBackfillsLegacyAOInitializedRepository(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		author  string
-		email   string
-		subject string
-	}{
-		{name: "initialized folder", author: "Agent Orchestrator", email: "ao@example.com", subject: legacyInitialCommitSubject},
-		{name: "workspace root", author: "Developer", email: "developer@example.com", subject: legacyWorkspaceCommitSubject},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := filepath.Join(t.TempDir(), "repo")
-			run(t, "git", "init", "-b", legacyDefaultBranch, repo)
-			runGit(t, repo, "config", "user.name", tc.author)
-			runGit(t, repo, "config", "user.email", tc.email)
-			runGit(t, repo, "commit", "--allow-empty", "-m", tc.subject)
-			runGit(t, repo, "switch", "-c", "feature/temporary")
-
-			resolution, err := New("", nil).Resolve(context.Background(), context.Background(), repo)
-			if err != nil {
-				t.Fatalf("Resolve legacy repository: %v", err)
-			}
-			if resolution.Branch != legacyDefaultBranch || resolution.Ref != "refs/heads/main" || resolution.Source != SourceAOInitialized {
-				t.Fatalf("resolution = %#v, want backfilled AO main", resolution)
-			}
-			if got := gitOutput(t, repo, "config", "--local", "--get", ManagedDefaultConfigKey); got != legacyDefaultBranch {
-				t.Fatalf("backfilled marker = %q, want %q", got, legacyDefaultBranch)
-			}
-		})
 	}
 }
 
@@ -225,39 +192,33 @@ func run(t *testing.T, binary string, args ...string) {
 }
 
 func TestResolveAOInitializedEmptyCloneBeforeAndAfterFirstPush(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprint("legacy=", legacy), func(t *testing.T) {
-			ctx := context.Background()
-			origin := filepath.Join(t.TempDir(), "empty.git")
-			run(t, "git", "init", "--bare", "-b", "main", origin)
-			repo := filepath.Join(t.TempDir(), "clone")
-			run(t, "git", "clone", origin, repo)
-			configureGit(t, repo)
-			runGit(t, repo, "-c", "user.name=Agent Orchestrator", "commit", "--allow-empty", "-m", "initial commit")
-			if !legacy {
-				runGit(t, repo, "config", "--local", ManagedDefaultConfigKey, "main")
-			}
-			runGit(t, repo, "switch", "-c", "feature/work")
-			resolver := New("", nil)
-			for _, inspect := range []bool{true, false} {
-				var got Resolution
-				var err error
-				if inspect {
-					got, err = resolver.Inspect(ctx, repo)
-				} else {
-					got, err = resolver.Resolve(ctx, ctx, repo)
-				}
-				if err != nil || got.Ref != "refs/heads/main" || got.Source != SourceAOInitialized {
-					t.Fatalf("before first push (inspect=%v): %#v, %v", inspect, got, err)
-				}
-			}
-			runGit(t, repo, "push", "origin", "main:trunk")
-			runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
-			got, err := resolver.Resolve(ctx, ctx, repo)
-			if err != nil || got.Branch != "trunk" || got.Source != SourceLiveRemoteHead {
-				t.Fatalf("after first push: %#v, %v", got, err)
-			}
-		})
+	ctx := context.Background()
+	origin := filepath.Join(t.TempDir(), "empty.git")
+	run(t, "git", "init", "--bare", "-b", "main", origin)
+	repo := filepath.Join(t.TempDir(), "clone")
+	run(t, "git", "clone", origin, repo)
+	configureGit(t, repo)
+	runGit(t, repo, "-c", "user.name=Agent Orchestrator", "commit", "--allow-empty", "-m", "initial commit")
+	runGit(t, repo, "config", "--local", ManagedDefaultConfigKey, "main")
+	runGit(t, repo, "switch", "-c", "feature/work")
+	resolver := New("", nil)
+	for _, inspect := range []bool{true, false} {
+		var got Resolution
+		var err error
+		if inspect {
+			got, err = resolver.Inspect(ctx, repo)
+		} else {
+			got, err = resolver.Resolve(ctx, ctx, repo)
+		}
+		if err != nil || got.Ref != "refs/heads/main" || got.Source != SourceAOInitialized {
+			t.Fatalf("before first push (inspect=%v): %#v, %v", inspect, got, err)
+		}
+	}
+	runGit(t, repo, "push", "origin", "main:trunk")
+	runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	got, err := resolver.Resolve(ctx, ctx, repo)
+	if err != nil || got.Branch != "trunk" || got.Source != SourceLiveRemoteHead {
+		t.Fatalf("after first push: %#v, %v", got, err)
 	}
 }
 

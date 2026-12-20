@@ -14,11 +14,8 @@ export function Archive({ hostId, hostLabel, connected }: { hostId: string; host
 	const [query, setQuery] = useState("");
 	const key = ["thin-archived-projects", hostId];
 	const projects = useQuery({ queryKey: key, enabled: connected, retry: false, queryFn: async () => {
-		const { data, error, response } = await clientForHost(hostId).GET("/api/v1/projects/archived");
-		if (error) {
-			if (response.status === 404 || response.status === 501) throw new Error("This daemon needs the latest private bundle to list and restore archived projects.", { cause: apiErrorException(error) });
-			throw apiErrorException(error);
-		}
+		const { data, error } = await clientForHost(hostId).GET("/api/v1/projects/archived");
+		if (error) throw apiErrorException(error);
 		return data?.projects ?? [];
 	} });
 	const restore = useMutation({ mutationFn: async (id: string) => {

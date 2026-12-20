@@ -11,9 +11,6 @@ func TestDraftItemsStayEditableAndDoNotBlockTheirLane(t *testing.T) {
 	s, _, rt := fixture(t)
 	var conflict *apierr.Error
 	v := view(t, s)
-	if !v.DraftSupported {
-		t.Fatal("draft capability missing")
-	}
 	draft := true
 	in := ItemInput{ClientRequestID: "draft", LaneID: v.Lanes[0].ID, Title: "Plan first", Prompt: "Draft brief", Draft: &draft}
 	i, err := s.Create(t.Context(), "p", in)
@@ -30,7 +27,7 @@ func TestDraftItemsStayEditableAndDoNotBlockTheirLane(t *testing.T) {
 	if !view(t, s).Items[0].Draft {
 		t.Fatal("list lost draft")
 	}
-	// Older clients that omit Draft must leave a saved draft held.
+	// Omitting Draft must leave a saved draft held.
 	in.Revision = i.Revision
 	in.Prompt = "Edited draft brief"
 	i, err = s.Edit(t.Context(), "p", i.ID, in)

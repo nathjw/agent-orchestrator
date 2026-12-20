@@ -1,10 +1,7 @@
 # Conversation message presentation v1
 
-Messaging 3/6 adds optional `presentation` to existing conversation `messages`
-and `activities`. Existing fields, ordering, page cursors, active-branch filtering
-and routes remain compatible. The renderer carries the object through snapshot,
-tail and page merging; this slice does not change Chat cards. Older hosts omit it;
-older clients ignore it. Absence is not evidence of a human or an agent message.
+Conversation `messages` and `activities` can include a `presentation` object.
+The renderer preserves it through snapshot, tail and page merging.
 Unknown metadata versions/source kinds have no presentation; original text and
 metadata remain available. Never classify a message by prose or `role=user` alone.
 
@@ -37,7 +34,7 @@ reference fields on existing rows instead of repeating potentially large bodies:
 `embedded=true` means report context rode a human prompt. Do not label the human's
 question as the report author's text. This also applies when promotion replaces
 the human carrier with an accepted steer activity; its human content reference is
-omitted. Legacy report carriers without source metadata expose no report text
+omitted. Report carriers without source metadata expose no report text
 and set `reportsTruncated` instead of borrowing human text. `reports` contains retained report texts and
 ordered artifact/PR references keyed by report ID; authors remain in metadata
 sources. Report batching may coalesce duplicate or superseded text. These retained
@@ -111,7 +108,7 @@ Overlong references are omitted rather than converted into incorrect links. Full
 remain available for explicit Details inspection. Text is bounded by the existing
 report contract; message/activity full text is reused rather than copied.
 
-## Compact Chat row (Messaging 4/6)
+## Compact Chat row
 
 The thin renderer adopts v1 direct `agent_message` / `agent_progress` inputs and
 all structured outgoing activities. `MessageItemRow` adapts their retained text,
@@ -123,9 +120,6 @@ relabels its human carrier. Unsupported presentations retain the existing histor
 `MessageRow` is presentation-only. Its props are a stable source `id`, useful
 `text`, `originalText`, optional `presentation`, retained `content`/`envelope`,
 bounded visible `diagnostic`, optional urgent `notice`, and attachment `children`.
-For old hosts, `legacyIdentity`, positive `queued`/`progress` flags and `createdAt`
-provide conservative fallback: queue and passive recording have times; missing
-state is unknown, never processed. Structured facts always take precedence.
 Outgoing rows never display recipient processing times. Known states without
 exact times say “Time unavailable”. Questions and failure diagnostics remain
 outside Details even when the normal preview is clamped to two lines.
@@ -180,9 +174,8 @@ thin desktop against disposable data; `AO_THIN_SMOKE_MESSAGE_ROWS_BASELINE=1`
 captures the same cases on the base renderer. Install the separate checkout's
 own dependencies and package it first. The fixture covers desktop/narrow widths,
 light/dark themes, native Enter/Space disclosure controls and no prompt POSTs.
-No API/storage generation changes are required by this renderer-only slice.
 
-## Intent presentation (Messaging 5/6)
+## Intent presentation
 
 The thin client uses `MessageRow` for supported incoming specialized producers as
 well as outgoing rows. The header separates intent/result/report claim from the
@@ -196,9 +189,7 @@ Decision requests lead with exact question lines and a declared summary or first
 remaining context line, preserving full text in Details. Reports needing input or
 blocked reports retain their full cause/question outside the fold. Other previews
 use producer context, a declared summary, or original text clamped to two lines.
-Unknown versions/kinds/intents keep readable original text. New typed provenance
-wins over misleading envelope prefixes. Legacy completion/queue readers recognize
-only their exact known envelopes; evolved legacy envelopes remain ordinary prose.
+Unknown versions/kinds/intents keep readable original text. Producer metadata determines intent.
 
 Report carriers expand into top-level source rows with retained report texts and
 outputs; there is no Agent Reports disclosure in the thin client. A human carrier
@@ -214,14 +205,12 @@ rewrites duplicates in native history.
 Cooperative pause inputs use captured protocol facts; resume inputs say Resume
 requested, independent of queued/processed delivery. Timeline-only `agent.pause`
 activities use their existing structured fields and Recorded creation time, never
-Processed. Legacy resume envelopes prove only a request. Queue startup requests
+Processed. Queue startup requests
 and daemon-confirmed startup use distinct labels. Queue notices with progress
 intent still use their real input delivery: intent alone never implies passive
 recording. Existing protocol, stop/lock/archive gates and agent wakes are unchanged.
 
-Native/legacy limits: absent structured receipts remain unknown; unsupported
-versions and evolved envelopes retain raw text; report read limits and truncated
-outputs from Messaging 3 remain in force. Exact response commands are inspectable
+Absent receipts remain unknown. Messages without structured metadata display their original text. Exact response commands are inspectable
 in Details rather than new executable UI controls. No per-message request or
 polling was added. Full original content, metadata and commands remain inspectable.
 

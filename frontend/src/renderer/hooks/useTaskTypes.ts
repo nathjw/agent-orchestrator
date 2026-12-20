@@ -9,7 +9,7 @@ export const taskTypeLabels: Record<TaskType, string> = { get implementation() {
 export function useTaskTypes(hostId?: string, enabled = true) {
  return useQuery({queryKey:["task-types", hostId], enabled, retry:false, queryFn:async()=>{
   const {data,error} = await clientForSessionHost(hostId).GET("/api/v1/task-types");
-  if(error || !data?.types) throw new Error(appI18n.t("taskWorkflow.updateHost"));
+  if(error || !data?.types) throw new Error("Could not load task types.");
   return data.types;
  }});
 }

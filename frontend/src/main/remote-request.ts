@@ -107,8 +107,7 @@ function remoteUrl(entry: Pick<RemoteEntry, "url">, path: string): URL {
 }
 
 export type PairDeviceResult =
-	| { kind: "paired"; token: string; credential: "pairing-code" | "password" }
-	| { kind: "unsupported" }
+	| { kind: "paired"; token: string }
 	| { kind: "unauthorized" }
 	| { kind: "offline" };
 
@@ -133,31 +132,12 @@ export async function pairDevice(
 			body: JSON.stringify(device),
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		if (response.status === 401) return { kind: "unauthorized" };
-		// 404 and 405: a release without device tokens. 403 and 409: this
-		// credential cannot pair, or the host's device list is full.
-		if ([403, 404, 405, 409, 501].includes(response.status)) return { kind: "unsupported" };
+		if ([401, 403, 409].includes(response.status)) return { kind: "unauthorized" };
 		if (!response.ok) return { kind: "offline" };
-		const body = (await response.json()) as { hostId?: unknown; token?: unknown; credential?: unknown };
+		const body = (await response.json()) as { hostId?: unknown; token?: unknown };
 		if (typeof body.token !== "string" || !body.token.startsWith(DEVICE_TOKEN_PREFIX) || (entry.hostId && body.hostId !== entry.hostId)) return { kind: "offline" };
-		return { kind: "paired", token: body.token, credential: body.credential === "pairing-code" ? "pairing-code" : "password" };
+		return { kind: "paired", token: body.token };
 	} catch {
 		return { kind: "offline" };
-	}
-}
-
-export async function readAuthErrorCode(entry: RemoteEntry, fetchImpl: FetchImpl = fetch, timeoutMs = 5_000): Promise<string | undefined> {
-	try {
-		const response = await fetchImpl(remoteUrl(entry, "/healthz").href, {
-			method: "GET",
-			redirect: "error",
-			headers: { Authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "X-AO-Expected-Host-ID": entry.hostId } : {}) },
-			signal: AbortSignal.timeout(timeoutMs),
-		});
-		if (response.status !== 401) return undefined;
-		const body = (await response.json()) as { code?: unknown };
-		return typeof body.code === "string" ? body.code : undefined;
-	} catch {
-		return undefined;
 	}
 }

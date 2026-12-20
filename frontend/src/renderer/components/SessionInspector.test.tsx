@@ -126,6 +126,7 @@ const session = (
   id: "sess-1",
   workspaceId: "ws-1",
   workspaceName: "my-app",
+  workspacePublished: true,
   title: "do the thing",
   provider: "claude-code",
   kind: "worker",
@@ -4283,7 +4284,7 @@ describe("SessionInspector summary reviews", () => {
           targetSha: "sha-current",
         };
       }
-      mockCommonGets([], "reviewer-pane", [current]);
+      mockCommonGets([], "reviewer-pane", [current], status === "running" ? "active" : undefined);
 
       renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
       await openReviewsSection();

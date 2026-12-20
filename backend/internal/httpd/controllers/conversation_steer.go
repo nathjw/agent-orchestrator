@@ -45,7 +45,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_MESSAGE_PURPOSE", err.Error(), nil)
 		return
 	}
-	if !legacyNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
+	if !validateDirectNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
 		return
 	}
 	content, attachmentErr := conversationContent(SendConversationMessageRequest{
@@ -107,7 +107,7 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_MESSAGE_PURPOSE", err.Error(), nil)
 		return
 	}
-	if !legacyNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
+	if !validateDirectNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
 		return
 	}
 	if req.RecoverOnly {

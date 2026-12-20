@@ -132,8 +132,7 @@ type retainedResetRetryStore struct {
 
 func (s *retainedResetRetryStore) RetryPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error) {
 	prompt, err := s.Store.RetryPrompt(ctx, conversationID, turnID)
-	// Simulate provider input retained by an older daemon, independently of
-	// the harmless transcript text that the current intake already validated.
+	// Provider input can differ from the validated transcript text.
 	prompt.ProviderInputText = s.command
 	return prompt, err
 }

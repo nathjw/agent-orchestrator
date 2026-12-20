@@ -96,7 +96,7 @@ it("keeps archived artifacts and groups agent output with its task, orchestrator
 	expect(groups[1].agents[0]).toMatchObject({ id: "child-1", taskAgentArchived: true });
 });
 
-it("keeps standalone artifacts usable on hosts that only support project agents", async () => {
+it("surfaces a standalone roster failure", async () => {
 	const { render, screen } = await import("@testing-library/react");
 	const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 	const { ArtifactLibrary } = await import("./ArtifactLibrary");
@@ -106,7 +106,7 @@ it("keeps standalone artifacts usable on hosts that only support project agents"
 		: { data: { sessions: [lead] } });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={client}><ArtifactLibrary hostId="host" projectId="__standalone__" /></QueryClientProvider>);
-	expect(await screen.findByRole("button", { name: "report.md" })).toBeVisible();
+	expect(await screen.findByText("Choose a project task", {}, { timeout: 3000 })).toBeVisible();
 	view.unmount(); client.clear(); mocks.get.mockReset();
 });
 

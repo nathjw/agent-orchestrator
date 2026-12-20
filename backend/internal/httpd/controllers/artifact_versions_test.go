@@ -485,18 +485,6 @@ func TestPreviewFileRefusesAVersionItCannotName(t *testing.T) {
 	}
 }
 
-func TestArtifactVersionListSaysItServesMediaVersions(t *testing.T) {
-	srv, _, _ := mediaVersionServer(t)
-	status, body := artifactVersionCall(t, http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/artifact-versions?path=chart.png", nil)
-	var list struct {
-		MediaVersions bool `json:"mediaVersions"`
-	}
-	if err := json.Unmarshal(body, &list); err != nil || status != http.StatusOK || !list.MediaVersions {
-		t.Fatalf("status=%d body=%s err=%v, want mediaVersions", status, body, err)
-	}
-}
-
-// A page's own cache-busting query must not be taken for a kept version.
 func TestPreviewFileLeavesAPagesVersionQueryAlone(t *testing.T) {
 	srv, _, dir := artifactVersionServer(t)
 	if err := os.WriteFile(filepath.Join(dir, "style.css"), []byte("body{}"), 0o600); err != nil {

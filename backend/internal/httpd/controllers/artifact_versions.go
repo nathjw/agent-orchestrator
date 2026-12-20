@@ -131,7 +131,7 @@ func (c *SessionsController) writeArtifactVersionList(w http.ResponseWriter, r *
 		envelope.WriteError(w, r, err)
 		return
 	}
-	out := ListArtifactVersionsResponse{Path: clean, MediaVersions: true, Versions: make([]ArtifactVersionSummary, len(rows))}
+	out := ListArtifactVersionsResponse{Path: clean, Versions: make([]ArtifactVersionSummary, len(rows))}
 	for i, v := range rows {
 		out.Versions[i] = artifactVersionSummary(v)
 	}
@@ -199,7 +199,7 @@ func (c *SessionsController) serveArtifactVersionFile(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	sandboxLegacyPreview(w, r)
+	sandboxAPIPreview(w, r)
 	w.Header().Set("ETag", `"`+v.SHA256+`"`)
 	w.Header().Set("Access-Control-Expose-Headers", "ETag")
 	w.Header().Set("Cache-Control", "private, no-cache")

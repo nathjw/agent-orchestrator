@@ -641,9 +641,7 @@ function BoardArtifactLinks({
 }
 
 function hideTerminatedCardStatus(session: BoardSessionPresentation): BoardSessionPresentation {
-	const terminated =
-		session.displayStatus === "Terminated" ||
-		(session.status === "terminated" && !session.displayStatus);
+	const terminated = session.displayStatus === "Terminated";
 	if (!terminated) return session;
 	return {
 		...session,

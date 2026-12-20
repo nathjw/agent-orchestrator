@@ -70,7 +70,7 @@ normal project base. Use **Fork** for a conversation fork or **Add task agent**
 to share the current checkout. Helpers and reviewers have no separate group.
 Holding, completing, archiving, restoring or reopening a task keeps its membership
 and leaves sibling tasks alone. Standalone sessions and Orchestrators have no
-group picker. Older daemons can continue launching ungrouped tasks.
+group picker.
 
 ### Follow a group
 
@@ -219,9 +219,7 @@ review and reviewer settings without Auto Merge or automatic fixing. Harness,
 model, effort, permissions, interface, cost limits and task-agent settings keep
 their ordinary behavior. Task agents inherit the parent workflow. Switching type
 clears incompatible draft settings, and switching host/project resets direct-task
-choices. Queue drafts remain scoped to their host and project. Hosts without the
-workflow catalogue support Implementation only; specialized drafts cannot silently
-launch as Implementation on older daemons.
+choices. Queue drafts remain scoped to their host and project.
 
 The daemon enforces workflow eligibility at settings and automation boundaries.
 Planning and PR Review do not inherit implementation auto-review, Auto Merge,
@@ -428,14 +426,11 @@ Provider review IDs are canonicalized and verified against the PR before a nativ
 result becomes complete. Invalid or unverifiable submissions remain running so
 the reviewer can correct the ID and resubmit.
 
-The feedback includes the fix, verify, push and reconcile instructions. New
+The feedback includes the fix, verify, push and reconcile instructions. The
 feedback payloads encode comment/review bodies and metadata as separate JSON
 fields under a versioned header. Quoted headings and IDs stay in the authored body
 and cannot create reviewer identities or be stripped as transport metadata.
-Already-reserved payloads retain their original bytes; older prose batches render
-as a single neutral snapshot rather than guessing their boundaries. No delivery or review-readiness policy depends on this
-presentation envelope. Routine
-queue notifications tell the orchestrator that the daemon owns this work; they
+Routine queue notifications tell the orchestrator that the daemon owns this work; they
 must not cause another instruction to the lead. Decisions and genuine blockers
 can still require intervention. Queue supervision checks each outstanding
 finding’s saved injection policy and delivery blockers before issuing a no-action
@@ -591,7 +586,7 @@ The count does not increase the size budgets: selected excerpt text and captured
 raw source each have a separate combined 24 KiB UTF-8 limit, comments are limited
 to 4,096 characters each at the API (1,000 in the selection editor), and captured
 source turns retain the 16 KiB per-role
-budget (plus a truncation marker). Legacy side-reference context remains capped
+budget (plus a truncation marker). Side-reference context remains capped
 at 512 KiB combined.
 
 The composer still fits the complete expanded message into 128 KiB, dropping

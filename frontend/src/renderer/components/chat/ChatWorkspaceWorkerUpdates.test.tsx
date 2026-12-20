@@ -224,7 +224,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByRole("list", { name: "Orchestrator commands" })).toHaveTextContent("ao session logs proj-286");
 	});
 
-	it("draws an older worker message that names its sender only in its prefix as a row titled by the sender ID", () => {
+	it("does not infer sender identity from a prefix in plain text", () => {
 		const workspaces = [{
 			id: "proj", name: "proj", path: "/tmp/proj",
 			sessions: [{ id: "proj-187", workspaceId: "proj", title: "PR 5051 rebase", provider: "codex", kind: "worker", status: "idle", prs: [] }],
@@ -234,11 +234,8 @@ describe("orchestrator worker updates", () => {
 			reply("t1", 2, "Noted."),
 		], vi.fn(), workspaces);
 
-		const row = screen.getByTestId("message-row");
-		expect(row).toHaveTextContent("proj-187");
-		expect(row).toHaveTextContent("Rebased #5051");
-		expect(row.querySelector("[data-message-body]")).not.toHaveTextContent("[from");
-		expect(within(row).getByRole("link", { name: "proj-187" })).toHaveAttribute("href", "ao://sessions/proj/proj-187");
+		expect(screen.queryByRole("link", { name: "proj-187" })).not.toBeInTheDocument();
+		expect(screen.getByTestId("message-row").querySelector("[data-message-body]")).toHaveTextContent("[from proj-187] Rebased #5051");
 	});
 
 	it("draws AO's task-naming prompt as the name it produced", () => {

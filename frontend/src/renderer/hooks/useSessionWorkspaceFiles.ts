@@ -293,8 +293,7 @@ export type WorkspacePathResolution = components["schemas"]["WorkspacePathResolu
 
 /**
  * Ask the daemon which session root owns a path. Resolves undefined when the
- * daemon cannot say (network failure, or a remote host running a build without
- * this route), so a caller always has a defined fallback.
+ * request fails.
  */
 export async function resolveSessionWorkspacePath(sessionId: string, path: string, hostId?: string): Promise<WorkspacePathResolution | undefined> {
 	try {
@@ -412,7 +411,7 @@ export function sessionSourceFileQueryOptions(
 				});
 				if (error) throw workspaceRequestError(error, response, errorMessage);
 				if (!data) throw new Error(errorMessage);
-    if (!data.historical) throw new WorkspaceRequestError("This host does not support snapshot file browsing. Update its daemon to open this revision.","WORKSPACE_SNAPSHOT_UNSUPPORTED",400);
+    if (!data.historical) throw new WorkspaceRequestError("The host did not return the requested file revision.","WORKSPACE_SNAPSHOT_UNSUPPORTED",400);
 				return data as WorkspaceFileDetail;
 			},
 			retry: retryWorkspaceRead,

@@ -2,8 +2,6 @@ package workqueue
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -582,22 +580,6 @@ func TestTitleValidationOnCreateAndEdit(t *testing.T) {
 	}
 }
 
-func TestUntitledCreateRetainsLegacyFingerprint(t *testing.T) {
-	s, st, _ := fixture(t)
-	lane := view(t, s).Lanes[0].ID
-	// This is the pre-title request shape, including its original field order.
-	legacy := fmt.Sprintf(`{"Project":"p","Input":{"clientRequestId":"legacy","laneId":%q,"prompt":"Original brief"}}`, lane)
-	hash := sha256.Sum256([]byte(legacy))
-	_, err := st.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{ID: "wq-legacy", ProjectID: "p", LaneID: lane, Prompt: "Original brief", Settings: settingsFixture(), CreationHash: hex.EncodeToString(hash[:]), CreatedAt: time.Now()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "legacy", LaneID: lane, Prompt: "Original brief"})
-	if err != nil || item.Title != "" {
-		t.Fatal("upgrade broke an untitled create retry", item, err)
-	}
-}
-
 type failedStartedNoticeRuntime struct{ *fakeRuntime }
 
 func (r failedStartedNoticeRuntime) NotifyStarted(context.Context, domain.WorkQueueItem) error {
@@ -618,27 +600,6 @@ func TestStartedNoticeFailureDoesNotGateWorkOrSpendRetries(t *testing.T) {
 	sweep(t, New(s.d), 2)
 	if item := read(t, s, i.ID); item.State != "completed" || item.Error != "" || rt.launches != 1 {
 		t.Fatal("FYI gated completion", item, rt.launches)
-	}
-}
-
-func TestAutomaticStartupRetiresSavedOrchestratorCommand(t *testing.T) {
-	s, st, rt := fixture(t)
-	i := add(t, s, "old-startup", view(t, s).Lanes[0].ID)
-	start(t, s)
-	sweep(t, s, 2)
-	i = read(t, s, i.ID)
-	caller := coordinationActor(t, st)
-	w := domain.CoordinationWork{ID: i.DispatchID, CallerSessionID: caller, TargetSessionID: caller, Operation: "send", PayloadJSON: "{}", RequestHash: "old-command", CreatedAt: time.Now()}
-	if _, _, err := st.ReserveCoordinationWork(t.Context(), w); err != nil {
-		t.Fatal(err)
-	}
-	held, err := s.HoldWork(t.Context(), w)
-	if err != nil || !held {
-		t.Fatal("old launch command was delivered", held, err)
-	}
-	sweep(t, New(s.d), 8)
-	if item := read(t, s, i.ID); item.Phase != "running" || rt.launches != 1 {
-		t.Fatal("saved command prevented daemon launch", item, rt.launches)
 	}
 }
 

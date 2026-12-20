@@ -21,6 +21,8 @@ func TestRemoteHostCLIUsesLocalControlAPI(t *testing.T) {
 		case "/api/v1/mobile/enable-lan-only":
 			enabled = true
 			_, _ = io.WriteString(w, `{"enabled":true,"hostId":"host-a","endpoints":[{"kind":"lan","host":"192.168.1.10","port":3011,"secure":false}],"password":"pairing-secret"}`)
+		case "/api/v1/mobile/pairing-code":
+			_, _ = io.WriteString(w, `{"code":"Code1234"}`)
 		case "/api/v1/mobile/status":
 			if enabled {
 				_, _ = io.WriteString(w, `{"enabled":true,"hostId":"host-a","endpoints":[{"kind":"lan","host":"192.168.1.10","port":3011,"secure":false}],"password":"pairing-secret"}`)
@@ -43,7 +45,7 @@ func TestRemoteHostCLIUsesLocalControlAPI(t *testing.T) {
 		want       []string
 		absent     string
 	}{
-		{"enable", "enable", []string{"POST /api/v1/mobile/enable-lan-only", "POST /api/v1/mobile/pairing-code"}, []string{"host-a", "http://192.168.1.10:3011", "pairing-secret"}, ""},
+		{"enable", "enable", []string{"POST /api/v1/mobile/enable-lan-only", "POST /api/v1/mobile/pairing-code"}, []string{"host-a", "http://192.168.1.10:3011", "Code1234"}, "pairing-secret"},
 		{"status", "status", []string{"GET /api/v1/mobile/status"}, []string{"host-a", "http://192.168.1.10:3011", "--show-password"}, "pairing-secret"},
 		{"status --show-password", "status --show-password", []string{"GET /api/v1/mobile/status"}, []string{"Password: pairing-secret"}, ""},
 		{"disable", "disable", []string{"POST /api/v1/mobile/disable"}, []string{"disabled"}, "pairing-secret"},

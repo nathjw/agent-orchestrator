@@ -9,10 +9,8 @@ import "fmt"
 // conversation would race on turns, approvals, compaction, and reconnect state.
 //
 //   - SessionModeTUI: the provider's native CLI/TUI inside a terminal runtime is
-//     the only conversation controller. This is the historical behavior and the
-//     compatibility default.
-//   - SessionModeChat: AO owns a structured provider controller (Codex
-//     app-server today) and the terminal, if opened, is a plain worktree shell —
+//     the only conversation controller.
+//   - SessionModeChat: AO owns a structured provider controller and the terminal, if opened, is a plain worktree shell —
 //     never a second copy of the agent.
 type SessionMode string
 
@@ -22,7 +20,7 @@ const (
 	SessionModeChat SessionMode = "chat"
 )
 
-// DefaultSessionMode is the compatibility fallback when the daemon-owned
+// DefaultSessionMode is the fallback when the daemon-owned
 // preference is unavailable or invalid. Keep it TUI so a settings read failure
 // cannot turn a working terminal spawn into a Chat-only failure.
 const DefaultSessionMode = SessionModeTUI
@@ -38,9 +36,7 @@ func (m SessionMode) Valid() bool {
 }
 
 // NormalizeSessionMode collapses an empty or unrecognized mode to the
-// compatibility default. Use it when reading durable state: a row written before
-// this feature, or by a newer build that knows a mode this one does not, must
-// still dispatch somewhere safe.
+// default when reading durable state.
 //
 // Do not use it on API input — see ParseSessionMode. Normalizing a requested
 // mode would silently hand the caller a TUI session when they asked for Chat.

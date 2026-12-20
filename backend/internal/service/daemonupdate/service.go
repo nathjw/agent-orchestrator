@@ -155,10 +155,6 @@ func New(ctx context.Context, c Config) (*Service, error) {
 			return nil, err
 		}
 	}
-	// Older systemd daemons recorded the failed attempt in CheckedAt.
-	if st.Mode == Bare && st.CheckError != "" && st.CheckFailedAt == 0 {
-		st.CheckFailedAt, st.CheckedAt = st.CheckedAt, 0
-	}
 	// Restore the fence before starting any schedulers. A restarted daemon is
 	// not evidence that the external worker verified the new installation.
 	if st.Phase == "switching" {
@@ -178,18 +174,13 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		if st.Mode != c.Mode || st.Current != c.Installed.Tag || c.Mode == Pinned {
 			st.Offered, st.CheckedAt, st.CheckError = Offer{}, 0, ""
 			st.CheckFailedAt, st.CheckQueued = 0, false
-			if st.Mode != c.Mode && !(st.Mode == "asb" && c.Mode == Bare) {
+			if st.Mode != c.Mode {
 				st.Auto = false
 			}
 		}
 		if !st.pending() {
 			st.Phase = "idle"
 		}
-	}
-	// A legacy pending transaction has no trustworthy start time. Record
-	// when we first observed it as a lower bound, never use discovery time.
-	if st.pending() && st.WaitingSince == 0 {
-		st.WaitingSince = c.Now().UnixMilli()
 	}
 	st.Mode, st.Current = c.Mode, c.Installed.Tag
 	if err := s.save(ctx, st, "", ""); err != nil {

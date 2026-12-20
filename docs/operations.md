@@ -50,10 +50,6 @@ See the [quick start](../README.md) for installation and pairing,
 [manual installs](release-install.md) for specific versions and
 [releases](releases.md) for publishing from a branch or tag.
 
-## Retired browser files
-
-Existing hosts may delete `/opt/ao-remote-browser` and `<dataDir>/remote-browser/` by hand after updating. The daemon does not delete these directories automatically.
-
 ## Release helper contract for Linux and ASB
 
 The download consists of `ao-daemon.json`, the Linux x64 manifest, the original
@@ -151,8 +147,7 @@ only the client.
 - **Auto-update when idle** is off by default. Each daemon saves its own policy
   and can act while the desktop is closed. Turning it off cancels a pending
   automatic attempt before switching. Manual requests are independent.
-- For a pinned build, change the installation on the host. For a missing or
-  incompatible API, upgrade to compatible releases. If pairing is required,
+- For a pinned build, change the installation on the host. If pairing is required,
   use **Edit** with a new pairing code for that host.
 
 During a switch, the connection may drop. Keep the existing address available.
@@ -178,7 +173,6 @@ It uses the daemon's clock and the start of the accepted manual or automatic
 request. Changing blockers, deferred retries, brief staging attempts and
 daemon restarts do not restart the clock for that request. If the desktop
 was closed, it checks on reconnect. A release offer alone has no wait time.
-Older hosts without request timing or force support do not show this prompt.
 
 Choose **Manage** to inspect the latest findings. A long wait measures how
 long installation has been pending. It cannot establish that a reviewer,
@@ -197,10 +191,7 @@ service journal. The reminder never delays access to **Update now**.
 ### Force update prerequisites
 
 Use a desktop with **Update now** and a running, release-managed daemon
-that returns `forceToken` for the displayed offer. The target release alone
-cannot add this feature to an older running daemon. An older desktop can
-still request ordinary updates. If the daemon lacks support, use its normal
-idle update or the supported host installation procedure to upgrade it first.
+that returns `forceToken` for the displayed offer.
 An offline, unpaired or pinned installation cannot be forced from the desktop.
 
 Force skips busy, stale and inconclusive activity checks, including the one
@@ -222,8 +213,7 @@ a Chat message, looking up releases, starting installation or changing policy.
 A disconnected host shows its last snapshot with navigation disabled.
 
 The request clock starts when the daemon accepts or schedules installation.
-It continues across restarts and changes of reason. A request inherited from
-an older daemon can only be timed from first observation. Times use the
+It continues across restarts and changes of reason. Times use the
 desktop time zone. Release discovery can predate the request. The install
 decision and the latest idle check can also differ. A session active at a
 later inspection does not explain an earlier decision. A repeated deferral
@@ -251,8 +241,7 @@ The packaged Linux x64 `ao-host.service` checks at startup when due and every
 30 minutes even with no client connected. Failed checks retry after 15 minutes.
 The daemon keeps these deadlines across restarts.
 Fresh managed installs default to anonymous HTTPS with curl. Install with
-`--gh` to use the service user's authenticated GitHub CLI instead. On older
-services without a setting, updates use GitHub CLI. To switch an existing
+`--gh` to use the service user's authenticated GitHub CLI instead. To switch an existing
 service to anonymous downloads, run `systemctl --user edit ao-host.service`
 and add the following override.
 
@@ -280,8 +269,7 @@ after reconnect. The generated `DaemonUpdateStatus` includes
   `checkError`. A failed check retains the previous offer for revalidation.
 - `checkState` is `idle` or `checking`. When
   present, `nextCheckAt` gives the next scheduled check or retry. A pinned
-  installation has no schedule. If `checkState` is missing, the older daemon
-  lacks on-demand checks and may include failures in `checkedAt`.
+  installation has no schedule.
 - `autoUpdateWhenIdle` (off by default), `requestId`, `automatic` and `phase`
   (`idle`, `pending`, `deferred`, `preparing` or `switching`). Display `reason`
   when deferred or switching. The old connection can disappear while switching.
@@ -294,8 +282,7 @@ after reconnect. The generated `DaemonUpdateStatus` includes
   snapshot and its timestamp intact. Plain GET reads the latest snapshot.
   `idleCheckedAt` dates that evaluation and each `blockers` record has an
   `evaluatedAt`. A missing snapshot after restart is unknown. An evaluated
-  snapshot with no blockers means no blockers were found. Use `reason` alone
-  for older daemons. Details are limited to 100 records per category with
+  snapshot with no blockers means no blockers were found. Details are limited to 100 records per category with
   `omitted` counts for overflow. A probe timeout or incomplete inventory
   defers switching. Only paired device responses include diagnostics.
 - `lastTag`, `lastResult` and `finishedAt` for the last attempt. Times are

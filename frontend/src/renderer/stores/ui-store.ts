@@ -402,9 +402,6 @@ const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
-// The retired Developer Mode opt-out from the old left sidebar. Ignored, and
-// cleared at startup so a stored "false" leaves nothing behind.
-const retiredNewSidebarDesignStorageKey = "ao.newSidebarDesign";
 function getLocalStorage() {
 	if (typeof window === "undefined" || !window.localStorage) return null;
 	return window.localStorage;
@@ -969,15 +966,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { visibleTerminalKindBySession };
 		}),
 }));
-
-try {
-	getLocalStorage()?.removeItem(retiredNewSidebarDesignStorageKey);
-} catch {
-	// Storage can be unavailable (private mode, quota); nothing to clean then.
-}
-
-// Hydration synchronizes legacy renderer-only Developer Mode state into the
-// main-process updater mirror. Until this completes, the updater is fail-closed.
 
 export function useResolvedTheme(): Theme {
 	return useUiStore((state) => state.resolvedTheme);

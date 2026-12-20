@@ -75,7 +75,6 @@ func TestTaskReviewerSettingsEditActivePanelAndSkipWait(t *testing.T) {
 				}
 				snapshot.MemberSettings = nil
 				encoded, _ := json.Marshal(snapshot)
-				// Use the same atomic persistence path to emulate a panel created by an older daemon.
 				settings, _ := e.TaskReviewerSettings(t.Context(), "mer-1")
 				if err := st.SaveTaskReviewerSettings(t.Context(), "mer-1", settings, map[string]string{run.ID: string(encoded)}, nil); err != nil {
 					t.Fatal(err)

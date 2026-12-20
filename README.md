@@ -8,11 +8,13 @@ Run coding agents on your own Linux hosts and manage them from one desktop.
 Give each task a Git worktree, follow progress in chat or a terminal, and track
 pull requests through review. Close the desktop and your agents keep working.
 
-**This is an independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator)
-based on [v0.15.3](https://github.com/OrchestratorInc/agent-orchestrator/tree/dec37bc9941e78cf1ebf1ada9e8028b1a2978555).**
+**This is an independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator).**
 The upstream team and contributors built the core product, including the desktop
 workspace, agent integrations, worktree isolation and pull request automation.
 This fork is maintained separately and is unaffiliated with upstream.
+
+Only matching desktop, CLI and daemon builds from the same revision of `main`
+are supported. Update all three together.
 
 ## Get started
 
@@ -42,7 +44,7 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 ```
 
 Open **Agent Orchestrator** from Start, your Linux applications menu or
-`~/Applications`. Earlier releases may appear as **Orchestrator**. Windows
+`~/Applications`. Windows
 and macOS may display a publisher warning.
 
 ### 2. Start the daemon

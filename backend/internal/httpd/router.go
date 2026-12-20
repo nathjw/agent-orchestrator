@@ -190,9 +190,7 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 //
 // The routes are mounted unconditionally, even when c.Registry is nil (a
 // corrupt ~/.ao/data/mobile/push-devices.json failed to load): each handler
-// answers 503 DEVICE_REGISTRY_UNAVAILABLE in that case, so the desktop can tell
-// "the registry failed to load" apart from "this route doesn't exist / talking
-// to an old daemon" (a 404 would be ambiguous with both). Only a nil controller
+// answers 503 DEVICE_REGISTRY_UNAVAILABLE in that case. Only a nil controller
 // pointer — meaning the roster surface was never wired into APIDeps at all —
 // skips mounting, matching mountMobile's convention for an absent controller.
 func mountMobileDevices(r chi.Router, c *controllers.MobileDevicesController) {

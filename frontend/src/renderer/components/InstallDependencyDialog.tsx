@@ -23,10 +23,6 @@ import {
 } from "./ui/dialog";
 
 type InstallJob = components["schemas"]["InstallJob"];
-// `notice` is emitted by the daemon's OpenCode 2 install plan. Keep this
-// narrow compatibility extension while older generated clients are in use;
-// it becomes part of InstallJob when the accompanying API schema regenerates.
-type InstallJobWithNotice = InstallJob & { notice?: string };
 type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
 type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
 
@@ -70,8 +66,8 @@ export async function checkRequirementsAgain(onRefetchRequirements: () => Promis
  *  which command is running. */
 export function useInstallRunner(onSucceeded: () => void) {
 	const [target, setTarget] = useState<InstallTarget | null>(null);
-	const [job, setJob] = useState<InstallJobWithNotice | undefined>(undefined);
-	const [previews, setPreviews] = useState<Partial<Record<InstallTarget, InstallJobWithNotice>>>({});
+	const [job, setJob] = useState<InstallJob | undefined>(undefined);
+	const [previews, setPreviews] = useState<Partial<Record<InstallTarget, InstallJob>>>({});
 	const [inspectedTargets, setInspectedTargets] = useState<Partial<Record<InstallTarget, boolean>>>({});
 	const [isStarting, setIsStarting] = useState(false);
 	const [startError, setStartError] = useState<string | undefined>(undefined);
@@ -96,7 +92,7 @@ export function useInstallRunner(onSucceeded: () => void) {
 					params: { path: { target: polledTarget } },
 				});
 				if (error || !data) return; // transient — try again next tick
-				setJob(data as InstallJobWithNotice);
+				setJob(data);
 				if (isActiveInstallJob(data)) return;
 				stopPolling();
 				if (data.status === "succeeded") onSucceededRef.current();
@@ -115,7 +111,7 @@ export function useInstallRunner(onSucceeded: () => void) {
 				params: { path: { target: nextTarget } },
 			});
 			if (error || !data) return;
-			setPreviews((current) => ({ ...current, [nextTarget]: data as InstallJobWithNotice }));
+			setPreviews((current) => ({ ...current, [nextTarget]: data }));
 		} catch {
 			// The requirements gate remains usable if plan inspection fails. The
 			// POST action will still surface its own concrete error when selected.
@@ -135,7 +131,7 @@ export function useInstallRunner(onSucceeded: () => void) {
 				params: { path: { target: nextTarget } },
 			});
 			if (error || !data) throw apiErrorException(error, "Could not start the install.");
-			setJob(data as InstallJobWithNotice);
+			setJob(data);
 			if (isActiveInstallJob(data)) poll(nextTarget);
 			else if (data.status === "succeeded") onSucceededRef.current();
 		} catch (err) {

@@ -371,12 +371,8 @@ describe("ActivityRow command output", () => {
 		expect(screen.queryByText("ok")).not.toBeInTheDocument();
 	});
 
-	it("renders structured ACP output from conversations written by older builds", async () => {
-		const structuredOutput = {
-			metadata: { exit: 0, output: "metadata copy" },
-			output: "command output\n",
-		};
-		const activity = commandActivity({ output: structuredOutput as unknown as string });
+	it("renders normalized command output from the conversation", async () => {
+		const activity = commandActivity({ output: "command output\n" });
 		render(<ActivityRow activity={activity} />);
 
 		await userEvent.click(screen.getByRole("button"));

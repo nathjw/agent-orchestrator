@@ -1750,7 +1750,7 @@ export function ActivityRow({
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
 	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = (
   <MessageRow id={activity.id} text={activity.summary} envelope={activity.detail} progress createdAt={activity.createdAt}
-   legacyIdentity={{ kind: "session", sessionId: activity.detail.pauseLeadSessionId, projectId: activity.detail.pauseLeadProjectId }}
+   senderIdentity={{ kind: "session", sessionId: activity.detail.pauseLeadSessionId, projectId: activity.detail.pauseLeadProjectId }}
    intentContent={messageIntent(activity.summary, { version: 1, sourceKind: "pause_notice", intent: "workflow_followup", emitter: { kind: "daemon" }, pause: { id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" } })} />
  );
 	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = (
@@ -2300,11 +2300,7 @@ function CommandOutput({
 			.then((output) => setWhole({ revision, output }))
 			.catch(() => setWhole(undefined));
 	};
-	// Older ACP-backed conversations may contain the provider's structured
-	// rawOutput even though AO's view model promises a string. New events are
-	// normalized at the adapter boundary; this compatibility read keeps those
-	// already-durable rows from taking down the entire session surface.
-	const raw = commandOutputText((wholeOutput ?? detail?.output) as unknown);
+	const raw = wholeOutput ?? detail?.output ?? "";
 	// Memoized per row: the timeline re-renders once a second while a turn runs, and
 	// only the rows a reader has opened pay for this at all.
 	const output = useMemo(() => stripAnsi(raw), [raw]);
@@ -2364,23 +2360,6 @@ function CommandOutput({
 			) : null}
 		</>
 	);
-}
-
-function commandOutputText(raw: unknown): string {
-	if (typeof raw === "string") return raw;
-	if (!raw || typeof raw !== "object") return "";
-
-	const value = raw as Record<string, unknown>;
-	for (const key of ["output", "text", "error", "metadata"]) {
-		const text = commandOutputText(value[key]);
-		if (text) return text;
-	}
-
-	try {
-		return JSON.stringify(raw);
-	} catch {
-		return "";
-	}
 }
 
 /**

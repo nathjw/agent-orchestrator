@@ -2262,7 +2262,7 @@ func excerptDeliveryMessage(msg ports.ChatUserMessage) ports.ChatUserMessage {
 			if numbered {
 				fmt.Fprintf(&fallback, "\n\nAnnotation %d — File: %q", annotationIndex, item.FileReference.Path)
 			}
-			fallback.WriteString("\n\n" + fileReferenceTextFormat(*item.FileReference, item.Text == FileReferenceQuotedPath))
+			fallback.WriteString("\n\n" + fileReferenceText(*item.FileReference))
 			continue
 		}
 		if item.Type != "excerpt" || item.Excerpt == nil {

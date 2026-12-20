@@ -26,7 +26,7 @@ async function fetchSessionWorkspaceTree(
 		},
 	});
 	if (error) throw apiErrorException(error, errorMessage);
- if(source?.kind === "snapshot" && !data?.snapshot) throw new WorkspaceRequestError("This host does not support snapshot tree browsing. Update its daemon to browse this revision.","WORKSPACE_SNAPSHOT_UNSUPPORTED",400);
+ if(source?.kind === "snapshot" && !data?.snapshot) throw new WorkspaceRequestError("The host did not return the requested tree revision.","WORKSPACE_SNAPSHOT_UNSUPPORTED",400);
 	return (data ?? { sessionId, path: dir, entries: [], truncated: false }) as WorkspaceTreeResponse;
 }
 

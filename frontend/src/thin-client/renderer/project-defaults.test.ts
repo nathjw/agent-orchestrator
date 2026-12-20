@@ -143,20 +143,16 @@ it("retains host-scoped supporting reviewers while the main reviewer is inherite
 });
 
 it("resolves disabled models inside work-item templates while preserving their workflow choices",async()=>{
- mocks.get.mockImplementation(path=>Promise.resolve({data:path==="/api/v1/settings"?{workQueueDefaultsSupported:true,harnessDefaults:{"opencode-v2":{disabledModels:["litellm/glm"]}}}:catalog}));
+ mocks.get.mockImplementation(path=>Promise.resolve({data:path==="/api/v1/settings"?{harnessDefaults:{"opencode-v2":{disabledModels:["litellm/glm"]}}}:catalog}));
  const tuning={model:"litellm/glm",effort:"max",permissions:"auto"};
  const result=await resolveRemoteModels("host",{workQueueDefaults:{lead:{agent:"opencode-v2",agentConfig:tuning},reviewer:{harness:"opencode-v2",agentConfig:tuning},taskAgents:[{name:"Cross check",harness:"opencode-v2",agentConfig:tuning}],autoReview:false,autoMerge:false,mode:"tui"}});
  expect(result.workQueueDefaults).toMatchObject({lead:{agentConfig:{model:"litellm/deepseek",permissions:"auto"}},reviewer:{agentConfig:{model:"litellm/deepseek"}},taskAgents:[{agentConfig:{model:"litellm/deepseek"}}],autoReview:false,autoMerge:false,mode:"tui"});
  expect(mocks.get.mock.calls.filter(([path])=>path.includes("/models"))).toHaveLength(1);
 });
 
-it("refuses to copy a work-item template to a daemon without support",async()=>{
- mocks.get.mockResolvedValue({data:{}});
- await expect(resolveRemoteModels("old-host",{workQueueDefaults:{lead:{agent:"codex",agentConfig:{model:"model",permissions:"auto"}},reviewer:{harness:"codex"},taskAgents:[],autoReview:false,autoMerge:false,mode:"chat"}})).rejects.toThrow("Update this host");
-});
 
 
-it("omits the unused reviewer extension for older hosts", () => {
+it("omits the unused reviewer extension", () => {
  expect(defaultsConfig(emptyProjectDefaults)).not.toHaveProperty("additionalReviewers");
 });
 

@@ -158,7 +158,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 
 // View reads a bounded project queue screen and current launch defaults.
 func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
-	out := domain.WorkQueueView{DependenciesSupported: true, CategorySupported: true, AutoMergeSupported: true, DraftSupported: true, AttachmentsSupported: true}
+	var out domain.WorkQueueView
 	p, err := s.project(ctx, id, false)
 	if err != nil {
 		return out, err
@@ -249,7 +249,7 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := domain.ValidateWorkQueueCategory(category); err != nil {
 		return out, invalid(err)
 	}
-	// Default category and false Draft retain older clients' create identity.
+	// Treat explicit defaults and omitted fields as the same idempotent request.
 	fingerprintInput := in
 	if category == "other" {
 		fingerprintInput.Category = nil

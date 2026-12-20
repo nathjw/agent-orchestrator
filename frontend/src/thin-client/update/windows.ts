@@ -7,7 +7,6 @@ import { windowsPrograms } from "./native";
 
 export const windowsAppId = "io.nathanw.AgentOrchestrator";
 
-// An in-app update from a batch-only installation never runs install-client.ps1.
 // Publish the GUI launcher only after the trial has become the active version.
 export function configureWindowsLaunch(window: BrowserWindow, { root, current }: Installation) {
 	const launcher = join(root, "launch.exe");
@@ -36,25 +35,20 @@ export function configureWindowsLaunch(window: BrowserWindow, { root, current }:
 	// Query the verified package helper, even if the root launcher was locked.
 	// A missing or slow Programs folder must not delay showing the window.
 	void windowsPrograms(source).then(programs => {
-		if (programs) migrateShortcuts(programs, root, launcher);
+		if (programs) configureShortcut(programs, root, launcher);
 	}).catch(() => {});
 }
 
-function migrateShortcuts(programs: string, root: string, launcher: string) {
-	for (const name of ["Agent Orchestrator.lnk", "Orchestrator.lnk"]) {
-		const link = join(programs, name);
-		if (!existsSync(link)) continue;
-		try {
-			const details = shell.readShortcutLink(link);
-			const legacy = relative(join(root, "launch.cmd"), details.target) === "";
-			const managed = relative(launcher, details.target) === "";
-			if (details.args || (!legacy && !managed)) continue;
-			if (managed && details.appUserModelId === windowsAppId) continue;
-			shell.writeShortcutLink(link, "update", {
-				target: launcher, cwd: root, icon: launcher, iconIndex: 0, appUserModelId: windowsAppId,
-			});
-		} catch {
-			// An unreadable Start shortcut doesn't prevent pinning the window.
-		}
+function configureShortcut(programs: string, root: string, launcher: string) {
+	const link = join(programs, "Agent Orchestrator.lnk");
+	if (!existsSync(link)) return;
+	try {
+		const details = shell.readShortcutLink(link);
+		if (details.args || relative(launcher, details.target) !== "" || details.appUserModelId === windowsAppId) return;
+		shell.writeShortcutLink(link, "update", {
+			target: launcher, cwd: root, icon: launcher, iconIndex: 0, appUserModelId: windowsAppId,
+		});
+	} catch {
+		// An unreadable Start shortcut doesn't prevent pinning the window.
 	}
 }

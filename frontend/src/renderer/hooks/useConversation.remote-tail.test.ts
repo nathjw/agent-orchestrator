@@ -181,9 +181,9 @@ describe("refreshRemoteConversation", () => {
 		expect(data.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "a2", "r2", "n1", "n2"]);
 	});
 
-	it("uses the answer of a daemon that ignores afterSequence as the live page", async () => {
+	it("rejects an uncorrelated tail without replacing the live page", async () => {
 		getMock.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
-		await refreshRemoteConversation(client, "s1", "box");
+		await expect(refreshRemoteConversation(client, "s1", "box")).rejects.toThrow("cursor mismatch");
 		expect(getMock).toHaveBeenCalledOnce();
 	});
 });
@@ -207,7 +207,7 @@ it("keeps colliding session and message IDs isolated during a host reconnect and
 	const a = conversationQueryKey("s1", "host-a"), b = conversationQueryKey("s1", "host-b");
 	const original = { pages: [prior], pageParams: [undefined] };
 	client.setQueryData(a, original); client.setQueryData(b, original);
-	getMock.mockResolvedValue(wire({ activeBranchId: "b2", messages: [wireMessage("m1", "t1", 1, "Host B branch")], latestSequence: 7 }));
+	getMock.mockResolvedValue(wire({ afterSequence: 3, activeBranchId: "b2", messages: [wireMessage("m1", "t1", 1, "Host B branch")], latestSequence: 7 }));
 	await refreshRemoteConversation(client, "s1", "host-b");
 	expect(client.getQueryData(a)).toEqual(original);
 	const updated = client.getQueryData<InfiniteData<ConversationSnapshot>>(b)!;

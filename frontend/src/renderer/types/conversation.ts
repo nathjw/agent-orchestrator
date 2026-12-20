@@ -371,18 +371,6 @@ export interface UserInputDetail {
 	elicitationId?: string;
 }
 
-/**
- * One changed file, as the daemon now normalizes it.
- *
- * Before, this carried a path and two counts and nothing else: the provider spells a
- * change's kind as an object, so no client could read a status at all. `status` is a
- * plain string now, and `patch` is this file's own unified diff — which is what lets
- * a change be read where it happened instead of only counted.
- *
- * `status` stays optional because rows written by earlier builds are still on disk
- * and have none; a missing status is drawn as a modification rather than dropping the
- * file.
- */
 export interface FileChangeFile {
 	path: string;
 	/** Set only for a rename: where the file was before. */
@@ -954,8 +942,6 @@ export type ConversationGoal = components["schemas"]["ConversationGoal"];
 export interface ConversationSnapshot {
 	/** Current provider goal, independent of the loaded history page. */
 	goal?: ConversationGoal;
-	supportsFileReferences?: boolean;
-	supportsMarkdownAnnotations?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;

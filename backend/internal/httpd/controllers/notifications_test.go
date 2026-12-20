@@ -244,11 +244,10 @@ func TestNotificationsAPI_MarkAllRead(t *testing.T) {
 		t.Fatalf("status = %d, want 200; body=%s", status, body)
 	}
 	var resp struct {
-		Notifications []controllers.NotificationResponse `json:"notifications"`
-		UpdatedCount  int64                              `json:"updatedCount"`
+		UpdatedCount int64 `json:"updatedCount"`
 	}
 	mustJSON(t, body, &resp)
-	if len(resp.Notifications) != 0 || resp.UpdatedCount != 123 {
+	if resp.UpdatedCount != 123 {
 		t.Fatalf("resp = %+v", resp)
 	}
 	if svc.gotMarkAllIDs != nil {

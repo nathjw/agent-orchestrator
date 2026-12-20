@@ -1164,9 +1164,7 @@ func listPRsForSession(sess sessionDTO, summaries []sessionPRSummaryDTO) []sessi
 	if len(summaries) > 0 {
 		out := make([]sessionListPR, 0, len(summaries))
 		for _, pr := range summaries {
-			// Threads stays nil (rendered as "-") when the daemon did not
-			// publish a count: an older daemon or an only-partially observed
-			// thread snapshot must read as unknown, not zero.
+			// Thread counts are unknown until observation completes.
 			out = append(out, sessionListPR{Number: pr.Number, CI: pr.CI.State, Review: pr.Review.Decision, Threads: pr.Review.UnresolvedThreadCount})
 		}
 		return out
@@ -1176,6 +1174,7 @@ func listPRsForSession(sess sessionDTO, summaries []sessionPRSummaryDTO) []sessi
 	// snapshot has already been replaced.
 	out := make([]sessionListPR, 0, len(sess.PRs))
 	for _, pr := range sess.PRs {
+		// Thread counts are unknown until observation completes.
 		out = append(out, sessionListPR{Number: pr.Number, CI: pr.CI, Review: pr.Review})
 	}
 	return out

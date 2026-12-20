@@ -173,19 +173,7 @@ def install():
                 "Daemon archive size or SHA-256 mismatch")
     with tarfile.open(archive) as bundle:
         names = bundle.getnames()
-        files = ["BUILD_INFO.json", "install/install-daemon.py", "install/local-daemon.py"]
-        # Earlier preview archives have only the fresh installer and local updater.
-        legacy = "resources/install/release_feed.py" not in names
-        if legacy:
-            require(not args.update, "Select a daemon release with managed update support")
-            runtime = json.load(bundle.extractfile("resources/asb-bundle.json"))
-            require(runtime["sourceCommit"] == runtime["runtimeSourceCommit"] == feed["sourceCommit"]
-                    and runtime["compatibility"] == feed["schemaCompatibility"]
-                    and runtime["target"] == "linux/amd64" and runtime["profile"] == "ao_local"
-                    and runtime["tmux"] == json.load(bundle.extractfile("resources/tmux/VERSIONS.json")),
-                    "Daemon runtime mismatch")
-        else:
-            files.append("install/release_feed.py")
+        files = ["BUILD_INFO.json", "install/install-daemon.py", "install/local-daemon.py", "install/release_feed.py"]
         for filename in files:
             path = "resources/" + filename
             member = bundle.getmember(path)
@@ -200,15 +188,8 @@ def install():
         options.append("--sandbox")
     if args.adopt:
         options.append("--adopt")
-    # Pass the selection to new service installs without adding a flag that
-    # older preview installers would reject. Updates keep the existing unit.
     subprocess.run([sys.executable, "-I", scratch / "install-daemon.py", "--bundle", archive, *options],
                    env=dict(os.environ, AO_DAEMON_RELEASE_ACCESS=args.access), check=True)
-    if legacy:
-        download = Path.home() / ".ao/local-host/releases" / feed["sourceCommit"] / "download"
-        download.mkdir(mode=0o700)
-        for file in (FEED, name, name + ".sha256", name.removesuffix(".tar.gz") + ".manifest.json"):
-            shutil.copyfile(scratch / file, download / file)
 
 
 try:

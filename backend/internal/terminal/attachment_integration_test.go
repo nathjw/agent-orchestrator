@@ -96,7 +96,7 @@ func TestAttachmentExitsOnDestroyUnderDetachOnDestroyOff(t *testing.T) {
 	}
 
 	name := "ao-term-dod-" + strconv.Itoa(os.Getpid())
-	rt := tmux.New(tmux.Options{Binary: wrapper, LegacyBinary: wrapper, SocketName: socket, Timeout: 10 * time.Second})
+	rt := tmux.New(tmux.Options{Binary: wrapper, SocketName: socket, Timeout: 10 * time.Second})
 	handle, err := rt.Create(context.Background(), ports.RuntimeConfig{
 		SessionID:     domain.SessionID(name),
 		WorkspacePath: t.TempDir(),

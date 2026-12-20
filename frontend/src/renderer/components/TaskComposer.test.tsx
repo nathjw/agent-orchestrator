@@ -2904,7 +2904,7 @@ describe("saved workflow creation", () => {
   expect(screen.getByRole("checkbox",{name:"Auto-archive on merge"})).toBeChecked();
   expect(startTask()).toBeDisabled();
  });
- it("blocks specialized replay against an older daemon and leaves task agents without a picker",async()=>{
+ it("blocks specialized replay when the catalogue is unavailable and leaves task agents without a picker",async()=>{
   let task!:ReturnType<typeof useTaskLaunch>;
   function Launcher({parent}:{parent?:string}){task=useTaskLaunch({projectId:"proj-1",taskParentId:parent});return null;}
   const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -2979,19 +2979,15 @@ describe("related launch recovery", () => {
 	const other = { ...group, id: "plan", name: "Plan" };
 	const related = { hostId: "box-a", projectId: group.projectId, sourceId: "old", sourceRevision: 2, draftId: "draft" };
 	let launch: ReturnType<typeof useTaskLaunch>;
-	let preflight: "offline" | "500" | undefined;
 	let currentGroup: string | undefined;
 	let sourceStatus: number | undefined;
 	const delegates = () => h.remotePost.mock.calls.filter(([path]) => path.endsWith("/delegate"));
 	beforeEach(async () => {
-		preflight = undefined;
 		currentGroup = undefined;
 		sourceStatus = undefined;
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.remoteGet.mockImplementation(async (path: string) => {
 			if (path.endsWith("/task-groups")) {
-				if (preflight === "offline") throw new TypeError("offline");
-				if (preflight) return { error: { message: "unavailable" }, response: { status: 500 } };
 				return { data: { groups: [group, other] } };
 			}
 			if (path === "/api/v1/sessions/{sessionId}" && sourceStatus) {
@@ -3015,15 +3011,6 @@ describe("related launch recovery", () => {
 		await screen.findByRole("option", { name: "Release" });
 		await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Task group" }), group.id);
 		await waitFor(() => expect(launch.canSubmit).toBe(true));
-	});
-	it.each(["offline", "500"] as const)("treats a failed support GET (%s) as definitive before delivery", async (failure) => {
-		preflight = failure;
-		await act(async () => {
-			await expect(launch.launch("Brief")).rejects.toMatchObject({ name: "TaskCreateError", code: "TASK_GROUP_UNAVAILABLE" });
-		});
-		expect(delegates()).toHaveLength(0);
-		await userEvent.selectOptions(screen.getByRole("combobox"), other.id);
-		expect(launch.launchSnapshot().taskGroup?.group.id).toBe(other.id);
 	});
 	it("never replaces a pinned selection on a refused retry of an uncertain POST", async () => {
 		const replay = launch.launchSnapshot();

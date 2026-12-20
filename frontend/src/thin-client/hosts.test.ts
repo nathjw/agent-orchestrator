@@ -28,7 +28,6 @@ function setup() {
 	const pair = vi.fn(async () => ({
 		kind: "paired" as const,
 		token: "aod_device-secret",
-		credential: "pairing-code" as const,
 	}));
 	const service = new ThinClientHosts(join(directory, "remotes.json"), registry, {
 		identity,
@@ -58,9 +57,7 @@ describe("manual thin-client hosts", () => {
 		expect(await readRemotes(join(directory, "remotes.json"))).toEqual([
 			expect.objectContaining({ password: "aod_device-secret" }),
 		]);
-		expect(JSON.parse(await readFile(join(directory, "remotes.json"), "utf8")).remotes[0]).not.toHaveProperty(
-			"accountUserId",
-		);
+		expect(await readFile(join(directory, "remotes.json"), "utf8")).not.toContain(input.password);
 	});
 
 	it("refuses an identity change and closes an existing proxy", async () => {
