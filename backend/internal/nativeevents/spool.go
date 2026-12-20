@@ -53,8 +53,14 @@ func open(dataDir string) (*os.Root, error) {
 		return nil, err
 	}
 	info, err := base.Lstat("native-events")
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("native event spool must be a private directory: %w", err)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("native event spool must be a private directory")
+	}
+	if err := secureSpool(dataDir, info); err != nil {
+		return nil, err
 	}
 	return base.OpenRoot("native-events")
 }
@@ -135,7 +141,7 @@ func Drain(ctx context.Context, dataDir string, apply func(context.Context, Rece
 			return err
 		}
 		info, err := root.Lstat(entry.Name())
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > maxReceiptBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxReceiptBytes {
 			return fmt.Errorf("unsafe native event receipt %s", entry.Name())
 		}
 		file, err := root.Open(entry.Name())
@@ -143,9 +149,9 @@ func Drain(ctx context.Context, dataDir string, apply func(context.Context, Rece
 			return err
 		}
 		opened, statErr := file.Stat()
-		if statErr != nil || !os.SameFile(info, opened) {
+		if statErr != nil || !os.SameFile(info, opened) || !privateReceipt(file, opened) {
 			_ = file.Close()
-			return errors.New("native event receipt changed while opening")
+			return errors.New("unsafe or replaced native event receipt")
 		}
 		body, err := io.ReadAll(io.LimitReader(file, maxReceiptBytes+1))
 		_ = file.Close()

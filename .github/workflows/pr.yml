@@ -112,11 +112,16 @@ jobs:
           python -m unittest discover -s scripts -p 'test_release*.py'
           cd backend
           go test -tags ao_local -count=1 ./internal/adapters/runtime/conpty/... ./internal/adapters/runtime/runtimeselect ./internal/datadirlock
+      - name: Test Windows daemon and event recovery
+        if: runner.os == 'Windows'
+        working-directory: backend
+        run: go test -tags ao_local -count=1 ./internal/daemon/... ./internal/nativeevents
       - name: Build and smoke-test an unpublished snapshot
         run: |
           python scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/installer"
           python scripts/releases/smoke-native.py "$RUNNER_TEMP"/installer/*.tar.gz
-          cp install-daemon.sh "docs/$(echo "$TARGET" | cut -d- -f2)-daemon.md" "$RUNNER_TEMP/installer/"
+          platform=$(cut -d- -f2 <<< "$TARGET")
+          cp install-daemon.sh "docs/$platform-daemon.md" "$RUNNER_TEMP/installer/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ao-${{ env.TARGET }}

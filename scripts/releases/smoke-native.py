@@ -43,7 +43,9 @@ def pair(cli, env):
 
 def smoke(bundle):
     windows = sys.platform == "win32"
-    with tempfile.TemporaryDirectory(dir=None if windows else "/tmp", prefix="ao native ") as tmp:
+    # Shared Windows temp directories may grant other users write access.
+    # Use an isolated profile with private ancestors for the credential store.
+    with tempfile.TemporaryDirectory(dir=Path.home() if windows else "/tmp", prefix="ao native ") as tmp:
         root = Path(tmp) / ".ao/local-host"
         cli = root / ("ao.cmd" if windows else "ao")
         with socket.socket() as probe:
@@ -52,7 +54,7 @@ def smoke(bundle):
         env = {"HOME": tmp, "PATH": os.environ["PATH"], "AO_PORT": str(port)}
         bash = "bash"
         if windows:
-            # Avoid the WSL bash shim. Never touch the runner's profile or login entries.
+            # Avoid the WSL bash shim and keep login registration disabled.
             git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
             bash = git_exec.parents[2] / "bin/bash.exe"
             env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp,
@@ -66,7 +68,8 @@ def smoke(bundle):
         acp = resources / "acp-runtime"
         subprocess.run([acp / ("node/node.exe" if windows else "node/bin/node"), "--check",
                         acp / "node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js"], check=True)
-        process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp)
+        process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp, stdin=subprocess.DEVNULL,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if windows else 0)
         try:
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
@@ -79,6 +82,10 @@ def smoke(bundle):
                     if ((not windows and status["pid"] != process.pid) or status["port"] != port
                             or not Path(status["executablePath"]).samefile(binary)):
                         raise ValueError("Unexpected daemon process")
+                    if windows:
+                        log = (root / "data/daemon.log").read_text(encoding="utf-8")
+                        if "native event spool" in log or "Codex account store initialization failed" in log:
+                            raise ValueError("Private Windows state initialization failed")
                     pair(cli, env)
                     print("Native installer, daemon readiness, access control and device pairing passed")
                     return

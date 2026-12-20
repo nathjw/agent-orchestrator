@@ -41,7 +41,7 @@ def check_login(key, update):
 def start(root):
     cli = root / "ao.cmd"
     log = root / "startup.log"
-    with log.open("ab") as out:
+    with log.open("wb") as out:
         process = subprocess.Popen([cli, "daemon"], cwd=Path.home(), stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=out, creationflags=subprocess.CREATE_NO_WINDOW)
     deadline = time.monotonic() + 60

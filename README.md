@@ -40,7 +40,7 @@ On macOS, use a logged-in desktop session for the [LaunchAgent](docs/macos-daemo
 Linux requires glibc 2.36+ and a systemd user session.
 
 The host can be your desktop. Agents inherit your permissions.
-Keep upstream data separate. [Already installed?](docs/operations.md#connect-the-client)
+Keep upstream data separate. [Already installed?](docs/release-install.md)
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)

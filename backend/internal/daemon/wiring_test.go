@@ -359,7 +359,8 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	writeFakeExecutable(t, filepath.Join(binDir, "claude.cmd"))
 	writeFakeExecutable(t, filepath.Join(binDir, "tmux"))
 	writeFakeExecutable(t, filepath.Join(binDir, "tmux.cmd"))
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// A real claude.exe anywhere on PATH takes precedence over the test's claude.cmd.
+	t.Setenv("PATH", binDir)
 
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
@@ -1103,7 +1104,11 @@ func TestWiring_NewMultiTracker_ReturnsNonNilWhenGitHubHasToken(t *testing.T) {
 
 func writeFakeExecutable(t *testing.T, path string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	script := "#!/bin/sh\nexit 0\n"
+	if filepath.Ext(path) == ".cmd" {
+		script = "@echo off\r\nexit /b 0\r\n"
+	}
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
