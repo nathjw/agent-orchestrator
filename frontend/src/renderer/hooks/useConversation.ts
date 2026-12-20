@@ -534,24 +534,31 @@ function reconcileMessageHistory(page: ConversationSnapshot, windows: MessageHis
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
 	let latest: ConversationSnapshot;
+	let replaceHistory = false;
 	let messageWindows: MessageHistoryWindow[] = [];
 	try {
 		const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
 			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
-			const tail = toSnapshot(wire);
-			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
-			if (wire.afterSequence !== floor) throw new Error("Conversation tail cursor mismatch");
-			const merged = current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
-			// A truncated tail already is the newest bounded page. Reading it again
-			// cannot recover the omitted sources; reconcile their ranges below.
-			latest = merged ?? (!tail.hasMoreBefore ? await fetchConversationPage(sessionId, hostId) : tail);
+			if (wire.afterSequence === undefined) {
+				// A reset moved the visible history boundary past our floor. Even
+				// a paginated response replaces all pages from before that boundary.
+				replaceHistory = true;
+				latest = toSnapshot(wire);
+			} else {
+				if (wire.afterSequence !== floor) throw new Error("Conversation tail cursor mismatch");
+				const tail = toSnapshot(wire);
+				const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+				const merged = current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
+				// A truncated tail already is the newest bounded page.
+				latest = merged ?? (tail.hasMoreBefore ? tail : await fetchConversationPage(sessionId, hostId));
+			}
 		} else {
 			latest = await fetchConversationPage(sessionId, hostId);
 		}
 		const cached = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
-		if (cached?.pages.length && latest.hasMoreBefore && latest.oldestSequence <= cached.pages[0].latestSequence + 1) {
+		if (!replaceHistory && cached?.pages.length && latest.hasMoreBefore && latest.oldestSequence <= cached.pages[0].latestSequence + 1) {
 			messageWindows = await refreshMessageHistoryWindows(cached.pages, latest, sessionId, hostId);
 		}
 	} catch (error) {
@@ -565,7 +572,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (cached) => {
 		const previous = cached && messageWindows.length ? { ...cached, pages: cached.pages.map(page => reconcileMessageHistory(page, messageWindows)) } : cached;
 		if (previous?.pages.length && previous.pages[0].conversationId === latest.conversationId && previous.pages[0].activeBranchId === latest.activeBranchId && latest.latestSequence < previous.pages[0].latestSequence) return previous;
-		if (!previous?.pages.length || !latest.hasMoreBefore || previous.pages[0].conversationId !== latest.conversationId || previous.pages[0].activeBranchId !== latest.activeBranchId) return { pages: [latest], pageParams: [undefined] };
+		if (replaceHistory || !previous?.pages.length || !latest.hasMoreBefore || previous.pages[0].conversationId !== latest.conversationId || previous.pages[0].activeBranchId !== latest.activeBranchId) return { pages: [latest], pageParams: [undefined] };
 		const priorLive = previous.pages[0];
 		// The rows between these pages are unknown. Scrolling up reads them from here.
 		if (latest.oldestSequence > priorLive.latestSequence + 1) return { pages: [latest], pageParams: [undefined] };

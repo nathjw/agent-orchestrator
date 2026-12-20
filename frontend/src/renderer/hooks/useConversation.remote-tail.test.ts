@@ -181,10 +181,27 @@ describe("refreshRemoteConversation", () => {
 		expect(data.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "a2", "r2", "n1", "n2"]);
 	});
 
-	it("rejects an uncorrelated tail without replacing the live page", async () => {
-		getMock.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
+	it.each([true, false])("replaces cached history when a reset clears the requested floor (hasMoreBefore=%s)", async hasMoreBefore => {
+		getMock.mockResolvedValueOnce(wire({
+			oldestSequence: 6, latestSequence: 6, hasMoreBefore,
+			turns: [wireTurn("t3", "completed")], messages: [wireMessage("m3", "t3", 6)],
+		}));
+		await refreshRemoteConversation(client, "s1", "box");
+		expect(getMock).toHaveBeenCalledOnce();
+		expect(getMock.mock.calls[0][1].params.query.afterSequence).toBe(3);
+		const data = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
+		expect(data.pageParams).toEqual([undefined]);
+		expect(data.pages).toHaveLength(1);
+		expect(data.pages[0].items.map(item => item.id)).toEqual(["m3"]);
+		expect(data.pages[0].hasMoreBefore).toBe(hasMoreBefore);
+	});
+
+	it("rejects a different explicit cursor without replacing the live page", async () => {
+		const before = client.getQueryData(key);
+		getMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await expect(refreshRemoteConversation(client, "s1", "box")).rejects.toThrow("cursor mismatch");
 		expect(getMock).toHaveBeenCalledOnce();
+		expect(client.getQueryData(key)).toBe(before);
 	});
 });
 
