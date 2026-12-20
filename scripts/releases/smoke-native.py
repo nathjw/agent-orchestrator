@@ -1,4 +1,4 @@
-"""Install a Mac CI artifact into a short throwaway HOME and pair a real device."""
+"""Install a native CI artifact into a throwaway home and pair a real device."""
 import json
 import os
 from pathlib import Path
@@ -42,38 +42,63 @@ def pair(cli, env):
 
 
 def smoke(bundle):
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ao-mac-") as tmp:
+    windows = sys.platform == "win32"
+    # Shared Windows temp directories may grant other users write access.
+    # Use an isolated profile with private ancestors for the credential store.
+    with tempfile.TemporaryDirectory(dir=Path.home() if windows else "/tmp", prefix="ao native ") as tmp:
         root = Path(tmp) / ".ao/local-host"
-        cli = root / "ao"
+        cli = root / ("ao.cmd" if windows else "ao")
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         env = {"HOME": tmp, "PATH": os.environ["PATH"], "AO_PORT": str(port)}
+        bash = "bash"
+        if windows:
+            # Python 3.13+ grants OWNER RIGHTS on mkdtemp directories. Give the
+            # empty fixture the same inherited ACL as a normal profile child.
+            subprocess.run(["icacls.exe", tmp, "/reset"], check=True, stdout=subprocess.DEVNULL)
+            # Avoid the WSL bash shim and keep login registration disabled.
+            git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
+            bash = git_exec.parents[2] / "bin/bash.exe"
+            env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp,
+                       PROCESSOR_ARCHITECTURE=os.environ["PROCESSOR_ARCHITECTURE"], PATHEXT=os.environ["PATHEXT"],
+                       SystemRoot=os.environ["SystemRoot"], ComSpec=os.environ["ComSpec"],
+                       PATH=os.path.dirname(sys.executable) + os.pathsep + env["PATH"])
         installer = Path(__file__).resolve().parents[2] / "install-daemon.sh"
-        subprocess.run(["bash", installer, "--bundle", bundle, "--foreground"], check=True, env=env)
+        subprocess.run([bash, installer.as_posix(), "--bundle", bundle.as_posix(), "--foreground"],
+                       check=True, env=env)
         resources = root / "current/resources"
         acp = resources / "acp-runtime"
-        subprocess.run([acp / "node/bin/node", "--check",
+        subprocess.run([acp / ("node/node.exe" if windows else "node/bin/node"), "--check",
                         acp / "node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js"], check=True)
-        process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp, stdin=subprocess.DEVNULL,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if windows else 0)
         try:
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 if process.poll() is not None:
-                    raise ValueError("Mac daemon exited before readiness")
+                    raise ValueError("Daemon exited before readiness")
                 result = subprocess.run([cli, "status", "--json"], capture_output=True, env=env, timeout=8)
                 status = json.loads(result.stdout) if result.returncode == 0 else {}
                 if status.get("state") == "ready":
-                    if (status["pid"] != process.pid or status["port"] != port
-                            or not Path(status["executablePath"]).samefile(resources / "daemon/ao")):
+                    binary = resources / ("daemon/ao.exe" if windows else "daemon/ao")
+                    if ((not windows and status["pid"] != process.pid) or status["port"] != port
+                            or not Path(status["executablePath"]).samefile(binary)):
                         raise ValueError("Unexpected daemon process")
+                    if windows:
+                        log = (root / "data/daemon.log").read_text(encoding="utf-8")
+                        if "native event spool" in log or "Codex account store initialization failed" in log:
+                            raise ValueError("Private Windows state initialization failed")
                     pair(cli, env)
-                    print("Mac installer, daemon readiness, access control and device pairing passed")
+                    print("Native installer, daemon readiness, access control and device pairing passed")
                     return
                 time.sleep(0.5)
-            raise ValueError("Mac daemon readiness timed out")
+            raise ValueError("Daemon readiness timed out")
         finally:
-            process.terminate()
+            if windows:
+                subprocess.run([cli, "stop"], env=env, timeout=20)
+            else:
+                process.terminate()
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:

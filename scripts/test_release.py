@@ -41,7 +41,14 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
     name = ("resources" if target.startswith("daemon-") else release.basename(info, target)) + "/BUILD_INFO.json"
     entries = {name: {**info, "target": target}}
     executables = set()
-    if target.startswith("daemon-macos-"):
+    if target == "daemon-windows-x64":
+        for binary in ("daemon/ao.exe", "acp-runtime/node/node.exe"):
+            entries["resources/" + binary] = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0\x64\x86"
+        entries[ACP] = {"signature": "c" * 64}
+        for adapter in ("index.js", "acp-agent.js"):
+            entries[f"{ADAPTER}/{adapter}"] = "fixture"
+        entries["resources/install/install-daemon.py"] = "installer"
+    elif target.startswith("daemon-macos-"):
         cpu = {"arm64": "0c000001", "x64": "07000001"}[target.split("-")[-1]]
         for binary in ("daemon/ao", "acp-runtime/node/bin/node"):
             entries["resources/" + binary] = bytes.fromhex("cffaedfe" + cpu)
@@ -113,7 +120,7 @@ class ReleaseTests(unittest.TestCase):
     def test_manifest_verifies_every_supported_archive_format(self):
         for target in release.TARGETS:
             artifact(self.directory, target)
-        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 8)
+        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 9)
 
     def test_layout_requires_launchers_and_resources_only_installer(self):
         for target, modify, reason in (
@@ -124,6 +131,8 @@ class ReleaseTests(unittest.TestCase):
             ("daemon-linux-x64", lambda e: e.update(outside="fixture"), "resources-only"),
             ("daemon-linux-arm64", lambda e: e[TMUX].update(arch="x64"), "tmux"),
             ("daemon-linux-arm64", lambda e: e["resources/asb-bundle.json"].update(target="linux/amd64"), "provenance"),
+            ("daemon-windows-x64", lambda e: e.pop("resources/daemon/ao.exe"), "ao.exe"),
+            ("daemon-windows-x64", lambda e: e.update({"resources/acp-runtime/node/node.exe": b"MZ"}), "architecture"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
             ("daemon-macos-x64", lambda e: e.update({"resources/daemon/ao": bytes.fromhex("cffaedfe0c000001")}), "architecture"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/acp-runtime/node/bin/node"), "node"),
@@ -399,7 +408,7 @@ class FeedGenerationTests(unittest.TestCase):
             artifact(self.directory, target)
         self.args.target = release.TARGETS
         release.publish(self.args)
-        self.assertEqual(len(list(self.directory.iterdir())), 28)
+        self.assertEqual(len(list(self.directory.iterdir())), 3 * len(release.TARGETS) + len(COMPONENTS))
         for component in COMPONENTS:
             feed = json.loads((self.directory / f"ao-{component}.json").read_bytes())
             self.assertIn(f"Agent Orchestrator {component} {INFO['tag']}", feed["releaseNotes"])

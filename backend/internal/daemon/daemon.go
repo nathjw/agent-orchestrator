@@ -220,8 +220,9 @@ func Run(version, commit string) (retErr error) {
 	if err != nil {
 		return err
 	}
-	openLogFile(cfg.DataDir)
 	defer func() { _ = dataDirLock.Release() }()
+	closeLog := openLogFile(cfg.DataDir)
+	defer closeLog()
 	if err := purgeRetiredState(cfg.DataDir); err != nil {
 		return err
 	}
@@ -1508,16 +1509,20 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
 // holds the data-dir lock (see deferredLogFile).
-func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
+func newDaemonLogger() (*slog.Logger, func(dataDir string) func()) {
 	file := &deferredLogFile{}
 	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	return log, func(dataDir string) {
+	return log, func(dataDir string) func() {
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
 			log.Warn("daemon log file unavailable; logging to stderr only", "error", err)
-			return
+			return func() {}
 		}
 		file.attach(rotating)
+		return func() {
+			file.attach(nil)
+			rotating.close()
+		}
 	}
 }
 

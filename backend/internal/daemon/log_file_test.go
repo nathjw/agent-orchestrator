@@ -25,7 +25,7 @@ func TestNewLoggerPersistsToDataDir(t *testing.T) {
 	dataDir := t.TempDir()
 	log, openFile := newDaemonLogger()
 	log.Info("waiting for another AO process to release the data dir")
-	openFile(dataDir)
+	t.Cleanup(openFile(dataDir))
 	log.Error("reconcile: live pass failed, skipping", "sessionID", "mer-1")
 
 	got := readLog(t, filepath.Join(dataDir, daemonLogName))
@@ -44,6 +44,7 @@ func TestRotatingLogFileBoundsAnOversizedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(file.close)
 	for _, record := range []string{"aaaaaaaaaaaaaaaaaaaa\n", "bbbbbbbbbbbbbbbbbbbb\n"} {
 		if n, err := file.Write([]byte(record)); err != nil || n != len(record) {
 			t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(record))
@@ -67,7 +68,7 @@ func TestRotatingLogFileAppendsAcrossOpens(t *testing.T) {
 		if _, err := file.Write([]byte(line)); err != nil {
 			t.Fatal(err)
 		}
-		_ = file.file.Close()
+		file.close()
 	}
 	if got := readLog(t, path); got != "first boot\nsecond boot\n" {
 		t.Fatalf("daemon.log = %q, want both boots appended", got)
@@ -80,6 +81,7 @@ func TestRotatingLogFileKeepsOnePreviousFileWithinCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(file.close)
 	for _, line := range []string{"aaaaaaaa\n", "bbbbbbbb\n", "cccccccc\n"} {
 		if _, err := file.Write([]byte(line)); err != nil {
 			t.Fatal(err)

@@ -86,7 +86,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        if: startsWith(matrix.target, 'daemon-macos-')
+        if: startsWith(matrix.target, 'daemon-macos-') || matrix.target == 'daemon-windows-x64'
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -101,9 +101,9 @@ jobs:
       - name: Smoke Linux daemon with scratch state
         if: startsWith(matrix.target, 'daemon-linux-')
         run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-${RELEASE_TARGET#daemon-}.tar.gz"
-      - name: Smoke native Mac installer and device pairing
-        if: startsWith(matrix.target, 'daemon-macos-')
-        run: python3 scripts/releases/smoke-macos.py "$RUNNER_TEMP"/release/*.tar.gz
+      - name: Smoke native daemon installer and device pairing
+        if: startsWith(matrix.target, 'daemon-macos-') || matrix.target == 'daemon-windows-x64'
+        run: python scripts/releases/smoke-native.py "$RUNNER_TEMP"/release/*.tar.gz
       - name: Upload verified files to the draft
         env:
           GH_TOKEN: ${{ github.token }}

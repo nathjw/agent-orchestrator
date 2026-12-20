@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Pipe from GitHub or run locally. The verified bundle owns service setup and updates.
 set -eu
-command -v python3 >/dev/null || { echo 'Install Python 3.12+ to install Agent Orchestrator.' >&2; exit 1; }
-python3 -I - "$@" <<'PYTHON'
+python=python3
+# Git for Windows ships Bash. Use the native Windows Python on PATH.
+case "$OSTYPE" in msys*) python=python.exe ;; esac
+command -v "$python" >/dev/null || { echo 'Install Python 3.12+ to install Agent Orchestrator.' >&2; exit 1; }
+"$python" -I - "$@" <<'PYTHON'
 import argparse
 import hashlib
 import json
@@ -18,35 +21,38 @@ import tempfile
 
 PUBLISHER = "nathjw/agent-orchestrator"
 mac = platform.system() == "Darwin"
-arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine())
-target = f"daemon-macos-{arch}" if mac else f"daemon-linux-{arch}"
-component = "daemon-macos" if mac else ("daemon" if arch == "x64" else target)
+windows = platform.system() == "Windows"
+linux = platform.system() == "Linux"
+arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine().lower())
+system = "macos" if mac else platform.system().lower()
+target = f"daemon-{system}-{arch}"
+component = ("daemon" if arch == "x64" else target) if linux else f"daemon-{system}"
 FEED = f"ao-{component}.json"
-parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux or macOS Agent Orchestrator daemon")
+parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux, macOS or Windows Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
 access = parser.add_mutually_exclusive_group()
 access.add_argument("--public", action="store_const", dest="access", const="public", default="public",
                     help="download anonymously over HTTPS (default)")
 access.add_argument("--gh", action="store_const", dest="access", const="gh",
                     help="download with an authenticated GitHub CLI")
-access.add_argument("--bundle", type=Path, help="install a trusted macOS CI archive with adjacent manifest and checksum")
+access.add_argument("--bundle", type=Path, help="install a trusted Mac or Windows CI archive with adjacent manifest and checksum")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--sandbox", action="store_true", help="provision the persistent Linux sandbox service")
-mode.add_argument("--update", action="store_true", help="update an existing service (stop it first on macOS)")
+mode.add_argument("--update", action="store_true", help="update an existing service (stop it first on macOS or Windows)")
 parser.add_argument("--adopt", action="store_true", help="switch an existing local service from source to releases")
 mode.add_argument("--foreground", action="store_true", help="install without a service")
 args = parser.parse_args()
-if sys.version_info < (3, 12) or not arch or platform.system() not in ("Linux", "Darwin"):
-    parser.error("Linux or macOS arm64/x64 with Python 3.12+ required")
-if mac and (args.sandbox or args.adopt):
+if sys.version_info < (3, 12) or not arch or not (mac or linux or (windows and arch == "x64")):
+    parser.error("Windows x64 or Linux/macOS arm64/x64 with Python 3.12+ required")
+if not linux and (args.sandbox or args.adopt):
     parser.error("--sandbox and --adopt require Linux")
-if args.bundle and (not mac or args.tag):
-    parser.error("--bundle requires macOS and cannot be combined with --version")
+if args.bundle and (linux or args.tag):
+    parser.error("--bundle requires macOS or Windows and cannot be combined with --version")
 if args.adopt and (args.foreground or args.sandbox):
     parser.error("--adopt requires an existing systemd user service")
 if args.adopt:
     args.update = True
-if not mac:
+if linux:
     try:
         libc = re.fullmatch(r"glibc (\d+)\.(\d+)", os.confstr("CS_GNU_LIBC_VERSION") or "")
     except (ValueError, OSError):
@@ -55,7 +61,7 @@ if not mac:
         parser.error("glibc 2.36+ required")
 if not shutil.which("git"):
     parser.error("Install Git on the daemon host")
-if not mac and not args.foreground and not shutil.which("systemctl"):
+if linux and not args.foreground and not shutil.which("systemctl"):
     parser.error("A systemd user session is required (or use --foreground)")
 number = r"(?:0|[1-9][0-9]*)"
 identifier = rf"(?:{number}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -182,6 +188,8 @@ def install():
         tag = manifest["tag"]
         require(TAG.fullmatch(tag) and manifest["target"] == target and manifest["version"] == tag[1:]
                 and manifest["archive"] == name == f"ao-daemon-{tag}-{target.removeprefix('daemon-')}.tar.gz"
+                and re.fullmatch("[0-9a-f]{40}", manifest["sourceCommit"])
+                and re.fullmatch("ao-sqlite-[0-9a-f]{40}", manifest["schemaCompatibility"])
                 and manifest["formatVersion"] == 1 and re.fullmatch("[0-9a-f]{64}", manifest["sha256"]),
                 "Unexpected CI bundle version or architecture")
         checksum = args.bundle.with_name(name + ".sha256").read_text().split()
@@ -206,7 +214,7 @@ def install():
     with tarfile.open(archive) as bundle:
         names = bundle.getnames()
         files = ["BUILD_INFO.json", "install/install-daemon.py"]
-        if not mac:
+        if linux:
             files.extend(["install/local-daemon.py", "install/release_feed.py"])
         for filename in files:
             path = "resources/" + filename
@@ -218,7 +226,7 @@ def install():
             and info == {k: v for k, v in manifest.items() if k not in ("archive", "sha256", "size")},
             "Daemon build identity mismatch")
     options = ["--update"] if args.update else ["--foreground"] if args.foreground else []
-    if mac and args.update:
+    if not linux and args.update:
         current = json.loads((Path.home() / ".ao/local-host/current/resources/BUILD_INFO.json").read_bytes())
         require(current["target"] == target and TAG.fullmatch(current["tag"])
                 and version(current["tag"]) < version(info["tag"]),

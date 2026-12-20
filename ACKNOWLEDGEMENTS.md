@@ -9,8 +9,8 @@ Go daemon, agent integrations, chat and terminal interfaces, Git worktree
 management, session tracking and pull request automation. The original app
 icon features [Ruto, the upstream project's brand mark](https://github.com/OrchestratorInc/agent-orchestrator/blob/dec37bc9941e78cf1ebf1ada9e8028b1a2978555/assets/brand/README.md).
 
-This fork changed the desktop into a client for independently installed Linux
-daemons. It removed cloud accounts, telemetry and local desktop execution and
+This fork changed the desktop into a client for independently installed
+daemons on Windows, Linux and macOS. It removed cloud accounts, telemetry and local desktop execution and
 added multi-host supervision, shared task agents, work queues, planning and
 review workflows, and independent release management.
 
@@ -22,7 +22,7 @@ Third-party software and artwork retain their respective licenses.
 
 ## Daemon dependencies
 
-The Linux daemon bundles a modified version of the
+Each daemon release bundles a modified version of the
 [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)
 and the [Claude Agent SDK for TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript).
 The SDK is © Anthropic PBC and is subject to

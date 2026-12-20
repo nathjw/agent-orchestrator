@@ -8,6 +8,7 @@ PUBLISHER = "nathjw/agent-orchestrator"
 RUNNERS = {
     "daemon-linux-x64": "ubuntu-24.04",
     "daemon-linux-arm64": "ubuntu-24.04-arm",
+    "daemon-windows-x64": "windows-2025",
     "daemon-macos-arm64": "macos-15",
     "daemon-macos-x64": "macos-15-intel",
     "client-linux-x64": "ubuntu-24.04",
@@ -49,13 +50,15 @@ def feed_name(component):
 
 # Installed Linux updaters require exactly one target in ao-daemon.json.
 LINUX_TARGETS = {"daemon-linux-x64": "linux/amd64", "daemon-linux-arm64": "linux/arm64"}
-COMPONENTS = ("client", "daemon", "daemon-linux-arm64", "daemon-macos")
+COMPONENTS = ("client", "daemon", "daemon-linux-arm64", "daemon-macos", "daemon-windows")
 
 
 def component_for(target):
     if target == "daemon-linux-arm64":
         return target
-    return "daemon-macos" if target.startswith("daemon-macos-") else target.split("-")[0]
+    if target.startswith(("daemon-macos-", "daemon-windows-")):
+        return target.rsplit("-", 1)[0]
+    return target.split("-")[0]
 
 
 def feeds(manifests):
@@ -136,6 +139,9 @@ def resolve(releases, target, policy="stable", installed=None):
     return feed, entry
 
 
+WINDOWS_BINARIES = ("daemon/ao.exe", "acp-runtime/node/node.exe")
+
+
 def verify_daemon_layout(packed, target="daemon-linux-x64"):
     names = packed.getnames()
     root = "resources"
@@ -145,6 +151,9 @@ def verify_daemon_layout(packed, target="daemon-linux-x64"):
     required = ("install/install-daemon.py", "acp-runtime/.ao-acp-runtime.json",
                 f"{adapter}/index.js", f"{adapter}/acp-agent.js")
     executables = ("daemon/ao", "acp-runtime/node/bin/node")
+    if target == "daemon-windows-x64":
+        required += WINDOWS_BINARIES
+        executables = ()
     if target in LINUX_TARGETS:
         required += ("asb-bundle.json", "install/local-daemon.py", "install/release_feed.py",
                      "install/update-daemon.py", "tmux/VERSIONS.json")
@@ -165,6 +174,15 @@ def verify_daemon_runtime(packed, item):
     acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
     if not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", "")):
         raise ValueError("Invalid ACP runtime signature")
+    if item["target"] == "daemon-windows-x64":
+        for path in WINDOWS_BINARIES:
+            with packed.extractfile("resources/" + path) as stream:
+                header = stream.read(64)
+                offset = int.from_bytes(header[60:64], "little")
+                if (not header.startswith(b"MZ") or not 64 <= offset <= 65536
+                        or stream.seek(offset) != offset or stream.read(6) != b"PE\0\0\x64\x86"):
+                    raise ValueError(f"Wrong Windows architecture for {path}")
+        return
     if item["target"].startswith("daemon-macos-"):
         # Both Go and the bundled Node distribution are native, thin Mach-O binaries.
         cpu = {"arm64": 0x0100000C, "x64": 0x01000007}[item["target"].split("-")[-1]]

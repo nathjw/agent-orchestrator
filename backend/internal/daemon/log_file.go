@@ -55,6 +55,12 @@ func (l *rotatingLogFile) open(truncate bool) error {
 	return nil
 }
 
+func (l *rotatingLogFile) close() {
+	if l.file != nil {
+		_ = l.file.Close()
+	}
+}
+
 func (l *rotatingLogFile) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -99,12 +105,11 @@ type deferredLogFile struct {
 
 func (d *deferredLogFile) Write(p []byte) (int, error) {
 	d.mu.Lock()
-	file := d.file
-	d.mu.Unlock()
-	if file == nil {
+	defer d.mu.Unlock()
+	if d.file == nil {
 		return len(p), nil
 	}
-	return file.Write(p)
+	return d.file.Write(p)
 }
 
 func (d *deferredLogFile) attach(file io.Writer) {
