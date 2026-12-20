@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	fetchWorkspacePaths,
 	WorkspaceRequestError,
 	isMissingWorkspaceError,
 	isStaleWorkspaceSnapshotError,
@@ -177,5 +178,25 @@ describe("workspace files on selected hosts", () => {
 		await expect(sessionWorkspaceFileQueryOptions("same-id", "src/app.ts", "read failed", "combined", undefined, "offline").queryFn()).rejects.toThrow("not connected");
 		expect(localPut).not.toHaveBeenCalled();
 		expect(localGet).not.toHaveBeenCalled();
+	});
+});
+
+describe("chat workspace paths", () => {
+	it("fetches only paths from the selected daemon", async () => {
+		const data = { paths: ["src/app.ts"], truncated: true };
+		hostAGet.mockResolvedValueOnce({ data });
+		await expect(fetchWorkspacePaths("task", "host-a")).resolves.toEqual(data);
+		expect(hostAGet).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/workspace/paths", { params: { path: { sessionId: "task" } } });
+		expect(localGet).not.toHaveBeenCalled();
+	});
+
+	it("falls back only when the host lacks the path route", async () => {
+		hostBGet.mockResolvedValueOnce({ error: { code: "ROUTE_NOT_FOUND" } })
+			.mockResolvedValueOnce({ data: { files: [{ path: "keep" }, { path: "gone", status: "deleted" }], truncated: true } });
+		await expect(fetchWorkspacePaths("task", "host-b")).resolves.toEqual({ paths: ["keep"], truncated: true });
+		expect(hostBGet).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/workspace/files", { params: { path: { sessionId: "task" } } });
+		hostBGet.mockResolvedValueOnce({ error: { code: "SESSION_NOT_FOUND" }, response: { status: 404 } });
+		await expect(fetchWorkspacePaths("task", "host-b")).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
+		expect(hostBGet).toHaveBeenCalledTimes(3);
 	});
 });

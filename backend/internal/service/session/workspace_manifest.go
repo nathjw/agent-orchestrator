@@ -35,7 +35,7 @@ func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.Sessio
 	}
 	switch projectKind {
 	case domain.ProjectKindScratch:
-		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath, workspaceFullListing)
 		if err != nil {
 			return WorkspaceManifest{}, err
 		}
@@ -74,7 +74,7 @@ func (s *Service) gitWorkspaceManifest(
 		return WorkspaceManifest{}, err
 	}
 	paths, truncated := mergeWorkspaceFilePaths(nil, changes.changedPaths())
-	files := buildWorkspaceFileSummaries(root, prefix, excludePrefixes, paths, changes)
+	files := buildWorkspaceFileSummaries(root, prefix, excludePrefixes, paths, changes, workspaceFullListing)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	manifest := WorkspaceManifest{
 		SessionID:      id,
@@ -159,7 +159,7 @@ func (s *Service) workspaceProjectManifest(ctx context.Context, rec domain.Sessi
 			return WorkspaceManifest{}, err
 		}
 		paths, repoTruncated := mergeWorkspaceFilePaths(nil, changes.changedPaths())
-		repoFiles := buildWorkspaceFileSummaries(row.WorktreePath, prefix, exclude, paths, changes)
+		repoFiles := buildWorkspaceFileSummaries(row.WorktreePath, prefix, exclude, paths, changes, workspaceFullListing)
 		compares = append(compares, compare)
 		files, truncated = appendWorkspaceFilesWithCap(files, repoFiles, truncated)
 		truncated = truncated || repoTruncated

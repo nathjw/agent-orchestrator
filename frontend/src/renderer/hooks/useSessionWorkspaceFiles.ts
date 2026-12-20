@@ -200,6 +200,26 @@ export const sessionWorkspaceFilesQueryKey = (sessionId: string, hostId?: string
 const WORKSPACE_FILES_DEGRADED_REFETCH_MS = 30_000;
 const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
 
+// Chat needs paths for links and mentions, without per-file details or history.
+export async function fetchWorkspacePaths(sessionId: string, hostId?: string) {
+	const client = clientForSessionHost(hostId);
+	const params = { path: { sessionId } };
+	const epoch = workspaceRecoveryEpoch(sessionId, hostId);
+	const { data, error, response } = await client.GET("/api/v1/sessions/{sessionId}/workspace/paths", { params });
+	if (apiErrorCode(error) === "ROUTE_NOT_FOUND") {
+		// Independently updated hosts may still serve only the full inventory.
+		const full = await client.GET("/api/v1/sessions/{sessionId}/workspace/files", { params });
+		if (full.error) throw recordWorkspaceResult(sessionId, hostId, full.error, full.response, "Unable to load workspace files", epoch);
+		return {
+			paths: (full.data?.files ?? []).filter((file) => file.status !== "deleted").map((file) => file.path),
+			truncated: Boolean(full.data?.truncated),
+		};
+	}
+	if (error) throw recordWorkspaceResult(sessionId, hostId, error, response, "Unable to load workspace files", epoch);
+	if (!data) throw new Error("Unable to load workspace files");
+	return data;
+}
+
 export async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: string, hostId?: string): Promise<WorkspaceFilesResponse> {
 	const missing = knownMissingWorkspace(sessionId, hostId);
 	if (missing) throw missing;

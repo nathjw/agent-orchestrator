@@ -56,7 +56,7 @@ it("sends inspector policy and review mutations to the selected host with equal 
 		if (url.pathname.endsWith("/reviews")) return Response.json({ reviewerHandleId: "", reviews: [{ prNumber: 7, prUrl: "https://github.com/acme/todo/pull/7", status: "needs_review", targetSha: "head", title: "PR 7" }], runs: [] });
 		if (url.pathname.endsWith("/projects/same-project")) return Response.json({ project: { config: { reviewers: [{ harness: "opencode" }] } } });
 		if (url.pathname.endsWith("/agents/readiness") || url.pathname.endsWith("/agents/readiness/ensure")) return Response.json({ agents: [agentReadiness("opencode")] });
-		if (url.pathname.endsWith("/workspace/files")) return Response.json({ files: [] });
+		if (url.pathname.endsWith("/workspace/paths")) return Response.json({ paths: [], truncated: false });
 		if (url.pathname.endsWith("/pr")) return Response.json({ prs: [] });
 		if (url.pathname.endsWith("/interface-transition")) return Response.json({ supported: false });
 		return Response.json({});

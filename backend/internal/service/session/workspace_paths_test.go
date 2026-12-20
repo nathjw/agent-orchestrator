@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -246,5 +247,42 @@ func TestWorkspacePathsCancellationDoesNotCancelSharedInventory(t *testing.T) {
 	}
 	if count := strings.Count(string(data), "built-in: git ls-files"); count != 1 {
 		t.Fatalf("inventory ran %d times after reader cancellation, want 1", count)
+	}
+}
+
+func TestListWorkspacePathsMatchesChatInventory(t *testing.T) {
+	for _, kind := range []domain.ProjectKind{domain.ProjectKindSingleRepo, domain.ProjectKindScratch, domain.ProjectKindWorkspace} {
+		t.Run(string(kind), func(t *testing.T) {
+			root := newWorkspaceRepo(t)
+			writeWorkspaceFile(t, root, "nested/new.txt", "new")
+			writeWorkspaceFile(t, root, "node_modules/ignored", "ignored")
+			if err := os.Remove(filepath.Join(root, "README.md")); err != nil {
+				t.Fatal(err)
+			}
+			st := newFakeStore()
+			st.projects["p"] = domain.ProjectRecord{ID: "p", Kind: kind}
+			st.sessions["s"] = domain.SessionRecord{ID: "s", ProjectID: "p", Metadata: domain.SessionMetadata{WorkspacePath: root}}
+			if kind == domain.ProjectKindWorkspace {
+				st.worktrees["s"] = []domain.SessionWorktreeRecord{{SessionID: "s", RepoName: domain.RootWorkspaceRepoName, WorktreePath: root}}
+			}
+			svc := NewWithDeps(Deps{Store: st})
+			paths, truncated, err := svc.ListWorkspacePaths(t.Context(), "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := svc.ListWorkspaceFiles(t.Context(), "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, f := range full.Files {
+				if f.Status != WorkspaceFileDeleted {
+					want = append(want, f.Path)
+				}
+			}
+			if !slices.Equal(paths, want) || truncated != full.Truncated || !slices.Contains(paths, "nested/new.txt") || slices.Contains(paths, "README.md") {
+				t.Fatalf("paths=%v truncated=%v, want %v truncated=%v", paths, truncated, want, full.Truncated)
+			}
+		})
 	}
 }

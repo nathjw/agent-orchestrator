@@ -27,7 +27,7 @@ import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { baseUrlForHost, clientForSessionHost } from "../lib/host-clients";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
-import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
+import { fetchWorkspacePaths, isMissingWorkspaceError, knownMissingWorkspace } from "./useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
@@ -1955,8 +1955,7 @@ export function useConversationSkills(sessionId: string | undefined, enabled: bo
 /**
  * Every path in the session worktree, for @-mention completion.
  *
- * The daemon already serves this list — tracked and untracked, non-ignored — so the
- * whole set is fetched once and filtered in the composer. That keeps a keystroke
+ * The composer filters the bounded path list locally. That keeps a keystroke
  * from costing a round trip, which is what makes the menu feel like part of typing.
  * The endpoint caps itself, and `truncated` is respected rather than presented as a
  * complete list.
@@ -1966,9 +1965,6 @@ export function useWorkspaceFilePaths(sessionId: string | undefined, enabled: bo
 	const query = useQuery({
 		queryKey: hostId ? ["remote-workspace-file-paths", hostId, sessionId ?? ""] : ["workspace-file-paths", sessionId ?? ""],
 		enabled: Boolean(sessionId) && enabled,
-		// The agent edits files as it works, so this goes stale; refetched on demand
-		// rather than polled, since a mention menu that is a minute out of date is
-		// still useful and polling every session would not be.
 		staleTime: 30 * 1000,
 		// Local file changes arrive through the workspace event subscription below.
 		// Remote sessions use their owning daemon instead of the local event stream.
@@ -1977,19 +1973,7 @@ export function useWorkspaceFilePaths(sessionId: string | undefined, enabled: bo
 		queryFn: async () => {
 			const missing = knownMissingWorkspace(sessionId as string, hostId);
 			if (missing) throw missing;
-			const epoch = workspaceRecoveryEpoch(sessionId as string, hostId);
-			const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/files", {
-				params: { path: { sessionId: sessionId as string } },
-			});
-			if (error) throw recordWorkspaceResult(sessionId as string, hostId, error, response, "Unable to load workspace files", epoch);
-			return {
-				// A deleted path cannot be read, so offering it would insert a
-				// reference the agent then fails to resolve.
-				paths: (data?.files ?? [])
-					.filter((file) => file.status !== "deleted")
-					.map((file) => file.path),
-				truncated: Boolean(data?.truncated),
-			};
+			return fetchWorkspacePaths(sessionId as string, hostId);
 		},
 	});
 	useEffect(() => {
