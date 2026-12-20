@@ -487,7 +487,7 @@ class DeploymentTests(unittest.TestCase):
             response = opener.open.return_value.__enter__.return_value
             response.status = 200
             response.read.return_value = json.dumps(dict(hostId=hostname, apiVersion=api))
-            with patch.object(local.urllib.request, "build_opener", return_value=opener):
+            with patch.object(local.state.urllib.request, "build_opener", return_value=opener):
                 with self.assertRaisesRegex(ValueError, "paired host or API"):
                     local.probe_paired_host(self.root)
             opener.open.assert_called_once()
@@ -503,7 +503,7 @@ class DeploymentTests(unittest.TestCase):
             unauthorized = urllib.error.HTTPError("http://127.0.0.1", 401, "Unauthorized", {}, None)
             opener = MagicMock()
             opener.open.side_effect = [success, unauthorized, success]
-            with patch.object(local.urllib.request, "build_opener", return_value=opener):
+            with patch.object(local.state.urllib.request, "build_opener", return_value=opener):
                 result = local.probe_paired_host(self.root)
             unauthorized.close()
             self.assertEqual(opener.open.call_count, count)

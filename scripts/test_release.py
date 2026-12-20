@@ -91,6 +91,9 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
         entries[executable] = "client"
         if target == "client-windows-x64":
             entries[release.basename(info, target) + "/scripts/launch.exe"] = "launcher"
+    if target.startswith(("daemon-macos-", "daemon-linux-")):
+        for script in ("daemon_state.py", "update-daemon.py", "release_feed.py"):
+            entries["resources/install/" + script] = "helper"
     if modify:
         modify(entries)
     if path.name.endswith("zip"):
@@ -223,7 +226,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_daemon_repack_preserves_linux_modes_and_links_without_host_extraction(self):
         source = self.directory / "source"
-        for name in ("scripts/releases/install-daemon.py", "scripts/local-daemon.py",
+        for name in ("scripts/releases/install-daemon.py", "scripts/local-daemon.py", "scripts/daemon_state.py",
                      "scripts/releases/update-daemon.py", "scripts/release_feed.py", "LICENSE", "ACKNOWLEDGEMENTS.md", "docs/release-install.md"):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)

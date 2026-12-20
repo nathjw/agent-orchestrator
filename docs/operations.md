@@ -159,12 +159,12 @@ before restarting either service.
 
 ## Daemon update API
 
-The packaged Linux x64 or ARM64 `ao-host.service` checks at startup when due and every
-30 minutes even with no client connected. Failed checks retry after 15 minutes.
+The packaged Linux `ao-host.service` and the [Mac LaunchAgent](macos-daemon.md#update-from-the-desktop)
+check at startup when due and every 30 minutes even with no client connected. Failed checks retry after 15 minutes.
 The daemon keeps these deadlines across restarts.
 Fresh managed installs default to anonymous HTTPS with curl. Install with
 `--gh` to use the service user's authenticated GitHub CLI instead. To switch an existing
-service to anonymous downloads, run `systemctl --user edit ao-host.service`
+Linux service to anonymous downloads, run `systemctl --user edit ao-host.service`
 and add the following override.
 
 ```ini
@@ -175,8 +175,10 @@ Environment=AO_DAEMON_RELEASE_ACCESS=public
 Restart the service when idle for the change to take effect.
 Only compatible stable releases newer than the installed version are offered.
 A source, unmanaged, foreground or development
-installation stays pinned. AO checks that the user unit's main PID and
-invocation ID match this process. Set `AO_DAEMON_UPDATE_MODE=pinned` to pin a release.
+installation stays pinned. On Linux, AO checks that the user unit's main PID and
+invocation ID match this process. On macOS, AO checks the LaunchAgent PID,
+program and plist path against the managed release. On Linux, set
+`AO_DAEMON_UPDATE_MODE=pinned` to pin a release.
 Explicit adoption remains a local installer operation.
 
 Use the normal identity probe and paired device bearer on the authenticated
@@ -186,7 +188,7 @@ updates. The primary listener has no device access. The shutdown route stays
 local. Poll `GET /api/v1/daemon-update` on connection, during updates and
 after reconnect. The generated `DaemonUpdateStatus` includes
 
-- `mode` (`systemd` or `pinned`), `installedTag`, `offeredTag` (empty
+- `mode` (`systemd`, `launchd` or `pinned`), `installedTag`, `offeredTag` (empty
   without an offer), `checkedAt` (last successful discovery) and optional
   `checkError`. A failed check retains the previous offer for revalidation.
 - `checkState` is `idle` or `checking`. When
@@ -196,7 +198,7 @@ after reconnect. The generated `DaemonUpdateStatus` includes
   (`idle`, `pending`, `deferred`, `preparing` or `switching`). Display `reason`
   when deferred or switching. The old connection can disappear while switching.
 - `waitingSince` and `decisionAt` persist per installation request. Use
-  `hostTime` for elapsed time and `nextIdleRetryAt` for the expected systemd
+  `hostTime` for elapsed time and `nextIdleRetryAt` for the expected idle
   retry. These are independent of the discovery schedule.
 - `GET /api/v1/daemon-update?inspect=1` refreshes the in-memory idle snapshot
   for a pending or deferred request. Overlapping inspections publish in probe
@@ -253,8 +255,10 @@ immediately, even while AO collects the remaining diagnostics. The scheduler
 retries a deferred update. A failed automatic attempt needs a manual retry or
 a newer tag.
 
-AO passes its own UUID via `--transaction` to the installed helper. The
-transient unit is `ao-update-<uuid>.service`. Inspect its user journal and
+AO passes its own UUID via `--transaction` to the installed helper. On macOS
+the one-shot job is `io.nathanw.ao-update-<uuid>` in the user's GUI domain.
+See [Mac recovery](macos-daemon.md#recovery) for logs and rollback.
+On Linux the transient unit is `ao-update-<uuid>.service`. Inspect its user journal and
 `~/.ao/local-host/update-status.json` for deployment details and the backup
 path. AO matches the transaction, tag, active build and receipt after the
 worker exits. A lost submission reply, active worker or unknown unit state

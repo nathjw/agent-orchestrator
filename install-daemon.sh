@@ -216,6 +216,8 @@ def install():
         files = ["BUILD_INFO.json", "install/install-daemon.py"]
         if linux:
             files.extend(["install/local-daemon.py", "install/release_feed.py"])
+            if "resources/install/daemon_state.py" in names:
+                files.append("install/daemon_state.py")
         for filename in files:
             path = "resources/" + filename
             member = bundle.getmember(path)
@@ -226,6 +228,8 @@ def install():
             and info == {k: v for k, v in manifest.items() if k not in ("archive", "sha256", "size")},
             "Daemon build identity mismatch")
     options = ["--update"] if args.update else ["--foreground"] if args.foreground else []
+    if mac and not args.bundle and "resources/install/update-daemon.py" in names:
+        options.extend(["--release-sha256", manifest["sha256"]])
     if not linux and args.update:
         current = json.loads((Path.home() / ".ao/local-host/current/resources/BUILD_INFO.json").read_bytes())
         require(current["target"] == target and TAG.fullmatch(current["tag"])

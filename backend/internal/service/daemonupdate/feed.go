@@ -23,7 +23,23 @@ func linuxRelease(arch string) (string, string) {
 	}
 }
 
-var target, component = linuxRelease(runtime.GOARCH)
+func platformRelease(system, arch string) (string, string) {
+	if system == "darwin" && (arch == "amd64" || arch == "arm64") {
+		if arch == "amd64" {
+			arch = "x64"
+		}
+		return "daemon-macos-" + arch, "daemon-macos"
+	}
+	if system == "windows" && arch == "amd64" {
+		return "daemon-windows-x64", "daemon-windows"
+	}
+	if system == "linux" {
+		return linuxRelease(arch)
+	}
+	return "", ""
+}
+
+var target, component = platformRelease(runtime.GOOS, runtime.GOARCH)
 var feedName = "ao-" + component + ".json"
 
 var (
@@ -82,10 +98,25 @@ func (f Feed) selectTarget(tag string) (Offer, error) {
 	if api.Min > 1 {
 		return Offer{}, errAPI
 	}
-	if len(f.Targets) != 1 {
+	if len(f.Targets) == 0 {
 		return Offer{}, ErrInvalid
 	}
-	t := f.Targets[0]
+	var t Target
+	seen := make(map[string]bool)
+	for _, entry := range f.Targets {
+		if seen[entry.Target] {
+			return Offer{}, ErrInvalid
+		}
+		seen[entry.Target] = true
+		if entry.Target == target {
+			t = entry
+		} else if component != "daemon-macos" || (entry.Target != "daemon-macos-arm64" && entry.Target != "daemon-macos-x64") {
+			return Offer{}, ErrInvalid
+		}
+	}
+	if t.Target == "" {
+		return Offer{}, errAPI
+	}
 	o := Offer{tag, f.SourceCommit, f.SchemaCompatibility, t.SHA256, t.Size}
 	if t.Target != target || t.Archive != o.archive() || t.Size <= 0 || t.Size >= 1<<53 || !digestPattern.MatchString(t.SHA256) {
 		return Offer{}, ErrInvalid

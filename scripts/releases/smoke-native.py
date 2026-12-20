@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 
-def pair(cli, env):
+def pair(cli, env, tag):
     output = subprocess.check_output([cli, "remote-host", "enable", "--loopback-only"],
                                      env=env, text=True, timeout=20)
     base = re.search(r"^Address: (http://127\.0\.0\.1:\d+)$", output, re.M)[1] + "/api/v1"
@@ -39,6 +39,10 @@ def pair(cli, env):
     with opener.open(urllib.request.Request(base + "/projects", headers=headers), timeout=5) as res:
         if res.status != 200:
             raise ValueError("Paired device cannot read projects")
+    with opener.open(urllib.request.Request(base + "/daemon-update", headers=headers), timeout=5) as res:
+        status = json.load(res)
+        if status["mode"] != "pinned" or status["installedTag"] != tag:
+            raise ValueError("A foreground build must report its version and stay pinned")
 
 
 def smoke(bundle):
@@ -89,7 +93,7 @@ def smoke(bundle):
                         log = (root / "data/daemon.log").read_text(encoding="utf-8")
                         if "native event spool" in log or "Codex account store initialization failed" in log:
                             raise ValueError("Private Windows state initialization failed")
-                    pair(cli, env)
+                    pair(cli, env, json.loads((resources / "BUILD_INFO.json").read_bytes())["tag"])
                     print("Native installer, daemon readiness, access control and device pairing passed")
                     return
                 time.sleep(0.5)

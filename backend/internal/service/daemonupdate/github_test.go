@@ -15,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestLinuxReleaseSelection(t *testing.T) {
@@ -94,8 +96,8 @@ func TestResolveHighestCompatibleStable(t *testing.T) {
 }
 
 func TestStagePublishedFixtureWithInstalledVerifier(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux daemon")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Managed daemon")
 	}
 	if err := exec.Command("python3", "-I", "-c", "import sys;sys.exit(sys.version_info<(3,12))").Run(); err != nil {
 		t.Skip("needs installer Python")
@@ -107,8 +109,18 @@ func TestStagePublishedFixtureWithInstalledVerifier(t *testing.T) {
 import sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-from test_release_install import package_release
-package_release(Path(sys.argv[2]),"v1.10.0")
+if sys.platform == "darwin":
+ from test_release import artifact,release
+ import json
+ out = Path(sys.argv[2]) / "v1.10.0"
+ out.mkdir()
+ for cpu in ("arm64","x64"):
+  artifact(out, "daemon-macos-"+cpu, dict(tag=out.name,version="1.10.0"))
+ manifests = [json.loads(p.read_bytes()) for p in out.glob("*.manifest.json")]
+ release.write_json(out/"ao-daemon-macos.json",next(release.feeds(manifests)))
+else:
+ from test_release_install import package_release
+ package_release(Path(sys.argv[2]),"v1.10.0")
 `, scripts, dir)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
@@ -133,7 +145,7 @@ package_release(Path(sys.argv[2]),"v1.10.0")
 			return err
 		}
 	}
-	b := &bare{dir, scripts, Offer{Tag: "v1.0.0"}, fetch}
+	b := &bare{root: dir, install: scripts, python: "python3", current: Offer{Tag: "v1.0.0"}, fetch: fetch}
 	selected, err := b.Check(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, b.Stage(t.Context(), selected, uuid.NewString()))
@@ -179,10 +191,11 @@ func TestWorkerResultRequiresTransactionAndReceipt(t *testing.T) {
 }
 
 func TestManagedInstallationRequiresReleaseOwnership(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux service")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Native service")
 	}
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	t.Setenv("HOME", home)
 	t.Setenv("INVOCATION_ID", "unit")
 	t.Setenv("AO_DAEMON_UPDATE_MODE", "")
@@ -203,7 +216,8 @@ func TestManagedInstallationRequiresReleaseOwnership(t *testing.T) {
 	detect := func() string {
 		c := Config{Mode: Pinned}
 		detectAt(t.Context(), &c, f.Version, f.SourceCommit, filepath.Join(root, "data"), filepath.Join(root, "running.json"), exe)
-		if c.Mode != Bare {
+		require.Equal(t, f.Tag, c.Installed.Tag)
+		if c.Mode == Pinned {
 			require.Nil(t, c.Installer)
 		}
 		return c.Mode
@@ -215,6 +229,26 @@ func TestManagedInstallationRequiresReleaseOwnership(t *testing.T) {
 	receipt["managedBy"] = "release"
 	write("local-install.json", receipt)
 	t.Setenv("PATH", home)
+	if runtime.GOOS == "darwin" {
+		require.NoError(t, os.WriteFile(filepath.Join(home, "launchctl"), []byte(`#!/bin/sh
+printf '\tpath = %s/Library/LaunchAgents/io.nathanw.ao-host.plist\n\tprogram = %s/.ao/local-host/ao\n\tpid = %s\n' "$HOME" "$HOME" "$SERVICE_PID"
+`), 0700))
+		t.Setenv("SERVICE_PID", fmt.Sprint(os.Getpid()))
+		t.Setenv("AO_DAEMON_UPDATE_MODE", Launchd)
+		require.Equal(t, Pinned, detect(), "missing download policy")
+		receipt["access"] = "public"
+		write("local-install.json", receipt)
+		require.Equal(t, Pinned, detect(), "missing installer Python")
+		receipt["python"] = filepath.Join(home, "python3")
+		write("local-install.json", receipt)
+		require.Equal(t, Launchd, detect())
+		t.Setenv("SERVICE_PID", "0")
+		require.Equal(t, Pinned, detect())
+		t.Setenv("SERVICE_PID", fmt.Sprint(os.Getpid()))
+		t.Setenv("AO_DAEMON_UPDATE_MODE", Pinned)
+		require.Equal(t, Pinned, detect())
+		return
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(home, "systemctl"), []byte(`#!/bin/sh
 [ "$1 $2 $3" = "--user show ao-host.service" ] || exit 1
 echo InvocationID=unit
@@ -231,4 +265,53 @@ echo MainPID=$SERVICE_PID
 	require.Equal(t, Pinned, detect())
 	t.Setenv("AO_DAEMON_UPDATE_MODE", Pinned)
 	require.Equal(t, Pinned, detect())
+}
+
+func TestLaunchdWorkerResultRequiresExitAndTransaction(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("launchd")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "launchctl"), []byte(`#!/bin/sh
+case "$2" in gui/*/io.nathanw.ao-update-tx) ;; *) exit 1 ;; esac
+if [ "$1" = bootout ]; then exit 0; fi
+case "$UNIT" in
+ missing) exit 113;;
+ error) exit 1;;
+ active) printf '\tstate = running\n\tpid = 43\n';;
+ exited) printf '\tstate = not running\n\tlast exit code = 0\n\t\tstate = active\n';;
+esac
+`), 0700))
+	o := Offer{Tag: "v1.0.0", SHA256: "expected"}
+	b := bare{root: dir, current: o}
+	result := func() string { return b.Result(t.Context(), o, "tx") }
+	require.Equal(t, "", result())
+	for _, unit := range []string{"active", "error"} {
+		t.Setenv("UNIT", unit)
+		require.Empty(t, result())
+	}
+	t.Setenv("UNIT", "exited")
+	require.Equal(t, "recovery-required", result())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "update-status.json"), []byte(`{"tag":"v1.0.0","transaction":"tx","phase":"ready"}`), 0600))
+	require.Equal(t, "ready", result())
+	t.Setenv("UNIT", "missing")
+	require.Equal(t, "ready", result())
+	b.current.SHA256 = "different"
+	require.Equal(t, "recovery-required", result())
+}
+
+func TestLaunchdSchedulesChecksAndDeferredRetry(t *testing.T) {
+	c, f := setup(t)
+	c.Mode = Launchd
+	c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
+		report(domain.UpdateBlocker{Kind: "dispatch"})
+	}
+	s := start(t, c)
+	require.Equal(t, Launchd, s.Status().Mode)
+	require.Equal(t, 1, f.checks)
+	require.NoError(t, s.Request(t.Context(), "host", "manual", f.offer.Tag, nil))
+	s.Step(t.Context())
+	require.Equal(t, "deferred", s.Status().Phase)
+	require.NotZero(t, s.Status().NextIdleRetryAt())
 }
