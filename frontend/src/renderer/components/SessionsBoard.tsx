@@ -307,7 +307,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 						data-testid="board-topbar-label"
 					>
 						{boardLabel}
-						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
+						{hostLabel ? <span className="truncate text-muted-foreground"> · {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
 				actions={<>

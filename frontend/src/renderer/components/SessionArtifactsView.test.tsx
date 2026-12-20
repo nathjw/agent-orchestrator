@@ -79,9 +79,11 @@ describe("SessionArtifactsView", () => {
 
 	it("uses one supplied breadcrumb for both the overview and a file, keeping the file menu", async () => {
 		renderView(<SessionArtifactsView session={session()} renderBreadcrumb={(file) => <nav aria-label="Artifact breadcrumbs"><button>All artifacts</button><button>Worker</button>{file}</nav>} />);
+		expect(screen.getByRole("navigation", { name: "Artifact breadcrumbs" }).closest(".center-panel-titlebar")).toHaveClass("h-toolbar");
 		expect(screen.getByRole("navigation", { name: "Artifact breadcrumbs" })).toHaveTextContent("All artifactsWorker");
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		const breadcrumb = screen.getByRole("navigation", { name: "Artifact breadcrumbs" });
+		expect(breadcrumb.closest(".center-panel-titlebar")).toHaveClass("h-toolbar");
 		expect(within(breadcrumb).getByRole("button", { name: "notes.md" })).toBeInTheDocument();
 		expect(screen.getAllByRole("navigation", { name: "Artifact breadcrumbs" })).toHaveLength(1);
 	});

@@ -1,3 +1,4 @@
+import { PageTopbar } from "./PageTopbar";
 import { InspectorTaskResults, useResultWorkflow } from "./TaskResults";
 import { useArtifactInspectorState } from "../lib/artifact-inspector-state";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -737,7 +738,11 @@ export function SessionArtifactsView({
 		return (
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
-				<div className={cn("flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1", fullscreen && isMacPlatform() && FULLSCREEN_MAC_HEADER_CLASS)}>
+				<div className={cn(
+						"flex shrink-0 items-center gap-1 border-b border-border px-1",
+						renderBreadcrumb && !fullscreen ? "center-panel-titlebar h-toolbar" : "min-h-9 bg-background",
+						fullscreen && isMacPlatform() && FULLSCREEN_MAC_HEADER_CLASS,
+					)}>
 					{renderBreadcrumb ? renderBreadcrumb(artifactNameMenu) : <>
 					<Button
 						aria-label="Back to artifacts"
@@ -837,12 +842,15 @@ export function SessionArtifactsView({
 					<ArtifactZoomControls controller={zoomController} />
 				</div>}
 			</ChatImageDialog>
+			{renderBreadcrumb && <PageTopbar lead={renderBreadcrumb()} />}
 			<InspectorTaskResults sessionId={session.taskParentId || session.id} hostId={hostId}/>
-			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
-				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">Artifacts</span>}
-				{/* The artifact directory is on this machine only for a local session. */}
-				{!hostId && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
-			</div>
+			{!renderBreadcrumb && (
+				<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
+					<span className="min-w-0 flex-1 truncate">Artifacts</span>
+					{/* The artifact directory is on this machine only for a local session. */}
+					{!hostId && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
+				</div>
+			)}
 			{/* A file opened by its path (a chat link to one the agent just wrote)
 			    shows once the session lists it; until then, say so rather than
 			    leave the gallery as if nothing was asked. */}

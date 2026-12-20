@@ -5,7 +5,29 @@ import { join } from "node:path";
 export async function verifyWorkItemEditor({ page, app, expect, evidence, queueFixture, queueBriefs, baseline }) {
  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1100));
  await page.evaluate(() => { window.location.hash = '/host/smoke-asb/project/smoke-project/queue'; });
- await page.getByRole('button', { name: 'Work item', exact: true }).click();
+ const checkHeader = async () => {
+  const header = page.locator('main header:visible');
+  await expect(header).toHaveCount(1);
+  assert.ok(await header.evaluate(el => {
+   const bounds = el.getBoundingClientRect();
+   const panel = el.closest('.center-panel-surface');
+   const frame = getComputedStyle(panel, '::before');
+   return (!panel.closest('.center-panel-shell--floating-topbar') ||
+     Math.abs(bounds.bottom - panel.getBoundingClientRect().top - parseFloat(frame.top)) <= 3) &&
+    el.scrollWidth <= el.clientWidth && [...el.querySelectorAll('h1,button')].every(item => {
+     const rect = item.getBoundingClientRect();
+     return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    });
+  }), 'The page title and actions must fit the toolbar');
+ };
+ const workItem = page.getByRole('button', { name: 'Work item', exact: true });
+ await expect(workItem).toBeVisible();
+ for (const width of [900, 1600]) {
+  await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, width === 900 ? 700 : 1100), width);
+  if (!baseline) await checkHeader();
+  await page.screenshot({ path: join(evidence, `work-item-${baseline ? 'before' : 'after'}-queue-${width}.png`) });
+ }
+ await workItem.click();
  const editor = page.getByRole('dialog', { name: 'New work item', exact: true });
  const title = editor.getByRole('textbox', { name: 'Work item title' });
  const prompt = editor.getByRole('textbox', { name: 'Work item prompt' });
@@ -19,6 +41,11 @@ export async function verifyWorkItemEditor({ page, app, expect, evidence, queueF
  };
  const noOverflow = async () => assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth && [...el.querySelectorAll('fieldset, aside')].every(child => child.scrollWidth <= child.clientWidth + 1)), 'Editor content overflows horizontally');
  await expect(action).toBeDisabled();
+ if (!baseline) {
+  await expect(workItem).toBeHidden();
+  await checkHeader();
+ }
+ await shot('empty');
  await title.fill('Make reconnects feel seamless');
  await prompt.fill('Keep the selected host, project and task after a connection drops.\n\nShow a clear reconnecting state, retain the draft, and return to the same conversation when the host is available. Verify keyboard navigation and retry behaviour.');
  await expect(action).toBeEnabled();
@@ -44,9 +71,6 @@ export async function verifyWorkItemEditor({ page, app, expect, evidence, queueF
   await shot('reviewers');
   await editor.getByRole('button', { name: 'Remove additional reviewer 1' }).click();
   await editor.locator('summary').filter({ hasText: 'Additional reviewers' }).press('Enter');
- } else {
-  await editor.getByRole('combobox', { name: 'Add dependency' }).scrollIntoViewIfNeeded(); await shot('dependencies');
-  await editor.getByRole('button', { name: 'Add adversarial reviewer' }).scrollIntoViewIfNeeded(); await shot('reviewers');
  }
  await editor.getByRole('combobox', { name: 'Task type' }).selectOption('planning');
  await editor.getByRole('combobox', { name: 'Expected output' }).selectOption('plan');

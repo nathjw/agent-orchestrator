@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
@@ -10,7 +11,8 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
 import { SessionArtifactsView } from "../../renderer/components/SessionArtifactsView";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
-import { Package, ChevronRight, MessageSquare } from "../../renderer/components/app-icons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
+import { Package, ChevronRight, Ellipsis, MessageSquare } from "../../renderer/components/app-icons";
 import { Input } from "../../renderer/components/ui/input";
 import { Button } from "../../renderer/components/ui/button";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
@@ -156,19 +158,24 @@ export function ArtifactLibrary({
 				router.history.push(artifactTranscriptHref(hostId, session).slice(1));
 			}}
 			aria-label={`View transcript for ${artifactOwnerName(session)}`}
+			title={`View transcript for ${artifactOwnerName(session)}`}
 			className="inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-caption text-muted-foreground hover:bg-raised hover:text-foreground"
 		>
 			<MessageSquare aria-hidden="true" className="size-3.5" />
-			View transcript
+			<span className="whitespace-nowrap @max-[24rem]/crumbs:hidden">View transcript</span>
 		</a>
 	);
-	if (!connection.baseUrl) return <p className="p-6 text-muted-foreground">Connect to this host to view artifacts.</p>;
+	const topbar = <PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-4 shrink-0" />}>Artifacts</PageTopbarTitle>} />;
+	if (!connection.baseUrl) return <>{topbar}<p className="p-6 text-muted-foreground">Connect to this host to view artifacts.</p></>;
 	if (query.isError)
 		return (
-			<div className="p-6">
-				<p role="alert">{query.error.message}</p>
-				<Button onClick={() => void query.refetch()}>Try again</Button>
-			</div>
+			<>
+				{topbar}
+				<div className="p-6">
+					<p role="alert">{query.error.message}</p>
+					<Button onClick={() => void query.refetch()}>Try again</Button>
+				</div>
+			</>
 		);
 	if (selected && selection) {
 		const session = {
@@ -177,42 +184,47 @@ export function ArtifactLibrary({
 			hostId,
 		};
 		const parent = selected.taskParentId ? query.data?.find((item) => item.id === selected.taskParentId) : undefined;
+		const destinations = [
+			{ id: "library", label: "Artifacts", open: () => setSelection(null) },
+			...(parent ? [parent, selected] : [selected]).map(owner => ({
+				id: `session-${owner.id}`,
+				label: artifactOwnerName(owner),
+				open: () => openOverview(owner),
+			})),
+		];
+		// Editing adds Save and Cancel beside the nav. Use the width left for
+		// breadcrumbs so sidebar resizing and fullscreen changes work too.
 		const breadcrumb = (file?: ReactNode) => (
-			<nav aria-label="Artifact breadcrumbs" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
-				<Button variant="quiet" size="sm" onClick={() => setSelection(null)}>
-					Artifacts
-				</Button>
-				{parent && (
-					<>
-						<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-						<Button
-							variant="quiet"
-							size="sm"
-							className="min-w-0 truncate"
-							title={artifactOwnerName(parent)}
-							onClick={() => openOverview(parent)}
-						>
-							{artifactOwnerName(parent)}
-						</Button>
-					</>
-				)}
-				<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-				<Button
-					variant="quiet"
-					size="sm"
-					className="min-w-0 truncate"
-					title={artifactOwnerName(selected)}
-					onClick={() => openOverview(selected)}
-				>
-					{artifactOwnerName(selected)}
-				</Button>
+			<nav style={noDragStyle} aria-label="Artifact breadcrumbs" className="@container/crumbs flex min-w-0 flex-1 items-center gap-1 text-sm">
+				<div className={file ? "contents @max-[30rem]/crumbs:hidden" : "contents"}>
+					{destinations.map(({ id, label, open }, index) => (
+						<Fragment key={id}>
+							{index > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+							<Button variant="quiet" size="sm" className={index ? "min-w-0 shrink" : undefined} title={label} onClick={open}>
+								<span className="truncate">{label}</span>
+							</Button>
+						</Fragment>
+					))}
+				</div>
 				{file && (
 					<>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button variant="quiet" size="icon-sm" className="hidden @max-[30rem]/crumbs:inline-flex" aria-label="Artifact navigation" title="Artifact navigation">
+									<Ellipsis aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="start">
+								{destinations.map(({ id, label, open }) => (
+									<DropdownMenuItem key={id} onSelect={open}><span className="truncate">{label}</span></DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
 						<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 						{file}
 					</>
 				)}
-				<span className="ml-auto pl-2">{transcript(selected)}</span>
+				<span className="ml-auto shrink-0">{transcript(selected)}</span>
 			</nav>
 		);
 		return (
@@ -267,58 +279,58 @@ export function ArtifactLibrary({
 		);
 	};
 	return (
-		<div className="h-full overflow-y-auto p-6">
-			<header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-				<div>
-					<h1 className="text-xl font-semibold">Artifacts</h1>
-					<p className="mt-1 text-sm text-muted-foreground">
+		<>
+			{topbar}
+			<div className="min-h-0 flex-1 overflow-y-auto p-6">
+				<div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+					<p className="text-sm text-muted-foreground">
 						{projectId === STANDALONE_WORKSPACE_ID
 							? "From standalone sessions"
 							: "From this project's orchestrator, tasks and agents"}
 					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-4">
-					<label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
-						<input
-							type="checkbox"
-							checked={showArchived}
-							onChange={(event) => setShowArchived(event.target.checked)}
-							className="size-3.5 accent-primary"
+					<div className="flex flex-wrap items-center gap-4">
+						<label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+							<input
+								type="checkbox"
+								checked={showArchived}
+								onChange={(event) => setShowArchived(event.target.checked)}
+								className="size-3.5 accent-primary"
+							/>
+							Show archived
+						</label>
+						<Input
+							aria-label="Search artifacts"
+							type="search"
+							value={search}
+							onChange={(event) => setSearch(event.target.value)}
+							placeholder="Search artifacts"
+							className="w-56"
 						/>
-						Show archived
-					</label>
-					<Input
-						aria-label="Search artifacts"
-						type="search"
-						value={search}
-						onChange={(event) => setSearch(event.target.value)}
-						placeholder="Search artifacts"
-						className="w-56"
-					/>
+					</div>
 				</div>
-			</header>
-			{query.isPending ? (
-				<p className="text-muted-foreground">Loading artifacts…</p>
-			) : groups.length === 0 ? (
-				<p className="text-muted-foreground">{search.trim() ? "No matching artifacts." : "No artifacts to show."}</p>
-			) : (
-				groups.map(({ parent, agents }) => (
-					<section key={parent.id} aria-label={artifactOwnerName(parent)} className="mb-6 rounded-xl bg-surface p-4">
-						{heading(parent)}
-						{files(parent)}
-						{agents.length > 0 && (
-							<div className="ml-2 mt-4 space-y-4 border-l border-border pl-4">
-								{agents.map((agent) => (
-									<section key={agent.id} aria-label={artifactOwnerName(agent)}>
-										{heading(agent, true)}
-										{files(agent)}
-									</section>
-								))}
-							</div>
-						)}
-					</section>
-				))
-			)}
-		</div>
+				{query.isPending ? (
+					<p className="text-muted-foreground">Loading artifacts…</p>
+				) : groups.length === 0 ? (
+					<p className="text-muted-foreground">{search.trim() ? "No matching artifacts." : "No artifacts to show."}</p>
+				) : (
+					groups.map(({ parent, agents }) => (
+						<section key={parent.id} aria-label={artifactOwnerName(parent)} className="mb-6 rounded-xl bg-surface p-4">
+							{heading(parent)}
+							{files(parent)}
+							{agents.length > 0 && (
+								<div className="ml-2 mt-4 space-y-4 border-l border-border pl-4">
+									{agents.map((agent) => (
+										<section key={agent.id} aria-label={artifactOwnerName(agent)}>
+											{heading(agent, true)}
+											{files(agent)}
+										</section>
+									))}
+								</div>
+							)}
+						</section>
+					))
+				)}
+			</div>
+		</>
 	);
 }
