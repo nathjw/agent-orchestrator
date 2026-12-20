@@ -17,7 +17,7 @@ import tempfile
 from urllib.parse import quote
 import zipfile
 
-from release_feed import (PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
+from release_feed import (COMPONENTS, PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
                           feed_name, feeds, verify_daemon_layout, verify_daemon_runtime, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -191,11 +191,39 @@ def daemon(source, destination, info):
         finish(archive, info, "daemon-linux-x64")
 
 
+def macos_daemon(source, destination, info, target):
+    resources = source / "resources"
+    binary = resources / "daemon/ao"
+    binary.parent.mkdir(parents=True)
+    package = "github.com/aoagents/agent-orchestrator/backend/internal/cli"
+    flags = (f"-s -w -X {package}.Version={info['version']} "
+             f"-X {package}.Commit={info['sourceCommit']} -X {package}.Date={info['sourceDate']}")
+    run(["go", "build", "-tags", "ao_local", "-trimpath", "-buildvcs=false",
+         "-ldflags", flags, "-o", binary, "./cmd/ao"], cwd=source / "backend")
+    run(["codesign", "--force", "--sign", "-", binary])
+    if info["sourceCommit"] not in output([binary, "version"]):
+        raise ValueError("Daemon source version does not match the bundle")
+    run(["node", "scripts/runtime/build-acp-runtime.mjs"], cwd=source)
+    # ACP invokes its adapter by absolute path. Omit npm's symlink farm.
+    shutil.rmtree(resources / "acp-runtime/node_modules/.bin")
+    (resources / "install").mkdir()
+    shutil.copyfile(source / "scripts/releases/install-macos.py", resources / "install/install-daemon.py")
+    for name in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
+        shutil.copyfile(source / name, resources / name)
+    shutil.copyfile(source / "docs/macos-daemon.md", resources / "README.md")
+    write_json(resources / "BUILD_INFO.json", {**info, "target": target})
+    archive = destination / archive_name(info, target)
+    with tarfile.open(archive, "w:gz") as packed:
+        packed.add(resources, "resources")
+    finish(archive, info, target)
+
+
 def build(args):
     info = source_info(args.tag)
     targets = args.target or default_targets()
+    native = native_target()
     for target in targets:
-        if target not in ("daemon-linux-x64", "client-linux-x64", native_target()):
+        if target not in ("daemon-linux-x64", "client-linux-x64", native, native.replace("client-", "daemon-")):
             raise ValueError(f"Build {target} on its native OS/architecture or use GitHub Actions")
     destination = args.directory.expanduser().resolve()
     destination.mkdir(parents=True, exist_ok=True)
@@ -227,6 +255,8 @@ def build(args):
             exported.mkdir()
             if target == "daemon-linux-x64":
                 daemon(source, exported, info)
+            elif target.startswith("daemon-macos-"):
+                macos_daemon(source, exported, info, target)
             elif target == "client-linux-x64" and args.linux_client_builder == "docker":
                 docker_build(source, exported, "scripts/releases/Dockerfile.client", info)
             else:
@@ -241,8 +271,8 @@ def verify_layout(packed, item):
     target = item["target"]
     zipped = isinstance(packed, zipfile.ZipFile)
     names = packed.namelist() if zipped else packed.getnames()
-    if target == "daemon-linux-x64":
-        return verify_daemon_layout(packed)
+    if target.startswith("daemon-"):
+        return verify_daemon_layout(packed, target)
     else:
         root = basename(item, target)
         system, package = client_package(target)
@@ -317,7 +347,7 @@ def verify(directory, tag, targets=None):
     expected = {name for m in manifests for name in
                 (m["archive"], m["archive"] + ".sha256", basename(m, m["target"]) + ".manifest.json")}
     # Builders produce archives and sidecars. Upload adds one feed per component.
-    if any((directory / feed_name(c)).exists() for c in ("client", "daemon")):
+    if any((directory / feed_name(c)).exists() for c in COMPONENTS):
         for wanted in feeds(manifests):
             name = feed_name(wanted["component"])
             expected.add(name)

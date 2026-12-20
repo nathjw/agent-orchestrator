@@ -4,7 +4,7 @@
 
 # Agent Orchestrator
 
-Manage coding agents on your Linux hosts from one desktop. Agents keep working when you close the app.
+Manage coding agents on your Linux and macOS hosts from one desktop. Agents keep working when you close the app.
 
 **Independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator)**. Unaffiliated with upstream. Credit to the original team and contributors.
 
@@ -28,7 +28,10 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
-## 2. Install the Linux daemon
+## 2. Install the daemon
+
+**macOS Apple Silicon or Intel** · [Install from a CI artifact or a published release](docs/macos-daemon.md).
+The default LaunchAgent starts at login. Follow the pairing steps below.
 
 **Linux x64** · Git, Bash, curl, Python 3.12+, glibc 2.36+, systemd user session
 
@@ -46,7 +49,7 @@ Keep the printed address and one-time pairing code.
 
 **Same computer** — Use the printed address in the app.
 
-**Different computers** — On the desktop, replace `user@host` with your Linux login and the **last** `3011` with the printed port. Leave this running.
+**Different computers** — On the desktop, replace `user@host` with your host login and the **last** `3011` with the printed port. Leave this running.
 
 ```sh
 ssh -N -L 3011:127.0.0.1:3011 user@host

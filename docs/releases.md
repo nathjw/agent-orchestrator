@@ -19,21 +19,21 @@ git push origin refs/tags/v1.0.0
 ```
 
 A `v*` tag push starts the same workflow. It validates the version and builds
-Windows x64, Linux x64, macOS Intel and Apple Silicon clients and one Linux x64
-daemon for both bare hosts and ASB. The tag sets the version in the build export.
-Ordinary branch pushes and pull requests do not run Actions.
+Windows x64, Linux x64, macOS Intel and Apple Silicon clients, both Mac daemon
+architectures and a Linux x64 daemon for bare hosts and ASB. The tag sets the version in the build export.
+Pull requests build [temporary Mac daemon installers](macos-daemon.md) without publishing a release.
 
 ## What gets published
 
 Each platform uploads its tested files directly to a draft, avoiding duplicate
-storage in Actions. Once all five jobs pass, the publisher verifies the archives
+storage in Actions. Once all seven jobs pass, the publisher verifies the archives
 against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
 [release](https://github.com/nathjw/agent-orchestrator/releases).
 Both components ship with the license and upstream acknowledgements. Desktop
 archives include notices for bundled JavaScript, fonts and agent artwork
 under `licenses/`.
-Each archive has a SHA-256 file and build manifest. `ao-client.json` and
-`ao-daemon.json` list the exact files, sizes, hashes and compatibility for updaters.
+Each archive has a SHA-256 file and build manifest. `ao-client.json`, `ao-daemon.json` (Linux) and
+`ao-daemon-macos.json` (Mac) list the exact files, sizes, hashes and compatibility for updaters.
 Downloads rely on GitHub repository access and HTTPS. Checksums detect corruption.
 
 For a transient failure use **Re-run failed jobs** on the original run.
@@ -55,4 +55,13 @@ daemon without publishing. For a native client install Node 24 and npm too.
 ```sh
 python3 scripts/release.py build --tag v1.0.0 --target daemon-linux-x64 --directory ./out
 python3 scripts/release.py verify --tag v1.0.0 --target daemon-linux-x64 --directory ./out
+```
+
+On a Mac with Go from `backend/go.mod`, Node 24, npm, Python 3.12+ and
+Xcode Command Line Tools, use the native target. For Intel substitute
+`daemon-macos-x64`. Use an empty output directory.
+
+```sh
+python3 scripts/release.py build --tag v1.0.0 --target daemon-macos-arm64 --directory ./out
+python3 scripts/releases/smoke-macos.py ./out/ao-daemon-v1.0.0-macos-arm64.tar.gz
 ```

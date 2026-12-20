@@ -17,35 +17,45 @@ import tarfile
 import tempfile
 
 PUBLISHER = "nathjw/agent-orchestrator"
-FEED = "ao-daemon.json"
-parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 Agent Orchestrator daemon")
+mac = platform.system() == "Darwin"
+component = "daemon-macos" if mac else "daemon"
+FEED = f"ao-{component}.json"
+arch = {"arm64": "arm64", "x86_64": "x64"}.get(platform.machine())
+target = f"daemon-macos-{arch}" if mac else "daemon-linux-x64"
+parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 or macOS Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
 access = parser.add_mutually_exclusive_group()
 access.add_argument("--public", action="store_const", dest="access", const="public", default="public",
                     help="download anonymously over HTTPS (default)")
 access.add_argument("--gh", action="store_const", dest="access", const="gh",
                     help="download with an authenticated GitHub CLI")
+access.add_argument("--bundle", type=Path, help="install a trusted macOS CI archive with adjacent manifest and checksum")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--sandbox", action="store_true", help="provision the persistent Linux sandbox service")
-mode.add_argument("--update", action="store_true", help="update the existing systemd user service")
+mode.add_argument("--update", action="store_true", help="update an existing service (stop it first on macOS)")
 parser.add_argument("--adopt", action="store_true", help="switch an existing local service from source to releases")
-mode.add_argument("--foreground", action="store_true", help="install without systemd")
+mode.add_argument("--foreground", action="store_true", help="install without a service")
 args = parser.parse_args()
-if sys.version_info < (3, 12) or platform.system() != "Linux" or platform.machine() != "x86_64":
-    parser.error("Linux x64 with Python 3.12+ required")
+if sys.version_info < (3, 12) or not arch or (not mac and (platform.system() != "Linux" or arch != "x64")):
+    parser.error("Linux x64 or macOS arm64/x64 with Python 3.12+ required")
+if mac and (args.sandbox or args.adopt):
+    parser.error("--sandbox and --adopt require Linux")
+if args.bundle and (not mac or args.tag):
+    parser.error("--bundle requires macOS and cannot be combined with --version")
 if args.adopt and (args.foreground or args.sandbox):
     parser.error("--adopt requires an existing systemd user service")
 if args.adopt:
     args.update = True
-try:
-    libc = re.fullmatch(r"glibc (\d+)\.(\d+)", os.confstr("CS_GNU_LIBC_VERSION") or "")
-except (ValueError, OSError):
-    libc = None
-if not libc or tuple(map(int, libc.groups())) < (2, 36):
-    parser.error("glibc 2.36+ required")
+if not mac:
+    try:
+        libc = re.fullmatch(r"glibc (\d+)\.(\d+)", os.confstr("CS_GNU_LIBC_VERSION") or "")
+    except (ValueError, OSError):
+        libc = None
+    if not libc or tuple(map(int, libc.groups())) < (2, 36):
+        parser.error("glibc 2.36+ required")
 if not shutil.which("git"):
     parser.error("Install Git on the daemon host")
-if not args.foreground and not shutil.which("systemctl"):
+if not mac and not args.foreground and not shutil.which("systemctl"):
     parser.error("A systemd user session is required (or use --foreground)")
 number = r"(?:0|[1-9][0-9]*)"
 identifier = rf"(?:{number}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -134,7 +144,7 @@ def resolve(github):
         feed = json.loads(github.download(assets, FEED, scratch).read_bytes())
         api = feed["apiCompatibility"]
         require(type(feed["formatVersion"]) is int and feed["formatVersion"] == 1
-                and feed["publisher"] == PUBLISHER and feed["component"] == "daemon"
+                and feed["publisher"] == PUBLISHER and feed["component"] == component
                 and feed["tag"] == tag and feed["version"] == tag[1:]
                 and feed["channel"] == ("prerelease" if "-" in tag else "stable")
                 and re.fullmatch("[0-9a-f]{40}", feed["sourceCommit"])
@@ -144,10 +154,18 @@ def resolve(github):
                 "Invalid daemon feed identity or compatibility")
         if not api["min"] <= 1 <= api["max"]:
             continue
-        entry, = feed["targets"]
-        stem = f"ao-daemon-{tag}-linux-x64"
+        entries = feed["targets"]
+        if mac:
+            allowed = {"daemon-macos-arm64", "daemon-macos-x64"}
+            require(entries and len({e["target"] for e in entries}) == len(entries)
+                    and all(e["target"] in allowed for e in entries), "Invalid Mac daemon targets")
+            entries = [e for e in entries if e["target"] == target]
+            if not entries:
+                continue
+        entry, = entries
+        stem = f"ao-daemon-{tag}-{target.removeprefix('daemon-')}"
         archive = stem + ".tar.gz"
-        require(entry["target"] == "daemon-linux-x64" and entry["archive"] == archive
+        require(entry["target"] == target and entry["archive"] == archive
                 and type(entry["size"]) is int and 0 < entry["size"] < 2**53
                 and re.fullmatch("[0-9a-f]{64}", entry["sha256"]), "Invalid daemon target")
         require({archive, archive + ".sha256", stem + ".manifest.json"} <= assets.keys(),
@@ -157,23 +175,39 @@ def resolve(github):
 
 
 def install():
-    github = GitHub(args.access)
-    feed, entry, assets = resolve(github)
-    name = entry["archive"]
-    manifest = json.loads(github.download(assets, name.removesuffix(".tar.gz") + ".manifest.json", scratch).read_bytes())
-    checksum = github.download(assets, name + ".sha256", scratch).read_text().split()
-    require(checksum == [entry["sha256"], name] and type(manifest["size"]) is int
+    if args.bundle:
+        # A CI artifact is a trusted local input. Copy before checking and executing it.
+        name = args.bundle.name
+        manifest = json.loads(args.bundle.with_name(name.removesuffix(".tar.gz") + ".manifest.json").read_bytes())
+        tag = manifest["tag"]
+        require(TAG.fullmatch(tag) and manifest["target"] == target and manifest["version"] == tag[1:]
+                and manifest["archive"] == name == f"ao-daemon-{tag}-{target.removeprefix('daemon-')}.tar.gz"
+                and manifest["formatVersion"] == 1 and re.fullmatch("[0-9a-f]{64}", manifest["sha256"]),
+                "Unexpected CI bundle version or architecture")
+        checksum = args.bundle.with_name(name + ".sha256").read_text().split()
+        archive = scratch / name
+        shutil.copyfile(args.bundle, archive)
+    else:
+        github = GitHub(args.access)
+        feed, entry, assets = resolve(github)
+        name = entry["archive"]
+        manifest = json.loads(github.download(assets, name.removesuffix(".tar.gz") + ".manifest.json", scratch).read_bytes())
+        checksum = github.download(assets, name + ".sha256", scratch).read_text().split()
+        require(all(manifest[k] == v for k, v in entry.items())
+                and all(manifest[k] == feed[k] for k in ("formatVersion", "tag", "version", "sourceCommit", "schemaCompatibility")),
+                "Daemon release metadata mismatch")
+        archive = github.download(assets, name, scratch)
+    require(checksum == [manifest["sha256"], name] and type(manifest["size"]) is int
             and type(manifest["formatVersion"]) is int and isinstance(manifest["sourceDate"], str)
-            and manifest["sourceDate"] and all(manifest[k] == v for k, v in entry.items())
-            and all(manifest[k] == feed[k] for k in ("formatVersion", "tag", "version", "sourceCommit", "schemaCompatibility")),
-            "Daemon release metadata mismatch")
-    archive = github.download(assets, name, scratch)
+            and manifest["sourceDate"], "Daemon release metadata mismatch")
     with archive.open("rb") as stream:
-        require(archive.stat().st_size == entry["size"] and hashlib.file_digest(stream, "sha256").hexdigest() == entry["sha256"],
+        require(archive.stat().st_size == manifest["size"] and hashlib.file_digest(stream, "sha256").hexdigest() == manifest["sha256"],
                 "Daemon archive size or SHA-256 mismatch")
     with tarfile.open(archive) as bundle:
         names = bundle.getnames()
-        files = ["BUILD_INFO.json", "install/install-daemon.py", "install/local-daemon.py", "install/release_feed.py"]
+        files = ["BUILD_INFO.json", "install/install-daemon.py"]
+        if not mac:
+            files.extend(["install/local-daemon.py", "install/release_feed.py"])
         for filename in files:
             path = "resources/" + filename
             member = bundle.getmember(path)
@@ -184,6 +218,12 @@ def install():
             and info == {k: v for k, v in manifest.items() if k not in ("archive", "sha256", "size")},
             "Daemon build identity mismatch")
     options = ["--update"] if args.update else ["--foreground"] if args.foreground else []
+    if mac and args.update:
+        current = json.loads((Path.home() / ".ao/local-host/current/resources/BUILD_INFO.json").read_bytes())
+        require(current["target"] == target and TAG.fullmatch(current["tag"])
+                and version(current["tag"]) < version(info["tag"]),
+                "Expected a newer daemon for the installed architecture")
+        options.extend(["--from-tag", current["tag"]])
     if args.sandbox:
         options.append("--sandbox")
     if args.adopt:

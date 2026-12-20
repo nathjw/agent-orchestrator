@@ -206,7 +206,7 @@ class BuildTests(unittest.TestCase):
             with patch.object(sys, "argv", argv), patch.dict(os.environ, AO_FORK_BUILD_DIR=temp), \
                     patch.object(builder.shutil, "which", return_value="asb"), patch.object(builder, "run") as run:
                 builder.main()
-            run.assert_called_once_with(["asb", "harness", "orchestrator", "test-sandbox", "--bundle", str(bundle), "--no-tunnel"])
+            run.assert_called_once_with(["asb", "harness", "orchestrator", "test-sandbox", "--bundle", str(bundle.resolve()), "--no-tunnel"])
 
     def test_missing_sandbox_fails_before_build_or_deploy(self):
         with patch.object(sys, "argv", ["asb-daemon.py", "deploy"]), patch.object(builder, "build_container") as build:
