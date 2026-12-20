@@ -2360,23 +2360,7 @@ type SnapshotPageReader interface {
 }
 
 // ConversationRows is the raw durable read.
-type ConversationRows struct {
-	Goal                             *domain.ConversationGoal
-	Conversation                     domain.ConversationRecord
-	ActiveBranch                     domain.ConversationBranch
-	EditFloorSequence                int64
-	NativeForkAvailableAfterSequence int64
-	Turns                            []domain.ConversationTurn
-	Messages                         []domain.ConversationMessage
-	Activities                       []domain.ConversationActivity
-	BranchPoints                     []domain.ConversationBranchPoint
-	BranchedFromEarlierMessage       bool
-	OldestSequence                   int64
-	HasMoreBefore                    bool
-	AfterSequence                    int64
-	// BatchedDeliveries links queued turns AO batched into another turn's input.
-	BatchedDeliveries []domain.ConversationBatchedDelivery
-}
+type ConversationRows = domain.ConversationSnapshot
 
 // idleControllerState is what a session with no live controller reports. A
 // session that is still starting is connecting, not stopped: nothing has
@@ -2649,9 +2633,7 @@ func (s *Service) SnapshotPageForReview(ctx context.Context, reviewID string, be
 	return s.snapshotForReviewRows(review, rows), nil
 }
 
-// SnapshotReaderFunc adapts a plain function to SnapshotReader. The daemon wiring
-// uses it to convert the store's own snapshot type, so this package never has to
-// import the storage layer.
+// SnapshotReaderFunc adapts a plain function to SnapshotReader.
 type SnapshotReaderFunc func(ctx context.Context, conversationID string) (ConversationRows, error)
 
 // LoadConversationSnapshot satisfies SnapshotReader.

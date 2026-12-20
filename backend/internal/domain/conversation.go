@@ -24,6 +24,25 @@ import (
 // are authoritative for what AO renders and for delivery state — AO never
 // maintains a second independently writable model transcript.
 
+// ConversationSnapshot is the durable read model for one conversation.
+type ConversationSnapshot struct {
+	Goal                             *ConversationGoal
+	Conversation                     ConversationRecord
+	ActiveBranch                     ConversationBranch
+	EditFloorSequence                int64
+	NativeForkAvailableAfterSequence int64
+	Turns                            []ConversationTurn
+	Messages                         []ConversationMessage
+	Activities                       []ConversationActivity
+	BranchPoints                     []ConversationBranchPoint
+	BranchedFromEarlierMessage       bool
+	OldestSequence                   int64
+	HasMoreBefore                    bool
+	// AfterSequence is the floor a range read applied, or zero.
+	AfterSequence     int64
+	BatchedDeliveries []ConversationBatchedDelivery
+}
+
 // ConversationOwnerKind keeps reviewer and worker controller ids in separate
 // namespaces, even when their persisted strings happen to match.
 type ConversationOwnerKind string

@@ -391,50 +391,9 @@ func Run(version, commit string) (retErr error) {
 			}
 			return err
 		},
-		// Adapts the store's own snapshot type, so the chat service never has to
-		// import the storage layer.
-		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {
-			rows, err := store.LoadConversationSnapshot(ctx, conversationID)
-			if err != nil {
-				return chatsvc.ConversationRows{}, err
-			}
-			return chatsvc.ConversationRows{
-				Goal:                             rows.Goal,
-				Conversation:                     rows.Conversation,
-				ActiveBranch:                     rows.ActiveBranch,
-				EditFloorSequence:                rows.EditFloorSequence,
-				NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence,
-				Turns:                            rows.Turns,
-				Messages:                         rows.Messages,
-				Activities:                       rows.Activities,
-				BranchPoints:                     rows.BranchPoints,
-				BranchedFromEarlierMessage:       rows.BranchedFromEarlierMessage,
-				BatchedDeliveries:                rows.BatchedDeliveries,
-			}, nil
-		}),
-		PageReader: chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, conversationID string, beforeSequence, afterSequence, limit int64) (chatsvc.ConversationRows, error) {
-			rows, err := store.LoadConversationSnapshotRange(ctx, conversationID, beforeSequence, afterSequence, limit)
-			if err != nil {
-				return chatsvc.ConversationRows{}, err
-			}
-			return chatsvc.ConversationRows{
-				Goal:                             rows.Goal,
-				Conversation:                     rows.Conversation,
-				ActiveBranch:                     rows.ActiveBranch,
-				EditFloorSequence:                rows.EditFloorSequence,
-				NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence,
-				Turns:                            rows.Turns,
-				Messages:                         rows.Messages,
-				Activities:                       rows.Activities,
-				BranchPoints:                     rows.BranchPoints,
-				BranchedFromEarlierMessage:       rows.BranchedFromEarlierMessage,
-				BatchedDeliveries:                rows.BatchedDeliveries,
-				OldestSequence:                   rows.OldestSequence,
-				HasMoreBefore:                    rows.HasMoreBefore,
-				AfterSequence:                    rows.AfterSequence,
-			}, nil
-		}),
-		Drivers: chatDrivers,
+		Reader:     store,
+		PageReader: chatsvc.SnapshotPageReaderFunc(store.LoadConversationSnapshotRange),
+		Drivers:    chatDrivers,
 		// The LCM satisfies ActivityRecorder directly: a chat turn is a pure
 		// lifecycle reduction, same as a hook signal from a terminal session.
 		Activity: lcStack.LCM,
