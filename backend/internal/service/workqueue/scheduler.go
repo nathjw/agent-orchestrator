@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
@@ -334,38 +333,49 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		var workers sync.WaitGroup
-		var busy sync.Map
 		defer workers.Wait()
+
+		// An entry owns one project worker. Its value records whether a sweep
+		// reached that worker while it was busy. A global wake on completion
+		// would mark other busy projects pending and keep waking them in turn.
+		var mu sync.Mutex
+		pending := make(map[domain.ProjectID]bool)
+		runProject := func(project domain.ProjectID) {
+			for {
+				changed, err := s.Reconcile(ctx, project)
+				if err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrWorkQueueConflict) && !errors.Is(err, errRecoveryPending) {
+					_ = s.d.Store.SetWorkQueueError(ctx, project, domain.BoundCoordinationText(err.Error(), 1000), s.d.Now().UTC())
+				}
+				if changed || errors.Is(err, domain.ErrWorkQueueConflict) {
+					s.Wake()
+				}
+
+				// Consume a pending pass or retire atomically with sweep admission.
+				mu.Lock()
+				if !pending[project] || ctx.Err() != nil {
+					delete(pending, project)
+					mu.Unlock()
+					return
+				}
+				pending[project] = false
+				mu.Unlock()
+			}
+		}
 		for {
 			queues, err := s.d.Store.ListScheduledWorkQueues(ctx)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("work queue: list", "error", err)
 			}
 			for _, q := range queues {
-				dirty := &atomic.Bool{}
-				if existing, loaded := busy.LoadOrStore(q.ProjectID, dirty); loaded {
-					if pending, ok := existing.(*atomic.Bool); ok {
-						pending.Store(true)
-					}
+				mu.Lock()
+				if _, busy := pending[q.ProjectID]; busy {
+					pending[q.ProjectID] = true
+					mu.Unlock()
 					continue
 				}
-				workers.Add(1)
-				go func(project domain.ProjectID) {
-					defer workers.Done()
-					defer func() {
-						busy.Delete(project)
-						if dirty.Load() {
-							s.Wake()
-						}
-					}()
-					changed, err := s.Reconcile(ctx, project)
-					if err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrWorkQueueConflict) && !errors.Is(err, errRecoveryPending) {
-						_ = s.d.Store.SetWorkQueueError(ctx, project, domain.BoundCoordinationText(err.Error(), 1000), s.d.Now().UTC())
-					}
-					if changed || errors.Is(err, domain.ErrWorkQueueConflict) {
-						s.Wake()
-					}
-				}(q.ProjectID)
+				pending[q.ProjectID] = false
+				mu.Unlock()
+				workers.Go(func() { runProject(q.ProjectID) })
 			}
 			select {
 			case <-ctx.Done():
