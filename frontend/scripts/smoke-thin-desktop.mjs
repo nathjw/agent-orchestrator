@@ -378,7 +378,7 @@ const readiness = {
 			authentication: { state: "authorized", freshness: "fresh" }, usageCount: 0,
 		},
 		{
-			id: "aider", label: "Aider", effectiveReadiness: "not_ready",
+			id: "opencode", label: "OpenCode", effectiveReadiness: "not_ready",
 			installation: { state: "not_installed", freshness: "fresh" },
 			authentication: { state: "unknown", freshness: "fresh" }, usageCount: 0,
 		},
@@ -545,6 +545,8 @@ const server = createServer(async (req, res) => {
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
 	if (await handleTaskAutoMergeFixture(req,path,send)) return;
 	if (taskGroups && await taskGroups.handle(req,path,send)) return;
+	if (req.method === "GET" && path === "/api/v1/projects/smoke-project/task-groups") return send({ groups: [] });
+	if (req.method === "GET" && path === "/api/v1/projects/smoke-project/task-groups/costs") return send({ projectId: "smoke-project", groups: [] });
  if (await handleTaskCostFixture(req,path,send)) return;
 	if (prStacksFocus && path === "/api/v1/sessions/smoke-session/pr") return send({ sessionId: "smoke-session", prs: stackPRs, linkedPrs: stackReferences });
 	if (prStacksFocus && /^\/api\/v1\/prs\/\d+\/stack$/.test(path)) {
@@ -866,7 +868,7 @@ const server = createServer(async (req, res) => {
 				{ ...smokeSession, id: orchestratorReset ? "smoke-orchestrator-new" : "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
 				{ ...smokeSession, id: "smoke-completed", status: "mergeable", displayStatus: "Mergeable", kanbanColumn: "ready", displayName: "Smoke ready" },
-				{ ...smokeSession, id: "smoke-merged", status: "exited", scmStatus: "merged", displayStatus: "Merged", activity: { state: "exited" }, kanbanColumn: "ready", displayName: "Smoke merged" },
+				{ ...smokeSession, id: "smoke-merged", taskLifecycle: "completed", status: "exited", scmStatus: "merged", displayStatus: "Merged", activity: { state: "exited" }, kanbanColumn: "ready", displayName: "Smoke merged" },
 				{
 					...smokeSession,
 					id: "smoke-terminal",
@@ -890,6 +892,13 @@ const server = createServer(async (req, res) => {
 	if (orchestratorContextFocus && /^\/api\/v1\/sessions\/smoke-orchestrator(?:-new)?$/.test(path)) return send({session:{...smokeSession,id:path.split("/").pop(),kind:"orchestrator",displayName:"default-1"}});
 	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
 	if (path === "/api/v1/sessions/smoke-standalone") return send({session:{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:[]}});
+	const manifest = path.match(/^\/api\/v1\/sessions\/([^/]+)\/workspace\/manifest$/);
+	if (manifest && req.method === "GET") return send({
+		sessionId: manifest[1], workspaceVersion: "smoke", files: [],
+		sections: { committed: [], staged: [], unstaged: [], untracked: [], uncommitted: [] },
+		summary: { files: 0, additions: 0, deletions: 0 },
+		degraded: false, refreshing: false, stale: false, truncated: false,
+	});
 	if (path === "/api/v1/sessions/smoke-session/workspace/resolve") {
 		const file = new URL(req.url, "http://host").searchParams.get("path");
 		return send({sessionId:"smoke-session",kind:file?.startsWith("/data/fixture-worktree/")?"linked_worktree":"workspace",path:file});
@@ -1327,6 +1336,13 @@ try {
 	assert.equal(await app.evaluate(({ app }) => app.getName()), "Agent Orchestrator");
 	await expect(page.locator("[data-sidebar-brand] img")).toBeVisible();
 	await expect(page.locator("[data-sidebar-brand]")).toHaveText("Agent Orchestrator");
+	if (process.platform === "darwin") {
+		await expect(page.locator("html")).not.toHaveAttribute("data-window-translucent", "true");
+		const label = page.locator("[data-brand-label]");
+		await expect(label).toBeVisible();
+		await page.evaluate(() => document.fonts.ready);
+		await expect.poll(() => label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
 	await page.screenshot({ path: join(evidence, "empty.png") });
 	assert.deepEqual(
 		await page.evaluate(() => ({
@@ -2455,7 +2471,7 @@ try {
 			await expect(page).toHaveURL(queueUrl);
 			await page.getByRole("button", { name: /^Navigation fixture Verify one-step Back navigation$/ }).click();
 			await expect(detail.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
-			await page.keyboard.press("Alt+ArrowLeft");
+			await page.keyboard.press(process.platform === "darwin" ? "Meta+BracketLeft" : "Alt+ArrowLeft");
 			await expect(detail).toHaveCount(0);
 			await expect(page).toHaveURL(queueUrl);
 			await openSettings();
@@ -2558,7 +2574,7 @@ try {
 			await mouseBack();
 			await expect(page.getByRole("heading", { name: "Archived research output", exact: true })).toHaveCount(0);
 			await mouseBack();
-			await expect(page.getByRole("heading", { name: "Smoke agent", exact: true })).toBeVisible();
+			await expect(page.getByRole("tab", { name: /^Smoke agent ·/, selected: true })).toBeVisible();
 			await mouseBack();
 			await expect(page).toHaveURL(sessionUrl);
 			assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin, "Indexed hash navigation must not reload through an incorrect rollback");
@@ -3233,9 +3249,10 @@ try {
 		"page",
 	);
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true })).toBeVisible();
-	const projectRows = await page.getByRole("complementary").getByRole("button").allTextContents();
-	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
-	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
+	const projectRows = page.getByRole("complementary").getByRole("button", { name: /^(Orchestrator|Smoke pinned|Smoke agent)$/ });
+	await expect(projectRows).toHaveCount(3);
+	assert.deepEqual(await projectRows.evaluateAll(rows => rows.map(row => row.getAttribute("aria-label"))),
+		["Orchestrator", "Smoke pinned", "Smoke agent"]);
 	const artifactRow = page.getByRole("button", { name: "Artifacts in Smoke project on ASB smoke", exact: true });
 	assert.deepEqual(await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).slice(0,4).map(button=>button.textContent)),["Board","Work queue","Artifacts","Orchestrator"]);
 	const orchestratorRow = page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true });
@@ -3728,9 +3745,9 @@ try {
 	await page.reload();
 	const progressNotice = page.getByTestId("agent-progress-notice");
 	await expect(progressNotice).toBeVisible();
-	await expect(progressNotice).toContainText("DeepSeek review");
-	await expect(progressNotice).toContainText("Progress update");
-	await expect(progressNotice).toContainText("the receiving agent was not interrupted");
+	await expect(progressNotice.getByRole("article")).toHaveAccessibleName("From DeepSeek review · Recorded");
+	await expect(progressNotice.getByText("Progress", { exact: true })).toBeVisible();
+	await expect(progressNotice.locator("p")).toHaveText("Cross-check finished; preparing the synthesis");
 	await expect(progressNotice.locator("button")).toHaveCount(0);
 	await page.screenshot({path:join(evidence,"passive-agent-progress.png")});
  if (process.env.AO_THIN_SMOKE_NAVIGATION_ONLY === "1") {
@@ -4135,7 +4152,7 @@ try {
 	await expect(alternateModel).toBeFocused();
 	await page.keyboard.press("Enter");
 	await expect.poll(() => generalAgents[1]?.agentConfig?.model).toBe("fixture-alternate");
-	await page.keyboard.press("Escape");
+	await expect(page.getByRole("menu")).toHaveCount(0);
 	await generalRow.getByRole("button", { name: /General agent 2.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
 	await expect.poll(() => generalAgents[1]?.agentConfig?.effort).toBe("high");
@@ -4220,6 +4237,7 @@ try {
 	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
 	await expect.poll(() => defaultInterface).toBe("tui");
+	await expect(page.locator('[role="menu"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "project-defaults.png") });
 	await closeSettings();
 	await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
@@ -4312,9 +4330,9 @@ try {
 	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
 	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+	await expect(boardRow).toBeVisible();
 	await page.screenshot({ path: join(evidence, "task-board-link.png") });
-	await page.getByRole("button", { name: "Board", exact: true }).click();
+	await boardRow.click();
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project$/);
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
@@ -4356,11 +4374,10 @@ try {
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).not.toBeVisible();
 	await expect(page.locator("[data-thinking-group]")).toHaveCount(0);
 	await page.getByRole("button", { name: /Worked for/ }).last().click();
-	const work = page.locator("[data-turn-worked]").last();
-	await expect(work.locator("[data-thinking-group]")).toHaveCount(2);
-	await expect(work.getByText("Checking the remote implementation", { exact: true })).toBeVisible();
-	await expect(work.locator('[data-chat-activity-id="smoke-command"]')).toBeVisible();
-	await work.getByText("10 thinking responses", { exact: true }).last().click();
+	await expect(transcript.locator("[data-thinking-group]")).toHaveCount(2);
+	await expect(transcript.getByText("Checking the remote implementation", { exact: true })).toBeVisible();
+	await expect(transcript.locator('[data-chat-activity-id="smoke-command"]')).toBeVisible();
+	await transcript.getByText("10 thinking responses", { exact: true }).last().click();
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "thinking.png") });
 
@@ -4498,6 +4515,7 @@ try {
  } finally { await app.evaluate(async ({clipboard})=>{await clipboard.write(globalThis.__aoArtifactClipboard);delete globalThis.__aoArtifactClipboard;}); }
  await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Edit file",exact:true}).click();
+ await expect(page.locator('[role="menu"]')).toHaveCount(0);
  const artifactEditor = page.locator(".cm-content[contenteditable=true]").last();
  await artifactEditor.click();
  await artifactEditor.press("ControlOrMeta+a");
@@ -4507,8 +4525,10 @@ try {
  await expect(page.getByRole("heading",{name:"Edited synthesis",exact:true})).toBeVisible();
  await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Version history",exact:true}).hover();
- const versions = page.getByRole("menuitem").filter({hasText:/Nov 21/});
- await versions.click();
+ // Both versions are recorded at midnight UTC. Their local dates vary by host.
+ const versions = page.getByRole("menu", { name: "Version history", exact: true }).getByRole("menuitem");
+ await expect(versions).toHaveCount(2);
+ await versions.filter({ hasNotText: "Current" }).click();
  await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
  await expect(page.getByRole("menu")).toHaveCount(0);
  await page.getByRole("button",{name:"Restore this version",exact:true}).press("Enter");
@@ -4641,7 +4661,8 @@ try {
     await expect(agentSurface.getByText("Independent review history",{exact:true})).toBeVisible();
     assert.equal(agentResumes(),resumesBefore);
     await agentAction("Second review","Archive");
-    await page.getByRole("button",{name:"Archived (1)",exact:true}).click();
+    const archivedAgents = page.getByRole("button",{name:"Archived (1)",exact:true});
+    if (await archivedAgents.getAttribute("aria-pressed") === "false") await archivedAgents.click();
     await page.getByRole("tab",{name:/Second review.*archived/}).click();
     await agentAction("Second review","Restore");
     await expect(page.getByText("Independent review history",{exact:true})).toBeVisible({timeout:20000});
@@ -4698,15 +4719,24 @@ try {
     await expect.poll(pasteCount).toBe(2);
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await terminalScreen.click({button:"right"});
-    await page.getByRole("menuitem",{name:"Fullscreen terminal",exact:true}).click();
-    await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(true);
+    // On Mac, the DOM changes before the native window finishes its transition.
+    // Wait for both before sending another mouse action to the terminal.
+    const toggleTerminalFullscreen = async enabled => {
+        if (process.platform === "darwin") await app.evaluate(({ BrowserWindow }, enter) => {
+            const win = BrowserWindow.getAllWindows()[0];
+            win.once(enter ? "enter-full-screen" : "leave-full-screen", () => { globalThis.smokeFullscreen = enter; });
+        }, enabled);
+        await page.getByRole("menuitem", { name: enabled ? "Fullscreen terminal" : "Exit fullscreen", exact: true }).click();
+        await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(enabled);
+        if (process.platform === "darwin") await expect.poll(() => app.evaluate(() => globalThis.smokeFullscreen)).toBe(enabled);
+    };
+    await toggleTerminalFullscreen(true);
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await page.screenshot({path:join(evidence,"terminal-fullscreen.png")});
     await terminalScreen.click({button:"right"});
-    await page.getByRole("menuitem",{name:"Exit fullscreen",exact:true}).click();
-    await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(false);
+    await toggleTerminalFullscreen(false);
 	await page.screenshot({ path: join(evidence, "terminal.png") });
-	await page.getByRole("button", { name: "Board", exact: true }).click();
+	await boardRow.click();
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project$/);
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }).click();
 	await expect(page.locator(".xterm-helper-textarea")).toBeVisible();
@@ -4719,11 +4749,11 @@ try {
 	const allHarnesses = page.getByRole("checkbox", { name: "Show all harnesses", exact: true });
 	await expect(allHarnesses).not.toBeChecked();
 	await expect(page.locator('button[data-agent="codex"]')).toBeVisible();
-	await expect(page.locator('button[data-agent="aider"]')).toHaveCount(0);
+	await expect(page.locator('button[data-agent="opencode"]')).toHaveCount(0);
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "harnesses-installed.png") });
 	await allHarnesses.check();
-	await expect(page.locator('button[data-agent="aider"]')).toBeVisible();
+	await expect(page.locator('button[data-agent="opencode"]')).toBeVisible();
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "harnesses-all.png") });
 	await closeSettings();

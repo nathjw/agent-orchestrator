@@ -40,6 +40,18 @@ describe("window translucency", () => {
 		expect(readStoredWindowTranslucency()).toBe(false);
 	});
 
+	it("keeps the thin Mac window opaque without a native vibrancy bridge", () => {
+		vi.stubGlobal("ao", { ...window.ao, theme: undefined });
+		try {
+			expect(readStoredWindowTranslucency()).toBe(false);
+			window.localStorage.setItem(windowTranslucencyStorageKey, "true");
+			applyWindowTranslucency(readStoredWindowTranslucency());
+			expect(document.documentElement.dataset.windowTranslucent).toBeUndefined();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("marks the document and asks main for vibrancy every time", () => {
 		const setWindowTranslucent = vi.spyOn(aoBridge.theme, "setWindowTranslucent");
 

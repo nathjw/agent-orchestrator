@@ -9,8 +9,9 @@ import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
 import type { ConversationActivity } from "../../types/conversation";
 
 afterEach(cleanup);
-const first = "2026-12-08T01:01:00Z";
-const second = "2026-12-08T01:02:00Z";
+// The timeline displays the local calendar day, even when the recorded time is UTC.
+const first = new Date(2026, 11, 8, 1, 1).toISOString();
+const second = new Date(2026, 11, 8, 1, 2).toISOString();
 const activity = (id: string, createdAt: string): ConversationActivity => ({
  kind: "activity", id, sequence: Number(id), revision: 0, createdAt,
  activityKind: "command", status: "completed", summary: "List sessions",
@@ -28,7 +29,7 @@ it("shows dates and clocks together for older history and exact time in the acce
  const time = screen.getByLabelText(/^Recorded /);
  expect(time).toHaveAttribute("datetime", first);
  expect(time).toHaveTextContent(/Dec 8/);
- expect(time).toHaveTextContent(/\d{2}:\d{2}/);
+ expect(time).toHaveTextContent("01:01");
  expect(time).toHaveAttribute("title", time.getAttribute("aria-label"));
 });
 

@@ -19,9 +19,8 @@ const noDragStyle = isMac
   : undefined;
 
 // Sidebar chrome cluster (sidebar toggle + history arrows). It stays fixed while
-// the sidebar expands or collapses. macOS pins it beside the traffic lights;
-// Linux has no traffic lights, so it sits at the sidebar's top-left. (Windows
-// keeps these controls in its own titlebar.)
+// the sidebar expands or collapses. The native Mac and Linux title bars
+// sit above the renderer, leaving the full sidebar width available.
 // The installed router has no useCanGoForward, and deriving one as
 // `__TSR_index < history.length - 1` (the upstream hook's approach) is wrong
 // here: window.history.length also counts entries the router never created —
@@ -66,25 +65,18 @@ export function TitlebarNav({
   const showBrand = isSidebarOpen;
   // The sidebar's minimum width is measured from the brand label, which only
   // exists once this mounts it. Nudge the sidebar's resize re-clamp so a stored
-  // or default width narrower than the label grows to fit it. Fullscreen and
-  // zoom move the label with the traffic-light reserve, and the window's own
-  // resize fires before that lands, so nudge again once the label has moved.
+  // or default width narrower than the label grows to fit it.
   useEffect(() => {
     if (showBrand) window.dispatchEvent(new Event("resize"));
   }, [showBrand, isFullScreen, zoomFactor]);
 
   if (!isMac && !isLinux) return null;
-  // Native fullscreen changes only the horizontal traffic-light reserve.
-  // Sidebar and route state must never move the navigation centerline.
-  const leftClass = !isMac
-    ? isSidebarOpen
+  const leftClass = isMac
+    ? "left-2"
+    : isSidebarOpen
       ? "left-titlebar-cluster-left-linux"
-      : "left-titlebar-cluster-left-linux-panel"
-    : isFullScreen
-      ? "left-titlebar-cluster-left-fullscreen"
-      : "left-titlebar-cluster-left";
-  // top-0 plus the traffic-light row height puts this row on the native
-  // buttons' centreline; fullscreen has no frame, so it uses the flush row.
+      : "left-titlebar-cluster-left-linux-panel";
+  // Keep the row vertically aligned with the adjacent panel header.
   const topClass = isMac ? "top-0" : "top-0.75";
   const heightClass = isMac && !isFullScreen ? "h-traffic-light-clearance" : "h-toolbar";
 
