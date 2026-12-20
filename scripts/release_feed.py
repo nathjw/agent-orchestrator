@@ -185,8 +185,10 @@ def verify_daemon_runtime(packed, item):
         raise ValueError("Incompatible or inconsistent tmux runtime metadata")
 
 
-def verify_daemon_download(bundle, tag, sha256, installed=None, *, target="daemon-linux-x64"):
+def verify_daemon_download(bundle, tag, sha256, installed=None, *, target):
     """Check a complete local release against the caller's selected tag and digest."""
+    if target not in LINUX_TARGETS:
+        raise ValueError("Expected a supported Linux daemon target")
     component = component_for(target)
     feed_path = bundle.parent / feed_name(component)
     feed = verify_feed(feed_path.read_bytes(), component, tag)
