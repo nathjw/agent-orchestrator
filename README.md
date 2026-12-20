@@ -4,7 +4,7 @@
 
 # Agent Orchestrator
 
-Manage coding agents on your Linux hosts from one desktop. Agents keep working when you close the app.
+Manage coding agents on your Linux and macOS hosts from one desktop. Agents keep working when you close the app.
 
 **Independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator)**. Unaffiliated with upstream. Credit to the original team and contributors.
 
@@ -28,15 +28,25 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
-## 2. Install the Linux daemon
+## 2. Install the daemon
 
-**Linux x64** · Git, Bash, curl, Python 3.12+, glibc 2.36+, systemd user session
+**macOS (Apple Silicon or Intel) and Linux x64** · Git, Bash, curl, Python 3.12+
 
-The host can be your desktop. Install as your regular user. Agents inherit your permissions.
+Run this command as your regular user on the host. It downloads the latest compatible
+stable daemon for your machine and starts it. No repository checkout is needed.
+On macOS, use a logged-in desktop session for the [LaunchAgent](docs/macos-daemon.md).
+Linux requires glibc 2.36+ and a systemd user session.
+
+The host can be your desktop. Agents inherit your permissions.
 Keep upstream data separate. [Already installed?](docs/operations.md#connect-the-client)
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
+```
+
+Then enable pairing on loopback.
+
+```sh
 ~/.ao/local-host/ao remote-host enable --loopback-only
 ```
 
@@ -46,7 +56,7 @@ Keep the printed address and one-time pairing code.
 
 **Same computer** — Use the printed address in the app.
 
-**Different computers** — On the desktop, replace `user@host` with your Linux login and the **last** `3011` with the printed port. Leave this running.
+**Different computers** — On the desktop, replace `user@host` with your host login and the **last** `3011` with the printed port. Leave this running.
 
 ```sh
 ssh -N -L 3011:127.0.0.1:3011 user@host

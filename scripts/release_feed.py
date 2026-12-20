@@ -7,6 +7,8 @@ import tarfile
 PUBLISHER = "nathjw/agent-orchestrator"
 RUNNERS = {
     "daemon-linux-x64": "ubuntu-24.04",
+    "daemon-macos-arm64": "macos-15",
+    "daemon-macos-x64": "macos-15-intel",
     "client-linux-x64": "ubuntu-24.04",
     "client-windows-x64": "windows-2025",
     "client-macos-arm64": "macos-15",
@@ -37,16 +39,24 @@ def basename(info, target):
 
 
 def archive_name(info, target):
-    return basename(info, target) + (".tar.gz" if "linux" in target else ".zip")
+    return basename(info, target) + (".tar.gz" if "linux" in target or target.startswith("daemon-") else ".zip")
 
 
 def feed_name(component):
     return f"ao-{component}.json"
 
 
+# Installed Linux updaters require exactly one target in ao-daemon.json.
+COMPONENTS = ("client", "daemon", "daemon-macos")
+
+
+def component_for(target):
+    return "daemon-macos" if target.startswith("daemon-macos-") else target.split("-")[0]
+
+
 def feeds(manifests):
-    for component in ("client", "daemon"):
-        selected = [m for m in manifests if m["target"].startswith(component + "-")]
+    for component in COMPONENTS:
+        selected = [m for m in manifests if component_for(m["target"]) == component]
         if not selected:
             continue
         info = selected[0]
@@ -58,7 +68,7 @@ def feeds(manifests):
                 "sourceCommit": info["sourceCommit"], "apiCompatibility": API,
                 "releaseNotes": f"Agent Orchestrator {component} {tag}. Installation instructions are included.",
                 "targets": targets}
-        if component == "daemon":
+        if component in ("daemon", "daemon-macos"):
             feed["schemaCompatibility"] = info["schemaCompatibility"]
         yield feed
 
@@ -66,7 +76,7 @@ def feeds(manifests):
 def verify_feed(payload, component, tag):
     feed = json.loads(payload.decode("utf-8"))
     api = feed["apiCompatibility"]
-    if (not TAG.fullmatch(tag) or component not in ("client", "daemon")
+    if (not TAG.fullmatch(tag) or component not in COMPONENTS
             or type(feed["formatVersion"]) is not int or feed["formatVersion"] != 1 or feed["publisher"] != PUBLISHER
             or feed["component"] != component or feed["tag"] != tag
             or feed["version"] != tag[1:] or feed["channel"] != channel(tag)
@@ -75,12 +85,12 @@ def verify_feed(payload, component, tag):
             or type(api["min"]) is not int or type(api["max"]) is not int
             or not 0 < api["min"] <= api["max"] or api["min"] > API["max"] or api["max"] < API["min"]):
         raise ValueError("Invalid feed identity or API compatibility")
-    if component == "daemon" and not re.fullmatch("ao-sqlite-[0-9a-f]{40}", feed["schemaCompatibility"]):
+    if component in ("daemon", "daemon-macos") and not re.fullmatch("ao-sqlite-[0-9a-f]{40}", feed["schemaCompatibility"]):
         raise ValueError("Invalid daemon schema compatibility")
     seen = set()
     for entry in feed["targets"]:
         target = entry["target"]
-        if (target not in TARGETS or not target.startswith(component + "-") or target in seen
+        if (target not in TARGETS or component_for(target) != component or target in seen
                 or entry["archive"] != archive_name(feed, target)
                 or type(entry["size"]) is not int or not 0 < entry["size"] < 2**53
                 or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])):
@@ -122,21 +132,23 @@ def resolve(releases, target, policy="stable", installed=None):
     return feed, entry
 
 
-def verify_daemon_layout(packed):
+def verify_daemon_layout(packed, target="daemon-linux-x64"):
     names = packed.getnames()
     root = "resources"
     if any(n != root and (not n.startswith("resources/") or ".." in n.split("/")) for n in names):
         raise ValueError("Expected a resources-only daemon bundle")
     adapter = "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
-    required = ("asb-bundle.json", "install/install-daemon.py", "install/local-daemon.py",
-                "install/release_feed.py", "install/update-daemon.py",
-                "acp-runtime/.ao-acp-runtime.json", "tmux/VERSIONS.json",
+    required = ("install/install-daemon.py", "acp-runtime/.ao-acp-runtime.json",
                 f"{adapter}/index.js", f"{adapter}/acp-agent.js")
-    executables = ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux")
+    executables = ("daemon/ao", "acp-runtime/node/bin/node")
+    if target == "daemon-linux-x64":
+        required += ("asb-bundle.json", "install/local-daemon.py", "install/release_feed.py",
+                     "install/update-daemon.py", "tmux/VERSIONS.json")
+        executables += ("tmux/bin/tmux",)
     for path in ("BUILD_INFO.json", *required, *executables):
         name = f"{root}/{path}"
         if names.count(name) != 1:
-            raise ValueError(f"Expected exactly one {path} for daemon-linux-x64")
+            raise ValueError(f"Expected exactly one {path} for {target}")
         member = packed.getmember(name)
         if not member.isfile() or not member.size:
             raise ValueError(f"Expected nonempty regular file: {name}")
@@ -146,15 +158,23 @@ def verify_daemon_layout(packed):
 
 
 def verify_daemon_runtime(packed, item):
+    acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
+    if not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", "")):
+        raise ValueError("Invalid ACP runtime signature")
+    if item["target"].startswith("daemon-macos-"):
+        # Both Go and the bundled Node distribution are native, thin Mach-O binaries.
+        cpu = {"arm64": 0x0100000C, "x64": 0x01000007}[item["target"].split("-")[-1]]
+        for path in ("daemon/ao", "acp-runtime/node/bin/node"):
+            if packed.extractfile("resources/" + path).read(8) != bytes.fromhex("cffaedfe") + cpu.to_bytes(4, "little"):
+                raise ValueError(f"Wrong macOS architecture for {path}")
+        return
     bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
     if (bundle.get("sourceCommit") != item["sourceCommit"]
             or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
             or bundle.get("compatibility") != item["schemaCompatibility"]
             or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
         raise ValueError("Daemon provenance mismatch")
-    acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
-    if (not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", ""))
-            or acp["signature"] != bundle.get("acpSignature")):
+    if acp["signature"] != bundle.get("acpSignature"):
         raise ValueError("Invalid or inconsistent ACP runtime signature")
     tmux = json.load(packed.extractfile("resources/tmux/VERSIONS.json"))
     if tmux.get("platform") != "linux" or tmux.get("arch") != "x64" or tmux != bundle.get("tmux"):

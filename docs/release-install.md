@@ -66,6 +66,11 @@ Windows and macOS may show publisher warnings.
 
 For a separate preview, set `AO_THIN_DATA_DIR` to an absolute path outside the usual `~/.ao/thin-client`.
 
+## macOS daemon
+
+Follow the [Mac install, pairing and manual update guide](macos-daemon.md).
+Mac hosts stay pinned until you update them locally.
+
 ## Linux x64 daemon
 
 Run as the service user on the host. Updates preserve the existing `ao-host.service` settings.

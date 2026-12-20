@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from release_feed import COMPONENTS, component_for
 from test_asb_daemon import HERE, fixture, module, packager
 
 release = module("release", HERE / "release.py")
@@ -40,7 +41,16 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
     name = ("resources" if target.startswith("daemon-") else release.basename(info, target)) + "/BUILD_INFO.json"
     entries = {name: {**info, "target": target}}
     executables = set()
-    if target.startswith("daemon-"):
+    if target.startswith("daemon-macos-"):
+        cpu = {"arm64": "0c000001", "x64": "07000001"}[target.split("-")[-1]]
+        for binary in ("daemon/ao", "acp-runtime/node/bin/node"):
+            entries["resources/" + binary] = bytes.fromhex("cffaedfe" + cpu)
+            executables.add("resources/" + binary)
+        entries[ACP] = {"signature": "c" * 64}
+        for adapter in ("index.js", "acp-agent.js"):
+            entries[f"{ADAPTER}/{adapter}"] = "fixture"
+        entries["resources/install/install-daemon.py"] = "installer"
+    elif target.startswith("daemon-"):
         for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
             entries["resources/" + binary] = "fixture"
             executables.add("resources/" + binary)
@@ -85,7 +95,7 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
     else:
         with tarfile.open(path, "w:gz") as archive:
             for name, value in entries.items():
-                data = json.dumps(value).encode()
+                data = value if isinstance(value, bytes) else json.dumps(value).encode()
                 member = tarfile.TarInfo(name)
                 member.mode = 0o755 if name in executables else 0o644
                 member.size = len(data)
@@ -103,7 +113,7 @@ class ReleaseTests(unittest.TestCase):
     def test_manifest_verifies_every_supported_archive_format(self):
         for target in release.TARGETS:
             artifact(self.directory, target)
-        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 5)
+        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 7)
 
     def test_layout_requires_launchers_and_resources_only_installer(self):
         for target, modify, reason in (
@@ -112,6 +122,9 @@ class ReleaseTests(unittest.TestCase):
             ("daemon-linux-x64", lambda e: e.pop("resources/install/update-daemon.py"), "update-daemon"),
             ("daemon-linux-x64", lambda e: e.pop("resources/install/release_feed.py"), "release_feed"),
             ("daemon-linux-x64", lambda e: e.update(outside="fixture"), "resources-only"),
+            ("daemon-macos-arm64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
+            ("daemon-macos-x64", lambda e: e.update({"resources/daemon/ao": bytes.fromhex("cffaedfe0c000001")}), "architecture"),
+            ("daemon-macos-arm64", lambda e: e.pop("resources/acp-runtime/node/bin/node"), "node"),
         ):
             with self.subTest(target=target, reason=reason), tempfile.TemporaryDirectory() as scratch:
                 artifact(Path(scratch), target, modify=modify)
@@ -230,6 +243,19 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(packed.getmember("resources/daemon/alias").issym())
             for script in ("install-daemon.py", "local-daemon.py", "update-daemon.py", "release_feed.py"):
                 self.assertIn("resources/install/" + script, packed.getnames())
+
+    def test_snapshot_reads_head_without_creating_a_release_tag(self):
+        tag = "v0.0.0-ci.123.4"
+        with patch.object(release, "output", side_effect=[INFO["sourceCommit"], INFO["sourceDate"], "b" * 40]) as git:
+            info = release.source_info(tag, snapshot=True)
+            self.assertEqual(info["sourceCommit"], INFO["sourceCommit"])
+            self.assertEqual(git.call_args_list[0].args[0][-3:], ["rev-parse", "--verify", "HEAD^{commit}"])
+            with self.assertRaisesRegex(ValueError, "Snapshots require"):
+                release.source_info("v1.2.3", snapshot=True)
+        with patch.object(release, "output", side_effect=subprocess.CalledProcessError(1, "git")) as git:
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.check_source([info], tag)
+            self.assertEqual(git.call_args.args[0][-1], f"refs/tags/{tag}^{{commit}}")
 
     def test_build_exports_tagged_source_and_leaves_dirty_checkout_untouched(self):
         source = self.directory / "repo"
@@ -371,14 +397,14 @@ class FeedGenerationTests(unittest.TestCase):
             artifact(self.directory, target)
         self.args.target = release.TARGETS
         release.publish(self.args)
-        self.assertEqual(len(list(self.directory.iterdir())), 17)
-        for component in ("client", "daemon"):
+        self.assertEqual(len(list(self.directory.iterdir())), 24)
+        for component in COMPONENTS:
             feed = json.loads((self.directory / f"ao-{component}.json").read_bytes())
             self.assertIn(f"Agent Orchestrator {component} {INFO['tag']}", feed["releaseNotes"])
             self.assertEqual(feed["apiCompatibility"], {"min": 1, "max": 1})
             self.assertEqual({e["target"] for e in feed["targets"]},
-                             {t for t in release.TARGETS if t.startswith(component)})
-            if component == "daemon":
+                             {t for t in release.TARGETS if component_for(t) == component})
+            if component != "client":
                 self.assertEqual(feed["schemaCompatibility"], INFO["schemaCompatibility"])
         release.verify(self.directory, INFO["tag"], release.TARGETS)
 
