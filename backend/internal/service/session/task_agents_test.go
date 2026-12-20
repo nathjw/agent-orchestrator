@@ -2,11 +2,24 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func (f *fakeStore) ListTaskAgentSessions(_ context.Context, parent domain.SessionID) ([]domain.SessionRecord, error) {
+	var out []domain.SessionRecord
+	for _, rec := range f.sessions {
+		if rec.TaskParentID == parent {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
 
 func TestTaskAgentSpawnPreservesNativeForkThroughServiceBoundary(t *testing.T) {
 	st := newFakeStore()
@@ -93,5 +106,49 @@ func TestStandaloneSessionAgentsSpawnAndStayUnderTheirParent(t *testing.T) {
 	}
 	if _, err := svc.TaskAgents(t.Context(), "standalone-2"); err == nil {
 		t.Fatal("nested agent roster accepted")
+	}
+}
+
+// A chat polls its roster even when the task has no additional agents.
+func BenchmarkTaskAgentRoster(b *testing.B) {
+	store := sqlitetest.MustOpen(b)
+	dir := b.TempDir()
+	now := time.Now().UTC()
+	if err := store.UpsertProject(b.Context(), domain.ProjectRecord{ID: "project", Path: dir, RegisteredAt: now}); err != nil {
+		b.Fatal(err)
+	}
+	create := func(parent domain.SessionID) domain.SessionID {
+		kind := domain.KindWorker
+		if parent != "" {
+			kind = domain.KindTaskAgent
+		}
+		rec, err := store.CreateSession(b.Context(), domain.SessionRecord{
+			ProjectID: "project", Kind: kind, TaskParentID: parent, Harness: domain.HarnessCodex,
+			Metadata: domain.SessionMetadata{WorkspacePath: dir},
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		return rec.ID
+	}
+	task := create("")
+	for range 499 {
+		create("")
+	}
+	svc := NewWithDeps(Deps{Store: store, DataDir: dir})
+	for _, agents := range []int{0, 4} {
+		for range agents {
+			create(task)
+		}
+		b.Run(fmt.Sprintf("%d-agents", agents), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				rows, err := svc.TaskAgents(b.Context(), task)
+				if err != nil || len(rows) != agents {
+					b.Fatalf("roster length %d, err %v", len(rows), err)
+				}
+			}
+		})
 	}
 }

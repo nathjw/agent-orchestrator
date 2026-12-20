@@ -1332,6 +1332,237 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 	return items, nil
 }
 
+const listTaskAgentSessions = `-- name: ListTaskAgentSessions :many
+SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
+    sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
+    sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at,
+    sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
+    sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
+    sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
+    sessions.artifact_dir, sessions.session_output_type,
+    sessions.latest_user_prompt, sessions.latest_user_prompt_at, sessions.latest_interaction_at, sessions.latest_assistant_update, sessions.latest_assistant_update_at,
+    sessions.conversation_checkpoint_state, sessions.conversation_checkpoint_generation, sessions.conversation_checkpoint_native_id,
+    sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
+    sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
+    sessions.requested_output,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.claude_activity_facts, sessions.codex_activity_facts,
+    sessions.hibernated_at,
+    sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    CAST(COALESCE((SELECT group_id FROM task_group_memberships WHERE task_id=sessions.id),'') AS TEXT) AS task_group_id,
+    CAST(COALESCE((SELECT revision FROM task_group_memberships WHERE task_id=sessions.id),0) AS INTEGER) AS task_group_revision,
+    sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    sessions.use_memories,
+    CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
+    CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
+    CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
+FROM sessions WHERE sessions.task_parent_id = ? ORDER BY num
+`
+
+type ListTaskAgentSessionsRow struct {
+	ID                               domain.SessionID
+	ProjectID                        *domain.ProjectID
+	Num                              int64
+	IssueID                          domain.IssueID
+	Kind                             domain.SessionKind
+	Harness                          domain.AgentHarness
+	ActivityState                    domain.ActivityState
+	ActivityLastAt                   time.Time
+	IsTerminated                     bool
+	Branch                           string
+	WorkspacePath                    string
+	RuntimeHandleID                  string
+	AgentSessionID                   string
+	AgentSessionIDLaunchID           string
+	NativeIdentityObservedAt         sql.NullTime
+	Prompt                           string
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
+	Revision                         int64
+	DisplayName                      string
+	DisplayNameExplicit              bool
+	FirstSignalAt                    sql.NullTime
+	CleanupGeneration                int64
+	RuntimeLaunchID                  string
+	WorkspaceRepoPath                string
+	TerminateOnPRMerge               bool
+	DiffBaseSha                      string
+	DiffBaseRef                      string
+	ReviewerHarness                  domain.ReviewerHarness
+	ReviewerAgentConfig              string
+	IsPinned                         bool
+	PinnedAt                         sql.NullTime
+	SessionMode                      domain.SessionMode
+	ProviderConversationID           string
+	ControllerGeneration             string
+	BrowserCapabilityVerifier        string
+	ArtifactDir                      string
+	SessionOutputType                string
+	LatestUserPrompt                 string
+	LatestUserPromptAt               sql.NullTime
+	LatestInteractionAt              sql.NullTime
+	LatestAssistantUpdate            string
+	LatestAssistantUpdateAt          sql.NullTime
+	ConversationCheckpointState      domain.ConversationCheckpointState
+	ConversationCheckpointGeneration string
+	ConversationCheckpointNativeID   string
+	ConversationCheckpointUnsettled  bool
+	ConversationCheckpointTurnID     string
+	NativeCheckpointEvidence         string
+	NativeTranscriptPath             string
+	AutoInjectReview                 bool
+	AutoInjectCI                     bool
+	AutoReviewEnabled                bool
+	Model                            string
+	Effort                           string
+	SessionPermissions               string
+	RequestedOutput                  string
+	ProvisionState                   domain.SessionProvisionState
+	ProvisionError                   string
+	ProvisionSteps                   string
+	BranchState                      string
+	BranchNaming                     bool
+	TemporaryBranch                  string
+	IsTaskPreparation                bool
+	AutomationRunID                  *domain.AutomationRunID
+	AutomationLaunchCompleted        bool
+	ClaudeActivityFacts              string
+	CodexActivityFacts               string
+	HibernatedAt                     sql.NullTime
+	ClientRequestID                  string
+	ClientRequestHash                string
+	ClientRequestCommitted           bool
+	TaskGroupID                      string
+	TaskGroupRevision                int64
+	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	TaskParentID                     sql.NullString
+	TaskAgentLocked                  bool
+	TaskAgentArchived                bool
+	TaskAgentStopPending             bool
+	TaskAgentTerminalOutput          string
+	TaskAgentTerminalGeneration      string
+	UseMemories                      bool
+	TaskType                         string
+	TaskLifecycle                    string
+	TaskOperationID                  string
+	TaskCostLimitReached             int64
+}
+
+func (q *Queries) ListTaskAgentSessions(ctx context.Context, taskParentID sql.NullString) ([]ListTaskAgentSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTaskAgentSessions, taskParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskAgentSessionsRow{}
+	for rows.Next() {
+		var i ListTaskAgentSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Num,
+			&i.IssueID,
+			&i.Kind,
+			&i.Harness,
+			&i.ActivityState,
+			&i.ActivityLastAt,
+			&i.IsTerminated,
+			&i.Branch,
+			&i.WorkspacePath,
+			&i.RuntimeHandleID,
+			&i.AgentSessionID,
+			&i.AgentSessionIDLaunchID,
+			&i.NativeIdentityObservedAt,
+			&i.Prompt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Revision,
+			&i.DisplayName,
+			&i.DisplayNameExplicit,
+			&i.FirstSignalAt,
+			&i.CleanupGeneration,
+			&i.RuntimeLaunchID,
+			&i.WorkspaceRepoPath,
+			&i.TerminateOnPRMerge,
+			&i.DiffBaseSha,
+			&i.DiffBaseRef,
+			&i.ReviewerHarness,
+			&i.ReviewerAgentConfig,
+			&i.IsPinned,
+			&i.PinnedAt,
+			&i.SessionMode,
+			&i.ProviderConversationID,
+			&i.ControllerGeneration,
+			&i.BrowserCapabilityVerifier,
+			&i.ArtifactDir,
+			&i.SessionOutputType,
+			&i.LatestUserPrompt,
+			&i.LatestUserPromptAt,
+			&i.LatestInteractionAt,
+			&i.LatestAssistantUpdate,
+			&i.LatestAssistantUpdateAt,
+			&i.ConversationCheckpointState,
+			&i.ConversationCheckpointGeneration,
+			&i.ConversationCheckpointNativeID,
+			&i.ConversationCheckpointUnsettled,
+			&i.ConversationCheckpointTurnID,
+			&i.NativeCheckpointEvidence,
+			&i.NativeTranscriptPath,
+			&i.AutoInjectReview,
+			&i.AutoInjectCI,
+			&i.AutoReviewEnabled,
+			&i.Model,
+			&i.Effort,
+			&i.SessionPermissions,
+			&i.RequestedOutput,
+			&i.ProvisionState,
+			&i.ProvisionError,
+			&i.ProvisionSteps,
+			&i.BranchState,
+			&i.BranchNaming,
+			&i.TemporaryBranch,
+			&i.IsTaskPreparation,
+			&i.AutomationRunID,
+			&i.AutomationLaunchCompleted,
+			&i.ClaudeActivityFacts,
+			&i.CodexActivityFacts,
+			&i.HibernatedAt,
+			&i.ClientRequestID,
+			&i.ClientRequestHash,
+			&i.ClientRequestCommitted,
+			&i.TaskGroupID,
+			&i.TaskGroupRevision,
+			&i.RuntimeReleasedLaunchID,
+			&i.ImportSource,
+			&i.TaskParentID,
+			&i.TaskAgentLocked,
+			&i.TaskAgentArchived,
+			&i.TaskAgentStopPending,
+			&i.TaskAgentTerminalOutput,
+			&i.TaskAgentTerminalGeneration,
+			&i.UseMemories,
+			&i.TaskType,
+			&i.TaskLifecycle,
+			&i.TaskOperationID,
+			&i.TaskCostLimitReached,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTurnFailureCandidates = `-- name: ListTurnFailureCandidates :many
 SELECT id, harness, activity_state, activity_last_at, latest_user_prompt_at, revision,
     runtime_launch_id, native_transcript_path

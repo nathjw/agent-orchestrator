@@ -10,10 +10,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { prepareCreatedRemoteSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { fetchWorkspacePaths } from "../hooks/useSessionWorkspaceFiles";
+import { apiErrorMessage } from "../lib/api-client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
-import { clientForHost, labelForHost } from "../lib/host-clients";
+import { labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
@@ -133,16 +134,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 		// The worktree is still being created when the id arrives; ask again until it
 		// exists, backing off so a stalled preparation is not polled every 1.5s.
 		refetchInterval: (query) => (query.state.data ? 30_000 : Math.min(1_500 * 2 ** query.state.errorUpdateCount, 15_000)),
-		queryFn: async () => {
-			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/sessions/{sessionId}/workspace/files", {
-				params: { path: { sessionId: preparedId as string } },
-			});
-			if (error) throw error;
-			return {
-				paths: (data?.files ?? []).filter((file) => file.status !== "deleted").map((file) => file.path),
-				truncated: Boolean(data?.truncated),
-			};
-		},
+		queryFn: () => fetchWorkspacePaths(preparedId as string, hostId),
 	});
 	const stagePrepared = useStageAttachments(preparedId, hostId);
 	const workspaceReady = Boolean(preparedId && workspaceFiles.data);

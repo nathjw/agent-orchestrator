@@ -283,10 +283,37 @@ func (s *Service) InvalidateWorkspaceCache(id domain.SessionID) {
 	}
 }
 
+type workspaceListingMode int
+
+const (
+	workspaceFullListing workspaceListingMode = iota
+	workspacePathsOnly
+)
+
+// ListWorkspacePaths shares the full inventory's ordering, cap and deletion
+// rules without probing file contents or computing history for chat.
+func (s *Service) ListWorkspacePaths(ctx context.Context, id domain.SessionID) ([]string, bool, error) {
+	listing, err := s.listWorkspaceFiles(ctx, id, workspacePathsOnly)
+	if err != nil {
+		return nil, false, err
+	}
+	paths := make([]string, 0, len(listing.Files))
+	for _, file := range listing.Files {
+		if file.Status != WorkspaceFileDeleted {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths, listing.Truncated, nil
+}
+
 // ListWorkspaceFiles returns all tracked and untracked, non-ignored files in a
 // session worktree, annotated with their current git status against the
 // session's recorded base when available.
 func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (WorkspaceFiles, error) {
+	return s.listWorkspaceFiles(ctx, id, workspaceFullListing)
+}
+
+func (s *Service) listWorkspaceFiles(ctx context.Context, id domain.SessionID, mode workspaceListingMode) (WorkspaceFiles, error) {
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspaceFiles{}, err
@@ -303,17 +330,23 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 		projectKind = project.Kind.WithDefault()
 	}
 	if projectKind == domain.ProjectKindScratch {
-		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath)
+		files, truncated, err := scratchWorkspaceFiles(rec.Metadata.WorkspacePath, mode)
 		if err != nil {
 			return WorkspaceFiles{}, err
+		}
+		if mode == workspacePathsOnly {
+			return WorkspaceFiles{Files: files, Truncated: truncated}, nil
 		}
 		// Every scratch file is uncommitted: there is no Git history to compare.
 		return finalizeWorkspaceFiles(WorkspaceFiles{SessionID: id, Files: files, Sections: WorkspaceFileSections{Uncommitted: slices.Clone(files)}, Truncated: truncated}), nil
 	}
 	if projectKind == domain.ProjectKindWorkspace {
-		result, err := s.listWorkspaceProjectFiles(ctx, rec, project)
+		result, err := s.listWorkspaceProjectFiles(ctx, rec, project, mode)
 		if err != nil {
 			return WorkspaceFiles{}, err
+		}
+		if mode == workspacePathsOnly {
+			return result, nil
 		}
 		return finalizeWorkspaceFiles(result), nil
 	}
@@ -324,11 +357,14 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 	resolve := func(rctx context.Context) workspaceCompareTarget {
 		return resolveWorkspaceCompare(rctx, rec.Metadata.WorkspacePath, rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef, defaultBranchForProject(project, projectOK), prs)
 	}
-	files, truncated, compare, err := s.workspaceFileSummariesCached(ctx, id, rec.Metadata.WorkspacePath, "", nil, resolve)
+	files, truncated, compare, err := s.workspaceFileSummariesCached(ctx, id, rec.Metadata.WorkspacePath, "", nil, mode, resolve)
 	if err != nil {
 		return WorkspaceFiles{}, err
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	if mode == workspacePathsOnly {
+		return WorkspaceFiles{Files: files, Truncated: truncated}, nil
+	}
 	sections, commits, ahead, behind, err := workspaceGitState(ctx, rec.Metadata.WorkspacePath, compare.gitBase())
 	if err != nil {
 		if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
@@ -1065,7 +1101,7 @@ func gitRevision(ctx context.Context, root, rev string) (string, bool) {
 	return sha, sha != ""
 }
 
-func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (WorkspaceFiles, error) {
+func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, mode workspaceListingMode) (WorkspaceFiles, error) {
 	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
 		return WorkspaceFiles{}, fmt.Errorf("list workspace project rows: %w", err)
@@ -1078,12 +1114,15 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		resolve := func(rctx context.Context) workspaceCompareTarget {
 			return resolveWorkspaceCompare(rctx, rec.Metadata.WorkspacePath, rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef, defaultBranchForProject(project, true), prs)
 		}
-		files, truncated, compare, err := s.workspaceFileSummariesCached(ctx, rec.ID, rec.Metadata.WorkspacePath, "", nil, resolve)
+		files, truncated, compare, err := s.workspaceFileSummariesCached(ctx, rec.ID, rec.Metadata.WorkspacePath, "", nil, mode, resolve)
 		if err != nil {
 			return WorkspaceFiles{}, err
 		}
 		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 		result := WorkspaceFiles{SessionID: rec.ID, CompareBaseSHA: compare.BaseSHA, CompareBaseRef: compare.BaseRef, CompareMode: compare.Mode, Files: files, Truncated: truncated}
+		if mode == workspacePathsOnly {
+			return result, nil
+		}
 		uncommitted, err := workspaceUncommittedFiles(ctx, rec.Metadata.WorkspacePath, "", nil)
 		if err != nil {
 			if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
@@ -1119,14 +1158,14 @@ func (s *Service) listWorkspaceProjectFiles(ctx context.Context, rec domain.Sess
 		resolve := func(rctx context.Context) workspaceCompareTarget {
 			return resolveWorkspaceProjectCompare(rctx, row.WorktreePath, row.BaseSHA, row.BaseRef)
 		}
-		repoFiles, repoTruncated, compare, err := s.workspaceFileSummariesCached(ctx, rec.ID, row.WorktreePath, prefix, exclude, resolve)
+		repoFiles, repoTruncated, compare, err := s.workspaceFileSummariesCached(ctx, rec.ID, row.WorktreePath, prefix, exclude, mode, resolve)
 		if err != nil {
 			return WorkspaceFiles{}, err
 		}
 		compares = append(compares, compare)
 		files, truncated = appendWorkspaceFilesWithCap(files, repoFiles, truncated)
 		truncated = truncated || repoTruncated
-		if uncommittedErr == nil {
+		if mode == workspaceFullListing && uncommittedErr == nil {
 			var repoUncommitted []WorkspaceFileSummary
 			repoUncommitted, uncommittedErr = workspaceUncommittedFiles(ctx, row.WorktreePath, prefix, exclude)
 			uncommitted = append(uncommitted, repoUncommitted...)
@@ -1217,7 +1256,7 @@ func appendWorkspaceFilesWithCap(files, repoFiles []WorkspaceFileSummary, trunca
 // base, computes git status/diff/numstat, and lists working-tree files
 // concurrently, since none of those git calls depend on each other.
 func (s *Service) workspaceFileSummariesCached(
-	ctx context.Context, id domain.SessionID, root, prefix string, excludePrefixes []string,
+	ctx context.Context, id domain.SessionID, root, prefix string, excludePrefixes []string, mode workspaceListingMode,
 	resolve func(ctx context.Context) workspaceCompareTarget,
 ) ([]WorkspaceFileSummary, bool, workspaceCompareTarget, error) {
 	var compare workspaceCompareTarget
@@ -1236,11 +1275,11 @@ func (s *Service) workspaceFileSummariesCached(
 		return nil, false, workspaceCompareTarget{}, err
 	}
 	paths, truncated := mergeWorkspaceFilePaths(lsParts, changes.changedPaths())
-	files := buildWorkspaceFileSummaries(root, prefix, excludePrefixes, paths, changes)
+	files := buildWorkspaceFileSummaries(root, prefix, excludePrefixes, paths, changes, mode)
 	return files, truncated, compare, nil
 }
 
-func buildWorkspaceFileSummaries(root, prefix string, excludePrefixes, paths []string, changes workspaceChangeSet) []WorkspaceFileSummary {
+func buildWorkspaceFileSummaries(root, prefix string, excludePrefixes, paths []string, changes workspaceChangeSet, mode workspaceListingMode) []WorkspaceFileSummary {
 	files := make([]WorkspaceFileSummary, 0, len(paths))
 	for _, rel := range paths {
 		if workspacePathExcluded(rel, excludePrefixes) {
@@ -1250,7 +1289,14 @@ func buildWorkspaceFileSummaries(root, prefix string, excludePrefixes, paths []s
 		if status == "" {
 			status = WorkspaceFileUnmodified
 		}
+		if mode == workspacePathsOnly {
+			files = append(files, WorkspaceFileSummary{Path: joinWorkspaceRelative(prefix, rel), Status: status})
+			continue
+		}
 		additions, deletions := changes.counts[rel][0], changes.counts[rel][1]
+		if _, untracked := changes.untracked[rel]; untracked {
+			additions, _ = countUntrackedTextLines(root, rel)
+		}
 		size, binary := workspaceFileSizeAndBinary(root, rel, status)
 		files = append(files, WorkspaceFileSummary{
 			Path:         joinWorkspaceRelative(prefix, rel),
@@ -1347,6 +1393,9 @@ func workspaceFileDetail(ctx context.Context, id domain.SessionID, root, prefix,
 	}
 	detail.ImageMediaType = workspaceImageDetailMediaType(rel, detail.Binary, detail.Deleted)
 	_, untracked := changes.untracked[rel]
+	if untracked {
+		detail.Additions = textLineCount(detail.Content)
+	}
 	diff, truncated, err := workspaceFileDiff(ctx, root, compare.gitBase(), rel, status, section, previousPath, detail.Content, detail.Binary, untracked)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
@@ -1546,7 +1595,7 @@ func joinWorkspaceRelative(prefix, rel string) string {
 	return prefix + "/" + rel
 }
 
-func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
+func scratchWorkspaceFiles(root string, mode workspaceListingMode) ([]WorkspaceFileSummary, bool, error) {
 	rootResolved, err := resolvedWorkspaceRoot(root)
 	if err != nil {
 		return nil, false, err
@@ -1597,6 +1646,10 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		if len(files) >= maxWorkspaceFiles {
 			truncated = true
 			return filepath.SkipAll
+		}
+		if mode == workspacePathsOnly {
+			files = append(files, WorkspaceFileSummary{Path: rel, Status: WorkspaceFileAdded})
+			return nil
 		}
 		_, binary, _, err := readWorkspaceTextFile(fullPath, 8192)
 		if err != nil {
@@ -1920,14 +1973,9 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 		if _, ok := diffStatuses[rel]; ok {
 			continue
 		}
+		// Keep the shared cache limited to Git metadata. Only full summaries
+		// and file details need to read untracked contents for line counts.
 		untracked[rel] = struct{}{}
-		if _, ok := counts[rel]; ok {
-			continue
-		}
-		additions, ok := countUntrackedTextLines(root, rel)
-		if ok {
-			counts[rel] = [2]int{additions, 0}
-		}
 	}
 	return workspaceChangeSet{statuses: statuses, counts: counts, previous: previous, untracked: untracked}, nil
 }

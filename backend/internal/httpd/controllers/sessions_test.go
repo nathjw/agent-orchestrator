@@ -520,6 +520,13 @@ func (f *fakeSessionService) StageAttachments(
 	return f.stagedPaths, nil
 }
 
+func (f *fakeSessionService) ListWorkspacePaths(_ context.Context, id domain.SessionID) ([]string, bool, error) {
+	if _, ok := f.sessions[id]; !ok {
+		return nil, false, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return []string{"README.md"}, true, nil
+}
+
 func (f *fakeSessionService) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (sessionsvc.WorkspaceFiles, error) {
 	if f.workspaceListHook != nil {
 		if err := f.workspaceListHook(ctx); err != nil {
@@ -2407,6 +2414,21 @@ func TestSessionsAPI_PreviewOriginsIsolateConcurrentSessionsAndSurviveRouterRest
 	body, status, _ := doPreviewOriginRequest(t, restarted, previewURLs["ao-1"], "/theme.css")
 	if status != http.StatusOK || string(body) != "session-one" {
 		t.Fatalf("asset after router restart = %d, %q; want 200, session-one", status, body)
+	}
+}
+
+func TestSessionsAPI_ListWorkspacePaths(t *testing.T) {
+	srv := newSessionTestServer(t, newFakeSessionService())
+	body, status, headers := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1/workspace/paths", "")
+	assertJSON(t, headers)
+	var got controllers.ListWorkspacePathsResponse
+	mustJSON(t, body, &got)
+	if status != http.StatusOK || !got.Truncated || len(got.Paths) != 1 || got.Paths[0] != "README.md" {
+		t.Fatalf("GET workspace paths = %d %s", status, body)
+	}
+	_, status, _ = doRequest(t, srv, "GET", "/api/v1/sessions/missing/workspace/paths", "")
+	if status != http.StatusNotFound {
+		t.Fatalf("missing session status = %d", status)
 	}
 }
 

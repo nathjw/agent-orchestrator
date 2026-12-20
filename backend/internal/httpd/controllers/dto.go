@@ -868,6 +868,12 @@ type StageSessionAttachmentsResponse struct {
 	Paths []string `json:"paths"`
 }
 
+// ListWorkspacePathsResponse lists non-deleted paths for chat links and mentions.
+type ListWorkspacePathsResponse struct {
+	Paths     []string `json:"paths"`
+	Truncated bool     `json:"truncated"`
+}
+
 // ListWorkspaceFilesResponse is the body of GET /api/v1/sessions/{sessionId}/workspace/files.
 type ListWorkspaceFilesResponse struct {
 	SessionID        domain.SessionID                `json:"sessionId"`

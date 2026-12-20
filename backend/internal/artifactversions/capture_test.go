@@ -550,3 +550,32 @@ func TestRegistrationBeforeFirstScanKeepsRenamedDeliverable(t *testing.T) {
 		}
 	}
 }
+
+type countingVersionStore struct {
+	versionStore
+	reads int
+}
+
+func (s *countingVersionStore) ListLatestSessionArtifactVersions(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactVersion, error) {
+	s.reads++
+	return s.versionStore.ListLatestSessionArtifactVersions(ctx, id)
+}
+
+func TestTrackReadsVersionsOnlyForVisibleFiles(t *testing.T) {
+	h := newHarness(t)
+	store := &countingVersionStore{versionStore: h.store}
+	h.cap.store = store
+	if _, err := h.cap.Track(h.ctx, h.sess, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.reads != 0 {
+		t.Fatalf("empty directory triggered %d version reads", store.reads)
+	}
+	h.write("note.md", "example")
+	if _, err := h.cap.Track(h.ctx, h.sess, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.reads != 1 {
+		t.Fatalf("version reads after file appeared = %d, want 1", store.reads)
+	}
+}

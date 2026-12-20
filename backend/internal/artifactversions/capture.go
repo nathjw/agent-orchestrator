@@ -209,7 +209,7 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 // next call, and the files are listed from rows as they were.
 func (c *Capturer) Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
 	files, err := c.track(ctx, sess, rows)
-	if err == nil {
+	if err == nil && len(files) > 0 {
 		if versions, readErr := c.store.ListLatestSessionArtifactVersions(ctx, sess.ID); readErr == nil {
 			latest := make(map[string]domain.SessionArtifactVersion, len(versions))
 			for _, version := range versions {
