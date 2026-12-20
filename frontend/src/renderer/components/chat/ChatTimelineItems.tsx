@@ -2261,6 +2261,21 @@ function TerminalInput({ text, truncated }: { text: string; truncated?: boolean 
 	);
 }
 
+// ACP can store structured tool results. Prefer the command's own output
+// over its metadata, as the provider adapter does for streamed results.
+function commandOutputText(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value == null) return "";
+	if (typeof value === "object") {
+		const result = value as Record<string, unknown>;
+		for (const key of ["output", "text", "error", "metadata"]) {
+			const text = commandOutputText(result[key]);
+			if (text) return text;
+		}
+	}
+	return JSON.stringify(value) ?? "";
+}
+
 /**
  * A command's output, with an honest account of what it is.
  *
@@ -2300,10 +2315,10 @@ function CommandOutput({
 			.then((output) => setWhole({ revision, output }))
 			.catch(() => setWhole(undefined));
 	};
-	const raw = wholeOutput ?? detail?.output ?? "";
+	const raw = wholeOutput ?? detail?.output;
 	// Memoized per row: the timeline re-renders once a second while a turn runs, and
 	// only the rows a reader has opened pay for this at all.
-	const output = useMemo(() => stripAnsi(raw), [raw]);
+	const output = useMemo(() => stripAnsi(commandOutputText(raw)), [raw]);
 	// A scroll container still lays out all its text. Bound both a single long
 	// line and newline-heavy logs before Chromium measures the expanding row.
 	const preview = useMemo(() => {

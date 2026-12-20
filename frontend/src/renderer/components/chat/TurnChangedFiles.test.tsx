@@ -371,6 +371,18 @@ describe("ActivityRow command output", () => {
 		expect(screen.queryByText("ok")).not.toBeInTheDocument();
 	});
 
+	it("renders structured ACP command output ahead of the metadata copy", async () => {
+		const structuredOutput = {
+			metadata: { exit: 0, output: "metadata copy" },
+			output: "command output\n",
+		};
+		const activity = commandActivity({ output: structuredOutput as unknown as string });
+		render(<ActivityRow activity={activity} />);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText("command output")).toBeInTheDocument();
+		expect(screen.queryByText("metadata copy")).not.toBeInTheDocument();
+	});
+
 	it("renders normalized command output from the conversation", async () => {
 		const activity = commandActivity({ output: "command output\n" });
 		render(<ActivityRow activity={activity} />);
