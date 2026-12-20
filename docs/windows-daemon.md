@@ -58,21 +58,63 @@ through SSH with OpenSSH Server configured on the host. Keep the primary
 API private. For a fresh code, run the second command with `remote-host pair`
 in place of `remote-host enable --loopback-only`.
 
-## Stop, update or remove
+## Update from the desktop
 
-Windows releases are pinned. Finish work, save changes and stop the daemon.
+For PowerShell release installs that start at sign-in, open **Settings → Remote
+hosts** on the paired desktop. Choose **Check for updates now** and **Update
+when idle**. You can cancel a waiting update. **Update now** can interrupt
+work and lose unsaved changes.
+
+The daemon checks for newer compatible stable builds every 30 minutes.
+**Auto-update when idle** is off by default. Enabling it lets the host update
+even when the desktop is closed. Keep `pwsh.exe` and Git on PATH for the
+signed-in user. Public downloads use `curl.exe`. For `gh` installations keep
+GitHub CLI signed in on the host.
+
+Older pinned installations need one manual update to a release that includes
+the Windows updater. Foreground and local `-Bundle` installs stay pinned.
+To pin a managed release, set `AO_DAEMON_UPDATE_MODE=pinned` in the daemon's
+environment before starting it.
+
+## Manual update
+
+Finish work, save changes and stop the daemon.
 
 ```powershell
 & "$HOME\.ao\local-host\ao.cmd" stop
 ```
 
 Back up the entire `$HOME\.ao\local-host` directory privately while stopped.
-Repeat the install command with `-Update` appended. Choose a newer release.
+Run the installer for a newer release. For private downloads replace `public` with `gh`.
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.ps1'))) public -Update
+```
+
 The installer keeps the original startup mode, data and pairing. Start foreground
 installs manually. Check readiness and reconnect. For startup errors check
 `startup.log` and `data\daemon.log` under the installation directory.
-After a failed schema migration, restore
-the matching backup while stopped before running an older release.
+
+## Recover a failed managed update
+
+Check `$HOME\.ao\local-host\update-status.json` and `data\daemon.log`.
+The worker verifies the release again, stops the daemon, backs up the database,
+settings and pairing files under `data\private-update-backups`, then switches
+`current`. A successful restart verifies the process and paired endpoint.
+If startup fails with a compatible schema, the worker attempts to restore the
+previous release. A `rolled-back` result means that release is running again.
+
+For `recovery-required` or an interrupted switch, confirm the worker has
+exited before intervening. Stop the daemon and preserve the failed installation.
+**Never start an older daemon against a migrated database.** Restore the
+recorded `previous` directory as `current` together with its complete matching
+`backup`. Move the failed database and all its journal, WAL and SHM files
+aside together before restoring the database, settings and `mobile` files.
+Keep backups private. After restoring the original release and state, move
+`update-status.json` aside and start `ao.cmd daemon`. Verify readiness, the
+installed version and the original paired device before resuming work.
+
+## Remove
 
 To disable sign-in startup use **Settings → Apps → Startup**. To remove
 the login entry after stopping the daemon, run

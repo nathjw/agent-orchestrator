@@ -90,6 +90,15 @@ const interrupted = {
 	offeredTag: "", finishedAt: 456, checkedAt: 0, checkState: "idle",
 } as const;
 
+it("offers updates on a managed Windows host and points to its local logs", async () => {
+	Object.assign(status.a, { mode: "windows", lastResult: "rolled-back", lastTag: "v2.0.0" });
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByRole("status")).toHaveTextContent("data\\daemon.log");
+	await click(apply());
+	expect(decisions).toEqual([expect.objectContaining({ hostId: "a", action: "apply", offeredTag: "v2.0.0" })]);
+});
+
 it("shows discovery status instead of an interrupted attempt already installed on first connection", async () => {
 	Object.assign(status.a, interrupted);
 	Object.assign(status.b, interrupted, { installedTag: "v0.1.1" });

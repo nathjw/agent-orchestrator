@@ -159,10 +159,11 @@ before restarting either service.
 
 ## Daemon update API
 
-The packaged Linux `ao-host.service` and the [Mac LaunchAgent](macos-daemon.md#update-from-the-desktop)
+The packaged Linux `ao-host.service`, [Mac LaunchAgent](macos-daemon.md#update-from-the-desktop)
+and [Windows x64 daemon](windows-daemon.md#update-from-the-desktop)
 check at startup when due and every 30 minutes even with no client connected. Failed checks retry after 15 minutes.
 The daemon keeps these deadlines across restarts.
-Fresh managed installs default to anonymous HTTPS with curl. Install with
+On Linux, fresh managed installs default to anonymous HTTPS with curl. Install with
 `--gh` to use the service user's authenticated GitHub CLI instead. To switch an existing
 Linux service to anonymous downloads, run `systemctl --user edit ao-host.service`
 and add the following override.
@@ -188,7 +189,7 @@ updates. The primary listener has no device access. The shutdown route stays
 local. Poll `GET /api/v1/daemon-update` on connection, during updates and
 after reconnect. The generated `DaemonUpdateStatus` includes
 
-- `mode` (`systemd`, `launchd` or `pinned`), `installedTag`, `offeredTag` (empty
+- `mode` (`systemd`, `launchd`, `windows` or `pinned`), `installedTag`, `offeredTag` (empty
   without an offer), `checkedAt` (last successful discovery) and optional
   `checkError`. A failed check retains the previous offer for revalidation.
 - `checkState` is `idle` or `checking`. When
@@ -255,7 +256,11 @@ immediately, even while AO collects the remaining diagnostics. The scheduler
 retries a deferred update. A failed automatic attempt needs a manual retry or
 a newer tag.
 
-AO passes its own UUID via `--transaction` to the installed helper. On macOS
+On Windows, the installed PowerShell helper receives the transaction UUID
+and selected build identity. It holds `.deploy.lock` across the restart.
+See [Windows recovery](windows-daemon.md#recover-a-failed-managed-update).
+
+On Linux and macOS, AO passes its own UUID via `--transaction` to the installed helper. On macOS
 the one-shot job is `io.nathanw.ao-update-<uuid>` in the user's GUI domain.
 See [Mac recovery](macos-daemon.md#recovery) for logs and rollback.
 On Linux the transient unit is `ao-update-<uuid>.service`. Inspect its user journal and

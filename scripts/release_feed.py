@@ -152,7 +152,7 @@ def verify_daemon_layout(packed, target="daemon-linux-x64"):
                 f"{adapter}/index.js", f"{adapter}/acp-agent.js")
     executables = ("daemon/ao", "acp-runtime/node/bin/node")
     if target == "daemon-windows-x64":
-        required += WINDOWS_BINARIES
+        required += (*WINDOWS_BINARIES, "install/install-daemon.ps1")
         executables = ()
     if target in LINUX_TARGETS or target.startswith("daemon-macos-"):
         required += ("install/daemon_state.py", "install/release_feed.py", "install/update-daemon.py")

@@ -5,10 +5,20 @@ param(
     [ValidateSet('public','gh')][string]$Access = 'public',
     [Parameter(ParameterSetName='Release')][Alias('Tag')][string]$Version,
     [Parameter(ParameterSetName='Bundle', Mandatory)][string]$Bundle,
-    [switch]$Update,
-    [switch]$Foreground
+    [Parameter(ParameterSetName='Release')][Parameter(ParameterSetName='Bundle')][switch]$Update,
+    [Parameter(ParameterSetName='Release')][Parameter(ParameterSetName='Bundle')][switch]$Foreground,
+    # Private handoff from the running daemon. Never accept a URL or command.
+    [Parameter(ParameterSetName='Worker', Mandatory)][guid]$Transaction,
+    [Parameter(ParameterSetName='Worker', Mandatory)][int]$DaemonPID,
+    [Parameter(ParameterSetName='Worker', Mandatory)][string]$FromTag,
+    [Parameter(ParameterSetName='Worker', Mandatory)][string]$ExpectedTag,
+    [Parameter(ParameterSetName='Worker', Mandatory)][string]$ExpectedSHA256,
+    [Parameter(ParameterSetName='Worker', Mandatory)][string]$ExpectedCommit,
+    [Parameter(ParameterSetName='Worker', Mandatory)][string]$ExpectedSchema,
+    [Parameter(ParameterSetName='Worker')][switch]$VerifyOnly
 )
 
+$worker = $PSCmdlet.ParameterSetName -eq 'Worker'
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
@@ -34,6 +44,14 @@ param(
     if ($Version -and $Version -cnotmatch $tagPattern) { throw 'Expected a release tag such as v1.2.3.' }
     $parent = Join-Path $HOME '.ao'
     $root = Join-Path $parent 'local-host'
+    if ($worker) {
+        if ($ExpectedTag -cnotmatch $tagPattern -or $ExpectedTag.Contains('-') -or $FromTag -cnotmatch $tagPattern -or
+            ([semver]$ExpectedTag.Substring(1)).CompareTo([semver]$FromTag.Substring(1)) -le 0) {
+            throw 'Invalid Windows update selection.'
+        }
+        $Update = $true
+        $Bundle = "$root\.ao-update-$Transaction\ao-daemon-$ExpectedTag-windows-x64.tar.gz"
+    }
     $current = Join-Path $root 'current'
     $cli = Join-Path $root 'ao.cmd'
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -49,6 +67,7 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
 "%~dp0current\resources\daemon\ao.exe" %*
 '@
     $launcher = ($launcher -replace '\r?\n', "`r`n") + "`r`n"
+    $managedLauncher = $launcher.Replace('set "AO_DAEMON_UPDATE_MODE=pinned"', 'if not defined AO_DAEMON_UPDATE_MODE set "AO_DAEMON_UPDATE_MODE=windows"')
 
     function Read-JsonFile($Path) {
         ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)) -AsHashtable -NoEnumerate
@@ -61,7 +80,7 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
             return
         }
         # Native output redirection through older PowerShell versions corrupts binary downloads.
-        $start = [Diagnostics.ProcessStartInfo]::new((Get-Command gh.exe -CommandType Application).Source)
+        $start = [Diagnostics.ProcessStartInfo]::new((Get-Command gh.exe -CommandType Application | Select-Object -First 1).Source)
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
         foreach ($arg in 'api','--hostname','github.com',$path,'-H',"Accept: $Type") { $start.ArgumentList.Add($arg) }
@@ -175,6 +194,10 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
         $archive = Join-Path $scratch $Name
         $manifest = Read-JsonFile ($archive.Substring(0, $archive.Length - 7) + '.manifest.json')
         Assert-Build $manifest $manifest.tag
+        if ($worker -and (!$ExpectedSHA256.Equals($manifest.sha256) -or !$ExpectedTag.Equals($manifest.tag) -or
+            !$ExpectedSchema.Equals($manifest.schemaCompatibility) -or !$ExpectedCommit.Equals($manifest.sourceCommit))) {
+            throw 'The staged release differs from the selected update.'
+        }
         if (!$target.Equals($manifest.target) -or !$Name.Equals($manifest.archive) -or
             $Name -cne "ao-daemon-$($manifest.tag)-windows-x64.tar.gz" -or !$manifest.sourceDate -or
             ($manifest.sourceDate -isnot [string] -and $manifest.sourceDate -isnot [datetime]) -or
@@ -205,16 +228,33 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
         & $tar -xzf $archive -C $stage
         if ($LASTEXITCODE) { throw 'Could not extract daemon.' }
         $resources = "$stage\resources"
+        if (Test-Path -LiteralPath "$resources\local-install.json") { throw 'Unexpected installation receipt in archive.' }
         $info = Read-JsonFile "$resources\BUILD_INFO.json"
         foreach ($field in 'formatVersion','tag','version','sourceCommit','sourceDate','schemaCompatibility','target') {
             if (!$manifest[$field].Equals($info[$field])) { throw 'Embedded build identity differs from manifest.' }
         }
         $identity = & "$resources\daemon\ao.exe" version
-        if ($LASTEXITCODE -or "$identity" -cnotmatch $manifest.sourceCommit) { throw 'Unexpected daemon build.' }
+        if ($LASTEXITCODE -or !"$identity".StartsWith("$($manifest.version) commit $($manifest.sourceCommit)")) { throw 'Unexpected daemon build.' }
         $acp = "$resources\acp-runtime"
         & "$acp\node\node.exe" --check "$acp\node_modules\@agentclientprotocol\claude-agent-acp\dist\acp-agent.js"
         if ($LASTEXITCODE) { throw 'Invalid bundled ACP runtime.' }
-        return $manifest.tag
+        return $manifest
+    }
+
+    function Write-Receipt($Manifest) {
+        $resources = "$stage\resources"
+        $receipt = @{
+            managedBy = 'release'
+            access = $Access
+            tag = $Manifest.tag
+            sourceCommit = $Manifest.sourceCommit
+            compatibility = $Manifest.schemaCompatibility
+            bundleSHA256 = $Manifest.sha256
+            daemonSHA256 = (Get-FileHash -LiteralPath "$resources\daemon\ao.exe").Hash.ToLowerInvariant()
+            helperSHA256 = (Get-FileHash -LiteralPath "$resources\install\install-daemon.ps1").Hash.ToLowerInvariant()
+            launcherSHA256 = (Get-FileHash -LiteralPath "$scratch\ao.cmd").Hash.ToLowerInvariant()
+        }
+        [IO.File]::WriteAllText("$resources\local-install.json", ($receipt | ConvertTo-Json))
     }
 
     function Assert-PlainPath($Path, $Directory) {
@@ -233,12 +273,77 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
         }
     }
 
+    function Write-Phase($Phase) {
+        $record.phase = $Phase
+        [IO.File]::WriteAllText("$scratch\status.json", ($record | ConvertTo-Json))
+        [IO.File]::Move("$scratch\status.json", "$root\update-status.json", $true)
+    }
+
+    function Backup-State {
+        # The daemon has exited and we hold its data lock. Keep SQLite's
+        # journal alongside the database if shutdown left one behind.
+        $data = "$root\data"
+        $saved = $record.backup
+        if (Test-Path -LiteralPath "$data\private-update-backups") { Assert-PlainPath "$data\private-update-backups" $true }
+        if (Test-Path -LiteralPath $saved) { throw 'Update backup already exists.' }
+        [void][IO.Directory]::CreateDirectory("$saved\mobile")
+        Assert-PlainPath "$data\ao.db" $false
+        Assert-PlainPath "$data\mobile" $true
+        Assert-PlainPath "$data\mobile\identity.json" $false
+        foreach ($name in 'ao.db','ao.db-wal','ao.db-journal','settings.json','config.json','config.yaml',
+                'provider-api-keys-device.json','provider-api-keys-device-user.json',
+                'mobile\identity.json','mobile\config.json','mobile\access-devices.json') {
+            if (Test-Path -LiteralPath "$data\$name") {
+                Assert-PlainPath "$data\$name" $false
+                [IO.File]::Copy("$data\$name", "$saved\$name")
+            }
+        }
+    }
+
+    function Get-DeviceKeys($Path) {
+        $registry = Read-JsonFile $Path
+        @($registry.devices | Sort-Object id | ForEach-Object { "$($_.id):$($_.tokenHash)" }) -join ','
+    }
+
+    function Assert-Pairing {
+        $saved = "$($record.backup)\mobile"
+        $mobile = "$root\data\mobile"
+        $identity = (Read-JsonFile "$saved\identity.json").hostId
+        if (!$identity -or $identity -cne (Read-JsonFile "$mobile\identity.json").hostId) { throw 'Host identity changed.' }
+        if ((Test-Path -LiteralPath "$saved\access-devices.json") -and
+            (Get-DeviceKeys "$saved\access-devices.json") -cne (Get-DeviceKeys "$mobile\access-devices.json")) {
+            throw 'Paired devices changed.'
+        }
+        if (!(Test-Path -LiteralPath "$saved\config.json")) { return }
+        $config = Read-JsonFile "$saved\config.json"
+        $active = Read-JsonFile "$mobile\config.json"
+        foreach ($key in 'enabled','loopbackOnly','lastPort','requireDeviceCredentials','password') {
+            if ($config[$key] -cne $active[$key]) { throw 'Pairing configuration changed.' }
+        }
+        if (!$config.enabled) { return }
+        $base = "http://127.0.0.1:$([int]$config.lastPort)/api/v1"
+        $probe = Invoke-RestMethod "$base/identity" -NoProxy -MaximumRedirection 0 -TimeoutSec 3
+        $anonymous = Invoke-WebRequest "$base/projects" -NoProxy -MaximumRedirection 0 -TimeoutSec 3 -SkipHttpErrorCheck
+        if ($probe.hostId -cne $identity -or $probe.apiVersion -ne 1 -or $anonymous.StatusCode -ne 401) {
+            throw 'Paired endpoint verification failed.'
+        }
+    }
+
+    function Open-DataLock {
+        # Match backend/internal/datadirlock/flock_windows.go, including the byte beyond EOF.
+        $path = "$root\data\daemon.lock"
+        if (Test-Path -LiteralPath $path) { Assert-PlainPath $path $false }
+        $lock = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+        try { $lock.Lock(1GB, 1) } catch { $lock.Dispose(); throw 'Stop the daemon before updating.' }
+        return $lock
+    }
+
     function Install-Release($Tag, $Manual) {
         if (!$Update) {
             # Stage the whole installation so a concurrent first install cannot be overwritten.
             $fresh = "$scratch\fresh"
             [void][IO.Directory]::CreateDirectory("$fresh\data")
-            [IO.File]::WriteAllText("$fresh\ao.cmd", $launcher, [Text.Encoding]::ASCII)
+            [IO.File]::Move("$scratch\ao.cmd", "$fresh\ao.cmd")
             if ($Manual) { [IO.File]::WriteAllText("$fresh\foreground", '') }
             [IO.Directory]::Move($stage, "$fresh\current")
             [IO.Directory]::Move($fresh, $root)
@@ -249,38 +354,68 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
             return
         }
 
-        # Match backend/internal/datadirlock/flock_windows.go, including the byte beyond EOF.
-        $lockPath = "$root\data\daemon.lock"
-        if (Test-Path -LiteralPath $lockPath) { Assert-PlainPath $lockPath $false }
-        $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+        $lock = Open-DataLock
         try {
-            try { $lock.Lock(1GB, 1) } catch { throw 'Stop the daemon before updating.' }
             $old = Read-JsonFile "$current\resources\BUILD_INFO.json"
             Assert-Build $old $old.tag
             if ($old.target -cne $target -or ([semver]$Tag.Substring(1)).CompareTo([semver]$old.tag.Substring(1)) -le 0) {
                 throw 'Expected a newer daemon for the installed architecture.'
             }
-            $backup = Join-Path $root $old.tag
+            if ($worker -and $old.tag -cne $FromTag) { throw 'Active release changed during update.' }
+            $backup = if ($worker) { "$root\previous-$Transaction" } else { Join-Path $root $old.tag }
+            if ($worker) {
+                Write-Phase 'backing-up'
+                Backup-State
+                Write-Phase 'switching'
+            }
             [IO.Directory]::Move($current, $backup)
-            try { [IO.Directory]::Move($stage, $current) }
+            try {
+                [IO.Directory]::Move($stage, $current)
+                if (!$worker) { [IO.File]::Move("$scratch\ao.cmd", $cli, $true) }
+            }
             catch {
+                if ([IO.Directory]::Exists($current)) { [IO.Directory]::Move($current, $stage) }
                 [IO.Directory]::Move($backup, $current)
                 throw
             }
         } finally { $lock.Dispose() }
     }
 
+    function Test-Owner($Status, $ProcessId) {
+        return $Status.pid -eq $ProcessId -and $Status.executablePath -eq "$current\resources\daemon\ao.exe" -and
+            $Status.dataDir -eq "$root\data" -and $Status.runFile -eq "$root\running.json"
+    }
+
+    function Stop-OwnedDaemon($ProcessId) {
+        $status = & $cli status --json | ConvertFrom-Json
+        if ($LASTEXITCODE -or !(Test-Owner $status $ProcessId)) { throw 'Cannot confirm daemon ownership.' }
+        & $cli stop --timeout 120s | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not confirm daemon shutdown.' }
+    }
+
     function Start-Daemon {
-        $process = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -WorkingDirectory $root -WindowStyle Hidden -PassThru -ArgumentList '/d /c .\ao.cmd daemon > startup.log 2>&1'
+        if ($worker) {
+            # Start the binary directly to retain the exact PID. The worker
+            # inherited the managed launcher's data, run-file and ACP paths.
+            $start = [Diagnostics.ProcessStartInfo]::new("$current\resources\daemon\ao.exe", 'daemon')
+            $start.WorkingDirectory = $root
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $running.process = $process = [Diagnostics.Process]::Start($start)
+        } else {
+            $process = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -WorkingDirectory $root -WindowStyle Hidden -PassThru -ArgumentList '/d /c .\ao.cmd daemon > startup.log 2>&1'
+        }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         while (!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 60) {
             $result = & $cli status --json 2>$null
             if (!$LASTEXITCODE -and $result) {
                 $status = ConvertFrom-Json -InputObject "$result"
                 if ($status.state -eq 'ready') {
-                    if ($status.executablePath -ne "$current\resources\daemon\ao.exe") {
+                    if ($status.executablePath -ne "$current\resources\daemon\ao.exe" -or
+                        ($worker -and !(Test-Owner $status $process.Id))) {
                         throw 'Another daemon answered the readiness check.'
                     }
+                    if ($worker) { Assert-Pairing }
                     return
                 }
             }
@@ -289,26 +424,108 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
         throw "Startup failed. Check $root\startup.log and $root\data\daemon.log."
     }
 
+    function Invoke-Switch {
+        $old = Read-JsonFile "$current\resources\BUILD_INFO.json"
+        Assert-Build $old $FromTag
+        if ($old.target -cne $target -or $old.schemaCompatibility -cne $installed.compatibility -or
+            $old.sourceCommit -cne $installed.sourceCommit -or (Test-Path -LiteralPath $record.previous)) {
+            throw 'Unexpected active Windows release.'
+        }
+        $running = @{process = $null}
+        Write-Phase 'stopping'
+        Stop-OwnedDaemon $DaemonPID
+        $switched = $false
+        try {
+            Install-Release $ExpectedTag $false
+            $switched = $true
+            Write-Phase 'starting'
+            Start-Daemon
+            Write-Phase 'ready'
+        } catch {
+            $failure = $_
+            try {
+                if ($running.process -and !$running.process.HasExited) { Stop-OwnedDaemon $running.process.Id }
+                if ($running.process -and $old.schemaCompatibility -cne $ExpectedSchema) {
+                    throw 'Restore the matching database backup before downgrading.'
+                }
+                Write-Phase 'rolling-back'
+                $lock = Open-DataLock
+                try {
+                    if ($switched) {
+                        [IO.Directory]::Move($current, "$root\failed-$Transaction")
+                        [IO.Directory]::Move($record.previous, $current)
+                    }
+                } finally { $lock.Dispose() }
+                Start-Daemon
+                Write-Phase 'rolled-back'
+            } catch {
+                Write-Phase 'recovery-required'
+                throw
+            }
+            throw $failure
+        }
+    }
+
     if (Test-Path -LiteralPath $parent) { Assert-PlainPath $parent $true }
     if ($Update) {
         foreach ($dir in $root,$current,"$root\data","$current\resources") { Assert-PlainPath $dir $true }
         Assert-PlainPath $cli $false
-        if ([IO.File]::ReadAllText($cli) -cne $launcher) { throw 'Unrecognized Windows installation.' }
+        $installedLauncher = [IO.File]::ReadAllText($cli)
+        if ($installedLauncher -cnotin $launcher,$managedLauncher) { throw 'Unrecognized Windows installation.' }
         $manual = Test-Path -LiteralPath "$root\foreground"
+        if ($worker) {
+            $installed = Read-JsonFile "$current\resources\local-install.json"
+            if ($manual -or $installedLauncher -cne $managedLauncher -or $installed.managedBy -cne 'release' -or
+                $installed.tag -cne $FromTag -or $installed.access -cnotin 'public','gh' -or
+                $env:AO_DAEMON_UPDATE_MODE -cne 'windows' -or $env:AO_DATA_DIR -ne "$root\data" -or
+                $env:AO_RUN_FILE -ne "$root\running.json") { throw 'Not a managed Windows release.' }
+            $Access = $installed.access
+        }
     } else {
         if (Test-Path -LiteralPath $root) { throw "Refusing to replace $root. See the Windows update instructions." }
         $manual = $Foreground.IsPresent
     }
     if (!$manual) { Assert-Login }
-    $scratch = Join-Path $parent ".install-daemon-$([Guid]::NewGuid())"
+    # Keep any interrupted verification inside the transaction that Clean owns.
+    $scratchParent = if ($worker) { Split-Path -Parent $Bundle } else { $parent }
+    if ($worker) { Assert-PlainPath $scratchParent $true }
+    $scratch = Join-Path $scratchParent ".install-daemon-$([Guid]::NewGuid())"
     $stage = Join-Path $scratch 'stage'
     [void][IO.Directory]::CreateDirectory($scratch)
+    $deploy = $null
     try {
-        $name = if ($Bundle) { Copy-Bundle } else { Find-Release }
-        $tag = Expand-Daemon $name
+        if ($Update) {
+            $deploy = [IO.File]::Open("$root\.deploy.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+        if ($worker -and !$VerifyOnly) {
+            $record = @{
+                transaction = "$Transaction"
+                tag = $ExpectedTag
+                previous = "$root\previous-$Transaction"
+                backup = "$root\data\private-update-backups\$Transaction"
+            }
+        }
+        try {
+            $name = if ($Bundle) { Copy-Bundle } else { Find-Release }
+            $manifest = Expand-Daemon $name
+            $tag = $manifest.tag
+            $managed = $worker -or (!$manual -and !$Bundle -and (Test-Path -LiteralPath "$stage\resources\install\install-daemon.ps1"))
+            $nextLauncher = if ($managed) { $managedLauncher } else { $launcher }
+            [IO.File]::WriteAllText("$scratch\ao.cmd", $nextLauncher, [Text.Encoding]::ASCII)
+            if ($managed) { Write-Receipt $manifest }
+        } catch {
+            if ($worker -and !$VerifyOnly) { Write-Phase 'rejected' }
+            throw
+        }
+        if ($worker) {
+            if ($VerifyOnly) { return }
+            Invoke-Switch
+            return
+        }
         Install-Release $tag $manual
     } finally {
-        [IO.Directory]::Delete($scratch, $true)
+        try { [IO.Directory]::Delete($scratch, $true) }
+        finally { if ($deploy) { $deploy.Dispose() } }
     }
     Write-Host "Installed $tag under $root"
     if ($manual) {

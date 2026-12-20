@@ -7723,7 +7723,7 @@ export interface components {
             lastResult?: "ready" | "rolled-back" | "rejected" | "interrupted" | "recovery-required" | "verification-failed" | "submission-failed" | "cancelled" | "failed";
             lastTag?: string;
             /** @enum {string} */
-            mode: "pinned" | "systemd" | "launchd";
+            mode: "pinned" | "systemd" | "launchd" | "windows";
             /** Format: int64 */
             nextCheckAt?: number;
             /**
