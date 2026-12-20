@@ -1294,6 +1294,9 @@ func buildWorkspaceFileSummaries(root, prefix string, excludePrefixes, paths []s
 			continue
 		}
 		additions, deletions := changes.counts[rel][0], changes.counts[rel][1]
+		if _, untracked := changes.untracked[rel]; untracked {
+			additions, _ = countUntrackedTextLines(root, rel)
+		}
 		size, binary := workspaceFileSizeAndBinary(root, rel, status)
 		files = append(files, WorkspaceFileSummary{
 			Path:         joinWorkspaceRelative(prefix, rel),
@@ -1390,6 +1393,9 @@ func workspaceFileDetail(ctx context.Context, id domain.SessionID, root, prefix,
 	}
 	detail.ImageMediaType = workspaceImageDetailMediaType(rel, detail.Binary, detail.Deleted)
 	_, untracked := changes.untracked[rel]
+	if untracked {
+		detail.Additions = textLineCount(detail.Content)
+	}
 	diff, truncated, err := workspaceFileDiff(ctx, root, compare.gitBase(), rel, status, section, previousPath, detail.Content, detail.Binary, untracked)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
@@ -1967,14 +1973,9 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 		if _, ok := diffStatuses[rel]; ok {
 			continue
 		}
+		// Keep the shared cache limited to Git metadata. Only full summaries
+		// and file details need to read untracked contents for line counts.
 		untracked[rel] = struct{}{}
-		if _, ok := counts[rel]; ok {
-			continue
-		}
-		additions, ok := countUntrackedTextLines(root, rel)
-		if ok {
-			counts[rel] = [2]int{additions, 0}
-		}
 	}
 	return workspaceChangeSet{statuses: statuses, counts: counts, previous: previous, untracked: untracked}, nil
 }

@@ -250,6 +250,40 @@ func TestWorkspacePathsCancellationDoesNotCancelSharedInventory(t *testing.T) {
 	}
 }
 
+func TestWorkspacePathsDefersUntrackedLineCounts(t *testing.T) {
+	root := newWorkspaceRepo(t)
+	const path = "untracked.txt"
+	writeWorkspaceFile(t, root, path, "first\nsecond")
+	st := newFakeStore()
+	st.sessions["s"] = domain.SessionRecord{ID: "s", Metadata: domain.SessionMetadata{WorkspacePath: root}}
+	svc := NewWithDeps(Deps{Store: st})
+	paths, _, err := svc.ListWorkspacePaths(t.Context(), "s")
+	if err != nil || !slices.Contains(paths, path) {
+		t.Fatalf("paths=%v err=%v", paths, err)
+	}
+	entry, ok := svc.workspaceCache.get(workspaceCacheKey{session: "s", root: root})
+	if !ok {
+		t.Fatal("missing workspace status cache")
+	}
+	if count, ok := entry.changes.counts[path]; ok {
+		t.Fatalf("path lookup counted untracked lines: %v", count)
+	}
+	detail, err := svc.GetWorkspaceFile(t.Context(), "s", path, "")
+	if err != nil || detail.Additions != 2 {
+		t.Fatalf("detail additions=%d err=%v", detail.Additions, err)
+	}
+	full, err := svc.ListWorkspaceFiles(t.Context(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range full.Files {
+		if f.Path == path && f.Additions == 2 {
+			return
+		}
+	}
+	t.Fatalf("missing untracked two-line summary in %+v", full.Files)
+}
+
 func TestListWorkspacePathsMatchesChatInventory(t *testing.T) {
 	for _, kind := range []domain.ProjectKind{domain.ProjectKindSingleRepo, domain.ProjectKindScratch, domain.ProjectKindWorkspace} {
 		t.Run(string(kind), func(t *testing.T) {
