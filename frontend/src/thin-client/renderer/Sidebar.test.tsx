@@ -92,7 +92,7 @@ it("selects Board only for the active host's board and leaves the project label 
 	expect(board).toHaveAttribute("aria-current", "page");
 	expect(screen.getByRole("button", { name: "Board in Project A on Host A" })).not.toHaveAttribute("aria-current");
 	expect(screen.getByRole("button", { name: "Project B" })).not.toHaveAttribute("aria-current");
-	for (const route of [{ activeQueue: "shared-id" }, { activeArtifacts: "shared-id" }, { activeSessionId: "shared-session" }, { panel: "harnesses" as const }]) {
+	for (const route of [{ activeQueue: "shared-id" }, { activeArtifacts: "shared-id" }, { activeSessionId: "shared-session" }, { panel: "hostSettings" as const }]) {
 		props.rerender(route);
 		expect(board).not.toHaveAttribute("aria-current");
 	}
@@ -172,17 +172,14 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 });
 
 it.each([
-	["Project defaults", "defaults"],
-	["Session defaults", "sessionDefaults"],
-	["Work item defaults", "workItemDefaults"],
+	["Host settings", "hostSettings"],
 	["Archive", "archive"],
-	["Harnesses", "harnesses"],
 ])("opens %s for the menu's host instead of the selected host", async (label, panel) => {
 	const props = setup();
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
 	const menu = await screen.findByRole("menu");
 	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-		"New project", "Project defaults", "Work item defaults", "Session defaults", "Manage memories", "Archive", "Harnesses",
+		"New project", "Host settings", "Manage memories", "Archive",
 	]);
 	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
 	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");
@@ -193,8 +190,8 @@ it("keeps a collapsed offline host's settings menu available", async () => {
 	const props = setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }] });
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host B" }), { key: "Enter" });
-	fireEvent.click(await screen.findByRole("menuitem", { name: "Harnesses" }));
-	expect(props.onPanel).toHaveBeenCalledWith("harnesses", "b");
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Host settings" }));
+	expect(props.onPanel).toHaveBeenCalledWith("hostSettings", "b");
 	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
 });
 

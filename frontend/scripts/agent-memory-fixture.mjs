@@ -7,13 +7,12 @@ export async function verifyAgentMemories({page,app,expect,evidence,openHostPane
  const navigate = path => page.evaluate(path=>{window.location.hash=path;},path);
  const memories = scope => scope.getByRole('checkbox',{name:'Use memories',exact:true});
  await openHostPanel('Project defaults');
- await expect(page.getByRole('heading',{name:'Project defaults',exact:true})).toBeVisible();
  await page.getByRole('heading',{name:'Reviewer',exact:true}).scrollIntoViewIfNeeded();
  await shot('host-reviewer');
  await page.getByRole('heading',{name:'General agents',exact:true}).scrollIntoViewIfNeeded();
  if(!baseline) {await expect(memories(page).last()).toBeChecked();}
  await shot('host-task-profiles');
- await page.getByRole('button',{name:'Back to sessions',exact:true}).click();
+ await closeSettings();
  await page.getByRole('button',{name:'Actions for Smoke project on ASB smoke',exact:true}).click();
  await page.getByRole('menuitem',{name:'Project settings',exact:true}).click();
  await page.getByRole('button',{name:'Agents',exact:true}).click();

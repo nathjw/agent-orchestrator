@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { Button } from "../../renderer/components/ui/button";
@@ -38,7 +38,13 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
    } satisfies WorkItemSettings;
   },
  });
- useEffect(()=>{if(!connected||!query.data)onSaveState({phase:"idle"});},[connected,query.data,onSaveState]);
+ const unavailable = !connected ? <p role="alert">Connect to this host to edit defaults.</p>
+  : !settings ? <p>Loading host settings…</p>
+  : query.error ? <p role="alert">{query.error.message}</p> : null;
+ // Host drafts belong to the open dialog. Keep their state mounted even when
+ // the connection drops and the host-dependent fields have to come down.
+ const initial = projectId && unavailable ? undefined : query.data;
+ useEffect(()=>{if(!initial)onSaveState({phase:"idle"});},[initial,onSaveState]);
  const save=async(value:WorkItemSettings)=>{
  value=normalizeWorkItemSettings(value);
   if(!projectId){saveWorkItemDefaults(hostId,value);cache.setQueryData(queryKey,value);return value;}
@@ -57,13 +63,24 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
   ]);
   return config.workQueueDefaults!;
  };
- return <div className="settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">
-  <div><h1 className="text-xl font-semibold">Work item defaults</h1><p className="mt-2 text-sm text-muted-foreground">{projectId?"Initial settings for new work items in this project. Saved items and open drafts keep their settings.":`Copied into new projects created from this desktop on ${hostLabel??hostId}. Existing projects keep their defaults.`}</p></div>
-  {!connected?<p role="alert">Connect to this host to edit defaults.</p>:!settings?<p>Loading host settings…</p>:query.error?<p role="alert">{query.error.message}</p>:query.data?<DefaultsForm projectId={projectId} key={`${hostId}/${projectId??"host"}`} initial={query.data} hostId={hostId} save={save} onSaveState={onSaveState}/>:<p>Loading work item defaults…</p>}
+ return <div className={projectId ? "settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6" : "flex flex-col gap-5"}>
+  {projectId ? (
+   <div>
+    <h1 className="text-xl font-semibold">Work item defaults</h1>
+    <p className="mt-2 text-sm text-muted-foreground">Initial settings for new work items in this project. Saved items and open drafts keep their settings.</p>
+   </div>
+  ) : (
+   <p className="text-sm text-muted-foreground">Copied into new projects created from this desktop on {hostLabel ?? hostId}. Existing projects keep their defaults.</p>
+  )}
+  {initial ? (
+   <DefaultsForm projectId={projectId} key={`${hostId}/${projectId??"host"}`} initial={initial}
+    hostId={hostId} save={save} onSaveState={onSaveState} unavailable={unavailable} />
+  ) : unavailable ?? <p>Loading work item defaults…</p>}
  </div>;
 }
 
-function DefaultsForm({initial,hostId,projectId,save,onSaveState}: {
+function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
+ unavailable:ReactNode;
  initial:WorkItemSettings;hostId:string;projectId?:string;save:(value:WorkItemSettings)=>Promise<WorkItemSettings>;onSaveState:(state:ProjectSettingsSaveState)=>void;
 }) {
  const [draft,setDraft]=useState(()=>structuredClone(initial));
@@ -81,7 +98,9 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState}: {
   if(next===saved)return;
   setDraft(structuredClone(initial));setSaved(next);
  },[initial,dirty,saving,saved]);
- useEffect(()=>onSaveState({phase:saving?"saving":error?"failed":dirty?"pending":"saved",dirty,requestPending:saving,unsaveable:!valid,error,retry:()=>form.current?.requestSubmit()}),[dirty,saving,error,valid,onSaveState]);
+ const unsaveable = !valid || Boolean(unavailable);
+ useEffect(()=>onSaveState({phase:saving?"saving":error?"failed":dirty?"pending":"saved",dirty,requestPending:saving,unsaveable,error,retry:()=>form.current?.requestSubmit()}),[dirty,saving,error,unsaveable,onSaveState]);
+ if (unavailable) return unavailable;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
   event.preventDefault();if(saving||!valid)return;
   setSaving(true);setError("");

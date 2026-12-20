@@ -21,6 +21,8 @@ import { Pressable } from "./ui/pressable";
 export type ProjectSettingsDialogLayer = {
 	title: string;
 	remoteHostId?: string;
+	remoteHostLabel?: string;
+	bodyKey?: string;
 	cueBusy: boolean;
 	isBodyReady: boolean;
 	close: () => void;
@@ -182,7 +184,7 @@ export function ProjectSettingsDialog({
 										{layer.title}
 										{layer.remoteHostId && (
 											<span className="ml-2 text-xs font-normal text-muted-foreground">
-												· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}
+												· {layer.remoteHostLabel ?? labelForHost(layer.remoteHostId) ?? layer.remoteHostId}
 											</span>
 										)}
 									</Dialog.Title>
@@ -190,6 +192,7 @@ export function ProjectSettingsDialog({
 									<CloseButton aria-label="Close settings" disabled={layer.cueBusy} onClick={layer.close} />
 								</DialogHeader>
 								<div
+									key={layer.bodyKey}
 									aria-busy={!layer.isBodyReady}
 									className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0")}
 								>

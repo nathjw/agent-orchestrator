@@ -181,9 +181,11 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const timeout = window.setTimeout(() => setShowSaving(true), 200);
 		return () => window.clearTimeout(timeout);
 	}, [mutation.isPending]);
+	// Inline preset validation prevents submit without a form-level error.
+	const incompleteHostPreset = generalAgentPresets?.scope === "global" && !generalAgentsValid;
 	useEffect(() => {
-		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : didSave ? "saved" : "idle", dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending, error, replacementError });
-	}, [dirty, didSave, error, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
+		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : didSave ? "saved" : "idle", dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending, unsaveable: incompleteHostPreset, error, replacementError });
+	}, [dirty, didSave, error, incompleteHostPreset, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
 	useEffect(() => {
 		if (!didSave) return;
 		const timeout = window.setTimeout(() => setDidSave(false), 1800);

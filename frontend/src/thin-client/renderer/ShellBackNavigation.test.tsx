@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createHashHistory } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
@@ -12,9 +12,9 @@ import { ThinShell } from "./Shell";
 import type { ThinPanel } from "./Sidebar";
 import { WorkQueue } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
-import { saveWorkItemDefaults } from "./work-item-defaults";
+import { readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
+const mocks = vi.hoisted(() => ({ status: "connected", patch: vi.fn(), get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
 vi.mock("@tanstack/react-router", async (original) => ({
 	...await original<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => vi.fn(),
@@ -23,21 +23,22 @@ vi.mock("@tanstack/react-router", async (original) => ({
 	useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({ location: { pathname: "/host/host/project/project/queue", search: {}, href: "/host/host/project/project/queue" } }),
 	Outlet: () => <WorkQueue hostId="host" projectId="project" />,
 }));
-vi.mock("./useHosts", () => ({ useHosts: () => ({ hosts: [{ hostId: "host", label: "Fixture host", status: "connected" }], listed: true, error: "", refresh: vi.fn() }) }));
-vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
+vi.mock("./useHosts", () => ({ useHosts: () => ({ hosts: [{ hostId: "host", label: "Fixture host", status: mocks.status }], listed: true, error: "", refresh: vi.fn() }) }));
+vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: mocks.status === "connected" ? "http://fixture.localhost" : undefined }) }));
 vi.mock("../../renderer/lib/host-clients", () => {
-	const client = () => ({ GET: mocks.get, POST: mocks.post, PUT: mocks.put, DELETE: mocks.delete });
+	const client = () => ({ GET: mocks.get, PATCH: mocks.patch, POST: mocks.post, PUT: mocks.put, DELETE: mocks.delete });
 	return { clientForHost: client, clientForSessionHost: client };
 });
-vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
+vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ loadProjectAgentDefaults: async () => ({ workerAgent: "codex", orchestratorAgent: "codex" }), useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
 vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({ useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }), remoteWorkspaceQueryKey: (host: string) => ["workspaces", host] }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
 vi.mock("./Sidebar", () => ({ ThinSidebar: ({ onPanel }: { onPanel: (panel: ThinPanel, host: string) => void }) => <>
 	<button onClick={() => onPanel("archive", "host")}>Archive</button>
-	<button onClick={() => onPanel("workItemDefaults", "host")}>Work item defaults</button>
+	<button onClick={() => onPanel("hostSettings", "host")}>Host settings</button>
 </> }));
+vi.mock("./Harnesses", () => ({ RemoteHarnesses: ({ hostId }: { hostId: string }) => <p>Harnesses for {hostId}</p> }));
 vi.mock("./CollapsedSidebar", () => ({ CollapsedSidebar: () => null }));
 vi.mock("./SessionInsights", () => ({ SessionInsights: () => null }));
 vi.mock("./AgentStopDialog", () => ({ AgentStopDialog: () => null }));
@@ -47,7 +48,6 @@ vi.mock("../../renderer/components/ArchiveModalHost", () => ({ ArchiveModalHost:
 vi.mock("../../renderer/components/CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({ RequiredAgentField: ({ label, value }: { label: string; value: string }) => <span aria-label={label}>{value}</span> }));
 vi.mock("../../renderer/components/settings/ProjectAgentRoleControls", () => ({ AgentModelField: () => null }));
-vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: () => null }));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor", () => ({ GeneralAgentPresetsEditor: () => null }));
 
 const settings = { lead: { agent: "codex" }, reviewer: { harness: "codex" }, autoReview: false, autoMerge: false, mode: "chat" as const, taskAgents: [] };
@@ -55,6 +55,7 @@ const draftKey = JSON.stringify(["host", "project"]);
 const originalClearDraft = useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.status = "connected";
 	window.history.replaceState(null, "", "#/host/host/project/project/queue");
 	mocks.history = createHashHistory();
 	useWorkQueueDraftStore.setState({ drafts: {}, clearDraft: originalClearDraft });
@@ -63,7 +64,7 @@ beforeEach(() => {
 		defaults: settings,
 		queue: { projectId: "project", running: false, revision: 1 },
 		lanes: [{ id: "lane", projectId: "project", name: "Main", position: 1024 }], items: [],
-	} : path === "/api/v1/settings" ? { } : { projects: [] } }));
+	} : path === "/api/v1/settings" ? { defaultSessionMode: "chat", promptGuidanceDefaults: {} } : { projects: [] } }));
 });
 afterEach(() => {
 	cleanup(); mocks.history.destroy(); vi.restoreAllMocks(); localStorage.clear();
@@ -71,7 +72,141 @@ afterEach(() => {
 	useUiStore.setState({ settingsModal: null });
 });
 
-it.each(["Archive", "Work item defaults"])("dismisses covering host %s before the queue draft and attachments", async (panel) => {
+async function openHostSettings() {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const shell = () => <QueryClientProvider client={cache}><TooltipProvider><ThinBackNavigation><ThinShell /></ThinBackNavigation></TooltipProvider></QueryClientProvider>;
+	const view = render(shell());
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("button", { name: "Host settings" }));
+	const dialog = await screen.findByRole("dialog", { name: /Project defaults.*Fixture host/ });
+	return { user, dialog, refresh: () => view.rerender(shell()) };
+}
+
+it("allows discarding an offline prompt draft and cancels the abandoned navigation", async () => {
+	const { user, refresh } = await openHostSettings();
+	const field = await screen.findByRole("textbox", { name: "Code review" });
+	await user.type(field, "Keep me");
+	mocks.status = "offline";
+	refresh();
+	await user.click(screen.getByRole("button", { name: "Session defaults" }));
+	await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+	expect(field).toHaveValue("Keep me");
+	await user.keyboard("{Escape}");
+	await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(mocks.put).not.toHaveBeenCalled();
+});
+
+it.each(["Discard changes", "Keep editing"])("pauses guidance autosave across reconnect until %s", async (choice) => {
+	mocks.put.mockResolvedValue({ data: {} });
+	const { user, refresh } = await openHostSettings();
+	await user.type(await screen.findByRole("textbox", { name: "Code review" }), "New guidance");
+	mocks.status = "offline";
+	refresh();
+	await user.click(screen.getByRole("button", { name: "Close settings" }));
+	await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+	mocks.status = "connected";
+	refresh();
+	// Stay in the confirmation longer than the editor's 650 ms autosave delay.
+	await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)); });
+	expect(mocks.put).not.toHaveBeenCalled();
+	await user.click(screen.getByRole("button", { name: choice }));
+	if (choice === "Discard changes") {
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(mocks.put).not.toHaveBeenCalled();
+	} else {
+		await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/settings/prompt-guidance", {
+			body: { promptGuidance: { review: "New guidance" } },
+		}), { timeout: 2000 });
+		expect(screen.getByRole("textbox", { name: "Code review" })).toHaveValue("New guidance");
+	}
+});
+
+it("keeps an incomplete work item draft through disconnect during confirmation", async () => {
+	saveWorkItemDefaults("host", { ...settings, lead: { agent: "codex", agentConfig: {} } });
+	const { user, refresh } = await openHostSettings();
+	await user.click(screen.getByRole("button", { name: "Work item defaults" }));
+	await user.selectOptions(await screen.findByRole("combobox", { name: "Lead interface" }), "tui");
+	await user.click(screen.getByRole("button", { name: "Harnesses" }));
+	await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+	mocks.status = "offline";
+	refresh();
+	await user.click(screen.getByRole("button", { name: "Keep editing" }));
+	expect(screen.getByText("Connect to this host to edit defaults.")).toBeVisible();
+	mocks.status = "connected";
+	refresh();
+	expect(await screen.findByRole("combobox", { name: "Lead interface" })).toHaveValue("tui");
+	expect(readWorkItemDefaults("host")?.mode).toBe("chat");
+	await user.click(screen.getByRole("button", { name: "Close settings" }));
+	await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("cancels Back after a failed save so retrying keeps the draft open", async () => {
+	mocks.put.mockResolvedValueOnce({ error: { message: "Unable to save guidance" } }).mockResolvedValueOnce({ data: {} });
+	const { user } = await openHostSettings();
+	await user.type(await screen.findByRole("textbox", { name: "Code review" }), "Edit");
+	fireEvent.mouseDown(window, { button: 3 });
+	fireEvent.mouseUp(window, { button: 3 });
+	await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+	await user.click(screen.getByRole("button", { name: "Retry" }));
+	await waitFor(() => expect(screen.queryByText("Unable to save guidance")).toBeNull());
+	expect(mocks.put).toHaveBeenCalledTimes(2);
+	expect(screen.getByRole("textbox", { name: "Code review" })).toHaveValue("Edit");
+	await user.click(screen.getByRole("button", { name: "Close settings" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("asks before leaving an incomplete lead configuration by navigation or Manage agents", async () => {
+	saveWorkItemDefaults("host", { ...settings, lead: { agent: "codex", agentConfig: {} } });
+	const { user } = await openHostSettings();
+	await user.click(screen.getByRole("button", { name: "Work item defaults" }));
+	const picker = await screen.findByRole("combobox", { name: "Lead interface" });
+	await user.selectOptions(picker, "tui");
+	expect(screen.getByRole("button", { name: "Save defaults" })).toBeDisabled();
+	await user.click(screen.getByRole("button", { name: "Harnesses" }));
+	await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+	expect(picker).toHaveValue("tui");
+	act(() => useUiStore.getState().openGlobalSettings("harness", { hostId: "host", focusAgentId: "codex" }));
+	await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+	expect(await screen.findByText("Harnesses for host")).toBeVisible();
+	expect(readWorkItemDefaults("host")?.mode).toBe("chat");
+});
+
+it("keeps the interface picker disabled across pages and surfaces a late PATCH rejection", async () => {
+	const patch = Promise.withResolvers<never>();
+	mocks.patch.mockReturnValueOnce(patch.promise);
+	const { user } = await openHostSettings();
+	const picker = () => screen.getByRole("button", { name: "Default session interface" });
+	await waitFor(() => expect(picker()).toBeEnabled());
+	await user.click(picker());
+	await user.click(await screen.findByRole("menuitem", { name: "Terminal UI" }));
+	await user.click(screen.getByRole("button", { name: "Session defaults" }));
+	expect(picker()).toBeDisabled();
+	patch.reject(new Error("Interface change failed"));
+	expect(await screen.findByText("Interface change failed")).toBeVisible();
+	expect(picker()).toBeEnabled();
+	expect(picker()).toHaveTextContent("Chat UI");
+	expect(mocks.patch).toHaveBeenCalledTimes(1);
+});
+
+it("saves edits before switching pages in the same host dialog", async () => {
+	saveWorkItemDefaults("host", { ...settings, lead: { agent: "codex", agentConfig: { model: "fixture" } } });
+	const { user, dialog } = await openHostSettings();
+	expect(screen.getByRole("button", { name: "Project defaults" })).toHaveAttribute("aria-current", "page");
+	await user.click(screen.getByRole("button", { name: "Work item defaults" }));
+	await user.selectOptions(await screen.findByRole("combobox", { name: "Lead interface" }), "tui");
+	await user.click(screen.getByRole("button", { name: "Harnesses" }));
+	expect(await screen.findByText("Harnesses for host")).toBeVisible();
+	expect(readWorkItemDefaults("host")?.mode).toBe("tui");
+	expect(screen.getByRole("dialog", { name: /Harnesses.*Fixture host/ })).toBe(dialog);
+	await user.click(screen.getByRole("button", { name: "Session defaults" }));
+	expect(screen.getByRole("dialog", { name: /Session defaults.*Fixture host/ })).toBe(dialog);
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["Archive", "Host settings"])("dismisses covering host %s before the queue draft and attachments", async (panel) => {
 	const clear = vi.spyOn(useWorkQueueDraftStore.getState(), "clearDraft");
 	const purge = vi.spyOn(attachmentHooks, "purgeFileAttachments");
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -85,7 +220,10 @@ it.each(["Archive", "Work item defaults"])("dismisses covering host %s before th
 	const draft = useWorkQueueDraftStore.getState().drafts[draftKey];
 	clear.mockClear(); purge.mockClear();
 	await user.click(screen.getByRole("button", { name: panel }));
-	expect(await screen.findByRole("heading", { name: panel })).toBeVisible();
+	if (panel === "Host settings") {
+		await user.click(await screen.findByRole("button", { name: "Work item defaults" }));
+		expect(await screen.findByRole("dialog", { name: /Work item defaults.*Fixture host/ })).toBeVisible();
+	} else expect(await screen.findByRole("heading", { name: panel })).toBeVisible();
 	const back = () => { fireEvent.mouseDown(window, { button: 3 }); fireEvent.mouseUp(window, { button: 3 }); };
 	back();
 	expect(screen.queryByRole("button", { name: "Back to sessions" })).toBeNull();

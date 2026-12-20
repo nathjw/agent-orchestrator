@@ -7,29 +7,28 @@ import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsO
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
 import { useAgentReadinessQuery } from "../../renderer/hooks/useAgentReadinessQuery";
-import { useSettings, useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
+import { useSettings, type useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import type { ApprovalMode } from "../../renderer/types/conversation";
 import { emptyProjectDefaults } from "./project-defaults";
 import { defaultStarterPrompts, useSessionDefaults, saveSessionDefaults, useStarterPrompts, saveStarterPrompts, resetStarterPrompts, type StarterPrompt } from "./session-preferences";
 
-export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, saveError }: {
-	hostId: string; hostLabel: string; connected: boolean;
-	onSaveState?: (state: ProjectSettingsSaveState) => void; saveError?: string;
+export function SessionDefaults({ hostId, hostLabel, connected, confirmingDiscard, onSaveState, interfaceSetting }: {
+	hostId: string; hostLabel: string; connected: boolean; confirmingDiscard: boolean;
+	interfaceSetting: ReturnType<typeof useUpdateSessionInterface>;
+	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
 	const saved = useSessionDefaults(hostId);
 	const agents = useAgentReadinessQuery(connected, hostId);
 	const initial = useMemo(() => ({ ...emptyProjectDefaults, displayName: "New sessions", workerAgent: saved?.harness ?? "", workerModel: saved?.model ?? "", workerMode: saved?.mode ?? "", workerEffort: saved?.effort ?? "", workerPermissions: saved?.approvalMode ?? "auto" }), [hostId]);
 	const { settings } = useSettings(hostId, connected);
-	const interfaceSetting = useUpdateSessionInterface(hostId);
 	const prompts = useStarterPrompts() ?? defaultStarterPrompts;
 	const [promptError, setPromptError] = useState("");
 	const updatePrompts = (next: StarterPrompt[]) => {
 		try { saveStarterPrompts(next); setPromptError(""); }
 		catch { setPromptError("Could not save starter prompts in this desktop. Your previous settings are kept."); }
 	};
-	return <div className="settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">
-		<div><h1 className="text-xl font-semibold">Session defaults</h1>
-			<p className="mt-2 text-sm text-muted-foreground">For new general sessions on {hostLabel} from this desktop. Project sessions use their project's agent settings.</p></div>
+	return <div className="flex flex-col gap-5">
+		<p className="text-sm text-muted-foreground">For new general sessions on {hostLabel} from this desktop. Project sessions use their project's agent settings.</p>
 		<SettingsRow label="Default session interface" description="The host uses this interface for new sessions. Existing sessions keep their interface.">
 			<SettingsOptionMenu aria-label="Default session interface" value={settings?.defaultSessionMode ?? "chat"}
 				options={[{ value: "chat", label: "Chat UI" }, { value: "tui", label: "Terminal UI" }]}
@@ -40,14 +39,13 @@ export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, sav
 		<HostMemoryDirectory key={hostId} hostId={hostId} connected={connected} />
 		<ProjectSettingsEditor initialValues={initial} section="agents" rolesToEdit={["worker"]}
 			capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: false }}
-			details={[]} modelHostId={hostId} disabled={!connected} onSaveState={onSaveState}
+			details={[]} modelHostId={hostId} disabled={!connected || confirmingDiscard} onSaveState={onSaveState}
 			renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agents} />}
 			save={async (draft) => {
 				if (!draft.workerAgent) throw new Error("Choose a default session harness before saving.");
 				saveSessionDefaults(hostId, { harness: draft.workerAgent, model: draft.workerModel, mode: draft.workerMode, effort: draft.workerEffort, approvalMode: (draft.workerPermissions || "auto") as ApprovalMode });
 				return { values: draft };
 			}} />
-		{saveError && <p role="alert" className="text-sm text-error">{saveError}</p>}
 		<section className="flex flex-col gap-3 border-t border-border pt-5" aria-label="Starter prompts">
 			<h2 className="font-medium">Starter prompts</h2>
 			<p className="text-sm text-muted-foreground">Shown below “What do you want to work on?” in empty chats on all hosts in this desktop. Changes save immediately. Blank prompts stay hidden; remove all rows to hide suggestions.</p>
