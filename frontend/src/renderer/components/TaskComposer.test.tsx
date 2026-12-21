@@ -2959,13 +2959,16 @@ it("defers related membership until launch and replays the same group on a fresh
 
 describe("New Chat options", () => {
 	const group = { id: "release", revision: 3, projectId: "project-a", name: "Release" };
+	let projectAgent: string;
 	beforeEach(() => {
+		projectAgent = "codex";
+		h.remotePost.mockResolvedValue({ data: {} });
 		h.remoteGet.mockImplementation(async (path: string) => {
 			if (path.endsWith("/task-groups")) return { data: { groups: [group] } };
 			if (path.endsWith("/task-types")) return { data: { types: [{ type: "implementation" }, { type: "planning" }] } };
 			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], memoryDirectory: "/memory" } };
-			return { data: { status: "ok", project: { id: group.projectId, config: { worker: { agent: "codex" } } } } };
+			return { data: { status: "ok", project: { id: group.projectId, config: { worker: { agent: projectAgent } } } } };
 		});
 	});
 	let launch!: ReturnType<typeof useTaskLaunch>;
@@ -3010,6 +3013,24 @@ describe("New Chat options", () => {
 		expect(await screen.findByRole("button", { name: "Use current group" })).toBeVisible();
 		expect(options).toHaveAttribute("aria-expanded", "true");
 		expect(cost).toHaveValue("0");
+	});
+
+	it.each([
+		["codex", "claude-code", false],
+		["claude-code", "codex", true],
+	] as const)("with %s as the project default, uses the saved %s agent for retry memory controls", async (defaultAgent, agent, showMemories) => {
+		projectAgent = defaultAgent;
+		render(<Wrap><Harness replay={{ agent, useMemories: false }} /></Wrap>);
+		await waitFor(() => expect(launch.memories).toMatchObject({ harness: defaultAgent, directory: "/memory" }));
+		expect(Boolean(screen.queryByText("Memories off"))).toBe(showMemories);
+		await userEvent.click(screen.getByRole("button", { name: "Options" }));
+		const checkbox = screen.queryByRole("checkbox", { name: "Use memories" });
+		if (showMemories) {
+			expect(checkbox).toBeDisabled();
+			expect(checkbox).not.toBeChecked();
+		} else {
+			expect(checkbox).toBeNull();
+		}
 	});
 
 	it("starts related tasks expanded and shows the saved choices during a retry", async () => {

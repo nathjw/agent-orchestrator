@@ -33,11 +33,12 @@ export function NewChatTray({ children, task, frozen, replay, related }: {
 	}, [expanded]);
 	const cost = replay ? replay.maxCostUsd : task.costLimit?.value;
 	const autoMerge = replay ? replay.autoMerge : task.autoMerge?.value;
+	const memoryHarness = replay?.agent ?? task.memories?.harness;
 	const memories = replay ? replay.useMemories : task.memories?.value;
 	const summary = [
 		autoMerge && "Auto Merge on",
 		cost != null && `$${cost} max`,
-		memories === false && task.memories?.directory && task.memories.harness !== "claude-code" && "Memories off",
+		memories === false && task.memories?.directory && memoryHarness !== "claude-code" && "Memories off",
 		selection?.id && `Group: ${selected?.name ?? selection.id}`,
 	].filter(Boolean).join(" · ");
 
@@ -72,7 +73,7 @@ export function NewChatTray({ children, task, frozen, replay, related }: {
 					{group ? <TaskGroupPicker {...group} value={selection} disabled={frozen} /> : null}
 					{task.costLimit ? <TaskCostLimitField {...task.costLimit} value={cost} compact disabled={frozen} /> : null}
 					<div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-						{task.memories ? <MemoryOptIn {...task.memories} value={memories ?? task.memories.value} disabled={frozen} /> : null}
+						{task.memories ? <MemoryOptIn {...task.memories} harness={memoryHarness} value={memories ?? task.memories.value} disabled={frozen} /> : null}
 						{task.autoMerge ? <TaskAutoMergeField {...task.autoMerge} value={Boolean(autoMerge)} compact disabled={frozen} /> : null}
 					</div>
 				</div>
