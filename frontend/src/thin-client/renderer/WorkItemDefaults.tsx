@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
+import { InheritReviewerDefaults, type PresetSelection } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { Button } from "../../renderer/components/ui/button";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -43,7 +44,10 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
   : query.error ? <p role="alert">{query.error.message}</p> : null;
  // Host drafts belong to the open dialog. Keep their state mounted even when
  // the connection drops and the host-dependent fields have to come down.
- const initial = projectId && unavailable ? undefined : query.data;
+ // A project PUT replaces the entire defaults object. Don't let users edit
+ // a stale cache entry while the initial refetch is still outstanding.
+ const refreshing = query.isFetching && !query.isFetchedAfterMount;
+ const initial = projectId && (unavailable || refreshing) ? undefined : query.data;
  useEffect(()=>{if(!initial)onSaveState({phase:"idle"});},[initial,onSaveState]);
  const save=async(value:WorkItemSettings)=>{
  value=normalizeWorkItemSettings(value);
@@ -79,37 +83,79 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
  </div>;
 }
 
+// The daemon omits false flags. Compare the same normalized values on load,
+// after edits and after a successful save, regardless of property order.
+function defaultsKey(value: WorkItemSettings) {
+ return hashKey([{ ...normalizeWorkItemSettings(value), useMemories: Boolean(value.useMemories) }]);
+}
+
 function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
  unavailable:ReactNode;
  initial:WorkItemSettings;hostId:string;projectId?:string;save:(value:WorkItemSettings)=>Promise<WorkItemSettings>;onSaveState:(state:ProjectSettingsSaveState)=>void;
 }) {
  const [draft,setDraft]=useState(()=>structuredClone(initial));
- const [saved,setSaved]=useState(()=>JSON.stringify(initial));
+ const [saved,setSaved]=useState(()=>defaultsKey(initial));
+ // The daemon requires a concrete lead model. Keep the picker's inherited
+ // selection separate from edits until there is a real change to persist.
+ const [leadDefault, setLeadDefault] = useState<{ agent?: string; selection: PresetSelection }>();
+ const lead = draft.lead;
+ const onLeadDefault = useCallback((selection: PresetSelection | undefined) => {
+  setLeadDefault(selection ? {agent:lead.agent, selection} : undefined);
+ }, [lead.agent]);
+ const inherited = leadDefault?.agent === lead.agent && !lead.agentConfig?.model && !lead.agentConfig?.mode
+  ? leadDefault?.selection : undefined;
  const [valid,setValid]=useState(false);
  const [saving,setSaving]=useState(false);
- const [error,setError]=useState("");
+ const [failure, setFailure] = useState<{ draft: WorkItemSettings; message: string }>();
+ // An older request may fail after the user has already edited the next draft.
+ const error = failure?.draft === draft ? failure.message : "";
  const form=useRef<HTMLFormElement>(null);
- const dirty=JSON.stringify(draft)!==saved;
- // A cached snapshot can mount before the daemon refetch finishes. Adopt fresh
- // defaults only while clean; background refreshes must preserve unsaved edits.
+ const dirty=defaultsKey(draft)!==saved;
+ // Adopt background refreshes only while the form is clean.
  useEffect(()=>{
   if(dirty||saving)return;
-  const next=JSON.stringify(initial);
+  const next=defaultsKey(initial);
   if(next===saved)return;
   setDraft(structuredClone(initial));setSaved(next);
  },[initial,dirty,saving,saved]);
  const unsaveable = !valid || Boolean(unavailable);
- useEffect(()=>onSaveState({phase:saving?"saving":error?"failed":dirty?"pending":"saved",dirty,requestPending:saving,unsaveable,error,retry:()=>form.current?.requestSubmit()}),[dirty,saving,error,unsaveable,onSaveState]);
+ // Use the same submit path for autosave, navigation and explicit retries.
+ useEffect(() => {
+  if (!projectId || !dirty || unsaveable || saving || error) return;
+  const timeout = window.setTimeout(() => form.current?.requestSubmit(), 650);
+  return () => window.clearTimeout(timeout);
+ }, [projectId, draft, dirty, unsaveable, saving, error]);
+ useEffect(() => onSaveState({
+  phase: saving ? "saving" : error ? "failed" : !dirty ? "saved" : unsaveable ? "idle" : "pending",
+  dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
+ }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
+ const fields = <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId}
+  onLeadDefault={projectId ? onLeadDefault : undefined} hasLeadDefault={Boolean(inherited)}
+  onValidityChange={setValid} setSettings={setDraft} />;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
-  event.preventDefault();if(saving||!valid)return;
-  setSaving(true);setError("");
-  try{const next=await save(draft);setDraft(next);setSaved(JSON.stringify(next));}
-  catch(cause){setError(cause instanceof Error?cause.message:"Could not save work item defaults.");}
-  finally{setSaving(false);}
+  event.preventDefault();
+  if (saving || unsaveable || !dirty) return;
+  setSaving(true);
+  setFailure(undefined);
+  try {
+   const next = await save(inherited
+    ? { ...draft, lead: { ...lead, agentConfig: { ...lead.agentConfig, ...inherited } } }
+    : draft);
+   setDraft(current => current === draft ? next : current);
+   setSaved(defaultsKey(next));
+  } catch (cause) {
+   setFailure({ draft, message: cause instanceof Error ? cause.message : "Could not save work item defaults." });
+  } finally {
+   setSaving(false);
+  }
  }}>
-  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75"><WorkItemSettingsFields projectId={projectId} settings={draft} setSettings={setDraft} hostId={hostId} onValidityChange={setValid}/></fieldset>
-  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-  <div className="flex items-center justify-end gap-3">{!dirty&&!saving&&!error&&<span role="status" className="text-sm text-muted-foreground">Saved</span>}<Button type="submit" disabled={saving||!valid||!dirty}>{saving?"Saving…":"Save defaults"}</Button></div>
+  <fieldset disabled={!projectId && saving} className="space-y-5 disabled:opacity-75">
+   {projectId ? <InheritReviewerDefaults value={true}>{fields}</InheritReviewerDefaults> : fields}
+  </fieldset>
+  {!projectId && <>
+   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+   <div className="flex items-center justify-end gap-3">{!dirty&&!saving&&!error&&<span role="status" className="text-sm text-muted-foreground">Saved</span>}<Button type="submit" disabled={saving||!valid||!dirty}>{saving?"Saving…":"Save defaults"}</Button></div>
+  </>}
  </form>;
 }

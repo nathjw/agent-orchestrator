@@ -1,10 +1,11 @@
 import { roleLabels } from "./ProjectRolePermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { Switch } from "../ui/switch";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
+import { fallbackEffort } from "../../lib/effort";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { TaskModelSelection } from "../TaskModelControls";
 import { AgentModelCombobox } from "./AgentModelCombobox";
@@ -13,6 +14,11 @@ import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { MENU_GHOST_TRIGGER_CHROME, MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
 import { cn } from "../../lib/utils";
+
+/** Project defaults can inherit a reviewer model. Named agents still need a concrete selection. */
+export const InheritReviewerDefaults = createContext(false);
+
+export type PresetSelection = { model: string; effort?: string } | { mode: string };
 
 export function AgentModelField({
 	role,
@@ -29,6 +35,7 @@ export function AgentModelField({
 	onValidityChange,
 	warningClassName,
 	keepDefaultSelection = false,
+	onPresetDefault,
 	roleLabel,
 }: {
 	role: "worker" | "orchestrator" | "reviewer";
@@ -47,6 +54,7 @@ export function AgentModelField({
 	warningClassName?: string;
 	/** Named presets keep an explicit native mode instead of inheriting a role. */
 	keepDefaultSelection?: boolean;
+	onPresetDefault?: (selection: PresetSelection | undefined) => void;
 	roleLabel?: string;
 }) {
 	const queryClient = useQueryClient();
@@ -69,13 +77,25 @@ export function AgentModelField({
 	const isMode = catalog?.selectionMode === "mode";
 	// A preset must persist the same concrete default the picker already displays.
 	// Otherwise an untouched default looks selected but still submits an empty id.
-	const presetDefault = keepDefaultSelection && !model && !mode && !catalogFetching
+	const applyDefaults = !useContext(InheritReviewerDefaults) || role !== "reviewer";
+	const presetDefault = applyDefaults && keepDefaultSelection && !model && !mode && !catalogFetching
 		? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined;
+	// An inherited model is already shown by the picker. Keep its ID out of
+	// the editable value so catalog updates never look like user model changes.
+	const inherited = useMemo<PresetSelection | undefined>(() => {
+		if (!onPresetDefault || !presetDefault) return;
+		if (isMode) return { mode: presetDefault.id };
+		const { id, efforts, defaultEffort } = presetDefault;
+		// Preserve the current effort if the provider has not reported levels.
+		const supported = effort && (!efforts || efforts.includes(effort));
+		return { model: id, effort: supported ? effort : fallbackEffort(efforts ?? [], defaultEffort) };
+	}, [onPresetDefault, presetDefault, isMode, effort]);
+	useEffect(() => onPresetDefault?.(inherited), [onPresetDefault, inherited]);
 	useEffect(() => {
-		if (!presetDefault) return;
+		if (onPresetDefault || !presetDefault) return;
 		if (isMode) onModeChange(presetDefault.id);
 		else onModelChange(presetDefault.id);
-	}, [presetDefault?.id, isMode, onModeChange, onModelChange]);
+	}, [presetDefault, isMode, onModeChange, onModelChange, onPresetDefault]);
 
 	const modelRole = roleLabel || (role === "orchestrator" ? "Orchestrator" : roleLabels[role]);
 	const label = `${modelRole} ${isMode ? "mode" : "model"}`;
@@ -197,7 +217,7 @@ export function AgentModelField({
 				effortPlacement="chip"
 				warningClassName={warningClassName}
 				tuning={{
-					effort,
+					effort: inherited && "model" in inherited ? inherited.effort ?? "" : effort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: roleLabel ?? roleLabels[role],
