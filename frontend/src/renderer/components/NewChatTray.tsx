@@ -10,16 +10,15 @@ import { TaskGroupPicker, useTaskGroups } from "./TaskGroups";
 import { TaskWorkflowFields } from "./TaskWorkflowFields";
 import { Button } from "./ui/button";
 
-export function NewChatTray({ children, task, frozen, replay, related }: {
+export function NewChatTray({ children, task, frozen, replay }: {
 	children: ReactNode;
 	task: TaskLaunch;
 	frozen: boolean;
 	replay?: LaunchReplay;
-	related: boolean;
 }) {
 	const optionsId = useId();
 	const options = useRef<HTMLDivElement>(null);
-	const [showOptions, setShowOptions] = useState(related);
+	const [showOptions, setShowOptions] = useState(true);
 	const group = task.groupControl;
 	const selection = replay ? replay.taskGroup?.group : group?.value;
 	// The mounted picker owns the fetch. Read its cache for the collapsed label and conflicts.
