@@ -58,20 +58,54 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 			return err
 		}
 		for _, repo := range repos {
-			if err := q.UpsertWorkspaceRepo(ctx, gen.UpsertWorkspaceRepoParams{
-				ProjectID:     domain.ProjectID(r.ID),
-				Name:          repo.Name,
-				RelativePath:  repo.RelativePath,
-				RepoOriginURL: repo.RepoOriginURL,
-				DefaultBranch: repo.DefaultBranch,
-				RegisteredAt:  repo.RegisteredAt,
-				GitStatus:     string(repo.GitStatus.WithDefault()),
-			}); err != nil {
+			if err := upsertWorkspaceRepo(ctx, q, domain.ProjectID(r.ID), repo); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func upsertWorkspaceRepo(ctx context.Context, q *gen.Queries, id domain.ProjectID, repo domain.WorkspaceRepoRecord) error {
+	return q.UpsertWorkspaceRepo(ctx, gen.UpsertWorkspaceRepoParams{
+		ProjectID:     id,
+		Name:          repo.Name,
+		RelativePath:  repo.RelativePath,
+		RepoOriginURL: repo.RepoOriginURL,
+		DefaultBranch: repo.DefaultBranch,
+		RegisteredAt:  repo.RegisteredAt,
+		GitStatus:     string(repo.GitStatus.WithDefault()),
+	})
+}
+
+// AddWorkspaceRepo adds one child or promotes a formerly unready folder.
+// Recheck membership under the write lock without replacing project settings,
+// sibling registrations or any session's worktree records.
+func (s *Store) AddWorkspaceRepo(ctx context.Context, parent string, repo domain.WorkspaceRepoRecord) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	added := false
+	err := s.inTx(ctx, "add workspace repo", func(q *gen.Queries) error {
+		project, err := q.GetProject(ctx, repo.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.ArchivedAt.Valid || project.Path != parent || project.Kind != string(domain.ProjectKindWorkspace) {
+			return nil
+		}
+		children, err := q.ListWorkspaceRepos(ctx, repo.ProjectID)
+		if err != nil {
+			return err
+		}
+		for _, child := range children {
+			if child.Name == repo.Name && child.GitStatus != string(domain.GitStatusNeedsInit) {
+				return nil
+			}
+		}
+		added = true
+		return upsertWorkspaceRepo(ctx, q, repo.ProjectID, repo)
+	})
+	return added && err == nil, err
 }
 
 // ListWorkspaceRepos returns the registered direct child repos for a workspace project.

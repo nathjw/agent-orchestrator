@@ -698,3 +698,40 @@ func TestProjectsAPI_SetPermissions(t *testing.T) {
 	body, status, _ = doRequest(t, srv, "DELETE", "/api/v1/projects/missing/permissions", "")
 	assertErrorCode(t, body, status, http.StatusNotFound, "PROJECT_NOT_FOUND")
 }
+
+func TestProjectsAPI_WorkspaceRepoAddition(t *testing.T) {
+	srv := newTestServer(t)
+	t.Setenv("GIT_AUTHOR_NAME", "AO Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "ao@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "AO Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "ao@example.com")
+	parent := t.TempDir()
+	for _, name := range []string{"api", "app"} {
+		dir := gitRepo(t, name)
+		if err := exec.Command("git", "-C", dir, "remote", "add", "origin", "https://example.com/"+name).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir, filepath.Join(parent, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/projects", `{"path":`+quote(parent)+`,"projectId":"ws","asWorkspace":true,"workspaceRepoNames":["api"]}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	const path = "/api/v1/projects/ws/workspace-repos"
+	body, status, _ = doRequest(t, srv, "GET", path+"/candidates", "")
+	if status != http.StatusOK || strings.TrimSpace(string(body)) != `{"names":["app"]}` {
+		t.Fatalf("scan: %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "POST", path, `{"name":"app","path":"/other"}`)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
+	body, status, _ = doRequest(t, srv, "POST", path, `{"name":"app"}`)
+	var result struct{ Project projectsvc.Project }
+	mustJSON(t, body, &result)
+	if status != http.StatusOK || len(result.Project.WorkspaceRepos) != 2 || result.Project.WorkspaceRepos[1].Name != "app" {
+		t.Fatalf("add: %d %s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "POST", path, `{"name":"app"}`)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "WORKSPACE_SELECTION_INVALID")
+}

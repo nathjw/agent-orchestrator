@@ -2178,7 +2178,7 @@ func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, br
 	if err != nil {
 		return worktreeRefs{}, err
 	}
-	baseCandidates := configuredBaseRefCandidates(defaultBranch)
+	baseCandidates := gitdefault.ConfiguredBaseRefCandidates(defaultBranch)
 	for _, ref := range baseCandidates {
 		exists, err := w.refExists(ctx, repo, ref)
 		if err != nil {

@@ -205,6 +205,56 @@ beforeEach(() => {
 });
 
 describe("ProjectSettingsForm", () => {
+	it("scans on demand and adds a child without submitting other settings", async () => {
+		const project = {
+			id: "proj-1", name: "Workspace", kind: "workspace", path: "/code", repo: "",
+			workspaceRepos: [{ name: "api", relativePath: "api", repo: "https://example.com/api" }],
+		};
+		mockProject(project);
+		const scan = "/api/v1/projects/{id}/workspace-repos/candidates";
+		const params = { path: { id: project.id } };
+		const get = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string) => path === scan ? { data: { names: ["app"] } } : get(path));
+		postMock.mockImplementation(async () => {
+			const updated = { ...project, workspaceRepos: [...project.workspaceRepos, { name: "app", relativePath: "app", repo: "https://example.com/app" }] };
+			mockProject(updated);
+			return { data: { project: updated } };
+		});
+
+		const client = renderSettings();
+		client.setDefaultOptions({ queries: { staleTime: 10_000 } });
+		const button = await screen.findByRole("button", { name: "Add repo" });
+		expect(getMock).not.toHaveBeenCalledWith(scan, expect.anything());
+		await userEvent.click(button);
+		expect(getMock).toHaveBeenCalledWith(scan, { params });
+		await userEvent.click(await screen.findByRole("button", { name: "Add app" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/workspace-repos", { params, body: { name: "app" } });
+		expect(await screen.findByText("https://example.com/app")).toBeVisible();
+		expect(screen.getByText("api")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Add app" })).toBeNull();
+		getMock.mockResolvedValueOnce({ data: { names: [] } });
+		await userEvent.click(await screen.findByRole("button", { name: "Add repo" }));
+		expect(await screen.findByText(/No repositories available/)).toBeVisible();
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("can rescan an empty workspace and recover from a stale selection", async () => {
+		mockProject({ id: "proj-1", name: "Workspace", kind: "workspace", path: "/code", repo: "" });
+		renderSettings();
+		const button = await screen.findByRole("button", { name: "Add repo" });
+		getMock.mockResolvedValueOnce({ data: { names: [] } });
+		await userEvent.click(button);
+		expect(await screen.findByText(/No repositories available.*inside \/code/)).toBeVisible();
+		getMock.mockResolvedValueOnce({ data: { names: ["app"] } });
+		await userEvent.click(screen.getByRole("button", { name: "Rescan" }));
+		postMock.mockResolvedValueOnce({ error: { message: "Repository moved" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Add app" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Repository moved");
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
 	it("saves a changed project setting without a submit action", async () => {
 		mockProject({
 			id: "proj-1",
@@ -222,6 +272,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings();
 		await userEvent.click(await screen.findByRole("switch", { name: "Auto review PRs" }));
+		expect(screen.queryByRole("button", { name: "Add repo" })).toBeNull();
 		await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", expect.objectContaining({
 			body: expect.objectContaining({ config: expect.objectContaining({ autoReview: true }) }),
 		})));

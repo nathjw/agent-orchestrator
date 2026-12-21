@@ -1,3 +1,4 @@
+import { WorkspaceRepoActions } from "./WorkspaceRepoActions";
 import { MemoryManagerButton } from "./MemoryManager";
 import { resolvePromptGuidance } from "./PromptGuidanceEditor";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -338,6 +339,16 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		capabilities={{ memoryDirectory: true, workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, additionalReviewers: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject }}
 		details={[{ label: "Project folder", value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: "Repository", value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
+		workspaceRepoActions={project.kind === "workspace" && <WorkspaceRepoActions
+			hostId={hostId} projectId={projectId} path={project.path}
+			onAdded={async (repos) => {
+				const queryKey = projectQueryKey(projectId, hostId);
+				await queryClient.cancelQueries({ queryKey });
+				queryClient.setQueryData<Project>(queryKey, (current) => current && { ...current, workspaceRepos: repos });
+				void queryClient.invalidateQueries({ queryKey });
+				void onSaved();
+			}}
+		/>}
 		save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
 		promptGuidance={settings?.promptGuidanceDefaults ? { scope: "project", inherited: resolvePromptGuidance(settings.promptGuidanceDefaults, settings.promptGuidance) } : undefined}

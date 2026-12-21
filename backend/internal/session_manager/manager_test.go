@@ -6108,6 +6108,19 @@ func TestSpawnOrchestrator_WorkspaceProjectPromptListsRepos(t *testing.T) {
 	}
 }
 
+func TestWorkspacePromptAfterRepositoryAddition(t *testing.T) {
+	m, st, _, _ := newLifecycleManager()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}, {Name: "app", RelativePath: "app"}}
+	st.worktrees["existing"] = []domain.SessionWorktreeRecord{{RepoName: domain.RootWorkspaceRepoName}, {RepoName: "api"}}
+	for _, id := range []domain.SessionID{"existing", "new"} {
+		prompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", id, "")
+		if err != nil || !strings.Contains(prompt, "- api: api") || strings.Contains(prompt, "- app: app") != (id == "new") {
+			t.Fatalf("prompt for %s, err = %v: %s", id, err, prompt)
+		}
+	}
+}
+
 func TestSpawnWorker_WorkspaceProjectPromptListsRepos(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}

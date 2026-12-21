@@ -90,3 +90,20 @@ type SessionWorktreeRecord struct {
 	// when multi-repo worktree lifecycle states actually ship.
 	State string
 }
+
+// RecordedWorkspaceChildren returns the child names in a session's checkout.
+// A nil set denotes legacy sessions without child markers, which use the
+// current project registry.
+func RecordedWorkspaceChildren(rows []SessionWorktreeRecord) map[string]bool {
+	var names map[string]bool
+	for _, row := range rows {
+		if row.RepoName == "" || row.RepoName == RootWorkspaceRepoName {
+			continue
+		}
+		if names == nil {
+			names = make(map[string]bool, len(rows))
+		}
+		names[row.RepoName] = true
+	}
+	return names
+}

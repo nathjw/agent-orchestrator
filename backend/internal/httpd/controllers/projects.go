@@ -37,11 +37,52 @@ func (c *ProjectsController) Register(r chi.Router) {
 	r.Post("/projects/clone/cleanup", c.cleanupPreparedClone)
 	r.Post("/projects/initialize", c.initialize)
 	r.Get("/projects/{id}", c.get)
+	r.Get("/projects/{id}/workspace-repos/candidates", c.workspaceRepoCandidates)
+	r.Post("/projects/{id}/workspace-repos", c.addWorkspaceRepo)
 	r.Put("/projects/{id}", c.updateSettings)
 	r.Put("/projects/{id}/config", c.setConfig)
 	r.Patch("/projects/{id}/permissions", c.setPermissions)
 	r.Delete("/projects/{id}/permissions", c.forgetPermissions)
 	r.Delete("/projects/{id}", c.remove)
+}
+
+type WorkspaceRepoCandidatesResponse struct {
+	Names []string `json:"names"`
+}
+
+type AddWorkspaceRepoInput struct {
+	Name string `json:"name" minLength:"1" description:"Direct child folder name in this workspace."`
+}
+
+func (c *ProjectsController) workspaceRepoCandidates(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/projects/{id}/workspace-repos/candidates")
+		return
+	}
+	names, err := c.Mgr.WorkspaceRepoCandidates(r.Context(), projectID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, WorkspaceRepoCandidatesResponse{Names: names})
+}
+
+func (c *ProjectsController) addWorkspaceRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Mgr == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/workspace-repos")
+		return
+	}
+	var in AddWorkspaceRepoInput
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	p, err := c.Mgr.AddWorkspaceRepo(r.Context(), projectID(r), in.Name)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
 }
 
 func (c *ProjectsController) checkCloneDestination(w http.ResponseWriter, r *http.Request) {

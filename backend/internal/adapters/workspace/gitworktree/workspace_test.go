@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -53,13 +54,13 @@ func TestCommandArgs(t *testing.T) {
 }
 
 func TestConfiguredBaseRefCandidates(t *testing.T) {
-	got := configuredBaseRefCandidates("main")
+	got := gitdefault.ConfiguredBaseRefCandidates("main")
 	want := []string{"origin/main", "refs/heads/main"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidates = %#v, want %#v", got, want)
 	}
 
-	got = configuredBaseRefCandidates("upstream/main")
+	got = gitdefault.ConfiguredBaseRefCandidates("upstream/main")
 	want = []string{"upstream/main"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("qualified candidates = %#v, want %#v", got, want)
