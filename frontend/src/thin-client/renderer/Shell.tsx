@@ -38,6 +38,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinSettings } from "./Settings";
 import { HostEditor } from "./HostsForm";
 import { DaemonUpdateNotice } from "./DaemonUpdate";
+import { RemoteHomeContext } from "./RemoteHome";
 import { useHosts } from "./useHosts";
 import { ThinSidebar, type ThinPanel } from "./Sidebar";
 import { SessionInsights } from "./SessionInsights";
@@ -68,7 +69,7 @@ export function ThinShell() {
 	const queryClient = useQueryClient();
  const thinRouter=useRouter();
 	const { hosts, listed, error, refresh } = useHosts();
-	const { data: workspaces = [], failedHostIds } = useRemoteWorkspaces({
+	const { data: workspaces = [], failedHostIds, loadedProjectHostIds, loadedSessionHostIds } = useRemoteWorkspaces({
 		cachedHostIds: hosts.map((host) => host.hostId),
 	});
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
@@ -222,6 +223,11 @@ export function ThinShell() {
 			setSelectedHost(target);
 			thinRouter.history.push(`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/queue`);
 		});
+	const startProject = (target: string) => {
+		// Setup hides its sheet while submitting; retain its retry and clone state.
+		if (useUiStore.getState().projectCreationPending) return;
+		setProjectCreation((previous) => ({ hostId: target, signal: (previous?.signal ?? 0) + 1 }));
+	};
 	const createProject = async (input: CreateProjectInput, hostId: string) => {
 		const host = hosts.find((item) => item.hostId === hostId);
 		const defaults = readProjectDefaults(hostId);
@@ -290,6 +296,11 @@ export function ThinShell() {
 		retryRemoteHosts: () => void refresh(),
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
+	const homeHost = host ?? hosts[0];
+	const manageHost = (target: string) => afterDefaultsSaved(() => {
+		setManagedHost(target);
+		useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true });
+	});
 	const visiblePanel = harnessRequest ? "hostSettings" : panel;
 	// Host panels cover the mounted route, including its queue editors. Dismiss
 	// the panel first, while dialogs opened above it retain their precedence.
@@ -355,21 +366,14 @@ export function ThinShell() {
 					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
 					onArchiveCompleted={(projectId, target) => afterDefaultsSaved(() => setArchiveCompletedTarget({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
-					onCreateProject={(target) => {
-						// Setup hides its sheet while submitting; retain its retry and clone state.
-						if (useUiStore.getState().projectCreationPending) return;
-						setProjectCreation((previous) => ({ hostId: target, signal: (previous?.signal ?? 0) + 1 }));
-					}}
+					onCreateProject={startProject}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
  <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />
 					<div className="max-h-[25vh] shrink-0 overflow-y-auto" hidden={globalSettingsOpen}>
 						{hosts.map(item => item.updates && (
 							<DaemonUpdateNotice key={item.hostId} host={item} updates={item.updates}
-								onManage={() => afterDefaultsSaved(() => {
-									setManagedHost(item.hostId);
-									useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true });
-								})} />
+								onManage={() => manageHost(item.hostId)} />
 						))}
 					</div>
 					{message && (
@@ -450,7 +454,20 @@ export function ThinShell() {
 						</div>
 					) : (
 						<CenterPanelShell notifications={Boolean(route.projectId || route.sessionId)}>
-							<Outlet />
+							<RemoteHomeContext.Provider value={{
+								host: homeHost, workspaces,
+								loaded: Boolean(homeHost && loadedProjectHostIds?.includes(homeHost.hostId) && loadedSessionHostIds?.includes(homeHost.hostId)),
+								failed: Boolean(homeHost && failedHostIds.includes(homeHost.hostId)),
+								onProject: openProject, onSession: openSession, onNewSession: newSession,
+								onCreateProject: startProject, onManage: manageHost,
+								onRetry: () => {
+									if (homeHost?.status === "connected") {
+										void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(homeHost.hostId) });
+									} else void refresh();
+								},
+							}}>
+								<Outlet />
+							</RemoteHomeContext.Provider>
 						</CenterPanelShell>
 					)}
 				</main>

@@ -49,7 +49,7 @@ import {
 	SidebarMenuSubItem,
 	SidebarTrigger,
 } from "../../renderer/components/ui/sidebar";
-import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import { remoteHostStatus, type RemoteHost } from "../../renderer/lib/remote-hosts";
 import { useResizable } from "../../renderer/hooks/useResizable";
 import { isLinuxPlatform, isMacPlatform } from "../../renderer/lib/platform";
 import { getSessionRowIndicator, getSessionStatusDotView, getSessionStatusView } from "../../renderer/lib/session-presentation";
@@ -433,12 +433,7 @@ export function ThinSidebar(props: Props) {
 						const expanded = isOpen(`host:${item.hostId}`);
 						const hasProjects = workspaces.some((workspace) => workspace.hostId === item.hostId && !standalone(workspace));
 						const sessionsOpen = isOpen(`sessions:${item.hostId}`);
-						const status = item.status === "connected" ? "Connected"
-							: item.status === "connecting" ? "Connecting…"
-							: item.failureReason === "restart" ? "Reconnecting after update"
-							: item.failureReason === "identity" ? "Host identity changed"
-							: item.failureReason === "unauthorized" ? "Password rejected"
-							: item.failureReason === "incompatible" ? "Update AO" : "Offline";
+						const status = remoteHostStatus(item);
 						return (
 							<section key={item.hostId} aria-label={item.label} data-host-id={item.hostId}>
 								<div className="relative flex items-center">
