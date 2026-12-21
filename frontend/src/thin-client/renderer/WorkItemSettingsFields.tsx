@@ -15,13 +15,15 @@ import { isLaunchableAgent } from "../../renderer/lib/agent-select-options";
 import { KNOWN_REVIEWER_HARNESS_IDS } from "../../renderer/lib/reviewer-harnesses";
 import { RequiredAgentField } from "../../renderer/components/CreateProjectAgentSheet";
 import { GeneralAgentPresetsEditor } from "../../renderer/components/GeneralAgentPresetsEditor";
-import { AgentModelField } from "../../renderer/components/settings/ProjectAgentRoleControls";
+import { AgentModelField, type PresetSelection } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { ProjectRolePermissions } from "../../renderer/components/settings/ProjectRolePermissions";
 export type WorkItemSettings = components["schemas"]["WorkQueueSettings"];
 type Settings = WorkItemSettings;
 
-export function WorkItemSettingsFields({settings,setSettings,hostId,onValidityChange,showWorkflow=true,projectId}: {
- projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;onValidityChange:(valid:boolean)=>void;
+type LeadDefault = (selection: PresetSelection) => void;
+
+export function WorkItemSettingsFields({onLeadDefault,settings,setSettings,hostId,onValidityChange,showWorkflow=true,projectId}: {
+ onLeadDefault?:LeadDefault; projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;onValidityChange:(valid:boolean)=>void;
 }) {
  const {settings:hostSettings}=useSettings(hostId);
  const project=useQuery({queryKey:["project",hostId,projectId],enabled:Boolean(projectId),queryFn:async()=>{const {data,error}=await clientForHost(hostId).GET("/api/v1/projects/{id}",{params:{path:{id:projectId!}}});if(error)throw error;if(data?.status!=="ok" || "resolveError" in data.project)throw new Error("Could not load project settings");return data.project;}});
@@ -41,7 +43,7 @@ export function WorkItemSettingsFields({settings,setSettings,hostId,onValidityCh
  return <>
  {showWorkflow&&<TaskWorkflowFields hostId={hostId} value={settings} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/>}
  <SettingsSection title="Lead agent" grouped>
-  <div className="settings-content-row"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
+  <div className="settings-content-row"><QueueRole role="worker" label="Lead" onPresetDefault={onLeadDefault} value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
    const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});
    return {...current,useMemories:lead.harness==="claude-code"?false:current.useMemories,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
   })}/></div>
@@ -67,11 +69,11 @@ export function WorkItemSettingsFields({settings,setSettings,hostId,onValidityCh
  </>;
 }
 
-export function QueueRole({role,label,value,hostId,memoryDirectory,onChange,onValidityChange,compact=false}: {memoryDirectory?:string;compact?:boolean;role:"worker"|"reviewer";label:string;value:Settings["reviewer"];hostId:string;onChange:(update:(current:Settings["reviewer"])=>Settings["reviewer"])=>void;onValidityChange:(value:boolean)=>void}) {
+export function QueueRole({role,label,value,hostId,memoryDirectory,onChange,onValidityChange,onPresetDefault,compact=false}: {onPresetDefault?:LeadDefault;memoryDirectory?:string;compact?:boolean;role:"worker"|"reviewer";label:string;value:Settings["reviewer"];hostId:string;onChange:(update:(current:Settings["reviewer"])=>Settings["reviewer"])=>void;onValidityChange:(value:boolean)=>void}) {
  const agents=useAgentReadinessQuery(true,hostId);const config=value.agentConfig??{};const harness=value.harness??"";
  // Model selection also clears mode and may apply an effort default in the same
  // React batch. Merge each callback into current state instead of the render snapshot.
  const patchConfig=(change:Partial<NonNullable<typeof config>>)=>onChange(current=>({...current,agentConfig:{...current.agentConfig,...change}}));
  const valid=useCallback((next:boolean)=>onValidityChange(next),[onValidityChange]);
- return <div className={compact ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground" : "space-y-3"}><p className={compact ? "shrink-0" : "text-sm font-medium"}>{label}</p><div className="flex min-w-0 flex-wrap items-center gap-2"><RequiredAgentField id={`queue-${role}`} label={`${label} harness`} value={harness} placeholder="Choose harness" variant="settings-control" triggerVariant={compact ? "ghost" : undefined} agents={agents.data?.agents.filter(agent=>isLaunchableAgent(agent)&&(role!=="reviewer"||KNOWN_REVIEWER_HARNESS_IDS.has(agent.id)))} hostId={hostId} onChange={next=>onChange(current=>({harness:next,agentConfig:{useMemories:current.agentConfig?.useMemories,permissions:current.agentConfig?.permissions??(role==="reviewer"&&next==="deepseek-harness"?undefined:"auto")}}))}/><AgentModelField triggerVariant={compact ? "ghost" : undefined} role={role} roleLabel={label} agentId={harness} hostId={hostId} model={config.model??""} mode={config.mode??""} effort={config.effort??""} keepDefaultSelection onModelChange={model=>patchConfig({model})} onModeChange={mode=>patchConfig({mode})} onEffortChange={effort=>patchConfig({effort})} onValidityChange={valid}/></div><div className={compact ? "flex min-w-0 items-center gap-1" : "flex items-center justify-between gap-4 text-sm text-muted-foreground"}><span>Approval</span><ProjectRolePermissions triggerVariant={compact ? "ghost" : undefined} role={role} label={`${label} approval`} agent={harness} value={config.permissions??(role==="reviewer"&&harness==="deepseek-harness"?"":"auto")} onChange={permissions=>patchConfig({permissions})}/></div>{role==="reviewer"&&<ConfigMemoryOptIn hostId={hostId} directory={memoryDirectory} harness={harness} value={config.useMemories} onChange={useMemories=>patchConfig({useMemories})}/>}</div>;
+ return <div className={compact ? "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground" : "space-y-3"}><p className={compact ? "shrink-0" : "text-sm font-medium"}>{label}</p><div className="flex min-w-0 flex-wrap items-center gap-2"><RequiredAgentField id={`queue-${role}`} label={`${label} harness`} value={harness} placeholder="Choose harness" variant="settings-control" triggerVariant={compact ? "ghost" : undefined} agents={agents.data?.agents.filter(agent=>isLaunchableAgent(agent)&&(role!=="reviewer"||KNOWN_REVIEWER_HARNESS_IDS.has(agent.id)))} hostId={hostId} onChange={next=>onChange(current=>({harness:next,agentConfig:{useMemories:current.agentConfig?.useMemories,permissions:current.agentConfig?.permissions??(role==="reviewer"&&next==="deepseek-harness"?undefined:"auto")}}))}/><AgentModelField onPresetDefault={onPresetDefault} triggerVariant={compact ? "ghost" : undefined} role={role} roleLabel={label} agentId={harness} hostId={hostId} model={config.model??""} mode={config.mode??""} effort={config.effort??""} keepDefaultSelection onModelChange={model=>patchConfig({model})} onModeChange={mode=>patchConfig({mode})} onEffortChange={effort=>patchConfig({effort})} onValidityChange={valid}/></div><div className={compact ? "flex min-w-0 items-center gap-1" : "flex items-center justify-between gap-4 text-sm text-muted-foreground"}><span>Approval</span><ProjectRolePermissions triggerVariant={compact ? "ghost" : undefined} role={role} label={`${label} approval`} agent={harness} value={config.permissions??(role==="reviewer"&&harness==="deepseek-harness"?"":"auto")} onChange={permissions=>patchConfig({permissions})}/></div>{role==="reviewer"&&<ConfigMemoryOptIn hostId={hostId} directory={memoryDirectory} harness={harness} value={config.useMemories} onChange={useMemories=>patchConfig({useMemories})}/>}</div>;
 }

@@ -5,6 +5,7 @@ import { Switch } from "../ui/switch";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
+import { fallbackEffort } from "../../lib/effort";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { TaskModelSelection } from "../TaskModelControls";
 import { AgentModelCombobox } from "./AgentModelCombobox";
@@ -14,8 +15,10 @@ import { SettingsRow } from "./SettingsRow";
 import { MENU_GHOST_TRIGGER_CHROME, MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
 import { cn } from "../../lib/utils";
 
-/** Editors that inherit settings can show catalog defaults without writing them into a pristine draft. */
-export const ApplyPresetDefaults = createContext(true);
+/** Project defaults can inherit a reviewer model. Named agents still need a concrete selection. */
+export const InheritReviewerDefaults = createContext(false);
+
+export type PresetSelection = { model: string; effort?: string } | { mode: string };
 
 export function AgentModelField({
 	role,
@@ -32,6 +35,7 @@ export function AgentModelField({
 	onValidityChange,
 	warningClassName,
 	keepDefaultSelection = false,
+	onPresetDefault,
 	roleLabel,
 }: {
 	role: "worker" | "orchestrator" | "reviewer";
@@ -50,6 +54,7 @@ export function AgentModelField({
 	warningClassName?: string;
 	/** Named presets keep an explicit native mode instead of inheriting a role. */
 	keepDefaultSelection?: boolean;
+	onPresetDefault?: (selection: PresetSelection) => void;
 	roleLabel?: string;
 }) {
 	const queryClient = useQueryClient();
@@ -72,14 +77,21 @@ export function AgentModelField({
 	const isMode = catalog?.selectionMode === "mode";
 	// A preset must persist the same concrete default the picker already displays.
 	// Otherwise an untouched default looks selected but still submits an empty id.
-	const applyDefaults = useContext(ApplyPresetDefaults);
+	const applyDefaults = !useContext(InheritReviewerDefaults) || role !== "reviewer";
 	const presetDefault = applyDefaults && keepDefaultSelection && !model && !mode && !catalogFetching
 		? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined;
 	useEffect(() => {
 		if (!presetDefault) return;
-		if (isMode) onModeChange(presetDefault.id);
+		if (onPresetDefault) {
+			// Keep the picker's automatic effort with the inherited model so
+			// neither is mistaken for a user edit when the catalog loads.
+			onPresetDefault(isMode ? { mode: presetDefault.id } : {
+				model: presetDefault.id,
+				effort: fallbackEffort(presetDefault.efforts ?? [], presetDefault.defaultEffort),
+			});
+		} else if (isMode) onModeChange(presetDefault.id);
 		else onModelChange(presetDefault.id);
-	}, [presetDefault?.id, isMode, onModeChange, onModelChange]);
+	}, [presetDefault, isMode, onModeChange, onModelChange, onPresetDefault]);
 
 	const modelRole = roleLabel || (role === "orchestrator" ? "Orchestrator" : roleLabels[role]);
 	const label = `${modelRole} ${isMode ? "mode" : "model"}`;

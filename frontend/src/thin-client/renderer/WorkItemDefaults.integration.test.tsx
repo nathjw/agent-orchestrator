@@ -25,14 +25,15 @@ vi.mock("../../renderer/lib/host-clients", () => {
  return { clientForHost:client, clientForSessionHost:client };
 });
 
+const inherited = {
+ lead:{agent:"codex",agentConfig:{model:"fixture-model"}}, reviewer:{harness:"codex"},
+ taskAgents:[], autoReview:true, mode:"chat", maxCostUsd:1,
+};
 const catalog = { models:[{id:"fixture-model", label:"Fixture model", isDefault:true}] };
 beforeEach(() => {
  mocks.catalog.mockResolvedValue(catalog);
  mocks.get.mockImplementation(async (path:string) => {
-  if (path.endsWith("work-queue")) return {data:{defaults:{
-   lead:{agent:"codex",agentConfig:{model:"fixture-model"}}, reviewer:{harness:"codex"},
-   taskAgents:[], autoReview:true, autoMerge:false, mode:"chat", maxCostUsd:1,
-  }}};
+  if (path.endsWith("work-queue")) return {data:{defaults:inherited}};
   if (path.endsWith("task-types")) return {data:{types:[]}};
   if (path.endsWith("settings")) return {data:{}};
   return {data:{status:"ok",project:{config:{}}}};
@@ -55,12 +56,56 @@ it("keeps inherited defaults when the reviewer catalog arrives and the user leav
  await openDefaults();
  await act(async () => finish(catalog));
  await waitFor(() => expect(screen.getByRole("button",{name:"Reviewer model"})).toHaveTextContent("Fixture model"));
+ await expectNoOverride();
+});
+
+it("keeps the reviewer model inherited when an interface change is undone", async () => {
+ await openDefaults();
+ await waitFor(() => expect(screen.getByRole("button",{name:"Reviewer model"})).toHaveTextContent("Fixture model"));
+ const user = userEvent.setup();
+ const mode = screen.getByRole("combobox",{name:"Lead interface"});
+ await user.selectOptions(mode, "tui");
+ await user.selectOptions(mode, "chat");
+ await expectNoOverride();
+});
+
+it("saves the required lead default only with a real edit, leaving optional reviewer choices inherited", async () => {
+ mocks.catalog.mockResolvedValueOnce({models:[{...catalog.models[0],efforts:["low","high"]}]});
+ mocks.get.mockResolvedValueOnce({data:{defaults:{...inherited,lead:{agent:"codex",agentConfig:{permissions:"auto"}}}}});
+ await openDefaults();
+ await waitFor(() => expect(screen.getByRole("button",{name:"Lead model"})).toHaveTextContent("Fixture model"));
+ const user = userEvent.setup();
+ const mode = screen.getByRole("combobox",{name:"Lead interface"});
+ await user.selectOptions(mode, "tui");
+ await user.selectOptions(mode, "chat");
+ await act(async () => { await new Promise(resolve => setTimeout(resolve, 850)); });
+ expect(mocks.put).not.toHaveBeenCalled();
+ await user.selectOptions(mode, "tui");
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledOnce(), {timeout:2000});
+ expect(mocks.put.mock.calls[0][1].body.config.workQueueDefaults).toEqual({
+  ...inherited, autoMerge:false, mode:"tui", lead:{agent:"codex",agentConfig:{permissions:"auto", model:"fixture-model", effort:"low"}},
+ });
+});
+
+it("treats unchecked Auto merge as the omitted daemon default after undo", async () => {
+ mocks.get.mockResolvedValueOnce({data:{defaults:{...inherited,autoReview:false}}});
+ await openDefaults();
+ const user = userEvent.setup();
+ const merge = screen.getByRole("checkbox",{name:"Auto merge"});
+ expect(merge).not.toBeChecked();
+ await user.click(merge);
+ expect(merge).toBeChecked();
+ await user.click(merge);
+ await expectNoOverride();
+});
+
+async function expectNoOverride() {
  await act(async () => { await new Promise(resolve => setTimeout(resolve, 850)); });
  expect(mocks.put).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"General"}));
  expect(screen.queryByRole("checkbox",{name:"Automatic review"})).not.toBeInTheDocument();
  expect(mocks.put).not.toHaveBeenCalled();
-});
+}
 
 it.each([false,true])("keeps typing through a delayed save and persists the latest cost (failure %s)", async failed => {
  let finish!: () => void;

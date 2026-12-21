@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
-import { ApplyPresetDefaults } from "../../renderer/components/settings/ProjectAgentRoleControls";
+import { InheritReviewerDefaults, type PresetSelection } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { Button } from "../../renderer/components/ui/button";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -83,23 +83,39 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
  </div>;
 }
 
+// The daemon omits false flags. Compare the same normalized values on load,
+// after edits and after a successful save, regardless of property order.
+function defaultsKey(value: WorkItemSettings) {
+ return hashKey([{ ...normalizeWorkItemSettings(value), useMemories: Boolean(value.useMemories) }]);
+}
+
 function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
  unavailable:ReactNode;
  initial:WorkItemSettings;hostId:string;projectId?:string;save:(value:WorkItemSettings)=>Promise<WorkItemSettings>;onSaveState:(state:ProjectSettingsSaveState)=>void;
 }) {
  const [draft,setDraft]=useState(()=>structuredClone(initial));
- const [saved,setSaved]=useState(()=>JSON.stringify(initial));
+ const [saved,setSaved]=useState(()=>defaultsKey(initial));
+ // The daemon requires a concrete lead model. Keep the picker's inherited
+ // selection separate from edits until there is a real change to persist.
+ const [leadDefault, setLeadDefault] = useState<{ agent?: string; selection: PresetSelection }>();
+ const lead = draft.lead;
+ const effective = leadDefault && leadDefault.agent === lead.agent && !lead.agentConfig?.model && !lead.agentConfig?.mode
+  ? { ...draft, lead: { ...lead, agentConfig: {
+    ...lead.agentConfig, ...leadDefault.selection,
+    effort: lead.agentConfig?.effort || ("effort" in leadDefault.selection ? leadDefault.selection.effort : undefined),
+   } } }
+  : draft;
  const [valid,setValid]=useState(false);
  const [saving,setSaving]=useState(false);
  const [failure, setFailure] = useState<{ draft: WorkItemSettings; message: string }>();
  // An older request may fail after the user has already edited the next draft.
  const error = failure?.draft === draft ? failure.message : "";
  const form=useRef<HTMLFormElement>(null);
- const dirty=JSON.stringify(draft)!==saved;
+ const dirty=defaultsKey(draft)!==saved;
  // Adopt background refreshes only while the form is clean.
  useEffect(()=>{
   if(dirty||saving)return;
-  const next=JSON.stringify(initial);
+  const next=defaultsKey(initial);
   if(next===saved)return;
   setDraft(structuredClone(initial));setSaved(next);
  },[initial,dirty,saving,saved]);
@@ -115,7 +131,8 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
  }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
- const fields = <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId}
+ const fields = <WorkItemSettingsFields projectId={projectId} settings={effective} hostId={hostId}
+  onLeadDefault={projectId ? selection => setLeadDefault({agent:lead.agent,selection}) : undefined}
   onValidityChange={setValid} setSettings={setDraft} />;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
   event.preventDefault();
@@ -123,9 +140,9 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   setSaving(true);
   setFailure(undefined);
   try {
-   const next = await save(draft);
+   const next = await save(effective);
    setDraft(current => current === draft ? next : current);
-   setSaved(JSON.stringify(next));
+   setSaved(defaultsKey(next));
   } catch (cause) {
    setFailure({ draft, message: cause instanceof Error ? cause.message : "Could not save work item defaults." });
   } finally {
@@ -133,7 +150,7 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   }
  }}>
   <fieldset disabled={!projectId && saving} className="space-y-5 disabled:opacity-75">
-   {projectId ? <ApplyPresetDefaults value={dirty}>{fields}</ApplyPresetDefaults> : fields}
+   {projectId ? <InheritReviewerDefaults value={true}>{fields}</InheritReviewerDefaults> : fields}
   </fieldset>
   {!projectId && <>
    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
