@@ -2807,7 +2807,7 @@ func workspaceGit(t *testing.T) func(string, ...string) string {
 }
 
 func TestWorkspaceRepoAdditionProtectsExistingWork(t *testing.T) {
-	for _, tc := range []string{"linked worktree", "staged removal", "configured base", "backslash"} {
+	for _, tc := range []string{"linked worktree", "staged linked file", "staged removal", "configured base", "backslash"} {
 		t.Run(tc, func(t *testing.T) {
 			if tc == "backslash" && runtime.GOOS == "windows" {
 				t.Skip("backslash is a path separator on Windows")
@@ -2832,8 +2832,8 @@ func TestWorkspaceRepoAdditionProtectsExistingWork(t *testing.T) {
 			case "backslash":
 				code = "WORKSPACE_SELECTION_INVALID"
 				name = `some\app`
-			case "linked worktree":
-				code = "WORKSPACE_UNTRACKED_FILES"
+			case "linked worktree", "staged linked file":
+				code = "WORKSPACE_LINKED_FILES"
 				linked = filepath.Join(t.TempDir(), "older task")
 				git(parent, "worktree", "add", "--detach", linked)
 				if err := os.Mkdir(filepath.Join(linked, name), 0o755); err != nil {
@@ -2841,6 +2841,9 @@ func TestWorkspaceRepoAdditionProtectsExistingWork(t *testing.T) {
 				}
 				if err := os.WriteFile(filepath.Join(linked, name, "notes.md"), []byte("keep"), 0o600); err != nil {
 					t.Fatal(err)
+				}
+				if tc == "staged linked file" {
+					git(linked, "add", "app/notes.md")
 				}
 			default:
 				if tc == "configured base" {
@@ -2868,18 +2871,26 @@ func TestWorkspaceRepoAdditionProtectsExistingWork(t *testing.T) {
 			}
 			exclude := filepath.Join(parent, ".git", "info", "exclude")
 			before, _ := os.ReadFile(exclude)
-			_, err := m.AddWorkspaceRepo(ctx, "ws", name)
-			wantCode(t, err, code)
+			_, addErr := m.AddWorkspaceRepo(ctx, "ws", name)
 			after, _ := os.ReadFile(exclude)
 			if string(before) != string(after) {
 				t.Error("changed shared excludes")
 			}
-			if linked != "" && !strings.Contains(git(linked, "status", "--porcelain", "-uall"), "app/notes.md") {
-				t.Error("hid untracked notes in older task")
+			if linked != "" {
+				if !strings.Contains(git(linked, "status", "--porcelain", "-uall"), "app/notes.md") {
+					t.Error("hid notes in older task")
+				}
+				// Replacement preserves work through a fresh index, even for staged files.
+				t.Setenv("GIT_INDEX_FILE", filepath.Join(t.TempDir(), "preserve-index"))
+				git(linked, "add", "-A")
+				if git(linked, "ls-files", "--", "app/notes.md") == "" {
+					t.Error("temporary preservation index omitted app/notes.md")
+				}
 			}
 			if got, err := m.Get(ctx, "ws"); err != nil || len(got.Project.WorkspaceRepos) != 1 {
 				t.Errorf("registry changed: %+v, %v", got.Project, err)
 			}
+			wantCode(t, addErr, code)
 		})
 	}
 }

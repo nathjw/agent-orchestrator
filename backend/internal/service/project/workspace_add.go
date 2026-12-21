@@ -184,10 +184,11 @@ func checkWorkspaceBase(ctx context.Context, row domain.ProjectRecord, name stri
 	return apierr.Invalid("WORKSPACE_BASE_UNAVAILABLE", "Could not inspect the workspace base branch. Check the default branch in project settings.", nil)
 }
 
-// The shared exclude would also hide untracked files in older tasks from
-// status and stash. Check linked worktrees before appending a new rule.
+// StashUncommitted builds a fresh index, so the shared exclude can hide
+// staged files as well as untracked ones. Check each linked index before
+// appending the rule, even if the folder is absent from the working tree.
 func checkLinkedWorkspaceFiles(ctx context.Context, parent, name string) error {
-	failed := apierr.Invalid("WORKSPACE_WORKTREE_CHECK_FAILED", "Could not check linked worktrees for untracked files", nil)
+	failed := apierr.Invalid("WORKSPACE_WORKTREE_CHECK_FAILED", "Could not check linked worktrees for existing files", nil)
 	main, err := os.Stat(parent)
 	if err != nil {
 		return failed
@@ -201,24 +202,22 @@ func checkLinkedWorkspaceFiles(ctx context.Context, parent, name string) error {
 		if !ok {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(path, name)); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return failed
-		}
 		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return failed
 		}
 		if os.SameFile(main, info) {
 			continue
 		}
-		files, err := gitOutput(ctx, path, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "--", name)
+		files, err := gitOutput(ctx, path, "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "--", name)
 		if err != nil {
 			return failed
 		}
 		if files != "" {
-			return apierr.Conflict("WORKSPACE_UNTRACKED_FILES", "Move or commit untracked files in "+filepath.Join(path, name)+" before adding this repository.", nil)
+			return apierr.Conflict("WORKSPACE_LINKED_FILES", "Another checkout has files at "+filepath.Join(path, name)+". Move those files or choose a different repository folder.", nil)
 		}
 	}
 	return nil

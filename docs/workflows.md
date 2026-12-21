@@ -27,7 +27,7 @@ Use **Rescan** if you cloned it while the list was open.
 New task checkouts include the repository. Existing checkouts stay unchanged.
 Orchestrator adds the folder to the root repository’s local Git excludes so it stays out of root commits.
 If the root index or base branch tracks that path, choose another folder.
-If the rule would hide untracked files in another checkout, move or commit those files before adding the repository.
+If another checkout has tracked, staged or untracked files at that path, move them or choose another folder.
 
 ### Planning results
 
