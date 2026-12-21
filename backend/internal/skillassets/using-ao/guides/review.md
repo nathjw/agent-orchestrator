@@ -1,9 +1,13 @@
 # Code review
 
-Follow the task's supplied review policy. Automatic review is launched by the
-daemon after eligible PR heads are tracked; do not ask for approval or manually
-trigger it. If workers are configured to request review, run it when the PR is
-pushed and local checks pass. Otherwise obtain human/orchestrator authorization.
+Follow the task's supplied review policy.
+
+- With automatic review, end the turn when the tracked PR is ready, even if CI
+  is pending. The daemon starts eligible reviews once the worker is idle. Do
+  not ask for approval or manually trigger automatic review.
+- If workers are configured to request review, request it when the PR is pushed
+  and local checks pass.
+- Otherwise obtain human or orchestrator authorization.
 
 ```sh
 ao review trigger --pr PR_URL

@@ -58,7 +58,7 @@ func TestPlanningQueueInstructionsDoNotAuthorizeImplementation(t *testing.T) {
 	if len(text) > 2048 {
 		t.Fatalf("queue correction budget exceeded: %d", len(text))
 	}
-	for _, unwanted := range []string{"push it", "open/update its PR", "Keep addressing feedback until"} {
+	for _, unwanted := range []string{"push it", "open/update its PR", "Address CI failures and review comments"} {
 		if strings.Contains(text, unwanted) {
 			t.Fatal(unwanted)
 		}

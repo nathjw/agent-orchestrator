@@ -15,15 +15,17 @@ import (
 func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
 	testenv.SetPRReviewWorkflow(t, true)
 	for _, tc := range []struct {
-		name      string
-		taskType  domain.TaskType
-		autoMerge bool
+		name       string
+		taskType   domain.TaskType
+		autoMerge  bool
+		autoReview bool
 	}{
-		{"default implementation", "", true},
-		{"automatic merge", domain.TaskImplementation, true},
-		{"manual merge", domain.TaskImplementation, false},
-		{"planning", domain.TaskPlanning, false},
-		{"review", domain.TaskPRReview, false},
+		{"default implementation", "", true, true},
+		{"automatic merge", domain.TaskImplementation, true, true},
+		{"manual merge", domain.TaskImplementation, false, true},
+		{"automatic review disabled", domain.TaskImplementation, false, false},
+		{"planning", domain.TaskPlanning, false, false},
+		{"review", domain.TaskPRReview, false, false},
 	} {
 		for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
 			t.Run(tc.name+"/"+string(mode), func(t *testing.T) {
@@ -38,7 +40,7 @@ func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
 				item.Settings.TaskType = tc.taskType
 				item.Settings.Mode = mode
 				item.Settings.AutoMerge = tc.autoMerge
-				item.Settings.AutoReview = tc.taskType.WithDefault() == domain.TaskImplementation
+				item.Settings.AutoReview = tc.autoReview
 				if tc.taskType == domain.TaskPRReview {
 					item.Settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerCodex}
 					item.Settings.Review = &domain.ReviewLaunch{PR: "7"}
@@ -54,18 +56,27 @@ func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
 				if input.Spawn == nil || input.Spawn.Mode != mode || !input.Spawn.DeferInitialPrompt {
 					t.Fatalf("lost deferred launch settings: %+v", input.Spawn)
 				}
+				if override := input.Spawn.AutoReviewOverride; override == nil || *override != tc.autoReview {
+					t.Fatalf("expected explicit automatic review override %v", tc.autoReview)
+				}
 				prompt := input.Spawn.Prompt
 				if want := item.Prompt + "\n\n" + domain.WorkQueueWorkflowInstructions(item); prompt != want {
 					t.Fatalf("initial task message lost its saved workflow: %q", prompt)
 				}
 				if tc.taskType.WithDefault() == domain.TaskImplementation {
-					for _, want := range []string{"push it and open/update its PR", "ao session claim-pr PR --no-takeover", "Address CI and configured reviews", "Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win"} {
+					for _, want := range []string{
+						"push it and open/update its PR", "ao session claim-pr PR --no-takeover",
+						"follow the task's review policy, then end the turn",
+						"automatic review can start when enabled", "Do not watch or poll",
+						"Address CI failures and review comments", "The daemon delivers them when enabled",
+						"Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win",
+					} {
 						if !strings.Contains(prompt, want) {
 							t.Errorf("missing workflow obligation %q", want)
 						}
 					}
 					if tc.autoMerge {
-						if !strings.Contains(prompt, "until the tracked PR is merged; do not merge it yourself") {
+						if !strings.Contains(prompt, "until the tracked PR is merged. Do not merge it yourself") {
 							t.Fatal("lost daemon-owned merge completion")
 						}
 					} else if !strings.Contains(prompt, "leave merging to the user") || strings.Contains(prompt, "Auto merge is enabled") {

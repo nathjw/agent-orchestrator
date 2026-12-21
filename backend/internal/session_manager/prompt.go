@@ -320,10 +320,10 @@ func workerOrchestratorPrompt(orchestratorID string) string {
 	return fmt.Sprintf("## Project orchestrator\n\nSession: %s. Contact it only for blockers, decisions or cross-session coordination you cannot resolve locally; read `ao guide coordination` first.", orchestratorID)
 }
 
-// workerMultiPRPrompt explains the branch convention AO uses to attribute pull
-// requests to this session.
+// Include the PR handoff even when only a child repository has a remote.
 func workerMultiPRPrompt() string {
-	return "## PR branches\n\nUse a feature branch inside this session's namespace. Read `ao guide pr-workflow` before choosing a branch, stacking work or publishing; it covers the applicable naming conventions and PR attachment."
+	return "## PR branches\n\nUse a feature branch inside this session's namespace. Read `ao guide pr-workflow` before choosing a branch, stacking work or publishing; it covers the applicable naming conventions and PR attachment." +
+		"\n\nOnce the PR is claimed and ready, follow the review policy and end the turn. Do the same after pushing fixes and resolving addressed threads. Automatic review needs an idle session. Do not watch, poll or sleep waiting for CI, reviews or merge (including `gh pr checks --watch`). The daemon monitors tracked PRs and delivers CI failures and review comments when enabled. Resume when feedback arrives."
 }
 
 // workerContainerLabelPrompt tells a worker how to make any Docker containers
