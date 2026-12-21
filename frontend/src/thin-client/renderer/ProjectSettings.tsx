@@ -48,10 +48,12 @@ export function RemoteProjectSettings({
 	const busy = saveState.requestPending === true;
 	return (
 		<ProjectSettingsDialog
+			projectLayout
 			covered={covered}
 			layer={{
 				title: section === "workItems" ? "Work items" : section === "agents" ? "Agents" : "General",
 				remoteHostId: hostId,
+				bodyKey: section,
 				cueBusy: busy,
 				isBodyReady: true,
 				close: () => whenSaved(close),

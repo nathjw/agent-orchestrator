@@ -7,6 +7,7 @@ import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSectio
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { AgentModelField, ProjectAutoReviewToggle, ProjectToggleRow, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { ProjectAgentRow } from "./settings/ProjectAgentRow";
 import { ProjectRolePermissions, roleLabels } from "./settings/ProjectRolePermissions";
 import { Button } from "./ui/button";
 import { GeneralAgentPresetsEditor, type AgentPreset, generalAgentPresetsError } from "./GeneralAgentPresetsEditor";
@@ -81,8 +82,13 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 	reviewer: { agent: "reviewerHarness", model: "reviewerModel", mode: "reviewerMode", effort: "reviewerEffort", permissions: "reviewerPermissions" },
 };
 
+function AgentRoles({ grouped, children }: { grouped: boolean; children: ReactNode }) {
+	return grouped ? <ProjectSettingsSection title="Agent roles" grouped>{children}</ProjectSettingsSection> : children;
+}
+
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
+export function ProjectSettingsEditor({ projectLayout = false, initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
+	projectLayout?: boolean;
 	initialValues: ProjectSettingsDraft;
 	dockerCleanup?: boolean;
 	section: SettingsSection;
@@ -202,12 +208,20 @@ export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, c
 					{details.map((detail) => <ProjectSettingsValueRow key={detail.label} {...detail} externalLink={ProductExternalLink} />)}
 				</ProjectSettingsSection>
 				{workspaceRepos && <ProjectSettingsSection title="Workspace repos" grouped>
-					{workspaceRepos.length ? workspaceRepos.map((repo) => <ProjectSettingsRow key={repo.name} label={repo.name}><span className="settings-row-value">{repo.relativePath}{repo.repo ? ` · ${repo.repo}` : ""}</span></ProjectSettingsRow>) : <div className="settings-row-bar text-sm text-settings-muted">No child repositories are registered.</div>}
+					{workspaceRepos.length ? workspaceRepos.map((repo) => (
+						<div key={repo.name} className="settings-row-bar flex-wrap gap-y-1 text-sm [overflow-wrap:anywhere]">
+							<div className="min-w-0">
+								{repo.name}
+								{repo.relativePath !== repo.name && <p className="text-control text-settings-muted">{repo.relativePath}</p>}
+							</div>
+							{repo.repo && <span className="min-w-0 text-control text-settings-muted">{repo.repo}</span>}
+						</div>
+					)) : <div className="settings-row-bar text-sm text-settings-muted">No child repositories are registered.</div>}
 				</ProjectSettingsSection>}
 				{capabilities.workflow && <>
 					<ProjectSettingsSection title="Worktrees" grouped>
 						<ProjectSettingsInputRow id="defaultBranch" label="Default branch" editLabel={`Edit Default branch`} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.defaultBranch} placeholder="auto" onChange={(defaultBranch) => patch({ defaultBranch })} />
-						{capabilities.sessionPrefix && <><ProjectSettingsInputRow id="sessionPrefix" label="Session and branch prefix" editLabel={`Edit Session and branch prefix`} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.sessionPrefix} placeholder="ao" onChange={(sessionPrefix) => patch({ sessionPrefix })} /><p className="text-xs text-muted-foreground">Names sessions and generated Git branches (work → work/login-fix/root). Empty keeps derived session names and ao/ branches. Existing branches and explicit task branches stay unchanged. Use a Git-safe prefix without slashes or spaces.</p></>}
+						{capabilities.sessionPrefix && <><ProjectSettingsInputRow id="sessionPrefix" label="Session and branch prefix" editLabel={`Edit Session and branch prefix`} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.sessionPrefix} placeholder="ao" onChange={(sessionPrefix) => patch({ sessionPrefix })} /><p className="settings-field-help">Use a Git-safe prefix without spaces or slashes (work → work/login-fix/root). Empty keeps derived session names and ao/ branches. Existing and explicitly named branches stay unchanged.</p></>}
 					</ProjectSettingsSection>
 					{capabilities.intake && <ProjectSettingsSection title="Issues" grouped><IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} /></ProjectSettingsSection>}
 					<ProjectSettingsSection title="Pull requests" grouped>
@@ -226,49 +240,53 @@ export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, c
 				</ProjectSettingsSection>}
 				{capabilities.memoryDirectory && <ProjectSettingsSection title="Memories" grouped>
  <ProjectSettingsInputRow id="memoryDirectory" label="Memory folder on this host" editLabel="Edit memory folder" editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.memoryDirectory ?? ""} placeholder="Inherit host setting" onChange={(memoryDirectory)=>patch({memoryDirectory})} />
- <p className="px-4 pb-3 text-xs text-muted-foreground">Absolute folder path on this host. Leave empty to inherit the host setting. New sessions and work items use memories by default when a folder is configured.</p>
+ <p className="settings-field-help">Enter an absolute path or leave blank to inherit the host setting. With a folder configured, new sessions and work items use memories by default.</p>
  {memoryActions && <div className="px-4 pb-3">{memoryActions}</div>}
  </ProjectSettingsSection>}
  {generalExtra}
 			</> : <>
-				{visibleRoles.map((role) => {
-					const fields = roleFields[role];
-					const selectedAgent = draft[fields.agent];
-					const agent = selectedAgent || (role === "reviewer" ? defaultReviewer(draft) : "");
-					// With no reviewer configured, review runs with the worker agent's own
-					// model and effort when that agent is also the reviewer. Show that, and
-					// keep it when the user pins the reviewer by editing one field.
-					const inheritsWorker = role === "reviewer" && !selectedAgent && agent !== "" && agent === draft.workerAgent;
-					const updateConfig = (key: RoleFields["model"] | RoleFields["mode"] | RoleFields["effort"] | RoleFields["permissions"], value: string) => setDraft((current) => ({
-						...current,
-						...(role === "reviewer" && !current.reviewerHarness && agent
-							? { reviewerHarness: agent, ...(agent === current.workerAgent ? { reviewerModel: current.workerModel, reviewerEffort: current.workerEffort } : {}) }
-							: {}),
-						[key]: value,
-					}));
-					const updatePermissions = (value: string) => setDraft((current) => ({
-						...current,
-						...(role === "reviewer" && !current.reviewerHarness && agent
-							? { reviewerHarness: agent, ...(agent === current.workerAgent ? { reviewerModel: current.workerModel, reviewerEffort: current.workerEffort } : {}) }
-							: {}),
-						[fields.permissions]: value,
-					}));
-					return <ProjectSettingsSection key={role} title={roleLabels[role]} grouped>
-						{/* A warning wraps onto its own line under the whole row, starting at the label. Top-aligned, so it grows the row downward and moves nothing; the control-height label box keeps "Agent" level with the pickers. */}
-						<ProjectSettingsRow label="Agent" className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents"><div className="contents"><div className="min-w-0">{renderAgent({ role, draft, value: selectedAgent, invalid: error !== undefined && !selectedAgent, onChange: (value) => setDraft((current) => ({ ...current, [fields.agent]: value, ...(value !== current[fields.agent] ? { [fields.model]: "", [fields.mode]: "", [fields.effort]: "", ...(role === "reviewer" ? { [fields.permissions]: "" } : {}) } : {}) })) })}</div>
-						<div className="contents"><AgentModelField warningClassName="order-last basis-full px-0" role={role} agentId={agent} hostId={modelHostId} model={inheritsWorker ? draft.workerModel : draft[fields.model]} mode={draft[fields.mode]} effort={inheritsWorker ? draft.workerEffort : draft[fields.effort]}
-							onModelChange={(value) => updateConfig(fields.model, value)} onModeChange={(value) => updateConfig(fields.mode, value)} onEffortChange={(value) => updateConfig(fields.effort, value)} onValidityChange={(valid) => setValidity((current) => current[role] === valid ? current : { ...current, [role]: valid })} />
-						</div></div></ProjectSettingsRow>
-						<ProjectSettingsRow label="Approval"><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} onChange={updatePermissions} /></div></ProjectSettingsRow>
-						{role === "reviewer" && <ProjectSettingsRow label="Memories"><ConfigMemoryOptIn hostId={modelHostId} directory={draft.memoryDirectory} harness={agent} value={draft.reviewerUseMemories} onChange={reviewerUseMemories => setDraft(current => ({
+				<AgentRoles grouped={projectLayout}>
+					{visibleRoles.map((role) => {
+						const fields = roleFields[role];
+						const selectedAgent = draft[fields.agent];
+						const agent = selectedAgent || (role === "reviewer" ? defaultReviewer(draft) : "");
+						// With no reviewer configured, review runs with the worker agent's own
+						// model and effort when that agent is also the reviewer. Show that, and
+						// keep it when the user pins the reviewer by editing one field.
+						const inheritsWorker = role === "reviewer" && !selectedAgent && agent !== "" && agent === draft.workerAgent;
+						const updateConfig = (key: RoleFields["model"] | RoleFields["mode"] | RoleFields["effort"] | RoleFields["permissions"], value: string) => setDraft((current) => ({
 							...current,
-							...(!current.reviewerHarness && agent
+							...(role === "reviewer" && !current.reviewerHarness && agent
 								? { reviewerHarness: agent, ...(agent === current.workerAgent ? { reviewerModel: current.workerModel, reviewerEffort: current.workerEffort } : {}) }
 								: {}),
-							reviewerUseMemories,
-						}))} /></ProjectSettingsRow>}
-					</ProjectSettingsSection>;
-				})}
+							[key]: value,
+						}));
+						const pickers = <>
+							<div className="min-w-0">{renderAgent({ role, draft, value: selectedAgent, invalid: error !== undefined && !selectedAgent, onChange: (value) => setDraft((current) => ({ ...current, [fields.agent]: value, ...(value !== current[fields.agent] ? { [fields.model]: "", [fields.mode]: "", [fields.effort]: "", ...(role === "reviewer" ? { [fields.permissions]: "" } : {}) } : {}) })) })}</div>
+							<div className="contents"><AgentModelField warningClassName="order-last basis-full px-0" role={role} agentId={agent} hostId={modelHostId} model={inheritsWorker ? draft.workerModel : draft[fields.model]} mode={draft[fields.mode]} effort={inheritsWorker ? draft.workerEffort : draft[fields.effort]}
+								onModelChange={(value) => updateConfig(fields.model, value)} onModeChange={(value) => updateConfig(fields.mode, value)} onEffortChange={(value) => updateConfig(fields.effort, value)} onValidityChange={(valid) => setValidity((current) => current[role] === valid ? current : { ...current, [role]: valid })} />
+							</div>
+						</>;
+						const approval = <ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} onChange={(value) => updateConfig(fields.permissions, value)} />;
+						const memories = role === "reviewer" && <ConfigMemoryOptIn hostId={modelHostId} directory={draft.memoryDirectory} harness={agent} value={draft.reviewerUseMemories} onChange={reviewerUseMemories => setDraft(current => ({
+								...current,
+								...(!current.reviewerHarness && agent
+									? { reviewerHarness: agent, ...(agent === current.workerAgent ? { reviewerModel: current.workerModel, reviewerEffort: current.workerEffort } : {}) }
+									: {}),
+								reviewerUseMemories,
+							}))} />;
+						if (projectLayout) {
+							return <ProjectAgentRow key={role} label={roleLabels[role]} approval={approval} memories={memories}>
+								{pickers}
+							</ProjectAgentRow>;
+						}
+						return <ProjectSettingsSection key={role} title={roleLabels[role]} grouped>
+							<ProjectSettingsRow label="Agent" className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents">{pickers}</ProjectSettingsRow>
+							<ProjectSettingsRow label="Approval"><div className="min-w-0">{approval}</div></ProjectSettingsRow>
+							{memories && <ProjectSettingsRow label="Memories">{memories}</ProjectSettingsRow>}
+						</ProjectSettingsSection>;
+					})}
+				</AgentRoles>
 				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}
  {promptGuidance && <PromptGuidanceEditor value={draft.promptGuidance} inherited={promptGuidance.inherited} scope={promptGuidance.scope} onChange={(promptGuidance) => patch({ promptGuidance })} />}
  {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}

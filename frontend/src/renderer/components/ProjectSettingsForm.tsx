@@ -334,7 +334,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			throw error;
 		}
 	};
-	return <ProjectSettingsEditor initialValues={initialValues} dockerCleanup={!config.containerReap?.disabled} section={section} disabled={!hostConnected}
+	return <ProjectSettingsEditor projectLayout initialValues={initialValues} dockerCleanup={!config.containerReap?.disabled} section={section} disabled={!hostConnected}
 		capabilities={{ memoryDirectory: true, workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, additionalReviewers: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject }}
 		details={[{ label: "Project folder", value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: "Repository", value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}

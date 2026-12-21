@@ -42,7 +42,7 @@ export function AdditionalReviewersEditor({
 	return (
 		<section
 			aria-label="Additional adversarial reviewers"
-			className="space-y-4 p-4"
+			className="additional-reviewers space-y-4 p-4"
 		>
 			<div>
 				<h3 className="text-sm font-medium">

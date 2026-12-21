@@ -1,0 +1,86 @@
+/* The host and desktop dialogs reuse these primitives at different densities. */
+.project-settings-dialog {
+	--size-settings-section-gap: var(--space-5);
+	--size-settings-section-inner-gap: var(--space-2);
+	--size-settings-row-value-max: 100%;
+	--size-settings-row-value-max-percent: 100%;
+	--size-settings-inline-input-max: min(24rem, 100%);
+}
+
+.project-settings-dialog .settings-dialog-body {
+	container-type: inline-size;
+}
+
+.project-settings-dialog section > h2 {
+	font-weight: var(--font-weight-semibold);
+	padding-inline: 0;
+}
+
+.project-settings-dialog .settings-grouped-rows {
+	padding-block: 0;
+}
+
+.project-settings-dialog .settings-row-value {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.project-settings-dialog .settings-inline-edit-trigger:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+
+.project-settings-dialog .settings-grouped-rows > .settings-field-help {
+	border-top: 0;
+	margin-top: calc(-1 * var(--space-1));
+	padding: 0 var(--settings-row-inset) var(--space-3);
+	font-size: var(--font-size-base);
+	line-height: 1.4;
+	color: var(--color-text-settings-muted);
+}
+
+@container (width < 28rem) {
+	.project-settings-dialog .settings-row-bar:has(.settings-row-value, .settings-inline-edit-input) {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--space-1);
+	}
+
+	.project-settings-dialog .settings-row-bar > div:has(.settings-row-value, .settings-inline-edit-input) {
+		justify-content: flex-start;
+	}
+
+	.project-settings-dialog :is(.settings-inline-edit-input, .settings-row-value) {
+		text-align: left;
+	}
+}
+
+.project-settings-dialog .settings-content-row > fieldset > div:has(> select) {
+	width: 100%;
+	justify-content: space-between;
+}
+
+.project-settings-dialog select {
+	border-radius: var(--radius-md);
+	background: var(--color-bg-tertiary);
+	font-size: var(--font-size-base);
+	padding: var(--space-1) var(--space-2);
+}
+
+.project-settings-dialog .project-cost-limit > div > div {
+	flex-wrap: wrap;
+}
+
+.project-settings-dialog .project-cost-limit span {
+	margin-right: auto;
+}
+
+.project-settings-dialog .project-settings-form fieldset > .additional-reviewers {
+	border-radius: var(--radius-md);
+	background: var(--color-bg-secondary);
+}
+
+.project-settings-dialog section > h2 + p {
+	margin-top: 0;
+	padding-inline: 0;
+}

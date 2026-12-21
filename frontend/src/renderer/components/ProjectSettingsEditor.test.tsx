@@ -15,11 +15,11 @@ const initialValues: ProjectSettingsDraft = {
 	autoReview: true, intakeEnabled: false, intakeRepo: "", intakeAssignee: "",
 };
 
-function setup(save = vi.fn().mockResolvedValue({})) {
+function setup(save = vi.fn().mockResolvedValue({}), workspaceRepos?: Array<{ name: string; relativePath: string; repo?: string }>) {
 	const onSaveState = vi.fn();
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	render(<QueryClientProvider client={client}><TooltipProvider>
-		<ProjectSettingsEditor initialValues={initialValues} section="general"
+		<ProjectSettingsEditor initialValues={initialValues} section="general" projectLayout workspaceRepos={workspaceRepos}
 			capabilities={{ workflow: true, sessionPrefix: true, intake: true, reviewer: true, requiredAgents: true }}
 			details={[]} renderAgent={() => null} save={save} onSaveState={onSaveState} />
 	</TooltipProvider></QueryClientProvider>);
@@ -33,6 +33,18 @@ async function edit(label: string, value: string) {
 }
 
 describe("daemon project settings", () => {
+	it("shows each workspace folder once and keeps distinct paths and remotes readable", () => {
+		const remote = "https://example.org/engineering/desktop";
+		setup(undefined, [
+			{ name: "desktop", relativePath: "desktop", repo: remote },
+			{ name: "tools", relativePath: "packages/tools" },
+		]);
+		expect(screen.getAllByText("desktop")).toHaveLength(1);
+		expect(screen.getByText(remote)).toBeVisible();
+		expect(screen.getByText("tools")).toBeVisible();
+		expect(screen.getByText("packages/tools")).toBeVisible();
+	});
+
 	it("uses the same inline fields and autosave, with supported workflow fields", async () => {
 		const { save } = setup();
 		expect(screen.getByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
