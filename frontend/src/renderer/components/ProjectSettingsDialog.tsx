@@ -43,6 +43,7 @@ export function ProjectSettingsDialog({
 	layer,
 	covered = false,
 	footer,
+	saving = false,
 	compact = false,
 	projectLayout = false,
 	navLabel,
@@ -51,6 +52,7 @@ export function ProjectSettingsDialog({
 	layer: ProjectSettingsDialogLayer;
 	covered?: boolean;
 	footer?: ReactNode;
+	saving?: boolean;
 	compact?: boolean;
 	projectLayout?: boolean;
 	navLabel?: string;
@@ -197,6 +199,12 @@ export function ProjectSettingsDialog({
 										)}
 									</Dialog.Title>
 									<Dialog.Description className="sr-only">{description ?? "Manage this project's settings."}</Dialog.Description>
+									{/* On narrow screens the sidebar sits above the form. Keep routine status in the fixed header. */}
+									{saving && (
+										<span className="ml-auto shrink-0 px-2 text-xs text-muted-foreground" role="status">
+											Saving…
+										</span>
+									)}
 									<CloseButton aria-label="Close settings" disabled={layer.cueBusy} onClick={layer.close} />
 								</DialogHeader>
 								<div

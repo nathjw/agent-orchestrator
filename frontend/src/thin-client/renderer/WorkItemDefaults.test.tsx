@@ -1,27 +1,19 @@
-import { type ReactNode, useEffect } from "react";
+import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RemoteProjectSettings } from "./ProjectSettings";
-import type { ProjectSettingsDialogLayer } from "../../renderer/components/ProjectSettingsDialog";
 import { WorkItemDefaults } from "./WorkItemDefaults";
 import { readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
 import type { WorkItemSettings } from "./WorkItemSettingsFields";
 
 vi.mock("../../renderer/components/ProjectSettingsForm", () => ({ ProjectSettingsForm: () => null }));
-vi.mock("../../renderer/components/ProjectSettingsDialog", () => ({
- ProjectSettingsDialog: ({ layer, footer }: { layer: ProjectSettingsDialogLayer; footer: ReactNode }) => <>
-  {layer.navItems.map(item => <button key={item.id} onClick={item.onSelect}>{item.label}</button>)}
-  {layer.body()}
-  {footer}
- </>,
-}));
 const mocks=vi.hoisted(()=>({get:vi.fn(),put:vi.fn(),host:vi.fn(),connected:true,state:vi.fn()}));
 vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
 vi.mock("../../renderer/hooks/useSettings",()=>({useSettings:()=>({settings:{generalAgents:[],defaultSessionMode:"chat"}})}));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({loadProjectAgentDefaults:async()=>({workerAgent:"codex",reviewerAgent:"codex"})}));
-vi.mock("../../renderer/lib/host-clients",()=>({clientForHost:(host:string)=>{mocks.host(host);return {GET:mocks.get,PUT:mocks.put};}}));
+vi.mock("../../renderer/lib/host-clients",()=>({labelForHost: () => "Fixture host", clientForHost:(host:string)=>{mocks.host(host);return {GET:mocks.get,PUT:mocks.put};}}));
 vi.mock("./WorkItemSettingsFields",()=>({WorkItemSettingsFields:({settings,setSettings,onValidityChange}:{settings:WorkItemSettings;setSettings:(update:(current:WorkItemSettings)=>WorkItemSettings)=>void;onValidityChange:(valid:boolean)=>void})=>{
  useEffect(()=>onValidityChange(true),[onValidityChange]);
  return <>
@@ -170,9 +162,13 @@ it("blocks the restart guard until edited project work item defaults finish savi
  expect(canRestart()).toBe(true);
  await user.click(toggle);
  expect(canRestart()).toBe(false);
- expect(screen.getByRole("status")).toHaveTextContent("Saving…");
+ const header = screen.getByRole("heading", { name: /Work items/ }).closest('[data-slot="dialog-header"]');
+ const status = screen.getByRole("status");
+ expect(status).toHaveTextContent("Saving…");
+ expect(header).toContainElement(status);
  await waitFor(() => expect(mocks.put).toHaveBeenCalledOnce());
  expect(canRestart()).toBe(false);
+ expect(header).toContainElement(screen.getByRole("status"));
  await act(async () => finish());
  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
  expect(canRestart()).toBe(true);
