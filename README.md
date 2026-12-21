@@ -1,97 +1,114 @@
-<p align="center">
-  <img src="frontend/assets/icon.png" alt="" width="88" height="88">
-</p>
-
 # Agent Orchestrator
 
-Manage coding agents on your Windows, Linux, and macOS hosts from one desktop. Agents keep working when you close the app.
+Manage coding agents across Windows, macOS and Linux from one desktop. Let Claude Code fix a bug while Codex plans a feature. Both keep working when you close the app.
 
-**Independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator)**. Unaffiliated with upstream. Credit to the original team and contributors.
+[Get started](#1-install-the-desktop) · [Supported agents](docs/harnesses.md) · [Updates](docs/release-install.md)
 
-- Run parallel tasks in separate Git worktrees.
-- Guide agents in chat or a terminal.
-- Queue tasks and limit spending.
-- Track pull requests through review and merge.
+![Trailhead project board showing agents at work, CI checks, pull requests awaiting review and a change ready to merge](docs/images/project-board.png)
+
+- **Work on the same repository in parallel.** Each task gets its own Git worktree.
+- **Guide agents** in chat or a terminal as they work.
+- **Queue tasks** with dependencies and [spending limits](docs/workflows.md#limit-spending).
+- **Track pull requests** through CI, agent review and optional [auto-merge](docs/workflows.md#review-and-merge).
 
 ## 1. Install the desktop
 
-**Windows x64** · PowerShell 7.4+
+Install the app on your computer. The **daemon** runs your agents on the same computer or a remote host. Both installers download the latest compatible stable release.
+
+<details>
+<summary><strong>Windows x64</strong> · PowerShell 7.4+</summary>
 
 ```powershell
 $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.ps1'
 & ([scriptblock]::Create($installer)) public
 ```
 
-**Linux x64 or macOS** · Bash, curl, Python 3.12+
+</details>
+
+<details>
+<summary><strong>macOS (Apple Silicon or Intel) or Linux x64</strong> · Bash, curl, Python 3.12+</summary>
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
+</details>
+
 ## 2. Install the daemon
 
-Run the command for your host as your regular user. It downloads and starts the latest
-compatible stable daemon. No repository checkout is needed. The host can be your
-desktop. Agents inherit your permissions. Keep upstream data separate.
-[Already installed?](docs/release-install.md)
+On the host where your code lives, install the daemon and enable pairing as your regular user. Agents inherit your permissions. If you also use the upstream app, keep its data separate.
 
-**Windows x64** · PowerShell 7+ and [Git for Windows](https://gitforwindows.org/)
+<details>
+<summary><strong>Windows x64</strong> · PowerShell 7+ and Git for Windows</summary>
 
-Run this in PowerShell. The daemon starts again at [sign-in](docs/windows-daemon.md).
+[Git for Windows](https://gitforwindows.org/) must be on your PATH. The daemon starts now and at [sign-in](docs/windows-daemon.md).
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.ps1'))) public
 ```
 
-Enable pairing on loopback in the same PowerShell window.
-
 ```powershell
 & "$HOME\.ao\local-host\ao.cmd" remote-host enable --loopback-only
 ```
 
-**macOS (Apple Silicon or Intel) and Linux (x64 or ARM64)** · Git, Bash, curl, Python 3.12+
+</details>
 
-On macOS, use a logged-in desktop session for the [LaunchAgent](docs/macos-daemon.md).
-Linux requires glibc 2.36+ and a systemd user session.
+<details>
+<summary><strong>macOS or Linux</strong> · Git, Bash, curl, Python 3.12+</summary>
 
-**Agent Sandbox VM** — In Agent Sandbox Desktop choose **Launch harness**,
-then **Launch** beside **orchestrator**. Select **Open in Agent Orchestrator
-Desktop** to pair and select the sandbox automatically. Keep the tunnel open
-while you work. You can skip the daemon install and manual pairing steps below.
-With the CLI, run `asb harness orchestrator` on the host and pair manually.
-On Apple silicon the guest uses the Linux ARM64 daemon.
+- [macOS](docs/macos-daemon.md) (Apple Silicon or Intel) requires a logged-in desktop session.
+- [Linux](docs/operations.md) (x64 or ARM64) requires glibc 2.36+ and a systemd user session.
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
 ```
 
-Enable pairing on loopback in the same terminal.
-
 ```sh
 ~/.ao/local-host/ao remote-host enable --loopback-only
 ```
 
-Keep the printed address and one-time pairing code.
+</details>
+
+<details>
+<summary><strong>Agent Sandbox VM</strong> · Automatic setup</summary>
+
+In Agent Sandbox Desktop, choose **Launch harness** → **Launch** beside **orchestrator** → **Open in Agent Orchestrator Desktop**. Keep the tunnel open and skip to [your first task](#start-your-first-task).
+
+From the CLI, run `asb harness orchestrator` on the host and pair manually.
+
+</details>
 
 ## 3. Pair and start a task
 
-**Same computer** — Use the printed address in the app.
+On the **same computer**, use the address printed by the pairing command.
 
-**Different computers** — On the desktop, replace `user@host` with your host login and the **last** `3011` with the printed port. Leave this running.
+<details>
+<summary><strong>Different computers</strong> · Connect over SSH</summary>
+
+On the desktop, replace `user@host` with your SSH login and the **last** `3011` with the printed port. Leave the tunnel running.
 
 ```sh
 ssh -N -L 3011:127.0.0.1:3011 user@host
 ```
 
-For SSH, use the **first** port in the app (`http://127.0.0.1:3011` here).
+Use the **first** port in the app (`http://127.0.0.1:3011` here).
 
-1. Open **Agent Orchestrator → Add remote host**. Enter a name, the address and the code. Click **Add host**.
-2. Host **⋮ → Host settings → Harnesses → Show all harnesses**. Install and sign in to [an agent](docs/harnesses.md).
-3. **Add project** → clone a repo or open a folder on the host.
-4. **New task** → choose your agent and ask “How do I run the tests?”
+</details>
+
+In Agent Orchestrator, select **Add remote host**. Enter a name, the address and the one-time code, then select **Add host**. The code expires in ten minutes.
+
+### Start your first task
+
+1. Open the host’s **⋮ → Host settings → Harnesses → Show all harnesses**. Choose [an agent](docs/harnesses.md), then install and sign in under **Account**.
+2. Select **Add project** to clone a repository or open a folder on the host.
+3. On the board, select **+ Task**, choose your agent and set **Task type** to **Planning**. Try asking “How do I run the tests in this project? List the commands without changing any files.”
+
+![New task with Planning selected and a question about running the project’s tests](docs/images/first-task.png)
+
+Follow up in chat. For tasks that change code, choose **Implementation**.
+
+[Tasks and reviews](docs/workflows.md) · [Install options and updates](docs/release-install.md) · [Development](docs/development.md) · [Issues](https://github.com/nathjw/agent-orchestrator/issues/new/choose) (public PRs closed) · [Report a security issue privately](SECURITY.md)
 
 ---
 
-[Tasks and reviews](docs/workflows.md) · [Install options and updates](docs/release-install.md) · [Host setup](docs/operations.md) · [Development](docs/development.md)
-
-[Issues](https://github.com/nathjw/agent-orchestrator/issues/new/choose) (public PRs closed) · [Report security issues privately](SECURITY.md) · [Apache 2.0](LICENSE) · [Acknowledgements](ACKNOWLEDGEMENTS.md)
+Agent Orchestrator is an independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator), unaffiliated with upstream. Thanks to the original team and contributors. [Acknowledgements](ACKNOWLEDGEMENTS.md) · [Apache 2.0](LICENSE)
