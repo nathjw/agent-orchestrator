@@ -179,8 +179,7 @@ export const boardAttentionZoneOrder: AttentionZone[] = ["working", "action", "p
  * Board lanes in delivery order: building -> validating -> in review ->
  * ready. The middle two are the same review-feedback loop seen from either
  * side: validating while AO turns it, in review while a person does.
- * `archive` is deliberately absent — terminated sessions render in the archive
- * sheet, not as a lane.
+ * The board appends the archive lane only when requested.
  */
 export const boardKanbanColumnOrder: KanbanColumn[] = [
 	"building",

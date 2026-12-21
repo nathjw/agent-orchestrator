@@ -1,10 +1,10 @@
-import { TaskGroupSpend } from "./TaskGroupSpend";
+import { TaskGroupSpend, useArchivedGroupSpend } from "./TaskGroupSpend";
 import { BoardGroupFilter } from "./BoardGroupFilter";
 import { groupRef, useTaskGroups } from "./TaskGroups";
 import { boardLifecycle, inTaskGroup, type BoardFilters } from "../lib/board-filters";
 import { taskTypeLabels, type TaskType } from "../hooks/useTaskTypes";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -60,6 +60,7 @@ import { AppMemoryIndicator, toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import {
+	BoardArchiveCard,
 	BoardSessionCardAdapter,
 	sessionsBoardLabels,
 } from "./SessionsBoardAdapters";
@@ -84,6 +85,8 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	const scopeKey = refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" });
 	const savedHideOnHold = useBoardViewStore((state) => state.hiddenOnHoldScopes.includes(scopeKey));
 	const setHideOnHold = useBoardViewStore((state) => state.setHideOnHold);
+	const showArchived = useBoardViewStore(state => state.showArchivedScopes.includes(scopeKey));
+	const setShowArchived = useBoardViewStore(state => state.setShowArchived);
 	const filters = routeFilters ?? (localFilters?.scope === scopeKey ? localFilters.value : {});
 	// Visiting the held count temporarily reveals those cards. Returning to
 	// the full group respects the saved project preference.
@@ -95,16 +98,30 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	// Remount the grid when changing filters so React detaches the outgoing
 	// refs before Chromium clamps the offsets of newly shortened lanes.
 	const gridKey = JSON.stringify([scopeKey, filters.group, filters.taskType, filters.lifecycle, hideOnHold]);
+	// Reveal the new lane on narrow windows only on an explicit opt-in.
+	const revealArchive = useRef(false);
+	const archiveLane = useRef<HTMLDivElement | null>(null);
 	const scrollRefs = useMemo(() => {
 		const ref = (lane: string) => (node: HTMLDivElement | null) => {
 			if (!node) return;
 			const key = ["board-scroll", gridKey, lane];
 			const axis = lane === "horizontal" ? "scrollLeft" : "scrollTop";
 			node[axis] = queryClient.getQueryData<number>(key) ?? 0;
-			return () => { queryClient.setQueryData(key, node[axis]); };
+			if (lane === "archive") archiveLane.current = node;
+			return () => {
+				if (lane === "archive") archiveLane.current = null;
+				queryClient.setQueryData(key, node[axis]);
+			};
 		};
-		return Object.fromEntries(["horizontal", ...boardKanbanColumnOrder].map(lane => [lane, ref(lane)]));
+		return Object.fromEntries(["horizontal", ...boardKanbanColumnOrder, "archive"].map(lane => [lane, ref(lane)]));
 	}, [queryClient, gridKey]);
+	// The route can clear the lifecycle in a separate commit. Wait for that
+	// grid's refs to restore both axes before revealing the populated lane.
+	useLayoutEffect(() => {
+		if (!revealArchive.current || !showArchived || filters.lifecycle || !archiveLane.current) return;
+		revealArchive.current = false;
+		archiveLane.current.scrollIntoView({ block: "nearest", inline: "end" });
+	}, [showArchived, filters.lifecycle]);
 	const catalog = useTaskGroups(hostId ?? "", projectId ?? "", connected);
 	const groups = catalog.data;
 	const groupNames = new Map(groups?.map(group => [group.id, group.name]));
@@ -113,6 +130,9 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	// in review -> ready. The middle two are one review-feedback loop, split by
 	// whose turn it is.
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column));
+	if (showArchived) columns.push({
+		...getKanbanColumnView("archive"), label: "Archived", titleClassName: "text-muted-foreground",
+	});
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
@@ -159,18 +179,31 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	const setOrchestratorStartupError = useUiStore((state) => state.setOrchestratorStartupError);
 	const health = workspace ? orchestratorHealth(workspace, isProjectRestarting) : { state: "ok" as const };
 	const members = sessions.filter(session => inTaskGroup(session, filters.group));
-	const archivedCount = members.filter(isArchivedSession).length;
+	const archivedSessions = members.filter(isArchivedSession);
+	const archivedCount = archivedSessions.length;
 	const activeSessions = members.filter(session => !isArchivedSession(session));
 	const selectedType = filters.taskType ?? "all";
+	const matchesType = (session: WorkspaceSession) =>
+		selectedType === "all" || (session.taskType ?? "implementation") === selectedType;
 	const boardSessions = activeSessions.filter(session =>
 		(!hideOnHold || session.taskLifecycle !== "on_hold") &&
 		(!filters.lifecycle || boardLifecycle(session) === filters.lifecycle) &&
-		(selectedType === "all" || (session.taskType ?? "implementation") === selectedType),
+		matchesType(session),
 	).map((session) =>
 		session.status === "no_signal" || session.displayStatus === "No signal"
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
 	);
+	// Archived tasks have their own lifecycle, outside the current group counts.
+	if (showArchived && !filters.lifecycle) {
+		for (const session of archivedSessions) {
+			if (matchesType(session)) boardSessions.push({
+				...session, kanbanColumn: "archive", displayStatus: "Terminated",
+			});
+		}
+	}
+	const archivedSpend = useArchivedGroupSpend(hostId, projectId, filters.group,
+		connected && boardSessions.some(session => session.kanbanColumn === "archive"));
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -293,6 +326,14 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 			}} />
 			Hide on-hold tasks
 		</label>
+		<label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs">
+			<Checkbox checked={showArchived} onCheckedChange={checked => {
+				revealArchive.current = checked === true;
+				if (checked && filters.lifecycle) changeFilters({ ...filters, lifecycle: undefined });
+				setShowArchived(scopeKey, checked === true);
+			}} />
+			Show archived tasks
+		</label>
 		<select aria-label="Filter by task type" className="h-7 max-w-full rounded-md border border-border bg-background px-2 text-xs text-foreground" value={selectedType} onChange={event => changeFilters({ ...filters, taskType: event.target.value === "all" ? undefined : event.target.value as TaskType })}>
 			<option value="all">All task types</option>
 			{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -317,7 +358,8 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 			/>
 			{showGroupFilters &&
 				<BoardGroupFilter groups={groups} filters={filters} sessions={activeSessions}
-					empty={activeSessions.length > 0 && boardSessions.length === 0}
+					hasTasks={activeSessions.length > 0 || (showArchived && hasArchive)}
+					empty={boardSessions.length === 0}
 					loading={catalog.isLoading} failed={catalog.isError}
 					retry={connected ? () => void catalog.refetch() : undefined}
 					change={changeFilters} archive={archiveButton}
@@ -387,18 +429,23 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 						scrollRefs={scrollRefs}
 						key={gridKey}
 						labels={sessionsBoardLabels}
-						renderSessionCard={(session) => (
-							<BoardSessionCardAdapter
-								groupName={filters.group === undefined && session.taskGroupId ? groupNames.get(session.taskGroupId) : undefined}
+						renderSessionCard={(session) => {
+							const groupName = filters.group === undefined && session.taskGroupId ? groupNames.get(session.taskGroupId) : undefined;
+							const onOpen = () => openSession(session);
+							if (session.kanbanColumn === "archive") {
+								return <BoardArchiveCard session={session} groupName={groupName} onOpen={onOpen} spend={archivedSpend(session.id)} />;
+							}
+							return <BoardSessionCardAdapter
+								groupName={groupName}
 								memory={memoryBySession?.get(session.id)}
 								memoryTone={chipToneOf(session)}
-								onOpen={() => openSession(session)}
+								onOpen={onOpen}
 								onOpenArtifact={(path) => openSessionArtifact(session, path)}
 								onOpenArtifacts={() => openSessionArtifacts(session)}
 								onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}
 								session={session}
-							/>
-						)}
+							/>;
+						}}
 						sessions={boardSessions}
 					/>
 				)}

@@ -7,6 +7,7 @@ const otherScope = refKey({ host: "box-b", id: "shared" });
 
 beforeEach(() => {
 	window.localStorage.removeItem(storageKey);
+	window.localStorage.removeItem("ao.board.show-archived-scopes");
 	vi.resetModules();
 });
 
@@ -40,4 +41,19 @@ it("keeps the toggle usable when storage is unavailable", async () => {
 	expect(useBoardViewStore.getState().hiddenOnHoldScopes).toEqual([scope]);
 	useBoardViewStore.getState().setHideOnHold(scope, false);
 	expect(useBoardViewStore.getState().hiddenOnHoldScopes).toEqual([]);
+});
+
+it("opts in to archived tasks per board independently of hiding held tasks", async () => {
+	let { useBoardViewStore } = await import("./board-view-store");
+	expect(useBoardViewStore.getState().showArchivedScopes).toEqual([]);
+	useBoardViewStore.getState().setShowArchived(scope, true);
+	useBoardViewStore.getState().setHideOnHold(otherScope, true);
+	vi.resetModules();
+	({ useBoardViewStore } = await import("./board-view-store"));
+	expect(useBoardViewStore.getState().showArchivedScopes).toEqual([scope]);
+	useBoardViewStore.getState().setShowArchived(scope, false);
+	vi.resetModules();
+	({ useBoardViewStore } = await import("./board-view-store"));
+	expect(useBoardViewStore.getState().showArchivedScopes).toEqual([]);
+	expect(useBoardViewStore.getState().hiddenOnHoldScopes).toEqual([otherScope]);
 });

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useBoardViewStore } from "../stores/board-view-store";
@@ -127,7 +127,7 @@ function renderBoard(hostId: string, client = new QueryClient({ defaultOptions: 
 
 beforeEach(() => {
 	window.localStorage.removeItem("ao.board.hidden-on-hold-scopes");
-	useBoardViewStore.setState({ hiddenOnHoldScopes: [] });
+	useBoardViewStore.setState({ hiddenOnHoldScopes: [], showArchivedScopes: [] });
 	for (const mock of [mocks.navigate, mocks.localGet, mocks.localPost, mocks.remoteGet, mocks.remotePost,
 		mocks.requestNewTask, mocks.openRemoteProjectSettings, mocks.retryRemoteHosts]) mock.mockReset();
 	mocks.connected = ["box-a", "box-b"];
@@ -533,4 +533,108 @@ it("distinguishes missing reports, delayed usage, failures and empty groups", as
 	await client.invalidateQueries({ queryKey: ["task-group-costs", "box-a"] });
 	expect(await screen.findByText("Group spend · Unavailable")).toBeVisible();
 	expect(screen.queryByText(/\$0.00/)).toBeNull();
+});
+
+it("opts in to a rightmost archive lane scoped to the project, group and task type", async () => {
+	mocks.remoteGet.mockImplementation(async (_host, path) => {
+		if (path === "/api/v1/usage/tasks") return { data: { tasks: [{ sessionId: "history", agents: 2, cost: 8 }] } };
+		if (path.endsWith("/costs")) return { data: { projectId: "shared", groups: [{
+			groupId: "csv", taskCount: 1, reportedCostUsd: 5, tasks: [{ taskId: "history", archived: true, reportedCostUsd: 5 }],
+		}] } };
+		return { data: { prs: [] } };
+	});
+	const { showHost } = groupedBoard();
+	const toggle = () => screen.getByRole("checkbox", { name: "Show archived tasks" });
+	const lane = () => screen.getByRole("region", { name: "Archived sessions" });
+	const select = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+	expect(toggle()).not.toBeChecked();
+	expect(screen.getAllByTestId("board-column")).toHaveLength(4);
+	expect(screen.queryByText("CSV history")).toBeNull();
+	fireEvent.click(toggle());
+	expect(screen.getAllByTestId("board-column").at(-1)).toBe(lane());
+	expect(within(lane()).getByText("Export CSV")).toBeVisible();
+	expect(within(lane()).getByText("Other history")).toBeVisible();
+	expect(await within(lane()).findByText("≈$8.00")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Archive Other history" })).toBeNull();
+	expect(mocks.remoteGet.mock.calls.some(([, , args]) => args?.params?.path?.sessionId === "history")).toBe(false);
+	select("Filter by task group", "id:csv");
+	expect(screen.getByRole("button", { name: "Active (2)" })).toBeVisible();
+	expect(screen.queryByText("Other history")).toBeNull();
+	expect(await within(lane()).findByText("$5.00")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Active (2)" }));
+	expect(screen.queryByText("CSV history")).toBeNull();
+	fireEvent.click(toggle());
+	fireEvent.click(toggle());
+	expect(screen.getByRole("button", { name: "Active (2)" })).toHaveAttribute("aria-pressed", "false");
+	fireEvent.click(within(lane()).getByRole("button", { name: "CSV history" }));
+	expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+		params: { hostId: "box-a", projectId: "shared", sessionId: "history" },
+	}));
+	select("Filter by task type", "planning");
+	expect(within(lane()).queryByText("CSV history")).toBeNull();
+	select("Filter by task type", "all");
+	select("Filter by task group", "none");
+	expect(within(lane()).getByText("Other history")).toBeVisible();
+	expect(screen.queryByText("CSV history")).toBeNull();
+	showHost("box-b");
+	expect(toggle()).not.toBeChecked();
+	showHost("box-a");
+	expect(toggle()).toBeChecked();
+	fireEvent.click(toggle());
+	expect(screen.getAllByTestId("board-column")).toHaveLength(4);
+	expect(screen.queryByText("Other history")).toBeNull();
+	expect(mocks.remotePost).not.toHaveBeenCalled();
+});
+
+it("shows an archive-only group without counting helpers or treating missing reports as zero", async () => {
+	mocks.workspaces["box-a"].sessions = [
+		{ ...worker("box-a", "Prototype"), taskGroupId: "csv", kanbanColumn: "archive" },
+		{ ...worker("box-a", "Helper", "terminated"), id: "child", taskParentId: "worker-1", taskGroupId: "csv" },
+	];
+	mocks.remoteGet.mockResolvedValue({ data: { projectId: "shared", groups: [{
+		id: "csv", groupId: "csv", projectId: "shared", name: "Export CSV", taskCount: 1, tasks: [{ taskId: "worker-1", archived: true }],
+	}] } });
+	renderBoard("box-a");
+	await screen.findByRole("option", { name: "Export CSV" });
+	fireEvent.change(screen.getByLabelText("Filter by task group"), { target: { value: "id:csv" } });
+	expect(screen.getByText("No current tasks in this group")).toBeVisible();
+	fireEvent.click(screen.getByRole("checkbox", { name: "Show archived tasks" }));
+	expect(screen.queryByText("No current tasks in this group")).toBeNull();
+	expect(screen.getByText("Prototype")).toBeVisible();
+	expect(screen.queryByText("Helper")).toBeNull();
+	expect(await screen.findByText("No reported USD")).toBeVisible();
+});
+
+it.each(["local", "routed"])("reveals the populated archive after restoring the %s group grid", (mode) => {
+	const { client, rerender } = groupedBoard();
+	const onFiltersChange = vi.fn();
+	const routed = (lifecycle?: "active") => <QueryClientProvider client={client}>
+		<TooltipProvider>
+			<SessionsBoard hostId="box-a" projectId="shared" filters={{ group: "csv", lifecycle }} onFiltersChange={onFiltersChange} />
+		</TooltipProvider>
+	</QueryClientProvider>;
+	if (mode === "routed") rerender(routed("active"));
+	else {
+		fireEvent.change(screen.getByLabelText("Filter by task group"), { target: { value: "id:csv" } });
+		fireEvent.click(screen.getByRole("button", { name: "Active (2)" }));
+	}
+	const viewport = () => screen.getByTestId("board-horizontal-scroll");
+	expect(viewport().scrollLeft).toBe(0);
+	// Emulate a narrow viewport so later scroll restoration can undo the reveal.
+	const reveal = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+		const board = this.closest<HTMLElement>('[data-testid="board-horizontal-scroll"]');
+		if (board && this.closest('[data-column="archive"]')) board.scrollLeft = 420;
+	});
+	try {
+		fireEvent.click(screen.getByRole("checkbox", { name: "Show archived tasks" }));
+		if (mode === "routed") {
+			expect(onFiltersChange).toHaveBeenCalledWith({ group: "csv", lifecycle: undefined });
+			expect(viewport().scrollLeft).toBe(0);
+			rerender(routed());
+		}
+		expect(screen.getByText("CSV history")).toBeVisible();
+		expect(viewport().scrollLeft).toBe(420);
+	} finally {
+		reveal.mockRestore();
+	}
 });
