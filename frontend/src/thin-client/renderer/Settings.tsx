@@ -39,7 +39,7 @@ export function ThinSettings({ hosts, navigation, onSaved }: { hosts: DaemonHost
 					{ id: "hosts", label: "Remote hosts", icon: Server, active: remoteHosts, onSelect: () => select("remoteHosts") },
 					{ id: "clientUpdates", label: "Client updates", icon: Monitor, active: clientUpdates, onSelect: () => select("clientUpdates") },
 				],
-				body: () => clientUpdates ? <ClientUpdateControls /> : remoteHosts ? <HostsForm hosts={hosts} navigation={navigation} onSaved={onSaved} embedded /> : (
+				body: () => clientUpdates ? <ClientUpdateControls /> : remoteHosts ? <HostsForm hosts={hosts} navigation={navigation} onSaved={onSaved} /> : (
 					<div className="space-y-5">
 						<div className="flex items-center justify-between gap-3"><span className="text-sm">Chat width</span><ChatWidthPicker /></div>
 						<div className="flex items-center justify-between gap-3">

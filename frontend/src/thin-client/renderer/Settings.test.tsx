@@ -44,16 +44,71 @@ it("pairs a host in the dialog and keeps host settings available after saving", 
 	await user.click(screen.getByRole("button", { name: "Remote hosts" }));
 	const dialog = screen.getByRole("dialog", { name: "Remote hosts" });
 	expect(within(dialog).getAllByRole("heading")).toHaveLength(1);
-	await user.type(within(dialog).getByLabelText("Name", { exact: true }), "ASB");
-	await user.type(within(dialog).getByLabelText("Address"), "http://127.0.0.1:3011");
-	await user.type(within(dialog).getByLabelText("Pairing code or password"), "fixture-credential");
-	await user.click(within(dialog).getByRole("button", { name: "Add host" }));
+	const trigger = within(dialog).getByRole("button", { name: "Add host" });
+	expect(within(dialog).queryByRole("textbox")).toBeNull();
+	await user.click(trigger);
+	const editor = within(screen.getByRole("dialog", { name: "Add remote host" }));
+	expect(editor.getByLabelText("Name")).toHaveFocus();
+	await user.keyboard("ASB");
+	await user.type(editor.getByLabelText("Address"), "http://127.0.0.1:3011");
+	await user.type(editor.getByLabelText("Pairing code or password"), "fixture-credential");
+	await user.click(editor.getByRole("button", { name: "Add host" }));
 	await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
 	expect(add).toHaveBeenCalledWith({ label: "ASB", url: "http://127.0.0.1:3011", password: "fixture-credential" });
 	expect(dialog).toBeVisible();
-	expect(within(dialog).getByLabelText("Name", { exact: true })).toHaveValue("");
+	await waitFor(() => expect(trigger).toHaveFocus());
+	expect(screen.queryByLabelText("Name")).toBeNull();
 	await user.click(within(dialog).getByRole("button", { name: "Appearance" }));
 	expect(screen.getByRole("dialog", { name: "Appearance" })).toBeVisible();
+});
+
+it("edits only the selected host and drops the draft and credential on Escape or Cancel", async () => {
+	useUiStore.getState().openGlobalSettings("remoteHosts");
+	const update = vi.spyOn(aoBridge.remotes, "update").mockResolvedValue("online");
+	const url = "http://localhost:3012";
+	const { user, onSaved } = setup([
+		{ hostId: "host-a", label: "ASB", url: "http://127.0.0.1:3011", status: "connected" },
+		{ hostId: "host-b", label: "Mini", url, status: "offline" },
+	]);
+	const edit = screen.getByRole("button", { name: "Edit Mini" });
+	expect(screen.queryByLabelText("Name")).toBeNull();
+	await user.click(edit);
+	expect(screen.getByRole("dialog", { name: "Edit Mini" })).toBeVisible();
+	expect(screen.getByLabelText("Name")).toHaveFocus();
+	expect(screen.getByLabelText("Address")).toHaveValue(url);
+	await user.type(screen.getByLabelText(/New pairing/), "discarded");
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(edit).toHaveFocus());
+	await user.click(edit);
+	expect(screen.getByLabelText(/New pairing/)).toHaveValue("");
+	await user.clear(screen.getByLabelText("Name"));
+	await user.click(screen.getByRole("button", { name: "Cancel" }));
+	await waitFor(() => expect(edit).toHaveFocus());
+	expect(update).not.toHaveBeenCalled();
+
+	await user.click(edit);
+	expect(screen.getByLabelText("Name")).toHaveValue("Mini");
+	await user.clear(screen.getByLabelText("Address"));
+	await user.keyboard("http://localhost:3013{Enter}");
+	await waitFor(() => expect(edit).toHaveFocus());
+	expect(update).toHaveBeenCalledWith(url, { label: "Mini", url: "http://localhost:3013" });
+	expect(onSaved).toHaveBeenCalledOnce();
+});
+
+it("keeps Forget in the host menu and confirms the selected host before removal", async () => {
+	useUiStore.getState().openGlobalSettings("remoteHosts");
+	const remove = vi.spyOn(aoBridge.remotes, "remove").mockResolvedValue(undefined);
+	const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+	const url = "http://localhost:3012";
+	const { user } = setup([{ hostId: "host-b", label: "Mini", url, status: "offline" }]);
+	for (const count of [0, 1]) {
+		await user.click(screen.getByRole("button", { name: "Actions for Mini" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Forget host" }));
+		expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Forget Mini?"));
+		expect(remove).toHaveBeenCalledTimes(count);
+	}
+	expect(remove).toHaveBeenCalledWith(url);
+	expect(screen.getByRole("dialog", { name: "Remote hosts" })).toBeVisible();
 });
 
 it("opens Remote hosts directly for offline hosts and returns to covered project settings on close", async () => {
@@ -61,7 +116,7 @@ it("opens Remote hosts directly for offline hosts and returns to covered project
 	useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true });
 	const { user } = setup([{ hostId: "host-a", label: "ASB", url: "http://127.0.0.1:3011", status: "offline" }]);
 	expect(screen.getByRole("dialog", { name: "Remote hosts" })).toHaveTextContent("offline");
-	expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Edit ASB" })).toBeEnabled();
 	await user.click(screen.getByRole("button", { name: "Appearance" }));
 	await user.click(screen.getByRole("button", { name: "Close settings" }));
 	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "project", projectId: "project-a", hostId: "host-a" });
