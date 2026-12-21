@@ -6,7 +6,7 @@ import type { ThinClientHosts } from "./hosts";
 export function sandboxLink(value: unknown): string | undefined {
 	if (typeof value !== "string") return;
 	const match = /^ao:\/\/sandbox\/([1-9]\d{0,4})\/[a-f0-9]{64}$/.exec(value);
-	if (match && Number(match[1]) <= 65535) return value;
+	return match && Number(match[1]) <= 65535 ? value : undefined;
 }
 
 async function redeem(link: string) {

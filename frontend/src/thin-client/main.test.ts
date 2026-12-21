@@ -10,7 +10,7 @@ const devIcon = join(__dirname, "../../assets/icon.png");
 
 const mocks = vi.hoisted(() => {
 	const frame = { url: "app://renderer/thin-client.html" };
-	const webContents = { mainFrame: frame, setWindowOpenHandler: vi.fn(), on: vi.fn(), isFocused: vi.fn(() => true), paste: vi.fn() };
+	const webContents = { send: vi.fn(), mainFrame: frame, setWindowOpenHandler: vi.fn(), on: vi.fn(), isFocused: vi.fn(() => true), paste: vi.fn() };
 	return {
 		frame,
 		webContents,
@@ -413,7 +413,11 @@ it("quits a duplicate managed desktop before Electron initializes the shared pro
 	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
 	mocks.appState.isPackaged = true;
 	mocks.lock.mockReturnValue(false);
+	const link = "ao://sandbox/12345/" + "a".repeat(64);
+	vi.stubEnv("AO_SANDBOX_LINK", link);
 	await import("./main");
+	expect(mocks.lock).toHaveBeenCalledWith({ sandboxLink: link });
+	expect(process.env.AO_SANDBOX_LINK).toBeUndefined();
 	expect(mocks.quit).toHaveBeenCalledOnce();
 	expect(mocks.whenReady).not.toHaveBeenCalled();
 	expect(mocks.preferences).not.toHaveBeenCalled();
@@ -566,5 +570,35 @@ it("never exposes a trial whose protected drafts could not be restored, even if 
 		vi.restoreAllMocks();
 		if (resources) Object.defineProperty(process, "resourcesPath", resources);
 		else delete (process as { resourcesPath?: string }).resourcesPath;
+	}
+});
+
+it("opens startup and second-instance links after renderer readiness without forwarding credentials", async () => {
+	directory = await mkdtemp(join(tmpdir(), "ao-sandbox-"));
+	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
+	mocks.appState.isPackaged = true;
+	const link = "ao://sandbox/12345/" + "b".repeat(64);
+	vi.stubEnv("AO_SANDBOX_LINK", link);
+	const open = vi.spyOn(await import("./sandbox-link"), "openSandboxLink").mockResolvedValue({hostId:"demo"});
+	const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+	Object.defineProperty(process, "resourcesPath", { configurable: true, value: directory });
+	try {
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+		const relaunch = mocks.appOn.mock.calls.find(([name]) => name === "second-instance")![1];
+		expect(open).not.toHaveBeenCalled();
+		await mocks.handlers.get("thin:update:ready")!({ sender: mocks.webContents, senderFrame: mocks.frame });
+		await vi.waitFor(() => expect(mocks.webContents.send).toHaveBeenCalledWith("thin:hosts:opened", {hostId:"demo"}));
+		relaunch(null, [link], "", {sandboxLink:"https://example.org"});
+		expect(open).toHaveBeenCalledOnce();
+		relaunch(null, [], "", {sandboxLink:link});
+		await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+		expect(mocks.focus).toHaveBeenCalled();
+	} finally {
+		if (resources) Object.defineProperty(process, "resourcesPath", resources);
+		else delete (process as { resourcesPath?: string }).resourcesPath;
+		open.mockRestore();
 	}
 });

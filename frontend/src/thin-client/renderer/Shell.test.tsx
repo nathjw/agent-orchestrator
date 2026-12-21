@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { useUiStore } from "../../renderer/stores/ui-store";
+import { aoBridge } from "../../renderer/lib/bridge";
 import { ThinShell } from "./Shell";
 import { saveWorkItemDefaults, readWorkItemDefaults } from "./work-item-defaults";
 import type { WorkspaceSummary } from "../../renderer/types/workspace";
@@ -263,4 +264,17 @@ it("prepares disabled project models before opening the requested group draft on
 			hostId: "host-b", projectId: "project-b", ...groupDraft,
 		} },
 	}));
+});
+
+it("selects the linked host through normal shell navigation and reports rejected links", async () => {
+	const subscription = vi.spyOn(aoBridge.remotes,"onSandboxHost").mockImplementation(() => () => {});
+	try {
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+		const receive = subscription.mock.calls.at(-1)![0];
+		act(() => receive({error:"Pairing code rejected"}));
+		expect(screen.getByRole("alert")).toHaveTextContent("Pairing code rejected");
+		act(() => receive({hostId:"host-b"}));
+		expect(defaultsMocks.navigate).toHaveBeenCalledWith({to:"/", search:{}});
+		expect(screen.queryByText("Pairing code rejected")).not.toBeInTheDocument();
+	} finally { subscription.mockRestore(); }
 });

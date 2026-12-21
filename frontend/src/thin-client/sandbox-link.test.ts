@@ -17,7 +17,7 @@ it("redeems a bounded handoff and returns only the selected host ID", async () =
 	const data = {sandbox:"demo",port:3011,code:"one-use"};
 	const server = createServer((req, res) => {
 		if (req.headers.authorization !== "Bearer " + key || req.url !== "/sandbox")
-			return res.writeHead(403).end();
+			return void res.writeHead(403).end();
 		res.end(JSON.stringify(data));
 	});
 	server.listen(0, "127.0.0.1");

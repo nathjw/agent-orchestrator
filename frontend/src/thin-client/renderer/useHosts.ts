@@ -25,8 +25,13 @@ export function useHosts() {
 	const [error, setError] = useState("");
 	const generation = useRef(0);
 	const refreshing = useRef(false);
-	const refresh = useCallback(async () => {
-		if (refreshing.current) return;
+	const queued = useRef(false);
+	const refresh = useCallback(async function runRefresh(): Promise<void> {
+		// A handoff can arrive after the saved-list read of an in-flight refresh.
+		if (refreshing.current) {
+			queued.current = true;
+			return;
+		}
 		refreshing.current = true;
 		const current = ++generation.current;
 		try {
@@ -83,6 +88,10 @@ export function useHosts() {
 			}
 		} finally {
 			refreshing.current = false;
+			if (queued.current) {
+				queued.current = false;
+				void runRefresh();
+			}
 		}
 	}, []);
 	useEffect(() => {
@@ -96,6 +105,7 @@ export function useHosts() {
 		document.addEventListener("visibilitychange", update);
 		window.addEventListener(HOST_CHECK_EVENT, update);
 		return () => {
+			queued.current = false;
 			generation.current++;
 			clearInterval(timer);
 			window.removeEventListener(HOSTS_CHANGED, update);

@@ -13,6 +13,20 @@ The thin desktop never launches or manages a daemon, harness, interactive shell,
 
 Cloud accounts, telemetry exporters, public-tunnel setup, original desktop automation and upstream auto-update behavior are excluded from this fork.
 
+## Agent Sandbox handoff
+
+The managed launcher accepts a single-use `ao://sandbox/<port>/<key>` reference
+through `AO_SANDBOX_LINK`. There is no browser protocol registration. A second
+instance forwards the reference to the active desktop using the profile lock.
+Electron main redeems it directly on IPv4 loopback. The response contains the
+sandbox name, forwarded port and pairing code. Only a host ID or a fixed error
+message reaches the renderer.
+
+A saved address must match the daemon identity before its device token can be
+used. A new address requires pairing and preserves the label of a previously
+paired identity. A different identity at an occupied address cannot replace
+the saved connection through a link.
+
 ## Managed desktop updates
 
 Only the packaged client launched from the active managed release can update
