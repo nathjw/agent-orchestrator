@@ -71,6 +71,7 @@ import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { useLatestCallback } from "../hooks/useStable";
 import { useFilesPreview } from "../hooks/useFilesPreview";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { SessionFileTab } from "./SessionFileTabs";
@@ -1116,7 +1117,10 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const transitionInspectorView = useCallback(
 		(next: InspectorView) => {
-			if (next === inspectorView) return;
+			if (next === inspectorView) {
+				if (next === "artifacts") setArtifactsUnseen(uiSessionId, false);
+				return;
+			}
 			const nextSizing = inspectorSizing(next);
 			if (!sizingGeometryEqual(sizing, nextSizing)) prepareWorkspaceProfile(nextSizing);
 			setInspectorViewForSession(uiSessionId, next);
@@ -1126,6 +1130,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			prepareWorkspaceProfile,
 			uiSessionId,
 			setInspectorViewForSession,
+			setArtifactsUnseen,
 			sizing,
 		],
 	);
@@ -1897,13 +1902,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		[artifactOwnerId, openArtifactForOwner],
 	);
 
-	// Newly registered artifacts open unless Files is in use; then badge Artifacts.
-	// A remote host's session can first show what the sidebar kept from an
-	// earlier read, which can predate artifacts registered since. Fresh data is
-	// authoritative at once; stale data is refetched on mount, and until that
-	// read lands the baseline keeps absorbing what it sees.
-	// A local session whose listing failed reads as having none; the next good
-	// read can then open an existing artifact, which is harmless.
+	// The toast keeps the original owner and path, but the user may change
+	// tabs or agents before clicking Open.
+	const openFromArtifactToast = useLatestCallback(openArtifactForOwner);
+
+	// The sidebar can supply a stale list on entry. Absorb the initial
+	// refetch into each owner's baseline before announcing registrations.
 	const registeredArtifactsBaselineRef = useRef<{
 		taskKey: string;
 		owners: Map<string, { keys: Set<string>; settled: boolean }>;
@@ -1945,29 +1949,16 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			}
 		}
 		if (added.length === 0 || terminated) return;
-		const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
-		const inspector = inspectorSessions[uiSessionId];
-		// Keep an in-progress agent form or another owner's transcript. The
-		// notification explicitly selects its owner when the reader opens it.
-		const busy = creatingTaskAgent || filesPoppedOut
-			|| Boolean(isInspectorOpen && inspector?.view === "files")
-			|| added.some(entry => entry.ownerId !== artifactOwnerId);
 		const newest = added.reduce((latest, entry) => ((Date.parse(entry.file.updatedAt) || 0) > (Date.parse(latest.file.updatedAt) || 0) ? entry : latest));
-		const open = () => openArtifactForOwner({ path: newest.file.path }, newest.ownerId);
-		if (busy) {
-			setArtifactsUnseen(uiSessionId, true);
-			showGlobalToast(`New artifact: ${newest.file.name}`, undefined, {
-				tone: "info",
-				dedupeKey: `artifact-registered:${uiSessionId}`,
-				action: { label: "Open", run: open },
-			});
-			return;
-		}
-		open();
-	}, [agentArtifactsUnsettled, agentSessions, artifactOwnerId, artifactFiles, artifactListUnsettled, creatingTaskAgent, filesPoppedOut, hasInspector, openArtifactForOwner, sessionId, setArtifactsUnseen, showGlobalToast, terminated, uiSessionId]);
+		setArtifactsUnseen(uiSessionId, true);
+		showGlobalToast(`New artifact: ${newest.file.name}`, undefined, {
+			tone: "info",
+			dedupeKey: `artifact-registered:${uiSessionId}`,
+			action: { label: "Open", run: () => openFromArtifactToast({ path: newest.file.path }, newest.ownerId) },
+		});
+	}, [agentArtifactsUnsettled, agentSessions, artifactFiles, artifactListUnsettled, hasInspector, openFromArtifactToast, sessionId, setArtifactsUnseen, showGlobalToast, terminated, uiSessionId]);
 
-	// The toast's Open writes this session's inspector state through its own
-	// closure, so it must not outlive the session it was raised for.
+	// A toast must not open its artifact in a different session.
 	useEffect(() => () => {
 		const dedupeKey = `artifact-registered:${uiSessionId}`;
 		const { dismissGlobalToast, globalToasts } = useUiStore.getState();

@@ -203,7 +203,6 @@ export const SessionInspector = memo(function SessionInspector({
 		if (session) useUiStore.getState().consumeInspectorResultsRequest(sessionUiKey(session.id, hostId), key);
 	}, [session?.id, hostId]);
 	const hasResults = resultWorkflow.data?.planningResults?.some((result) => result.references.length > 0) ?? false;
-	// Badge the Artifacts tab when an artifact was registered while Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.artifactsUnseen) : false,
 	);

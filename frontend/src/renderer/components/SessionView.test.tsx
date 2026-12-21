@@ -10,6 +10,8 @@ import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, withi
 import userEvent from "@testing-library/user-event";
 import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/pr-tabs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GlobalToast } from "./GlobalToast";
+import { ProjectSettingsDialog } from "./ProjectSettingsDialog";
 import { SessionView } from "./SessionView";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { useFilesTopbarHost } from "./files-topbar-host";
@@ -4261,22 +4263,68 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("opens a newly registered artifact of any file type in the Artifacts view", async () => {
+	function artifactToast(key: string) {
+		return useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${key}`);
+	}
+
+	it.each(["chart.png", "data.parquet"])("keeps Project Settings focused and the inspector closed when %s arrives", async (name) => {
+		const user = userEvent.setup();
 		const worker = workerSession("sess-1");
-		worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
+		worker.artifactFiles = [];
+		const ui = (settings: boolean) => <>
+			<SessionView sessionId={worker.id} />
+			<GlobalToast />
+			{settings && <ProjectSettingsDialog layer={{
+				title: "Agents", cueBusy: false, isBodyReady: true, close: vi.fn(), navItems: [],
+				navigation: { canGoBack: false, canGoForward: false, back: vi.fn(), forward: vi.fn() },
+				body: () => <input aria-label="General agent name" />,
+			}} />}
+		</>;
 		try {
-			const view = render(<SessionView sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("artifacts");
+			useUiStore.getState().setInspectorOpen(false);
+			const view = render(ui(true));
+			const field = screen.getByRole("textbox", { name: "General agent name" });
+			await user.type(field, "Cross");
+			worker.artifactFiles = [{ id: "new", kind: "file", name, path: `out/${name}`, size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
+			view.rerender(ui(true));
 
-			worker.artifactFiles = [
-				...worker.artifactFiles,
-				{ id: "a2", kind: "file", name: "data.parquet", path: "data.parquet", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true },
-			];
-			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(field).toHaveFocus();
+			await user.keyboard(" check");
+			expect(field).toHaveValue("Cross check");
+			expect(inspectorOpen()).toBe(false);
+			expect(useUiStore.getState().inspectorSessions[worker.id]).toMatchObject({ view: "summary", artifactsUnseen: true });
+			expect(screen.getByText(`New artifact: ${name}`)).toBeInTheDocument();
 
-			expect(await screen.findByText("selected data.parquet")).toBeInTheDocument();
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
+			view.rerender(ui(false));
+			expect(inspectorOpen()).toBe(false);
+			expect(useUiStore.getState().inspectorSessions[worker.id]?.view).toBe("summary");
+			await user.click(screen.getByRole("button", { name: "Open" }));
 			expect(inspectorOpen()).toBe(true);
+			expect(screen.getByText(`selected out/${name}`)).toBeVisible();
+			expect(screen.getByTestId("artifact-file-id")).toHaveTextContent("new");
+			expect(artifactToast(worker.id)).toBeUndefined();
+		} finally {
+			delete worker.artifactFiles;
+		}
+	});
+
+	it.each([false, true])("keeps the current artifact until Open, even after changing tabs (switch: %s)", (switchTabs) => {
+		const worker = workerSession("sess-1");
+		const old = { id: "a1", kind: "markdown" as const, name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true };
+		worker.artifactFiles = [old];
+		try {
+			const view = render(<SessionView sessionId={worker.id} />);
+			act(() => useUiStore.getState().requestWorkspaceFileOpen(worker.id, old.path, undefined, "artifact"));
+			expect(screen.getByText("selected old.md")).toBeVisible();
+			worker.artifactFiles = [old, { ...old, id: "a2", kind: "file", path: "chart.svg", name: "chart.svg" }];
+			view.rerender(<SessionView sessionId={worker.id} />);
+			expect(screen.getByText("selected old.md")).toBeVisible();
+			expect(useUiStore.getState().inspectorSessions[worker.id]?.artifactsUnseen).toBe(true);
+			const toast = artifactToast(worker.id)!;
+			if (switchTabs) fireEvent.click(inspectorButton());
+			act(() => toast.action!.run());
+			expect(screen.getByText("selected chart.svg")).toBeVisible();
+			expect(useUiStore.getState().inspectorSessions[worker.id]?.artifactsUnseen).toBe(false);
 		} finally {
 			delete worker.artifactFiles;
 		}
@@ -4384,8 +4432,8 @@ describe("SessionView", () => {
 			expect(screen.getByTestId("task-agent-surface")).toBeVisible();
 			expect(inspectorOpen()).toBe(open);
 			expect(useUiStore.getState().inspectorSessions[uiKey]).toMatchObject({ view: "summary", artifactsUnseen: true });
-			expect(useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`)?.title).toContain("new.md");
-			act(() => useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`)!.action!.run());
+			expect(artifactToast(uiKey)?.title).toContain("new.md");
+			act(() => artifactToast(uiKey)!.action!.run());
 			expect(await screen.findByText("selected new.md")).toBeVisible();
 			expect(screen.getByRole("textbox", { name: "Agent name" })).toBe(name);
 			expect(name).toHaveValue("Keep my investigation");
@@ -4398,7 +4446,11 @@ describe("SessionView", () => {
 		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
 	});
 
-	it.each(["lead", "child"])("notifies about an inactive %s registration and retains its baseline on return", async (owner) => {
+	it.each([
+		{ owner: "lead", active: "child" },
+		{ owner: "child", active: "lead" },
+		{ owner: "child", active: "child" },
+	])("keeps $active selected until Open targets the $owner artifact", async ({ owner, active }) => {
 
 		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 		const lead = workerSession("sess-1");
@@ -4407,35 +4459,36 @@ describe("SessionView", () => {
 		const defaultGet = reviewGetMock.getMockImplementation()!;
 		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/task-agents") ? { data: { agents: [child] } } : defaultGet(path, ...args));
 		const ownerId = owner === "lead" ? lead.id : child.id;
-		const otherId = owner === "lead" ? child.id : lead.id;
+		const activeId = active === "lead" ? lead.id : child.id;
+		const activeAgent = active === "child" ? child.id : undefined;
 		const uiKey = sessionUiKey(lead.id, "box-a");
-		const toast = () => useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`);
+		const toast = () => artifactToast(uiKey);
 		try {
 			const view = render(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "child" ? child.id : undefined} />);
 			await waitFor(() => expect(view.client.getQueryData(["task-agents", "box-a", lead.id])).toBeDefined());
 			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(ownerId));
-			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "lead" ? child.id : undefined} />);
-			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(otherId));
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={activeAgent} />);
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(activeId));
+			expect(toast()).toBeUndefined();
 			const files: NonNullable<WorkspaceSession["artifactFiles"]> = [{ id: `${owner}-new`, kind: "markdown", name: "new.md", path: "new.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
 			if (owner === "lead") lead.artifactFiles = files;
 			else act(() => view.client.setQueryData(["task-agents", "box-a", lead.id], [{ ...child, artifactFiles: files }]));
-			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "lead" ? child.id : undefined} />);
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={activeAgent} />);
 			await waitFor(() => expect(toast()?.title).toContain("new.md"));
 			expect(useUiStore.getState().inspectorSessions[uiKey]?.artifactsUnseen).toBe(true);
-			expect(screen.getByTestId("artifact-owner")).toHaveTextContent(otherId);
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent(activeId);
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("summary");
 			expect(screen.queryByText("selected new.md")).toBeNull();
 			const notice = toast()!;
-			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "child" ? child.id : undefined} />);
-			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(ownerId));
-			expect(toast()?.nonce).toBe(notice.nonce);
-			expect(useUiStore.getState().inspectorSessions[uiKey]?.artifactsUnseen).toBe(true);
 			act(() => notice.action!.run());
 			expect(await screen.findByText("selected new.md")).toBeVisible();
 			expect(screen.getByTestId("artifact-owner")).toHaveTextContent(ownerId);
+			expect(screen.getByTestId("artifact-file-id")).toHaveTextContent(`${owner}-new`);
+			expect(toast()?.nonce).toBe(notice.nonce);
 		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
 	});
 
-	it("does not reveal a remote host's artifact that only its refetch after entry lists", () => {
+	it("silently absorbs the initial remote refetch and notifies once for a later registration", () => {
 		const worker = workerSession("sess-1");
 		const uiKey = sessionUiKey("sess-1", "box-a");
 		worker.artifactFiles = [];
@@ -4446,20 +4499,27 @@ describe("SessionView", () => {
 			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
 			workspaceQueryState.isStale = false;
 			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).not.toBe("artifacts");
+			expect(artifactToast(uiKey)).toBeUndefined();
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.artifactsUnseen).toBeFalsy();
 
 			worker.artifactFiles = [
 				...worker.artifactFiles,
 				{ id: "a2", kind: "file", name: "new.csv", path: "new.csv", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true },
 			];
 			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("artifacts");
+			expect(useUiStore.getState().inspectorSessions[uiKey]).toMatchObject({ view: "summary", artifactsUnseen: true });
+			expect(artifactToast(uiKey)?.title).toBe("New artifact: new.csv");
+
+			act(() => useUiStore.getState().dismissGlobalToast(artifactToast(uiKey)!.nonce));
+			worker.artifactFiles = worker.artifactFiles.map(file => ({ ...file, updatedAt: "2026-06-12T00:00:00Z" }));
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" />);
+			expect(artifactToast(uiKey)).toBeUndefined();
 		} finally {
 			delete worker.artifactFiles;
 		}
 	});
 
-	it("reveals the next registration at once when a remote host's data is fresh on entry", () => {
+	it("notifies for the next registration at once when a remote host's data is fresh on entry", () => {
 		const worker = workerSession("sess-1");
 		const uiKey = sessionUiKey("sess-1", "box-a");
 		worker.artifactFiles = [];
@@ -4468,7 +4528,8 @@ describe("SessionView", () => {
 			const view = render(<SessionView hostId="box-a" sessionId="sess-1" />);
 			worker.artifactFiles = [{ id: "a1", kind: "file", name: "new.csv", path: "new.csv", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
 			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("artifacts");
+			expect(useUiStore.getState().inspectorSessions[uiKey]).toMatchObject({ view: "summary", artifactsUnseen: true });
+			expect(artifactToast(uiKey)?.title).toBe("New artifact: new.csv");
 		} finally {
 			delete worker.artifactFiles;
 		}
@@ -4495,7 +4556,7 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("only badges Artifacts for a registration while the user is in Files", () => {
+	it("notifies without leaving Files until Open", () => {
 		const worker = workerSession("sess-1");
 		worker.artifactFiles = [];
 		try {
@@ -4509,8 +4570,7 @@ describe("SessionView", () => {
 
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("files");
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
-			// The toast reaches a maximized Browser and screen readers; Open shows the file.
-			const toast = useUiStore.getState().globalToasts.find((entry) => entry.dedupeKey === "artifact-registered:sess-1");
+			const toast = artifactToast(worker.id);
 			expect(toast?.title).toContain("shot.png");
 			expect(toast?.action).toBeDefined();
 			act(() => toast?.action?.run());
@@ -4536,6 +4596,8 @@ describe("SessionView", () => {
 			view.rerender(<SessionView sessionId="sess-1" />);
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("artifacts");
 			expect(screen.queryByText("artifacts view")).not.toBeInTheDocument();
+			expect(artifactToast(worker.id)).toBeUndefined();
+			expect(useUiStore.getState().inspectorSessions[worker.id]?.artifactsUnseen).toBeFalsy();
 		} finally {
 			delete worker.artifactFiles;
 		}
