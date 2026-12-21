@@ -33,7 +33,7 @@ func prepareWorkspaceProject(ctx context.Context, parent string, projectID domai
 	if err := validateWorkspaceParent(ctx, parent); err != nil {
 		return nil, err
 	}
-	children, err := detectWorkspaceChildren(ctx, parent, projectID, registeredAt)
+	children, err := detectWorkspaceChildren(ctx, parent, projectID, registeredAt, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func validateWorkspaceParent(ctx context.Context, parent string) error {
 	return nil
 }
 
-func detectWorkspaceChildren(ctx context.Context, parent string, projectID domain.ProjectID, registeredAt time.Time) ([]domain.WorkspaceRepoRecord, error) {
+func detectWorkspaceChildren(ctx context.Context, parent string, projectID domain.ProjectID, registeredAt time.Time, include func(string) bool) ([]domain.WorkspaceRepoRecord, error) {
 	entries, err := os.ReadDir(parent)
 	if err != nil {
 		return nil, apierr.Invalid("INVALID_PATH", "Workspace path could not be read", nil)
@@ -187,7 +187,7 @@ func detectWorkspaceChildren(ctx context.Context, parent string, projectID domai
 			continue
 		}
 		name := entry.Name()
-		if name == ".git" {
+		if name == ".git" || (include != nil && !include(name)) {
 			continue
 		}
 		child := filepath.Join(parent, name)

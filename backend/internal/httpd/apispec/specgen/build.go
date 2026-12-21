@@ -3043,6 +3043,30 @@ func projectOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/projects/{id}/workspace-repos/candidates", id: "workspaceRepoCandidates", tag: "projects",
+			summary:    "List ready direct child repositories available to add to a workspace",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.WorkspaceRepoCandidatesResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/workspace-repos", id: "addWorkspaceRepo", tag: "projects",
+			summary:    "Register a direct child repository for future workspace checkouts",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			reqBody:    controllers.AddWorkspaceRepoInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ProjectResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPut, path: "/api/v1/projects/{id}", id: "updateProjectSettings", tag: "projects",
 			summary:    "Atomically replace a project's display name and config",
 			pathParams: []any{controllers.ProjectIDParam{}},

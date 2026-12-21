@@ -17,6 +17,16 @@ Open a project, select **New task**, choose an [agent](harnesses.md) and describ
 Project tasks use project worker settings. General sessions use a scratch folder and the defaults in **Host settings → Session defaults**.
 One-off model and effort choices apply only to the current draft.
 
+### Add a repository to a workspace
+
+Clone the repository directly inside the workspace folder on the host, or use a folder you skipped during setup.
+It must be a standalone Git repository with a commit and an `origin` remote.
+Open **Project settings → General → Workspace repos → Add repo** and select **Add** beside the folder.
+Use **Rescan** if you cloned it while the list was open.
+
+New task checkouts include the repository. Existing checkouts stay unchanged.
+When needed, Orchestrator adds the folder to the root repository’s local Git excludes so it stays out of root commits.
+
 ### Planning results
 
 Open **Planning results** when the task shows **Output ready**. Review the delivered replies, artifacts or proposals.

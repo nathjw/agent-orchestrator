@@ -41,6 +41,9 @@ type Manager interface {
 	// Add registers a new project from a git repository path.
 	Add(ctx context.Context, in AddInput) (Project, error)
 
+	WorkspaceRepoCandidates(ctx context.Context, id domain.ProjectID) ([]string, error)
+	AddWorkspaceRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
+
 	// Clone checks out a remote git repository and registers the resulting
 	// local repository as a project.
 	Clone(ctx context.Context, in CloneInput) (Project, error)

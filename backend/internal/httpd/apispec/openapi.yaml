@@ -5029,6 +5029,96 @@ paths:
       summary: Speculatively create the next task's worktree
       tags:
       - projects
+  /api/v1/projects/{id}/workspace-repos:
+    post:
+      operationId: addWorkspaceRepo
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersAddWorkspaceRepoInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Register a direct child repository for future workspace checkouts
+      tags:
+      - projects
+  /api/v1/projects/{id}/workspace-repos/candidates:
+    get:
+      operationId: workspaceRepoCandidates
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersWorkspaceRepoCandidatesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List ready direct child repositories available to add to a workspace
+      tags:
+      - projects
   /api/v1/projects/{projectId}/cues:
     get:
       operationId: listProjectCues
@@ -20405,6 +20495,15 @@ components:
       - bytes
       - truncated
       type: object
+    ControllersAddWorkspaceRepoInput:
+      properties:
+        name:
+          description: Direct child folder name in this workspace.
+          minLength: 1
+          type: string
+      required:
+      - name
+      type: object
     ControllersArchiveCompletedSessionRequest:
       properties:
         projectId:
@@ -21230,6 +21329,15 @@ components:
           $ref: '#/components/schemas/DomainTaskWorkflow'
       required:
       - task
+      type: object
+    ControllersWorkspaceRepoCandidatesResponse:
+      properties:
+        names:
+          items:
+            type: string
+          type: array
+      required:
+      - names
       type: object
     ConversationAccountPayload:
       properties:

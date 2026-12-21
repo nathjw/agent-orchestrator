@@ -154,6 +154,14 @@ func (f *fakeProjectManager) Add(_ context.Context, in projectsvc.AddInput) (pro
 	return projectsvc.Project{ID: id, Path: in.Path}, nil
 }
 
+func (f *fakeProjectManager) WorkspaceRepoCandidates(context.Context, domain.ProjectID) ([]string, error) {
+	return nil, nil
+}
+
+func (f *fakeProjectManager) AddWorkspaceRepo(context.Context, domain.ProjectID, string) (projectsvc.Project, error) {
+	return projectsvc.Project{}, nil
+}
+
 func (f *fakeProjectManager) Clone(_ context.Context, in projectsvc.CloneInput) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: "cloned", Repo: in.RemoteURL}, nil
 }

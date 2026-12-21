@@ -6753,7 +6753,7 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 	}
 
 	if projectID != "" {
-		workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID)
+		workspacePrompt, err := m.workspaceProjectPrompt(ctx, kind, projectID, sessionID)
 		if err != nil {
 			return "", err
 		}
@@ -6833,7 +6833,7 @@ func (m *Manager) aoSkillPointer() string {
 	return "## On-demand guides\n\nBefore first using an unfamiliar workflow, run `ao guide TOPIC`; read only that topic, not all guides at startup. Topics: pr-workflow, coordination, checkpoints, task-agents, review, queue, planning, artifacts, rendering, reporting, links, containers. Guides explain procedure and grant no authority. Re-read when policy/version changes or an error indicates different behavior. `ao guide` lists topics; `ao guide TOPIC --json` includes its revision.\n\nIf the command is unavailable, read `" + dir + "/guides/TOPIC.md`. Exact command references: `" + dir + "/commands/COMMAND.md`. For an unmapped operation consult `" + dir + "/SKILL.md` or relevant --help. Do not inspect source or enumerate unrelated guides."
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID) (string, error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
 		return "", err
@@ -6844,6 +6844,26 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
 	if err != nil {
 		return "", fmt.Errorf("list workspace repos for prompt: %w", err)
+	}
+	// A resumed or pre-created checkout can predate a workspace addition.
+	// Follow its recorded membership just as restore does. Legacy root-only
+	// markers still use the project registry.
+	rows, err := m.store.ListSessionWorktrees(ctx, sessionID)
+	if err != nil {
+		return "", fmt.Errorf("list workspace worktrees for prompt: %w", err)
+	}
+	if len(rows) > 1 {
+		present := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			present[row.RepoName] = true
+		}
+		var checkedOut []domain.WorkspaceRepoRecord
+		for _, repo := range repos {
+			if present[repo.Name] {
+				checkedOut = append(checkedOut, repo)
+			}
+		}
+		repos = checkedOut
 	}
 	switch kind {
 	case domain.KindOrchestrator:

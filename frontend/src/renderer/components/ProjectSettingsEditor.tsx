@@ -83,13 +83,14 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 };
 
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
+export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, workspaceRepoActions, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
 	dockerCleanup?: boolean;
 	section: SettingsSection;
 	capabilities: Capabilities;
 	details: Array<{ label: string; value: string; href?: string }>;
-	workspaceRepos?: Array<{ name: string; relativePath: string; repo?: string }>;
+	workspaceRepoActions?: ReactNode;
+	workspaceRepos?: Array<{ name: string; relativePath: string; repo?: string; gitStatus?: string }>;
 	repository?: string;
 	renderAgent: (props: ProjectAgentPickerProps) => ReactNode;
 	defaultReviewer?: (draft: ProjectSettingsDraft) => string;
@@ -209,9 +210,10 @@ export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, c
 								{repo.name}
 								{repo.relativePath !== repo.name && <p className="text-control text-settings-muted">{repo.relativePath}</p>}
 							</div>
-							{repo.repo && <span className="min-w-0 text-control text-settings-muted">{repo.repo}</span>}
+							{repo.gitStatus === "needs_init" ? <span className="text-control text-settings-muted">Not active</span> : repo.repo && <span className="min-w-0 text-control text-settings-muted">{repo.repo}</span>}
 						</div>
 					)) : <div className="settings-row-bar text-sm text-settings-muted">No child repositories are registered.</div>}
+					{workspaceRepoActions}
 				</ProjectSettingsSection>}
 				{capabilities.workflow && <>
 					<ProjectSettingsSection title="Worktrees" grouped>
