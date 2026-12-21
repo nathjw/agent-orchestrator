@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
+import { ApplyPresetDefaults } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { Button } from "../../renderer/components/ui/button";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -43,7 +44,10 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
   : query.error ? <p role="alert">{query.error.message}</p> : null;
  // Host drafts belong to the open dialog. Keep their state mounted even when
  // the connection drops and the host-dependent fields have to come down.
- const initial = projectId && unavailable ? undefined : query.data;
+ // A project PUT replaces the entire defaults object. Don't let users edit
+ // a stale cache entry while the initial refetch is still outstanding.
+ const refreshing = query.isFetching && !query.isFetchedAfterMount;
+ const initial = projectId && (unavailable || refreshing) ? undefined : query.data;
  useEffect(()=>{if(!initial)onSaveState({phase:"idle"});},[initial,onSaveState]);
  const save=async(value:WorkItemSettings)=>{
  value=normalizeWorkItemSettings(value);
@@ -87,11 +91,12 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
  const [saved,setSaved]=useState(()=>JSON.stringify(initial));
  const [valid,setValid]=useState(false);
  const [saving,setSaving]=useState(false);
- const [error,setError]=useState("");
+ const [failure, setFailure] = useState<{ draft: WorkItemSettings; message: string }>();
+ // An older request may fail after the user has already edited the next draft.
+ const error = failure?.draft === draft ? failure.message : "";
  const form=useRef<HTMLFormElement>(null);
  const dirty=JSON.stringify(draft)!==saved;
- // A cached snapshot can mount before the daemon refetch finishes. Adopt fresh
- // defaults only while clean; background refreshes must preserve unsaved edits.
+ // Adopt background refreshes only while the form is clean.
  useEffect(()=>{
   if(dirty||saving)return;
   const next=JSON.stringify(initial);
@@ -110,24 +115,25 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
  }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
+ const fields = <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId}
+  onValidityChange={setValid} setSettings={setDraft} />;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
   event.preventDefault();
   if (saving || unsaveable || !dirty) return;
   setSaving(true);
-  setError("");
+  setFailure(undefined);
   try {
    const next = await save(draft);
    setDraft(current => current === draft ? next : current);
    setSaved(JSON.stringify(next));
   } catch (cause) {
-   setError(cause instanceof Error ? cause.message : "Could not save work item defaults.");
+   setFailure({ draft, message: cause instanceof Error ? cause.message : "Could not save work item defaults." });
   } finally {
    setSaving(false);
   }
  }}>
-  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75">
-   <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId} onValidityChange={setValid}
-    setSettings={update => { setError(""); setDraft(update); }} />
+  <fieldset disabled={!projectId && saving} className="space-y-5 disabled:opacity-75">
+   {projectId ? <ApplyPresetDefaults value={dirty}>{fields}</ApplyPresetDefaults> : fields}
   </fieldset>
   {!projectId && <>
    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}

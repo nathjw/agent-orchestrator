@@ -1,6 +1,6 @@
 import { roleLabels } from "./ProjectRolePermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { createContext, useContext, useEffect } from "react";
 import { Switch } from "../ui/switch";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
@@ -13,6 +13,9 @@ import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { MENU_GHOST_TRIGGER_CHROME, MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
 import { cn } from "../../lib/utils";
+
+/** Editors that inherit settings can show catalog defaults without writing them into a pristine draft. */
+export const ApplyPresetDefaults = createContext(true);
 
 export function AgentModelField({
 	role,
@@ -69,7 +72,8 @@ export function AgentModelField({
 	const isMode = catalog?.selectionMode === "mode";
 	// A preset must persist the same concrete default the picker already displays.
 	// Otherwise an untouched default looks selected but still submits an empty id.
-	const presetDefault = keepDefaultSelection && !model && !mode && !catalogFetching
+	const applyDefaults = useContext(ApplyPresetDefaults);
+	const presetDefault = applyDefaults && keepDefaultSelection && !model && !mode && !catalogFetching
 		? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined;
 	useEffect(() => {
 		if (!presetDefault) return;

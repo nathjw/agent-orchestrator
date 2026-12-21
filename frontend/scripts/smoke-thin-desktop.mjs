@@ -452,6 +452,7 @@ if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
  queueFixture.items.push({...item,promptPreview:item.prompt,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,autoMerge:true,mode:settings.mode,maxCostUsd:50});
 }
 let queueSubmissionGate;
+let defaultsSaveGate;
 const groupNavigation = process.env.AO_THIN_SMOKE_GROUP_NAVIGATION === "1";
 const taskGroups = groupNavigation || process.env.AO_THIN_SMOKE_TASK_GROUPS_ONLY === "1" ? taskGroupFixture(groupNavigation) : undefined;
 const taskHold = process.env.AO_THIN_SMOKE_TASK_HOLD_ONLY === "1" ? taskHoldFixture() : undefined;
@@ -745,6 +746,7 @@ const server = createServer(async (req, res) => {
 	) {
 		const body = await readBody(req);
 		projectConfig = body.config;
+		if (defaultsSaveGate) await defaultsSaveGate;
 		return send({
 			status: "ok",
 			project: {
@@ -3402,6 +3404,27 @@ try {
    await expect(page.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();
   }
   await page.screenshot({path:join(evidence,"defaults-project-page.png")});
+  if(!workItemDefaultsBaseline){
+   const unlimited = page.getByRole("checkbox",{name:"Unlimited",exact:true});
+   const cost = page.getByRole("textbox",{name:"Maximum task cost (USD)",exact:true});
+   let releaseSave;
+   defaultsSaveGate = new Promise(resolve => { releaseSave = resolve; });
+   try {
+    await unlimited.uncheck();
+    await cost.fill("12");
+    await expect.poll(() => projectConfig.workQueueDefaults.maxCostUsd).toBe(12);
+    await expect(cost).toBeFocused();
+    await page.keyboard.type("3");
+    await expect(cost).toHaveValue("123");
+   } finally {
+    releaseSave();
+    defaultsSaveGate = undefined;
+   }
+   await expect.poll(() => projectConfig.workQueueDefaults.maxCostUsd).toBe(123);
+   await expect(cost).toBeFocused();
+   await unlimited.check();
+   await expect.poll(() => projectConfig.workQueueDefaults.maxCostUsd).toBeUndefined();
+  }
   await page.getByRole("dialog").getByRole("button",{name:"Close settings",exact:true}).click();
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
   await page.getByRole("button",{name:"Work item",exact:true}).click();

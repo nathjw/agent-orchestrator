@@ -143,39 +143,23 @@ it.each([undefined,"project"])("reopens the saved defaults immediately for %s wi
  expect(await screen.findByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();
 });
 
-it("refreshes a clean cached form from the daemon before saving another setting",async()=>{
- const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0}}});
+it("saves only the review change against refreshed project defaults", async () => {
+ const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0}}});
  client.setQueryData(["thin-work-item-defaults","a","project"],defaults);
- const fresh:WorkItemSettings={...defaults,lead:{agent:"codex",agentConfig:{model:"new-model",permissions:"auto"}},taskAgents:[],autoReview:false,autoMerge:false,mode:"chat"};
- let finish!:(value:unknown)=>void;
- mocks.get.mockImplementation(path=>path.includes("work-queue")?new Promise(resolve=>{finish=resolve;}):Promise.resolve({data:path==="/api/v1/settings"?{}:{project:{config:{defaultBranch:"develop"}}}}));
+ const fresh = {...defaults, autoMerge:false, mode:"chat", taskAgents:[],
+  lead:{agent:"codex", agentConfig:{model:"new-model",permissions:"auto"}}};
+ let finish!: (value:unknown) => void;
+ mocks.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
  render(<QueryClientProvider client={client}><WorkItemDefaults hostId="a" projectId="project" onSaveState={mocks.state}/></QueryClientProvider>);
- expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
- await waitFor(()=>expect(finish).toBeDefined());
- await act(async()=>finish({data:{defaults:fresh}}));
- await waitFor(()=>expect(screen.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked());
- expect(screen.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
+ const user = userEvent.setup();
+ expect(screen.queryByRole("checkbox",{name:"Automatic review"})).not.toBeInTheDocument();
+ await act(async () => finish({data:{defaults:fresh}}));
+ expect(await screen.findByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();
  expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue("chat");
  expect(mocks.put).not.toHaveBeenCalled();
- const user=userEvent.setup();await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
- await waitFor(()=>expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{id}/config",expect.objectContaining({body:{config:{defaultBranch:"develop",workQueueDefaults:{...fresh,mode:"tui"}}}})));
-});
-
-it("preserves dirty edits when cached defaults refetch in the background",async()=>{
- const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0}}});
- client.setQueryData(["thin-work-item-defaults","a","project"],defaults);
- let finish!:(value:unknown)=>void;
- mocks.get.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
- render(<QueryClientProvider client={client}><WorkItemDefaults hostId="a" projectId="project" onSaveState={mocks.state}/></QueryClientProvider>);
- const user=userEvent.setup();await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
- await waitFor(()=>expect(finish).toBeDefined());
- await act(async()=>finish({data:{defaults:{...defaults,autoMerge:false,mode:"chat"}}}));
- await waitFor(()=>expect(client.isFetching()).toBe(0));
- expect(screen.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
- expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
- expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue("tui");
- expect(mocks.state).toHaveBeenLastCalledWith(expect.objectContaining({phase:"pending",dirty:true}));
- expect(screen.queryByRole("status")).not.toBeInTheDocument();
+ await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledOnce());
+ expect(mocks.put.mock.calls[0][1].body.config.workQueueDefaults).toEqual({...fresh,autoReview:false});
 });
 
 it("blocks the restart guard until edited project work item defaults finish saving", async () => {
