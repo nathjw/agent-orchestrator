@@ -99,17 +99,39 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   setDraft(structuredClone(initial));setSaved(next);
  },[initial,dirty,saving,saved]);
  const unsaveable = !valid || Boolean(unavailable);
- useEffect(()=>onSaveState({phase:saving?"saving":error?"failed":dirty?"pending":"saved",dirty,requestPending:saving,unsaveable,error,retry:()=>form.current?.requestSubmit()}),[dirty,saving,error,unsaveable,onSaveState]);
+ // Use the same submit path for autosave, navigation and explicit retries.
+ useEffect(() => {
+  if (!projectId || !dirty || unsaveable || saving || error) return;
+  const timeout = window.setTimeout(() => form.current?.requestSubmit(), 650);
+  return () => window.clearTimeout(timeout);
+ }, [projectId, draft, dirty, unsaveable, saving, error]);
+ useEffect(() => onSaveState({
+  phase: saving ? "saving" : error ? "failed" : !dirty ? "saved" : unsaveable ? "idle" : "pending",
+  dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
+ }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
-  event.preventDefault();if(saving||!valid)return;
-  setSaving(true);setError("");
-  try{const next=await save(draft);setDraft(next);setSaved(JSON.stringify(next));}
-  catch(cause){setError(cause instanceof Error?cause.message:"Could not save work item defaults.");}
-  finally{setSaving(false);}
+  event.preventDefault();
+  if (saving || unsaveable || !dirty) return;
+  setSaving(true);
+  setError("");
+  try {
+   const next = await save(draft);
+   setDraft(current => current === draft ? next : current);
+   setSaved(JSON.stringify(next));
+  } catch (cause) {
+   setError(cause instanceof Error ? cause.message : "Could not save work item defaults.");
+  } finally {
+   setSaving(false);
+  }
  }}>
-  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75"><WorkItemSettingsFields projectId={projectId} settings={draft} setSettings={setDraft} hostId={hostId} onValidityChange={setValid}/></fieldset>
-  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-  <div className="flex items-center justify-end gap-3">{!dirty&&!saving&&!error&&<span role="status" className="text-sm text-muted-foreground">Saved</span>}<Button type="submit" disabled={saving||!valid||!dirty}>{saving?"Saving…":"Save defaults"}</Button></div>
+  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75">
+   <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId} onValidityChange={setValid}
+    setSettings={update => { setError(""); setDraft(update); }} />
+  </fieldset>
+  {!projectId && <>
+   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+   <div className="flex items-center justify-end gap-3">{!dirty&&!saving&&!error&&<span role="status" className="text-sm text-muted-foreground">Saved</span>}<Button type="submit" disabled={saving||!valid||!dirty}>{saving?"Saving…":"Save defaults"}</Button></div>
+  </>}
  </form>;
 }

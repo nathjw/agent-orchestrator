@@ -3394,9 +3394,8 @@ try {
    await expect(page.getByRole("checkbox",{name:"Automatic review",exact:true})).not.toBeChecked();
    await page.getByRole("combobox",{name:"Lead interface",exact:true}).selectOption("tui");
    await page.getByRole("checkbox",{name:"Auto merge",exact:true}).check();
-   await page.getByRole("button",{name:"Save defaults",exact:true}).click();
-   await expect(page.getByRole("button",{name:"Save defaults",exact:true})).toBeDisabled();
-   assert.equal(projectConfig.workQueueDefaults.autoReview,false);assert.equal(projectConfig.workQueueDefaults.autoMerge,true);assert.equal(projectConfig.workQueueDefaults.mode,"tui");
+   await expect(page.getByRole("button",{name:"Save defaults",exact:true})).toHaveCount(0);
+   await expect.poll(() => projectConfig.workQueueDefaults).toMatchObject({autoReview:false,autoMerge:true,mode:"tui"});
    await page.getByRole("dialog").getByRole("button",{name:"General",exact:true}).click();
    await page.getByRole("dialog").getByRole("button",{name:"Work items",exact:true}).click();
    await expect(page.getByRole("combobox",{name:"Lead interface",exact:true})).toHaveValue("tui");
