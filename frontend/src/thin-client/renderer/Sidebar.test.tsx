@@ -763,3 +763,11 @@ it("moves the one visible total between Completed and On hold as sections open a
 	await user.click(held);
 	expectTotal("Completed");
 });
+
+it("reveals a linked sandbox without rewriting the user's collapsed hosts", () => {
+	localStorage.setItem("ao.thin.sidebar.collapsed.v1", JSON.stringify(["host:b"]));
+	setup({activeHostId: undefined, activeSessionId: undefined, revealHost: { id: "b" }});
+	expect(screen.getByRole("button", {name: "Toggle Host B"})).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByRole("button", {name: "Project B"})).toBeVisible();
+	expect(JSON.parse(localStorage.getItem("ao.thin.sidebar.collapsed.v1")!)).toContain("host:b");
+});

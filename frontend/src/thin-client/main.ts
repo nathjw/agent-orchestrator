@@ -12,6 +12,7 @@ import { ClientUpdater } from "./update/controller";
 import { installation } from "./update/install";
 import { configureWindowsLaunch, windowsAppId } from "./update/windows";
 import { monitor } from "./update/activation";
+import { openSandboxLink, sandboxLink } from "./sandbox-link";
 import { ThinClientHosts } from "./hosts";
 import { textContextMenu } from "./text-context-menu";
 import { externalWebUrl, rendererNavigationAllowed, rendererRequestAllowed } from "./security";
@@ -27,6 +28,8 @@ app.enableSandbox();
 const stateDir = path.resolve(process.env.AO_DATA_DIR?.trim() || path.join(homedir(), ".ao", "thin-client"));
 const managed = app.isPackaged && Boolean(process.env.AO_MANAGED_CLIENT_ROOT);
 const monitorId = managed && process.env.AO_CLIENT_MONITOR;
+const initialLink = sandboxLink(process.env.AO_SANDBOX_LINK);
+delete process.env.AO_SANDBOX_LINK;
 const profile = path.join(stateDir, monitorId ? "update-monitor" : "electron");
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
@@ -81,7 +84,38 @@ function protectedStorage() {
 async function startDesktop() {
 	// Claim the profile before Chromium opens its caches or we start
 	// asynchronous install checks. The monitor has its own profile.
-	if (managed && !monitorId && !app.requestSingleInstanceLock()) return app.quit();
+	const trial = managed && Boolean(process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry");
+	let pendingTrial = trial;
+	let rendererReady = false;
+	const links: string[] = [];
+	let consuming = false;
+	async function deliverLinks() {
+		if (consuming || !rendererReady || pendingTrial) return;
+		consuming = true;
+		try {
+			while (links.length && window && !window.isDestroyed()) {
+				const result = await openSandboxLink(links.shift()!, hosts);
+				if (!window.isDestroyed()) window.webContents.send("thin:hosts:opened", result);
+			}
+		} finally {
+			consuming = false;
+		}
+	}
+	if (managed && !monitorId) {
+		if (!app.requestSingleInstanceLock(initialLink ? { sandboxLink: initialLink } : {})) return app.quit();
+		if (initialLink) links.push(initialLink);
+		app.on("second-instance", (_event, _args, _cwd, data) => {
+			const link = sandboxLink(data && typeof data === "object" && "sandboxLink" in data ? data.sandboxLink : undefined);
+			if (link && links.length < 16) {
+				links.push(link);
+				void deliverLinks();
+			}
+			if (pendingTrial || !window || window.isDestroyed()) return;
+			if (window.isMinimized()) window.restore();
+			if (!window.isVisible()) window.show();
+			window.focus();
+		});
+	}
 	await app.whenReady();
 	const install = managed && !devUrl ? await installation(app.getVersion()).catch(() => undefined) : undefined;
 	if (monitorId) {
@@ -89,19 +123,8 @@ async function startDesktop() {
 		app.exit();
 		return;
 	}
-	const trial = managed && Boolean(process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry");
 	if (trial && !install) return app.exit(1);
 	const windowsInstall = process.platform === "win32" ? install : undefined;
-	// Never admit edits into a trial while rollback is still possible.
-	let pendingTrial = trial;
-	if (managed) {
-		app.on("second-instance", () => {
-			if (pendingTrial || !window || window.isDestroyed()) return;
-			if (window.isMinimized()) window.restore();
-			if (!window.isVisible()) window.show();
-			window.focus();
-		});
-	}
 	const startupTimeout = trial ? setTimeout(() => app.exit(1), 45_000) : undefined;
 	function abortTrial() {
 		if (!pendingTrial) return;
@@ -190,6 +213,8 @@ async function startDesktop() {
 			await rm(snapshot, { force: true });
 			restored = false;
 		}
+		rendererReady = true;
+		void deliverLinks();
 		return state ?? { phase: "idle" };
 	});
 	handle("thin:update:status", () => updater?.status ?? {

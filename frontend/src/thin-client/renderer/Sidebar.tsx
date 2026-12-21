@@ -67,6 +67,7 @@ type Props = {
 	failedHostIds: string[];
 	hostId?: string;
 	activeHostId?: string;
+	revealHost?: { id: string };
 	activeProjectId?: string;
 	activeSessionId?: string;
 	panel: ThinPanel | null;
@@ -200,6 +201,17 @@ export function ThinSidebar(props: Props) {
 		}
 		setRevealed(next);
 	}, [navigationKey, activeHostId, activeProjectId, activeWorkspaceKey, activeSection]);
+	const lastReveal = useRef<typeof props.revealHost>(undefined);
+	useLayoutEffect(() => {
+		const target = props.revealHost;
+		if (!target || target === lastReveal.current || target.id !== hostId || activeHostId) return;
+		const row = Array.from(content.current?.querySelectorAll<HTMLElement>("[data-host-id]") ?? [])
+			.find(node => node.dataset.hostId === target.id);
+		if (!row) return;
+		lastReveal.current = target;
+		setRevealed(new Set(["host:" + target.id]));
+		row.scrollIntoView({ block: "nearest" });
+	}, [props.revealHost, hostId, activeHostId, hosts]);
 	const isOpen = (key: string) => searching || revealed.has(key) || !collapsed.has(key);
 	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession, children?: ReactNode) => (
 		<RemoteSessionRow

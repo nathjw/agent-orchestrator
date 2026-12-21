@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld("ao", {
 		set: (patch: unknown) => invoke("thin:ui:set", patch),
 	},
 	remotes: {
+		onSandboxHost: (handler: (...args: unknown[]) => void) => on("thin:hosts:opened", handler),
 		list: () => invoke("thin:hosts:list"),
 		add: (input: unknown) => invoke("thin:hosts:add", input),
 		update: (url: string, changes: unknown) => invoke("thin:hosts:update", url, changes),

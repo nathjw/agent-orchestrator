@@ -225,6 +225,7 @@ if (typeof window !== "undefined") {
 			set: async (overrides) => overrides,
 		},
 		remotes: {
+			onSandboxHost: () => () => undefined,
 			list: async () => [],
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,

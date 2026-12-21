@@ -127,6 +127,7 @@ const fallbackBridge = ({
 		// ~/.ao/remotes.json. Reporting no hosts leaves the UI showing local only,
 		// which is the truth there.
 		remotes: {
+			onSandboxHost: () => () => undefined,
 			list: async () => [],
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,

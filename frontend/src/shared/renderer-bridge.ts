@@ -107,6 +107,7 @@ export type AoBridge = {
 		set: (overrides: KeybindingOverrides) => Promise<KeybindingOverrides>;
 	};
 	remotes: {
+		onSandboxHost: (listener: (result: { hostId: string } | { error: string }) => void) => () => void;
 		list: () => Promise<RemoteHostView[]>;
 		add: (input: {
 			label: string;

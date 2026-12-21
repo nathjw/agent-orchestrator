@@ -54,8 +54,12 @@ Enable pairing on loopback in the same PowerShell window.
 On macOS, use a logged-in desktop session for the [LaunchAgent](docs/macos-daemon.md).
 Linux requires glibc 2.36+ and a systemd user session.
 
-For an Agent Sandbox VM, run `asb harness orchestrator` on the host instead.
-On Apple Silicon this installs the Linux ARM64 daemon inside the guest.
+**Agent Sandbox VM** — In Agent Sandbox Desktop choose **Launch harness**,
+then **Launch** beside **orchestrator**. Select **Open in Agent Orchestrator
+Desktop** to pair and select the sandbox automatically. Keep the tunnel open
+while you work. You can skip the daemon install and manual pairing steps below.
+With the CLI, run `asb harness orchestrator` on the host and pair manually.
+On Apple silicon the guest uses the Linux ARM64 daemon.
 
 ```bash
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)

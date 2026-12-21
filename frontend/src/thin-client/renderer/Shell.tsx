@@ -8,7 +8,8 @@ import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { useChatWidth } from "./chat-width";
 import { Outlet, useNavigate, useParams, useRouterState, useRouter } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { aoBridge } from "../../renderer/lib/bridge";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ShellProvider, type ShellContextValue } from "../../renderer/lib/shell-context";
 import { useRemoteWorkspaces, remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
@@ -97,6 +98,7 @@ export function ThinShell() {
 	const [discardDefaults, setDiscardDefaults] = useState<{ proceed: () => void }>();
 	const cannotSaveDefaults = host?.status !== "connected" || defaultsSave.unsaveable || defaultsSave.phase === "failed";
 	const closeSettings = useUiStore((state) => state.closeSettings);
+	const [revealHost, setRevealHost] = useState<{id: string}>();
 	const [archiveTarget, setArchiveTarget] = useState<{ projectId: string; hostId: string }>();
 	const [archiveCompletedTarget, setArchiveCompletedTarget] = useState<{ projectId: string; hostId: string }>();
 	const archiveCompletedWorkspace = archiveCompletedTarget && workspaces.find((item) =>
@@ -168,6 +170,24 @@ export function ThinShell() {
 			cancelled = true;
 		};
 	}, [newTask?.nonce]);
+	const selectHost = (target: string, reveal = false) => afterDefaultsSaved(() => {
+		setSelectedHost(target);
+		setPanel(null);
+		closeSettings();
+		if (reveal) {
+			setRevealHost({id: target});
+			if (!sidebarOpen) useUiStore.getState().toggleSidebar();
+		}
+		void navigate({ to: "/", search: {} });
+	});
+	const opened = useEffectEvent((result: { hostId: string } | { error: string }) => {
+		if ("error" in result) return setMessage(result.error);
+		setMessage("");
+		void refresh();
+		selectHost(result.hostId, true);
+	});
+	useEffect(() => aoBridge.remotes.onSandboxHost(result => opened(result)), []);
+
 	const harnessRequest = settings?.scope === "global" && settings.section === "harness" ? settings : undefined;
 	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) =>
 		afterDefaultsSaved(() => {
@@ -312,14 +332,8 @@ export function ThinShell() {
 							void navigate({ to: "/", search: {} });
 						})
 					}
-					onSelectHost={(target) =>
-						afterDefaultsSaved(() => {
-							setSelectedHost(target);
-							setPanel(null);
-							closeSettings();
-							void navigate({ to: "/", search: {} });
-						})
-					}
+					onSelectHost={selectHost}
+					revealHost={revealHost}
 					onPanel={(target, targetHostId) =>
 						afterDefaultsSaved(() => {
 							setPanelHostId(targetHostId);
