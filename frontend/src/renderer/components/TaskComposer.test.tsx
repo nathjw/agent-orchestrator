@@ -2972,24 +2972,20 @@ describe("New Chat options", () => {
 		});
 	});
 	let launch!: ReturnType<typeof useTaskLaunch>;
-	function Harness({ replay, related = false }: { replay?: LaunchReplay; related?: boolean }) {
+	function Harness({ replay }: { replay?: LaunchReplay }) {
 		launch = useTaskLaunch({ projectId: group.projectId, hostId: "box-a" });
-		return <NewChatTray task={launch} frozen={Boolean(replay)} replay={replay} related={related}>Project</NewChatTray>;
+		return <NewChatTray task={launch} frozen={Boolean(replay)} replay={replay}>Project</NewChatTray>;
 	}
-	it("keeps launch settings and exposes blocking edits and group conflicts", async () => {
+	it("starts expanded, keeps launch settings and exposes blocking edits and group conflicts", async () => {
 		const user = userEvent.setup();
 		const cache = new QueryClient();
 		render(<Wrap queryClient={cache}><Harness /></Wrap>);
 		await waitFor(() => expect(launch.canSubmit).toBe(true));
 		const options = screen.getByRole("button", { name: "Options" });
-		expect(options).toHaveAttribute("aria-expanded", "false");
+		expect(options).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByRole("button", { name: "Task type" })).toHaveTextContent("Implementation");
 		expect(screen.getByRole("button", { name: "Session interface" })).toHaveTextContent("Chat UI");
-		expect(screen.queryByRole("checkbox")).toBeNull();
-		expect(screen.queryByRole("combobox")).toBeNull();
 
-		options.focus();
-		await user.keyboard("{Enter}");
 		await user.click(screen.getByRole("checkbox", { name: "Use memories" }));
 		await user.click(screen.getByRole("checkbox", { name: "Auto Merge PRs" }));
 		await user.click(screen.getByRole("checkbox", { name: "Unlimited" }));
@@ -3002,8 +2998,11 @@ describe("New Chat options", () => {
 		expect(options).toBeDisabled();
 		await user.click(screen.getByRole("button", { name: "Cancel" }));
 		await user.selectOptions(screen.getByRole("combobox", { name: "Task group" }), group.id);
-		await user.click(options);
+		options.focus();
+		await user.keyboard("{Enter}");
 		expect(options).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.queryByRole("combobox")).toBeNull();
 		expect(screen.getByText("Auto Merge on · $0 max · Memories off · Group: Release")).toBeVisible();
 		expect(launch.launchSnapshot()).toMatchObject({
 			useMemories: false, autoMerge: true, maxCostUsd: 0, taskGroup: { group: { id: group.id, revision: 3 } },
@@ -3022,8 +3021,6 @@ describe("New Chat options", () => {
 		projectAgent = defaultAgent;
 		render(<Wrap><Harness replay={{ agent, useMemories: false }} /></Wrap>);
 		await waitFor(() => expect(launch.memories).toMatchObject({ harness: defaultAgent, directory: "/memory" }));
-		expect(Boolean(screen.queryByText("Memories off"))).toBe(showMemories);
-		await userEvent.click(screen.getByRole("button", { name: "Options" }));
 		const checkbox = screen.queryByRole("checkbox", { name: "Use memories" });
 		if (showMemories) {
 			expect(checkbox).toBeDisabled();
@@ -3031,11 +3028,13 @@ describe("New Chat options", () => {
 		} else {
 			expect(checkbox).toBeNull();
 		}
+		await userEvent.click(screen.getByRole("button", { name: "Options" }));
+		expect(Boolean(screen.queryByText("Memories off"))).toBe(showMemories);
 	});
 
-	it("starts related tasks expanded and shows the saved choices during a retry", async () => {
+	it("shows the saved choices during a retry", async () => {
 		const replay = { maxCostUsd: 25, useMemories: false, autoMerge: true, taskGroup: { group } };
-		render(<Wrap><Harness related replay={replay} /></Wrap>);
+		render(<Wrap><Harness replay={replay} /></Wrap>);
 		await waitFor(() => expect(launch.canSubmit).toBe(true));
 		expect(screen.getByRole("button", { name: "Options" })).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByRole("combobox", { name: "Task group" })).toHaveValue(group.id);

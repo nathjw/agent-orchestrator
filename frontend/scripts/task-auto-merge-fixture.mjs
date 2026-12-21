@@ -15,7 +15,6 @@ export async function verifyTaskAutoMerge({page,expect,evidence,baseline}) {
  const shot=name=>page.screenshot({path:join(evidence,`auto-merge-${baseline || inspectorBaseline?"before":"after"}-${name}.png`)});
  await page.getByRole("button",{name:"New general session on ASB smoke",exact:true}).click();
  await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
- if(!baseline && !inspectorBaseline) await page.getByRole("button",{name:"Options",exact:true}).click();
  const checkbox=page.getByRole("checkbox",{name:"Auto Merge PRs",exact:true});
  if(!baseline){await expect(checkbox).not.toBeChecked();await checkbox.scrollIntoViewIfNeeded();}
  await shot("creation-off");

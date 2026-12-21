@@ -471,7 +471,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 						<Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button>
 					</div>
 				) : (
-					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay} related={Boolean(related)}>
+					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay}>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 					</NewChatTray>
 				)}
