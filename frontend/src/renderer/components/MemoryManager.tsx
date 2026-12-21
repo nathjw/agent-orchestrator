@@ -217,7 +217,7 @@ export function MemoryEditor({ target: { hostId, projectId: requestedProjectId }
           </div>
          </div>
          <TabsContent value="raw" forceMount hidden={preview} className="min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden">
-          <MarkdownEditor key={editorVersion} filePath={file?.path ?? "memory.md"} ariaLabel="Memory Markdown" value={draft} onChange={setDraft} readOnly={!editable || busy || rootChanged} />
+          <MarkdownEditor variant="memory" key={editorVersion} filePath={file?.path ?? "memory.md"} ariaLabel="Memory Markdown" value={draft} onChange={setDraft} readOnly={!editable || busy || rootChanged} />
          </TabsContent>
          <TabsContent value="preview" data-markdown-full-width="true" className="settings-thin-scrollbar min-h-0 flex-1 overflow-auto bg-(--document-canvas)">
           <div className="markdown-body ao-markdown min-h-full" aria-label="Markdown preview"><Markdown remarkPlugins={[remarkGfm]} components={{

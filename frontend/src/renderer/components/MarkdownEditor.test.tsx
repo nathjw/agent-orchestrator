@@ -18,6 +18,17 @@ describe("MarkdownEditor", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it("highlights memory fields and Markdown markers without changing the source", () => {
+		const value = "---\nname: example\nmetadata:\n  type: project\n---\n\n**Why:** Use `test` and ~~remove~~ [links](file.md).";
+		const onChange = vi.fn();
+		const { container } = render(<MarkdownEditor variant="memory" filePath="example.md" value={value} onChange={onChange} />);
+		const lines = [...container.querySelectorAll(".cm-line")];
+		expect(lines.map(line => line.textContent).join("\n")).toBe(value);
+		const tokens = [...container.querySelectorAll(".cm-line span")].map(span => span.textContent);
+		expect(tokens).toEqual(expect.arrayContaining(["name", "type", "**", "Why:", "`", "test", "~~", "remove", "file.md"]));
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
 	it("keeps local edits when the source value refreshes", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
