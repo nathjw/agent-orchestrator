@@ -34,41 +34,41 @@ func eligibleFeedbackStore(base runtimeStore) feedbackRuntimeStore {
 	return feedbackRuntimeStore{runtimeStore: base, pr: domain.PullRequest{URL: "pr", Review: domain.ReviewChangesRequest}, comments: []domain.PullRequestComment{{ID: "finding", Body: "fix", AutoInjectReview: true}}}
 }
 
-func TestFeedbackAttentionReconcilesLaterSchedulerSweeps(t *testing.T) {
-	for _, next := range []Progress{
-		{State: "active"}, {State: "waiting"},
-		{State: "needs_attention", Boundary: "CI", Reason: workflowAttentionPrefix + "CI failed"},
-		{State: "manual_intervention", Reason: manualInterventionPrefix + "review retries exhausted"},
-	} {
-		t.Run(next.State+next.Boundary, func(t *testing.T) {
-			s, _, rt := fixture(t)
-			i := add(t, s, "item", view(t, s).Lanes[0].ID)
-			start(t, s)
-			sweep(t, s, 3)
-			i = read(t, s, i.ID)
-			if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
-				t.Fatal(err)
-			}
-			rt.progress = map[string]Progress{i.ID: {State: "needs_attention", Boundary: "feedback", Reason: reviewFeedbackAttention}}
-			sweep(t, s, 1)
-			if got := read(t, s, i.ID); got.Phase != "blocked" || got.Error != reviewFeedbackAttention || len(rt.notices) != 0 {
-				t.Fatalf("first sweep: %+v notices=%v", got, rt.notices)
-			}
-			sweep(t, s, 3)
-			if len(rt.notices) != 1 {
-				t.Fatalf("subsequent sweep missed or duplicated notice: %v", rt.notices)
-			}
-			rt.progress[i.ID] = next
-			sweep(t, s, 3)
-			got := read(t, s, i.ID)
-			if next.State == "active" || next.State == "waiting" {
-				if got.Phase != "running" || got.Error != "" {
-					t.Fatalf("resumed work stayed blocked: %+v", got)
-				}
-			} else if got.Error != next.Reason {
-				t.Fatalf("stale feedback reason survived: %+v", got)
-			}
-		})
+func TestManagedFeedbackWaitsWithoutWakingOrchestrator(t *testing.T) {
+	s, st, base := fixture(t)
+	item := add(t, s, "item", view(t, s).Lanes[0].ID)
+	next := add(t, s, "next", item.LaneID)
+	start(t, s)
+	sweep(t, s, 6)
+	item = read(t, s, item.ID)
+	// A previous daemon may have already marked this item blocked.
+	item.Phase, item.Error = "blocked", workflowAttentionPrefix+"Review feedback is managed by the daemon."
+	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+
+	lead := base.leads[item.ID]
+	lead.Mode, lead.Activity.State = domain.SessionModeChat, domain.ActivityIdle
+	sessions := &readySessions{task: domain.Session{SessionRecord: lead, StatusReadiness: "ready", PRs: []domain.PRFacts{{URL: "pr", ReviewComments: true}}}}
+	root := base.work[domain.WorkQueueLeadRequestID(item.ID)]
+	root.Phase, root.Outcome, root.WakeState = "finished", "completed", "accepted"
+	store := eligibleFeedbackStore(progressStore{
+		readyStore: readyStore{settled: true, requests: []domain.CoordinationWork{root}, agents: []domain.SessionRecord{lead}},
+		work:       root, latest: domain.ConversationTurn{ID: "turn", State: domain.TurnStateCompleted},
+	})
+	s.d.Runtime = reviewCompletionRuntime{fakeRuntime: base, real: SessionRuntime{Store: store, Sessions: sessions}}
+	sweep(t, s, 4)
+	if got := read(t, s, item.ID); got.Phase != "running" || got.Error != "" || len(base.notices) != 0 {
+		t.Fatalf("managed feedback: phase=%s error=%q notices=%v", got.Phase, got.Error, base.notices)
+	}
+	if read(t, s, next.ID).State != "pending" {
+		t.Fatal("waiting for feedback released the lane")
+	}
+
+	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "second", CI: domain.CIFailing})
+	sweep(t, s, 3)
+	if got := read(t, s, item.ID); !strings.Contains(got.Error, "CI is failing") || len(base.notices) != 1 {
+		t.Fatalf("CI failure: error=%q notices=%v", got.Error, base.notices)
 	}
 }
 
@@ -78,7 +78,7 @@ func TestReviewAttentionUsesStoredEligibilityAndDeliveryBlockers(t *testing.T) {
 		change func(*feedbackRuntimeStore)
 		want   string
 	}{
-		{"eligible", func(*feedbackRuntimeStore) {}, "needs_attention"},
+		{"eligible", func(*feedbackRuntimeStore) {}, "waiting"},
 		{"comment disabled", func(s *feedbackRuntimeStore) { s.comments[0].AutoInjectReview = false }, "manual_intervention"},
 		{"summary disabled", func(s *feedbackRuntimeStore) {
 			s.summaries = []domain.PullRequestReview{{ID: "summary", State: domain.ReviewChangesRequest, Body: "fix"}}
@@ -95,17 +95,15 @@ func TestReviewAttentionUsesStoredEligibilityAndDeliveryBlockers(t *testing.T) {
 		}, "manual_intervention"},
 		{"resolved disabled finding", func(s *feedbackRuntimeStore) {
 			s.comments = append(s.comments, domain.PullRequestComment{ID: "resolved", Body: "fixed", Resolved: true})
-		}, "needs_attention"},
+		}, "waiting"},
 		{"author reply excluded", func(s *feedbackRuntimeStore) {
 			s.pr.Author = "author"
 			s.comments[0].ThreadID = "thread"
 			s.comments = append(s.comments, domain.PullRequestComment{ID: "reply", ThreadID: "thread", Author: "author", Body: "fixed"})
-		}, "needs_attention"},
+		}, "waiting"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := domain.CoordinationWork{ID: "queue-lead-item", Phase: "finished", Outcome: "completed", WakeState: "accepted"}
-			base := progressStore{readyStore: readyStore{settled: true, requests: []domain.CoordinationWork{root}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeChat}}}, work: root, latest: domain.ConversationTurn{ID: "turn", State: domain.TurnStateCompleted}}
-			st := eligibleFeedbackStore(base)
+			st := eligibleFeedbackStore(nil)
 			tc.change(&st)
 			task := domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}, StatusReadiness: "ready", PRs: []domain.PRFacts{{URL: "pr", ReviewComments: true}}}
 			rt := SessionRuntime{Store: st, Sessions: readySessions{task: task}}
@@ -113,15 +111,8 @@ func TestReviewAttentionUsesStoredEligibilityAndDeliveryBlockers(t *testing.T) {
 			if err != nil || got.State != tc.want {
 				t.Fatalf("progress=%+v err=%v", got, err)
 			}
-			if tc.want == "manual_intervention" {
-				if !strings.HasPrefix(got.Reason, manualInterventionPrefix) {
-					t.Fatal(got)
-				}
-				// Recheck even if the earlier classification was eligible: policy and
-				// receipts can change between Progress and NotifyAttention.
-				if err := rt.NotifyAttention(t.Context(), domain.WorkQueueItem{ID: "item", LeadSessionID: "lead"}, Progress{Reason: reviewFeedbackAttention}); err == nil || !strings.HasPrefix(err.Error(), manualInterventionPrefix) {
-					t.Fatalf("unsafe no-action notice: %v", err)
-				}
+			if tc.want == "manual_intervention" && !strings.HasPrefix(got.Reason, manualInterventionPrefix) {
+				t.Fatal(got)
 			}
 		})
 	}
