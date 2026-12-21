@@ -1291,7 +1291,27 @@ try {
 		}
 		await page.getByRole("dialog").getByRole("button", { name: "Remote hosts", exact: true }).click();
 		await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
-		await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+		await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Add host", exact: true })).toBeVisible();
+	};
+	const pairHost = async (name, port) => {
+		const add = page.getByRole("dialog", { name: "Remote hosts", exact: true }).getByRole("button", { name: "Add host", exact: true });
+		await add.click();
+		const editor = page.getByRole("dialog", { name: "Add remote host", exact: true });
+		await expect(editor.getByLabel("Name", { exact: true })).toBeFocused();
+		await editor.getByLabel("Name", { exact: true }).fill(name);
+		await editor.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${port}`);
+		await editor.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
+		await editor.getByRole("button", { name: "Add host", exact: true }).click();
+		await expect(add).toBeFocused();
+	};
+	const forgetFirstHost = async (remaining) => {
+		const settings = page.getByRole("dialog", { name: "Remote hosts", exact: true });
+		const actions = settings.getByRole("button", { name: /^Actions for / });
+		await actions.first().click();
+		page.once("dialog", (dialog) => dialog.accept());
+		await page.getByRole("menuitem", { name: "Forget host", exact: true }).click();
+		await expect(actions).toHaveCount(remaining);
 	};
 	const sandbox = await app.evaluate(({ BrowserWindow }) => {
 		const contents = BrowserWindow.getAllWindows()[0].webContents;
@@ -1332,7 +1352,8 @@ try {
 	await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible({ timeout: 30000 });
 	await page.screenshot({ path: join(evidence, "empty-host-settings.png") });
 	await page.getByRole("button", { name: "Add remote host", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
+	await expect(page.getByRole("dialog", { name: "Add remote host", exact: true })).toBeVisible();
+	await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
 	await expect(page).toHaveTitle("Agent Orchestrator");
 	assert.equal(await app.evaluate(({ app }) => app.getName()), "Agent Orchestrator");
 	await expect(page.locator("[data-sidebar-brand] img")).toBeVisible();
@@ -1354,12 +1375,10 @@ try {
 		})),
 		{ node: "undefined", daemon: "undefined", cloud: "undefined", telemetry: "undefined" },
 	);
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("button", { name: "Add remote host", exact: true })).toBeFocused();
 	await checkEmptyHostSetupNavigation();
-	await page.getByLabel("Name", { exact: true }).fill("ASB smoke");
-	await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${server.address().port}`);
-	await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
-	await page.getByRole("button", { name: "Add host", exact: true }).click();
-	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+	await pairHost("ASB smoke", server.address().port);
 	await closeSettings();
 	if (daemonUpdates) {
 		const baseline = process.env.AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE === "1";
@@ -1492,11 +1511,7 @@ try {
  }
 	const pairSecondHost = async () => {
 		await openSettings("Remote hosts");
-		await page.getByLabel("Name", { exact: true }).fill("Second host");
-		await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${secondServer.address().port}`);
-		await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
-		await page.getByRole("button", { name: "Add host", exact: true }).click();
-		await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+		await pairHost("Second host", secondServer.address().port);
 		await closeSettings();
 	};
 	if (hostSettingsFocus) {
@@ -1535,11 +1550,7 @@ try {
 		assert.ok(secondRequests.some(([, path]) => path === "/api/v1/projects/archived"));
 		assert.ok(secondRequests.some(([, path]) => path === "/api/v1/agents/readiness"));
 		await openSettings("Remote hosts");
-		for (const remaining of [1, 0]) {
-			page.once("dialog", (dialog) => dialog.accept());
-			await page.getByRole("button", { name: "Forget", exact: true }).first().click();
-			await expect(page.getByRole("button", { name: "Forget", exact: true })).toHaveCount(remaining);
-		}
+		for (const remaining of [1, 0]) await forgetFirstHost(remaining);
 		await checkEmptyHostSetupNavigation();
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "host settings dialog", ok: true, osSandbox: sandbox.enabled, evidence, errors }));
@@ -3456,12 +3467,11 @@ try {
 		await page.getByRole("dialog").getByRole("button", { name: "Close settings", exact: true }).click();
 		await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 		await openSettings("Remote hosts");
-		await page.getByRole("button", { name: "Edit", exact: true }).click();
+		await page.getByRole("button", { name: "Edit ASB smoke", exact: true }).click();
 		await expect(page.getByLabel("Name", { exact: true })).toHaveValue("ASB smoke");
 		await page.getByRole("button", { name: "Cancel", exact: true }).click();
-		page.once("dialog", (dialog) => dialog.accept());
-		await page.getByRole("button", { name: "Forget", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Forget", exact: true })).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Edit ASB smoke", exact: true })).toBeFocused();
+		await forgetFirstHost(0);
 		await checkEmptyHostSetupNavigation();
 		await closeSettings();
 		await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible();

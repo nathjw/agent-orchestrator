@@ -36,6 +36,7 @@ import { Button } from "../../renderer/components/ui/button";
 import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinSettings } from "./Settings";
+import { HostEditor } from "./HostsForm";
 import { DaemonUpdateNotice } from "./DaemonUpdate";
 import { useHosts } from "./useHosts";
 import { ThinSidebar, type ThinPanel } from "./Sidebar";
@@ -445,7 +446,7 @@ export function ThinShell() {
 						<div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
 							<h1 className="text-xl font-semibold">Connect to a remote host</h1>
 							<p className="text-sm text-muted-foreground">Add a host in Settings to see your projects and sessions.</p>
-							<Button onClick={() => useUiStore.getState().openGlobalSettings("remoteHosts")}>Add remote host</Button>
+							<HostEditor onSaved={() => void refresh()}><Button>Add remote host</Button></HostEditor>
 						</div>
 					) : (
 						<CenterPanelShell notifications={Boolean(route.projectId || route.sessionId)}>
