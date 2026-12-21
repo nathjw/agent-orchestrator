@@ -604,3 +604,37 @@ it("shows an archive-only group without counting helpers or treating missing rep
 	expect(screen.queryByText("Helper")).toBeNull();
 	expect(await screen.findByText("No reported USD")).toBeVisible();
 });
+
+it.each(["local", "routed"])("reveals the populated archive after restoring the %s group grid", (mode) => {
+	const { client, rerender } = groupedBoard();
+	const onFiltersChange = vi.fn();
+	const routed = (lifecycle?: "active") => <QueryClientProvider client={client}>
+		<TooltipProvider>
+			<SessionsBoard hostId="box-a" projectId="shared" filters={{ group: "csv", lifecycle }} onFiltersChange={onFiltersChange} />
+		</TooltipProvider>
+	</QueryClientProvider>;
+	if (mode === "routed") rerender(routed("active"));
+	else {
+		fireEvent.change(screen.getByLabelText("Filter by task group"), { target: { value: "id:csv" } });
+		fireEvent.click(screen.getByRole("button", { name: "Active (2)" }));
+	}
+	const viewport = () => screen.getByTestId("board-horizontal-scroll");
+	expect(viewport().scrollLeft).toBe(0);
+	// Emulate a narrow viewport so later scroll restoration can undo the reveal.
+	const reveal = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+		const board = this.closest<HTMLElement>('[data-testid="board-horizontal-scroll"]');
+		if (board && this.closest('[data-column="archive"]')) board.scrollLeft = 420;
+	});
+	try {
+		fireEvent.click(screen.getByRole("checkbox", { name: "Show archived tasks" }));
+		if (mode === "routed") {
+			expect(onFiltersChange).toHaveBeenCalledWith({ group: "csv", lifecycle: undefined });
+			expect(viewport().scrollLeft).toBe(0);
+			rerender(routed());
+		}
+		expect(screen.getByText("CSV history")).toBeVisible();
+		expect(viewport().scrollLeft).toBe(420);
+	} finally {
+		reveal.mockRestore();
+	}
+});

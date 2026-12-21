@@ -4,7 +4,7 @@ import { groupRef, useTaskGroups } from "./TaskGroups";
 import { boardLifecycle, inTaskGroup, type BoardFilters } from "../lib/board-filters";
 import { taskTypeLabels, type TaskType } from "../hooks/useTaskTypes";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -100,20 +100,28 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	const gridKey = JSON.stringify([scopeKey, filters.group, filters.taskType, filters.lifecycle, hideOnHold]);
 	// Reveal the new lane on narrow windows only on an explicit opt-in.
 	const revealArchive = useRef(false);
+	const archiveLane = useRef<HTMLDivElement | null>(null);
 	const scrollRefs = useMemo(() => {
 		const ref = (lane: string) => (node: HTMLDivElement | null) => {
 			if (!node) return;
 			const key = ["board-scroll", gridKey, lane];
 			const axis = lane === "horizontal" ? "scrollLeft" : "scrollTop";
 			node[axis] = queryClient.getQueryData<number>(key) ?? 0;
-			if (lane === "archive" && revealArchive.current) {
-				revealArchive.current = false;
-				node.scrollIntoView?.({ block: "nearest", inline: "end" });
-			}
-			return () => { queryClient.setQueryData(key, node[axis]); };
+			if (lane === "archive") archiveLane.current = node;
+			return () => {
+				if (lane === "archive") archiveLane.current = null;
+				queryClient.setQueryData(key, node[axis]);
+			};
 		};
 		return Object.fromEntries(["horizontal", ...boardKanbanColumnOrder, "archive"].map(lane => [lane, ref(lane)]));
 	}, [queryClient, gridKey]);
+	// The route can clear the lifecycle in a separate commit. Wait for that
+	// grid's refs to restore both axes before revealing the populated lane.
+	useLayoutEffect(() => {
+		if (!revealArchive.current || !showArchived || filters.lifecycle || !archiveLane.current) return;
+		revealArchive.current = false;
+		archiveLane.current.scrollIntoView({ block: "nearest", inline: "end" });
+	}, [showArchived, filters.lifecycle]);
 	const catalog = useTaskGroups(hostId ?? "", projectId ?? "", connected);
 	const groups = catalog.data;
 	const groupNames = new Map(groups?.map(group => [group.id, group.name]));
