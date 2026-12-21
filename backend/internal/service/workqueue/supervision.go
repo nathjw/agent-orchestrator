@@ -16,8 +16,6 @@ import (
 
 const manualInterventionPrefix = "Manual intervention required: "
 
-const reviewFeedbackAttention = workflowAttentionPrefix + "Review feedback is managed by the daemon."
-
 const unsupportedReviewFeedbackReason = manualInterventionPrefix + "automatic review feedback delivery requires a Chat lead; this lead uses TUI. A person must address the feedback or switch the lead to Chat. No feedback was queued and agents must not repeatedly message or restart the lead."
 
 const workflowAttentionPrefix = "Queue workflow needs attention: "
@@ -224,11 +222,13 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 	var reviewBoundaries []string
 	if len(task.PRs) > 0 {
 		reason = ""
+		feedbackPending := false
 		for _, pr := range task.PRs {
 			if pr.Merged {
 				continue
 			}
-			if !pr.Closed && (pr.Review == domain.ReviewChangesRequest || pr.ReviewComments) && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
+			hasFeedback := !pr.Closed && (pr.Review == domain.ReviewChangesRequest || pr.ReviewComments)
+			if hasFeedback && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
 				return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
 			}
 			switch {
@@ -238,10 +238,11 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 				reason = workflowAttentionPrefix + "the pull request is still a draft."
 			case pr.CI == domain.CIFailing:
 				reason = workflowAttentionPrefix + "CI is failing and the worker is idle."
-			case pr.Review == domain.ReviewChangesRequest || pr.ReviewComments:
-				reason = reviewFeedbackAttention
-			case pr.Mergeability == domain.MergeConflicting:
-				reason = workflowAttentionPrefix + "the pull request has merge conflicts."
+			default:
+				feedbackPending = feedbackPending || hasFeedback
+				if pr.Mergeability == domain.MergeConflicting {
+					reason = workflowAttentionPrefix + "the pull request has merge conflicts."
+				}
 			}
 			if reason != "" {
 				break
@@ -266,7 +267,7 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 					reviewRunning = true
 				}
 				if reason == "" && run.Verdict == domain.VerdictChangesRequested {
-					reason = reviewFeedbackAttention
+					feedbackPending = true
 				}
 				if run.Status == domain.ReviewRunCancelled || run.Status == domain.ReviewRunFailed && (run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit || run.AutoRetryBlocked) {
 					return Progress{State: "manual_intervention", Reason: manualInterventionPrefix + "automatic review could not complete and automatic retries have stopped. A person must repair or retry the review; agents must not diagnose application failures."}, nil
@@ -276,20 +277,22 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 				return Progress{State: "active"}, nil
 			}
 		}
+		if feedbackPending {
+			if domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
+				return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
+			}
+			blocker, err := r.reviewFeedbackBlocker(ctx, task)
+			if err != nil {
+				return unknown, err
+			}
+			if blocker != "" {
+				return Progress{State: "manual_intervention", Reason: blocker}, nil
+			}
+		}
+		// The daemon delivers eligible feedback directly to the lead. Only a
+		// separate actionable reason should wake the project orchestrator.
 		if reason == "" {
 			return Progress{State: "waiting"}, nil
-		}
-	}
-	if reason == reviewFeedbackAttention && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
-		return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
-	}
-	if reason == reviewFeedbackAttention {
-		blocker, err := r.reviewFeedbackBlocker(ctx, task)
-		if err != nil {
-			return unknown, err
-		}
-		if blocker != "" {
-			return Progress{State: "manual_intervention", Reason: blocker}, nil
 		}
 	}
 	root, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(item.ID))
@@ -342,34 +345,34 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
 	}
-	if progress.Reason == reviewFeedbackAttention {
-		task, err := r.Sessions.Get(ctx, item.LeadSessionID)
+	prefix := "queue-attention-" + item.ID + "-"
+	originalID := prefix + progress.Boundary
+	id := originalID
+	for {
+		saved, found, err := r.Work(ctx, id)
 		if err != nil {
 			return err
 		}
-		if domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
-			return fmt.Errorf("%s", unsupportedReviewFeedbackReason)
+		if !found {
+			break
 		}
-		blocker, err := r.reviewFeedbackBlocker(ctx, task)
-		if err != nil {
-			return err
-		}
-		if blocker != "" {
-			return fmt.Errorf("%s", blocker)
-		}
-	}
-	id := "queue-attention-" + item.ID + "-" + progress.Boundary
-	if saved, found, err := r.Work(ctx, id); err != nil {
-		return err
-	} else if found {
 		if saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
 			return fmt.Errorf("saved attention notice does not belong to this orchestrator")
 		}
-		if saved.Phase == "pending" || saved.Phase == "dispatching" {
-			return errRecoveryPending
-		}
 		if saved.Phase == "finished" && (saved.Outcome == "failed" || saved.Outcome == "delivery_unknown") {
 			return fmt.Errorf("attention request %s %s: %s", saved.ID, saved.Outcome, domain.BoundCoordinationText(saved.ErrorMessage, 700))
+		}
+		// Older daemons used this same boundary for informational feedback,
+		// which could mask a CI failure or conflict on the same snapshot.
+		// Keep existing actionable IDs and the queue's 12-byte boundary format.
+		if id == originalID && legacyReviewNotice(saved) {
+			hash := sha256.Sum256([]byte("actionable:" + originalID))
+			progress.Boundary = hex.EncodeToString(hash[:12])
+			id = prefix + progress.Boundary
+			continue
+		}
+		if saved.Phase == "pending" || saved.Phase == "dispatching" {
+			return errRecoveryPending
 		}
 		return nil
 	}
@@ -379,14 +382,7 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	}
 	guidance := fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
 	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures; daemon-owned retries are bounded and exhausted failures require human intervention. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
-	if progress.Reason == reviewFeedbackAttention {
-		message = fmt.Sprintf("[AO project work queue: review feedback — NO ACTION NEEDED]\nItem %s, existing lead %s: review feedback is outstanding. The daemon owns complete feedback delivery and the re-review barrier. Do not message, steer, resume, or request a review for the lead in response to this notice. This notice does not assert that delivery succeeded or the findings were addressed. Escalate only a decision or blocker requiring human judgment.", item.ID, item.LeadSessionID)
-	}
-	reason := progress.Reason
-	if progress.Reason == reviewFeedbackAttention {
-		reason = "Review feedback is outstanding. The daemon owns delivery and re-review; no action is needed unless a decision or blocker requires human judgment."
-	}
-	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message, queueFollowupMetadata(item, id, reason))
+	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message, queueFollowupMetadata(item, id, progress.Reason))
 	if err != nil {
 		return err
 	}
@@ -394,8 +390,13 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	return errRecoveryPending
 }
 
-// reviewFeedbackBlocker rechecks durable delivery eligibility before claiming
-// the daemon owns the feedback. It is also called immediately before a notice.
+func legacyReviewNotice(saved domain.CoordinationWork) bool {
+	var input coordination.Input
+	return saved.WakeState == "unavailable" && json.Unmarshal([]byte(saved.PayloadJSON), &input) == nil &&
+		strings.HasPrefix(input.Message, "[AO project work queue: review feedback — NO ACTION NEEDED]\n")
+}
+
+// reviewFeedbackBlocker checks whether outstanding feedback needs human intervention.
 func (r SessionRuntime) reviewFeedbackBlocker(ctx context.Context, task domain.Session) (string, error) {
 	observed := false
 	for _, facts := range task.PRs {
@@ -439,7 +440,7 @@ func (r SessionRuntime) reviewFeedbackBlocker(ctx context.Context, task domain.S
 		observed = observed || len(items) > 0
 	}
 	// A native result may precede the complete provider snapshot. Until findings
-	// arrive, there is no persisted injection policy on which to base a notice.
+	// arrive, the delivery policy is unknown.
 	if !observed {
 		return "", errRecoveryPending
 	}
