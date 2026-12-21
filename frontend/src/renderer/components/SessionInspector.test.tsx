@@ -1973,6 +1973,38 @@ describe("SessionInspector Artifacts section", () => {
     expect(screen.getByText("child.md")).toBeVisible();
   });
 
+  it.each([
+    { path: "report.md", action: "preview" },
+    { path: "chart.png", action: "preview" },
+    { path: "report.md", action: "edit" },
+  ])("clears the parent badge on $action of $path directly in the task agent gallery", async ({ path, action }) => {
+    const lead = session([], { artifactFiles: [] });
+    const key = sessionUiKey(lead.id, "host-a");
+    const file = artifact({
+      path, kind: path.endsWith(".md") ? "markdown" : "file", registered: true,
+      rawUrl: `http://ao-preview-artifact.child.localhost:3001/${path}?raw=true`,
+    });
+    const child = session([], { id: "child", taskParentId: lead.id, artifactFiles: [file] });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("# Child report"));
+    const onViewChange = vi.fn();
+    try {
+      useUiStore.getState().setInspectorView(key, "artifacts");
+      renderWithQuery(<SessionInspector session={lead} artifactSession={child} hostId="host-a" view="artifacts" onViewChange={onViewChange} />);
+      // The gallery is already open and only the registration badge remains.
+      act(() => useUiStore.getState().setArtifactsUnseen(key, true));
+      const tab = screen.getByRole("tab", { name: "Artifacts" });
+      expect(within(tab).getByTestId("browser-unseen-indicator")).toBeVisible();
+      const name = action === "edit" ? `Edit file: ${path}` : new RegExp(`^${path}`);
+      await userEvent.click(screen.getByRole("button", { name }));
+      expect(within(tab).queryByTestId("browser-unseen-indicator")).toBeNull();
+      expect(useUiStore.getState().inspectorSessions[key]?.artifactsUnseen).toBe(false);
+      expect(onViewChange).not.toHaveBeenCalled();
+      if (action === "edit") expect(await screen.findByRole("textbox", { name: "Markdown source" })).toHaveValue("# Child report");
+      else if (file.kind === "markdown") expect(await screen.findByRole("heading", { name: "Child report" })).toBeVisible();
+      else expect(screen.getByRole("dialog", { name: path })).toHaveClass("h-svh", "w-screen");
+    } finally { fetch.mockRestore(); }
+  });
+
   it.each(["artifacts", "summary", "closed"])("returns from a retained child artifact to Results from %s without losing its draft", async (from) => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("# Original child"));
     const lead = session([], { artifactFiles: [] });

@@ -206,6 +206,9 @@ export const SessionInspector = memo(function SessionInspector({
 	const artifactsUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.artifactsUnseen) : false,
 	);
+	const clearArtifactsBadge = () => {
+		if (session) useUiStore.getState().setArtifactsUnseen(sessionUiKey(session.id, hostId), false);
+	};
 	const inspectorQueryClient = useQueryClient();
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
@@ -277,7 +280,17 @@ export const SessionInspector = memo(function SessionInspector({
 				ariaLabel="Session inspector"
 				artifactsView={
 					artifactSession ? (
-						<SessionArtifactsView overviewRequest={resultsRequest} onOverviewRequestConsumed={consumeResultsRequest} active={isInspectorVisible} hostId={hostId} key={sessionUiKey(artifactSession.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={artifactSession} />
+						<SessionArtifactsView
+							key={sessionUiKey(artifactSession.id, hostId)}
+							session={artifactSession}
+							hostId={hostId}
+							active={isInspectorVisible}
+							onGalleryOpen={clearArtifactsBadge}
+							overviewRequest={resultsRequest}
+							onOverviewRequestConsumed={consumeResultsRequest}
+							request={artifactRequest}
+							onRequestConsumed={onArtifactRequestConsumed}
+						/>
 					) : undefined
 				}
 				filesView={
