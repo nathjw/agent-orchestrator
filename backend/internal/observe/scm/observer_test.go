@@ -34,6 +34,7 @@ type fakeStore struct {
 	sessions       []domain.SessionRecord
 	projects       map[string]domain.ProjectRecord
 	workspaceRepos map[string][]domain.WorkspaceRepoRecord
+	worktrees      map[domain.SessionID][]domain.SessionWorktreeRecord
 	prs            map[domain.SessionID][]domain.PullRequest
 	checks         map[string][]domain.PullRequestCheck
 	// detailsUpdatedAt is the provider updatedAt of each PR's stored details,
@@ -92,6 +93,12 @@ func (s *fakeStore) UpsertProject(_ context.Context, row domain.ProjectRecord) e
 	}
 	s.projects[row.ID] = row
 	return nil
+}
+
+func (s *fakeStore) ListSessionWorktrees(_ context.Context, id domain.SessionID) ([]domain.SessionWorktreeRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.SessionWorktreeRecord(nil), s.worktrees[id]...), nil
 }
 
 func (s *fakeStore) ListWorkspaceRepos(_ context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error) {

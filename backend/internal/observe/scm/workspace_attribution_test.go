@@ -139,3 +139,58 @@ func TestMatchSession_WorkspaceOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestPoll_WorkspaceAdditionRespectsRecordedChildren(t *testing.T) {
+	root := domain.SessionWorktreeRecord{RepoName: domain.RootWorkspaceRepoName}
+	for _, tc := range []struct {
+		name          string
+		rows          []domain.SessionWorktreeRecord
+		tracked, want bool
+	}{
+		{"older task", []domain.SessionWorktreeRecord{root, {RepoName: "web"}}, false, false},
+		{"explicitly tracked", []domain.SessionWorktreeRecord{root, {RepoName: "web"}}, true, true},
+		{"new task", []domain.SessionWorktreeRecord{root, {RepoName: "web"}, {RepoName: "api"}}, false, true},
+		{"legacy root marker", []domain.SessionWorktreeRecord{root}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := testStoreWithSession()
+			store.projects["p"] = domain.ProjectRecord{ID: "p", Kind: domain.ProjectKindWorkspace}
+			store.workspaceRepos = map[string][]domain.WorkspaceRepoRecord{"p": {
+				{Name: "web", RelativePath: "web"},
+				{Name: "api", RelativePath: "api", RepoOriginURL: "https://github.com/o/api.git"},
+			}}
+			store.worktrees = map[domain.SessionID][]domain.SessionWorktreeRecord{"p-1": tc.rows}
+			pr := testObs(12)
+			pr.Repo, pr.PR.HeadRepo = "o/api", "o/api"
+			pr.PR.URL = "https://github.com/o/api/pull/12"
+			pr.PR.HTMLURL = pr.PR.URL
+			if tc.tracked {
+				store.prs["p-1"] = []domain.PullRequest{{Provider: "github", Host: "github.com", Repo: "o/api", URL: pr.PR.URL, Number: 12, SessionID: "p-1"}}
+			}
+			provider := &fakeProvider{
+				repoGuards:   map[string]ports.SCMGuardResult{prKey(testAPIRepo, 0): {ETag: "api-v1"}},
+				openPRs:      map[string][]ports.SCMPRObservation{prKey(testAPIRepo, 0): {pr.PR}},
+				observations: map[string]ports.SCMObservation{prKey(testAPIRepo, 12): pr},
+			}
+			if tc.tracked {
+				other := pr.PR
+				other.Number = 13
+				other.URL = "https://github.com/o/api/pull/13"
+				other.HTMLURL = other.URL
+				provider.openPRs[prKey(testAPIRepo, 0)] = append(provider.openPRs[prKey(testAPIRepo, 0)], other)
+			}
+			obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+			if err := obs.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for _, write := range store.writes {
+				if write.pr.Number != 12 {
+					t.Fatalf("unrelated PR attributed to the session: %+v", write.pr)
+				}
+			}
+			if (len(store.writes) > 0) != tc.want || (len(provider.fetchBatches) > 0) != tc.want {
+				t.Fatalf("writes = %d, fetches = %d, want tracked %v", len(store.writes), len(provider.fetchBatches), tc.want)
+			}
+		})
+	}
+}

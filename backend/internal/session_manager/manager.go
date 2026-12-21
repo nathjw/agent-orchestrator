@@ -6852,11 +6852,7 @@ func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.Sessio
 	if err != nil {
 		return "", fmt.Errorf("list workspace worktrees for prompt: %w", err)
 	}
-	if len(rows) > 1 {
-		present := make(map[string]bool, len(rows))
-		for _, row := range rows {
-			present[row.RepoName] = true
-		}
+	if present := domain.RecordedWorkspaceChildren(rows); present != nil {
 		var checkedOut []domain.WorkspaceRepoRecord
 		for _, repo := range repos {
 			if present[repo.Name] {

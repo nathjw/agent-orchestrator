@@ -86,6 +86,7 @@ type Store interface {
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	UpsertProject(ctx context.Context, row domain.ProjectRecord) error
+	ListSessionWorktrees(ctx context.Context, id domain.SessionID) ([]domain.SessionWorktreeRecord, error)
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
@@ -942,14 +943,15 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 		}
 		repos := append([]ports.SCMRepo(nil), scanRepos[sess.ProjectID]...)
 		sessionRepos = append(sessionRepos, checkoutSessionRepos(sess, branch, proj.Kind.WithDefault() == domain.ProjectKindWorkspace, repos)...)
-		childRepos, err := o.workspaceSCMSessionRepos(ctx, proj, sess, branch)
+		discoverable, trackingOnly, err := o.workspaceSCMSessionRepos(ctx, proj, sess, branch)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, child := range childRepos {
-			sessionRepos = append(sessionRepos, child)
+		sessionRepos = append(sessionRepos, discoverable...)
+		for _, child := range discoverable {
 			repos = append(repos, child.repo)
 		}
+		repos = append(repos, trackingOnly...)
 		if len(repos) == 0 {
 			o.logger.Debug("scm observer: project has no supported SCM origins", "project", proj.ID)
 			continue
@@ -973,6 +975,14 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 				continue
 			}
 			out[key] = &subject{session: sess, repo: prRepo, branch: branch, known: pr, hasPR: true}
+			// Keep list guards and terminal reconciliation for explicitly
+			// tracked PRs. Without head names this entry cannot own a new PR.
+			for _, repo := range trackingOnly {
+				if prKey(repo, 0) == prKey(prRepo, 0) {
+					sessionRepos = append(sessionRepos, sessionRepo{repo: prRepo})
+					break
+				}
+			}
 		}
 	}
 	return out, sessionRepos, nil
@@ -1026,14 +1036,22 @@ func checkoutSessionRepos(sess domain.SessionRecord, branch string, workspace bo
 	return result
 }
 
-func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.ProjectRecord, sess domain.SessionRecord, branch string) ([]sessionRepo, error) {
+// Match branches only in the session's checkout. Keep the full project
+// repository list for PRs the session explicitly tracks.
+func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.ProjectRecord, sess domain.SessionRecord, branch string) ([]sessionRepo, []ports.SCMRepo, error) {
 	if proj.Kind.WithDefault() != domain.ProjectKindWorkspace {
-		return nil, nil
+		return nil, nil, nil
 	}
 	childRepos, err := o.store.ListWorkspaceRepos(ctx, proj.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	rows, err := o.store.ListSessionWorktrees(ctx, sess.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	present := domain.RecordedWorkspaceChildren(rows)
+	var trackingOnly []ports.SCMRepo
 	var checkouts [][]ports.SCMRepo
 	for _, child := range childRepos {
 		if strings.TrimSpace(child.RepoOriginURL) == "" {
@@ -1045,9 +1063,14 @@ func (o *Observer) workspaceSCMSessionRepos(ctx context.Context, proj domain.Pro
 			continue
 		}
 		childPath := filepath.Join(proj.Path, filepath.FromSlash(child.RelativePath))
-		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: childPath}, repo))
+		remotes := o.resolveScanRepos(ctx, domain.ProjectRecord{Path: childPath}, repo)
+		if present != nil && !present[child.Name] {
+			trackingOnly = append(trackingOnly, remotes...)
+			continue
+		}
+		checkouts = append(checkouts, remotes)
 	}
-	return checkoutSessionRepos(sess, branch, true, checkouts...), nil
+	return checkoutSessionRepos(sess, branch, true, checkouts...), trackingOnly, nil
 }
 
 func repoForTrackedPR(pr domain.PullRequest, repos []ports.SCMRepo) (ports.SCMRepo, bool) {
