@@ -30,7 +30,7 @@ export function TaskWorkflowFields({ value, onChange, hostId, disabled = false, 
 				{types.error?.message ?? "PR Review is temporarily unavailable."}
 			</p>
 		)}
-		{!allowReview && <p className="text-xs text-muted-foreground">Choose a project to create a PR Review task.</p>}
+		{!allowReview && (!compact || types.data?.some(option => option.type === "pr_review")) && <p className="text-xs text-muted-foreground">Choose a project to create a PR Review task.</p>}
 		{selected === "planning" && <WorkflowSelect label="Expected output" value={value.requestedOutput ?? ""} compact={compact} disabled={disabled} onChange={requestedOutput => onChange({ ...value, requestedOutput: requestedOutput || undefined })} options={[
 			{ value: "", label: "No preference" },
 			{ value: "plan", label: "Plan" },

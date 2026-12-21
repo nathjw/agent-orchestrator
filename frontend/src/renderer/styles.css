@@ -2831,6 +2831,14 @@ html.sidebar-reordering * {
 	background: transparent;
 }
 
+/* When New Chat wraps in a short window, keep the entire tray reachable. */
+.cursor-chat-composer-dock:has([data-composer-tray]) {
+	max-height: 100%;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+}
+
 /* Annotation cards keep their full height and only scroll horizontally. When
    they exceed a panel, scroll the surrounding dock so its editor, Send and
    collapse controls remain reachable in both main and side chats. */

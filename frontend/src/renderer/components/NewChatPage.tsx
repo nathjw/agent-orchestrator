@@ -1,7 +1,6 @@
-import { TaskGroupPicker, type RelatedTask } from "./TaskGroups";
+import type { RelatedTask } from "./TaskGroups";
+import { NewChatTray } from "./NewChatTray";
 import { MemoryOptIn } from "./MemoryOptIn";
-import { TaskAutoMergeField } from "./TaskAutoMerge";
-import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -30,7 +29,6 @@ import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
-import { TaskWorkflowFields } from "./TaskWorkflowFields";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { agentAccountLabel, useAgentAccounts, withoutSameLogins } from "../hooks/useAgentAccounts";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
@@ -465,18 +463,18 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 				filePaths={workspaceFiles.data?.paths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				skills={skills}
-				composerTray={<div className="flex w-full min-w-0 flex-col gap-1">
- <div className="flex flex-wrap items-center gap-2">
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>Cancel</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
+				composerTray={taskAgent ? (
+					<div className="flex flex-wrap items-center gap-2">
+						<Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>Cancel</Button>
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
 						{task.memories ? <MemoryOptIn {...task.memories} disabled={frozen} /> : null}
-						{task.autoMerge ? <TaskAutoMergeField {...task.autoMerge} compact disabled={frozen} /> : null}
-						{task.groupControl ? <TaskGroupPicker {...task.groupControl} value={pendingLaunch?.replay.taskGroup?.group ?? task.groupControl.value} disabled={frozen} /> : null}
-						{task.costLimit ? <TaskCostLimitField {...task.costLimit} compact disabled={frozen} /> : null}
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button> : null}
-</div>
-						{task.workflowControl ? <fieldset disabled={frozen} className="min-w-0 w-full space-y-3 px-2 pb-2"><TaskWorkflowFields {...task.workflowControl} disabled={frozen} compact />{task.reviewerControl}</fieldset> : null}
-					</div>}
+						<Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button>
+					</div>
+				) : (
+					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay} related={Boolean(related)}>
+						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+					</NewChatTray>
+				)}
 				validateSend={taskAgent ? validateAgentName : undefined}
 				onSend={send}
 				busy={pending}
@@ -686,7 +684,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 				<span className="inline-flex min-w-0 items-center gap-1.5">
 					<ProjectIcon projectId={projectId} className="size-3.5 text-muted-foreground" />
 					<span className="min-w-0 truncate">{selectedProjectName}</span>
-					{hostLabel ? <span className="shrink-0 text-muted-foreground">· {hostLabel}</span> : null}
+					{hostLabel ? <span className="max-w-48 truncate text-muted-foreground">· {hostLabel}</span> : null}
 				</span>
 			)}
 			renderMenuItem={(option) => (

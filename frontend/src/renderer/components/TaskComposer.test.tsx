@@ -93,8 +93,9 @@ vi.mock("../hooks/useSettings", async (original) => {
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 }));
 
-import { TaskComposer, useTaskLaunch } from "./TaskComposer";
+import { TaskComposer, useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { TaskGroupPicker } from "./TaskGroups";
+import { NewChatTray } from "./NewChatTray";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
@@ -2954,6 +2955,95 @@ it("defers related membership until launch and replays the same group on a fresh
  for(const key of ["branch","baseBranch","taskParentId","parentSessionId","attachments"])expect(body).not.toHaveProperty(key);
  rerender(<Wrap><Harness projectId="other"/></Wrap>);
  expect(launch.launchSnapshot().taskGroup).toBeUndefined();
+});
+
+describe("New Chat options", () => {
+	const group = { id: "release", revision: 3, projectId: "project-a", name: "Release" };
+	let projectAgent: string;
+	beforeEach(() => {
+		projectAgent = "codex";
+		h.remotePost.mockResolvedValue({ data: {} });
+		h.remoteGet.mockImplementation(async (path: string) => {
+			if (path.endsWith("/task-groups")) return { data: { groups: [group] } };
+			if (path.endsWith("/task-types")) return { data: { types: [{ type: "implementation" }, { type: "planning" }] } };
+			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"], memoryDirectory: "/memory" } };
+			return { data: { status: "ok", project: { id: group.projectId, config: { worker: { agent: projectAgent } } } } };
+		});
+	});
+	let launch!: ReturnType<typeof useTaskLaunch>;
+	function Harness({ replay, related = false }: { replay?: LaunchReplay; related?: boolean }) {
+		launch = useTaskLaunch({ projectId: group.projectId, hostId: "box-a" });
+		return <NewChatTray task={launch} frozen={Boolean(replay)} replay={replay} related={related}>Project</NewChatTray>;
+	}
+	it("keeps launch settings and exposes blocking edits and group conflicts", async () => {
+		const user = userEvent.setup();
+		const cache = new QueryClient();
+		render(<Wrap queryClient={cache}><Harness /></Wrap>);
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		const options = screen.getByRole("button", { name: "Options" });
+		expect(options).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Task type" })).toHaveTextContent("Implementation");
+		expect(screen.getByRole("button", { name: "Session interface" })).toHaveTextContent("Chat UI");
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.queryByRole("combobox")).toBeNull();
+
+		options.focus();
+		await user.keyboard("{Enter}");
+		await user.click(screen.getByRole("checkbox", { name: "Use memories" }));
+		await user.click(screen.getByRole("checkbox", { name: "Auto Merge PRs" }));
+		await user.click(screen.getByRole("checkbox", { name: "Unlimited" }));
+		const cost = screen.getByLabelText("Maximum task cost (USD)");
+		await user.clear(cost);
+		expect(screen.getByRole("alert")).toBeVisible();
+		expect(options).toBeDisabled();
+		await user.type(cost, "0");
+		await user.click(screen.getByRole("button", { name: "Create group" }));
+		expect(options).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await user.selectOptions(screen.getByRole("combobox", { name: "Task group" }), group.id);
+		await user.click(options);
+		expect(options).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByText("Auto Merge on · $0 max · Memories off · Group: Release")).toBeVisible();
+		expect(launch.launchSnapshot()).toMatchObject({
+			useMemories: false, autoMerge: true, maxCostUsd: 0, taskGroup: { group: { id: group.id, revision: 3 } },
+		});
+
+		cache.setQueryData(["task-groups", "box-a", group.projectId], [{ ...group, revision: 4 }]);
+		expect(await screen.findByRole("button", { name: "Use current group" })).toBeVisible();
+		expect(options).toHaveAttribute("aria-expanded", "true");
+		expect(cost).toHaveValue("0");
+	});
+
+	it.each([
+		["codex", "claude-code", false],
+		["claude-code", "codex", true],
+	] as const)("with %s as the project default, uses the saved %s agent for retry memory controls", async (defaultAgent, agent, showMemories) => {
+		projectAgent = defaultAgent;
+		render(<Wrap><Harness replay={{ agent, useMemories: false }} /></Wrap>);
+		await waitFor(() => expect(launch.memories).toMatchObject({ harness: defaultAgent, directory: "/memory" }));
+		expect(Boolean(screen.queryByText("Memories off"))).toBe(showMemories);
+		await userEvent.click(screen.getByRole("button", { name: "Options" }));
+		const checkbox = screen.queryByRole("checkbox", { name: "Use memories" });
+		if (showMemories) {
+			expect(checkbox).toBeDisabled();
+			expect(checkbox).not.toBeChecked();
+		} else {
+			expect(checkbox).toBeNull();
+		}
+	});
+
+	it("starts related tasks expanded and shows the saved choices during a retry", async () => {
+		const replay = { maxCostUsd: 25, useMemories: false, autoMerge: true, taskGroup: { group } };
+		render(<Wrap><Harness related replay={replay} /></Wrap>);
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		expect(screen.getByRole("button", { name: "Options" })).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByRole("combobox", { name: "Task group" })).toHaveValue(group.id);
+		expect(screen.getByLabelText("Maximum task cost (USD)")).toHaveValue("25");
+		expect(screen.getByRole("checkbox", { name: "Auto Merge PRs" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Use memories" })).not.toBeChecked();
+		for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).toBeDisabled();
+	});
 });
 
 describe("related launch recovery", () => {
