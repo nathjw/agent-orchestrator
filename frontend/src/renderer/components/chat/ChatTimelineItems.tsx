@@ -148,7 +148,7 @@ import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../lib/render-frame";
-import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
+import { aoToolView, mcpToolArguments, mcpToolLabel, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
 import { ActivityTitle, ChatMarkdown, SessionLabelLink, SessionLinkedText, UserMarkdown } from "./ChatMarkdown";
@@ -1438,7 +1438,7 @@ export function liveTaskLabel(activity: ConversationActivity): string {
 		const ao = aoToolView(activity);
 		if (ao) return ao.label;
 		const step = activityToolStep(activity);
-		if (!step) return mcpToolName(activity).tool.trim() || "Using a tool";
+		if (!step) return mcpToolLabel(activity).trim() || "Using a tool";
 		const verb = stepInProgress(activity) ? step.live : step.done;
 		return step.target ? `${verb} ${step.target}` : verb;
 	}
@@ -2670,7 +2670,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	const step = activityToolStep(activity);
 	const StepMark = step ? stepIcon[step.icon] : undefined;
 	const name = mcpToolName(activity);
-	const tool = step ? step[stepTense(activity, step)] : name.tool;
+	const tool = step ? step[stepTense(activity, step)] : mcpToolLabel(activity, name);
 	const sourceLabel = step
 		? undefined
 		: name.server
