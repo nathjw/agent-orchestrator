@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { MessageRow } from "./MessageRow";
@@ -324,9 +324,10 @@ it("opens exact encoded session and artifact links through the owning Chat", asy
 	render(<ChatLinkProvider remoteHost sessionId="viewer" sessionLinkHostId="owning-host" onSessionLinkOpen={onOpen}>
 		<MessageRow id="links" text="[Checklist](ao://sessions/project-b/agent-a/artifacts/check%20list.md)" presentation={p} />
 	</ChatLinkProvider>);
-	await userEvent.click(screen.getByRole("link", { name: "Captured name" }));
+	// Test link routing without starting hover preview timers on pointer entry and focus.
+	fireEvent.click(screen.getByRole("link", { name: "Captured name" }));
 	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a");
-	await userEvent.click(screen.getByRole("link", { name: "Checklist" }));
+	fireEvent.click(screen.getByRole("link", { name: "Checklist" }));
 	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a/artifacts/check%20list.md");
 });
 
