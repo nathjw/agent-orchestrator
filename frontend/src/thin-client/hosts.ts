@@ -105,6 +105,29 @@ export class ThinClientHosts {
 		return health;
 	}
 
+	// Only a verified host at its saved address can receive an existing
+	// device token. A different tunnel must prove access by pairing afresh.
+	openSandbox(input: Pick<RemoteEntry, "label" | "url" | "password">) {
+		return this.ordered(async () => {
+			const hostId = await this.identity({ url: input.url });
+			const saved = await readRemotes(this.file);
+			if (saved.some(host => host.url === input.url && host.hostId !== hostId))
+				return { error: "Another saved host uses this tunnel address. Check Remote hosts before reconnecting." };
+			const current = saved.find(host => host.hostId === hostId);
+			if (current?.url === input.url && current.password) {
+				const health = await this.checkedProbe(current);
+				if (health === "online") return { hostId };
+				if (health !== "unauthorized") return { error: "The saved sandbox is unavailable. Check the tunnel and retry." };
+			}
+			if (!input.password) return { error: "Reconnect the harness to get a fresh pairing code." };
+			const result = await this.save({ ...input, label: current?.label ?? input.label }, hostId);
+			if (result === "online") return { hostId };
+			if (result === "device-limit") return { error: "This sandbox has reached its device limit. Remove an unused device and retry." };
+			if (result === "unauthorized") return { error: "Pairing code rejected. Reconnect the harness to get a fresh code." };
+			return { error: "Cannot pair the sandbox. Check the tunnel and try again." };
+		});
+	}
+
 	add(input: Pick<RemoteEntry, "label" | "url" | "password">) {
 		return this.ordered(() => this.save(input));
 	}

@@ -115,3 +115,41 @@ describe("manual thin-client hosts", () => {
 		expect(probe).not.toHaveBeenCalled();
 	});
 });
+
+describe("Agent Sandbox handoff", () => {
+	it("pairs once and reuses the saved device even after the code expires", async () => {
+		const { service, pair } = setup();
+		expect(await service.openSandbox(input)).toEqual({hostId: "host-asb"});
+		expect(await service.openSandbox({...input, label: "Different", password: ""})).toEqual({hostId: "host-asb"});
+		expect(pair).toHaveBeenCalledOnce();
+		expect(await service.list()).toEqual([{hostId: "host-asb", url: input.url, label: "ASB"}]);
+	});
+
+	it("moves a paired identity without sending its token to a new address or losing a custom label", async () => {
+		const {service, pair, probe, close} = setup();
+		await service.add(input);
+		await service.connect(input.url);
+		probe.mockClear();
+		pair.mockResolvedValueOnce({kind: "paired", token: "aod_new-device"});
+		const url = "http://127.0.0.1:3012";
+		expect(await service.openSandbox({...input, url, label: "Other"})).toEqual({hostId: "host-asb"});
+		expect(probe).toHaveBeenCalledOnce();
+		expect(probe).toHaveBeenCalledWith(expect.objectContaining({url,password:"aod_new-device"}));
+		expect(await service.list()).toEqual([{hostId: "host-asb", url, label: "ASB"}]);
+		expect(close).toHaveBeenCalledOnce();
+	});
+
+	it("refuses port reuse and identity changes without exposing credentials", async () => {
+		const {service, identity, probe, pair} = setup();
+		await service.add(input);
+		probe.mockClear();
+		pair.mockClear();
+		identity.mockResolvedValueOnce("another-host");
+		expect(await service.openSandbox(input)).toMatchObject({error: expect.stringContaining("Another saved host")});
+		identity.mockResolvedValueOnce("host-asb").mockResolvedValueOnce("another-host");
+		await expect(service.openSandbox(input)).rejects.toThrow("identity changed");
+		expect(probe).not.toHaveBeenCalled();
+		expect(pair).not.toHaveBeenCalled();
+		expect(await service.list()).toEqual([{hostId:"host-asb",url:input.url,label:"ASB"}]);
+	});
+});
