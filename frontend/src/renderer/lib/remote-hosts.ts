@@ -6,6 +6,15 @@ export type RemoteHost = {
 	failureReason?: "unauthorized" | "incompatible" | "identity" | "restart";
 };
 
+export function remoteHostStatus(host: RemoteHost): string {
+	return host.status === "connected" ? "Connected"
+		: host.status === "connecting" ? "Connecting…"
+		: host.failureReason === "restart" ? "Reconnecting after update"
+		: host.failureReason === "identity" ? "Host identity changed"
+		: host.failureReason === "unauthorized" ? "Password rejected"
+		: host.failureReason === "incompatible" ? "Update AO" : "Offline";
+}
+
 export const HOST_CHECK_EVENT = "ao:remote-host-check";
 
 export function requestRemoteHostCheck(hostId: string): void {

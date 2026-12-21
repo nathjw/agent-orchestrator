@@ -1,4 +1,4 @@
-import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
+import { RemoteHome } from "./RemoteHome";
 import {
 	createHashHistory,
 	createRootRouteWithContext,
@@ -54,15 +54,7 @@ const shell = createRoute({
 const home = createRoute({
 	getParentRoute: () => shell,
 	path: "/",
-	component: () => (
-		<>
-			<PageTopbar lead={<PageTopbarTitle as="h1">Your remote agents</PageTopbarTitle>} />
-			<p className="p-6 text-muted-foreground">
-				Choose a project or session in the sidebar, or add a remote host to get
-				started.
-			</p>
-		</>
-	),
+	component: RemoteHome,
 });
 function relatedTask(search: Record<string, unknown>): RelatedTask | undefined {
  const value = search.related as Partial<RelatedTask> | undefined;
