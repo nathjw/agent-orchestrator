@@ -364,3 +364,17 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 	}
 	return out, nil
 }
+
+// ConfiguredBaseRefCandidates lists the refs a worktree can use for a configured
+// branch, in checkout order. Registration must inspect the same base tree.
+func ConfiguredBaseRefCandidates(defaultBranch string) []string {
+	if strings.Contains(defaultBranch, "/") {
+		// A qualified default ("upstream/main") is used verbatim; git's refname
+		// disambiguation already falls back to refs/heads/<defaultBranch>.
+		return []string{defaultBranch}
+	}
+	// The local head comes after origin/<defaultBranch> so remote-tracking
+	// still wins when present, but a remoteless repo can base new branches
+	// on its local default branch instead of failing BRANCH_NOT_FETCHED.
+	return []string{"origin/" + defaultBranch, "refs/heads/" + defaultBranch}
+}

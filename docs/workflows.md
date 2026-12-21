@@ -25,7 +25,9 @@ Open **Project settings → General → Workspace repos → Add repo** and selec
 Use **Rescan** if you cloned it while the list was open.
 
 New task checkouts include the repository. Existing checkouts stay unchanged.
-When needed, Orchestrator adds the folder to the root repository’s local Git excludes so it stays out of root commits.
+Orchestrator adds the folder to the root repository’s local Git excludes so it stays out of root commits.
+If the root index or base branch tracks that path, choose another folder.
+If the rule would hide untracked files in another checkout, move or commit those files before adding the repository.
 
 ### Planning results
 

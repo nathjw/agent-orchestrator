@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -2681,14 +2682,7 @@ func TestWorkspaceRepoAddition(t *testing.T) {
 	}
 	before, _, _ := st.GetProject(ctx, "ws")
 	beforeRepos, _ := st.ListWorkspaceRepos(ctx, "ws")
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v (%s)", args, err, out)
-		}
-		return string(out)
-	}
+	git := workspaceGit(t)
 	originalHead := git(parent, "rev-parse", "HEAD")
 	linked := filepath.Join(t.TempDir(), "linked")
 	git(parent, "worktree", "add", "--detach", linked)
@@ -2797,5 +2791,95 @@ func TestWorkspaceRepoAdditionRejectsTrackedFolderAndSingleRepo(t *testing.T) {
 	}
 	if _, err := m.AddWorkspaceRepo(ctx, "single", "app"); err == nil {
 		t.Fatal("added a child to a single-repository project")
+	}
+}
+
+func workspaceGit(t *testing.T) func(string, ...string) string {
+	t.Helper()
+	return func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+		return string(out)
+	}
+}
+
+func TestWorkspaceRepoAdditionProtectsExistingWork(t *testing.T) {
+	for _, tc := range []string{"linked worktree", "staged removal", "configured base", "backslash"} {
+		t.Run(tc, func(t *testing.T) {
+			if tc == "backslash" && runtime.GOOS == "windows" {
+				t.Skip("backslash is a path separator on Windows")
+			}
+			configureCommitter(t)
+			ctx := t.Context()
+			m := newManager(t)
+			git := workspaceGit(t)
+			parent := t.TempDir()
+			gitRepoWithCommit(t, filepath.Join(parent, "api"))
+			cfg := &domain.ProjectConfig{}
+			if tc == "configured base" {
+				cfg.DefaultBranch = "release"
+			}
+			if _, err := m.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("ws"), AsWorkspace: true, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			name := "app"
+			var linked string
+			code := "WORKSPACE_BASE_CONFLICT"
+			switch tc {
+			case "backslash":
+				code = "WORKSPACE_SELECTION_INVALID"
+				name = `some\app`
+			case "linked worktree":
+				code = "WORKSPACE_UNTRACKED_FILES"
+				linked = filepath.Join(t.TempDir(), "older task")
+				git(parent, "worktree", "add", "--detach", linked)
+				if err := os.Mkdir(filepath.Join(linked, name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(linked, name, "notes.md"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if tc == "configured base" {
+					git(parent, "switch", "-c", "release")
+				}
+				if err := os.Mkdir(filepath.Join(parent, name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(parent, name, "file"), []byte("tracked"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				git(parent, "add", name)
+				git(parent, "commit", "-m", "track app file")
+				if tc == "configured base" {
+					git(parent, "switch", "main")
+				} else {
+					git(parent, "rm", "-r", name)
+				}
+			}
+			gitRepoWithCommit(t, filepath.Join(parent, name))
+			if tc == "backslash" {
+				if names, err := m.WorkspaceRepoCandidates(ctx, "ws"); err != nil || len(names) != 0 {
+					t.Errorf("candidates = %v, %v", names, err)
+				}
+			}
+			exclude := filepath.Join(parent, ".git", "info", "exclude")
+			before, _ := os.ReadFile(exclude)
+			_, err := m.AddWorkspaceRepo(ctx, "ws", name)
+			wantCode(t, err, code)
+			after, _ := os.ReadFile(exclude)
+			if string(before) != string(after) {
+				t.Error("changed shared excludes")
+			}
+			if linked != "" && !strings.Contains(git(linked, "status", "--porcelain", "-uall"), "app/notes.md") {
+				t.Error("hid untracked notes in older task")
+			}
+			if got, err := m.Get(ctx, "ws"); err != nil || len(got.Project.WorkspaceRepos) != 1 {
+				t.Errorf("registry changed: %+v, %v", got.Project, err)
+			}
+		})
 	}
 }
