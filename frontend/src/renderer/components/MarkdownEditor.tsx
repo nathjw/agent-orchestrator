@@ -1,6 +1,7 @@
 import { autocompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { yamlFrontmatter } from "@codemirror/lang-yaml";
 import { HighlightStyle, indentUnit, syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
@@ -13,10 +14,35 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 
 // CodeMirror's default URL color is fixed dark blue, even on a dark canvas.
 // Theme tokens update in place when the user changes the app theme.
-const markdownHighlightStyle = HighlightStyle.define([
-	...defaultHighlightStyle.specs,
-	{ tag: [tags.link, tags.url], color: "var(--color-text-markdown-link)", textDecoration: "underline" },
-]);
+const linkStyle = { tag: [tags.link, tags.url], color: "var(--color-text-markdown-link)", textDecoration: "underline" };
+const fileExtensions = [
+	markdown(),
+	syntaxHighlighting(HighlightStyle.define([
+		...defaultHighlightStyle.specs,
+		linkStyle,
+	])),
+];
+
+// Parse the metadata separately so its closing dashes don't turn every
+// field into a Setext heading. GFM matches the task lists and strikes in Preview.
+const memoryExtensions = [
+	yamlFrontmatter({ content: markdown({ base: markdownLanguage }) }),
+	EditorView.lineWrapping,
+	EditorView.theme({
+		"&": { fontSize: "var(--font-size-md)" },
+		".cm-scroller": { lineHeight: "var(--line-height-normal)" },
+	}),
+	syntaxHighlighting(HighlightStyle.define([
+		{ tag: tags.heading, color: "var(--color-term-bright-blue)", fontWeight: "bold" },
+		{ tag: tags.strong, fontWeight: "bold" },
+		{ tag: tags.emphasis, fontStyle: "italic" },
+		{ tag: tags.strikethrough, textDecoration: "line-through" },
+		{ tag: tags.propertyName, color: "var(--color-term-bright-cyan)", fontWeight: "600" },
+		{ tag: tags.monospace, color: "var(--color-term-bright-green)" },
+		{ tag: [tags.meta, tags.contentSeparator, tags.atom, tags.labelName], color: "var(--color-term-bright-magenta)" },
+		linkStyle,
+	])),
+];
 
 const editorTheme = EditorView.theme({
 	"&": {
@@ -34,7 +60,16 @@ const editorTheme = EditorView.theme({
 	".cm-selectionBackground, ::selection": { backgroundColor: "var(--color-interactive-active) !important" },
 }, { dark: false });
 
-export function MarkdownEditor({ value, onChange, filePath, readOnly = false, ariaLabel }: { value: string; onChange: (value: string) => void; filePath: string; readOnly?: boolean; ariaLabel?: string }) {
+type MarkdownEditorProps = {
+	value: string;
+	onChange: (value: string) => void;
+	filePath: string;
+	readOnly?: boolean;
+	ariaLabel?: string;
+	variant?: "file" | "memory";
+};
+
+export function MarkdownEditor({ value, onChange, filePath, readOnly = false, ariaLabel, variant = "file" }: MarkdownEditorProps) {
 	const editable = useRef(new Compartment());
 	const containerRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef<EditorView | null>(null);
@@ -55,12 +90,11 @@ export function MarkdownEditor({ value, onChange, filePath, readOnly = false, ar
 				EditorView.contentAttributes.of(ariaLabel ? { "aria-label": ariaLabel } : {}),
 				lineNumbers(),
 				indentUnit.of("  "),
-				markdown(),
+				variant === "memory" ? memoryExtensions : fileExtensions,
 				history(),
 				drawSelection(),
 				highlightActiveLine(),
 				autocompletion(),
-				syntaxHighlighting(markdownHighlightStyle),
 				editorTheme,
 				keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
 				EditorView.updateListener.of((update) => {
@@ -80,7 +114,7 @@ export function MarkdownEditor({ value, onChange, filePath, readOnly = false, ar
 		// The editor is intentionally created once per file. React state changes
 		// must not reset the user's selection or undo history.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [filePath]);
+	}, [filePath, variant]);
 
 	useEffect(() => {
 		viewRef.current?.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });

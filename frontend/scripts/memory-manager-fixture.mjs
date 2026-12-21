@@ -3,9 +3,28 @@ import { join } from "node:path";
 
 const longPath = "Workspace/agent-notes/remember-how-to-find-project-plans-and-review-history.md";
 
+const writingMemory = `---
+name: writing
+description: How to write clear project updates
+metadata:
+  type: feedback
+---
+
+# Writing preferences
+
+**Why:** Readers should be able to find the next step quickly.
+
+**How to apply:** Use *direct language* and put commands like \`npm test\` in backticks. When reporting a failure, include the exact command and explain what the reader can do next.
+
+- [ ] Remove ~~outdated~~ instructions.
+- [ ] Update the [memory index](MEMORY.md).
+
+> Keep examples short.
+`;
+
 export function memoryManagerFixture() {
  const collections = new Map([
-  ["/host/memories", new Map([["MEMORY.md", { content: "# Memory index\n\n- [Writing preferences](writing.md) — Keep explanations direct.\n", revision: "1" }], ["writing.md", { content: "---\nname: writing\ndescription: Writing preferences\n---\n\n# Writing preferences\n\nUse clear, direct language.\n", revision: "1" }]])],
+  ["/host/memories", new Map([["MEMORY.md", { content: "# Memory index\n\n- [Writing preferences](writing.md) — Keep explanations direct.\n", revision: "1" }], ["writing.md", { content: writingMemory, revision: "1" }]])],
   ["/project/memories", new Map([["MEMORY.md", { content: "# Project memory index\n", revision: "1" }]])],
  ]);
  collections.get("/host/memories").set(longPath, { content: "# Project plans\n\nKeep plans with the project.\n", revision: "1" });
@@ -43,10 +62,13 @@ export async function verifyMemoryManager({ page, app, expect, evidence, openHos
  await page.getByRole("button", { name: "Manage memories", exact: true }).click();
  const editor = page.getByRole("dialog", { name: /Host memories/ });
  await expect(editor).toBeVisible();
- await editor.getByRole("button", { name: "MEMORY.md · Index", exact: true }).click();
+ await editor.getByRole("button", { name: "writing.md", exact: true }).click();
  const markdown = editor.getByRole("textbox", { name: "Memory Markdown", exact: true });
- await expect(markdown).toContainText("# Memory index");
+ await expect(markdown).toContainText("# Writing preferences");
+ await expect(markdown).toBeEditable();
  await verifyMemoryLayout({ page, app, editor, markdown, expect, evidence });
+ await editor.getByRole("button", { name: "MEMORY.md · Index", exact: true }).click();
+ await expect(markdown).toContainText("# Memory index");
  await markdown.fill("# Memory index\n\n- [Writing preferences](writing.md) — Use concise language.\n");
  assert.equal(fixture.writes.length, 0, "Typing must not save");
  await editor.getByRole("tab", { name: "Preview", exact: true }).click();
@@ -124,18 +146,30 @@ async function verifyMemoryLayout({ page, app, editor, markdown, expect, evidenc
   await page.evaluate(theme => document.documentElement.setAttribute("data-theme", theme), theme);
   await page.screenshot({ path: join(evidence, `memory-layout-${theme}-raw.png`) });
   if (!baseline) {
-   const contrast = await markdown.locator("span").filter({ hasText: /^writing\.md$/ }).evaluate(element => {
-    const luminance = color => {
-     const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
-     const context = canvas.getContext("2d"); context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+   const { minimum, overflows } = await markdown.evaluate(editor => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    const luminance = (...colors) => {
+     for (const color of colors) {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+     }
      const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => { const n = value / 255; return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; });
      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
     };
-    const foreground = luminance(getComputedStyle(element).color);
-    const background = luminance(getComputedStyle(element.closest(".cm-editor")).backgroundColor);
-    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    const canvasColor = getComputedStyle(editor.closest(".cm-editor")).backgroundColor;
+    const ratios = [...editor.querySelectorAll(".cm-line span")].map(token => {
+     const foreground = luminance(getComputedStyle(token).color);
+     const background = luminance(canvasColor, getComputedStyle(token.closest(".cm-line")).backgroundColor);
+     return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    });
+    const scroller = editor.closest(".cm-scroller");
+    return { minimum: Math.min(...ratios), overflows: scroller.scrollWidth > scroller.clientWidth };
    });
-   assert.ok(contrast >= 4.5, `${theme} source links must have readable contrast, got ${contrast}`);
+   console.log(`${theme} minimum Markdown contrast: ${minimum.toFixed(2)}:1`);
+   assert.ok(Number.isFinite(minimum) && minimum >= 4.5, `${theme} Markdown tokens must have readable contrast, got ${minimum}`);
+   assert.equal(overflows, false, "Long memory text should wrap inside the editor");
   }
   await editor.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.screenshot({ path: join(evidence, `memory-layout-${theme}-preview.png`) });
