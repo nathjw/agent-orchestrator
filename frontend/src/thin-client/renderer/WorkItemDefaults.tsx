@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { InheritReviewerDefaults, type PresetSelection } from "../../renderer/components/settings/ProjectAgentRoleControls";
@@ -99,12 +99,11 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
  // selection separate from edits until there is a real change to persist.
  const [leadDefault, setLeadDefault] = useState<{ agent?: string; selection: PresetSelection }>();
  const lead = draft.lead;
- const effective = leadDefault && leadDefault.agent === lead.agent && !lead.agentConfig?.model && !lead.agentConfig?.mode
-  ? { ...draft, lead: { ...lead, agentConfig: {
-    ...lead.agentConfig, ...leadDefault.selection,
-    effort: lead.agentConfig?.effort || ("effort" in leadDefault.selection ? leadDefault.selection.effort : undefined),
-   } } }
-  : draft;
+ const onLeadDefault = useCallback((selection: PresetSelection | undefined) => {
+  setLeadDefault(selection ? {agent:lead.agent, selection} : undefined);
+ }, [lead.agent]);
+ const inherited = leadDefault?.agent === lead.agent && !lead.agentConfig?.model && !lead.agentConfig?.mode
+  ? leadDefault?.selection : undefined;
  const [valid,setValid]=useState(false);
  const [saving,setSaving]=useState(false);
  const [failure, setFailure] = useState<{ draft: WorkItemSettings; message: string }>();
@@ -131,8 +130,8 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
  }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
- const fields = <WorkItemSettingsFields projectId={projectId} settings={effective} hostId={hostId}
-  onLeadDefault={projectId ? selection => setLeadDefault({agent:lead.agent,selection}) : undefined}
+ const fields = <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId}
+  onLeadDefault={projectId ? onLeadDefault : undefined} hasLeadDefault={Boolean(inherited)}
   onValidityChange={setValid} setSettings={setDraft} />;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
   event.preventDefault();
@@ -140,7 +139,9 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   setSaving(true);
   setFailure(undefined);
   try {
-   const next = await save(effective);
+   const next = await save(inherited
+    ? { ...draft, lead: { ...lead, agentConfig: { ...lead.agentConfig, ...inherited } } }
+    : draft);
    setDraft(current => current === draft ? next : current);
    setSaved(defaultsKey(next));
   } catch (cause) {

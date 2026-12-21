@@ -1,6 +1,6 @@
 import { roleLabels } from "./ProjectRolePermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { Switch } from "../ui/switch";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
@@ -54,7 +54,7 @@ export function AgentModelField({
 	warningClassName?: string;
 	/** Named presets keep an explicit native mode instead of inheriting a role. */
 	keepDefaultSelection?: boolean;
-	onPresetDefault?: (selection: PresetSelection) => void;
+	onPresetDefault?: (selection: PresetSelection | undefined) => void;
 	roleLabel?: string;
 }) {
 	const queryClient = useQueryClient();
@@ -80,16 +80,20 @@ export function AgentModelField({
 	const applyDefaults = !useContext(InheritReviewerDefaults) || role !== "reviewer";
 	const presetDefault = applyDefaults && keepDefaultSelection && !model && !mode && !catalogFetching
 		? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined;
+	// An inherited model is already shown by the picker. Keep its ID out of
+	// the editable value so catalog updates never look like user model changes.
+	const inherited = useMemo<PresetSelection | undefined>(() => {
+		if (!onPresetDefault || !presetDefault) return;
+		if (isMode) return { mode: presetDefault.id };
+		const { id, efforts, defaultEffort } = presetDefault;
+		// Preserve the current effort if the provider has not reported levels.
+		const supported = effort && (!efforts || efforts.includes(effort));
+		return { model: id, effort: supported ? effort : fallbackEffort(efforts ?? [], defaultEffort) };
+	}, [onPresetDefault, presetDefault, isMode, effort]);
+	useEffect(() => onPresetDefault?.(inherited), [onPresetDefault, inherited]);
 	useEffect(() => {
-		if (!presetDefault) return;
-		if (onPresetDefault) {
-			// Keep the picker's automatic effort with the inherited model so
-			// neither is mistaken for a user edit when the catalog loads.
-			onPresetDefault(isMode ? { mode: presetDefault.id } : {
-				model: presetDefault.id,
-				effort: fallbackEffort(presetDefault.efforts ?? [], presetDefault.defaultEffort),
-			});
-		} else if (isMode) onModeChange(presetDefault.id);
+		if (onPresetDefault || !presetDefault) return;
+		if (isMode) onModeChange(presetDefault.id);
 		else onModelChange(presetDefault.id);
 	}, [presetDefault, isMode, onModeChange, onModelChange, onPresetDefault]);
 
@@ -213,7 +217,7 @@ export function AgentModelField({
 				effortPlacement="chip"
 				warningClassName={warningClassName}
 				tuning={{
-					effort,
+					effort: inherited && "model" in inherited ? inherited.effort ?? "" : effort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: roleLabel ?? roleLabels[role],

@@ -43,11 +43,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 async function openDefaults() {
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+ const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+ render(<QueryClientProvider client={client}>
   <TooltipProvider><RemoteProjectSettings hostId="host" projectId="project" /></TooltipProvider>
  </QueryClientProvider>);
  fireEvent.click(screen.getByRole("button",{name:"Work items"}));
  await screen.findByRole("checkbox",{name:"Automatic review"});
+ return client;
 }
 
 it("keeps inherited defaults when the reviewer catalog arrives and the user leaves without editing", async () => {
@@ -69,9 +71,35 @@ it("keeps the reviewer model inherited when an interface change is undone", asyn
  await expectNoOverride();
 });
 
-it("saves the required lead default only with a real edit, leaving optional reviewer choices inherited", async () => {
- mocks.catalog.mockResolvedValueOnce({models:[{...catalog.models[0],efforts:["low","high"]}]});
- mocks.get.mockResolvedValueOnce({data:{defaults:{...inherited,lead:{agent:"codex",agentConfig:{permissions:"auto"}}}}});
+it("does not save when the default lead model rejects the inherited effort", async () => {
+ const lowOnly = { models: [{ ...catalog.models[0], efforts: ["low"] }] };
+ let finish!: (value: typeof lowOnly) => void;
+ mocks.catalog.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+ const lead = { agent: "codex", agentConfig: { permissions: "auto", effort: "high" } };
+ mocks.get.mockResolvedValueOnce({ data: { defaults: { ...inherited, lead } } });
+ await openDefaults();
+ await act(async () => finish(lowOnly));
+ await waitFor(() => expect(screen.getByRole("button", { name: "Lead model" })).toHaveTextContent("Fixture model"));
+ await expectNoOverride();
+});
+
+it("keeps a later catalog update from resetting an inherited effort into the draft", async () => {
+ const lead = { agent: "codex", agentConfig: { permissions: "auto", effort: "high" } };
+ mocks.get.mockResolvedValueOnce({ data: { defaults: { ...inherited, lead } } });
+ const client = await openDefaults();
+ await waitFor(() => expect(screen.getByRole("button", { name: "Lead model" })).toHaveTextContent("Fixture model"));
+ act(() => { client.setQueryData(["fixture-models"], {models:[{...catalog.models[0], efforts:["low"]}]}); });
+ await expectNoOverride();
+});
+
+it.each([
+ { effort: undefined, efforts: ["low", "high"], expected: "low" },
+ { effort: "high", efforts: ["low"], expected: "low" },
+ { effort: "high", efforts: ["low", "high"], expected: "high" },
+ { effort: "high", efforts: undefined, expected: "high" },
+])("saves the lead default only with a real edit (inherited $effort, supported $efforts)", async ({effort, efforts, expected}) => {
+ mocks.catalog.mockResolvedValueOnce({models:[{...catalog.models[0],efforts}]});
+ mocks.get.mockResolvedValueOnce({data:{defaults:{...inherited,lead:{agent:"codex",agentConfig:{permissions:"auto",effort}}}}});
  await openDefaults();
  await waitFor(() => expect(screen.getByRole("button",{name:"Lead model"})).toHaveTextContent("Fixture model"));
  const user = userEvent.setup();
@@ -83,7 +111,7 @@ it("saves the required lead default only with a real edit, leaving optional revi
  await user.selectOptions(mode, "tui");
  await waitFor(() => expect(mocks.put).toHaveBeenCalledOnce(), {timeout:2000});
  expect(mocks.put.mock.calls[0][1].body.config.workQueueDefaults).toEqual({
-  ...inherited, autoMerge:false, mode:"tui", lead:{agent:"codex",agentConfig:{permissions:"auto", model:"fixture-model", effort:"low"}},
+  ...inherited, autoMerge:false, mode:"tui", lead:{agent:"codex",agentConfig:{permissions:"auto", model:"fixture-model", effort:expected}},
  });
 });
 

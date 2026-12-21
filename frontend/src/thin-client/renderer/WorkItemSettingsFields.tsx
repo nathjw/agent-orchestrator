@@ -20,10 +20,10 @@ import { ProjectRolePermissions } from "../../renderer/components/settings/Proje
 export type WorkItemSettings = components["schemas"]["WorkQueueSettings"];
 type Settings = WorkItemSettings;
 
-type LeadDefault = (selection: PresetSelection) => void;
+type LeadDefault = (selection: PresetSelection | undefined) => void;
 
-export function WorkItemSettingsFields({onLeadDefault,settings,setSettings,hostId,onValidityChange,showWorkflow=true,projectId}: {
- onLeadDefault?:LeadDefault; projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;onValidityChange:(valid:boolean)=>void;
+export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,setSettings,hostId,onValidityChange,showWorkflow=true,projectId}: {
+ onLeadDefault?:LeadDefault; hasLeadDefault?:boolean; projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;onValidityChange:(valid:boolean)=>void;
 }) {
  const {settings:hostSettings}=useSettings(hostId);
  const project=useQuery({queryKey:["project",hostId,projectId],enabled:Boolean(projectId),queryFn:async()=>{const {data,error}=await clientForHost(hostId).GET("/api/v1/projects/{id}",{params:{path:{id:projectId!}}});if(error)throw error;if(data?.status!=="ok" || "resolveError" in data.project)throw new Error("Could not load project settings");return data.project;}});
@@ -37,7 +37,7 @@ export function WorkItemSettingsFields({onLeadDefault,settings,setSettings,hostI
  const [costValid,setCostValid]=useState(true);
  const [additionalValid,setAdditionalValid]=useState(true);
  const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
- const valid=workflowValid(settings)&&(implementation||Boolean(eligibility))&&costValid&&leadValid&&presetsValid&&(!(implementation&&settings.autoReview||review)||additionalValid&&reviewerValid)&&Boolean(settings.lead.agent)&&Boolean(settings.lead.agentConfig?.model||settings.lead.agentConfig?.mode);
+ const valid=workflowValid(settings)&&(implementation||Boolean(eligibility))&&costValid&&leadValid&&presetsValid&&(!(implementation&&settings.autoReview||review)||additionalValid&&reviewerValid)&&Boolean(settings.lead.agent)&&Boolean(hasLeadDefault||settings.lead.agentConfig?.model||settings.lead.agentConfig?.mode);
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  return <>
