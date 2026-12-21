@@ -1,19 +1,22 @@
 # Agent Orchestrator
 
-Manage coding agents across Windows, macOS and Linux from one desktop. Let Claude Code fix a bug while Codex plans a feature. Both keep working when you close the app.
+Run AI coding agents like Claude Code and Codex side by side from one desktop app. Work on your own computer or connect to another machine over SSH.
 
-[Get started](#1-install-the-desktop) · [Supported agents](docs/harnesses.md) · [Updates](docs/release-install.md)
+- **Work in parallel.** Ask one agent to fix a bug while another plans a feature. Each task has its own copy of the project files.
+- **Track progress.** One board shows active tasks, questions from agents and pull requests ready for review.
+- **Guide the work.** Reply in chat, open a terminal or [queue tasks](docs/workflows.md#queue-work). You can also [automate reviews and merges](docs/workflows.md#review-and-merge).
 
-![Trailhead project board showing agents at work, CI checks, pull requests awaiting review and a change ready to merge](docs/images/project-board.png)
+[Install on Windows, macOS or Linux](#1-install-the-desktop-app) · [Supported agents](docs/harnesses.md) · [Updates](docs/release-install.md)
 
-- **Work on the same repository in parallel.** Each task gets its own Git worktree.
-- **Guide agents** in chat or a terminal as they work.
-- **Queue tasks** with dependencies and [spending limits](docs/workflows.md#limit-spending).
-- **Track pull requests** through CI, agent review and optional [auto-merge](docs/workflows.md#review-and-merge).
+![Project board showing active tasks, agents waiting for input and pull requests ready for review or merge](docs/images/project-board.png)
 
-## 1. Install the desktop
+## 1. Install the desktop app
 
-Install the app on your computer. The **daemon** runs your agents on the same computer or a remote host. Both installers download the latest compatible stable release.
+You’ll need Git and access to [a supported coding agent](docs/harnesses.md). You can install the agent and sign in from the app later.
+
+The desktop app shows your projects. A background service runs your agents. It’s easiest to install both on one computer.
+
+To install the app, run the command for your system in PowerShell or Terminal.
 
 <details>
 <summary><strong>Windows x64</strong> · PowerShell 7.4+</summary>
@@ -34,14 +37,16 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 
 </details>
 
-## 2. Install the daemon
+## 2. Install the background service
 
-On the host where your code lives, install the daemon and enable pairing as your regular user. Agents inherit your permissions. If you also use the upstream app, keep its data separate.
+Run this step on the computer with your code, called the **host**. Agents can work with the app closed while the host is awake and the service is running.
+
+Run both commands as your regular user. Agents inherit your permissions. The first command starts the service (daemon). The second prints an **address** and a **pairing code**.
 
 <details>
 <summary><strong>Windows x64</strong> · PowerShell 7+ and Git for Windows</summary>
 
-[Git for Windows](https://gitforwindows.org/) must be on your PATH. The daemon starts now and at [sign-in](docs/windows-daemon.md).
+Install [Git for Windows](https://gitforwindows.org/) and check that `git --version` works in PowerShell.
 
 ```powershell
 & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.ps1'))) public
@@ -70,45 +75,55 @@ On the host where your code lives, install the daemon and enable pairing as your
 </details>
 
 <details>
-<summary><strong>Agent Sandbox VM</strong> · Automatic setup</summary>
+<summary>Already using Agent Sandbox?</summary>
 
-In Agent Sandbox Desktop, choose **Launch harness** → **Launch** beside **orchestrator** → **Open in Agent Orchestrator Desktop**. Keep the tunnel open and skip to [your first task](#start-your-first-task).
+If your sandbox uses private releases, sign in to GitHub CLI in the virtual machine first.
 
-From the CLI, run `asb harness orchestrator` on the host and pair manually.
+In Agent Sandbox Desktop, choose **Launch harness** → **Launch** beside **orchestrator**. Select **Install Agent Orchestrator Desktop** if prompted, then **Open in Agent Orchestrator Desktop**. Keep the tunnel open and skip to [your first task](#start-your-first-task).
+
+From the command line, run `asb harness orchestrator` on the host and pair manually.
 
 </details>
 
 ## 3. Pair and start a task
 
-On the **same computer**, use the address printed by the pairing command.
+If you installed both parts on one computer, use the address from step 2.
 
 <details>
-<summary><strong>Different computers</strong> · Connect over SSH</summary>
+<summary>Using two computers? Connect over SSH first.</summary>
 
-On the desktop, replace `user@host` with your SSH login and the **last** `3011` with the printed port. Leave the tunnel running.
+You’ll need SSH access to the host ([OpenSSH Server on Windows](docs/windows-daemon.md#connect)). Run this on the computer with the desktop app. Replace `user@host` with your SSH login and the **last** `3011` with the port from step 2.
 
 ```sh
 ssh -N -L 3011:127.0.0.1:3011 user@host
 ```
 
-Use the **first** port in the app (`http://127.0.0.1:3011` here).
+Keep this terminal open. Use `http://127.0.0.1:3011` in the app.
 
 </details>
 
-In Agent Orchestrator, select **Add remote host**. Enter a name, the address and the one-time code, then select **Add host**. The code expires in ten minutes.
+1. Open **Agent Orchestrator** and select **Add remote host**, even for your own computer.
+2. Give the host a name, enter the address and pairing code, then select **Add host**.
+
+The code expires in ten minutes. For a new code, replace `enable --loopback-only` with `pair` in the last command from step 2.
 
 ### Start your first task
 
-1. Open the host’s **⋮ → Host settings → Harnesses → Show all harnesses**. Choose [an agent](docs/harnesses.md), then install and sign in under **Account**.
-2. Select **Add project** to clone a repository or open a folder on the host.
-3. On the board, select **+ Task**, choose your agent and set **Task type** to **Planning**. Try asking “How do I run the tests in this project? List the commands without changing any files.”
+1. Next to the host name, open **⋮ → Host settings → Harnesses**. Check **Show all harnesses** to see available agents. Choose one, then install it and sign in under **Account**.
+2. Select **Add project → Open a local folder** and choose a Git repository on the host, or use **Clone a repo** to download one.
+3. Select the agent you just set up for **Worker agent** and **Orchestrator agent**, then select **Create and start**.
+4. On the project board, select **+ Task**. To ask a question, set **Task type** to **Planning**. Try this prompt and select **↑** to send it.
+
+> How do I run the tests in this project? List the commands without changing any files.
 
 ![New task with Planning selected and a question about running the project’s tests](docs/images/first-task.png)
 
-Follow up in chat. For tasks that change code, choose **Implementation**.
+Ask follow-up questions in chat. To change code, choose **Implementation** for your next task.
 
-[Tasks and reviews](docs/workflows.md) · [Install options and updates](docs/release-install.md) · [Development](docs/development.md) · [Issues](https://github.com/nathjw/agent-orchestrator/issues/new/choose) (public PRs closed) · [Report a security issue privately](SECURITY.md)
+[Review and merge changes](docs/workflows.md#review-and-merge) · [Track spending](docs/workflows.md#limit-spending) · [More installation options](docs/release-install.md)
 
 ---
 
-Agent Orchestrator is an independent hard fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator), unaffiliated with upstream. Thanks to the original team and contributors. [Acknowledgements](ACKNOWLEDGEMENTS.md) · [Apache 2.0](LICENSE)
+[Development](docs/development.md) · [Issues](https://github.com/nathjw/agent-orchestrator/issues/new/choose) (public PRs closed) · [Report a security issue privately](SECURITY.md)
+
+Agent Orchestrator is an independent fork of [Orchestrator.inc](https://github.com/OrchestratorInc/agent-orchestrator) with no affiliation to the original project. If you use both apps, keep their data separate. Thanks to the original team and contributors. [Acknowledgements](ACKNOWLEDGEMENTS.md) · [Apache 2.0](LICENSE)
