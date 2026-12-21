@@ -703,17 +703,15 @@ func scmContextsPaginated(pr map[string]any) bool {
 }
 
 func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
-	roll := statusRollup(pr)
-	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
-	out := make([]ports.SCMCheckObservation, 0, len(rawNodes))
-	for _, n := range rawNodes {
+	results := latestCheckResults(pr)
+	out := make([]ports.SCMCheckObservation, 0, len(results))
+	for _, result := range results {
+		n := result.node
 		typ := str(n["__typename"])
-		var ch ports.SCMCheckObservation
+		ch := ports.SCMCheckObservation{Status: string(result.status)}
 		switch typ {
 		case "CheckRun":
 			ch.Name = str(n["name"])
-			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["conclusion"]))
 			ch.URL = firstNonEmpty(str(n["detailsUrl"]), str(n["url"]))
 			if id := int64(num(n["databaseId"])); id > 0 {
@@ -721,7 +719,6 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 			}
 		case "StatusContext":
 			ch.Name = str(n["context"])
-			ch.Status = string(checkStatusFromGraphQL(n))
 			ch.Conclusion = strings.ToLower(str(n["state"]))
 			ch.URL = str(n["targetUrl"])
 		default:

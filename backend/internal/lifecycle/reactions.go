@@ -619,6 +619,7 @@ func scmToPRObservation(o ports.SCMObservation) ports.PRObservation {
 			Name:       ch.Name,
 			CommitHash: checkCommit,
 			Status:     status,
+			Conclusion: ch.Conclusion,
 			URL:        ch.URL,
 			LogTail:    logTail,
 		})
@@ -789,8 +790,20 @@ func failedPRChecks(checks []ports.PRCheckObservation) []ports.PRCheckObservatio
 
 func ciFailureSignature(checks []ports.PRCheckObservation) string {
 	parts := make([]string, 0, len(checks))
+	hasCancellation := false
 	for _, ch := range checks {
-		parts = append(parts, strings.Join([]string{ch.Name, ch.CommitHash, string(ch.Status), ch.URL, ch.LogTail}, "\x00"))
+		status, tail := string(ch.Status), ch.LogTail
+		if ch.Conclusion == "cancelled" {
+			// A cancelled job may have no logs. Changes in log availability
+			// should not wake the lead again for the same cancellation.
+			status, tail = ch.Conclusion, ""
+			hasCancellation = true
+		}
+		parts = append(parts, strings.Join([]string{ch.Name, ch.CommitHash, status, ch.URL, tail}, "\x00"))
+	}
+	if hasCancellation {
+		// Stored checks can replay in a different order from GitHub's response.
+		sort.Strings(parts)
 	}
 	return strings.Join(parts, "\x01")
 }
@@ -798,18 +811,27 @@ func ciFailureSignature(checks []ports.PRCheckObservation) string {
 func formatCIFailureMessage(checks []ports.PRCheckObservation) string {
 	var msg strings.Builder
 	msg.WriteString("CI is failing on your PR.\n")
+	cancelled := false
 	for _, ch := range checks {
 		name := domain.SanitizeControlChars(ch.Name)
 		if strings.TrimSpace(name) == "" {
 			name = "unnamed check"
 		}
-		status := domain.SanitizeControlChars(string(ch.Status))
-		if strings.TrimSpace(status) == "" {
-			status = "failed"
-		}
-		fmt.Fprintf(&msg, "\nFailed: %s (%s)", name, status)
-		if ch.URL != "" {
-			fmt.Fprintf(&msg, "\nFailure URL: %s", domain.SanitizeControlChars(ch.URL))
+		if ch.Conclusion == "cancelled" {
+			cancelled = true
+			fmt.Fprintf(&msg, "\nCancelled job in a failed workflow: %s", name)
+			if ch.URL != "" {
+				fmt.Fprintf(&msg, "\nJob URL: %s", domain.SanitizeControlChars(ch.URL))
+			}
+		} else {
+			status := domain.SanitizeControlChars(string(ch.Status))
+			if strings.TrimSpace(status) == "" {
+				status = "failed"
+			}
+			fmt.Fprintf(&msg, "\nFailed: %s (%s)", name, status)
+			if ch.URL != "" {
+				fmt.Fprintf(&msg, "\nFailure URL: %s", domain.SanitizeControlChars(ch.URL))
+			}
 		}
 		if ch.LogTail != "" {
 			// LogTail is raw CI job output; sanitize before it reaches the
@@ -826,6 +848,10 @@ func formatCIFailureMessage(checks []ports.PRCheckObservation) string {
 			fmt.Fprintf(&msg, "\n\nLog tail (last %d %s):\n%s\n%s\n%s", lineCount, lineLabel, fence, tail, fence)
 		}
 		msg.WriteString("\n")
+	}
+	if cancelled {
+		msg.WriteString("\nInspect the workflow and job annotations for the cancellation reason. Check whether a rerun is appropriate before changing code.")
+		return msg.String()
 	}
 	msg.WriteString("\nUse the included log tail and failure URL first; fetch full CI logs only if you need additional context. Fix the issues and push again.")
 	return msg.String()

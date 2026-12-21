@@ -42,6 +42,7 @@ type PRCheckObservation struct {
 	Name       string
 	CommitHash string
 	Status     domain.PRCheckStatus
+	Conclusion string
 	URL        string
 	LogTail    string
 }

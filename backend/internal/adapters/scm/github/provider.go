@@ -332,16 +332,14 @@ func (p *Provider) markCancelledGateFailures(ctx context.Context, owner, repo st
 	}
 	checks := nodes(contexts["nodes"])
 	for _, n := range checks {
-		suite, _ := n["checkSuite"].(map[string]any)
-		id := str(suite["id"])
+		id := checkSuiteID(n)
 		jobID := int64(num(n["databaseId"]))
 		if id == "" || jobID <= 0 || checkSuiteConclusion(n) != "CANCELLED" || str(n["conclusion"]) != "FAILURE" {
 			continue
 		}
 		failures, cancelled := 0, false
 		for _, peer := range checks {
-			peerSuite, _ := peer["checkSuite"].(map[string]any)
-			if str(peerSuite["id"]) == id {
+			if checkSuiteID(peer) == id {
 				if checkStatusFromGraphQL(peer) == domain.PRCheckFailed {
 					failures++
 				}
@@ -391,10 +389,55 @@ func cancellationGateLog(log string) bool {
 // Projection helpers
 // ---------------------------------------------------------------------------
 
+type checkResult struct {
+	node   map[string]any
+	status domain.PRCheckStatus
+}
+
+// A workflow can fail without a failed job, for example when GitHub cancels
+// a job waiting for a runner. Only use cancellations as evidence once the
+// complete set of latest checks has settled without an explicit failure.
+// Otherwise these may just be fail-fast siblings or superseded attempts.
+func latestCheckResults(pr map[string]any) []checkResult {
+	roll := statusRollup(pr)
+	contexts, _ := roll["contexts"].(map[string]any)
+	all := nodes(contexts["nodes"])
+	latest := latestCheckRuns(all)
+	results := make([]checkResult, len(latest))
+	unexplainedFailure := str(roll["state"]) == "FAILURE" && !pageInfoHasMore(contexts)
+	for i, n := range latest {
+		status := checkStatusFromGraphQL(n)
+		results[i] = checkResult{node: n, status: status}
+		switch status {
+		case domain.PRCheckFailed, domain.PRCheckQueued, domain.PRCheckInProgress:
+			unexplainedFailure = false
+		}
+	}
+	if !unexplainedFailure {
+		return results
+	}
+
+	// A retry can supersede the actual failure while leaving its cancelled
+	// siblings visible. The original suite still explains those cancellations.
+	failedSuites := make(map[string]bool)
+	for _, n := range all {
+		if id := checkSuiteID(n); id != "" && checkStatusFromGraphQL(n) == domain.PRCheckFailed {
+			failedSuites[id] = true
+		}
+	}
+	for i, result := range results {
+		if result.status == domain.PRCheckCancelled && checkSuiteConclusion(result.node) == "FAILURE" && !failedSuites[checkSuiteID(result.node)] {
+			// Keep the provider conclusion intact for storage and the lead.
+			results[i].status = domain.PRCheckFailed
+		}
+	}
+	return results
+}
+
 // ciSummaryFromGraphQL maps the per-PR status rollup onto domain.CIState.
 // If ANY visible context concluded failure-class we return CIFailing.
-// Otherwise any pending context wins over passing. A cancelled check is
-// not a failure: it usually means a replacement run is on its way, which
+// Otherwise any pending context wins over passing. An ordinary cancellation
+// is inconclusive: it usually means a replacement run is on its way, which
 // the pending case reports. With nothing running, a cancelled check (say,
 // one stopped by hand) settles as CIUnknown even beside passing checks:
 // it proved nothing, so AO must not report the PR as passing. An empty
@@ -409,17 +452,16 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 		return domain.CIUnknown
 	}
 	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
-	if len(rawNodes) == 0 {
+	results := latestCheckResults(pr)
+	if len(results) == 0 {
 		// GitHub returns a top-level "state" on the rollup even when the
 		// nodes list is empty (e.g. SUCCESS / FAILURE / PENDING). Honor it
 		// rather than returning CIUnknown for an otherwise-decided PR.
 		return mapRollupState(str(roll["state"]))
 	}
 	pending, passing, cancelled := false, false, false
-	for _, n := range rawNodes {
-		st := checkStatusFromGraphQL(n)
-		switch st {
+	for _, result := range results {
+		switch result.status {
 		case domain.PRCheckFailed:
 			return domain.CIFailing
 		case domain.PRCheckCancelled:
@@ -550,14 +592,13 @@ func mergeabilityFromGraphQL(pr map[string]any, rest restPull, ci domain.CIState
 // StatusContext (commit-status) and CheckRun (Actions) are both flattened
 // into the same slice because downstream consumers don't distinguish.
 func checksFromGraphQL(pr map[string]any, headSHA string) []ports.PRCheckObservation {
-	roll := statusRollup(pr)
-	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
-	if len(rawNodes) == 0 {
+	results := latestCheckResults(pr)
+	if len(results) == 0 {
 		return nil
 	}
-	out := make([]ports.PRCheckObservation, 0, len(rawNodes))
-	for _, n := range rawNodes {
+	out := make([]ports.PRCheckObservation, 0, len(results))
+	for _, result := range results {
+		n := result.node
 		typ := str(n["__typename"])
 		var name, urlOut string
 		switch typ {
@@ -576,7 +617,8 @@ func checksFromGraphQL(pr map[string]any, headSHA string) []ports.PRCheckObserva
 		out = append(out, ports.PRCheckObservation{
 			Name:       name,
 			CommitHash: headSHA,
-			Status:     checkStatusFromGraphQL(n),
+			Status:     result.status,
+			Conclusion: strings.ToLower(str(n["conclusion"])),
 			URL:        urlOut,
 		})
 	}
@@ -751,6 +793,11 @@ func checkStatusFromGraphQL(n map[string]any) domain.PRCheckStatus {
 		return domain.PRCheckUnknown
 	}
 	return domain.PRCheckUnknown
+}
+
+func checkSuiteID(n map[string]any) string {
+	suite, _ := n["checkSuite"].(map[string]any)
+	return str(suite["id"])
 }
 
 // checkSuiteConclusion is the upper-cased conclusion of the check suite a
