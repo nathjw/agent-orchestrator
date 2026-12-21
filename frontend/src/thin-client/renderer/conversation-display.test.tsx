@@ -1,7 +1,8 @@
 import userEvent from "@testing-library/user-event";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ChatWidthPicker, useChatWidth } from "./chat-width";
+import { Appearance } from "./Appearance";
+import { useChatWidth } from "./chat-width";
 import { ContextMeter } from "../../renderer/components/chat/ContextMeter";
 import { projectSessionGroups } from "./project-sessions";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
@@ -9,13 +10,13 @@ import type { WorkspaceSession } from "../../renderer/types/workspace";
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); localStorage.removeItem("ao.thin.chat-width.v1"); });
 it("updates and persists the shared width preset, including full width", async () => {
 	function Current() { const width = useChatWidth(); return <output>{width.maxWidth}</output>; }
-	render(<><ChatWidthPicker /><Current /></>);
-	expect(screen.getByRole("status")).toHaveTextContent("none");
-	await userEvent.click(screen.getByRole("button", { name: "Chat width" }));
-	await userEvent.click(await screen.findByRole("menuitem", { name: "Wide" }));
+	render(<><Appearance /><Current /></>);
+	expect(screen.getByRole("status")).toHaveTextContent("80rem");
+	expect(localStorage.getItem("ao.thin.chat-width.v1")).toBeNull();
+	await userEvent.click(screen.getByRole("radio", { name: "Wide" }));
 	expect(screen.getByRole("status")).toHaveTextContent("64rem");
-	await userEvent.click(screen.getByRole("button", { name: "Chat width" }));
-	await userEvent.click(await screen.findByRole("menuitem", { name: "Full width" }));
+	await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+	expect(screen.getByRole("radio", { name: "Full width" })).toBeChecked();
 	expect(screen.getByRole("status")).toHaveTextContent("none");
 	expect(localStorage.getItem("ao.thin.chat-width.v1")).toBe("full");
 });

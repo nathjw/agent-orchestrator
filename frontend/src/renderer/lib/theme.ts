@@ -25,7 +25,7 @@ export function readStoredThemePreference(): ThemePreference {
 	} catch {
 		// ignore
 	}
-	return "system";
+	return "dark";
 }
 
 /** Resolve the active light/dark appearance from a stored preference. */

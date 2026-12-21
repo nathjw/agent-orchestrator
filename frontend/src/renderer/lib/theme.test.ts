@@ -154,9 +154,14 @@ describe("themes stored before the palette catalog", () => {
 		}
 	});
 
-	it("keeps a stored light/dark preference", () => {
-		window.localStorage.setItem("ao.theme", "light");
-		expect(readStoredThemePreference()).toBe("light");
+	it("defaults to dark without writing a preference", () => {
+		expect(readStoredThemePreference()).toBe("dark");
+		expect(window.localStorage.getItem("ao.theme")).toBeNull();
+	});
+
+	it.each(["system", "light", "dark"])("keeps a stored %s preference", (theme) => {
+		window.localStorage.setItem("ao.theme", theme);
+		expect(readStoredThemePreference()).toBe(theme);
 	});
 });
 

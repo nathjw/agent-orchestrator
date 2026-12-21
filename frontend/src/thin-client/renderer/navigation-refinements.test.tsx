@@ -27,7 +27,7 @@ it("keeps full-width chat's quick-jump rail available and keyboard-operable besi
 	Object.defineProperties(log, { scrollHeight: { configurable: true, value: 4000 }, clientHeight: { configurable: true, value: 800 }, scrollTop: { configurable: true, writable: true, value: 0 } });
 	fireEvent.keyDown(rail, { key: "End" });
 	expect(log.scrollTop).toBe(3200);
-	expect(screen.queryByRole("button", { name: "Chat width" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("group", { name: "Chat width" })).not.toBeInTheDocument();
 });
 
 it("shows provider token counts alongside the meter, including an unknown window", () => {

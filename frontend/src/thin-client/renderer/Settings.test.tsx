@@ -8,7 +8,7 @@ import { ThinSettings } from "./Settings";
 
 beforeEach(() => {
 	localStorage.clear();
-	useUiStore.setState({ settingsModal: null, themePreference: "system" });
+	useUiStore.setState({ settingsModal: null, themePreference: useUiStore.getInitialState().themePreference });
 });
 afterEach(() => { cleanup(); delete aoBridge.app.clientUpdate; vi.restoreAllMocks(); localStorage.clear(); });
 
@@ -25,10 +25,14 @@ it("opens desktop settings with Appearance, Remote hosts and Client updates, and
 	expect(dialog).toHaveAccessibleDescription("Manage appearance, remote hosts and client updates for this desktop.");
 	expect(within(dialog).getByRole("navigation")).toHaveTextContent("AppearanceRemote hostsClient updates");
 	expect(within(dialog).queryByText("Project settings")).toBeNull();
-	await user.click(within(dialog).getByRole("button", { name: "dark" }));
-	expect(useUiStore.getState().themePreference).toBe("dark");
-	await user.click(within(dialog).getByRole("button", { name: "Chat width" }));
-	await user.click(await screen.findByRole("menuitem", { name: "Wide" }));
+	const theme = within(dialog).getByRole("group", { name: "Theme" });
+	expect(within(theme).getByRole("radio", { name: "Dark" })).toBeChecked();
+	await user.click(within(theme).getByRole("radio", { name: "System" }));
+	expect(useUiStore.getState().themePreference).toBe("system");
+	expect(localStorage.getItem("ao.theme")).toBe("system");
+	const width = within(dialog).getByRole("group", { name: "Chat width" });
+	expect(within(width).getByRole("radio", { name: "Wider" })).toBeChecked();
+	await user.click(within(width).getByRole("radio", { name: "Wide" }));
 	expect(localStorage.getItem("ao.thin.chat-width.v1")).toBe("wide");
 	expect(screen.getByRole("dialog", { name: "Appearance" })).toBeVisible();
 	await user.keyboard("{Escape}");
