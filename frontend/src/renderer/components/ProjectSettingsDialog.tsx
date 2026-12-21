@@ -43,12 +43,14 @@ export function ProjectSettingsDialog({
 	layer,
 	covered = false,
 	footer,
+	compact = false,
 	navLabel,
 	description,
 }: {
 	layer: ProjectSettingsDialogLayer;
 	covered?: boolean;
 	footer?: ReactNode;
+	compact?: boolean;
 	navLabel?: string;
 	description?: string;
 }) {
@@ -99,6 +101,7 @@ export function ProjectSettingsDialog({
 						className={cn(
 							settingsDialogSurfaceClass,
 							"fixed left-1/2 top-1/2 z-overlay h-(--size-settings-dialog-height) w-(--size-settings-dialog-wide) -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",
+							compact && "max-h-[32rem] max-w-4xl",
 						)}
 						onOpenAutoFocus={(event) => {
 							// Land on the current section (or the first field), not the close button.

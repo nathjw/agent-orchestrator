@@ -2963,16 +2963,15 @@ try {
 		const documentBody = page.locator(".markdown-body.ao-markdown");
 		await expect(page.getByRole("img", { name: "Evidence", exact: true })).toBeVisible();
 		const width = () => documentBody.evaluate(element => ({ width: element.getBoundingClientRect().width, maxWidth: getComputedStyle(element).maxWidth }));
-		const full = await width();
-		assert.equal(full.maxWidth, markdownBaseline ? "832px" : "none");
-		if (!markdownBaseline) assert.ok(full.width > 1300, `Full document too narrow: ${full.width}`);
-		await page.screenshot({ path: join(evidence, "markdown-expanded-full.png") });
+		assert.equal((await width()).maxWidth, markdownBaseline ? "832px" : "1280px");
 		// Exercise the real saved preference while retaining the expanded preview.
 		for (const [preset, expected] of [["normal", "768px"], ["wide", "1024px"], ["wider", "1280px"], ["full", "none"]]) {
 			await page.evaluate(value => { localStorage.setItem("ao.thin.chat-width.v1", value); window.dispatchEvent(new Event("ao:thin-chat-width")); }, preset);
 			await expect.poll(async () => (await width()).maxWidth).toBe(markdownBaseline ? "832px" : expected);
 			await page.screenshot({ path: join(evidence, `markdown-expanded-${preset}.png`) });
 		}
+		const full = await width();
+		if (!markdownBaseline) assert.ok(full.width > 1300, `Full document too narrow: ${full.width}`);
 		if (markdownBaseline) {
 			await page.getByRole("img", { name: "Evidence", exact: true }).click();
 			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toHaveCount(0);
@@ -2995,9 +2994,7 @@ try {
 			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
 			await page.getByRole("button", { name: "Return to panel", exact: true }).click();
 			await openSettings();
-			await page.getByRole("button", { name: "Chat width", exact: true }).click();
-			await page.getByRole("menuitem", { name: "Wide", exact: true }).click();
-			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.getByRole("radio", { name: "Wide", exact: true }).check();
 			await page.getByRole("button", { name: "Close settings", exact: true }).press("Enter");
 			await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toHaveCount(0);
 			await page.getByRole("button", { name: "Maximize", exact: true }).click();
@@ -3436,11 +3433,10 @@ try {
 		const originalURL = page.url();
 		await openSettings();
 		await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toBeVisible();
+		await expect(page.getByRole("radio", { name: "Dark", exact: true })).toBeChecked();
+		await expect(page.getByRole("radio", { name: "Wider", exact: true })).toBeChecked();
 		await page.screenshot({ path: join(evidence, "settings-appearance-after.png") });
-		await page.getByRole("button", { name: "Chat width", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Wide", exact: true }).click();
-		// Keyboard dismissal must wait for the closing menu's Radix layer to unmount.
-		await expect(page.locator('[role="menu"]')).toHaveCount(0);
+		await page.getByRole("radio", { name: "Wide", exact: true }).check();
 		await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toBeVisible();
 		assert.equal(await page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1")), "wide");
 		await page.keyboard.press("Escape");
@@ -4203,21 +4199,18 @@ try {
 	await expect(page.getByRole("combobox", { name: "Message the agent" })).toContainText("Inspect this repository and propose a small change.");
 	assert.equal(requests.some(([method, path]) => method === "POST" && path === "/api/v1/sessions"), false);
 	const composerColumn = page.locator(".cursor-chat-composer");
-	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("group", { name: "Chat width", exact: true })).toHaveCount(0);
 	assert.equal(await page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1")), null);
 	const defaultWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
-	assert.ok(defaultWidth > 900, "An unset width preference must use full width");
+	assert.ok(defaultWidth > 900, "Wider should allow more space than Normal");
+	assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--ao-chat-max-width")), "80rem");
 	await openSettings();
-	await page.getByRole("button", { name: "Chat width", exact: true }).click();
-	await page.getByRole("menuitem", { name: "Normal", exact: true }).click();
-	await expect(page.getByRole("menu")).toHaveCount(0);
+	await page.getByRole("radio", { name: "Normal", exact: true }).check();
 	await closeSettings();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeLessThan(defaultWidth - 100);
 	const normalWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
 	await openSettings();
-	await page.getByRole("button", { name: "Chat width", exact: true }).click();
-	await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
-	await expect(page.getByRole("menu")).toHaveCount(0);
+	await page.getByRole("radio", { name: "Full width", exact: true }).check();
 	await closeSettings();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(normalWidth + 100);
 	await expect.poll(() => page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1"))).toBe("full");
@@ -4272,9 +4265,7 @@ try {
 	await expectStartInMain();
 	for (const [label, rem] of [["Normal", 48], ["Wide", 64], ["Wider", 80], ["Full width", Infinity]]) {
 		await openSettings();
-		await page.getByRole("button", { name: "Chat width", exact: true }).click();
-		await page.getByRole("menuitem", { name: label, exact: true }).click();
-		await expect(page.getByRole("menu")).toHaveCount(0);
+		await page.getByRole("radio", { name: label, exact: true }).check();
 		await closeSettings();
 		await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
 		await expect(page).toHaveURL(/\/new\?/);
@@ -4340,7 +4331,7 @@ try {
 		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
 	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
-	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("group", { name: "Chat width", exact: true })).toHaveCount(0);
 	await expect(boardRow).toBeVisible();
 	await page.screenshot({ path: join(evidence, "task-board-link.png") });
 	await boardRow.click();
@@ -4352,8 +4343,7 @@ try {
 	// transcript reserves room for its quick-jump rail on the right.
 	for (const width of ["Normal", "Wide", "Wider", "Full width"]) {
 		await openSettings();
-		await page.getByRole("button", {name:"Chat width",exact:true}).click();
-		await page.getByRole("menuitem", {name:width,exact:true}).click();
+		await page.getByRole("radio", { name: width, exact: true }).check();
 		await page.getByRole("dialog").getByRole("button", {name:"Close settings",exact:true}).press("Enter");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect.poll(async () => {
@@ -4778,7 +4768,7 @@ try {
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await closeSettings();
 	await openSettings();
-	await page.getByRole("button", { name: "dark", exact: true }).click();
+	await page.getByRole("radio", { name: "Dark", exact: true }).click();
 	await closeSettings();
 	await page.screenshot({ path: join(evidence, "terminal-dark.png") });
 	await openSettings("Remote hosts");

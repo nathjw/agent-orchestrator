@@ -138,11 +138,9 @@ it("shares saved chat width with portaled documents and updates it from Settings
 	expect(width()).toBe("48rem");
 	const user = userEvent.setup();
 	await user.click(screen.getByRole("button", { name: "Settings" }));
-	await user.click(screen.getByRole("button", { name: "Chat width" }));
-	await user.click(screen.getByRole("menuitem", { name: /^Wide$/ }));
+	await user.click(screen.getByRole("radio", { name: "Wide" }));
 	expect(width()).toBe("64rem");
-	await user.click(screen.getByRole("button", { name: "Chat width" }));
-	await user.click(screen.getByRole("menuitem", { name: "Full width" }));
+	await user.click(screen.getByRole("radio", { name: "Full width" }));
 	expect(width()).toBe("none");
 	view.unmount();
 	expect(width()).toBe("");
