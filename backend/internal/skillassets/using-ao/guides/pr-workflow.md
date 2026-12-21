@@ -39,3 +39,15 @@ Never force-delete a dirty registered worktree.
 
 For review launch policy and the distinction between internal and provider
 approval, read `ao guide review`. Follow the policy supplied for this task.
+
+## When a tracked PR is ready
+
+Finish local verification, claim the PR and follow the task's review policy.
+Once you have handled known failures and comments, share the PR link and any
+pending checks, then end the turn. Automatic review needs an idle session and
+can start while CI runs. Repeat after pushing fixes and resolving addressed threads.
+
+Leave monitoring to the daemon. Do not run `gh pr checks --watch`, `gh run watch`,
+polling loops, sleeps or background waiters for CI, review or merge. A one-time
+status check is fine. When enabled, the daemon delivers CI failures and review
+comments for you to address. If delivery is off, flag any manual follow-up.

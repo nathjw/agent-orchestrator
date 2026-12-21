@@ -59,9 +59,9 @@ func TestGuidesMatchInstalledAssets(t *testing.T) {
 // Operational details moved out of prompts must remain discoverable in focused guides.
 func TestGuidesPreserveWorkflowContracts(t *testing.T) {
 	required := map[string][]string{
-		"pr-workflow":  {"FETCH_HEAD", "full head SHA", "after every checkout", "--no-takeover", "collision suffix", "git config --worktree"},
+		"pr-workflow":  {"FETCH_HEAD", "full head SHA", "after every checkout", "--no-takeover", "collision suffix", "git config --worktree", "end the turn", "gh pr checks --watch", "CI failures and review comments"},
 		"coordination": {"--notify", "--steer", "ao work join", "--request-id", "callback", "artifact"},
-		"review":       {"--review", "new ID", "does not satisfy", "branch protection", "bounded retries", "verdict"},
+		"review":       {"--review", "new ID", "does not satisfy", "branch protection", "bounded retries", "verdict", "worker is idle"},
 		"planning":     {"outputReady", "deliver", "accept"},
 		"artifacts":    {"ao artifact add", "ao artifact read", "another agent", "sandbox_permissions=workspace-write"},
 		"reporting":    {"explicit", "1000", "ao report list"},

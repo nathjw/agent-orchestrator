@@ -55,6 +55,7 @@ func TestWorkerReviewPromptUsesEffectiveSessionPolicy(t *testing.T) {
 				if st.sessions[session.ID].AutoReviewEnabled != tc.wantAuto {
 					t.Fatalf("saved automatic review = %v, want %v", st.sessions[session.ID].AutoReviewEnabled, tc.wantAuto)
 				}
+				assertWorkerPRHandoff(t, agent.lastLaunch.SystemPrompt)
 				assertWorkerReviewPolicy(t, agent.lastLaunch.SystemPrompt, tc.wantAuto, tc.workersRequest)
 
 				// Restoring must use the saved task choice even if the project
@@ -68,6 +69,7 @@ func TestWorkerReviewPromptUsesEffectiveSessionPolicy(t *testing.T) {
 				if _, err := m.RestoreWithMode(t.Context(), session.ID); err != nil {
 					t.Fatal(err)
 				}
+				assertWorkerPRHandoff(t, agent.lastRestore.SystemPrompt)
 				assertWorkerReviewPolicy(t, agent.lastRestore.SystemPrompt, tc.wantAuto, tc.workersRequest)
 
 				// A later context rebuild also observes a task-local toggle.
@@ -80,6 +82,23 @@ func TestWorkerReviewPromptUsesEffectiveSessionPolicy(t *testing.T) {
 				}
 				assertWorkerReviewPolicy(t, prompt, !tc.wantAuto, tc.workersRequest)
 			})
+		}
+	}
+}
+
+func TestWorkerPRHandoffWithoutRootRemote(t *testing.T) {
+	prompt := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, Project: promptProject{ID: "workspace"}})
+	assertWorkerPRHandoff(t, prompt)
+}
+
+func assertWorkerPRHandoff(t *testing.T, prompt string) {
+	t.Helper()
+	for _, want := range []string{
+		"claimed and ready", "end the turn", "after pushing fixes", "Automatic review needs an idle session",
+		"Do not watch, poll or sleep", "gh pr checks --watch", "delivers CI failures and review comments when enabled",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("missing PR handoff guidance %q", want)
 		}
 	}
 }

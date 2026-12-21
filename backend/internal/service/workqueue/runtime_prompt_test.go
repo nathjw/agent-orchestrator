@@ -59,13 +59,18 @@ func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
 					t.Fatalf("initial task message lost its saved workflow: %q", prompt)
 				}
 				if tc.taskType.WithDefault() == domain.TaskImplementation {
-					for _, want := range []string{"push it and open/update its PR", "ao session claim-pr PR --no-takeover", "Address CI and configured reviews", "Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win"} {
+					for _, want := range []string{
+						"push it and open/update its PR", "ao session claim-pr PR --no-takeover",
+						"end the turn so automatic review can start", "Do not watch or poll",
+						"Address CI failures and review comments", "The daemon delivers them when enabled",
+						"Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win",
+					} {
 						if !strings.Contains(prompt, want) {
 							t.Errorf("missing workflow obligation %q", want)
 						}
 					}
 					if tc.autoMerge {
-						if !strings.Contains(prompt, "until the tracked PR is merged; do not merge it yourself") {
+						if !strings.Contains(prompt, "until the tracked PR is merged. Do not merge it yourself") {
 							t.Fatal("lost daemon-owned merge completion")
 						}
 					} else if !strings.Contains(prompt, "leave merging to the user") || strings.Contains(prompt, "Auto merge is enabled") {
