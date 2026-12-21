@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { Button } from "./ui/button";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -13,8 +13,8 @@ import type { Group } from "./TaskGroups";
 type Cost = components["schemas"]["TaskGroupCost"];
 type Scope = { hostId: string; group: Group };
 
-// One shared project read across sidebar, inspector and board. Only an open
-// dialog subscribes to member rows. Late provider imports can be silent.
+// One shared project read across sidebar, inspector and board. The dialog and
+// optional archive lane share the member rows. Late provider imports can be silent.
 export function groupCostsQuery(hostId: string, projectId: string, connected: boolean, groupId?: string) {
 	const revision = connectionRevisionForHost(hostId);
 	return {
@@ -51,6 +51,29 @@ function usd(value: number, compact = false) {
 		minimumFractionDigits: compact ? 0 : 2, maximumFractionDigits: 2,
 	});
 	return value > 0 && value < 0.01 ? `<${currency.format(0.01)}` : currency.format(value);
+}
+
+// The task usage estimate can include charges excluded from group spend.
+// Read reported contributions once for the visible group, never per card.
+export function useArchivedGroupSpend(hostId: string | undefined, projectId: string | undefined,
+	groupId: string | undefined, enabled: boolean) {
+	const active = Boolean(enabled && hostId && projectId && groupId);
+	const query = useQuery({
+		...groupCostsQuery(hostId ?? "", projectId ?? "", active, groupId),
+		refetchInterval: active ? 15_000 : false,
+	});
+	const tasks = active && groupId && !query.isError ? query.data?.get(groupId)?.tasks : undefined;
+	const costs = useMemo(() => new Map(tasks?.map(task => [task.taskId, task.reportedCostUsd])), [tasks]);
+	return (id: string) => {
+		if (!groupId) return null;
+		const amount = costs.get(id);
+		const value = query.isLoading ? "Loading…" : !costs.has(id) ? "Unavailable"
+			: amount == null ? "No reported USD" : usd(amount);
+		return <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3.5 py-2 text-[11px] text-muted-foreground">
+			<span>In group spend</span>
+			<span className="tabular-nums text-foreground">{value}</span>
+		</div>;
+	};
 }
 
 export function GroupSpendLabel({ cost, compact = false, loading = false }: {

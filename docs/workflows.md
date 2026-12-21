@@ -33,6 +33,10 @@ Review, automatic fixes and Auto Merge start off.
 Choose **Create group** in the task composer or move a task in its inspector.
 Select the group name in the sidebar to filter the board. The red count shows tasks needing attention.
 
+Check **Show archived tasks** on a project or group board to add an **Archived** column on the right.
+The board remembers this choice for the project on that host. On a group board, **In group spend**
+shows how much each archived task contributed to the reported total. The task estimate can differ.
+
 Groups stay within one project and host. Tasks keep separate branches, settings and PRs.
 To delete a group, remove all members, including archived tasks and saved queue items.
 

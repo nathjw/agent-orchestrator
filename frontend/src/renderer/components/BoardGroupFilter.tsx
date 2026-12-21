@@ -3,13 +3,14 @@ import { boardLifecycle, type BoardFilters } from "../lib/board-filters";
 import type { WorkspaceSession } from "../types/workspace";
 import type { Group } from "./TaskGroups";
 
-export function BoardGroupFilter({ groups, filters, sessions, empty, loading, failed, retry, change, archive, spend, children }: {
+export function BoardGroupFilter({ groups, filters, sessions, hasTasks, empty, loading, failed, retry, change, archive, spend, children }: {
 	archive: ReactNode;
 	spend?: ReactNode;
 	children: ReactNode;
 	groups: Group[] | null | undefined;
 	filters: BoardFilters;
 	sessions: WorkspaceSession[];
+	hasTasks: boolean;
 	empty: boolean;
 	loading: boolean;
 	failed: boolean;
@@ -26,8 +27,8 @@ export function BoardGroupFilter({ groups, filters, sessions, empty, loading, fa
 	] as const;
 	const status = loading ? "Loading…"
 		: failed || unavailable ? "Group unavailable"
-		: group !== undefined && sessions.length === 0 ? "No current tasks in this group"
-		: empty ? "No tasks match these filters" : undefined;
+		: group !== undefined && !hasTasks ? "No current tasks in this group"
+		: hasTasks && empty ? "No tasks match these filters" : undefined;
 	return (
 		<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
 			<select aria-label="Filter by task group" title={selected?.name}

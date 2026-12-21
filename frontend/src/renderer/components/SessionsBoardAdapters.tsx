@@ -142,6 +142,25 @@ export function BoardSessionCardAdapter({
 	);
 }
 
+/** History on the board opens normally, without live task polling or archive actions. */
+export function BoardArchiveCard({ groupName, onOpen, session, spend }: {
+	groupName?: string;
+	onOpen: () => void;
+	session: WorkspaceSession;
+	spend: ReactNode;
+}) {
+	return <DesktopSessionCard
+		compact
+		archivedOnBoard
+		live={false}
+		hideTerminatedStatus
+		footer={spend}
+		groupName={groupName}
+		onOpen={onOpen}
+		session={session}
+	/>;
+}
+
 /** The board card for a session, rendered static for a sidebar hover preview. */
 export function SessionPreviewCardAdapter({ session }: { session: WorkspaceSession }) {
 	return <DesktopSessionCard interactive={false} session={session} still />;
@@ -213,6 +232,7 @@ export function ArchivedSessionCardAdapter({
 }
 
 function DesktopSessionCard({
+	archivedOnBoard = false,
 	groupName,
 	action,
 	branchAction,
@@ -232,6 +252,7 @@ function DesktopSessionCard({
 	session,
 	still = false,
 }: {
+	archivedOnBoard?: boolean;
 	groupName?: string;
 	action?: ReactNode;
 	branchAction?: ReactNode;
@@ -256,7 +277,7 @@ function DesktopSessionCard({
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [renameOpen, setRenameOpen] = useState(false);
 	const scm = useSessionScmSummary(session.id, live, session.hostId);
-	const workflow = useTaskWorkflow(session.taskParentId ?? session.id, session.hostId, Boolean(session.taskType && session.taskType !== "implementation"));
+	const workflow = useTaskWorkflow(session.taskParentId ?? session.id, session.hostId, !archivedOnBoard && Boolean(session.taskType && session.taskType !== "implementation"));
 	const progress = taskProgress(session, workflow.data);
 	const presentation = toBoardSessionPresentation(session);
 	if (progress) presentation.displayStatus = progress;
@@ -339,10 +360,13 @@ function DesktopSessionCard({
 			externalLink={ProductExternalLink}
 			footer={<>
 					{footer}
-                    {session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={session} compact /> : null}
-                    {summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">Implementation owned</p> : null}
- {session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live /> : null}
-{session.hostId ? <><TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} /><TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /></> : null}
+					{!archivedOnBoard && <>
+						{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={session} compact /> : null}
+						{summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">Implementation owned</p> : null}
+						{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live /> : null}
+						{session.hostId && <TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} />}
+					</>}
+					{session.hostId && <TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} />}
 				</>}
 			interactive={interactive}
 			labels={{

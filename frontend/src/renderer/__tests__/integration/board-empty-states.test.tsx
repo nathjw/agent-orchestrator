@@ -35,6 +35,7 @@ vi.mock("../../lib/spawn-orchestrator", () => ({
 
 const fixtureHosts = vi.hoisted(() => ["test-host"]);
 vi.mock("../../lib/host-clients", () => ({
+	connectionRevisionForHost: () => 1,
 	connectedHosts: () => fixtureHosts,
 	subscribeConnectedHosts: () => () => {},
 	labelForHost: () => "Test host",
