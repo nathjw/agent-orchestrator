@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -114,6 +117,59 @@ func TestReviewAttentionUsesStoredEligibilityAndDeliveryBlockers(t *testing.T) {
 			if tc.want == "manual_intervention" && !strings.HasPrefix(got.Reason, manualInterventionPrefix) {
 				t.Fatal(got)
 			}
+		})
+	}
+}
+
+func TestSavedReviewNoticeDoesNotSuppressCIOnUpgrade(t *testing.T) {
+	for _, prior := range []string{"review", "CI"} {
+		t.Run(prior, func(t *testing.T) {
+			ctx := t.Context()
+			s, st, rt, co, delivery, item := attentionDeliveryFixtureWithMode(t, domain.SessionModeChat)
+			lead := rt.Sessions.(readySessions).task
+			lead.PRs = []domain.PRFacts{{URL: "first", ReviewComments: true}, {URL: "second", CI: domain.CIFailing}}
+			rt.Sessions = readySessions{task: lead}
+			rt.Store = eligibleFeedbackStore(st)
+			now := time.Now()
+			conv, err := st.CreateConversation(ctx, "lead", domain.ConversationScopeSession, item.ProjectID, lead.ID, now)
+			require.NoError(t, err)
+			require.NoError(t, st.ClaimChatControllerGeneration(ctx, lead.ID, "generation"))
+			_, err = st.AppendUserMessage(ctx, conv.ID, lead.ID, "generation", domain.ConversationMessage{ID: "prompt", Text: "work", Origin: domain.MessageOriginAutomation}, "turn", now)
+			require.NoError(t, err)
+			require.NoError(t, st.BindTurnToProvider(ctx, "turn", "provider", now))
+			require.NoError(t, st.SettleTurn(ctx, conv.ID, "provider", domain.TurnStateCompleted, "", now))
+
+			// The old scheduler stopped at the first PR. Both notices used the
+			// same turn and PR facts to identify the finished work.
+			progress, err := rt.Progress(ctx, item)
+			require.NoError(t, err)
+			require.Contains(t, progress.Reason, "CI is failing")
+			id := "queue-attention-" + item.ID + "-" + progress.Boundary
+			if prior == "review" {
+				message := "[AO project work queue: review feedback — NO ACTION NEEDED]\nItem " + item.ID
+				metadata := queueFollowupMetadata(item, id, "Review feedback is outstanding.")
+				_, err := co.TrackQueueInput(ctx, id, item.OrchestratorID, message, metadata)
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, rt.NotifyAttention(ctx, item, progress), errRecoveryPending)
+			}
+			require.NoError(t, st.FinishCoordinationWork(ctx, id, "completed", "", "", now))
+			sweep(t, s, 4)
+			if prior == "review" {
+				w := attentionReceipt(t, st)
+				require.NotEqual(t, id, w.ID)
+				require.Contains(t, w.PayloadJSON, "CI is failing")
+				require.NoError(t, co.Process(ctx, w.ID))
+				require.NoError(t, st.SettleTurn(ctx, delivery.conversation, "attention-provider-turn", domain.TurnStateCompleted, "", time.Now()))
+				require.NoError(t, co.RunOnce(ctx))
+				require.Equal(t, 1, delivery.calls)
+				require.Equal(t, "completed", attentionWork(t, st, w.ID).Outcome)
+			}
+			sweep(t, New(s.d), 4)
+			rows, err := st.ListOutstandingCoordinationWork(ctx, 100)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			require.Equal(t, "completed", attentionWork(t, st, id).Outcome)
 		})
 	}
 }

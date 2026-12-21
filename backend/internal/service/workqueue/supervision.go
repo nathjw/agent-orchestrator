@@ -345,18 +345,34 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
 	}
-	id := "queue-attention-" + item.ID + "-" + progress.Boundary
-	if saved, found, err := r.Work(ctx, id); err != nil {
-		return err
-	} else if found {
+	prefix := "queue-attention-" + item.ID + "-"
+	originalID := prefix + progress.Boundary
+	id := originalID
+	for {
+		saved, found, err := r.Work(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			break
+		}
 		if saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
 			return fmt.Errorf("saved attention notice does not belong to this orchestrator")
 		}
-		if saved.Phase == "pending" || saved.Phase == "dispatching" {
-			return errRecoveryPending
-		}
 		if saved.Phase == "finished" && (saved.Outcome == "failed" || saved.Outcome == "delivery_unknown") {
 			return fmt.Errorf("attention request %s %s: %s", saved.ID, saved.Outcome, domain.BoundCoordinationText(saved.ErrorMessage, 700))
+		}
+		// Older daemons used this same boundary for informational feedback,
+		// which could mask a CI failure or conflict on the same snapshot.
+		// Keep existing actionable IDs and the queue's 12-byte boundary format.
+		if id == originalID && legacyReviewNotice(saved) {
+			hash := sha256.Sum256([]byte("actionable:" + originalID))
+			progress.Boundary = hex.EncodeToString(hash[:12])
+			id = prefix + progress.Boundary
+			continue
+		}
+		if saved.Phase == "pending" || saved.Phase == "dispatching" {
+			return errRecoveryPending
 		}
 		return nil
 	}
@@ -372,6 +388,12 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	}
 	// Reserving an asynchronous input does not prove the orchestrator received it.
 	return errRecoveryPending
+}
+
+func legacyReviewNotice(saved domain.CoordinationWork) bool {
+	var input coordination.Input
+	return saved.WakeState == "unavailable" && json.Unmarshal([]byte(saved.PayloadJSON), &input) == nil &&
+		strings.HasPrefix(input.Message, "[AO project work queue: review feedback — NO ACTION NEEDED]\n")
 }
 
 // reviewFeedbackBlocker checks whether outstanding feedback needs human intervention.

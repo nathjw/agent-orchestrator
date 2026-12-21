@@ -225,6 +225,11 @@ func (*attentionDelivery) Steer(context.Context, domain.SessionID, string, strin
 
 func attentionDeliveryFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *attentionDelivery, domain.WorkQueueItem) {
 	t.Helper()
+	return attentionDeliveryFixtureWithMode(t, domain.SessionModeTUI)
+}
+
+func attentionDeliveryFixtureWithMode(t *testing.T, mode domain.SessionMode) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *attentionDelivery, domain.WorkQueueItem) {
+	t.Helper()
 	s, st, _ := fixture(t)
 	s.d.Notifications = notify.New(notify.Deps{Store: st})
 	i := add(t, s, "attention-delivery", view(t, s).Lanes[0].ID)
@@ -238,7 +243,7 @@ func attentionDeliveryFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRu
 		t.Fatal(err)
 	}
 	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker,
-		Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle},
+		Harness: domain.HarnessCodex, Mode: mode, Activity: domain.Activity{State: domain.ActivityIdle},
 		ClientRequestID: domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(i.ID)), ClientRequestHash: "lead", ClientRequestCommitted: true,
 		CreatedAt: now, UpdatedAt: now})
 	if err != nil {
