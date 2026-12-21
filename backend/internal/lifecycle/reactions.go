@@ -790,14 +790,20 @@ func failedPRChecks(checks []ports.PRCheckObservation) []ports.PRCheckObservatio
 
 func ciFailureSignature(checks []ports.PRCheckObservation) string {
 	parts := make([]string, 0, len(checks))
+	hasCancellation := false
 	for _, ch := range checks {
 		status, tail := string(ch.Status), ch.LogTail
 		if ch.Conclusion == "cancelled" {
 			// A cancelled job may have no logs. Changes in log availability
 			// should not wake the lead again for the same cancellation.
 			status, tail = ch.Conclusion, ""
+			hasCancellation = true
 		}
 		parts = append(parts, strings.Join([]string{ch.Name, ch.CommitHash, status, ch.URL, tail}, "\x00"))
+	}
+	if hasCancellation {
+		// Stored checks can replay in a different order from GitHub's response.
+		sort.Strings(parts)
 	}
 	return strings.Join(parts, "\x01")
 }

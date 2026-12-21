@@ -2699,6 +2699,36 @@ func TestSCMObservationFailedSuiteCancellation(t *testing.T) {
 	}
 }
 
+func TestSCMObservationFailedSuiteCancellationReplayOrder(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	o := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: "pr1", HeadSHA: "head"},
+		CI: ports.SCMCIObservation{
+			Summary: string(domain.CIFailing),
+			FailedChecks: []ports.SCMCheckObservation{
+				{Name: "Z", URL: "https://ci.example/Z", Status: string(domain.PRCheckFailed), Conclusion: "cancelled"},
+				{Name: "A", URL: "https://ci.example/A", Status: string(domain.PRCheckFailed), Conclusion: "cancelled"},
+			},
+		},
+	}
+	if err := m.ApplySCMObservation(ctx, rec.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	// A review-only refresh reads stored checks in name order.
+	slices.Reverse(o.CI.FailedChecks)
+	o.Changed.Review = true
+	if err := New(st, msg).ApplySCMObservation(ctx, rec.ID, o); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "https://ci.example/Z") || !strings.Contains(msg.msgs[0], "https://ci.example/A") {
+		t.Fatalf("want one notification covering both cancelled jobs, got %v", msg.msgs)
+	}
+}
+
 func TestSCMObservation_MissingSessionIsIgnored(t *testing.T) {
 	st := newFakeStore()
 	m := New(st, nil)
