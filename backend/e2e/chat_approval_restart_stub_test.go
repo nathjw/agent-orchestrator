@@ -176,7 +176,28 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 			t.Fatalf("provider method %s called %d times:\n%s", method, got, calls)
 		}
 	}
-	restarted.mustCall("POST", "/sessions/"+session+"/kill", http.StatusOK, nil, nil)
+	restarted.killCompletedStubSession(session)
+}
+
+// A completed turn can be visible before the last task updates settle.
+// Retry only a stale revision during teardown, never the approval or prompt.
+func (d *daemon) killCompletedStubSession(session string) {
+	d.t.Helper()
+	path := "/sessions/" + session + "/kill"
+	for attempt := 1; ; attempt++ {
+		var response apiError
+		status, err := d.call("POST", path, nil, &response)
+		if err != nil {
+			d.t.Fatalf("POST %s: %v", path, err)
+		}
+		if status == http.StatusOK {
+			return
+		}
+		if status != http.StatusConflict || response.Code != "TASK_CHANGED" || attempt >= 3 {
+			d.t.Fatalf("POST %s: status %d, want 200: %+v\n%s", path, status, response, d.tailLog())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func providerActivities(s snapshot) []activity {
@@ -308,5 +329,5 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 	if got := strings.Count(string(calls), "session/prompt"); got != 1 {
 		t.Fatalf("provider got %d prompts, want one:\n%s", got, calls)
 	}
-	restarted.mustCall("POST", "/sessions/"+retry.Session.ID+"/kill", http.StatusOK, nil, nil)
+	restarted.killCompletedStubSession(retry.Session.ID)
 }
