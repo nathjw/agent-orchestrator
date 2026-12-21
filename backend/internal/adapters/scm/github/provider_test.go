@@ -1438,6 +1438,68 @@ func suiteCheckRun(workflow, name, conclusion, suiteConclusion string, id float6
 	return n
 }
 
+func TestFailedSuiteCancellation(t *testing.T) {
+	const job = "Build and test asb-darwin-arm64"
+	const url = "https://github.com/o/r/actions/runs/50781264931/job/156707972519"
+	cancelled := suiteCheckRun("Build", job, "CANCELLED", "FAILURE", 156707972519)
+	cancelled["detailsUrl"] = url
+	running := suiteCheckRun("Build", job, "", "", 156707972520)
+	running["status"] = "IN_PROGRESS"
+	passed := suiteCheckRun("Build", job, "SUCCESS", "SUCCESS", 156707972521)
+	failure := suiteCheckRun("Build", "linux", "FAILURE", "FAILURE", 3)
+	cancelled["checkSuite"].(map[string]any)["id"] = "suite1"
+	failure["checkSuite"].(map[string]any)["id"] = "suite1"
+	retry := suiteCheckRun("Build", "linux", "SUCCESS", "SUCCESS", 4)
+	for _, tc := range []struct {
+		name       string
+		rollup     string
+		checks     []any
+		wantCI     domain.CIState
+		wantFailed string
+	}{
+		{"failed workflow without a failed job", "FAILURE", []any{
+			cancelled, suiteCheckRun("Build", "linux", "SUCCESS", "FAILURE", 2),
+			suiteCheckRun("Build", "publish", "SKIPPED", "FAILURE", 3),
+		}, domain.CIFailing, job},
+		{"replacement running", "FAILURE", []any{running, cancelled}, domain.CIPending, ""},
+		{"replacement passed", "FAILURE", []any{cancelled, passed}, domain.CIPassing, ""},
+		{"fail-fast sibling", "FAILURE", []any{cancelled, failure}, domain.CIFailing, "linux"},
+		{"fail-fast sibling after retry", "FAILURE", []any{cancelled, failure, retry}, domain.CIUnknown, ""},
+		{"cancelled suite", "FAILURE", []any{suiteCheckRun("Build", job, "CANCELLED", "CANCELLED", 1)}, domain.CIUnknown, ""},
+		{"no suite verdict", "FAILURE", []any{actionsCheckRun("Build", job, "CANCELLED", 1)}, domain.CIUnknown, ""},
+		{"rollup still pending", "PENDING", []any{cancelled}, domain.CIPending, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			basePRFixture().prData(func(pr map[string]any) {
+				statusRollup(pr)["state"] = tc.rollup
+				statusContexts(pr)["nodes"] = tc.checks
+				ci := scmObservationFromGraphQL(ports.SCMPRRef{}, pr).CI
+				if ci.Summary != string(tc.wantCI) {
+					t.Errorf("summary = %s, want %s", ci.Summary, tc.wantCI)
+				}
+				if tc.wantFailed == "" {
+					if len(ci.FailedChecks) != 0 || ci.FailedFingerprint != "" {
+						t.Fatalf("unexpected actionable checks: %+v", ci)
+					}
+					return
+				}
+				if len(ci.FailedChecks) != 1 || ci.FailedChecks[0].Name != tc.wantFailed || ci.FailedFingerprint == "" {
+					t.Fatalf("want only %s actionable, got %+v", tc.wantFailed, ci)
+				}
+				if tc.wantFailed == job {
+					ch := ci.FailedChecks[0]
+					if ch != ci.Checks[0] || ch.Status != string(domain.PRCheckFailed) || ch.Conclusion != "cancelled" || ch.URL != url || ch.ProviderID != "156707972519" {
+						t.Fatalf("cancelled job lost its details: %+v", ci)
+					}
+					if ciSummaryFromGraphQL(pr) != domain.CIFailing || checksFromGraphQL(pr, "head")[0].Status != domain.PRCheckFailed {
+						t.Fatal("legacy PR observation missed the failed workflow")
+					}
+				}
+			})
+		})
+	}
+}
+
 // Issue #7823: a gate job such as build-test fails when the jobs it needs were
 // cancelled. Repro on PR #7822: run 42027469065 was cancelled by a PR edit,
 // its build-test ended FAILURE inside a check suite that concluded CANCELLED,
