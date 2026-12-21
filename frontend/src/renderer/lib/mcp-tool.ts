@@ -37,6 +37,14 @@ export function mcpToolArguments(activity: ConversationActivity): unknown {
 	return activity.detail?.arguments ?? activity.detail?.input;
 }
 
+/** Built-ins like DSH's bash describe the call. A server tool's description can be payload text. */
+export function mcpToolLabel(activity: ConversationActivity, name = mcpToolName(activity)): string {
+	if (name.server) return name.tool;
+	const { description } = asRecord(mcpToolArguments(activity));
+	const text = typeof description === "string" ? description.trim() : "";
+	return text && text !== name.tool ? `${name.tool} · ${text}` : name.tool;
+}
+
 /**
  * The text blocks a tool answered with. Codex keeps the MCP result under `result`,
  * ACP wraps each block in a `content` item. Images are skipped: AO strips their data

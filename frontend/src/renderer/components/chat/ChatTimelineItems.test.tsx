@@ -897,6 +897,28 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
+	it("shows the DSH description beside bash on the live line and the expandable row", () => {
+		const call = {
+			...base, id: "shell", summary: "bash",
+			detail: { toolKind: "other", input: { command: "pwd && ls -la", description: " List workspace root contents " } },
+		};
+		const label = "bash · List workspace root contents";
+		expect(liveTaskLabel({ ...call, status: "running" })).toBe(label);
+		render(<ActivityRow activity={{ ...call, status: "completed" }} />);
+		const row = screen.getByRole("button", { name: label });
+		expect(row).toHaveAttribute("aria-expanded", "false");
+		fireEvent.click(row);
+		expect(screen.getByText("Arguments")).toBeInTheDocument();
+		expect(screen.getByText(/pwd && ls -la/)).toBeInTheDocument();
+	});
+
+	it.each([undefined, "  ", 42])("ignores an unusable description (%s)", (description) => {
+		render(<ActivityRow activity={{
+			...base, id: "shell", status: "completed", summary: "bash", detail: { input: { command: "pwd", description } },
+		}} />);
+		expect(screen.getByRole("button", { name: "bash" })).toBeInTheDocument();
+	});
+
 	it("draws nothing for a shown page and keeps a failed one", () => {
 		const { container } = render(
 			<ActivityRow activity={{
@@ -935,6 +957,6 @@ describe("MCP tool rows", () => {
 
 	it("says what a running AO call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_render", detail: { providerToolName: "mcp__ao__html_render" } })).toBe("Showing the page");
-		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue", detail: { arguments: { description: "Issue body" } } })).toBe("create_issue");
 	});
 });
