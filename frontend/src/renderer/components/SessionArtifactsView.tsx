@@ -522,6 +522,7 @@ function ArtifactPageFeedback({
 export function SessionArtifactsView({
 	active = true,
 	hostId,
+	onGalleryOpen,
 	onRequestConsumed,
 	overviewRequest,
 	onOverviewRequestConsumed,
@@ -531,6 +532,7 @@ export function SessionArtifactsView({
 }: {
 	active?: boolean;
 	hostId?: string;
+	onGalleryOpen?: () => void;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
 	overviewRequest?: number;
@@ -693,12 +695,13 @@ export function SessionArtifactsView({
 		}
 		if (listed.path !== selectedPath) setSelectedPath(listed.path);
 	}, [awaitedPath, listed, openImage, request?.feedback, selectedPath]);
-	const openArtifact = (artifact: SessionArtifact) => {
+	const openArtifact = (artifact: SessionArtifact, mode: "preview" | "edit" = "preview") => {
 		// A card selection supersedes any file we were waiting to receive.
+		onGalleryOpen?.();
 		setAwaitedPath(null);
-		if (openImage(artifact)) return;
-		setEditingPath(null);
-		setHtmlSourcePath(null);
+		if (mode === "preview" && openImage(artifact)) return;
+		setEditingPath(mode === "edit" ? artifact.path : null);
+		setHtmlSourcePath(mode === "edit" ? artifact.path : null);
 		setSelectedPath(artifact.path);
 	};
 	const selectedFile = useQuery({
@@ -882,7 +885,7 @@ export function SessionArtifactsView({
 									session={session}
 									iconOnly
 									variant="sidebar"
-									onEdit={() => { setAwaitedPath(null); setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
+									onEdit={() => openArtifact(artifact, "edit")}
 									className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
 								/>}
 							/>

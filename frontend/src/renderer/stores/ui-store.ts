@@ -69,7 +69,7 @@ export type InspectorSessionState = {
 	resultsSequence?: number;
 	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
 	subagentsAvailable?: boolean;
-	/** An artifact was registered while the user was busy in Files. */
+	/** An artifact was registered since the user last opened Artifacts. */
 	artifactsUnseen?: boolean;
 	/** Files tab: review changed files directly. Defaults to true; false shows the full tree. */
 	filesChangedOnly?: boolean;
