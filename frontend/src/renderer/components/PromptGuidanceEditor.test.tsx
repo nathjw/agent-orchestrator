@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PromptGuidanceEditor, promptGuidanceError, resolvePromptGuidance, type PromptGuidance } from "./PromptGuidanceEditor";
 
 const defaults = { implementation: "Built-in implementation", review: "Built-in review", planning: "Built-in planning" };
@@ -22,6 +22,15 @@ describe("prompt guidance", () => {
   expect(review).toHaveValue("");
   expect(review).toHaveAttribute("placeholder", "Host review");
   expect(screen.queryByRole("button", { name: "Reset Code review to inherited guidance" })).not.toBeInTheDocument();
+ });
+ it("offers a reset only for host overrides and identifies the built-in fallback", () => {
+  const onChange = vi.fn();
+  render(<PromptGuidanceEditor inherited={defaults} value={{ review: "Check races" }} scope="host" onChange={onChange} />);
+  expect(screen.getByRole("textbox", { name: "Code review" })).toHaveAccessibleDescription("Custom host guidance");
+  expect(screen.getByRole("textbox", { name: "Planning and outputs" })).toHaveAccessibleDescription("Using built-in guidance");
+  expect(screen.getAllByRole("button", { name: /Reset/ })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Reset Code review to inherited guidance" }));
+  expect(onChange).toHaveBeenCalledWith({});
  });
  it("bounds UTF-8 bytes and permits empty overrides to inherit", () => {
   expect(promptGuidanceError({ review: "é".repeat(8193) })).toBe("review");

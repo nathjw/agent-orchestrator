@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createHashHistory } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
@@ -12,6 +12,7 @@ import { ThinShell } from "./Shell";
 import type { ThinPanel } from "./Sidebar";
 import { WorkQueue } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
+import { defaultStarterPrompts } from "./session-preferences";
 import { readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
 
 const mocks = vi.hoisted(() => ({ status: "connected", patch: vi.fn(), get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
@@ -81,6 +82,33 @@ async function openHostSettings() {
 	const dialog = await screen.findByRole("dialog", { name: /Project defaults.*Fixture host/ });
 	return { user, dialog, refresh: () => view.rerender(shell()) };
 }
+
+it("groups host defaults by role and keeps starter prompts separate from the agent form", async () => {
+	const { user, dialog } = await openHostSettings();
+	const host = within(dialog);
+	for (const role of ["Worker", "Orchestrator agent", "Reviewer"]) {
+		const group = within(await host.findByRole("group", { name: role }));
+		expect(group.getByRole("button", { name: role + " approval" })).toBeVisible();
+	}
+
+	await user.click(host.getByRole("button", { name: "Work item defaults" }));
+	expect(await host.findByRole("heading", { name: "Task defaults" })).toBeVisible();
+	const lead = within(host.getByRole("group", { name: "Lead" }));
+	expect(lead.getByRole("button", { name: "Lead approval" })).toBeVisible();
+	expect(lead.getByRole("checkbox", { name: "Use memories" })).toBeVisible();
+	expect(host.getByRole("button", { name: "Save defaults" })).toBeDisabled();
+
+	await user.click(host.getByRole("button", { name: "Session defaults" }));
+	expect(host.getByRole("group", { name: "Worker" })).toBeVisible();
+	expect(host.queryByRole("group", { name: "Reviewer" })).toBeNull();
+	expect(host.getByRole("textbox", { name: "Memory folder on this host" })).toBeVisible();
+	const prompts = within(host.getByRole("region", { name: "Starter prompts" }));
+	await user.click(prompts.getByRole("button", { name: "Remove starter prompt 1" }));
+	expect(prompts.getByRole("textbox", { name: "Starter prompt 1 label" })).toHaveValue(defaultStarterPrompts[1].label);
+	await user.click(prompts.getByRole("button", { name: "Restore default prompts" }));
+	expect(prompts.getByRole("textbox", { name: "Starter prompt 1 label" })).toHaveValue(defaultStarterPrompts[0].label);
+	expect(mocks.put).not.toHaveBeenCalled();
+});
 
 it("allows discarding an offline prompt draft and cancels the abandoned navigation", async () => {
 	const { user, refresh } = await openHostSettings();

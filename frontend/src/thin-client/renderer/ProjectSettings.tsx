@@ -49,7 +49,6 @@ export function RemoteProjectSettings({
 	const saveFailed = saveState.phase === "failed" || Boolean(saveState.replacementError);
 	return (
 		<ProjectSettingsDialog
-			projectLayout
 			covered={covered}
 			layer={{
 				title: section === "workItems" ? "Work items" : section === "agents" ? "Agents" : "General",

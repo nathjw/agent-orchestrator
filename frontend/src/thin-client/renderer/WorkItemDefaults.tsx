@@ -69,7 +69,7 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
  };
  return <div className="flex flex-col gap-5">
   {!projectId && (
-   <p className="text-sm text-muted-foreground">Copied into new projects created from this desktop on {hostLabel ?? hostId}. Existing projects keep their defaults.</p>
+   <p className="text-control text-settings-muted [overflow-wrap:anywhere]">Copied into new projects created from this desktop on {hostLabel ?? hostId}. Existing projects keep their defaults.</p>
   )}
   {initial ? (
    <DefaultsForm projectId={projectId} key={`${hostId}/${projectId??"host"}`} initial={initial}
@@ -125,7 +125,7 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
  }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
- const fields = <WorkItemSettingsFields projectDefaults={Boolean(projectId)} projectId={projectId} settings={draft} hostId={hostId}
+ const fields = <WorkItemSettingsFields defaultsLayout projectId={projectId} settings={draft} hostId={hostId}
   onLeadDefault={projectId ? onLeadDefault : undefined} hasLeadDefault={Boolean(inherited)}
   onValidityChange={setValid} setSettings={setDraft} />;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{

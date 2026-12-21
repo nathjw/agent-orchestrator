@@ -54,19 +54,28 @@ export function HostMemoryDirectory({ hostId, connected }: { hostId: string; con
 			setDraft(undefined);
 		},
 	});
-	return <section className="space-y-3" aria-label="Memories">
-		<h2 className="font-medium">Memories</h2>
-		<p className="text-sm text-muted-foreground">Choose an existing folder on this host for Markdown memories and a MEMORY.md index. Projects can override it. New sessions and work items use memories by default when a folder is configured; you can turn them off before starting. Claude Code uses its own memory support.</p>
-		<div className="flex gap-2">
-			<Input
-				aria-label="Memory folder on this host" placeholder="Absolute folder path on this host"
-				value={draft ?? settings?.memoryDirectory ?? ""} onChange={event => setDraft(event.target.value)}
-				disabled={!connected || !settings || save.isPending}
-			/>
-			<Button variant="secondary" disabled={!connected || !settings || draft === undefined || save.isPending} onClick={() => save.mutate()}>Save</Button>
+	return <section className="space-y-2" aria-label="Memories">
+		<h2 className="text-sm font-semibold">Memories</h2>
+		<div className="settings-grouped-rows">
+			<div className="settings-content-row space-y-2">
+				<label htmlFor="host-memory-directory" className="block text-sm">Memory folder on this host</label>
+				<div className="flex gap-2">
+					<Input
+						id="host-memory-directory" placeholder="Absolute folder path on this host"
+						value={draft ?? settings?.memoryDirectory ?? ""} onChange={event => setDraft(event.target.value)}
+						disabled={!connected || !settings || save.isPending}
+					/>
+					<Button variant="secondary" disabled={!connected || !settings || draft === undefined || save.isPending} onClick={() => save.mutate()}>Save</Button>
+				</div>
+				{save.error && <p role="alert" className="text-sm text-error">{apiErrorMessage(save.error)}</p>}
+				<p className="text-control leading-relaxed text-settings-muted">
+					Choose an existing folder for Markdown memories and a MEMORY.md index. Projects can override it.
+					With a folder configured, new sessions and work items use memories by default. You can turn them off before starting.
+					Claude Code uses its own memory support.
+				</p>
+				<MemoryManagerButton hostId={hostId} disabled={!connected || !settings?.memoryDirectory} />
+			</div>
 		</div>
-		<MemoryManagerButton hostId={hostId} disabled={!connected || !settings?.memoryDirectory} />
-		{save.error && <p role="alert" className="text-sm text-error">{apiErrorMessage(save.error)}</p>}
 	</section>;
 }
 

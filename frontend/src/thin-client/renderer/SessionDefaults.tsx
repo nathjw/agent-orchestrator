@@ -2,8 +2,7 @@ import { HostMemoryDirectory } from "../../renderer/components/MemoryOptIn";
 import { useMemo, useState } from "react";
 import { ProjectSettingsEditor } from "../../renderer/components/ProjectSettingsEditor";
 import { LocalAgentPicker, type ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
-import { SettingsRow } from "../../renderer/components/settings/SettingsRow";
-import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
+import { DefaultSessionInterface } from "./DefaultSessionInterface";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
 import { useAgentReadinessQuery } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -27,15 +26,9 @@ export function SessionDefaults({ hostId, hostLabel, connected, confirmingDiscar
 		try { saveStarterPrompts(next); setPromptError(""); }
 		catch { setPromptError("Could not save starter prompts in this desktop. Your previous settings are kept."); }
 	};
-	return <div className="flex flex-col gap-5">
-		<p className="text-sm text-muted-foreground">For new general sessions on {hostLabel} from this desktop. Project sessions use their project's agent settings.</p>
-		<SettingsRow label="Default session interface" description="The host uses this interface for new sessions. Existing sessions keep their interface.">
-			<SettingsOptionMenu aria-label="Default session interface" value={settings?.defaultSessionMode ?? "chat"}
-				options={[{ value: "chat", label: "Chat UI" }, { value: "tui", label: "Terminal UI" }]}
-				disabled={!connected || interfaceSetting.saving || !settings}
-				onChange={(value) => interfaceSetting.update(value as "chat" | "tui")} />
-		</SettingsRow>
-		{interfaceSetting.error && <p role="alert" className="text-sm text-error">{interfaceSetting.error}</p>}
+	return <div className="flex flex-col gap-(--size-settings-section-gap)">
+		<p className="text-control text-settings-muted [overflow-wrap:anywhere]">For new general sessions on {hostLabel} from this desktop. Project sessions use their project's agent settings.</p>
+		<DefaultSessionInterface settings={settings} connected={connected} interfaceSetting={interfaceSetting} />
 		<HostMemoryDirectory key={hostId} hostId={hostId} connected={connected} />
 		<ProjectSettingsEditor initialValues={initial} section="agents" rolesToEdit={["worker"]}
 			capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: false }}
@@ -46,16 +39,35 @@ export function SessionDefaults({ hostId, hostLabel, connected, confirmingDiscar
 				saveSessionDefaults(hostId, { harness: draft.workerAgent, model: draft.workerModel, mode: draft.workerMode, effort: draft.workerEffort, approvalMode: (draft.workerPermissions || "auto") as ApprovalMode });
 				return { values: draft };
 			}} />
-		<section className="flex flex-col gap-3 border-t border-border pt-5" aria-label="Starter prompts">
-			<h2 className="font-medium">Starter prompts</h2>
-			<p className="text-sm text-muted-foreground">Shown below “What do you want to work on?” in empty chats on all hosts in this desktop. Changes save immediately. Blank prompts stay hidden; remove all rows to hide suggestions.</p>
-			{prompts.map((item, index) => <div key={index} className="flex flex-col gap-2 rounded-lg border border-border p-3">
-				<Input aria-label={`Starter prompt ${index + 1} label`} value={item.label} maxLength={120} onChange={(event) => updatePrompts(prompts.map((entry, i) => i === index ? { ...entry, label: event.target.value } : entry))} />
-				<textarea aria-label={`Starter prompt ${index + 1} text`} className="min-h-20 w-full rounded-md border border-input bg-background p-2 text-sm" value={item.prompt} maxLength={8000} onChange={(event) => updatePrompts(prompts.map((entry, i) => i === index ? { ...entry, prompt: event.target.value } : entry))} />
-				<Button variant="quiet" size="sm" onClick={() => updatePrompts(prompts.filter((_, i) => i !== index))} aria-label={`Remove starter prompt ${index + 1}`}>Remove</Button>
-			</div>)}
-			<div className="flex gap-2"><Button variant="secondary" size="sm" disabled={prompts.length >= 12} onClick={() => updatePrompts([...prompts, { label: "New prompt", prompt: "" }])}>Add prompt</Button>
-				<Button variant="quiet" size="sm" onClick={() => { try { resetStarterPrompts(); setPromptError(""); } catch { setPromptError("Could not restore the default starter prompts."); } }}>Restore default prompts</Button></div>
+		<section className="space-y-2" aria-label="Starter prompts">
+			<div>
+				<h2 className="text-sm font-semibold">Starter prompts</h2>
+				<p className="mt-1 text-control leading-relaxed text-settings-muted">
+					Shown in empty chats on all hosts on this desktop. Changes save immediately. Blank prompts stay hidden.
+				</p>
+			</div>
+			<div className="settings-grouped-rows">
+				{prompts.map((item, index) => (
+					<div key={index} className="settings-content-row space-y-2">
+						<div className="flex items-center gap-2">
+							<Input aria-label={`Starter prompt ${index + 1} label`} value={item.label} maxLength={120}
+								onChange={(event) => updatePrompts(prompts.map((entry, i) => i === index ? { ...entry, label: event.target.value } : entry))} />
+							<Button variant="quiet" size="sm" onClick={() => updatePrompts(prompts.filter((_, i) => i !== index))}
+								aria-label={`Remove starter prompt ${index + 1}`}>Remove</Button>
+						</div>
+						<textarea aria-label={`Starter prompt ${index + 1} text`} className="block min-h-20 w-full rounded-md border border-input bg-background p-3 text-sm"
+							value={item.prompt} maxLength={8000} onChange={(event) => updatePrompts(prompts.map((entry, i) => i === index ? { ...entry, prompt: event.target.value } : entry))} />
+					</div>
+				))}
+				<div className="settings-content-row flex flex-wrap items-center justify-between gap-2">
+					<Button variant="secondary" size="sm" disabled={prompts.length >= 12}
+						onClick={() => updatePrompts([...prompts, { label: "New prompt", prompt: "" }])}>Add prompt</Button>
+					<Button variant="quiet" size="sm" onClick={() => {
+						try { resetStarterPrompts(); setPromptError(""); }
+						catch { setPromptError("Could not restore the default starter prompts."); }
+					}}>Restore default prompts</Button>
+				</div>
+			</div>
 			{promptError && <p role="alert" className="text-sm text-error">{promptError}</p>}
 		</section>
 	</div>;

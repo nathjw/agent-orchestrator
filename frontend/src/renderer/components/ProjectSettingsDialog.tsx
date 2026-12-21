@@ -38,14 +38,13 @@ export type ProjectSettingsDialogLayer = {
 	}>;
 };
 
-/** Project settings: a dialog over the shell, sharing the page's section list and body. */
+/** Host and project settings share the responsive layout. Desktop settings use the compact variant. */
 export function ProjectSettingsDialog({
 	layer,
 	covered = false,
 	footer,
 	saving = false,
 	compact = false,
-	projectLayout = false,
 	navLabel,
 	description,
 }: {
@@ -54,11 +53,11 @@ export function ProjectSettingsDialog({
 	footer?: ReactNode;
 	saving?: boolean;
 	compact?: boolean;
-	projectLayout?: boolean;
 	navLabel?: string;
 	description?: string;
 }) {
 	useBackNavigation(!covered, () => { if (!layer.cueBusy) layer.close(); }, 100);
+	const wrapNavigation = !compact && layer.navItems.length > 3;
 	const contentRef = useRef<HTMLDivElement>(null);
 	const restoreFocusOnClose = useRestoreFocusOnClose(!covered);
 	// The body renders into a detached host so it stays mounted (and keeps its draft)
@@ -105,7 +104,7 @@ export function ProjectSettingsDialog({
 						className={cn(
 							settingsDialogSurfaceClass,
 							"fixed left-1/2 top-1/2 z-overlay h-(--size-settings-dialog-height) w-(--size-settings-dialog-wide) -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",
-							projectLayout && "project-settings-dialog max-w-[70rem] max-md:w-[calc(100vw-1rem)]",
+							!compact && "project-settings-dialog max-w-[70rem] max-md:w-[calc(100vw-1rem)]",
 							compact && "max-h-[32rem] max-w-4xl",
 						)}
 						onOpenAutoFocus={(event) => {
@@ -155,19 +154,28 @@ export function ProjectSettingsDialog({
 						ref={contentRef}
 					>
 						<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
-						<div className={cn("flex h-full min-h-0", projectLayout && "max-md:flex-col")}>
-							<aside className={cn("flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card", projectLayout && "overflow-y-auto max-md:max-h-[35%] max-md:w-full max-md:border-b max-md:border-r-0")}>
-								<p className={projectLayout ? "flex h-14 shrink-0 items-center px-5 text-sm font-semibold max-md:sr-only" : "px-3 pb-1 pt-1.5 text-2xs font-medium tracking-normal text-muted-foreground/60"}>
+						<div className={cn("flex h-full min-h-0", !compact && "max-md:flex-col")}>
+							<aside className={cn(
+								"flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card",
+								!compact && "overflow-y-auto max-md:max-h-[35%] max-md:w-full max-md:border-b max-md:border-r-0",
+								wrapNavigation && "md:w-52",
+							)}>
+								<p className={!compact ? "flex h-14 shrink-0 items-center px-5 text-sm font-semibold max-md:sr-only" : "px-3 pb-1 pt-1.5 text-2xs font-medium tracking-normal text-muted-foreground/60"}>
 									{navLabel ?? "Project settings"}
 								</p>
-								<nav aria-label="Settings sections" className={cn("flex flex-col gap-0.5 p-2 pt-0", projectLayout && "gap-1 px-3 max-md:flex-row max-md:px-2 max-md:pt-2")}>
+								<nav aria-label="Settings sections" className={cn(
+									"flex flex-col gap-0.5 p-2 pt-0",
+									!compact && "gap-1 px-3 max-md:flex-row max-md:px-2 max-md:pt-2",
+									wrapNavigation && "max-sm:grid max-sm:grid-cols-2",
+								)}>
 									{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 										<Pressable
 											aria-current={active ? "page" : undefined}
 											className={cn(
 												NAV_ROW_HIGHLIGHT_HOST_CLASS,
 												"flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
-												projectLayout && "h-9 max-md:min-w-0 max-md:justify-center max-md:px-1 max-md:[&>span]:flex-none max-sm:[&>svg]:hidden",
+												!compact && "h-9 max-md:min-w-0 max-md:justify-center max-md:px-1 max-md:[&>span]:flex-none max-sm:[&>svg]:hidden",
+												wrapNavigation && "max-md:[&>svg]:hidden",
 											)}
 											data-active={active}
 											disabled={disabled}
@@ -182,15 +190,15 @@ export function ProjectSettingsDialog({
 								</nav>
 								<div className="mt-auto">{footer}</div>
 							</aside>
-							<div className={cn("flex min-w-0 flex-1 flex-col bg-card", projectLayout && "min-h-0 bg-background")}>
+							<div className={cn("flex min-w-0 flex-1 flex-col bg-card", !compact && "min-h-0 bg-background")}>
 								<DialogHeader
 									className={cn(
 										settingsDialogHeaderClass,
 										"flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3",
-										projectLayout && "h-14 border-b max-md:pl-4",
+										!compact && "h-14 border-b max-md:pl-4",
 									)}
 								>
-									<Dialog.Title className={cn("settings-dialog-title", projectLayout && "truncate")}>
+									<Dialog.Title className={cn("settings-dialog-title", !compact && "truncate")}>
 										{layer.title}
 										{layer.remoteHostId && (
 											<span className="ml-2 text-xs font-normal text-muted-foreground">
@@ -210,7 +218,7 @@ export function ProjectSettingsDialog({
 								<div
 									key={layer.bodyKey}
 									aria-busy={!layer.isBodyReady}
-									className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0", projectLayout && "pt-5 max-md:p-4")}
+									className={cn(settingsDialogBodyClass, "settings-dialog-body flex-1 px-(--size-modal-padding) pt-0", !compact && "pt-5 max-md:p-4")}
 								>
 									<div
 										className="flex min-h-0 flex-1 flex-col"

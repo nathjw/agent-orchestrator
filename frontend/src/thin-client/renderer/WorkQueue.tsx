@@ -308,7 +308,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     </div>
     <aside aria-label="Execution settings" className="min-w-0 space-y-5">
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
-      <WorkItemSettingsFields projectId={projectId} showWorkflow={false} settings={settings} setSettings={setSettings} hostId={hostId} onValidityChange={setSettingsValid}/>
+      <WorkItemSettingsFields projectId={projectId} settings={settings} setSettings={setSettings} hostId={hostId} onValidityChange={setSettingsValid}/>
      </fieldset>
     </aside>
    </div>

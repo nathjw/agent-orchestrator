@@ -19,7 +19,7 @@ function setup(save = vi.fn().mockResolvedValue({}), workspaceRepos?: Array<{ na
 	const onSaveState = vi.fn();
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	render(<QueryClientProvider client={client}><TooltipProvider>
-		<ProjectSettingsEditor initialValues={initialValues} section="general" projectLayout workspaceRepos={workspaceRepos}
+		<ProjectSettingsEditor initialValues={initialValues} section="general" workspaceRepos={workspaceRepos}
 			capabilities={{ workflow: true, sessionPrefix: true, intake: true, reviewer: true, requiredAgents: true }}
 			details={[]} renderAgent={() => null} save={save} onSaveState={onSaveState} />
 	</TooltipProvider></QueryClientProvider>);
