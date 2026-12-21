@@ -15,6 +15,7 @@ const { getMock, navigateMock } = vi.hoisted(() => ({ getMock: vi.fn(), navigate
 
 const fixtureHosts = vi.hoisted(() => ["test-host"]);
 vi.mock("../../lib/host-clients", () => ({
+	connectionRevisionForHost: () => 1,
 	connectedHosts: () => fixtureHosts,
 	subscribeConnectedHosts: () => () => {},
 	labelForHost: () => "Test host",
