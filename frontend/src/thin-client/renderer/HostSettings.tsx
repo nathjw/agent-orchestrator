@@ -93,15 +93,14 @@ export function HostSettings({
 					onSelect: () => select(item.id),
 				})),
 			}}
-			footer={saveState.error && section !== "workItems" ? (
+			saving={busy}
+			footer={saveState.error && section !== "workItems" && (
 				<div className="space-y-2 p-3 text-xs text-destructive" role="alert">
 					<p>{saveState.error}</p>
 					{connected && saveState.dirty && (
 						<Button variant="link" size="sm" type="submit" form="project-settings-form">Retry</Button>
 					)}
 				</div>
-			) : busy && (
-				<p className="p-3 text-xs text-muted-foreground" role="status">Saving…</p>
 			)}
 		/>
 	);

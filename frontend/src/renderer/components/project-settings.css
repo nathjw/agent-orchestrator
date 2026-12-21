@@ -1,4 +1,4 @@
-/* The host and desktop dialogs reuse these primitives at different densities. */
+/* Host and project settings share this layout. Desktop settings stay compact. */
 .project-settings-dialog {
 	--size-settings-section-gap: var(--space-5);
 	--size-settings-section-inner-gap: var(--space-2);
@@ -9,6 +9,11 @@
 
 .project-settings-dialog .settings-dialog-body {
 	container-type: inline-size;
+}
+
+/* Let long forms scroll with the body's bottom padding. Harness panes scroll independently. */
+.project-settings-dialog .settings-dialog-body > div:not(:has([data-harness-detail])) {
+	flex: 1 0 auto;
 }
 
 .project-settings-dialog section > h2 {

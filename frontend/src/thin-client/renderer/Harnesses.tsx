@@ -19,9 +19,11 @@ export function RemoteHarnesses({
 		}
 	});
 	return (
-		<div className="flex min-h-0 flex-1 flex-col gap-4">
-			<label className="flex w-fit items-center gap-2 text-sm text-settings-muted">
+		<div className="flex min-h-0 flex-1 flex-col gap-(--size-settings-section-gap)">
+			<label className="settings-content-row flex shrink-0 items-center justify-between gap-3 rounded-md bg-card text-sm text-settings-label">
+				Show all harnesses
 				<input
+					className="size-4 accent-primary"
 					type="checkbox"
 					checked={showAll}
 					onChange={(event) => {
@@ -34,7 +36,6 @@ export function RemoteHarnesses({
 						}
 					}}
 				/>
-				Show all harnesses
 			</label>
 			<LocalHarnessContent
 				{...props}

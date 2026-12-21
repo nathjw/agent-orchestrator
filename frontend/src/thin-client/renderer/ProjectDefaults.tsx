@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsEditor } from "../../renderer/components/ProjectSettingsEditor";
 import { LocalAgentPicker, type ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
-import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
-import { SettingsRow } from "../../renderer/components/settings/SettingsRow";
+import { DefaultSessionInterface } from "./DefaultSessionInterface";
 import { useAgentReadinessQuery, loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
 import { useSettings, type useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import { emptyProjectDefaults, readProjectDefaults, saveProjectDefaults } from "./project-defaults";
@@ -44,30 +43,11 @@ export function ProjectDefaults({
 	});
 	const { settings } = useSettings(hostId, connected);
 	return (
-		<div className="flex flex-col gap-5">
-			<p className="text-sm text-muted-foreground">
+		<div className="flex flex-col gap-(--size-settings-section-gap)">
+			<p className="text-control text-settings-muted [overflow-wrap:anywhere]">
 				Defaults for new projects created from this desktop on {hostLabel}.
 			</p>
-			<SettingsRow
-				label="Default session interface"
-				description="For new tasks and sessions."
-			>
-				<SettingsOptionMenu
-					aria-label="Default session interface"
-					value={settings?.defaultSessionMode ?? "chat"}
-					options={[
-						{ value: "chat", label: "Chat UI" },
-						{ value: "tui", label: "Terminal UI" },
-					]}
-					disabled={!connected || interfaceSetting.saving || !settings}
-					onChange={(value) => interfaceSetting.update(value as "chat" | "tui")}
-				/>
-			</SettingsRow>
-			{interfaceSetting.error && (
-				<p role="alert" className="text-sm text-destructive">
-					{interfaceSetting.error}
-				</p>
-			)}
+			<DefaultSessionInterface settings={settings} connected={connected} interfaceSetting={interfaceSetting} />
 			{defaults.data && settings ? (
 				<ProjectSettingsEditor
 					initialValues={{ ...defaults.data, generalAgents: settings.generalAgents, promptGuidance: settings.promptGuidance }}
@@ -81,7 +61,7 @@ export function ProjectDefaults({
 						sessionPrefix: false,
 						intake: false,
 						reviewer: true,
- additionalReviewers: true,
+						additionalReviewers: true,
 						requiredAgents: true,
 						workersRequestReview: true,
 					}}
@@ -107,7 +87,7 @@ export function ProjectDefaults({
 					}}
 				/>
 			) : (
-				<p className="text-sm text-muted-foreground">Loading project defaults…</p>
+				<p className="text-control text-settings-muted [overflow-wrap:anywhere]">Loading project defaults…</p>
 			)}
 		</div>
 	);

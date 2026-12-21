@@ -1,6 +1,6 @@
 import { guidanceLabels, PromptGuidanceEditor, promptGuidanceError, type PromptGuidance } from "./PromptGuidanceEditor";
 import { useMutation } from "@tanstack/react-query";
-import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsInputRow, ProjectSettingsRow, ProjectSettingsSection, ProjectSettingsValueRow } from "@aoagents/product-ui";
+import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsInputRow, ProjectSettingsSection, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { Pencil } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
@@ -82,13 +82,8 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 	reviewer: { agent: "reviewerHarness", model: "reviewerModel", mode: "reviewerMode", effort: "reviewerEffort", permissions: "reviewerPermissions" },
 };
 
-function AgentRoles({ grouped, children }: { grouped: boolean; children: ReactNode }) {
-	return grouped ? <ProjectSettingsSection title="Agent roles" grouped>{children}</ProjectSettingsSection> : children;
-}
-
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ projectLayout = false, initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
-	projectLayout?: boolean;
+export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
 	dockerCleanup?: boolean;
 	section: SettingsSection;
@@ -245,7 +240,7 @@ export function ProjectSettingsEditor({ projectLayout = false, initialValues, do
  </ProjectSettingsSection>}
  {generalExtra}
 			</> : <>
-				<AgentRoles grouped={projectLayout}>
+				<ProjectSettingsSection title="Agent roles" grouped>
 					{visibleRoles.map((role) => {
 						const fields = roleFields[role];
 						const selectedAgent = draft[fields.agent];
@@ -275,18 +270,11 @@ export function ProjectSettingsEditor({ projectLayout = false, initialValues, do
 									: {}),
 								reviewerUseMemories,
 							}))} />;
-						if (projectLayout) {
-							return <ProjectAgentRow key={role} label={roleLabels[role]} approval={approval} memories={memories}>
-								{pickers}
-							</ProjectAgentRow>;
-						}
-						return <ProjectSettingsSection key={role} title={roleLabels[role]} grouped>
-							<ProjectSettingsRow label="Agent" className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents">{pickers}</ProjectSettingsRow>
-							<ProjectSettingsRow label="Approval"><div className="min-w-0">{approval}</div></ProjectSettingsRow>
-							{memories && <ProjectSettingsRow label="Memories">{memories}</ProjectSettingsRow>}
-						</ProjectSettingsSection>;
+						return <ProjectAgentRow key={role} label={roleLabels[role]} approval={approval} memories={memories}>
+							{pickers}
+						</ProjectAgentRow>;
 					})}
-				</AgentRoles>
+				</ProjectSettingsSection>
 				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}
  {promptGuidance && <PromptGuidanceEditor value={draft.promptGuidance} inherited={promptGuidance.inherited} scope={promptGuidance.scope} onChange={(promptGuidance) => patch({ promptGuidance })} />}
  {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}

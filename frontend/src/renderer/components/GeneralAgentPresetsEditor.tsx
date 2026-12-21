@@ -54,7 +54,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 	const patch = (index: number, change: Partial<AgentPreset>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, ...change } : preset));
 	const patchConfig = (index: number, change: Partial<AgentPreset["agentConfig"]>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, agentConfig: { ...preset.agentConfig, ...change } } : preset));
 	return <ProjectSettingsSection title={title}>
-		<p className={scope === "project" ? "text-control text-settings-muted" : "px-(--settings-row-inset) text-sm text-settings-muted"}>
+		<p className="text-control text-settings-muted">
 			{description}
 		</p>
 		{scope === "project" && <div className="settings-content-row flex flex-wrap items-center justify-between gap-2 rounded-md bg-card">
