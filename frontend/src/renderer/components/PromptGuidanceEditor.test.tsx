@@ -13,6 +13,7 @@ describe("prompt guidance", () => {
   render(<Editor />);
   const review = screen.getByRole("textbox", { name: "Code review" });
   expect(review).toHaveAttribute("placeholder", "Host review");
+  expect(screen.queryByRole("button", { name: "Reset Code review to inherited guidance" })).not.toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Planning and outputs" })).toHaveAttribute("placeholder", defaults.planning);
   fireEvent.change(review, { target: { value: "Project review\nCheck races" } });
   expect(review).toHaveValue("Project review\nCheck races");
@@ -20,6 +21,7 @@ describe("prompt guidance", () => {
   fireEvent.click(screen.getByRole("button", { name: "Reset Code review to inherited guidance" }));
   expect(review).toHaveValue("");
   expect(review).toHaveAttribute("placeholder", "Host review");
+  expect(screen.queryByRole("button", { name: "Reset Code review to inherited guidance" })).not.toBeInTheDocument();
  });
  it("bounds UTF-8 bytes and permits empty overrides to inherit", () => {
   expect(promptGuidanceError({ review: "é".repeat(8193) })).toBe("review");

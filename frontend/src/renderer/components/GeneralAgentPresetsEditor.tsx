@@ -54,11 +54,11 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 	const patch = (index: number, change: Partial<AgentPreset>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, ...change } : preset));
 	const patchConfig = (index: number, change: Partial<AgentPreset["agentConfig"]>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, agentConfig: { ...preset.agentConfig, ...change } } : preset));
 	return <ProjectSettingsSection title={title}>
-		<p className="px-(--settings-row-inset) text-sm text-settings-muted">
+		<p className={scope === "project" ? "text-control text-settings-muted" : "px-(--settings-row-inset) text-sm text-settings-muted"}>
 			{description}
 		</p>
-		{scope === "project" && <div className="flex flex-wrap items-center justify-between gap-2 px-(--settings-row-inset)">
-			<p className="text-sm text-settings-muted">{inherits ? "Using project defaults" : "Custom for this project"}</p>
+		{scope === "project" && <div className="settings-content-row flex flex-wrap items-center justify-between gap-2 rounded-md bg-card">
+			<p className="text-sm text-settings-muted">{inherits ? presets.length ? "Using project defaults" : "No agents in project defaults yet." : "Custom for this project"}</p>
 			<Button type="button" size="sm" variant="quiet" onClick={() => onChange(inherits ? structuredClone(inherited) : undefined)}>
 				{inherits ? "Customize" : "Use project defaults"}
 			</Button>
@@ -72,7 +72,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 					<span aria-hidden="true">·</span><span>{preset.agentConfig.permissions === "bypass-permissions" ? "Bypass permissions" : preset.agentConfig.permissions === "accept-edits" ? "Accept edits" : preset.agentConfig.permissions === "auto" ? "Auto" : "Agent default"}</span>
 				</div>
 			</ProjectSettingsRow>)}
-		</div> : <p className="px-(--settings-row-inset) text-sm text-settings-muted">No agents in project defaults yet.</p> : <>
+		</div> : null : <>
 			{presets.map((preset, index) => <div key={index} role="group" aria-label={`General agent ${index + 1}`} className="settings-grouped-rows">
 				<ProjectSettingsRow label="Name"><div className="flex min-w-0 items-center gap-2">
 					<input aria-label={`General agent ${index + 1} name`} value={preset.name} maxLength={100} placeholder="e.g. Deepseek" className="h-control-md w-52 min-w-0 rounded-md border border-border bg-transparent px-2 text-sm aria-invalid:border-error" onBlur={() => { setTouchedNames((current) => new Set([...current, index])); if (preset.name !== preset.name.trim()) patch(index, { name: preset.name.trim() }); }} aria-invalid={touchedNames.has(index) && (!preset.name.trim() || presets.some((other, i) => i < index && other.name.trim().toLowerCase() === preset.name.trim().toLowerCase()))} onChange={(event) => patch(index, { name: event.target.value })} />

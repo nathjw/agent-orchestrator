@@ -46,12 +46,15 @@ export function RemoteProjectSettings({
 	}, [saveState]);
 	const select = (value: ProjectSettingsSection | "workItems") => whenSaved(() => setSection(value));
 	const busy = saveState.requestPending === true;
+	const saveFailed = saveState.phase === "failed" || Boolean(saveState.replacementError);
 	return (
 		<ProjectSettingsDialog
+			projectLayout
 			covered={covered}
 			layer={{
 				title: section === "workItems" ? "Work items" : section === "agents" ? "Agents" : "General",
 				remoteHostId: hostId,
+				bodyKey: section,
 				cueBusy: busy,
 				isBodyReady: true,
 				close: () => whenSaved(close),
@@ -84,19 +87,16 @@ export function RemoteProjectSettings({
 					{ id: "workItems", label: "Work items", icon: Columns2, active: section === "workItems", disabled: busy, onSelect: () => select("workItems") },
 				],
 			}}
+			saving={!saveFailed && (saveState.phase === "saving" || saveState.phase === "pending")}
 			footer={
-				saveState.phase === "failed" || saveState.replacementError ? (
+				saveFailed && (
 					<div className="space-y-2 p-3 text-xs text-destructive" role="alert">
 						<p>{saveState.error ?? saveState.replacementError}</p>
 						<Button variant="link" size="sm" onClick={() => saveState.retry?.()}>
 							Retry
 						</Button>
 					</div>
-				) : saveState.phase === "saving" || saveState.phase === "pending" ? (
-					<p className="p-3 text-xs text-muted-foreground" role="status">
-						Saving…
-					</p>
-				) : undefined
+				)
 			}
 		/>
 	);

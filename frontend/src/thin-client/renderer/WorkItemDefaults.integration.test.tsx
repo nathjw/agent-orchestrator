@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProjectSettingsDialogLayer } from "../../renderer/components/ProjectSettingsDialog";
@@ -51,6 +51,17 @@ async function openDefaults() {
  await screen.findByRole("checkbox",{name:"Automatic review"});
  return client;
 }
+
+it("groups project defaults by role without changing their values", async () => {
+ await openDefaults();
+ for (const label of ["Lead", "Reviewer"]) {
+  const row = within(screen.getByRole("group", { name: label }));
+  expect(await row.findByRole("button", { name: label + " model" })).toBeVisible();
+  expect(row.getByRole("button", { name: label + " approval" })).toBeVisible();
+  expect(row.getByRole("checkbox", { name: "Use memories" })).toBeVisible();
+ }
+ expect(mocks.put).not.toHaveBeenCalled();
+});
 
 it("keeps inherited defaults when the reviewer catalog arrives and the user leaves without editing", async () => {
  let finish!: (result:typeof catalog) => void;

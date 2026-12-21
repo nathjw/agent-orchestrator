@@ -67,13 +67,8 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
   ]);
   return config.workQueueDefaults!;
  };
- return <div className={projectId ? "settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6" : "flex flex-col gap-5"}>
-  {projectId ? (
-   <div>
-    <h1 className="text-xl font-semibold">Work item defaults</h1>
-    <p className="mt-2 text-sm text-muted-foreground">Initial settings for new work items in this project. Saved items and open drafts keep their settings.</p>
-   </div>
-  ) : (
+ return <div className="flex flex-col gap-5">
+  {!projectId && (
    <p className="text-sm text-muted-foreground">Copied into new projects created from this desktop on {hostLabel ?? hostId}. Existing projects keep their defaults.</p>
   )}
   {initial ? (
@@ -130,7 +125,7 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
   dirty, requestPending: saving, unsaveable, error, retry: () => form.current?.requestSubmit(),
  }), [dirty, saving, error, unsaveable, onSaveState]);
  if (unavailable) return unavailable;
- const fields = <WorkItemSettingsFields projectId={projectId} settings={draft} hostId={hostId}
+ const fields = <WorkItemSettingsFields projectDefaults={Boolean(projectId)} projectId={projectId} settings={draft} hostId={hostId}
   onLeadDefault={projectId ? onLeadDefault : undefined} hasLeadDefault={Boolean(inherited)}
   onValidityChange={setValid} setSettings={setDraft} />;
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
@@ -150,7 +145,7 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState,unavailable}: {
    setSaving(false);
   }
  }}>
-  <fieldset disabled={!projectId && saving} className="space-y-5 disabled:opacity-75">
+  <fieldset disabled={!projectId && saving} className="min-w-0 space-y-5 disabled:opacity-75">
    {projectId ? <InheritReviewerDefaults value={true}>{fields}</InheritReviewerDefaults> : fields}
   </fieldset>
   {!projectId && <>
