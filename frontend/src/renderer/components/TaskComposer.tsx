@@ -991,6 +991,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				setError(undefined);
 			},
 		} : undefined,
+		editingGroup,
+		costValid,
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
 		launchFallback,

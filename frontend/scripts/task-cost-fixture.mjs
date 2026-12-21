@@ -76,6 +76,7 @@ export async function verifyTaskCosts({
     page.getByRole("combobox", { name: "Message the agent" }),
   ).toBeVisible();
   if (!baseline) {
+    await page.getByRole("button", { name: "Options", exact: true }).click();
     await expect(
       page.getByRole("checkbox", { name: "Unlimited", exact: true }),
     ).toBeChecked();
