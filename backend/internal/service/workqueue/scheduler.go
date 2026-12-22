@@ -535,7 +535,11 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			}
 			i.RuntimeFailures++
 			diagnostic := fmt.Sprintf("Retrying %s operation (%d/%d): %s", kind, i.RuntimeFailures, runtimeRetryLimit, domain.BoundCoordinationText(err.Error(), 700))
-			i.Error = diagnostic
+			// A transient lookup failure must leave the original block recognizable
+			// on the next pass. RuntimeFailures and UpdatedAt still enforce backoff.
+			if shutdown || !continuationBlock(i) {
+				i.Error = diagnostic
+			}
 			if attention && !shutdown {
 				// Keep blocked attention eligible for reconciliation after backoff.
 				i.Error = workflowAttentionPrefix + diagnostic
@@ -612,6 +616,11 @@ func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error
 	}
 	return err == nil, err
 }
+
+func continuationBlock(i domain.WorkQueueItem) bool {
+	return i.Phase == "blocked" && (strings.HasPrefix(i.Error, interruptedRootPrefix) || startupFailure(i))
+}
+
 func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, i domain.WorkQueueItem) (bool, error) {
 	interrupted := i.Phase == "blocked" && strings.HasPrefix(i.Error, interruptedRootPrefix)
 	if q.Running && !i.CancelRequested && i.Phase != "stopping" && strings.HasPrefix(i.Error, manualInterventionPrefix) && !interrupted {
@@ -772,7 +781,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	// Check both orderings: the person may continue before we observe the
 	// interruption, or after we have saved the block (including at startup).
-	if i.Phase == "blocked" && !interrupted && !startupFailure(i) {
+	if i.Phase == "blocked" && !continuationBlock(i) {
 		return s.reconcileBlocked(ctx, i, found)
 	}
 	root, rootFound, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
@@ -789,8 +798,18 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			if uncertain, err := s.d.Store.UncertainWorkQueueInput(ctx, i.ID); err != nil || uncertain != "" {
 				return false, err
 			}
-			i.Phase, i.Error, i.DispatchAccepted = "running", "", true
-			i.ResumeGeneration = q.Generation
+			_, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
+			if err != nil {
+				return false, err
+			}
+			i.Error, i.RuntimeFailures, i.DispatchAccepted = "", 0, true
+			if paused {
+				// A Stop may have captured the lead before this pass observed
+				// the prompt. Restore those controllers before allowing new work.
+				i.Phase = "paused"
+			} else {
+				i.Phase, i.ResumeGeneration = "running", q.Generation
+			}
 			return s.save(ctx, i)
 		}
 	}

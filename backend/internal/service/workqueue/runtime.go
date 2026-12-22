@@ -426,12 +426,15 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable.", queueFollowupMetadata(i, "queue-resume-"+hex.EncodeToString(hash[:20]), "Continue the existing assignment from its saved state after the queue pause.")); err != nil {
 			return err
 		}
+		// The active turn already has a continuation, including when a queue
+		// stop interrupted the person's first follow-up to the original task.
+		tracked[id] = true
 	}
 	root, ok, err := r.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
 	if err != nil {
 		return err
 	}
-	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
+	if !tracked[i.LeadSessionID] && i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
 		// Restoring a controller must not replay a task the person already resumed.
 		continued, err := humanContinuedRoot(ctx, r.Store, i, root)
 		if err != nil {
