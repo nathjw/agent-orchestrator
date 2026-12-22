@@ -50,6 +50,7 @@ type humanContinuationStore interface {
 
 type runtimeStore interface {
 	humanContinuationStore
+	WithPRFeedbackSnapshot(context.Context, func(context.Context) error) error
 	WorkQueueRestorationContext(context.Context, domain.WorkQueueItem) (context.Context, error)
 	ValidateWorkQueueRestoration(context.Context) error
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
@@ -687,6 +688,17 @@ func (r *leadChecks) feedbackCheck(ctx context.Context, id domain.SessionID, pr 
 	if err != nil || !ready {
 		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "feedback_pending"}, err
 	}
+	var check workflow.Check
+	err = r.Store.WithPRFeedbackSnapshot(ctx, func(ctx context.Context) error {
+		var readErr error
+		check, readErr = r.storedFeedbackCheck(ctx, pr)
+		return readErr
+	})
+	return check, err
+}
+
+func (r *leadChecks) storedFeedbackCheck(ctx context.Context, pr domain.PRFacts) (workflow.Check, error) {
+	url := pr.URL
 	tracked, found, err := r.Store.GetPR(ctx, url)
 	if err != nil || !found {
 		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "pr_unavailable"}, err
@@ -695,6 +707,9 @@ func (r *leadChecks) feedbackCheck(ctx context.Context, id domain.SessionID, pr 
 	// new head's feedback to the earlier snapshot or read further guards.
 	if tracked.HeadSHA != pr.HeadSHA {
 		return workflow.Check{PRURL: url, HeadSHA: tracked.HeadSHA, State: workflow.Unknown, Reason: "feedback_head_changed"}, nil
+	}
+	if tracked.ReviewPartial {
+		return workflow.Check{PRURL: url, HeadSHA: tracked.HeadSHA, State: workflow.Unknown, Reason: "snapshot_pending"}, nil
 	}
 	comments, err := r.Store.ListPRComments(ctx, url)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -138,7 +139,8 @@ func TestSupervisionParity(t *testing.T) {
 	}
 }
 
-func TestDeliveryReviewHeadChangedBetweenReads(t *testing.T) {
+func deliveryStore(t *testing.T) (*sqlite.Store, domain.SessionRecord, time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	store := sqlitetest.MustOpen(t)
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
@@ -149,6 +151,12 @@ func TestDeliveryReviewHeadChangedBetweenReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return store, rec, now
+}
+
+func TestDeliveryReviewHeadChangedBetweenReads(t *testing.T) {
+	ctx := t.Context()
+	store, rec, now := deliveryStore(t)
 	item := domain.WorkQueueItem{ID: "i", ProjectID: "p", LeadSessionID: rec.ID, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerCodex}}}
 	task := domain.Session{SessionRecord: rec, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", HeadSHA: "A"}}}
 	checks := leadChecks{SessionRuntime: SessionRuntime{Store: store, Sessions: readySessions{task: task}}}
@@ -197,5 +205,59 @@ func TestMergeReadyFeedbackHeadChangedBetweenReads(t *testing.T) {
 	}
 	if ready, err := svc.Runtime.MergeReady(t.Context(), item); err != nil || ready {
 		t.Fatalf("MergeReady=%v err=%v", ready, err)
+	}
+}
+
+// advancingFeedbackStore commits a new observation between the PR and
+// comment reads. The writer runs independently of the reader's snapshot.
+type advancingFeedbackStore struct {
+	runtimeStore
+	advance func() error
+}
+
+func (s *advancingFeedbackStore) ListPRComments(ctx context.Context, url string) ([]domain.PullRequestComment, error) {
+	if s.advance != nil {
+		if err := s.advance(); err != nil {
+			return nil, err
+		}
+		s.advance = nil
+	}
+	return s.runtimeStore.ListPRComments(ctx, url)
+}
+
+func TestMergeReadyHeadChangedDuringListPRComments(t *testing.T) {
+	for _, kind := range []string{"comment", "review"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			db, rec, now := deliveryStore(t)
+			write := func(head string, resolved bool) error {
+				pr := domain.PullRequest{URL: "pr", Number: 1, SessionID: rec.ID, HeadSHA: head, UpdatedAt: now, ObservedAt: now, ReviewObservedAt: now}
+				if kind == "review" {
+					pr.Review = domain.ReviewChangesRequest
+					if resolved {
+						pr.Review = domain.ReviewApproved
+					}
+					review := domain.PullRequestReview{ID: "review", Author: "reviewer", State: pr.Review, SubmittedAt: now, TargetSHA: head, AutoInjectReview: true}
+					return db.WriteSCMObservation(ctx, pr, nil, []domain.PullRequestReview{review}, nil, nil, ports.ReviewWriteReplace)
+				}
+				comment := domain.PullRequestComment{ID: "finding", Body: "fix", File: "file.go", Line: 1, AutoInjectReview: true, Resolved: resolved}
+				return db.WriteSCMObservation(ctx, pr, nil, nil, nil, []domain.PullRequestComment{comment}, ports.ReviewWriteReplace)
+			}
+			if err := write("A", false); err != nil {
+				t.Fatal(err)
+			}
+			store := &advancingFeedbackStore{runtimeStore: db, advance: func() error { return write("B", true) }}
+			rec.AutoReviewEnabled = false
+			sessions := &readySessions{task: domain.Session{SessionRecord: rec, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", HeadSHA: "A"}}}}
+			r := SessionRuntime{Store: store, Sessions: sessions, FeedbackReady: func(context.Context, domain.SessionID, string) (bool, error) { return true, nil }}
+			item := domain.WorkQueueItem{ID: "i", ProjectID: "p", LeadSessionID: rec.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+			if ready, err := r.MergeReady(ctx, item); err != nil || ready || store.advance != nil {
+				t.Fatalf("A received B's clearance or missed concurrent write: ready=%v err=%v", ready, err)
+			}
+			sessions.task.PRs[0].HeadSHA = "B"
+			if ready, err := r.MergeReady(ctx, item); err != nil || !ready {
+				t.Fatalf("fresh B: ready=%v err=%v", ready, err)
+			}
+		})
 	}
 }

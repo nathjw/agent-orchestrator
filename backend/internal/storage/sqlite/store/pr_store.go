@@ -582,9 +582,30 @@ func (s *Store) ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryR
 	return out, nil
 }
 
+type prFeedbackSnapshotKey struct{ store *Store }
+
+// WithPRFeedbackSnapshot pins GetPR, ListPRComments and ListPRReviews to
+// one committed observation. Only use the supplied context for those reads.
+// In particular, publication checks and provider calls run outside the tx.
+func (s *Store) WithPRFeedbackSnapshot(ctx context.Context, read func(context.Context) error) error {
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return read(context.WithValue(ctx, prFeedbackSnapshotKey{s}, s.qr.WithTx(tx)))
+}
+
+func (s *Store) prFeedbackReader(ctx context.Context) *gen.Queries {
+	if q, ok := ctx.Value(prFeedbackSnapshotKey{s}).(*gen.Queries); ok {
+		return q
+	}
+	return s.qr
+}
+
 // GetPR returns the PR facts for a URL, or ok=false if absent.
 func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error) {
-	p, err := s.qr.GetPRByURLOrAlias(ctx, url)
+	p, err := s.prFeedbackReader(ctx).GetPRByURLOrAlias(ctx, url)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.PullRequest{}, false, nil
 	}
@@ -652,7 +673,7 @@ func (s *Store) ListChecks(ctx context.Context, prURL string) ([]domain.PullRequ
 
 // ListPRComments returns a PR's review comments, oldest first.
 func (s *Store) ListPRComments(ctx context.Context, prURL string) ([]domain.PullRequestComment, error) {
-	rows, err := s.qr.ListPRComments(ctx, prURL)
+	rows, err := s.prFeedbackReader(ctx).ListPRComments(ctx, prURL)
 	if err != nil {
 		return nil, fmt.Errorf("list pr comments %s: %w", prURL, err)
 	}
@@ -693,7 +714,7 @@ func (s *Store) ListPRReviewThreads(ctx context.Context, prURL string) ([]domain
 
 // ListPRReviews returns a PR's submitted reviews, oldest first.
 func (s *Store) ListPRReviews(ctx context.Context, prURL string) ([]domain.PullRequestReview, error) {
-	rows, err := s.qr.ListPRReviews(ctx, prURL)
+	rows, err := s.prFeedbackReader(ctx).ListPRReviews(ctx, prURL)
 	if err != nil {
 		return nil, fmt.Errorf("list pr reviews %s: %w", prURL, err)
 	}

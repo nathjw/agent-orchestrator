@@ -55,6 +55,10 @@ func (s *directMergeStore) GetSession(context.Context, domain.SessionID) (domain
 func (s *directMergeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
 	return domain.ProjectRecord{ID: "p", Config: s.projectConfig}, id != "", s.projectErr
 }
+func (s *directMergeStore) WithPRFeedbackSnapshot(ctx context.Context, read func(context.Context) error) error {
+	return read(ctx)
+}
+
 func (s *directMergeStore) GetPR(context.Context, string) (domain.PullRequest, bool, error) {
 	return s.pr, true, nil
 }
@@ -236,6 +240,9 @@ func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 		}},
 		{"running reviewer", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
 			s.reviews[0].Status = domain.ReviewRunRunning
+		}},
+		{"snapshot became partial after publication check", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
+			s.pr.ReviewPartial = true
 		}},
 		{"incomplete feedback", func(v *TaskMergeService, _ *directMergeStore, _ *readySessions, _ *directMerger) {
 			v.Runtime.FeedbackReady = func(context.Context, domain.SessionID, string) (bool, error) { return false, nil }
