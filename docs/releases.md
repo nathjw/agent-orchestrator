@@ -28,7 +28,7 @@ git push origin refs/tags/v1.0.0
 A `v*` tag push starts the same workflow. It validates the version and builds
 clients and daemons for Windows x64, Linux x64, macOS Intel and Apple Silicon.
 Linux ARM64 daemons are also available. Both Linux architectures support bare hosts and ASB. The tag sets the version in the build export.
-Pull requests build temporary [Windows](windows-daemon.md) and [Mac](macos-daemon.md) daemon installers without publishing a release.
+Pull requests build temporary [Windows](windows-daemon.md) and [Intel Mac](macos-daemon.md) daemon installers without publishing a release.
 
 ## What gets published
 

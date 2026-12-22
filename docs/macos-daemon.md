@@ -25,9 +25,12 @@ For a shell-only host, add `--foreground` at installation and start
 
 ## Install from CI before a release
 
+PR snapshots are available for Intel Macs only. On Apple Silicon, use a
+[published release](#install-a-published-release) or [build locally](releases.md#local-build-only).
+
 1. Sign into GitHub and open the **PR checks** run for the commit you trust.
-2. Under **Artifacts**, download **ao-daemon-macos-arm64** for Apple Silicon
-   or **ao-daemon-macos-x64** for Intel. These snapshots expire after 14 days.
+2. Under **Artifacts**, download **ao-daemon-macos-x64**. These snapshots
+   expire after 14 days.
 3. Unzip the Actions download. In Terminal change to that folder, leaving the
    inner archive, manifest and checksum together. Run
 
