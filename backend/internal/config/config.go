@@ -119,6 +119,15 @@ func (c Config) Addr() string {
 	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 }
 
+// ManagedHarnessRoot returns the versioned harness install directory, or
+// an empty string when managed installs are disabled.
+func (c Config) ManagedHarnessRoot() string {
+	if !c.ManagedHarnessInstalls || c.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(c.DataDir, "harnesses")
+}
+
 // Load resolves configuration from the environment, applying defaults. It
 // returns an error only for values that are present but malformed (e.g. a
 // non-numeric AO_PORT); missing values fall back to defaults.

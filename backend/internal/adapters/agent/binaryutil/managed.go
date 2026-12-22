@@ -29,12 +29,25 @@ func SetManagedBinDir(dir string) {
 // one. Resolvers check it before PATH: once AO manages a harness, its sessions
 // run AO's copy, not whichever copy PATH finds.
 func ManagedBinary(names ...string) (string, bool) {
-	dir := managedBinDir.Load()
-	if dir == nil {
+	return ManagedBinaryIn(ManagedBinDir(), names...)
+}
+
+// ManagedBinDir returns the daemon's configured launcher directory, if enabled.
+func ManagedBinDir() string {
+	if dir := managedBinDir.Load(); dir != nil {
+		return *dir
+	}
+	return ""
+}
+
+// ManagedBinaryIn checks a specific launcher directory without changing the
+// process-wide configuration. An empty directory disables managed discovery.
+func ManagedBinaryIn(dir string, names ...string) (string, bool) {
+	if dir == "" {
 		return "", false
 	}
 	for _, name := range names {
-		for _, candidate := range managedCandidates(*dir, name) {
+		for _, candidate := range managedCandidates(dir, name) {
 			if hookutil.IsExecutableFile(candidate) {
 				return candidate, true
 			}

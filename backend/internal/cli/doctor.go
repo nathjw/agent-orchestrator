@@ -21,10 +21,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
 
@@ -79,7 +79,6 @@ type harnessProbeSpec struct {
 var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"claude-code": {BinaryName: "claude", VersionArg: "--version"},
 	"codex":       {BinaryName: "codex", VersionArg: "--version"},
-	"opencode-v2": {BinaryName: "opencode", VersionArg: "--version"},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
@@ -198,6 +197,10 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 	}
 	for _, ha := range registry.Harnessed() {
 		id := string(ha.Harness)
+		if ha.Harness == domain.HarnessOpenCodeV2 {
+			checks = append(checks, c.checkOpenCode(ctx, cfg))
+			continue
+		}
 		spec := harnessProbeSpecs[id]
 		binaryName := spec.BinaryName
 		if binaryName == "" {
@@ -521,6 +524,23 @@ func checkHooksLog(dataDir string, now time.Time) doctorCheck {
 	}
 }
 
+func (c *commandContext) checkOpenCode(ctx context.Context, cfg config.Config) doctorCheck {
+	var managedBinDir string
+	if root := cfg.ManagedHarnessRoot(); root != "" {
+		managedBinDir = filepath.Join(root, "bin")
+	}
+	check := doctorCheck{Section: doctorSectionAgents, Name: string(domain.HarnessOpenCodeV2)}
+	path, version, err := c.deps.ResolveOpenCode(ctx, managedBinDir)
+	if err != nil {
+		check.Level = doctorWarn
+		check.Message = err.Error()
+		return check
+	}
+	check.Level = doctorPass
+	check.Message = fmt.Sprintf("opencode resolves to %s (%s)", path, version)
+	return check
+}
+
 func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe) doctorCheck {
 	path, err := c.deps.LookPath(harness.BinaryName)
 	if err != nil || path == "" {
@@ -539,11 +559,6 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 		return doctorCheck{
 			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
 			Message: fmt.Sprintf("%s resolves to %s, but `%s %s` failed: %v", harness.BinaryName, path, harness.BinaryName, harness.VersionArg, err),
-		}
-	}
-	if harness.Name == "opencode-v2" {
-		if err := opencodev2.CheckVersion(path, string(out)); err != nil {
-			return doctorCheck{Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name, Message: err.Error()}
 		}
 	}
 	version := firstOutputLine(out)

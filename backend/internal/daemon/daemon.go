@@ -826,7 +826,7 @@ func Run(version, commit string) (retErr error) {
 		Verifier:              systeminstall.NewVerifier(agents, hostCommands),
 		Sessions:              store,
 		Reviewers:             store,
-		ManagedRoot:           managedHarnessRoot(cfg),
+		ManagedRoot:           cfg.ManagedHarnessRoot(),
 		Releases:              store,
 		PrivateNPMPrefixes:    privateNPMPrefixes,
 		PrivateInstallerHomes: privateInstallerHomes,

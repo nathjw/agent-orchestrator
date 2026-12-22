@@ -301,3 +301,33 @@ func TestResolveExistingOpenCodeInstallations(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveVersionFindsPrivateNPM(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixtures")
+	}
+	isolateVersionResolver(t)
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", root)
+	t.Setenv("XDG_DATA_HOME", root)
+	private := filepath.Join(root, "opencode-v2-home", "npm", "bin", "opencode")
+	if err := os.MkdirAll(filepath.Dir(private), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(private, []byte("#!/bin/sh\necho 2.1.0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	checkPrivate := func() {
+		t.Helper()
+		path, version, err := ResolveVersion(t.Context(), "")
+		if err != nil || path != private || version != "2.1.0" {
+			t.Fatalf("ResolveVersion = %q, %q, %v; want private OpenCode 2.1.0", path, version, err)
+		}
+	}
+	checkPrivate()
+	if err := os.WriteFile(filepath.Join(root, "opencode"), []byte("#!/bin/sh\necho 1.2.3\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	checkPrivate()
+}

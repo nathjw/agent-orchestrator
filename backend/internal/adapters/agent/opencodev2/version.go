@@ -35,63 +35,70 @@ func (e *IncompatibleVersionError) Error() string {
 	return fmt.Sprintf("opencode: requires OpenCode 2, but %q reports %s", e.Path, e.FoundVersion)
 }
 
-// resolveBinary checks the managed launcher and native opencode candidates under one deadline.
 func resolveBinary(ctx context.Context) (string, error) {
+	path, _, err := ResolveVersion(ctx, binaryutil.ManagedBinDir())
+	return path, err
+}
+
+// ResolveVersion returns the executable launch would use and its verified
+// version output. Doctor supplies its own managed directory, since it runs
+// outside the daemon. All candidates share a single probe deadline.
+func ResolveVersion(ctx context.Context, managedBinDir string) (string, string, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
 	defer cancel()
-	candidates, err := binaryCandidates(probeCtx)
+	candidates, err := binaryCandidates(probeCtx, managedBinDir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if len(candidates) == 0 {
-		return "", fmt.Errorf("opencode: %w", ports.ErrAgentBinaryNotFound)
+		return "", "", fmt.Errorf("opencode: %w", ports.ErrAgentBinaryNotFound)
 	}
 	var firstErr error
 	var mismatchErr error
 	for _, candidate := range candidates {
-		binary, err := probeBinaryMajor(probeCtx, candidate)
+		binary, version, err := probeBinaryMajor(probeCtx, candidate)
 		if err == nil {
-			return binary, nil
+			return binary, version, nil
 		}
 		var mismatch *IncompatibleVersionError
 		if errors.As(err, &mismatch) && mismatchErr == nil {
 			mismatchErr = err
 		}
 		if probeCtx.Err() != nil {
-			return "", probeCtx.Err()
+			return "", "", probeCtx.Err()
 		}
 		if firstErr == nil {
 			firstErr = err
 		}
 	}
 	if mismatchErr != nil {
-		return "", mismatchErr
+		return "", "", mismatchErr
 	}
-	return "", firstErr
+	return "", "", firstErr
 }
 
-func probeBinaryMajor(ctx context.Context, binary string) (string, error) {
+func probeBinaryMajor(ctx context.Context, binary string) (string, string, error) {
 	binary, err := filepath.Abs(binary)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	cmd := aoprocess.CommandContext(ctx, binary, "--version")
 	// A wrapper may leave descendants holding stdout open after cancellation.
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("opencode: version probe for %q: %w", binary, ctx.Err())
+		return "", "", fmt.Errorf("opencode: version probe for %q: %w", binary, ctx.Err())
 	}
 	if err != nil {
-		return "", fmt.Errorf("opencode: version probe for %q failed: %w", binary, err)
+		return "", "", fmt.Errorf("opencode: version probe for %q failed: %w", binary, err)
 	}
 	if err := CheckVersion(binary, string(out)); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return binary, nil
+	return binary, strings.TrimSpace(string(out)), nil
 }
 
-// CheckVersion validates the output of opencode --version for launch and doctor.
+// CheckVersion validates the output of opencode --version for launch, doctor and managed installs.
 func CheckVersion(binary, output string) error {
 	version := strings.TrimSpace(output)
 	match := versionPattern.FindStringSubmatch(version)
@@ -117,7 +124,7 @@ var opencodeUnixPaths = []string{
 	"/opt/homebrew/bin/opencode",
 }
 
-func binaryCandidates(ctx context.Context) ([]string, error) {
+func binaryCandidates(ctx context.Context, managedBinDir string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -139,7 +146,7 @@ func binaryCandidates(ctx context.Context) ([]string, error) {
 	}
 
 	// AO's managed copy, when there is one, is tried first.
-	if managed, ok := binaryutil.ManagedBinary("opencode-v2"); ok {
+	if managed, ok := binaryutil.ManagedBinaryIn(managedBinDir, "opencode-v2"); ok {
 		add(managed)
 	}
 	names := []string{"opencode"}

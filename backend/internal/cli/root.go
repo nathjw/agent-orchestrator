@@ -18,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -85,6 +86,7 @@ type Deps struct {
 	StartProcess          func(processStartConfig) error
 	ProcessAlive          func(pid int) bool
 	LookPath              func(file string) (string, error)
+	ResolveOpenCode       func(ctx context.Context, managedBinDir string) (path, version string, err error)
 	ResolveAgentBinary    func(context.Context, string) (string, error)
 	CommandOutput         func(ctx context.Context, name string, args ...string) ([]byte, error)
 	CommandOutputInDir    func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
@@ -111,6 +113,7 @@ func DefaultDeps() Deps {
 		StartProcess:          startProcess,
 		ProcessAlive:          processalive.Alive,
 		LookPath:              exec.LookPath,
+		ResolveOpenCode:       opencodev2.ResolveVersion,
 		CommandOutput:         commandOutput,
 		CommandOutputInDir:    commandOutputInDir,
 		RunInteractiveCommand: runInteractiveCommand,
@@ -167,6 +170,9 @@ func (d Deps) withDefaults() Deps {
 			d.ResolveAgentBinary = def.ResolveAgentBinary
 		}
 		d.LookPath = def.LookPath
+	}
+	if d.ResolveOpenCode == nil {
+		d.ResolveOpenCode = def.ResolveOpenCode
 	}
 	if d.CommandOutput == nil {
 		d.CommandOutput = def.CommandOutput
