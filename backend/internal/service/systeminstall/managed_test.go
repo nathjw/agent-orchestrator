@@ -799,30 +799,42 @@ func writeVersionScript(path, version string) error {
 }
 
 func TestManagedOpenCodeKeepsLauncher(t *testing.T) {
-	version := "2.0.0"
+	output := "2.0.0"
 	s := newManagedNPMExecService(t, func(prefix string) error {
-		return writeVersionScript(filepath.Join(prefix, "bin", "opencode"), version)
+		return writeVersionScript(filepath.Join(prefix, "bin", "opencode"), output)
 	})
 	plan := Plan{Target: TargetOpencodeV2, Method: "npm", Package: "@opencode/cli"}
 	if !s.managedEligible(plan) {
 		t.Fatal("managed OpenCode install unavailable")
 	}
 	launcher := filepath.Join(s.ManagedBinDir(), "opencode-v2")
-	install := func(path string) error {
+	install := func(path, version string) error {
 		return s.runManagedInstall(t.Context(), plan, &installedBaseline{path: path, expected: version}, nil, io.Discard)
 	}
-	if err := install("/usr/local/bin/opencode"); err != nil {
+	if err := install("/usr/local/bin/opencode", "2.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	version = "2.0.1"
-	if err := install(launcher); err != nil {
+	output = "2.0.1"
+	if err := install(launcher, "2.0.1"); err != nil {
 		t.Fatal(err)
 	}
-	version = "1.2.27"
-	if err := install(launcher); err == nil {
-		t.Fatal("accepted incompatible release")
+	for _, invalid := range []string{
+		"1.2.27",
+		"error 2.0.2 failed",
+		"2.0.2 >&2",
+		// The bounded log tail alone would look like a valid version.
+		"'error" + strings.Repeat(" ", maxOutputBytes) + "2.0.2'",
+	} {
+		output = invalid
+		if err := install(launcher, ""); err == nil {
+			t.Errorf("accepted invalid version output %.40q", invalid)
+		}
+		if out, err := exec.Command(launcher, "--version").Output(); err != nil || strings.TrimSpace(string(out)) != "2.0.1" {
+			t.Errorf("after %.40q launcher=%q,%v; want 2.0.1", invalid, out, err)
+		}
 	}
-	if out, err := exec.Command(launcher, "--version").Output(); err != nil || strings.TrimSpace(string(out)) != "2.0.1" {
-		t.Fatalf("launcher=%q,%v; want 2.0.1", out, err)
+	output = "opencode 2.0.2\necho warning 1.0.0 >&2"
+	if err := install(launcher, "2.0.2"); err != nil {
+		t.Fatalf("valid stdout with unrelated stderr: %v", err)
 	}
 }

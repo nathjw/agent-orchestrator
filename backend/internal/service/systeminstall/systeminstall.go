@@ -1394,9 +1394,10 @@ func displayCommand(plan Plan) string {
 // capturedOutput is an io.Writer that keeps only the last max bytes written,
 // trimming from the front.
 type capturedOutput struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	max int
+	truncated bool
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	max       int
 }
 
 func (c *capturedOutput) Write(p []byte) (int, error) {
@@ -1404,6 +1405,7 @@ func (c *capturedOutput) Write(p []byte) (int, error) {
 	defer c.mu.Unlock()
 	c.buf.Write(p)
 	if c.buf.Len() > c.max {
+		c.truncated = true
 		tail := c.buf.String()[c.buf.Len()-c.max:]
 		c.buf.Reset()
 		c.buf.WriteString(tail)
