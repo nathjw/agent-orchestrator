@@ -1365,6 +1365,87 @@ type WorkQueueUnretiredFailedInput struct {
 	RequestID string
 }
 
+type WorkflowCommand struct {
+	EffectKey   string
+	RunID       string
+	Revision    int64
+	Superseded  bool
+	Path        string
+	Request     []byte
+	RequestHash string
+	Resource    string
+	Final       bool
+	Status      string
+	Generation  int64
+	Expires     int64
+	DecisionID  sql.NullString
+	Receipt     []byte
+}
+
+type WorkflowHistory struct {
+	RunID       string
+	Revision    int64
+	Source      string
+	Recorded    int64
+	Policy      int64
+	Evidence    []byte
+	Transitions string
+	Waits       string
+}
+
+type WorkflowOwner struct {
+	Root     string
+	Executor string
+	RunID    string
+}
+
+type WorkflowPin struct {
+	RunID    string
+	Ref      string
+	Artifact string
+	Session  string
+	Path     string
+	Version  int64
+	Sha      string
+	Content  []byte
+}
+
+type WorkflowRun struct {
+	ID           string
+	Root         string
+	Epoch        int64
+	Executor     string
+	Snapshot     string
+	Policy       int64
+	Item         string
+	Cycle        int64
+	Generation   int64
+	ItemRevision int64
+	Contract     string
+	Checkout     string
+	Revision     int64
+	Active       bool
+	Blocked      bool
+	Continuation bool
+	Deadline     int64
+	Checkpoint   []byte
+}
+
+type WorkflowSignal struct {
+	RunID     string
+	SignalKey string
+	Name      string
+	Revision  int64
+	Evidence  []byte
+	Offered   bool
+	Receipt   string
+}
+
+type WorkflowSnapshot struct {
+	Digest string
+	Graph  string
+}
+
 type WorkspaceRepo struct {
 	ProjectID     domain.ProjectID
 	Name          string

@@ -45,16 +45,36 @@ func unionSubjects(left, right []Subject) []Subject {
 }
 
 func (f invocation) run(fn *program, inputs Record) result {
+	f.State.Frames[f.path] = inputs
 	env := Record{"in": inputs, "ctx": f.State.Context}
 	out := f.sequence(fn.steps, f.path, maps.Clone(env))
 	active := false
 	for _, h := range fn.handlers {
+		prefix := f.path + "/watch/" + h.id
+		watch, armed := f.State.Watches[prefix]
+		if !armed {
+			watch.Baseline = f.State.Sequence
+		}
+		// A superseded exit wait reopens the invocation.
+		if out.pending && !f.Yield {
+			watch.Exit = 0
+		}
+		if watch.Exit == 0 {
+			watch.Cursor = f.State.Sequence
+			if out.end != "" {
+				watch.Exit = f.State.Sequence
+			}
+			f.State.Watches[prefix] = watch
+		}
 		for i := range f.observations {
 			obs := &f.observations[i]
 			if obs.Name != h.event {
 				continue
 			}
-			path := f.path + "/watch/" + h.id + "/" + obs.Key()
+			path := prefix + "/" + obs.Key()
+			if watch.Exit != 0 && obs.Sequence > watch.Exit && !f.reserved[path] && !f.failed[path] {
+				continue
+			}
 			if _, done := f.State.Results[path]; done {
 				continue
 			}
@@ -108,7 +128,7 @@ func (f invocation) run(fn *program, inputs Record) result {
 func (f invocation) sequence(steps []*node, path string, env Record) result {
 	for i, n := range steps {
 		local := f
-		if n.kind == "call" || n.kind == "if" || n.kind == "repeat" {
+		if n.kind == "call" || n.kind == "if" || n.kind == "repeat" || n.kind == "wait" || n.final {
 			for _, after := range steps[i+1:] {
 				if after.kind != "end" && after.kind != "transform" {
 					local.passive = false
@@ -198,6 +218,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		for i := 1; i <= n.count; i++ {
 			local := maps.Clone(env)
 			local["state"] = state
+			f.State.Frames[fmt.Sprintf("%s/round/%d", path, i)] = state
 			out := f.sequence(n.body, fmt.Sprintf("%s/round/%d", path, i), local)
 			if out.end != "" || out.pending {
 				return out
@@ -235,7 +256,10 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		pending := false
 		var outcome string
 		var waits []Subject
-		for _, branch := range n.body {
+		members := Record{}
+		f.State.Frames[path] = members
+		for i, branch := range n.body {
+			members[branch.id] = i
 			child := f
 			child.passive = false
 			r := child.step(branch, path+"/"+branch.id, maps.Clone(env))
@@ -257,6 +281,9 @@ func (f invocation) execute(n *node, path string, env Record) result {
 				return result{value: obs.Value, waits: obs.Subjects}
 			}
 			reason = obs.Check.Reason
+		}
+		if !f.passive || !f.plan.snapshot.Registry.Facts[n.name].Passive {
+			f.obligations = true
 		}
 		f.wait(path, reason, "")
 		return waiting
@@ -291,7 +318,12 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		} else {
 			f.independent++
 		}
-		f.queue = append(f.queue, candidate{waits: f.waits, effect: Effect{Path: path, Key: key}, signal: &Signal{path, n.name, key, v}, gated: n.steady, sequence: f.observed()})
+		signal := &Signal{Path: path, Name: n.name, Key: key, Value: v, Subjects: f.waits, Sequence: f.observed()}
+		if f.event != nil {
+			signal.Occurrence = f.event.Key()
+			signal.Subjects = unionSubjects(signal.Subjects, f.event.Subjects)
+		}
+		f.queue = append(f.queue, candidate{waits: f.waits, effect: Effect{Path: path, Key: key}, signal: signal, gated: n.steady, sequence: f.observed()})
 		return waiting
 	default:
 		return f.external(n, path, env)
@@ -320,6 +352,7 @@ func (f invocation) observed() int64 {
 func (f invocation) external(n *node, path string, env Record) result {
 	s := &f.State
 	if n.final && !f.passive {
+		f.obligations = true
 		f.wait(path, "active_caller", "")
 		return waiting
 	}
@@ -367,8 +400,9 @@ func (f invocation) external(n *node, path string, env Record) result {
 	if err := checked(record(n.inputs.shape()), path+".with", inputs); err != nil {
 		return f.block(path, err.Error())
 	}
-	e := Effect{Path: path, Kind: n.kind, Name: n.name, Session: n.session, Prompt: n.prompt, Resource: n.resource, Attempt: s.Attempts[path] + 1, Inputs: inputs, Choices: n.choices, RequireNotes: n.notes, Evidence: digest(inputs)}
+	e := Effect{Final: n.final, Guarded: n.steady, Path: path, Kind: n.kind, Name: n.name, Session: n.session, Prompt: n.prompt, Resource: n.resource, Attempt: s.Attempts[path] + 1, Inputs: inputs, Choices: n.choices, RequireNotes: n.notes, Evidence: digest(inputs)}
 	if f.event != nil {
+		e.Occurrence = f.event.Key()
 		e.Subjects = f.event.Subjects
 		if n.kind == "action" {
 			for _, k := range keys(env) {

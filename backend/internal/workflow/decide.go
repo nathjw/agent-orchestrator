@@ -31,6 +31,8 @@ func (f Fact) Key() string {
 
 type Effect struct {
 	Key, Path, Kind, Name, Session, Prompt, Resource string
+	Final, Guarded                                   bool
+	Occurrence                                       string
 	Attempt                                          int
 	Evidence                                         string
 	Gates                                            []string
@@ -60,7 +62,13 @@ type observation struct {
 	Sequence int64
 	HasValue bool
 }
+
+// Subscription is scoped to one invocation and handler. Exit freezes
+// admission while previously observed occurrences finish.
+type Subscription struct{ Baseline, Cursor, Exit int64 }
 type RunState struct {
+	Watches                map[string]Subscription
+	Frames                 map[string]Record
 	Run, Plan, Hold        string
 	Inputs, Context        Record
 	Timeout                int64
@@ -80,6 +88,9 @@ type Transition struct{ Path, Reason, Key string }
 type Signal struct {
 	Path, Name, Key string
 	Value           any
+	Occurrence      string
+	Subjects        []Subject
+	Sequence        int64
 }
 type Decision struct {
 	State       RunState
@@ -89,6 +100,7 @@ type Decision struct {
 	Late        []Response
 	Waits       []Transition
 	Yield       bool
+	Obligations bool
 }
 
 func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState, error) {
@@ -103,7 +115,7 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 		return RunState{}, err
 	}
 	return RunState{
-		Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout,
+		Watches: map[string]Subscription{}, Frames: map[string]Record{}, Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout,
 		Subjects: map[string]Subject{}, Facts: map[string]observation{},
 		Pending: map[string]Effect{}, Replies: map[string]Response{}, Attempts: map[string]int{},
 		Results: Record{}, WaitSubjects: map[string][]Subject{}, Failures: map[string]string{},
@@ -111,6 +123,8 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 }
 
 func (s RunState) clone() RunState {
+	s.Watches = maps.Clone(s.Watches)
+	s.Frames = maps.Clone(s.Frames)
 	s.Subjects = maps.Clone(s.Subjects)
 	s.Facts = maps.Clone(s.Facts)
 	s.Pending = maps.Clone(s.Pending)
@@ -234,6 +248,7 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	frame := invocation{round: &r, path: "$", root: true, passive: true}
 	out := frame.run(p.root, s.Inputs)
 	r.dispatch()
+	r.Obligations = r.obligations || r.Yield
 	if out.end != "" && len(s.Pending) == 0 && len(r.queue) == 0 && !r.Yield {
 		s.Outcome = out.end
 		if out.end == "success" {

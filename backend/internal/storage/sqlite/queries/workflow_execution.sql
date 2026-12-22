@@ -1,0 +1,119 @@
+-- name: SaveWorkflowSnapshot :exec
+INSERT INTO workflow_snapshots(digest,graph) VALUES(?,?) ON CONFLICT DO NOTHING;
+
+-- name: WorkflowGraph :one
+SELECT graph FROM workflow_snapshots WHERE digest=?;
+
+-- name: BindWorkflowOwner :execrows
+UPDATE workflow_owners SET executor='simulation',run_id=sqlc.arg(run_id)
+WHERE root=sqlc.arg(root) AND run_id='';
+
+-- name: BindQueueWorkflow :execrows
+UPDATE work_queue_items SET settings_json=json_set(settings_json,'$.workflowSnapshot',CAST(sqlc.arg(digest) AS TEXT)),revision=revision+1
+WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.arg(root)
+AND state='in_progress' AND phase='running' AND cancel_requested=0 AND pr_cycle=sqlc.arg(cycle)
+AND length(CAST(json_set(settings_json,'$.workflowSnapshot',CAST(sqlc.arg(digest) AS TEXT)) AS BLOB))<=65536;
+
+-- name: InsertWorkflowRun :exec
+INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
+VALUES(?,?,?,'simulation',?,?,?,?,?,?,?,?,?);
+
+-- name: GetWorkflowRun :one
+SELECT * FROM workflow_runs WHERE id=?;
+
+-- name: CurrentWorkflowRun :one
+SELECT r.* FROM workflow_runs r JOIN workflow_owners o ON r.root=o.root AND o.run_id=r.id AND o.executor=r.executor
+JOIN task_workflows t ON t.task_id=r.root AND t.epoch=r.epoch WHERE r.id=?;
+
+-- name: AdvanceWorkflowRun :execrows
+UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?
+WHERE id=? AND revision=? AND active=1 AND policy=sqlc.arg(expected_policy);
+
+-- name: RecordWorkflowStep :exec
+INSERT INTO workflow_history(run_id,revision,source,recorded,policy,evidence,transitions,waits) VALUES(?,?,?,?,?,?,?,?);
+
+-- name: WorkflowSource :one
+SELECT revision FROM workflow_history WHERE run_id=? AND source=?;
+
+-- name: WorkflowHistory :many
+SELECT * FROM workflow_history WHERE run_id=? ORDER BY revision;
+
+-- name: ReserveWorkflowCommand :exec
+INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status)
+VALUES(?,?,?,?,?,?,?,?,?);
+
+-- name: WorkflowCommand :one
+SELECT * FROM workflow_commands WHERE effect_key=?;
+
+-- name: OpenWorkflowCommands :many
+SELECT * FROM workflow_commands WHERE run_id=? AND status NOT IN ('retired','settled') ORDER BY revision,rowid;
+
+-- name: RetireWorkflowCommand :exec
+UPDATE workflow_commands SET superseded=1, status=CASE WHEN status IN ('pending','gate') THEN 'retired' ELSE status END
+WHERE effect_key=? AND superseded=0;
+
+-- name: ClaimWorkflowCommand :one
+UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=sqlc.arg(expires),generation=generation+1
+WHERE workflow_commands.effect_key=sqlc.arg(effect_key) AND workflow_commands.generation=sqlc.arg(generation) AND workflow_commands.status=sqlc.arg(status)
+AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.effect_key<>sqlc.arg(effect_key)
+ AND c.resource=workflow_commands.resource AND c.resource<>'' AND c.status IN ('claimed','checking','inspection'))
+RETURNING *;
+
+-- name: SettleWorkflowCommand :execrows
+UPDATE workflow_commands SET status=sqlc.arg(next_status),decision_id=sqlc.narg(decision_id),receipt=sqlc.arg(receipt),expires=0
+WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status=sqlc.arg(status);
+
+-- name: WorkflowDue :many
+SELECT id,root FROM workflow_runs WHERE continuation=1 OR (deadline>0 AND deadline<=sqlc.arg(clock))
+OR id IN (SELECT run_id FROM workflow_commands WHERE status='pending' OR
+ (status IN ('claimed','checking') AND expires<=sqlc.arg(clock))) ORDER BY id;
+
+-- name: WorkflowTimer :one
+SELECT CAST(COALESCE(MIN(due),0) AS INTEGER) FROM (
+ SELECT deadline AS due FROM workflow_runs WHERE deadline>0 UNION ALL
+ SELECT expires FROM workflow_commands WHERE expires>0);
+
+-- name: SaveWorkflowSignal :exec
+INSERT INTO workflow_signals(run_id,signal_key,name,revision,evidence,offered) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING;
+
+-- name: WorkflowSignals :many
+SELECT * FROM workflow_signals WHERE run_id=? ORDER BY revision,rowid;
+
+-- name: ExpireWorkflowOffer :exec
+UPDATE workflow_signals SET offered=0 WHERE run_id=? AND signal_key=? AND receipt='';
+
+-- name: ConsumeWorkflowOffer :execrows
+UPDATE workflow_signals SET receipt=sqlc.arg(receipt),offered=0 WHERE run_id=(
+ SELECT r.id FROM workflow_runs r JOIN workflow_owners o ON o.run_id=r.id AND o.root=r.root AND o.executor=r.executor
+ JOIN task_workflows t ON t.task_id=r.root AND t.epoch=r.epoch
+ JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.revision=r.item_revision
+ JOIN project_work_queues q ON q.project_id=i.project_id AND q.running=1 AND q.generation=r.generation
+ WHERE i.id=sqlc.arg(item) AND i.pr_cycle=r.cycle AND i.cancel_requested=0 AND i.phase='running'
+ AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=r.root AND (s.task_agent_locked=1 OR s.task_agent_stop_pending=1 OR s.is_terminated=1))
+ AND r.blocked=0 AND r.contract<>'' AND t.lifecycle IN ('open','completed')
+ AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id AND c.status IN ('pending','gate','claimed','checking','inspection')))
+AND offered=1 AND receipt='' AND signal_key=sqlc.arg(signal_key);
+
+-- name: QueueWorkflowOwned :one
+SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=? AND item<>'');
+
+-- name: PinWorkflowArtifact :execrows
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT sqlc.arg(run_id),sqlc.arg(ref),a.id,a.session_id,a.path,v.version,v.sha256,CAST(sqlc.arg(content) AS BLOB)
+FROM session_artifacts a JOIN session_artifact_versions v ON v.session_id=a.session_id AND v.path=a.path
+JOIN sessions s ON s.id=a.session_id
+WHERE a.id=sqlc.arg(artifact) AND a.session_id=sqlc.arg(session) AND v.version=sqlc.arg(version)
+AND v.sha256=sqlc.arg(sha) AND v.size=sqlc.arg(size) AND COALESCE(s.task_parent_id,s.id)=sqlc.arg(root);
+
+-- name: WorkflowPin :one
+SELECT * FROM workflow_pins WHERE run_id=? AND ref=?;
+
+-- name: WorkflowObligations :one
+SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
+ (r.blocked=1 OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
+ AND c.status IN ('claimed','checking','inspection','pending','gate')
+ AND NOT (c.final=1 AND c.superseded=0 AND c.status='claimed' AND c.effect_key=sqlc.arg(request_id)))));
+
+-- name: WorkflowExecutionLocked :one
+SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
+ (is_terminated=1 OR task_agent_locked=1 OR task_agent_archived=1 OR task_agent_stop_pending=1));

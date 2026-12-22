@@ -15,6 +15,7 @@ import (
 
 // Store persists lifecycle, intent and exact-generation stop receipts.
 type Store interface {
+	CheckWorkflowClosure(context.Context, domain.SessionID, string) error
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
 	GetTaskOperation(context.Context, string) (domain.TaskOperation, bool, error)
 	GetTaskOperationByRequest(context.Context, string) (domain.TaskOperation, bool, error)
@@ -123,6 +124,11 @@ func (e *Engine) Run(ctx context.Context, request Request) (domain.TaskWorkflow,
 	// Reject stale intent before preparation can cancel admitted provisioning.
 	if !exists && request.ExpectedRevision != task.Revision {
 		return task, domain.ErrTaskChanged
+	}
+	if request.Command == domain.TaskComplete || request.Command == domain.TaskArchive {
+		if err := e.store.CheckWorkflowClosure(ctx, task.TaskID, request.RequestID); err != nil {
+			return task, err
+		}
 	}
 	effectCtx := ctx
 	if task.Operation != nil {
@@ -283,9 +289,13 @@ func (e *Engine) runOwned(ctx context.Context, op domain.TaskOperation) (domain.
 		}
 	}
 	result, err := e.store.CommitTaskOperation(ownerCtx, op.ID, op.Revision, e.clock())
-	if (op.Command == domain.TaskComplete || op.Command == domain.TaskArchive) && errors.Is(err, domain.ErrTaskCostLimitReached) {
-		// The commit transaction retired this blocked attempt after verifying
-		// any required stop receipts. Never put it back into recovery.
+	if (op.Command == domain.TaskComplete || op.Command == domain.TaskArchive) && (errors.Is(err, domain.ErrTaskCostLimitReached) || errors.Is(err, domain.ErrTaskChanged)) {
+		// The transaction can retire a stale closure after verifying
+		// stop receipts. Preserve recovery ownership for any other failure.
+		current, found, readErr := e.store.GetTaskOperation(ctx, op.ID)
+		if readErr != nil || !found || !current.Phase.Terminal() {
+			return fail(errors.Join(err, readErr))
+		}
 		task, _, readErr := e.store.GetTaskWorkflow(ctx, op.TaskID)
 		return task, errors.Join(err, readErr)
 	}
