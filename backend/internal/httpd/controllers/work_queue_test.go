@@ -17,14 +17,29 @@ import (
 
 type queueHTTPFake struct {
 	WorkQueueService
-	project     domain.ProjectID
-	id, attempt string
-	caller      domain.SessionID
-	input       workqueuesvc.ItemInput
-	calls       int
-	err         error
-	inspection  *domain.WorkQueueItem
-	paused      bool
+	project        domain.ProjectID
+	id, attempt    string
+	caller         domain.SessionID
+	input          workqueuesvc.ItemInput
+	calls          int
+	err            error
+	inspection     *domain.WorkQueueItem
+	paused         bool
+	maxConcurrency int
+}
+
+func (f *queueHTTPFake) AddLane(ctx context.Context, project domain.ProjectID, name string) (domain.WorkQueueLane, error) {
+	return f.AddLaneWithConcurrency(ctx, project, name, domain.DefaultWorkQueueLaneConcurrency)
+}
+func (f *queueHTTPFake) AddLaneWithConcurrency(_ context.Context, project domain.ProjectID, name string, maxConcurrency int) (domain.WorkQueueLane, error) {
+	f.project, f.maxConcurrency = project, maxConcurrency
+	f.calls++
+	return domain.WorkQueueLane{ID: "lane", ProjectID: project, Name: name, MaxConcurrency: maxConcurrency}, f.err
+}
+func (f *queueHTTPFake) SetLaneConcurrency(_ context.Context, project domain.ProjectID, id string, maxConcurrency int) error {
+	f.project, f.id, f.maxConcurrency = project, id, maxConcurrency
+	f.calls++
+	return f.err
 }
 
 func (f *queueHTTPFake) SetLanePaused(_ context.Context, project domain.ProjectID, id string, paused bool) error {
@@ -60,6 +75,59 @@ func TestWorkQueueHTTPLanePauseRequiresExplicitBooleanAndProjectScope(t *testing
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/paused", strings.NewReader(`{"paused":true}`)))
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "WORK_QUEUE_CHANGED") {
 		t.Fatal("lane pause lost error envelope", w.Code, w.Body.String())
+	}
+}
+
+func TestWorkQueueHTTPLaneConcurrencyRequiresExplicitValueAndScope(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, body := range []string{`{}`, `{"maxConcurrency":null}`, `{"maxConcurrency":"2"}`, `{"maxConcurrency":2,"projectId":"forged"}`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/concurrency", strings.NewReader(body)))
+		if w.Code != 400 || f.calls != 0 {
+			t.Fatal("invalid lane concurrency reached service", body, w.Code, f.calls)
+		}
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/concurrency", strings.NewReader(`{"maxConcurrency":5}`)))
+	if w.Code != 200 || f.project != "p" || f.id != "lane" || f.maxConcurrency != 5 {
+		t.Fatal("lane concurrency lost scope or state", w.Code, f)
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/projects/p/work-queue/lanes", strings.NewReader(`{"name":"Wide","maxConcurrency":4}`)))
+	if w.Code != 201 || f.project != "p" || f.maxConcurrency != 4 || !strings.Contains(w.Body.String(), `"maxConcurrency":4`) {
+		t.Fatal("lane creation lost max concurrency", w.Code, w.Body.String(), f)
+	}
+	f.err = apierr.Conflict("WORK_QUEUE_CHANGED", "Refresh the queue", nil)
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/concurrency", strings.NewReader(`{"maxConcurrency":3}`)))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "WORK_QUEUE_CHANGED") {
+		t.Fatal("lane concurrency lost error envelope", w.Code, w.Body.String())
+	}
+}
+
+func TestWorkQueueHTTPAcceptsParallelisable(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		path := "/projects/p/work-queue/items"
+		status := 201
+		if method == http.MethodPut {
+			path += "/item"
+			status = 200
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"title":"Parallel work","prompt":"Run alongside","laneId":"lane","parallelisable":true,"revision":1}`)))
+		if w.Code != status || f.input.Parallelisable == nil || !*f.input.Parallelisable || !strings.Contains(w.Body.String(), `"parallelisable":true`) {
+			t.Fatal("parallelisable flag lost at HTTP boundary", method, w.Code, w.Body.String(), f.input)
+		}
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/projects/p/work-queue/items", strings.NewReader(`{"title":"Plain work","prompt":"Run alone","laneId":"lane","parallelisable":"yes","clientRequestId":"plain"}`)))
+	if w.Code != 400 {
+		t.Fatal("malformed parallelisable accepted", w.Code)
 	}
 }
 
@@ -180,7 +248,7 @@ func (f *queueHTTPFake) Create(_ context.Context, project domain.ProjectID, in w
 	if in.Category != nil {
 		category = *in.Category
 	}
-	return domain.WorkQueueItem{Category: category, ID: "item", Title: in.Title, Prompt: in.Prompt, Draft: in.Draft != nil && *in.Draft}, f.err
+	return domain.WorkQueueItem{Category: category, ID: "item", Title: in.Title, Prompt: in.Prompt, Draft: in.Draft != nil && *in.Draft, Parallelisable: in.Parallelisable != nil && *in.Parallelisable}, f.err
 }
 func (f *queueHTTPFake) Edit(ctx context.Context, project domain.ProjectID, _ string, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
 	return f.Create(ctx, project, in)

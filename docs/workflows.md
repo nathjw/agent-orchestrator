@@ -56,10 +56,12 @@ To delete a group, remove all members, including archived tasks and saved queue 
 
 1. In **Work queue**, choose a lane. Add a title, brief and settings. A person must approve drafts before execution.
 2. Set **Depends on** for prerequisites, including items in other lanes. Each must finish successfully. The lane skips blocked items.
-3. Start the queue. Each item keeps its settings when admitted. Follow progress and answer questions in the lead’s conversation.
+3. Optionally flag an item **Parallelisable** so it can run alongside other work in its lane, and set each lane’s **Max concurrency** (default 2). An active parallelisable item also allows the next item in the lane to start.
+4. Start the queue. Each item keeps its settings when admitted. Follow progress and answer questions in the lead’s conversation.
 
 | Action | Effect |
 | --- | --- |
+| Edit a lane | Rename it or change **Max concurrency**. Higher concurrency lets more parallelisable work overlap up to the limit. |
 | Pause a lane | Current work continues. New items and follow-up PRs wait, even after a queue restart. |
 | Stop the queue | Check shutdown status before restarting. The queue retains ownership and saved settings. |
 | Open **Completed** | Find successful and cancelled items. Follow-up PRs normally return to the original lane. |

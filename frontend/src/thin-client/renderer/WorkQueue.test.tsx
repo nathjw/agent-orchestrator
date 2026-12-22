@@ -27,7 +27,7 @@ const originalClearDraft=useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(()=>{
  window.history.replaceState(null,"","#/queue");mocks.history=createHashHistory();
  useWorkQueueDraftStore.setState({drafts:{},clearDraft:originalClearDraft});
- vi.clearAllMocks();mocks.connected=true;data={queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",paused:false,position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",paused:false,position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
+ vi.clearAllMocks();mocks.connected=true;data={queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",paused:false,maxConcurrency:2,position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",paused:false,maxConcurrency:2,position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
@@ -147,6 +147,7 @@ it("reopens the complete new-item draft after navigating away, without replacing
  await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
  await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
  await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));
+ await user.click(screen.getByRole("checkbox",{name:"Parallelisable"}));
  cleanup();data.defaults={...settings,lead:{agent:"codex",agentConfig:{model:"different"}}};
  await setup();
  const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
@@ -156,9 +157,10 @@ it("reopens the complete new-item draft after navigating away, without replacing
  expect(dialog.getByRole("combobox",{name:"Lead interface"})).toHaveValue("tui");
  expect(dialog.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
  expect(dialog.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();
+ expect(dialog.getByRole("checkbox",{name:"Parallelisable"})).toBeChecked();
  expect(mocks.post).not.toHaveBeenCalled();
  await user.click(dialog.getByRole("button",{name:"Add to queue"}));
- expect(mocks.post.mock.calls[0][1].body).toMatchObject({title:"Draft title",prompt,laneId:"b",settings:{...settings,mode:"tui",autoReview:false,autoMerge:false}});
+ expect(mocks.post.mock.calls[0][1].body).toMatchObject({title:"Draft title",prompt,laneId:"b",parallelisable:true,settings:{...settings,mode:"tui",autoReview:false,autoMerge:false}});
  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
  cleanup();await setup();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -575,6 +577,44 @@ it("keeps ineligible completed work free of follow-up cancellation controls",asy
   expect(within(screen.getByRole("region",{name:"Main"})).queryByText("Paused")).toBeNull();
  });
 
+it("creates a lane with the default max concurrency and edits it",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Lane"}));
+ const dialog=within(screen.getByRole("dialog",{name:"New lane"}));
+ expect(dialog.getByRole("spinbutton",{name:"Max concurrency"})).toHaveValue(2);
+ await user.click(dialog.getByRole("button",{name:"Save"}));
+ expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path:{projectId:"p"}},body:{name:"Lane 3",maxConcurrency:2}});
+ await user.click(screen.getByRole("button",{name:"Main options"}));await user.click(screen.getByRole("menuitem",{name:"Edit lane"}));
+ const edit=within(await screen.findByRole("dialog",{name:"Edit lane"}));
+ const concurrency=edit.getByRole("spinbutton",{name:"Max concurrency"});
+ expect(concurrency).toHaveValue(2);
+ await user.clear(concurrency);await user.type(concurrency,"5");
+ await user.click(edit.getByRole("button",{name:"Save"}));
+ await waitFor(()=>expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/concurrency",{params:{path:{projectId:"p",laneId:"a"}},body:{maxConcurrency:5}}));
+});
+it("flags a work item as parallelisable and shows the flag on its card",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ const toggle=dialog.getByRole("checkbox",{name:"Parallelisable"});
+ expect(toggle).not.toBeChecked();
+ await user.click(toggle);
+ await user.type(dialog.getByRole("textbox",{name:"Work item title"}),"Parallel work");
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Run alongside other work");
+ await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1].body).toMatchObject({title:"Parallel work",parallelisable:true});
+ cleanup();data.items=[make("parallel",{title:"Parallel work",parallelisable:true})];
+ await setup();
+ const card=within(screen.getByRole("article"));
+ expect(card.getByText("Parallelisable",{exact:true})).toBeVisible();
+});
+it("keeps the parallelisable flag when editing a pending item",async()=>{
+ const item={...make("first"),prompt:"Saved brief",parallelisable:true,revision:7};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));
+ expect(dialog.getByRole("checkbox",{name:"Parallelisable"})).toBeChecked();
+ await user.click(dialog.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({parallelisable:true,revision:7})}));
+});
 it("collects completed work across lanes, searches it and restores focus on Escape",async()=>{
  data.items=[make("old",{state:"completed",phase:"completed",laneId:"removed",completedAt:"2026-11-25T00:00:00Z"}),make("recent",{state:"completed",phase:"completed",laneId:"completed-system",completedAt:"2026-11-27T00:00:00Z"})];
  const user=await setup();

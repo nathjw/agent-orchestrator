@@ -6458,7 +6458,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Add a sequential lane
+      summary: Add a lane with an optional concurrency limit
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/lanes/{laneId}:
@@ -6572,6 +6572,66 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Rename a lane
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/lanes/{laneId}/concurrency:
+    put:
+      operationId: setWorkQueueLaneConcurrency
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: laneId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueLaneConcurrencyRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set the maximum number of items running at once in a lane
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/lanes/{laneId}/paused:
@@ -30352,6 +30412,10 @@ components:
           - boolean
         laneId:
           type: string
+        parallelisable:
+          type:
+          - "null"
+          - boolean
         prompt:
           maxLength: 102400
           type: string
@@ -30532,6 +30596,8 @@ components:
           - completed
           - cancelled
           type: string
+        parallelisable:
+          type: boolean
         phase:
           enum:
           - pending
@@ -30621,6 +30687,10 @@ components:
           - boolean
         laneId:
           type: string
+        parallelisable:
+          type:
+          - "null"
+          - boolean
         prompt:
           maxLength: 102400
           type: string
@@ -30710,6 +30780,8 @@ components:
           - completed
           - cancelled
           type: string
+        parallelisable:
+          type: boolean
         phase:
           enum:
           - pending
@@ -30790,6 +30862,8 @@ components:
           type: string
         id:
           type: string
+        maxConcurrency:
+          type: integer
         name:
           type: string
         paused:
@@ -30804,8 +30878,18 @@ components:
       - projectId
       - name
       - paused
+      - maxConcurrency
       - position
       - createdAt
+      type: object
+    WorkQueueLaneConcurrencyRequest:
+      properties:
+        maxConcurrency:
+          maximum: 100
+          minimum: 1
+          type: integer
+      required:
+      - maxConcurrency
       type: object
     WorkQueueLanePauseRequest:
       properties:
@@ -30816,6 +30900,12 @@ components:
       type: object
     WorkQueueLaneRequest:
       properties:
+        maxConcurrency:
+          maximum: 100
+          minimum: 1
+          type:
+          - "null"
+          - integer
         name:
           maxLength: 60
           type: string

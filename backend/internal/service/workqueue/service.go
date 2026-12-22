@@ -45,6 +45,7 @@ type Store interface {
 	CreateWorkQueueLane(context.Context, domain.WorkQueueLane) (domain.WorkQueueLane, error)
 	RenameWorkQueueLane(context.Context, domain.ProjectID, string, string) error
 	SetWorkQueueLanePaused(context.Context, domain.ProjectID, string, bool) error
+	SetWorkQueueLaneConcurrency(context.Context, domain.ProjectID, string, int) error
 	DeleteWorkQueueLane(context.Context, domain.ProjectID, string) error
 	CreateWorkQueueItem(context.Context, domain.WorkQueueItem) (domain.WorkQueueItem, error)
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
@@ -148,6 +149,7 @@ type ItemInput struct {
 	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
 	LaneID          string                    `json:"laneId"`
 	Title           string                    `json:"title,omitempty" maxLength:"120"`
+	Parallelisable  *bool                     `json:"parallelisable,omitempty"`
 	Category        *string                   `json:"category,omitempty" enum:"feature,bug,chore,other"`
 	Draft           *bool                     `json:"draft,omitempty"`
 	Prompt          string                    `json:"prompt" maxLength:"102400"`
@@ -232,7 +234,7 @@ func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
 		Dependencies: r.Dependencies, Dependents: r.Dependents, TaskGroupID: r.TaskGroupID, MaxCostUSD: r.Settings.MaxCostUSD,
 		Reviewer: r.Settings.Reviewer, AdditionalReviewers: r.Settings.AdditionalReviewers,
-		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
+		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Parallelisable: r.Parallelisable, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
 		TaskType: r.Settings.TaskType.WithDefault(), TaskEligibility: r.Settings.TaskType.Eligibility(), TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
@@ -288,6 +290,9 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	}
 	if in.Draft != nil && !*in.Draft {
 		fingerprintInput.Draft = nil
+	}
+	if in.Parallelisable != nil && !*in.Parallelisable {
+		fingerprintInput.Parallelisable = nil
 	}
 	var raisedBySession domain.SessionID
 	if raisedBy != nil {
@@ -354,7 +359,7 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err != nil {
 		return out, err
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{TaskGroupChange: in.TaskGroup, DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{TaskGroupChange: in.TaskGroup, DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Parallelisable: in.Parallelisable != nil && *in.Parallelisable, Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.WakeProject(project)
 	return out, changed(err)
 }
@@ -396,6 +401,9 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	r.Title = strings.TrimSpace(in.Title)
 	if in.Draft != nil {
 		r.Draft = *in.Draft
+	}
+	if in.Parallelisable != nil {
+		r.Parallelisable = *in.Parallelisable
 	}
 	r.Prompt = in.Prompt
 	r.LaneID = in.LaneID
@@ -442,8 +450,13 @@ func (s *Service) Move(ctx context.Context, project domain.ProjectID, id, lane, 
 	return changed(s.d.Store.MoveWorkQueueItem(ctx, project, id, lane, before, revision, s.d.Now().UTC()))
 }
 
-// AddLane appends a bounded sequential lane.
+// AddLane appends a bounded lane with the default concurrency.
 func (s *Service) AddLane(ctx context.Context, project domain.ProjectID, name string) (domain.WorkQueueLane, error) {
+	return s.AddLaneWithConcurrency(ctx, project, name, domain.DefaultWorkQueueLaneConcurrency)
+}
+
+// AddLaneWithConcurrency appends a lane and bounds how many items may overlap.
+func (s *Service) AddLaneWithConcurrency(ctx context.Context, project domain.ProjectID, name string, maxConcurrency int) (domain.WorkQueueLane, error) {
 	var out domain.WorkQueueLane
 	if _, err := s.project(ctx, project, true); err != nil {
 		return out, err
@@ -452,7 +465,10 @@ func (s *Service) AddLane(ctx context.Context, project domain.ProjectID, name st
 	if err := domain.ValidateWorkQueueLaneName(name); err != nil {
 		return out, invalid(err)
 	}
-	out, err := s.d.Store.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: s.d.NewID(), ProjectID: project, Name: name, CreatedAt: s.d.Now().UTC()})
+	if err := domain.ValidateWorkQueueLaneConcurrency(maxConcurrency); err != nil {
+		return out, invalid(err)
+	}
+	out, err := s.d.Store.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: s.d.NewID(), ProjectID: project, Name: name, MaxConcurrency: maxConcurrency, CreatedAt: s.d.Now().UTC()})
 	s.WakeProject(project)
 	return out, changed(err)
 }
@@ -475,6 +491,19 @@ func (s *Service) SetLanePaused(ctx context.Context, project domain.ProjectID, i
 		return err
 	}
 	err := s.d.Store.SetWorkQueueLanePaused(ctx, project, id, paused)
+	s.WakeProject(project)
+	return changed(err)
+}
+
+// SetLaneConcurrency changes the lane's overlap limit and wakes pending work.
+func (s *Service) SetLaneConcurrency(ctx context.Context, project domain.ProjectID, id string, maxConcurrency int) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	if err := domain.ValidateWorkQueueLaneConcurrency(maxConcurrency); err != nil {
+		return invalid(err)
+	}
+	err := s.d.Store.SetWorkQueueLaneConcurrency(ctx, project, id, maxConcurrency)
 	s.WakeProject(project)
 	return changed(err)
 }

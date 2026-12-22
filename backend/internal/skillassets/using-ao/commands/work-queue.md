@@ -68,8 +68,9 @@ authorized proposal. Retained audit rows are never overwritten.
 
 These commands cannot change execution settings, promote, start, cancel or
 change queue running state. Human UI controls are required for draft approval,
-execution settings and executable pending work. Never rewrite an admitted or
-running brief; guide its existing lead through the saved workflow instead.
+execution settings, the item **Parallelisable** flag, lane **Max concurrency**
+(default 2) and executable pending work. Never rewrite an admitted or running
+brief; guide its existing lead through the saved workflow instead.
 
 ## Task types in the editor
 

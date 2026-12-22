@@ -4527,14 +4527,20 @@ type WorkQueueRunningRequest struct {
 	Revision int64 `json:"revision" minimum:"1"`
 }
 
-// WorkQueueLaneRequest names a sequential lane.
+// WorkQueueLaneRequest names a lane and optionally bounds its concurrency on creation.
 type WorkQueueLaneRequest struct {
-	Name string `json:"name" maxLength:"60"`
+	Name           string `json:"name" maxLength:"60"`
+	MaxConcurrency *int   `json:"maxConcurrency,omitempty" minimum:"1" maximum:"100"`
 }
 
 // WorkQueueLanePauseRequest changes whether a lane admits new work.
 type WorkQueueLanePauseRequest struct {
 	Paused *bool `json:"paused" required:"true" nullable:"false"`
+}
+
+// WorkQueueLaneConcurrencyRequest changes how many items may run at once in a lane.
+type WorkQueueLaneConcurrencyRequest struct {
+	MaxConcurrency *int `json:"maxConcurrency" required:"true" nullable:"false" minimum:"1" maximum:"100"`
 }
 
 // WorkQueueLaneResponse returns one saved lane.
