@@ -1,0 +1,11 @@
+[
+  {"name":"off","idle":60,"disabled":true,"reason":"disabled"},
+  {"name":"too early","idle":59,"reason":"idle_threshold_not_met"},
+  {"name":"idle boundary","idle":60,"reason":"eligible","targets":["p@a"],"calls":1},
+  {"name":"batch in PR order","idle":60,"second":true,"reason":"eligible","targets":["q@b","p@a"],"calls":1},
+  {"name":"current manual pass","idle":61,"status":"complete","verdict":"approved","head":"a","reason":"already_approved"},
+  {"name":"new head","idle":61,"status":"complete","verdict":"approved","head":"old","reason":"eligible","targets":["p@a"],"calls":1},
+  {"name":"cancelled","idle":61,"status":"cancelled","head":"a","reason":"cancelled_same_sha"},
+  {"name":"reconcile","idle":61,"status":"running","head":"a","reason":"review_running","calls":1},
+  {"name":"retry exhausted","idle":61,"status":"failed","head":"a","failures":3,"reason":"failed_same_sha_retry_limit"}
+]

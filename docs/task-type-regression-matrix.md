@@ -37,3 +37,34 @@ directory, checks the real window and sandbox, and uses disposable pairing data.
 The creation flow remains covered by `AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY=1`.
 Record actual commands, results and any native-platform/provider gaps in the PR;
 this matrix describes coverage, not a claim that every runner was executed.
+
+## Implementation decision fixtures
+
+Run the comparisons from `backend` with disposable AO state.
+
+```sh
+export AO_DATA_DIR="$(mktemp -d)"
+go test -count=1 ./internal/{workflow,autoreview,lifecycle,service/workqueue} -run Parity
+go test -count=1 ./internal/{service/workqueue,autoreview,lifecycle,review,service/review,taskworkflow}
+go test -count=1 ./internal/{service/pr,storage/sqlite/store,session_manager} -run 'Test.*(Stack|ActionServiceMerge|TaskCompletion|PRCompletion|TaskLifecycle|TaskOperation|TaskAutoMerge|CompletionAfterManagerRestart|CurrentHeadReview|TaskType)'
+```
+
+The JSON arrays under `backend/internal/workflow/testdata` contain hand-authored
+expectations. For replay, feed each input to the decision functions and compare
+the complete ordered output, including absent actions. For shadow comparisons,
+use the same recorded evidence and clock as the caller. Keep dispatch disabled.
+
+| Fixture | Inputs and expected results |
+| --- | --- |
+| `delivery.json` | `facts` and `policy` map to `workflow.EvaluateDelivery`. Compare aggregate readiness and assignment as `state/reason`, and each target as `URL@SHA state/reason [approval ID]`. Feedback entries follow PR order. The adapter binds SQL-filtered current reviews to the observed heads. Direct reviewer resolution can inherit project settings. Queue Auto Merge with Auto Review uses the saved primary. |
+| `review.json` | Idle seconds relative to the fixed clock in `TestReviewParity`, optional prior run and second PR. Compare `SessionGate`, `PlanReview`, ordered heads and trigger call count. A running panel can require reconciliation with zero new targets. |
+| `reactions.json` | Variations on a failing check and one comment in `TestReactionParity`. Compare the ordered CI, feedback and conflict candidates, signatures, urgency, repeated poll suppression, clear and terminal flags. Live Chat and Terminal guards still decide whether delivery succeeds. |
+
+`TestSupervisionParity` pins progress and the durable notice boundary.
+`TestPermissionParity` covers stale authority, activity and receipt outcomes.
+`TestCompletionParity` records the separate PR evidence test used by SQLite.
+For example, one merged PR and a closed unmerged sibling can qualify for task
+completion while Auto Merge lane release still waits. The queue owns release,
+the PR service rechecks each candidate and stack, and task lifecycle rechecks
+obligations, acceptance and shutdown. A positive decision alone authorises
+none of those writes.
