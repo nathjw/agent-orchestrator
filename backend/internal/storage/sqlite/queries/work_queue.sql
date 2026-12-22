@@ -300,7 +300,7 @@ ORDER BY l.position,l.id LIMIT 1;
 -- name: LatestWorkQueueHumanContinuation :one
 -- A person must send a new prompt after the interrupted turn ended. Use the
 -- immutable message time (queue order can change) and actual provider receipt.
-SELECT m.created_at, interrupted.completed_at
+SELECT m.created_at, interrupted.completed_at, r.accepted_at, t.state, t.completed_at AS followup_ended_at
 FROM conversation_turns interrupted
 JOIN conversations c ON c.id = interrupted.conversation_id
 JOIN conversation_messages m ON m.conversation_id = c.id
@@ -312,7 +312,7 @@ WHERE interrupted.id = sqlc.arg(turn_id) AND interrupted.state = 'interrupted'
   AND t.handled_by_session_id = sqlc.arg(lead_id) AND t.id <> interrupted.id
   AND t.branch_id = c.active_branch_id
   AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
-  AND t.state IN ('running', 'completed')
+  AND t.state IN ('running', 'completed', 'interrupted')
   AND m.role = 'user'
   AND (m.authored_by_user OR (m.origin = 'human' AND m.sender_session_id = ''))
 ORDER BY m.sequence DESC LIMIT 1;

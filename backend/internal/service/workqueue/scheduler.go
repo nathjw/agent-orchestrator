@@ -790,16 +790,16 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if found && rootFound && root.Phase == "finished" && root.Outcome == "interrupted" &&
 		i.ResumeGeneration == 0 && i.PRCycle == 0 && !intentionallyHeldRoot(i, root) && !lead.ExecutionBlocked() && !lead.IsTerminated {
-		continued, err := humanContinuedRoot(ctx, s.d.Store, i, root)
+		pause, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
+		if err != nil {
+			return false, err
+		}
+		continued, err := humanContinuedRoot(ctx, s.d.Store, i, root, pause)
 		if err != nil {
 			return false, err
 		}
 		if continued {
 			if uncertain, err := s.d.Store.UncertainWorkQueueInput(ctx, i.ID); err != nil || uncertain != "" {
-				return false, err
-			}
-			_, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
-			if err != nil {
 				return false, err
 			}
 			i.Error, i.RuntimeFailures, i.DispatchAccepted = "", 0, true

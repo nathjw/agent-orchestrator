@@ -666,7 +666,7 @@ func (q *Queries) InvalidateWorkQueueFollowupCancellation(ctx context.Context, a
 }
 
 const latestWorkQueueHumanContinuation = `-- name: LatestWorkQueueHumanContinuation :one
-SELECT m.created_at, interrupted.completed_at
+SELECT m.created_at, interrupted.completed_at, r.accepted_at, t.state, t.completed_at AS followup_ended_at
 FROM conversation_turns interrupted
 JOIN conversations c ON c.id = interrupted.conversation_id
 JOIN conversation_messages m ON m.conversation_id = c.id
@@ -678,7 +678,7 @@ WHERE interrupted.id = ?1 AND interrupted.state = 'interrupted'
   AND t.handled_by_session_id = ?2 AND t.id <> interrupted.id
   AND t.branch_id = c.active_branch_id
   AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
-  AND t.state IN ('running', 'completed')
+  AND t.state IN ('running', 'completed', 'interrupted')
   AND m.role = 'user'
   AND (m.authored_by_user OR (m.origin = 'human' AND m.sender_session_id = ''))
 ORDER BY m.sequence DESC LIMIT 1
@@ -690,8 +690,11 @@ type LatestWorkQueueHumanContinuationParams struct {
 }
 
 type LatestWorkQueueHumanContinuationRow struct {
-	CreatedAt   time.Time
-	CompletedAt sql.NullTime
+	CreatedAt       time.Time
+	CompletedAt     sql.NullTime
+	AcceptedAt      time.Time
+	State           domain.TurnState
+	FollowupEndedAt sql.NullTime
 }
 
 // A person must send a new prompt after the interrupted turn ended. Use the
@@ -699,7 +702,13 @@ type LatestWorkQueueHumanContinuationRow struct {
 func (q *Queries) LatestWorkQueueHumanContinuation(ctx context.Context, arg LatestWorkQueueHumanContinuationParams) (LatestWorkQueueHumanContinuationRow, error) {
 	row := q.db.QueryRowContext(ctx, latestWorkQueueHumanContinuation, arg.TurnID, arg.LeadID)
 	var i LatestWorkQueueHumanContinuationRow
-	err := row.Scan(&i.CreatedAt, &i.CompletedAt)
+	err := row.Scan(
+		&i.CreatedAt,
+		&i.CompletedAt,
+		&i.AcceptedAt,
+		&i.State,
+		&i.FollowupEndedAt,
+	)
 	return i, err
 }
 

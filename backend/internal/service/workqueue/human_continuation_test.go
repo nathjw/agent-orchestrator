@@ -173,19 +173,34 @@ func acceptedQueueFollowup(t *testing.T, startup, complete bool) (*Service, *sql
 	return s, st, i, sessions
 }
 
+func queueLeadPrompts(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem) []string {
+	t.Helper()
+	requests, err := st.ListWorkQueueOwnedRequests(t.Context(), i.ID)
+	require.NoError(t, err)
+	var prompts []string
+	for _, w := range requests {
+		if strings.HasPrefix(w.ID, "queue-retry-") || strings.HasPrefix(w.ID, "queue-resume-") {
+			require.Equal(t, i.LeadSessionID, w.TargetSessionID)
+			prompts = append(prompts, w.ID)
+		}
+	}
+	return prompts
+}
+
 func TestQueueStopStartAfterHumanContinuation(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		complete    bool
-		wantPrompts int
+		name               string
+		complete, observed bool
+		wantPrompts        int
 	}{
-		{"active follow-up", false, 1},
-		{"completed before sweep", true, 0},
+		{"active follow-up", false, true, 1},
+		{"active before sweep", false, false, 1},
+		{"completed before sweep", true, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			s, st, i, sessions := acceptedQueueFollowup(t, false, tc.complete)
-			if !tc.complete {
+			if tc.observed {
 				sweep(t, s, 1)
 				require.Equal(t, "running", read(t, s, i.ID).Phase)
 			}
@@ -212,16 +227,11 @@ func TestQueueStopStartAfterHumanContinuation(t *testing.T) {
 			require.True(t, found)
 			require.False(t, lead.WorkQueueHeld)
 			require.Equal(t, []domain.SessionID{i.LeadSessionID}, sessions.resumed)
-			requests, err := st.ListWorkQueueOwnedRequests(ctx, i.ID)
-			require.NoError(t, err)
-			var prompts []string
-			for _, w := range requests {
-				if strings.HasPrefix(w.ID, "queue-resume-") || strings.HasPrefix(w.ID, "queue-retry-") {
-					require.Equal(t, i.LeadSessionID, w.TargetSessionID)
-					prompts = append(prompts, w.ID)
-				}
-			}
+			prompts := queueLeadPrompts(t, st, i)
 			require.Len(t, prompts, tc.wantPrompts)
+			if !tc.complete {
+				require.True(t, strings.HasPrefix(prompts[0], "queue-resume-"))
+			}
 		})
 	}
 }
@@ -231,12 +241,12 @@ type transientContinuationStore struct {
 	fail string
 }
 
-func (s *transientContinuationStore) HasWorkQueueHumanContinuation(ctx context.Context, lead domain.SessionID, turn string) (bool, error) {
+func (s *transientContinuationStore) HasWorkQueueHumanContinuation(ctx context.Context, lead domain.SessionID, turn string, stoppedWhileActiveAt time.Time) (bool, error) {
 	if s.fail == "receipt" {
 		s.fail = ""
 		return false, errors.New("temporary receipt lookup failure")
 	}
-	return s.Store.HasWorkQueueHumanContinuation(ctx, lead, turn)
+	return s.Store.HasWorkQueueHumanContinuation(ctx, lead, turn, stoppedWhileActiveAt)
 }
 func (s *transientContinuationStore) UncertainWorkQueueInput(ctx context.Context, id string) (string, error) {
 	if s.fail == "uncertainty" {
@@ -272,4 +282,60 @@ func TestQueueHumanContinuationTransientRead(t *testing.T) {
 			require.Zero(t, current.RuntimeFailures)
 		})
 	}
+}
+
+func TestQueueRetryAfterUnrelatedCompletedRequest(t *testing.T) {
+	for _, outcome := range []domain.TurnState{domain.TurnStateFailed, domain.TurnStateInterrupted} {
+		t.Run(string(outcome), func(t *testing.T) {
+			ctx := t.Context()
+			s, st, _, co, d, i, root := ownedInputFixture(t)
+			sweep(t, s, 2)
+			finishOwnedInput(t, co, d, root, outcome)
+			require.NoError(t, co.RunOnce(ctx))
+			sweep(t, s, 1)
+			i = read(t, s, i.ID)
+			require.Equal(t, "blocked", i.Phase)
+			_, paused, err := st.GetWorkQueuePause(ctx, i.ID)
+			require.NoError(t, err)
+			require.False(t, paused)
+			require.Nil(t, i.LastTaskHoldAt)
+			unrelated := domain.CoordinationWork{ID: "other-input", RequestHash: "other-input", CallerSessionID: i.OrchestratorID,
+				TargetSessionID: i.LeadSessionID, Operation: "send", PayloadJSON: "{}", WakeState: "unavailable", CreatedAt: time.Now().UTC()}
+			_, _, err = st.ReserveCoordinationWork(ctx, unrelated)
+			require.NoError(t, err)
+			require.NoError(t, st.FinishCoordinationWork(ctx, unrelated.ID, "completed", "", "", time.Now().UTC()))
+			require.NoError(t, s.Retry(ctx, "p", i.ID, i.Revision))
+			sweep(t, s, 1)
+			require.Equal(t, "running", read(t, s, i.ID).Phase)
+			prompts := queueLeadPrompts(t, st, i)
+			require.Len(t, prompts, 1)
+			require.True(t, strings.HasPrefix(prompts[0], "queue-retry-"))
+		})
+	}
+}
+
+func TestQueueStopAfterSecondManualInterruption(t *testing.T) {
+	s, st, i, sessions := acceptedQueueFollowup(t, false, false)
+	ctx := t.Context()
+	conv, err := st.ConversationForSession(ctx, i.LeadSessionID)
+	require.NoError(t, err)
+	require.NoError(t, st.SettleTurn(ctx, conv.ID, "provider", domain.TurnStateInterrupted, "", time.Now().UTC()))
+	// Even a stale active indicator must not turn an earlier manual interrupt
+	// into proof that Stop interrupted this prompt.
+	lead, found, err := st.GetSession(ctx, i.LeadSessionID)
+	require.NoError(t, err)
+	require.True(t, found)
+	lead.Activity.State = domain.ActivityActive
+	require.NoError(t, st.UpdateSession(ctx, lead))
+	stopQueue(t, s)
+	sweep(t, s, 1)
+	pause, found, err := st.GetWorkQueuePause(ctx, i.ID)
+	require.NoError(t, err)
+	require.True(t, found && pause.Stopped)
+	require.Contains(t, pause.Active, i.LeadSessionID)
+	start(t, s)
+	sweep(t, s, 3)
+	require.Equal(t, "blocked", read(t, s, i.ID).Phase)
+	require.Empty(t, sessions.resumed)
+	require.Empty(t, queueLeadPrompts(t, st, i))
 }

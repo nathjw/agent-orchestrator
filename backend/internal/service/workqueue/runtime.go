@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ type Runtime interface {
 }
 
 type humanContinuationStore interface {
-	HasWorkQueueHumanContinuation(context.Context, domain.SessionID, string) (bool, error)
+	HasWorkQueueHumanContinuation(context.Context, domain.SessionID, string, time.Time) (bool, error)
 }
 
 type runtimeStore interface {
@@ -389,13 +390,20 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		}
 	}
 
+	// Tracked activity can include unrelated historical messages. Only an
+	// actual continuation for this lead should suppress a requested retry.
+	leadContinued := false
 	tracked := map[domain.SessionID]bool{}
 	for _, w := range requests {
 		if w.Phase == "running" || w.Outcome == "completed" && w.CompletedAt != nil && !w.CompletedAt.Before(snapshot.CapturedAt) {
 			tracked[w.TargetSessionID] = true
 		}
-		if _, err = r.Coordination.ContinueQueueWork(ctx, i.ID, generation, w); err != nil {
+		continued, err := r.Coordination.ContinueQueueWork(ctx, i.ID, generation, w)
+		if err != nil {
 			return err
+		}
+		if continued && w.TargetSessionID == i.LeadSessionID {
+			leadContinued = true
 		}
 	}
 	interrupted, err := r.Store.ListInterruptedSessions(ctx, snapshot.Active)
@@ -426,17 +434,17 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable.", queueFollowupMetadata(i, "queue-resume-"+hex.EncodeToString(hash[:20]), "Continue the existing assignment from its saved state after the queue pause.")); err != nil {
 			return err
 		}
-		// The active turn already has a continuation, including when a queue
-		// stop interrupted the person's first follow-up to the original task.
-		tracked[id] = true
+		if id == i.LeadSessionID {
+			leadContinued = true
+		}
 	}
 	root, ok, err := r.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
 	if err != nil {
 		return err
 	}
-	if !tracked[i.LeadSessionID] && i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
+	if !leadContinued && i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
 		// Restoring a controller must not replay a task the person already resumed.
-		continued, err := humanContinuedRoot(ctx, r.Store, i, root)
+		continued, err := humanContinuedRoot(ctx, r.Store, i, root, snapshot)
 		if err != nil {
 			return err
 		}
@@ -928,12 +936,16 @@ func (r SessionRuntime) ValidateReviewTarget(ctx context.Context, project domain
 
 // The original coordination receipt remains interrupted. Only a later human
 // input accepted by the same Chat lead can supersede that interruption.
-func humanContinuedRoot(ctx context.Context, store humanContinuationStore, i domain.WorkQueueItem, root domain.CoordinationWork) (bool, error) {
+func humanContinuedRoot(ctx context.Context, store humanContinuationStore, i domain.WorkQueueItem, root domain.CoordinationWork, pause domain.WorkQueuePause) (bool, error) {
 	if root.Outcome != "interrupted" || root.TargetTurnID == "" || root.TargetSessionID != i.LeadSessionID ||
 		root.TargetMode != domain.SessionModeChat || root.WakeState == "delivery_unknown" {
 		return false, nil
 	}
-	return store.HasWorkQueueHumanContinuation(ctx, i.LeadSessionID, root.TargetTurnID)
+	var stoppedWhileActiveAt time.Time
+	if pause.Stopped && !pause.Cancelled && slices.Contains(pause.Active, i.LeadSessionID) {
+		stoppedWhileActiveAt = pause.CapturedAt
+	}
+	return store.HasWorkQueueHumanContinuation(ctx, i.LeadSessionID, root.TargetTurnID, stoppedWhileActiveAt)
 }
 
 // Only an interrupted initial request can be settled by an intentional hold.
