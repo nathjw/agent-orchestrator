@@ -79,13 +79,13 @@ func (h *harness) dispatch(a *Implementation) {
 }
 
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked"} {
+	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.now = h.now.Add(2 * time.Minute)
 			_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
 			must(t, err)
-			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", UpdatedAt: h.now}
+			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", ReviewObservedAt: h.now, UpdatedAt: h.now}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 			pub := &publication{}
 			diff := h.pin("diff bytes")
@@ -156,7 +156,44 @@ func TestImplementationPanel(t *testing.T) {
 				t.Fatalf("selection %+v", snap.Decision)
 			}
 			h.launch.Baseline = Observation{Subjects: facts[0].Subjects, Facts: facts}
+			if scenario == "partial" || scenario == "draft" {
+				pr.Draft = scenario == "draft"
+				pr.ReviewPartial = scenario == "partial"
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace))
+				h.launch.Baseline = Observation{}
+			}
 			h.start()
+			if scenario == "partial before dispatch" {
+				pr.ReviewPartial = true
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteMerge))
+			}
+			if scenario == "partial at dispatch" {
+				calls := 0
+				a.Authorize = func(context.Context, Claim) error {
+					calls++
+					if calls == 2 {
+						pr.ReviewPartial = true
+						must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace))
+					}
+					return nil
+				}
+				h.dispatch(a)
+			}
+			if pr.Draft || pr.ReviewPartial {
+				o, err := a.Candidates(h.ctx, h.view(), "ineligible")
+				must(t, err)
+				h.observe(o)
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				if len(h.view().Commands) != 0 || len(runs) != 0 {
+					t.Fatal("ineligible callable held review")
+				}
+				pr.Draft, pr.ReviewPartial = false, false
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace))
+				o, err = a.Candidates(h.ctx, h.view(), "eligible")
+				must(t, err)
+				h.observe(o)
+			}
 			if blocked {
 				h.dispatch(a)
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
@@ -171,7 +208,7 @@ func TestImplementationPanel(t *testing.T) {
 				h.observe(current)
 			}
 			h.dispatch(a)
-			if scenario == "feedback blocked" {
+			if scenario == "feedback blocked" || scenario == "draft" || strings.HasPrefix(scenario, "partial") {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				if len(runs) != 1 || runs[0].TargetSHA != "A" {
@@ -875,5 +912,223 @@ func TestImplementationDeferredLead(t *testing.T) {
 				t.Fatal("delivery", w.Phase, q.spawns, q.sends, q.key, q.brief)
 			}
 		})
+	}
+}
+
+func TestImplementationMergeConsent(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		t.Run(fmt.Sprintf("queued=%v", queued), func(t *testing.T) {
+			h := fixture(t, implementation, queued)
+			h.start()
+			policy := flow.DeliveryPolicy{Owner: flow.Direct, Revision: h.launch.Policy, AutoMerge: true}
+			if queued {
+				policy.Owner = flow.Queue
+				policy.ItemID = h.launch.Item
+				policy.Revision = h.launch.ItemRevision
+			}
+			observe := func(o Observation) string {
+				d := flow.Delivery{Policy: policy, Targets: []flow.Target{{URL: "pr", HeadSHA: "A", Eligibility: flow.Check{State: flow.Ready, Reason: "approved"}}}}
+				f := flow.DeliveryEvidence(h.view().State.Subjects, d)[0]
+				o.add(f)
+				h.observe(o)
+				return f.Key()
+			}
+			observe(Observation{Source: "first"})
+			old := h.view().Commands[0].EffectKey
+			refresh := Observation{Source: "revision"}
+			if queued {
+				item, _, err := h.Store.GetWorkQueueItem(h.ctx, h.launch.Item)
+				must(t, err)
+				item.UpdatedAt = h.now.Add(time.Second)
+				must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+				item, _, err = h.Store.GetWorkQueueItem(h.ctx, h.launch.Item)
+				must(t, err)
+				policy.Revision = item.Revision
+				refresh.RefreshQueue = &QueueBinding{Generation: h.launch.Generation, ItemRevision: item.Revision}
+			} else {
+				policy.Revision++
+				refresh.NextPolicy = policy.Revision
+			}
+			fresh := observe(refresh)
+			must(t, h.Sweep(h.ctx, nil))
+			v := h.view()
+			if len(v.Commands) != 1 || v.Commands[0].EffectKey == old {
+				t.Fatal("stale reservation kept provider")
+			}
+			c := h.claim("ao.merge")
+			if c.Effect.Occurrence != fresh {
+				t.Fatal("wrong consent")
+			}
+		})
+	}
+}
+
+func TestImplementationOverlappingFeedback(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	a := bindPanel(h, nil)
+	sink := &feedbackSink{}
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	pr := domain.PullRequest{SessionID: h.id.Root, URL: "https://github.com/o/a/pull/1", Number: 1, HeadSHA: "A", Review: domain.ReviewNone, CI: domain.CIPassing, UpdatedAt: h.now}
+	comments := []domain.PullRequestComment{{ID: "A", Body: "first finding", AutoInjectReview: true}}
+	capture := func(source string) {
+		pr.ReviewObservedAt = h.now
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, comments, ports.ReviewWriteReplace))
+		must(t, a.CaptureSCM(h.ctx, source, scm.RecordedObservation(pr, nil)))
+		must(t, h.Sweep(h.ctx, nil))
+	}
+	activity := func(state domain.ActivityState) {
+		_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) { r.Activity.State = state; return true, nil })
+		must(t, err)
+	}
+	capture("A")
+	activity(domain.ActivityBlocked)
+	h.dispatch(a)
+	if len(sink.inputs) != 0 || len(h.view().Commands) != 0 {
+		t.Fatal("first reservation not deferred")
+	}
+	activity(domain.ActivityIdle)
+	comments = append(comments, domain.PullRequestComment{ID: "B", Body: "second finding", AutoInjectReview: true})
+	capture("AB")
+	h.dispatch(a)
+	if len(sink.inputs) != 1 || !strings.Contains(sink.inputs[0], "first finding") || strings.Contains(sink.inputs[0], "second finding") || len(h.view().Commands) != 0 {
+		t.Fatal("prior receipt did not settle", sink.inputs, len(h.view().Commands))
+	}
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	capture("fresh AB")
+	h.dispatch(a)
+	if len(sink.inputs) != 2 || !strings.Contains(sink.inputs[1], "second finding") || !strings.Contains(sink.inputs[1], "first finding") {
+		t.Fatal("missing complete selection", sink.inputs)
+	}
+	capture("repeat")
+	comments = comments[1:]
+	capture("covered subset")
+	if len(h.view().Commands) != 0 || len(sink.inputs) != 2 {
+		t.Fatal("replayed feedback")
+	}
+}
+
+func TestImplementationSupervisorResumed(t *testing.T) {
+	h := fixture(t, implementation, true)
+	h.start()
+	a := bindPanel(h, nil)
+	item, _, err := h.Store.GetWorkQueueItem(h.ctx, h.launch.Item)
+	must(t, err)
+	sessions := &observedSessions{current: domain.Session{SessionRecord: domain.SessionRecord{ID: h.id.Root, ProjectID: "project", Activity: domain.Activity{State: domain.ActivityActive}}}}
+	a.Merge = &workqueue.TaskMergeService{Runtime: workqueue.SessionRuntime{Store: h.Store, Sessions: sessions}}
+	progress := workqueue.Progress{State: "needs_attention", Boundary: "idle", Reason: "missing PR"}
+	o := Observation{Source: "idle"}
+	o.add(workqueue.AttentionEvidence(item, progress))
+	h.observe(o)
+	h.dispatch(a)
+	if len(h.view().Commands) != 0 {
+		t.Fatal("obsolete attention held the queue")
+	}
+	fresh, err := a.Candidates(h.ctx, h.view(), "active")
+	must(t, err)
+	h.observe(fresh)
+	must(t, h.Sweep(h.ctx, nil))
+	_, found, err := h.Store.GetCoordinationWork(h.ctx, "queue-attention-"+item.ID+"-"+progress.Boundary)
+	must(t, err)
+	if found || len(h.view().Commands) != 0 {
+		t.Fatal("scheduled for an active lead")
+	}
+}
+
+type synthesisLauncher struct {
+	core.Launcher
+	syntheses []string
+}
+
+func (*synthesisLauncher) InterfaceMode(domain.ReviewerHarness) domain.ReviewerInterfaceMode {
+	return domain.ReviewerInterfaceTUI
+}
+func (*synthesisLauncher) Preflight(context.Context, domain.ReviewerHarness, string, ...domain.ReviewerInterfaceMode) error {
+	return nil
+}
+func (*synthesisLauncher) Spawn(_ context.Context, s core.LaunchSpec) (core.LaunchResult, error) {
+	return core.LaunchResult{HandleID: s.LaunchID, LaunchID: s.LaunchID}, nil
+}
+func (*synthesisLauncher) Alive(context.Context, string, string) (bool, error) { return true, nil }
+func (*synthesisLauncher) Reusable(domain.ReviewerHarness) bool                { return true }
+func (l *synthesisLauncher) Notify(_ context.Context, _ string, s core.LaunchSpec) error {
+	l.syntheses = append(l.syntheses, s.RunID)
+	return nil
+}
+
+func TestImplementationNativePanelRecovery(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.now = h.now.Add(time.Minute)
+	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
+		r.Metadata.WorkspacePath = h.dir
+		r.AutoReviewEnabled = true
+		r.ReviewerHarness = domain.ReviewerClaudeCode
+		return true, nil
+	})
+	must(t, err)
+	pr := domain.PullRequest{SessionID: h.id.Root, URL: "https://github.com/o/a/pull/1", Number: 1, HeadSHA: "A", UpdatedAt: h.now}
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	h.start()
+	a := bindPanel(h, nil)
+	launcher := &synthesisLauncher{}
+	clock := func() time.Time { return h.now }
+	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
+	a.Review = reviews.New(engine, h.Store)
+	a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
+	roster, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	roster.Reviewers = append(roster.Reviewers, domain.TaskReviewer{ID: "support", Harness: domain.ReviewerClaudeCode})
+	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, roster)
+	must(t, err)
+	observe := func(source string) {
+		o, err := a.Candidates(h.ctx, h.view(), source)
+		must(t, err)
+		h.observe(o)
+	}
+	observe("due")
+	h.dispatch(a)
+	observe("waiting for reports")
+	h.dispatch(a)
+	if len(launcher.syntheses) != 0 {
+		t.Fatal("synthesized before reports")
+	}
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	var primary string
+	for _, run := range runs {
+		if run.ParentRunID == "" {
+			primary = run.ID
+			run.PanelDispatched = true
+			if core.PanelSynthesisRecorded(run) {
+				t.Fatal("dispatch intent counted as a synthesis receipt")
+			}
+			continue
+		}
+		_, err = h.Store.UpdateReviewRunResult(h.ctx, run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "clean", "", false)
+		must(t, err)
+	}
+	observe("reports complete")
+	c := h.claim("ao.requestNativeReview")
+	if r := a.Execute(h.ctx, c); r.Unknown || r.Failure != "" {
+		t.Fatal(r)
+	}
+	if len(launcher.syntheses) != 1 || launcher.syntheses[0] != primary {
+		t.Fatal("missing synthesis", launcher.syntheses)
+	}
+	h.restart()
+	a = bindPanel(h, nil)
+	observe("synthesis dispatched")
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
+	h.now = h.now.Add(lease + time.Second)
+	a.Authorize = func(context.Context, Claim) error { return ErrStale }
+	h.dispatch(a)
+	for _, cmd := range h.view().Commands {
+		if cmd.EffectKey == c.Effect.Key {
+			t.Fatal("panel receipt still open", cmd.Status)
+		}
+	}
+	if len(launcher.syntheses) != 1 {
+		t.Fatal("synthesis repeated")
 	}
 }

@@ -137,14 +137,14 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 		if err != nil {
 			return result(key, err)
 		}
-		if !slices.ContainsFunc(fresh.ReviewEvidence(b.state.Subjects, true), func(f flow.Fact) bool { return f.Key() == c.Effect.Occurrence }) {
-			return result(key, ErrStale)
+		if !slices.ContainsFunc(fresh.ReviewEvidence(b.state.Subjects, true), func(f flow.Fact) bool { return f.Check.OK() && f.Key() == c.Effect.Occurrence }) {
+			return Result{NotAccepted: true, Failure: core.ErrWorkflowTargetUnavailable.Error()}
 		}
 		if _, err := a.check(ctx, c); err != nil {
 			return result(key, ErrStale)
 		}
 		if _, err := a.Review.ReserveWorkflowPass(ctx, c.Root, c.Effect.Key, m.URL, m.SHA, a.Panel.Roster); err != nil {
-			if errors.Is(err, core.ErrFeedbackOutstanding) {
+			if errors.Is(err, core.ErrFeedbackOutstanding) || errors.Is(err, core.ErrWorkflowTargetUnavailable) {
 				return Result{NotAccepted: true, Failure: err.Error()}
 			}
 			return result(key, err)

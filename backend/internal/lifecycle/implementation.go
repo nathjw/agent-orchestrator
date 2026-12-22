@@ -39,6 +39,25 @@ func mirrorReaction(facts ReactionFacts, n Reaction) {
 	shadow.Compare(f, op, flow.Check{State: flow.Ready, Reason: "actionable"})
 }
 
+// Bind the command to the actual saved payload when a complete snapshot
+// overlaps an outstanding delivery. A later snapshot can then select the
+// full new batch, or suppress it if the accepted items already cover it.
+func boundReactions(gate ReactionGate, facts ReactionFacts, state reactionPayload) []Reaction {
+	nudges := PlanReactions(gate, facts)
+	for i, n := range nudges {
+		if len(n.FeedbackItems) == 0 {
+			continue
+		}
+		prior := PriorReaction(n, state.Feedback, state.Seen, state.Attempts)
+		if prior.ReconcileSelection {
+			n.Key, n.Signature, n.FeedbackItems = prior.Key, prior.Signature, prior.Items
+			n.Message = state.FeedbackPayloads[prior.Key]
+			nudges[i] = n
+		}
+	}
+	return nudges
+}
+
 // SCMFacts is taken after persistence and before acknowledgement. A terminal
 // observation retires head-bound commands even when there are no reactions.
 func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCMObservation, prev map[string]flow.Subject) ([]flow.Subject, []flow.Fact, error) {
@@ -91,7 +110,7 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 	if err != nil {
 		return subjects, nil, err
 	}
-	nudges := PlanReactions(gate, facts)
+	nudges := boundReactions(gate, facts, state)
 	// A check rerun and a review edit are independent even on one SHA.
 	// Only complete reads can replace a revision. While a source is partial,
 	// keep its previous obligation but make it unavailable for dispatch.
@@ -145,8 +164,9 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 	return subjects, out, errors.Join(ci, feedback, conflict)
 }
 
-// ErrReactionDeferred means the guard declined input before any send.
-var ErrReactionDeferred = errors.New("session cannot accept the reaction yet")
+// ErrReactionDeferred means the selected input was not sent. A guard can
+// refuse delivery or another pending receipt can take priority.
+var ErrReactionDeferred = errors.New("selected reaction deferred")
 
 // SendReaction rechecks policy and the complete snapshot, then applies just
 // the selected occurrence through the existing durable guard and dedup path.
@@ -174,7 +194,11 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 	if !found || tracked.SessionID != id || tracked.Merged || tracked.Closed || tracked.HeadSHA != facts.HeadSHA || facts.HeadSHA != o.PR.HeadSHA || tracked.CI != pr.CI || tracked.Mergeability != pr.Mergeability || tracked.Review != pr.Review {
 		return domain.ErrTaskChanged
 	}
-	for _, n := range PlanReactions(gate, facts) {
+	state, err := m.recordedReactions(ctx, pr.URL)
+	if err != nil {
+		return err
+	}
+	for _, n := range boundReactions(gate, facts, state) {
 		f := reactionFact(flow.HeadSubject(nil, pr.URL, facts.HeadSHA), flow.Subject{}, n)
 		if f.Name != selected.Name || f.Occurrence != selected.Occurrence {
 			continue
@@ -193,18 +217,15 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 			// unknown observation or replacement head keeps the same episode.
 			n.Signature = conflictReceipt(n.Signature, episode)
 		}
-		if m.guard == nil {
+		if m.guard == nil || n.Message == "" {
 			return domain.ErrTaskChanged
 		}
 		outcome, err := m.sendOnce(ctx, id, pr.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
 		if err != nil {
 			return err
 		}
-		switch outcome {
-		case sendOnceSuppressed:
+		if outcome == sendOnceSuppressed || outcome == sendOnceReconciled {
 			return ErrReactionDeferred
-		case sendOnceReconciled:
-			return errors.New("reaction awaiting delivery")
 		}
 		return nil
 	}

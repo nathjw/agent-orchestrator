@@ -38,6 +38,8 @@ go build ./... && go vet ./...
 | [replacement.yaml](../../workflow/testdata/replacement.yaml), [panel.yaml](../../workflow/testdata/panel.yaml) | `TestImplementationPanel` runs the four readers out of order, checks clean and dissenting results, head replacement, roster and attempt changes, lost response and restart. `TestImplementationRejectsForgedApproval` checks the aggregate independently. |
 | `TestImplementationShadowNoEffects`, `TestParityDetectsDifferences` | Unchanged task and journal, no receiver, mismatches detected and generated IDs ignored |
 | `TestImplementationNativeBatch`, `TestImplementationNativePanelWithoutNewTargets`, `TestImplementationDurableSCM` | Same PR number in two repositories, supporting reports before primary synthesis, simultaneous CI and conflict, rerun and terminal invalidation |
+| `TestImplementationMergeConsent`, `TestImplementationSupervisorResumed` | Same-head consent changes for both owners and withdrawal of an obsolete attention notice |
+| `TestImplementationOverlappingFeedback`, `TestImplementationNativePanelRecovery` | A deferred receipt followed by a larger batch, and recovery after synthesis with no new targets |
 | `TestImplementationMergeOne`, `TestImplementationQueueMergeOne`, `TestImplementationVerifiedOffer`, `TestImplementationSettlement` | Late revocation at the callback, one verified receipt, independent lifecycle shutdown |
 
 ## Wiring for increment 05
@@ -68,14 +70,17 @@ go build ./... && go vet ./...
    `Candidates` to `Observe` using the matching view version, current hold
    and a unique source observation ID. Retain independent facts on partial
    collection failure. Re-read on stale version. Refresh guarded facts after
-   receipts and after policy, generation or hold changes. Schedule the
+   receipts and after policy, generation or hold changes. Include current
+   delivery evidence with consent changes even when all heads are unchanged.
+   Refresh progress after a supervisor notice is declined. Schedule the
    sampled review due time and reconcile on startup and missed wakes.
 4. Use `CaptureSCM` after persisting the observation. It owns no SCM hash.
    Keep publication verification (`ReviewFeedbackReady`) in the specialist
    reconciliation path. `RecordedFeedbackReady` reads the durable proof and
    requires a later complete snapshot. Advance CI and feedback revisions
    independently on the same head. Keep pending work unavailable during
-   partial reads. Preserve retries for pending panels, incomplete snapshots
+   partial reads. After an overlapping feedback receipt settles, capture the
+   complete snapshot again to evaluate any remaining findings. Preserve retries for pending panels, incomplete snapshots
    and failed recording. An acknowledged terminal
    event needs a durable wake for settlement even if the lead is busy.
 5. Use `DispatchOne` for execution, `Inspect` for expired claims and
@@ -84,6 +89,9 @@ go build ./... && go vet ./...
    confirmed against the original URL and SHA after its head has retired.
    Native launches use `review.WorkflowBatchID` with the original effect key.
    Require primary runs for the exact set of repository URLs and heads.
+   A reconciliation with no new targets pins the existing panel batch in
+   `Effect.SourceEvidence`. Verify the primary's recorded synthesis or
+   completion. The dispatch claim alone cannot confirm delivery.
    For proven pre-dispatch refusals, refresh the fact before retrying.
    Observe again when the caller input gate opens. Only a pending queue
    brief may retry on its bound request. Inspect dispatching Chat work by

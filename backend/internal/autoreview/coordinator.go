@@ -161,8 +161,15 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 		pass := workflow.Identity(s.Harness, t.URL, t.SHA, count+1)
 		passes = append(passes, pass)
 		if custom {
-			check.PRURL, check.HeadSHA = t.URL, t.SHA
-			out = append(out, workflow.Evidence("ao.reviewTarget", check, pass, head))
+			target := check
+			target.PRURL, target.HeadSHA = t.URL, t.SHA
+			if !slices.ContainsFunc(s.PRs, func(pr domain.PullRequest) bool {
+				return reviewcore.WorkflowTargetReady(pr, t.URL, t.SHA)
+			}) {
+				target.State, target.Reason = workflow.Blocked, "review_target_unavailable"
+			}
+			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, string(target.State))
+			out = append(out, workflow.Evidence("ao.reviewTarget", target, pass, head, eligibility))
 		}
 	}
 	if custom {
@@ -173,13 +180,19 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 	var progress []string
 	if d.Running {
 		active := map[string]bool{}
+		parents := map[string]bool{}
 		for _, run := range s.Runs {
 			if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning && (run.Harness == s.Harness || run.Harness == "") {
 				active[run.BatchID] = true
+				parents[run.ID] = true
+				if len(targets) == 0 && run.PanelSnapshot != "" && run.Harness == s.Harness && check.Evidence == "" {
+					check.Evidence = run.BatchID
+				}
 			}
 		}
 		for _, run := range s.Runs {
-			if active[run.BatchID] {
+			// Each supporting reader has a separate batch.
+			if active[run.BatchID] || parents[run.ParentRunID] {
 				progress = append(progress, workflow.Identity(run.PRURL, run.TargetSHA, run.ParentRunID != "", run.Harness, run.Status, run.Verdict, run.PanelDispatched))
 			}
 		}

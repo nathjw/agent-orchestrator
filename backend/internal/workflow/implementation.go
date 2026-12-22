@@ -138,13 +138,14 @@ func DeliveryEvidence(prev map[string]Subject, d Delivery) []Fact {
 		heads = append(heads, t.subject(prev))
 	}
 	slices.SortFunc(heads, func(a, b Subject) int { return cmp.Compare(a.Scope, b.Scope) })
+	consent := Revision(prev, "merge-consent", Identity(d.Policy.Owner, d.Policy.ItemID, d.Policy.Revision, d.Policy.AutoMerge))
 	var out []Fact
 	for _, t := range d.Targets {
 		check := t.Eligibility
 		if check.OK() {
 			check.PRURL, check.HeadSHA = t.URL, t.HeadSHA
 		}
-		f := Evidence("ao.mergeEligible", check, Identity(t.URL, t.HeadSHA, d.Policy.Revision), t.subject(prev))
+		f := Evidence("ao.mergeEligible", check, Identity(t.URL, t.HeadSHA, d.Policy.Revision), t.subject(prev), consent)
 		f.Order = t.Order
 		out = append(out, f)
 	}

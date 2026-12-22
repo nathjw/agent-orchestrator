@@ -192,10 +192,11 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if err != nil {
 			return result(e.Key, err)
 		}
-		if !s.Decision.ShouldTrigger() || s.ReviewEvidence(b.state.Subjects, false)[0].Key() != e.Occurrence {
-			return result(e.Key, ErrStale)
+		evidence := s.ReviewEvidence(b.state.Subjects, false)[0]
+		if !s.Decision.ShouldTrigger() || evidence.Key() != e.Occurrence || evidence.Check.Evidence != e.SourceEvidence {
+			return Result{NotAccepted: true, Failure: ErrStale.Error()}
 		}
-		batch := core.AutoBatch{EffectKey: e.Key, Heads: map[string]string{}, ReconcileOnly: len(s.Decision.Targets) == 0}
+		batch := core.AutoBatch{EffectKey: e.Key, PanelBatchID: e.SourceEvidence, Heads: map[string]string{}, ReconcileOnly: len(s.Decision.Targets) == 0}
 		for _, t := range s.Decision.Targets {
 			batch.Heads[t.URL] = t.SHA
 		}
@@ -238,7 +239,11 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if b.item.ID == "" || a.Merge == nil {
 			return result(e.Key, ErrStale)
 		}
-		return result(e.Key, a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence))
+		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence)
+		if errors.Is(err, workqueue.ErrNoticeNotScheduled) {
+			return Result{NotAccepted: true, Failure: err.Error()}
+		}
+		return result(e.Key, err)
 	case "ao.requestCompletion":
 		if a.Sessions == nil {
 			return result(e.Key, ErrStale)
@@ -386,10 +391,19 @@ func (a *Implementation) inspectTargets(ctx context.Context, c Claim) Result {
 		}
 		return nil
 	})
-	if err != nil || len(heads) == 0 {
+	if err != nil {
 		return Result{Unknown: true}
 	}
 	if c.Effect.Name == "ao.requestNativeReview" {
+		if batch := c.Effect.SourceEvidence; batch != "" && len(heads) == 0 {
+			runs, err := db.ListReviewRunsByBatch(ctx, c.Root, batch)
+			if err == nil && slices.ContainsFunc(runs, func(r domain.ReviewRun) bool {
+				return r.SessionID == c.Root && r.BatchID == batch && core.PanelSynthesisRecorded(r)
+			}) {
+				return result(c.Effect.Key, nil)
+			}
+			return Result{Unknown: true}
+		}
 		batch := core.WorkflowBatchID(c.Effect.Key)
 		runs, err := db.ListReviewRunsByBatch(ctx, c.Root, batch)
 		if err == nil && nativeBatchAccepted(runs, c.Root, batch, heads) {

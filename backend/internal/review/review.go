@@ -261,6 +261,7 @@ type RestoreReviewerResult struct {
 // AutoBatch pins the eligible heads for a workflow-selected native pass.
 type AutoBatch struct {
 	EffectKey     string
+	PanelBatchID  string
 	Heads         map[string]string
 	ReconcileOnly bool
 }
@@ -443,6 +444,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if root.Status != domain.ReviewRunRunning || root.ParentRunID != "" || root.PanelSnapshot == "" || root.Harness != harness {
 				continue
 			}
+			if opts.Expected.EffectKey != "" && root.BatchID != opts.Expected.PanelBatchID {
+				continue
+			}
 			store, ok := e.store.(panelStore)
 			if !ok || root.SessionID != workerID {
 				return TriggerResult{}, ErrInvalid
@@ -451,6 +455,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				return TriggerResult{}, err
 			}
 			return TriggerResult{Run: root, SkipReason: "panel_reconciled"}, nil
+		}
+		if opts.Expected.PanelBatchID != "" {
+			return TriggerResult{SkipReason: "panel_retired"}, nil
 		}
 	}
 	_, hasTaskSettings, err := e.savedTaskReviewerSettings(ctx, workerID)

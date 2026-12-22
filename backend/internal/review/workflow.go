@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 
@@ -9,6 +10,14 @@ import (
 )
 
 const WorkflowPrefix = "workflow-"
+
+// ErrWorkflowTargetUnavailable is returned before a pass is inserted.
+var ErrWorkflowTargetUnavailable = errors.New("review target unavailable")
+
+// WorkflowTargetReady is shared by callable selection and reservation.
+func WorkflowTargetReady(pr domain.PullRequest, url, sha string) bool {
+	return pr.URL == url && pr.HeadSHA == sha && sha != "" && !pr.Draft && !pr.Closed && !pr.Merged && !pr.ReviewPartial
+}
 
 // ReserveWorkflowPass installs a real running primary row (the existing
 // feedback and delivery barrier) without launching a native reviewer.
@@ -48,7 +57,7 @@ func (e *Engine) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, k
 		return empty, err
 	}
 	for _, pr := range prs {
-		if pr.SessionID != id || pr.URL != url || pr.HeadSHA != sha || pr.Draft || pr.Closed || pr.Merged || pr.ReviewPartial {
+		if pr.SessionID != id || !WorkflowTargetReady(pr, url, sha) {
 			continue
 		}
 		plan := Plan([]domain.PullRequest{pr}, reviewRunsForHarness(runs, harness))
@@ -71,5 +80,5 @@ func (e *Engine) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, k
 		run := domain.ReviewRun{ID: WorkflowPrefix + key, ReviewID: row.ID, BatchID: WorkflowPrefix + key, SessionID: id, Harness: harness, TriggerSource: domain.ReviewTriggerAuto, PRURL: url, TargetSHA: sha, Status: domain.ReviewRunRunning, Verdict: domain.VerdictNone, CreatedAt: e.clock()}
 		return run, e.store.InsertReviewRun(ctx, run)
 	}
-	return empty, ErrInvalid
+	return empty, ErrWorkflowTargetUnavailable
 }

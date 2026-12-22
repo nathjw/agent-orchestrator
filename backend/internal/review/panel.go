@@ -32,6 +32,20 @@ type panelSnapshot struct {
 	SkippedReviewers map[string]bool
 }
 
+// PanelSynthesisRecorded verifies the original primary, not a supporting
+// draft. ClaimReviewPanel marks dispatch intent before the launcher runs.
+// Only the saved post-launch receipt or final result confirms synthesis.
+func PanelSynthesisRecorded(run domain.ReviewRun) bool {
+	if run.ParentRunID != "" || run.ID == "" || run.BatchID == "" {
+		return false
+	}
+	var snapshot panelSnapshot
+	if json.Unmarshal([]byte(run.PanelSnapshot), &snapshot) != nil || snapshot.Main.RunID != run.ID || snapshot.Main.BatchID != run.BatchID || snapshot.Main.WorkerID != run.SessionID {
+		return false
+	}
+	return run.PanelDispatched && snapshot.SynthesisSent || run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered
+}
+
 func (e *Engine) additionalReviewers(ctx context.Context, worker domain.SessionRecord) ([]domain.ReviewerConfig, error) {
 	settings, found, err := e.savedTaskReviewerSettings(ctx, worker.ID)
 	if err != nil {
