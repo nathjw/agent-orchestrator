@@ -21,40 +21,40 @@ func WorkflowTargetReady(pr domain.PullRequest, url, sha string) bool {
 
 // ReserveWorkflowPass installs a real running primary row (the existing
 // feedback and delivery barrier) without launching a native reviewer.
-func (e *Engine) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (domain.ReviewRun, error) {
+func (e *Engine) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (TriggerResult, error) {
 	unlock := e.lockWorker(id)
 	defer unlock()
-	var empty domain.ReviewRun
+	refused := TriggerResult{NotAccepted: true}
 	worker, ok, err := e.sessions.GetSession(ctx, id)
 	if err != nil {
-		return empty, err
+		return refused, err
 	}
 	if !ok || !worker.TaskType.Eligibility().ImplementationReview || autoReviewSessionReason(worker, e.clock()) != "" || worker.TaskParentID != "" || key == "" || sha == "" {
-		return empty, ErrInvalid
+		return refused, ErrInvalid
 	}
 	roster, err := e.taskReviewerSettings(ctx, worker)
 	if err != nil {
-		return empty, err
+		return refused, err
 	}
 	if !reflect.DeepEqual(roster.Reviewers, approved.Reviewers) || len(roster.Reviewers) == 0 || roster.Reviewers[0].Disabled {
-		return empty, ErrInvalid
+		return refused, ErrInvalid
 	}
 	harness := roster.Reviewers[0].Harness
 	runs, err := e.store.ListReviewRunsBySession(ctx, id)
 	if err != nil {
-		return empty, err
+		return refused, err
 	}
 	for _, run := range runs {
 		if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning && (!strings.HasPrefix(run.ID, WorkflowPrefix) || run.PRURL == url) {
-			return empty, ErrReviewAlreadyRunning
+			return refused, ErrReviewAlreadyRunning
 		}
 	}
 	if autoReviewHeadBlocked(runs, url, sha, harness) {
-		return empty, ErrHeadAlreadyReviewed
+		return refused, ErrHeadAlreadyReviewed
 	}
 	prs, err := e.reviewPRs(ctx, id)
 	if err != nil {
-		return empty, err
+		return refused, err
 	}
 	for _, pr := range prs {
 		if pr.SessionID != id || !WorkflowTargetReady(pr, url, sha) {
@@ -62,23 +62,28 @@ func (e *Engine) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, k
 		}
 		plan := Plan([]domain.PullRequest{pr}, reviewRunsForHarness(runs, harness))
 		if len(plan) != 1 || plan[0].Status != ReviewStateNeedsReview || e.feedbackCheck == nil {
-			return empty, ErrInvalid
+			return refused, ErrInvalid
 		}
 		if err := e.feedbackCheck(ctx, pr); err != nil {
-			return empty, err
+			return refused, err
 		}
 		row, found, err := e.store.GetReviewBySessionAndHarness(ctx, id, harness)
 		if err != nil {
-			return empty, err
+			return refused, err
 		}
 		if !found {
 			row, err = e.upsertReview(ctx, worker, harness, "", "", "", domain.ActivityIdle, e.clock())
 			if err != nil {
-				return empty, err
+				return refused, err
 			}
 		}
 		run := domain.ReviewRun{ID: WorkflowPrefix + key, ReviewID: row.ID, BatchID: WorkflowPrefix + key, SessionID: id, Harness: harness, TriggerSource: domain.ReviewTriggerAuto, PRURL: url, TargetSHA: sha, Status: domain.ReviewRunRunning, Verdict: domain.VerdictNone, CreatedAt: e.clock()}
-		return run, e.store.InsertReviewRun(ctx, run)
+		// Once the insert starts, an error can also mean the acknowledgement
+		// was lost. Only a lookup by the original pass key can settle it.
+		if err := e.store.InsertReviewRun(ctx, run); err != nil {
+			return TriggerResult{}, err
+		}
+		return TriggerResult{Run: run, Created: true}, nil
 	}
-	return empty, ErrWorkflowTargetUnavailable
+	return refused, ErrWorkflowTargetUnavailable
 }

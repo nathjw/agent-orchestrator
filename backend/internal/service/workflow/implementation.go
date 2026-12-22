@@ -15,6 +15,7 @@ import (
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -379,7 +380,9 @@ func (a *Implementation) completionReceipt(ctx context.Context, c Claim, attempt
 		return Result{Unknown: true, Failure: err.Error()}
 	}
 	if !found {
-		if errors.Is(attemptErr, domain.ErrTaskUnsettled) || errors.Is(attemptErr, domain.ErrTaskDeliveryUnaccepted) || errors.Is(attemptErr, domain.ErrTaskChanged) || errors.Is(attemptErr, domain.ErrTaskOperationActive) {
+		if errors.Is(attemptErr, sessionmanager.ErrTaskNotSafelyCompleted) ||
+			errors.Is(attemptErr, domain.ErrTaskUnsettled) || errors.Is(attemptErr, domain.ErrTaskDeliveryUnaccepted) ||
+			errors.Is(attemptErr, domain.ErrTaskChanged) || errors.Is(attemptErr, domain.ErrTaskOperationActive) {
 			return refused(attemptErr)
 		}
 		return Result{Unknown: true}

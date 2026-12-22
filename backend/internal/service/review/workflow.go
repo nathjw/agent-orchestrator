@@ -9,9 +9,9 @@ import (
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 )
 
-func (s *Service) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (domain.ReviewRun, error) {
+func (s *Service) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (core.TriggerResult, error) {
 	if !s.DispatchGate.Enter() {
-		return domain.ReviewRun{}, ErrConflict
+		return core.TriggerResult{NotAccepted: true}, ErrConflict
 	}
 	defer s.DispatchGate.Leave()
 	return s.engine.ReserveWorkflowPass(ctx, id, key, url, sha, approved)

@@ -40,9 +40,9 @@ go build ./... && go vet ./...
 | `TestImplementationNativeBatch`, `TestImplementationNativePanelWithoutNewTargets`, `TestImplementationDurableSCM` | Same PR number in two repositories, supporting reports before primary synthesis, simultaneous CI and conflict, rerun and terminal invalidation |
 | `TestImplementationMergeConsent`, `TestImplementationSupervisorResumed` | Same-head consent changes for both owners and withdrawal of an obsolete attention notice |
 | `TestImplementationOverlappingFeedback`, `TestImplementationNativePanelRecovery` | A deferred receipt followed by a larger batch, and recovery after synthesis with no new targets |
-| `TestImplementationCompletionAdmission`, `TestImplementationDirectProjectMember` | Outstanding coordination work, admitted shutdown recovery and project child activity |
+| `TestImplementationCompletionAdmission`, `TestImplementationCompletionAfterInput`, `TestImplementationDirectProjectMember` | Outstanding coordination work, admitted shutdown recovery, terminal input newer than idle and project child activity |
 | `TestImplementationCIAfterDialog`, `TestImplementationReviewHeadAdvanced`, `TestImplementationSupervisorReceipt` | Dialogs after CI selection, a locked review read of a replacement head and restart after scheduling a queue notice |
-| `TestRecoveryStaleCommitReleasesTask`, `TestImplementationReviewRefusal`, `TestImplementationCheckRead` | Terminal shutdown failures across restart, refusal before review creation, uncertain inserts and a transient CI read failure |
+| `TestRecoveryStaleCommitReleasesTask`, `TestImplementationReviewRefusal`, `TestImplementationCheckRead` | Terminal shutdown failures across restart, refusal before review creation, uncertain inserts, failed check, comment and signature reads, and uncertain message delivery |
 | `TestImplementationMergeOne`, `TestImplementationQueueMergeOne`, `TestImplementationVerifiedOffer`, `TestImplementationSettlement` | Late revocation at the callback, one verified receipt, independent lifecycle shutdown |
 
 ## Wiring for increment 05
@@ -102,9 +102,11 @@ go build ./... && go vet ./...
    request and resume only a matching nonterminal operation by ID. Record
    terminal failures and refresh eligibility after a stale closure.
    For proven pre-dispatch refusals, refresh the fact before retrying.
-   Native review reports `TriggerResult.NotAccepted` while admission can
-   still prove no run creation or panel launch began. Preserve uncertainty
-   after dispatch even if the error also occurs during admission.
+   After a terminal input fence refuses shutdown with no operation, wait
+   for fresh idle evidence. Native review and `ReserveWorkflowPass` report
+   `TriggerResult.NotAccepted` when no run insert or panel launch began.
+   Refresh SCM after `ErrReactionDeferred`. Inspect uncertain inserts and
+   messenger writes even if the same error can occur during admission.
    Observe again when the caller input gate opens. Only a pending queue
    brief may retry on its bound request. Inspect dispatching Chat work by
    delivery ID and never resend uncertain input.

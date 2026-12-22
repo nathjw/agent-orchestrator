@@ -964,7 +964,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 
 	if prURL != "" && !m.react.loaded[prURL] {
 		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
-			return sendOnceAccounted, err
+			return sendOnceSuppressed, err
 		}
 		m.react.loaded[prURL] = true
 	}

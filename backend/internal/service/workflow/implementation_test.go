@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
@@ -20,6 +21,7 @@ import (
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
@@ -53,13 +55,16 @@ func (p *publication) Lookup(_ context.Context, _ domain.ReviewRun, r PanelSubmi
 }
 
 func bindPanel(h *harness, p *Panel) *Implementation {
-	return bindPanelFeedback(h, p, func(context.Context, domain.PullRequest) error { return nil })
+	return bindPanelStore(h, p, h.Store, nil)
 }
 
-func bindPanelFeedback(h *harness, p *Panel, check func(context.Context, domain.PullRequest) error) *Implementation {
+func bindPanelStore(h *harness, p *Panel, runs core.Store, check func(context.Context, domain.PullRequest) error) *Implementation {
+	if check == nil {
+		check = func(context.Context, domain.PullRequest) error { return nil }
+	}
 	db := h.Store
 	clock := func() time.Time { return h.now }
-	engine := core.New(core.Deps{Store: db, Sessions: db, Projects: db, PRs: db, Clock: clock, FeedbackCheck: check})
+	engine := core.New(core.Deps{Store: runs, Sessions: db, Projects: db, PRs: db, Clock: clock, FeedbackCheck: check})
 	service := reviews.New(engine, db, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
 		if id != "42" || run.TargetSHA != "A" {
 			return ErrStale
@@ -78,8 +83,14 @@ func (h *harness) dispatch(a *Implementation) {
 	}
 }
 
+type concurrentManualReview struct{ *store.Store }
+
+func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id domain.SessionID) ([]domain.ReviewRun, error) {
+	return []domain.ReviewRun{{ID: "manual", SessionID: id, PRURL: "https://github.com/org/repo/pull/2", Status: domain.ReviewRunRunning}}, nil
+}
+
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "read error", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
+	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.now = h.now.Add(2 * time.Minute)
@@ -136,7 +147,7 @@ func TestImplementationPanel(t *testing.T) {
 			h.launch.Pins = []Pin{spec}
 			h.launch.Inputs["plan"] = spec.Ref()
 			blocked := scenario == "feedback blocked"
-			a = bindPanelFeedback(h, panel, func(context.Context, domain.PullRequest) error {
+			a = bindPanelStore(h, panel, h.Store, func(context.Context, domain.PullRequest) error {
 				if blocked {
 					return fmt.Errorf("open thread: %w", core.ErrFeedbackOutstanding)
 				}
@@ -194,25 +205,49 @@ func TestImplementationPanel(t *testing.T) {
 				must(t, err)
 				h.observe(o)
 			}
-			if scenario == "read error" {
+			switch scenario {
+			case "paused gate":
+				a.Review.DispatchGate = &dispatch.Gate{}
+				if !a.Review.DispatchGate.Pause() {
+					t.Fatal("gate unavailable")
+				}
+			case "manual review":
+				a = bindPanelStore(h, panel, concurrentManualReview{h.Store}, nil)
+			case "uncertain insert":
+				a = bindPanelStore(h, panel, uncertainReviewInsert{h.Store, core.ErrFeedbackOutstanding}, nil)
+				h.dispatch(a)
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				if len(runs) != 1 || len(h.view().Commands) != 1 || h.view().Commands[0].Status != "claimed" {
+					t.Fatal("lost reservation acknowledgement allowed retry", len(runs), h.view().Commands, h.view().State.Replies)
+				}
+				h.now = h.now.Add(lease + time.Second)
+			case "read error":
 				a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: func() time.Time { return h.now }})
 			}
-			if blocked || scenario == "read error" {
+			retry := blocked || scenario == "read error" || scenario == "paused gate" || scenario == "manual review"
+			if retry {
 				h.dispatch(a)
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				if len(runs) != 0 || len(h.view().Commands) != 0 {
 					t.Fatal("refused reservation retained a command or pass")
 				}
-				blocked = false
-				a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: func() time.Time { return h.now }})
+				if scenario == "paused gate" {
+					a.Review.DispatchGate.Resume()
+				} else {
+					a = bindPanel(h, panel)
+				}
 				must(t, h.Sweep(h.ctx, a))
-				current, err := a.Candidates(h.ctx, h.view(), "feedback cleared")
+				if len(h.view().Commands) != 0 {
+					t.Fatal("retried before fresh evidence")
+				}
+				current, err := a.Candidates(h.ctx, h.view(), "reservation available")
 				must(t, err)
 				h.observe(current)
 			}
 			h.dispatch(a)
-			if scenario == "feedback blocked" || scenario == "read error" || scenario == "draft" || strings.HasPrefix(scenario, "partial") {
+			if retry || scenario == "uncertain insert" || scenario == "draft" || strings.HasPrefix(scenario, "partial") {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				if len(runs) != 1 || runs[0].TargetSHA != "A" {

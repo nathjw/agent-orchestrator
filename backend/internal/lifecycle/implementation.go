@@ -174,7 +174,7 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 	pr := scmToPRObservation(o)
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return err
+		return errors.Join(ErrReactionDeferred, err)
 	}
 	if !found || rec.ExecutionBlocked() || !selected.Check.OK() || selected.Check.HeadSHA != o.PR.HeadSHA || selected.Check.PRURL != pr.URL {
 		return ErrReactionDeferred
@@ -183,20 +183,29 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 	if !gate.Deliver {
 		return ErrReactionDeferred
 	}
-	facts, err, _, _, _ := m.collectReactions(ctx, id, pr, gate, m.RecordedFeedbackReady)
+	facts, err, ciErr, feedbackErr, conflictErr := m.collectReactions(ctx, id, pr, gate, m.RecordedFeedbackReady)
+	// Each policy read gates only its own selected occurrence.
+	switch selected.Name {
+	case "ao.ciFailure":
+		err = errors.Join(err, ciErr)
+	case "ao.feedbackReady":
+		err = errors.Join(err, feedbackErr)
+	case "ao.stackConflict":
+		err = errors.Join(err, conflictErr)
+	}
 	if err != nil {
-		return err
+		return errors.Join(ErrReactionDeferred, err)
 	}
 	tracked, found, err := m.store.GetPR(ctx, pr.URL)
 	if err != nil {
-		return err
+		return errors.Join(ErrReactionDeferred, err)
 	}
 	if !found || tracked.SessionID != id || tracked.Merged || tracked.Closed || tracked.HeadSHA != facts.HeadSHA || facts.HeadSHA != o.PR.HeadSHA || tracked.CI != pr.CI || tracked.Mergeability != pr.Mergeability || tracked.Review != pr.Review {
 		return ErrReactionDeferred
 	}
 	state, err := m.recordedReactions(ctx, pr.URL)
 	if err != nil {
-		return err
+		return errors.Join(ErrReactionDeferred, err)
 	}
 	for _, n := range boundReactions(gate, facts, state) {
 		f := reactionFact(flow.HeadSubject(nil, pr.URL, facts.HeadSHA), flow.Subject{}, n)
@@ -211,23 +220,21 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 				}
 			}
 			if len(selected.Subjects) != 2 || episode.Identity != "conflict" {
-				return domain.ErrTaskChanged
+				return errors.Join(ErrReactionDeferred, domain.ErrTaskChanged)
 			}
 			// Advance the durable signature only after a confirmed clear. An
 			// unknown observation or replacement head keeps the same episode.
 			n.Signature = conflictReceipt(n.Signature, episode)
 		}
 		if m.guard == nil || n.Message == "" {
-			return domain.ErrTaskChanged
+			return errors.Join(ErrReactionDeferred, domain.ErrTaskChanged)
 		}
 		outcome, err := m.sendOnce(ctx, id, pr.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
-		if err != nil {
-			return err
-		}
 		if outcome == sendOnceSuppressed || outcome == sendOnceReconciled {
-			return ErrReactionDeferred
+			return errors.Join(ErrReactionDeferred, err)
 		}
-		return nil
+		// An attempted write or a failed receipt save requires inspection.
+		return err
 	}
 	// Revalidation can remove a selected nudge before the guard is
 	// reached, for example when a dialog disables CI input.

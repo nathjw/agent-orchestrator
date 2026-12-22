@@ -18,6 +18,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
@@ -102,6 +104,76 @@ func TestImplementationCompletionAdmission(t *testing.T) {
 	}
 }
 
+// The fixture's terminal starts after the manager's startup snapshot.
+type beforeTerminalStart struct{ *store.Store }
+
+func (beforeTerminalStart) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+	return nil, nil
+}
+
+type completionTerminal struct {
+	ports.Runtime
+	input time.Time
+	stops int
+}
+
+func (r *completionTerminal) BeginInputDrain(string) (time.Time, func()) {
+	return r.input, func() {}
+}
+func (r *completionTerminal) ProbeFencedRuntime(context.Context, ports.FencedRuntimeRef) ports.FencedProbeResult {
+	panic("unexpected runtime probe")
+}
+func (r *completionTerminal) Destroy(context.Context, ports.RuntimeHandle) error {
+	r.stops++
+	return nil
+}
+func (r *completionTerminal) GetOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
+	return "terminal", nil
+}
+
+func TestImplementationCompletionAfterInput(t *testing.T) {
+	h := fixture(t, implementation, false)
+	rt := &completionTerminal{input: h.now.Add(time.Second)}
+	manager := sessionmanager.New(sessionmanager.Deps{Store: beforeTerminalStart{h.Store}, Runtime: rt, DataDir: h.dir})
+	manager.SetTerminalInputGate(rt)
+	must(t, manager.ReconcileBackground(h.ctx))
+	idle := func(at time.Time) {
+		_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
+			r.Mode, r.Metadata.RuntimeHandleID = domain.SessionModeTUI, "terminal"
+			r.FirstSignalAt, r.Activity.LastActivityAt = h.now, at
+			return true, nil
+		})
+		must(t, err)
+	}
+	idle(h.now)
+	h.start()
+	a := bindPanel(h, nil)
+	a.Sessions = manager
+	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/o/a/pull/1", HeadSHA: "A", Merged: true, Closed: true, UpdatedAt: h.now}
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	h.candidates(a, "merged")
+	c := h.claim("ao.requestCompletion")
+	res := a.Execute(h.ctx, c)
+	must(t, h.finish(h.ctx, c, res))
+	if !res.NotAccepted || res.Failure != sessionmanager.ErrTaskNotSafelyCompleted.Error() || len(h.view().Commands) != 0 {
+		t.Fatal("unsafe shutdown retained command", res)
+	}
+	idle(rt.input.Add(time.Second))
+	c.Reconcile = true
+	if !a.Inspect(h.ctx, c).Unknown || rt.stops != 0 {
+		t.Fatal("inspection started a completion")
+	}
+	if _, found, err := h.Store.GetTaskOperationByRequest(h.ctx, c.Effect.Key); err != nil || found {
+		t.Fatal("unexpected operation", err)
+	}
+	h.candidates(a, "fresh idle")
+	h.dispatch(a)
+	h.candidates(a, "completed")
+	if rt.stops != 1 || h.view().State.Outcome != "success" || len(h.view().Commands) != 0 {
+		t.Fatal("completion did not settle once", rt.stops, h.view().Commands)
+	}
+}
+
 func TestImplementationCIAfterDialog(t *testing.T) {
 	for _, state := range []domain.ActivityState{domain.ActivityBlocked, domain.ActivityWaitingInput} {
 		t.Run(string(state), func(t *testing.T) {
@@ -166,13 +238,16 @@ func (noReviewTargets) ListPRsBySession(context.Context, domain.SessionID) ([]do
 
 // Simulate a lost acknowledgement from the run store. The caller must
 // inspect this attempt, even if the returned error resembles a refusal.
-type uncertainReviewInsert struct{ core.Store }
+type uncertainReviewInsert struct {
+	*store.Store
+	err error
+}
 
 func (s uncertainReviewInsert) InsertReviewRun(ctx context.Context, run domain.ReviewRun) error {
 	if err := s.Store.InsertReviewRun(ctx, run); err != nil {
 		return err
 	}
-	return dispatch.ErrPaused
+	return s.err
 }
 
 func TestImplementationReviewHeadAdvanced(t *testing.T) { testReviewAdmission(t, "advanced") }
@@ -219,7 +294,7 @@ func testReviewAdmission(t *testing.T, scenario string) {
 	case "read error":
 		a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: clock})
 	case "uncertain insert":
-		bind(h.Store, uncertainReviewInsert{h.Store})
+		bind(h.Store, uncertainReviewInsert{h.Store, dispatch.ErrPaused})
 	}
 	h.dispatch(a)
 	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
@@ -344,7 +419,39 @@ func TestImplementationDirectProjectMember(t *testing.T) {
 	h.claim("ao.merge")
 }
 
+type failedCommentRead struct{ *store.Store }
+
+func (failedCommentRead) ListPRComments(context.Context, string) ([]domain.PullRequestComment, error) {
+	return nil, errors.New("temporary comment read failure")
+}
+
+type failedSignatureRead struct {
+	*store.Store
+	reads int
+}
+
+func (s *failedSignatureRead) GetPRLastNudgeSignature(ctx context.Context, url string) (string, error) {
+	s.reads++
+	if s.reads == 2 {
+		// Revalidation succeeded but sendOnce must load its dedup state too.
+		return "", errors.New("temporary signature read failure")
+	}
+	return s.Store.GetPRLastNudgeSignature(ctx, url)
+}
+
+type uncertainMessenger struct{ *reactionSink }
+
+func (r uncertainMessenger) Send(context.Context, domain.SessionID, string) error {
+	r.messages++
+	return errors.New("lost acknowledgement")
+}
+
 func TestImplementationCheckRead(t *testing.T) {
+	for _, scenario := range []string{"checks", "comments", "signatures", "uncertain send"} {
+		t.Run(scenario, func(t *testing.T) { testReactionAdmission(t, scenario) })
+	}
+}
+func testReactionAdmission(t *testing.T, scenario string) {
 	h := fixture(t, implementation, false)
 	h.start()
 	a := bindPanel(h, nil)
@@ -360,22 +467,43 @@ func TestImplementationCheckRead(t *testing.T) {
 		must(t, h.Sweep(h.ctx, nil))
 	}
 	capture("failed")
-	// Make only ListChecks fail in the isolated fixture. Upserting the
-	// same check preserves created_at, so repair it before the next poll.
-	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
-	must(t, err)
-	defer db.Close()
-	_, err = db.ExecContext(h.ctx, "UPDATE pr_checks SET created_at='invalid' WHERE pr_url=?", pr.URL)
-	must(t, err)
-	if _, err := h.Store.ListChecks(h.ctx, pr.URL); err == nil {
-		t.Fatal("check read unexpectedly succeeded")
+	repair := func() {}
+	switch scenario {
+	case "comments":
+		a.Lifecycle = lifecycle.New(failedCommentRead{h.Store}, sink)
+	case "signatures":
+		a.Lifecycle = lifecycle.New(&failedSignatureRead{Store: h.Store}, sink)
+	case "uncertain send":
+		a.Lifecycle = lifecycle.New(h.Store, uncertainMessenger{sink})
+		h.dispatch(a)
+		h.now = h.now.Add(lease + time.Second)
+		h.dispatch(a)
+		if sink.messages != 1 || len(h.view().Commands) != 1 {
+			t.Fatal("uncertain send was released or replayed")
+		}
+		return
+	case "checks":
+		// Make only ListChecks fail in the isolated fixture. Upserting the
+		// same check preserves created_at, so repair it before the next poll.
+		db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+		must(t, err)
+		defer db.Close()
+		_, err = db.ExecContext(h.ctx, "UPDATE pr_checks SET created_at='invalid' WHERE pr_url=?", pr.URL)
+		must(t, err)
+		if _, err := h.Store.ListChecks(h.ctx, pr.URL); err == nil {
+			t.Fatal("check read unexpectedly succeeded")
+		}
+		repair = func() {
+			_, err = db.ExecContext(h.ctx, "UPDATE pr_checks SET created_at=? WHERE pr_url=?", h.now, pr.URL)
+			must(t, err)
+		}
 	}
 	h.dispatch(a)
+	repair()
+	a.Lifecycle = lifecycle.New(h.Store, sink)
 	if sink.messages != 0 || len(h.view().Commands) != 0 {
 		t.Fatal("read failure held the lead")
 	}
-	_, err = db.ExecContext(h.ctx, "UPDATE pr_checks SET created_at=? WHERE pr_url=?", h.now, pr.URL)
-	must(t, err)
 	must(t, h.Sweep(h.ctx, a))
 	if sink.messages != 0 {
 		t.Fatal("retried before fresh evidence")

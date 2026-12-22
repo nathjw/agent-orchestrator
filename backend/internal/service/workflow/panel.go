@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -149,11 +148,12 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 		if _, err := a.check(ctx, c); err != nil {
 			return result(key, ErrStale)
 		}
-		if _, err := a.Review.ReserveWorkflowPass(ctx, c.Root, c.Effect.Key, m.URL, m.SHA, a.Panel.Roster); err != nil {
-			if errors.Is(err, core.ErrFeedbackOutstanding) || errors.Is(err, core.ErrWorkflowTargetUnavailable) {
-				return Result{NotAccepted: true, Failure: err.Error()}
+		out, err := a.Review.ReserveWorkflowPass(ctx, c.Root, c.Effect.Key, m.URL, m.SHA, a.Panel.Roster)
+		if err != nil {
+			if out.NotAccepted {
+				return refused(err)
 			}
-			return result(key, err)
+			return Result{Unknown: true, Failure: err.Error()}
 		}
 	}
 	pass := flow.Ref{Kind: "ReviewPass", ID: key, Fields: flow.Record{
