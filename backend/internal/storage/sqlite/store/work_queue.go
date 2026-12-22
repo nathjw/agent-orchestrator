@@ -222,10 +222,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 			if err != nil {
 				return err
 			}
-			items := []domain.WorkQueueItem{item}
-			err = loadWorkQueueRelations(ctx, q, items)
-			item = items[0]
-			return err
+			return loadWorkQueueItemRelations(ctx, q, &item)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -273,10 +270,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if err != nil {
 			return err
 		}
-		items := []domain.WorkQueueItem{item}
-		err = loadWorkQueueRelations(ctx, q, items)
-		item = items[0]
-		return err
+		return loadWorkQueueItemRelations(ctx, q, &item)
 	})
 	return item, err
 }
@@ -294,9 +288,8 @@ func (s *Store) GetWorkQueueItem(ctx context.Context, id string) (domain.WorkQue
 	if err != nil {
 		return item, false, err
 	}
-	items := []domain.WorkQueueItem{item}
-	err = loadWorkQueueRelations(ctx, s.qr, items)
-	return items[0], err == nil, err
+	err = loadWorkQueueItemRelations(ctx, s.qr, &item)
+	return item, err == nil, err
 }
 
 // WorkQueueItemForSession resolves the lead or an additional shared-checkout agent.
@@ -313,9 +306,8 @@ func (s *Store) WorkQueueItemForSession(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return item, false, err
 	}
-	items := []domain.WorkQueueItem{item}
-	err = loadWorkQueueRelations(ctx, s.qr, items)
-	return items[0], err == nil, err
+	err = loadWorkQueueItemRelations(ctx, s.qr, &item)
+	return item, err == nil, err
 }
 
 // ListWorkQueueItems returns a bounded project page, active/pending first.
@@ -425,6 +417,10 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			return err
 		}
 		if actor != "" {
+			// Return both directions of the graph at the saved revision.
+			if err := loadWorkQueueItemRelations(ctx, q, item); err != nil {
+				return err
+			}
 			return q.RecordWorkQueueDraftMutation(ctx, gen.RecordWorkQueueDraftMutationParams{ItemID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, Action: "edit", ActorSessionID: string(actor), CreatedAt: item.UpdatedAt})
 		}
 		return nil

@@ -10610,6 +10610,7 @@ export interface components {
             /** @enum {null|string} */
             category?: "feature" | "bug" | "chore" | "other" | null;
             clientRequestId: string;
+            dependencyIds?: string[];
             description: string;
             laneId?: string;
             title: string;
@@ -10661,6 +10662,8 @@ export interface components {
             attachments?: null | components["schemas"]["WorkQueueAttachmentInput"][];
             /** @enum {null|string} */
             category?: "feature" | "bug" | "chore" | "other" | null;
+            /** @description Replace all prerequisite item IDs. Omit to preserve or send [] to clear. */
+            dependencyIds?: string[];
             description?: null | string;
             laneId?: null | string;
             /** Format: int64 */

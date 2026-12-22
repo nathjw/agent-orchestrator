@@ -30335,6 +30335,11 @@ components:
         clientRequestId:
           maxLength: 64
           type: string
+        dependencyIds:
+          items:
+            type: string
+          maxItems: 1000
+          type: array
         description:
           maxLength: 102400
           type: string
@@ -30487,6 +30492,13 @@ components:
           type:
           - "null"
           - string
+        dependencyIds:
+          description: Replace all prerequisite item IDs. Omit to preserve or send
+            [] to clear.
+          items:
+            type: string
+          maxItems: 1000
+          type: array
         description:
           maxLength: 102400
           type:

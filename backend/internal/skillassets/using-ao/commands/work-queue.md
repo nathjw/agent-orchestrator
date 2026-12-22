@@ -27,6 +27,29 @@ Edits can supply `--title`, `--description` or `--description-file`, `--category
 Empty required content is rejected. Moving lanes appends the item to that lane;
 otherwise its identity and queue position are preserved.
 
+## Dependencies
+
+Use the item IDs returned by `raise` or `ao work-queue list`. This follow-up
+depends on the reconnect draft raised above.
+
+```sh
+ao work-queue raise --request-id plan-2 --title 'Test reconnect' --description 'Verify reconnection' --depends-on wq-plan-1
+```
+
+Repeat `--depends-on ITEM_ID` for each prerequisite, up to 1,000 distinct items
+from any lane in this project. Self-links and cycles are rejected. For an exact
+retry, keep the same IDs in the same order.
+
+On `edit`, supply the full replacement set with `--depends-on`. Omit the flag
+to preserve all links or use `--clear-dependencies` to remove them all. The two
+flags are mutually exclusive. The API uses `dependencyIds` and accepts `[]`
+to clear. A dependency edit reports `dependencyIds` in `changedFields`.
+
+Read and mutation responses include saved links in `item.dependencyIds` and
+`item.dependencies` when present. A person can review and change **Depends on**
+in the editor before approval. The queue waits for every prerequisite to succeed.
+A cancelled prerequisite keeps the item blocked.
+
 ## Attachments
 
 Use the exact `item.attachments[].path` reference from `read`, never a display

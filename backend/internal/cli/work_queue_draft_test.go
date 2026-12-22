@@ -77,6 +77,23 @@ func TestDraftCLIPartialEditFilesAndConflict(t *testing.T) {
 	if string(bodies[1]["description"]) != `"Full brief"` {
 		t.Fatal(bodies[1])
 	}
+	for _, flags := range [][]string{
+		{"--depends-on", "wq-a", "--clear-dependencies"},
+		{"--depends-on", "item"},
+		{"--depends-on", " "},
+		{"--depends-on", "wq-a,wq-b"},
+		{"--depends-on", strings.Repeat("x", 129)},
+	} {
+		if err := run(flags...); ExitCode(err) != 2 {
+			t.Fatal(flags, err)
+		}
+	}
+	if err := run("--depends-on", "wq-a", "--depends-on", "wq-b"); err != nil || string(bodies[2]["dependencyIds"]) != `["wq-a","wq-b"]` {
+		t.Fatal("replacement", err, bodies)
+	}
+	if err := run("--clear-dependencies"); err != nil || string(bodies[3]["dependencyIds"]) != "[]" {
+		t.Fatal("clear", err, bodies)
+	}
 	for _, tc := range []struct {
 		args    []string
 		paths   []string

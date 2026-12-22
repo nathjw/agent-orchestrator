@@ -64,7 +64,7 @@ func TestDraftHTTPStrictScopeAndDTO(t *testing.T) {
 			t.Fatal("header spoof reached service", w.Code)
 		}
 	}
-	for _, field := range []string{`"draft":false`, `"settings":{}`, `"callerSessionId":"agent"`, `"state":"pending"`, `"autoMerge":true`, `"title":null`, `"attachments":null`, `"category":null`, `"unknown":1`} {
+	for _, field := range []string{`"draft":false`, `"settings":{}`, `"callerSessionId":"agent"`, `"state":"pending"`, `"autoMerge":true`, `"title":null`, `"attachments":null`, `"category":null`, `"dependencyIds":null`, `"dependencyIds":"wq-a"`, `"dependencies":[]`, `"unknown":1`} {
 		w := call("PUT", path, `{"revision":7,`+field+`}`, true)
 		if w.Code != 400 || f.calls != 0 {
 			t.Fatal(field, w.Code, w.Body.String())
@@ -78,7 +78,13 @@ func TestDraftHTTPStrictScopeAndDTO(t *testing.T) {
 	if w := call("GET", path, "", true); w.Code != 200 || !strings.Contains(w.Body.String(), "full brief") {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := call("PUT", path, `{"revision":7,"title":"Changed"}`, true); w.Code != 200 || f.edit.Title == nil || *f.edit.Title != "Changed" || f.edit.Description != nil || f.edit.Attachments != nil {
+	if w := call("PUT", path, `{"revision":7,"title":"Changed"}`, true); w.Code != 200 || f.edit.Title == nil || *f.edit.Title != "Changed" || f.edit.Description != nil || f.edit.Attachments != nil || f.edit.DependencyIDs != nil {
+		t.Fatal(w.Code, f.edit)
+	}
+	if w := call("PUT", path, `{"revision":7,"dependencyIds":["wq-a"]}`, true); w.Code != 200 || len(f.edit.DependencyIDs) != 1 || f.edit.DependencyIDs[0] != "wq-a" {
+		t.Fatal(w.Code, f.edit)
+	}
+	if w := call("PUT", path, `{"revision":7,"dependencyIds":[]}`, true); w.Code != 200 || f.edit.DependencyIDs == nil || len(f.edit.DependencyIDs) != 0 {
 		t.Fatal(w.Code, f.edit)
 	}
 	if f.project != "p" || f.id != "item" || f.caller != "agent" {

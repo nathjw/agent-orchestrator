@@ -110,7 +110,7 @@ func TestManageDraftRejectsScopeActorsAndInvalidContent(t *testing.T) {
 		if _, err := s.ReadDraft(ctx, "p", item.ID, bad.ID); err == nil {
 			t.Fatal("read accepted bad actor")
 		}
-		if _, err := s.EditDraft(ctx, "p", item.ID, bad.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Bad")}); err == nil {
+		if _, err := s.EditDraft(ctx, "p", item.ID, bad.ID, AgentDraftEdit{Revision: item.Revision, DependencyIDs: []string{}}); err == nil {
 			t.Fatal("edit accepted bad actor")
 		}
 		if _, err := s.DeleteDraft(ctx, "p", item.ID, bad.ID, item.Revision); err == nil {
@@ -140,7 +140,7 @@ func TestManageDraftRejectsScopeActorsAndInvalidContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, revision := range []int64{item.Revision, human.Revision} {
-		if _, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: revision, Title: draftString("Overwrite")}); err == nil {
+		if _, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: revision, DependencyIDs: []string{}}); err == nil {
 			t.Fatal("non-draft edit accepted")
 		}
 		if _, err := s.DeleteDraft(ctx, "p", item.ID, actor.ID, revision); err == nil {
@@ -172,6 +172,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 				s.d.Attachments = attachmentstore.New(root)
 				parent := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
 				actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p", TaskParentID: parent.ID})
+				prerequisite := add(t, s, "prerequisite", view(t, s).Lanes[0].ID)
 				files := attachmentBytes("old.txt", "retain me")
 				item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "race", Description: "Brief", Attachments: &files})
 				if err != nil {
@@ -216,7 +217,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 				ctx := draftContext(t, actor.ID)
 				if action == "edit" {
 					newFiles := attachmentBytes("loser.txt", "must prune")
-					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Agent loses"), Attachments: &newFiles})
+					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Agent loses"), Attachments: &newFiles, DependencyIDs: []string{prerequisite.ID}})
 				} else {
 					_, err = s.DeleteDraft(ctx, "p", item.ID, actor.ID, item.Revision)
 				}
@@ -224,7 +225,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 					t.Fatal("race accepted")
 				}
 				current := read(t, s, item.ID)
-				if current.Title == "Agent loses" || !reflect.DeepEqual(current.Attachments, item.Attachments) {
+				if current.Title == "Agent loses" || len(current.DependencyIDs) != 0 || !reflect.DeepEqual(current.Attachments, item.Attachments) {
 					t.Fatal("human state overwritten", current)
 				}
 				assertQueueFiles(t, root, item.ID, item.Attachments[0].Path)

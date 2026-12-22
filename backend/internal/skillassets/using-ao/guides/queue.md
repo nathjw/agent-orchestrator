@@ -5,7 +5,13 @@
 `ao work-queue raise --request-id UNIQUE_ID --title TITLE --description TEXT`
 saves a draft for human approval. Use `--description-file FILE` for a long brief,
 `--attach FILE` for up to 8 attachments/10 MiB combined, and `--category` or `--lane`
-as needed. `ao work-queue list` lists lane IDs. Reuse IDs only for exact retries.
+as needed. Reuse request IDs only for exact retries.
+
+Use `ao work-queue list` to find lane and item IDs. Repeat `--depends-on ITEM_ID`
+on `raise` or `edit` for prerequisites in any lane of this project. On edit,
+the list replaces all prerequisites. Omit it to preserve them or use
+`--clear-dependencies` to remove them all. A person reviews **Depends on**
+before approval. Every prerequisite must succeed. Cancellation blocks admission.
 
 Read authorized drafts with `ao work-queue read ITEM`. Edit with
 `ao work-queue edit ITEM --revision REV --title TITLE` or `--description-file FILE`;

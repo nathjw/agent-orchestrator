@@ -49,6 +49,15 @@ func replaceWorkQueueDependencies(ctx context.Context, q *gen.Queries, item doma
 	return nil
 }
 
+func loadWorkQueueItemRelations(ctx context.Context, q *gen.Queries, item *domain.WorkQueueItem) error {
+	items := []domain.WorkQueueItem{*item}
+	if err := loadWorkQueueRelations(ctx, q, items); err != nil {
+		return err
+	}
+	*item = items[0]
+	return nil
+}
+
 // loadWorkQueueRelations uses one indexed batch query, including references to
 // completed history outside the bounded queue page.
 func loadWorkQueueRelations(ctx context.Context, q *gen.Queries, items []domain.WorkQueueItem) error {
