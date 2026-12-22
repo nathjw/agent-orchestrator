@@ -96,9 +96,17 @@ func (s ownedInputSessions) SpawnOrchestrator(ctx context.Context, _ domain.Proj
 
 func ownedInputFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *ownedInputDriver, domain.WorkQueueItem, domain.CoordinationWork) {
 	t.Helper()
+	return ownedInputFixtureWithSettings(t, settingsFixture())
+}
+
+func ownedInputFixtureWithSettings(t *testing.T, settings domain.WorkQueueSettings) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *ownedInputDriver, domain.WorkQueueItem, domain.CoordinationWork) {
+	t.Helper()
 	s, st, _ := fixture(t)
 	s.d.Notifications = notify.New(notify.Deps{Store: st})
-	i := add(t, s, "owned-input", view(t, s).Lanes[0].ID)
+	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "owned-input", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement owned-input", Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
 	start(t, s)
 	sweep(t, s, 3)
 	i = read(t, s, i.ID)

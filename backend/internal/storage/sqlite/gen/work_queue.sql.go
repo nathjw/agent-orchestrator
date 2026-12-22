@@ -665,6 +665,53 @@ func (q *Queries) InvalidateWorkQueueFollowupCancellation(ctx context.Context, a
 	return result.RowsAffected()
 }
 
+const latestWorkQueueHumanContinuation = `-- name: LatestWorkQueueHumanContinuation :one
+SELECT m.created_at, interrupted.completed_at, r.accepted_at, t.state, t.completed_at AS followup_ended_at
+FROM conversation_turns interrupted
+JOIN conversations c ON c.id = interrupted.conversation_id
+JOIN conversation_messages m ON m.conversation_id = c.id
+JOIN conversation_turns t ON t.id = m.turn_id AND t.conversation_id = c.id
+JOIN conversation_input_receipts r ON r.turn_id = t.id AND r.provider_turn_id = t.provider_turn_id
+WHERE interrupted.id = ?1 AND interrupted.state = 'interrupted'
+  AND interrupted.handled_by_session_id = ?2
+  AND interrupted.rolled_back_at IS NULL AND c.current_session_id = ?2
+  AND t.handled_by_session_id = ?2 AND t.id <> interrupted.id
+  AND t.branch_id = c.active_branch_id
+  AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
+  AND t.state IN ('running', 'completed', 'interrupted')
+  AND m.role = 'user'
+  AND (m.authored_by_user OR (m.origin = 'human' AND m.sender_session_id = ''))
+ORDER BY m.sequence DESC LIMIT 1
+`
+
+type LatestWorkQueueHumanContinuationParams struct {
+	TurnID string
+	LeadID domain.SessionID
+}
+
+type LatestWorkQueueHumanContinuationRow struct {
+	CreatedAt       time.Time
+	CompletedAt     sql.NullTime
+	AcceptedAt      time.Time
+	State           domain.TurnState
+	FollowupEndedAt sql.NullTime
+}
+
+// A person must send a new prompt after the interrupted turn ended. Use the
+// immutable message time (queue order can change) and actual provider receipt.
+func (q *Queries) LatestWorkQueueHumanContinuation(ctx context.Context, arg LatestWorkQueueHumanContinuationParams) (LatestWorkQueueHumanContinuationRow, error) {
+	row := q.db.QueryRowContext(ctx, latestWorkQueueHumanContinuation, arg.TurnID, arg.LeadID)
+	var i LatestWorkQueueHumanContinuationRow
+	err := row.Scan(
+		&i.CreatedAt,
+		&i.CompletedAt,
+		&i.AcceptedAt,
+		&i.State,
+		&i.FollowupEndedAt,
+	)
+	return i, err
+}
+
 const listActiveAndFailedWorkQueueItems = `-- name: ListActiveAndFailedWorkQueueItems :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id, parallelisable FROM work_queue_items
 WHERE work_queue_items.project_id=?1
