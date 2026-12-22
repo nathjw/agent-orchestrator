@@ -61,7 +61,10 @@ param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
 
     function Save-Asset($Assets, $Name) {
         $file = Join-Path $scratch $Name
-        Save-GitHubFile "/assets/$($Assets[$Name])" $file
+        $asset = $Assets[$Name]
+        Save-GitHubFile "/assets/$($asset.id)" $file
+        $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (!"sha256:$hash".Equals($asset.digest)) { throw "GitHub SHA-256 mismatch for $Name" }
         return $file
     }
 
@@ -104,6 +107,7 @@ param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
     function Find-Client {
         $releases = @{}
         foreach ($row in Get-Pages '') {
+            if (!$true.Equals($row['immutable'])) { continue }
             if ($row.draft -isnot [bool] -or $row.draft -or $row.tag_name -cnotmatch $tagPattern) { continue }
             $preview = $row.tag_name.Contains('-')
             if ($Version) {
@@ -122,7 +126,7 @@ param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
             foreach ($row in Get-Pages "/$($releases[$tag])/assets") {
                 if ($row.name -cnotmatch '^ao-client(-|\.json)') { continue }
                 if ($assets.ContainsKey($row.name) -or $row.state -cne 'uploaded') { throw 'Invalid GitHub asset.' }
-                $assets[$row.name] = $row.id
+                $assets[$row.name] = $row
             }
             if (!$assets.Count) { continue }
             if (!$assets.ContainsKey('ao-client.json')) {

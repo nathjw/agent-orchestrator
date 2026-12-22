@@ -3,7 +3,7 @@
 [First install and pairing](https://github.com/nathjw/agent-orchestrator#readme) · [Releases](https://github.com/nathjw/agent-orchestrator/releases) · [Host guide](https://github.com/nathjw/agent-orchestrator/blob/main/docs/operations.md)
 
 Use matching desktop, daemon and CLI builds. The daemon installer includes the CLI.
-The installers pick the latest compatible stable release.
+The installers pick the latest compatible immutable stable release. Earlier mutable releases cannot be selected. Public installs check GitHub’s release digests over HTTPS. Private bootstrap commands verify the signed release attestation with GitHub CLI.
 
 ## Update from the app
 
@@ -26,7 +26,7 @@ Replace `TAG` with the full release tag, including `v`.
 | Installer | Add |
 | --- | --- |
 | Windows desktop or daemon | `-Version TAG` after `public` or `gh` |
-| Bash, desktop or daemon | `--version TAG` before the final `)` |
+| Bash, desktop or daemon | `--version TAG` after the access option |
 
 Managed desktop installs refuse downgrades. Selecting a preview once keeps future updates on stable.
 
@@ -42,24 +42,40 @@ In-app updates leave the launcher in place.
 
 ### Private downloads
 
-Run `gh auth login --hostname github.com` with the OS keyring unlocked.
+Use a current GitHub CLI with `gh release verify-asset`. Run `gh auth login --hostname github.com` with the OS keyring unlocked.
 For reinstalls, match `access` in `~/.ao/client/install.json`. Use these commands for `gh`.
 
 **Windows x64 · PowerShell 7.4+**
 
 ```powershell
-$installer = gh api 'repos/nathjw/agent-orchestrator/contents/install-client.ps1?ref=main' -H 'Accept: application/vnd.github.raw+json' | Out-String
-& ([scriptblock]::Create($installer)) gh
+& {
+    $repo = 'github.com/nathjw/agent-orchestrator'
+    $file = New-TemporaryFile
+    try {
+        gh release download -R $repo -p install-client.ps1 -O $file.FullName --clobber
+        if ($LASTEXITCODE) { throw 'Installer download failed' }
+        gh release verify-asset -R $repo $file.FullName
+        if ($LASTEXITCODE) { throw 'Installer verification failed' }
+        & ([scriptblock]::Create([IO.File]::ReadAllText($file.FullName))) gh
+    } finally { $file.Delete() }
+}
 ```
 
 **Linux x64 or macOS · Bash**
 
 ```bash
-(set -o pipefail && gh api 'repos/nathjw/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- gh)
+(set -e
+repo=github.com/nathjw/agent-orchestrator
+dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
+gh release download -R "$repo" -p install-client.sh -D "$dir"
+gh release verify-asset -R "$repo" "$dir/install-client.sh"
+bash "$dir/install-client.sh" gh)
 ```
 
 ### Manual downloads
 
+For signed verification, follow the [release verification instructions](https://github.com/nathjw/agent-orchestrator/blob/main/docs/releases.md#verify-a-public-release).
 Download the [archive and its checksum](https://github.com/nathjw/agent-orchestrator/releases).
 Replace `FILE` with the archive’s base name. Verify before extracting the whole package.
 
@@ -97,13 +113,29 @@ Run as the service user on the host. Updates preserve the existing `ao-host.serv
 **Public update**
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public --update)
+python3 -I -c '
+import hashlib, json, os, subprocess, sys
+def get(path, accept):
+    return subprocess.check_output(["curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: "+accept, "https://api.github.com/repos/nathjw/agent-orchestrator/releases/"+path])
+r = json.loads(get("latest", "application/vnd.github+json"))
+if r.get("immutable") is not True: sys.exit("Expected an immutable GitHub release")
+a, = [a for a in r["assets"] if a["name"] == "install-daemon.sh" and a["state"] == "uploaded"]
+script = get("assets/"+str(int(a["id"])), "application/octet-stream")
+if a["digest"] != "sha256:"+hashlib.sha256(script).hexdigest(): sys.exit("Installer digest mismatch")
+os.execl("/bin/bash", "bash", "-c", script, "--", *sys.argv[1:])
+' --public --update
 ```
 
 **Private update** · Sign in with GitHub CLI on the host first.
 
 ```bash
-(set -o pipefail && gh api 'repos/nathjw/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --gh --update)
+(set -e
+repo=github.com/nathjw/agent-orchestrator
+dir=$(mktemp -d)
+trap 'rm -rf -- "$dir"' EXIT
+gh release download -R "$repo" -p install-daemon.sh -D "$dir"
+gh release verify-asset -R "$repo" "$dir/install-daemon.sh"
+bash "$dir/install-daemon.sh" --gh --update)
 ```
 
 - **Fresh install** — Omit `--update`. For an external supervisor, replace it with `--foreground` and run `~/.ao/local-host/ao daemon` under that supervisor.

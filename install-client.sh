@@ -88,8 +88,12 @@ class GitHub:
 
     def download(self, assets, name, directory):
         path = directory / name
+        asset_id, digest = assets[name]
         with path.open("wb") as stream:
-            self.get(f"/assets/{assets[name]}", stream)
+            self.get(f"/assets/{asset_id}", stream)
+        if name == FEED:
+            require(digest == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "GitHub feed digest mismatch")
         return path
 
 
@@ -131,7 +135,7 @@ def resolve(github, target, scratch, requested):
     releases = {}
     for row in github.pages(""):
         tag = row["tag_name"]
-        if row["draft"] is not False or not TAG.fullmatch(tag):
+        if row.get("immutable") is not True or row["draft"] is not False or not TAG.fullmatch(tag):
             continue
         if requested:
             if tag != requested:
@@ -147,7 +151,7 @@ def resolve(github, target, scratch, requested):
             name = row["name"]
             if name.startswith(("ao-client-", FEED)):
                 require(name not in assets and row["state"] == "uploaded", "Invalid GitHub asset")
-                assets[name] = github_id(row)
+                assets[name] = (github_id(row), row["digest"])
         if not assets:
             continue
         require(FEED in assets, "Incomplete client feed")
@@ -201,7 +205,7 @@ def unpack(github, feed, entry, assets, scratch):
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    require(digest.hexdigest() == entry["sha256"], "Client archive digest mismatch")
+    require(digest.hexdigest() == entry["sha256"] and assets[archive][1] == "sha256:" + entry["sha256"], "Client archive digest mismatch")
     stage = scratch / "extract"
     stage.mkdir()
     if archive.endswith(".zip"):

@@ -21,6 +21,11 @@ from release_feed import (COMPONENTS, LINUX_TARGETS, PUBLISHER, RUNNERS, TAG, TA
                           feed_name, feeds, verify_daemon_layout, verify_daemon_runtime, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
+INSTALLERS = ("install-client.sh", "install-client.ps1", "install-daemon.sh", "install-daemon.ps1")
+
+
+def tagged_installer(commit, name):
+    return run(["git", "-C", ROOT, "show", f"{commit}:{name}"], capture_output=True).stdout
 
 
 def run(args, **kwargs):
@@ -367,6 +372,12 @@ def verify(directory, tag, targets=None):
             actual = verify_feed((directory / name).read_bytes(), wanted["component"], tag)
             if actual != wanted:
                 raise ValueError("Feed differs from verified manifests")
+    if any((directory / name).exists() for name in INSTALLERS):
+        expected.update(INSTALLERS)
+        for name in INSTALLERS:
+            path = directory / name
+            if not path.is_file() or path.read_bytes() != tagged_installer(manifests[0]["sourceCommit"], name):
+                raise ValueError(f"Installer differs from tagged source: {name}")
     if set(p.name for p in directory.iterdir()) != expected:
         raise ValueError("Release directory contains unexpected or incomplete assets")
     return manifests
@@ -399,6 +410,13 @@ def publish(args):
     directory = args.directory.expanduser().resolve()
     manifests = verify(directory, args.tag, args.target)
     info = check_source(manifests, args.tag)
+    if set(args.target) == set(TARGETS):
+        for name in INSTALLERS:
+            path = directory / name
+            if args.command == "upload" and not path.exists():
+                path.write_bytes(tagged_installer(info["sourceCommit"], name))
+            if not path.is_file():
+                raise ValueError(f"Missing release installer: {name}")
     notes = f"Source: `{info['sourceCommit']}`\n\n"
     for feed in feeds(manifests):
         path = directory / feed_name(feed["component"])

@@ -408,12 +408,13 @@ class FeedGenerationTests(unittest.TestCase):
         release.publish(self.args)
         self.assertTrue((self.directory / "ao-daemon.json").is_file())
 
-    def test_full_matrix_feeds(self):
+    @patch.object(release, "tagged_installer", side_effect=lambda commit, name: (commit + name).encode())
+    def test_full_matrix_feeds(self, _installer):
         for target in release.TARGETS:
             artifact(self.directory, target)
         self.args.target = release.TARGETS
         release.publish(self.args)
-        self.assertEqual(len(list(self.directory.iterdir())), 3 * len(release.TARGETS) + len(COMPONENTS))
+        self.assertEqual(len(list(self.directory.iterdir())), 3 * len(release.TARGETS) + len(COMPONENTS) + len(release.INSTALLERS))
         for component in COMPONENTS:
             feed = json.loads((self.directory / f"ao-{component}.json").read_bytes())
             self.assertIn(f"Agent Orchestrator {component} {INFO['tag']}", feed["releaseNotes"])
@@ -423,6 +424,11 @@ class FeedGenerationTests(unittest.TestCase):
             if component != "client":
                 self.assertEqual(feed["schemaCompatibility"], INFO["schemaCompatibility"])
         release.verify(self.directory, INFO["tag"], release.TARGETS)
+        for name in release.INSTALLERS:
+            self.assertEqual((self.directory / name).read_bytes(), (INFO["sourceCommit"] + name).encode())
+        (self.directory / "install-client.sh").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Installer differs"):
+            release.publish(self.args)
 
     def test_upload_requires_correct_source_and_target_set(self):
         artifact(self.directory)

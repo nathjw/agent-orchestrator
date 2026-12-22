@@ -112,7 +112,11 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
 
     function Save-Asset($Assets, $Name) {
         if (!$Assets.ContainsKey($Name)) { throw "Missing release asset $Name" }
-        Save-GitHubFile "/assets/$($Assets[$Name])" (Join-Path $scratch $Name)
+        $file = Join-Path $scratch $Name
+        $asset = $Assets[$Name]
+        Save-GitHubFile "/assets/$($asset.id)" $file
+        $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (!"sha256:$hash".Equals($asset.digest)) { throw "GitHub SHA-256 mismatch for $Name" }
     }
 
     function Assert-Build($Info, $Tag) {
@@ -129,6 +133,7 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
         $releases = @{}
         foreach ($row in Get-Pages '') {
             $tag = $row.tag_name
+            if (!$true.Equals($row['immutable'])) { continue }
             if ($row.draft -isnot [bool] -or $row.draft -or $tag -isnot [string] -or $tag -cnotmatch $tagPattern) { continue }
             if ($Version) {
                 if ($tag -cne $Version) { continue }
@@ -143,7 +148,7 @@ set "AO_DAEMON_UPDATE_MODE=pinned"
             foreach ($row in Get-Pages "/$($releases[$tag])/assets") {
                 if ($row.name -cnotlike 'ao-daemon-*-windows-x64.*' -and $row.name -cne $feedName) { continue }
                 if ($assets.ContainsKey($row.name) -or $row.state -cne 'uploaded') { throw 'Invalid GitHub asset.' }
-                $assets[$row.name] = $row.id
+                $assets[$row.name] = $row
             }
             if (!$assets.ContainsKey($feedName)) { continue }
             Save-Asset $assets $feedName

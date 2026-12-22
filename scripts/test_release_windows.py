@@ -1,6 +1,7 @@
 """Offline Windows daemon installer tests. Never touch the user's login settings."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -21,10 +22,10 @@ class WindowsBootstrapTests(unittest.TestCase):
             self.assertEqual(feed["component"], "daemon-windows")
             release.write_json(folder / "ao-daemon-windows.json", feed)
             assets = []
-            routes = {"?per_page=100&page=1": [dict(tag_name=INFO["tag"], draft=False, prerelease=False, id=1)],
+            routes = {"?per_page=100&page=1": [dict(tag_name=INFO["tag"], draft=False, immutable=True, prerelease=False, id=1)],
                       "/1/assets?per_page=100&page=1": assets}
             for index, path in enumerate(folder.iterdir(), 10):
-                assets.append(dict(id=index, name=path.name, state="uploaded"))
+                assets.append(dict(id=index, name=path.name, state="uploaded", digest="sha256:" + release.digest(path)))
                 routes[f"/assets/{index}"] = path
             launches = []
 
@@ -135,16 +136,25 @@ class PowerShellDaemonTests(unittest.TestCase):
         bundle = artifact(self.home, "daemon-windows-x64")
         feed, = release.feeds([json.loads(next(self.home.glob("*.manifest.json")).read_bytes())])
         release.write_json(self.home / "ao-daemon-windows.json", feed)
-        assets = [dict(id=i, name=p.name, state="uploaded") for i, p in enumerate(self.home.iterdir(), 10)]
+        assets = [dict(id=i, name=p.name, state="uploaded", digest="sha256:" + release.digest(p)) for i, p in enumerate(self.home.iterdir(), 10)]
         release.write_json(self.home / "assets.json", assets)
         release.write_json(self.home / "releases.json",
-                           [dict(tag_name=INFO["tag"], draft=False, prerelease=False, id=1)])
+                           [dict(tag_name=INFO["tag"], draft=False, immutable=True, prerelease=False, id=1)])
         bundle.write_bytes(b"damaged")
-        command = next(line for line in (release.ROOT / "README.md").read_text(encoding="utf-8").splitlines()
-                       if "main/install-daemon.ps1" in line)
+        guide = (release.ROOT / "README.md").read_text(encoding="utf-8")
+        command = next(block for block in re.findall(r"```powershell\n(.*?)\n```", guide, re.S)
+                       if "install-daemon.ps1" in block)
+        command = command.replace("))) public", "))) public -Foreground")
         self.assert_rejected("""
-            function Invoke-RestMethod($Uri) { Get-Content -Raw -LiteralPath $env:BOOTSTRAP }
+            function Invoke-RestMethod($Uri) {
+                $hash = (Get-FileHash $env:BOOTSTRAP).Hash
+                return @{immutable=$true; assets=@(@{id=2;name='install-daemon.ps1';state='uploaded';digest="sha256:$hash"})}
+            }
             function Invoke-WebRequest($Uri, $Headers, $OutFile) {
+                if ($Uri -like '*/assets/2') {
+                    Copy-Item -LiteralPath $env:BOOTSTRAP -Destination $OutFile
+                    return
+                }
                 $base = 'https://api.github.com/repos/nathjw/agent-orchestrator/releases'
                 if ($Uri -eq "$($base)?per_page=100&page=1") { $file = 'releases.json' }
                 elseif ($Uri -eq "$base/1/assets?per_page=100&page=1") { $file = 'assets.json' }
@@ -154,7 +164,7 @@ class PowerShellDaemonTests(unittest.TestCase):
                 }
                 Copy-Item -LiteralPath $file -Destination $OutFile
             }
-        """ + command + " -Foreground", "SHA-256 mismatch")
+        """ + command, "SHA-256 mismatch")
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows installer")

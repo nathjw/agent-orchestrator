@@ -123,22 +123,29 @@ export async function resolveRelease(access: Access, target: string, current: st
 	const releases = new Map<string, number>();
 	for await (const row of source.pages("")) {
 		const tag = row.tag_name;
-		if (row.draft !== false || !validTag(tag) || tag.includes("-") || compareStable(tag, current) <= 0) continue;
+		if (row.immutable !== true || row.draft !== false || !validTag(tag) || tag.includes("-") || compareStable(tag, current) <= 0) continue;
 		check(row.prerelease === false && !releases.has(tag));
 		releases.set(tag, row.id);
 	}
 	for (const [tag, id] of [...releases].sort(([a], [b]) => compareStable(b, a))) {
 		const assets = new Map<string, number>();
+		const digests = new Map<string, string>();
 		for await (const row of source.pages(`/${id}/assets`)) {
 			if (!/^ao-client(-|\.json)/.test(row.name)) continue;
 			check(row.state === "uploaded" && !assets.has(row.name));
 			assets.set(row.name, row.id);
+			digests.set(row.name, row.digest);
 		}
 		if (!assets.size) continue;
 		const feed = assets.get("ao-client.json");
 		check(feed);
-		const release = parseFeed(await source.asset(feed), tag, target, assets);
-		if (release) return release;
+		const bytes = await source.asset(feed);
+		check(digests.get("ao-client.json") === "sha256:" + createHash("sha256").update(bytes).digest("hex"));
+		const release = parseFeed(bytes, tag, target, assets);
+		if (release) {
+			check(digests.get(release.entry.archive) === "sha256:" + release.entry.sha256);
+			return release;
+		}
 	}
 	return undefined;
 }

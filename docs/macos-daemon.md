@@ -13,13 +13,9 @@ Install your preferred provider CLI separately and sign in as the daemon user.
 
 ## Install a published release
 
-Run this in Terminal to download and start the latest compatible stable release
-without cloning the repository. For a preview, append `--version v1.2.3-rc.1` with the actual tag
-after `--public`. Use `--gh` in place of `--public` for authenticated downloads.
-
-```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
-```
+Use the [Mac and Linux service install command](../README.md#2-install-the-background-service).
+For a preview, append `--version v1.2.3-rc.1` with the actual tag after `--public`.
+For authenticated downloads use the [private install command](release-install.md#linux-daemon) without `--update`.
 
 The installer uses `~/.ao/local-host`. Run without sudo from a logged-in Mac
 desktop session. A per-user LaunchAgent starts now and at login. Closing the

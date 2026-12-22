@@ -103,10 +103,10 @@ int main(int argc, char **argv) {
         feed, = release.feeds(manifests)
         release.write_json(bundle.parent / "ao-daemon-macos.json", feed)
         assets = []
-        routes = {"?per_page=100&page=1": [dict(tag_name=tag, draft=False, prerelease=False, id=1)],
+        routes = {"?per_page=100&page=1": [dict(tag_name=tag, draft=False, immutable=True, prerelease=False, id=1)],
                   "/1/assets?per_page=100&page=1": assets}
         for index, path in enumerate(sorted(bundle.parent.iterdir()), 10):
-            assets.append(dict(id=index, name=path.name, state="uploaded"))
+            assets.append(dict(id=index, name=path.name, state="uploaded", digest="sha256:" + release.digest(path)))
             routes[f"/assets/{index}"] = str(path)
         release.write_json(self.home / "routes", routes)
         return bundle

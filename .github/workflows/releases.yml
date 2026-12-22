@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New tag on the selected branch (v1.2.3 or v1.2.3-rc.1 for a preview)
+        description: New tag on protected main (v1.2.3 or v1.2.3-rc.1 for a preview)
         required: true
         type: string
 
@@ -24,17 +24,30 @@ env:
 jobs:
   prepare:
     name: ${{ github.event_name == 'workflow_dispatch' && 'Create version tag' || 'Validate pushed tag' }}
-    if: github.repository == 'nathjw/agent-orchestrator' && !github.event.deleted
+    if: >-
+      github.repository == 'nathjw/agent-orchestrator' && !github.event.deleted && github.ref_protected &&
+      (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    environment: release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
+      - name: Require deployment restrictions on the release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" |
+            jq -e '.deployment_branch_policy | .custom_branch_policies or .protected_branches' >/dev/null
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: refs/heads/main
           persist-credentials: false
+          fetch-depth: 0
+      - name: Require the selected commit to be on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA^{commit}" HEAD
       - id: targets
         name: Validate tag and select all platforms
         run: |
@@ -62,7 +75,7 @@ jobs:
     name: Build and test ${{ matrix.target }}
     needs: prepare
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -104,21 +117,32 @@ jobs:
       - name: Smoke native daemon installer and device pairing
         if: startsWith(matrix.target, 'daemon-macos-') || matrix.target == 'daemon-windows-x64'
         run: python scripts/releases/smoke-native.py "$RUNNER_TEMP"/release/*.tar.gz
-      - name: Upload verified files to the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP"/release/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   publish:
     name: Publish GitHub release
     needs: build
+    environment: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
+      id-token: write
+      attestations: write
     steps:
+      - name: Require deployment restrictions on the release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" |
+            jq -e '.deployment_branch_policy | .custom_branch_policies or .protected_branches' >/dev/null
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           # Keep the publisher separate from the branch being packaged.
@@ -128,12 +152,38 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - name: Verify all draft assets, add installer feeds and publish once
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: Verify builds and stage tagged installers and feeds
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
         run: |
-          gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" --dir "$RUNNER_TEMP/release" --pattern "ao-*-$RELEASE_TAG-*"
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets all)
           python scripts/release.py upload "${args[@]}"
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+      - name: Verify signed provenance for every release file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          for file in "$RUNNER_TEMP/release"/*; do
+            gh attestation verify "$file" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/releases.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+      - name: Recheck the draft and publish the attested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets all)
           python scripts/release.py publish "${args[@]}"
+          gh release verify "$RELEASE_TAG" --repo "$RELEASE_REPO"

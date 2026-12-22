@@ -78,14 +78,19 @@ func TestResolveHighestCompatibleStable(t *testing.T) {
 	newer.APICompatibility.Min = 2
 	newer.APICompatibility.Max = 2
 	archive := feed.Targets[0].Archive
-	assets := []asset{{1, feedName, "uploaded"}, {2, archive, "uploaded"}, {3, archive + ".sha256", "uploaded"}, {4, strings.TrimSuffix(archive, ".tar.gz") + ".manifest.json", "uploaded"}}
+	feedDigest := func(f Feed) string {
+		raw, err := json.Marshal(f)
+		require.NoError(t, err)
+		return fmt.Sprintf("sha256:%x", sha256.Sum256(append(raw, '\n')))
+	}
+	assets := []asset{{1, feedName, "uploaded", feedDigest(feed)}, {2, archive, "uploaded", "sha256:" + feed.Targets[0].SHA256}, {3, archive + ".sha256", "uploaded", ""}, {4, strings.TrimSuffix(archive, ".tar.gz") + ".manifest.json", "uploaded", ""}}
 	fetch := func(_ context.Context, path string, _ bool, w io.Writer) error {
 		switch path {
 		case "?per_page=100&page=1":
-			_, err := io.WriteString(w, `[{"id":1,"tag_name":"v1.9.0","draft":false,"prerelease":false},{"id":2,"tag_name":"v1.10.0","draft":false,"prerelease":false},{"id":3,"tag_name":"v2.0.0","draft":false,"prerelease":false},{"id":4,"tag_name":"v4.0.0","draft":true,"prerelease":false},{"id":5,"tag_name":"v3.0.0-rc.1","draft":false,"prerelease":true}]`)
+			_, err := io.WriteString(w, `[{"id":1,"tag_name":"v1.9.0","draft":false,"immutable":true,"prerelease":false},{"id":2,"tag_name":"v1.10.0","draft":false,"immutable":true,"prerelease":false},{"id":3,"tag_name":"v2.0.0","draft":false,"immutable":true,"prerelease":false},{"id":4,"tag_name":"v4.0.0","draft":true,"prerelease":false},{"id":5,"tag_name":"v3.0.0-rc.1","draft":false,"immutable":true,"prerelease":true}]`)
 			return err
 		case "/3/assets?per_page=100&page=1":
-			return json.NewEncoder(w).Encode([]asset{{5, feedName, "uploaded"}})
+			return json.NewEncoder(w).Encode([]asset{{5, feedName, "uploaded", feedDigest(newer)}})
 		case "/assets/5":
 			return json.NewEncoder(w).Encode(newer)
 		case "/2/assets?per_page=100&page=1":
@@ -99,6 +104,13 @@ func TestResolveHighestCompatibleStable(t *testing.T) {
 	sel, err := resolve(t.Context(), fetch)
 	require.NoError(t, err)
 	require.Equal(t, feed.Tag, sel.offer.Tag)
+	for i := range 2 {
+		expected := assets[i].Digest
+		assets[i].Digest = ""
+		_, err = resolve(t.Context(), fetch)
+		require.ErrorIs(t, err, ErrInvalid)
+		assets[i].Digest = expected
+	}
 	assets = assets[:3]
 	_, err = resolve(t.Context(), fetch)
 	require.ErrorIs(t, err, ErrInvalid)
@@ -139,13 +151,13 @@ else:
 	for i, name := range []string{feedName, o.archive(), o.archive() + ".sha256", o.stem() + ".manifest.json"} {
 		data, err := os.ReadFile(filepath.Join(dir, o.Tag, name))
 		require.NoError(t, err)
-		assets = append(assets, asset{int64(i + 1), name, "uploaded"})
+		assets = append(assets, asset{int64(i + 1), name, "uploaded", fmt.Sprintf("sha256:%x", sha256.Sum256(data))})
 		files[fmt.Sprintf("/assets/%d", i+1)] = data
 	}
 	fetch := func(_ context.Context, path string, _ bool, w io.Writer) error {
 		switch path {
 		case "?per_page=100&page=1":
-			_, err := io.WriteString(w, `[{"id":1,"tag_name":"v1.10.0","draft":false,"prerelease":false}]`)
+			_, err := io.WriteString(w, `[{"id":1,"tag_name":"v1.10.0","draft":false,"immutable":true,"prerelease":false}]`)
 			return err
 		case "/1/assets?per_page=100&page=1":
 			return json.NewEncoder(w).Encode(assets)

@@ -1,17 +1,24 @@
 # Release the client and daemon
 
+## Configure GitHub once
+
+- Enable **Settings → General → Releases → Enable release immutability**. Check that the repository plan supports artifact attestations.
+- Protect `main` and `v*` tags with active rulesets. Limit tag creation to trusted publishers, including the release workflow, and prevent updates and deletion. Restrict changes to release workflows.
+- Create the `release` environment under **Settings → Environments**. Allow the `main` branch and `v*` tags as separate rules. Require a trusted reviewer for deployment. Check the commit before approving tag creation and publication.
+
+Publish a new stable version with the installers before using the README commands or the new Sandbox integration. Existing mutable releases are ineligible. A preview alone will not update GitHub’s latest stable release.
+
 ## From GitHub
 
 1. Open [Tag and release client and daemon](https://github.com/nathjw/agent-orchestrator/actions/workflows/releases.yml) and click **Run workflow**.
-2. Select `main` or a branch containing this workflow. Enter an unused version tag.
-   Use `v1.0.0` for a stable release or `v1.0.0-rc.1` to test a branch without updating stable users.
-   **The tag determines the channel, even on a branch.**
+2. Select protected `main` and enter an unused version tag.
+   Use `v1.0.0` for a stable release or `v1.0.0-rc.1` for a preview.
 3. Click **Run workflow**. It creates the tag at the selected commit and continues
    automatically to **Build and test** for each platform, then **Publish GitHub release**.
 
 ## From Git
 
-Alternatively, tag the commit you want to ship and push only that tag.
+Alternatively, push a protected tag for a commit on `main`. The workflow checks ancestry before preparing the draft.
 
 ```sh
 git tag v1.0.0 HEAD
@@ -25,9 +32,11 @@ Pull requests build temporary [Windows](windows-daemon.md) and [Mac](macos-daemo
 
 ## What gets published
 
-Each platform uploads its tested files directly to a draft, avoiding duplicate
-storage in Actions. Once all nine platform jobs pass, the publisher verifies the archives
-against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
+Each read-only build passes its tested files to the publisher via a one-day Actions artifact.
+Once all nine jobs pass, the publisher verifies the archives against the tag and adds
+the installer feeds and the tagged client and daemon scripts for Bash and PowerShell.
+Only this job can attest the complete set. It verifies the signed provenance of each file
+against the workflow, ref and source commit, checks GitHub draft digests and publishes the
 [release](https://github.com/nathjw/agent-orchestrator/releases).
 Both components ship with the license and upstream acknowledgements. Desktop
 archives include notices for bundled JavaScript, fonts and agent artwork
@@ -35,12 +44,23 @@ under `licenses/`.
 Each archive has a SHA-256 file and build manifest. `ao-client.json`, `ao-daemon.json` (Linux x64),
 `ao-daemon-linux-arm64.json` (Linux ARM64), `ao-daemon-windows.json` (Windows) and
 `ao-daemon-macos.json` (Mac) list the exact files, sizes, hashes and compatibility for updaters.
-Downloads rely on GitHub repository access and HTTPS. Checksums detect corruption.
+Public installs and managed updates rely on GitHub’s HTTPS release API. They require immutable releases and check feed and archive digests before installation. They do not perform local Sigstore verification. The private bootstrap commands also verify the signed release attestation.
+
+The final workflow step verifies the signed release after publication. If it fails,
+check whether the release is already public before retrying. Use a new version to
+correct a published release.
 
 For a transient failure use **Re-run failed jobs** on the original run.
 For changed code or conflicting assets, use a new tag. Never move an existing tag.
 
 ## Verify a public release
+
+With a current GitHub CLI, substitute the actual tag and downloaded filename to verify both the GitHub release and the build workflow.
+
+```sh
+gh release verify-asset v1.2.3 install-client.sh -R nathjw/agent-orchestrator
+gh attestation verify install-client.sh -R nathjw/agent-orchestrator --signer-workflow nathjw/agent-orchestrator/.github/workflows/releases.yml
+```
 
 On a clean machine without GitHub CLI credentials, follow the README to install
 both components. Check the app name and icon, pair a test host, start a task
