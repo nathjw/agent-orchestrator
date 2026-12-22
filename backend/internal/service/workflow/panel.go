@@ -121,7 +121,13 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 	target := b.fact.Check
 	key := core.WorkflowPrefix + c.Effect.Key
 	m, err := a.Panel.Materials(ctx, key, target)
-	if err != nil || m.URL != target.PRURL || m.SHA != target.HeadSHA || m.Source == "" || m.Diff.Session != c.Root || len(m.Diff.Content) == 0 {
+	if err != nil {
+		if c.Reconcile {
+			return Result{Unknown: true}
+		}
+		return refused(err)
+	}
+	if m.URL != target.PRURL || m.SHA != target.HeadSHA || m.Source == "" || m.Diff.Session != c.Root || len(m.Diff.Content) == 0 {
 		return result(key, ErrStale)
 	}
 	if c.Reconcile {
@@ -135,7 +141,7 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 		}
 		fresh, err := a.Auto.Collect(ctx, c.Root)
 		if err != nil {
-			return result(key, err)
+			return refused(err)
 		}
 		if !slices.ContainsFunc(fresh.ReviewEvidence(b.state.Subjects, true), func(f flow.Fact) bool { return f.Check.OK() && f.Key() == c.Effect.Occurrence }) {
 			return Result{NotAccepted: true, Failure: core.ErrWorkflowTargetUnavailable.Error()}

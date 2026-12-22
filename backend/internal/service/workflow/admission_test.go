@@ -2,11 +2,14 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
@@ -149,7 +152,36 @@ func (p advancingPRs) ListPRsBySession(ctx context.Context, id domain.SessionID)
 	return prs, err
 }
 
-func TestImplementationReviewHeadAdvanced(t *testing.T) {
+type failedReviewRead struct{ autoreview.Store }
+
+func (failedReviewRead) ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error) {
+	return nil, errors.New("temporary PR read failure")
+}
+
+type noReviewTargets struct{}
+
+func (noReviewTargets) ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error) {
+	return nil, nil
+}
+
+// Simulate a lost acknowledgement from the run store. The caller must
+// inspect this attempt, even if the returned error resembles a refusal.
+type uncertainReviewInsert struct{ core.Store }
+
+func (s uncertainReviewInsert) InsertReviewRun(ctx context.Context, run domain.ReviewRun) error {
+	if err := s.Store.InsertReviewRun(ctx, run); err != nil {
+		return err
+	}
+	return dispatch.ErrPaused
+}
+
+func TestImplementationReviewHeadAdvanced(t *testing.T) { testReviewAdmission(t, "advanced") }
+func TestImplementationReviewRefusal(t *testing.T) {
+	for _, scenario := range []string{"last PR removed", "paused gate", "read error", "uncertain insert"} {
+		t.Run(scenario, func(t *testing.T) { testReviewAdmission(t, scenario) })
+	}
+}
+func testReviewAdmission(t *testing.T, scenario string) {
 	h := fixture(t, implementation, false)
 	h.now = h.now.Add(time.Minute)
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
@@ -165,21 +197,61 @@ func TestImplementationReviewHeadAdvanced(t *testing.T) {
 	a := bindPanel(h, nil)
 	launcher := &nativeLauncher{}
 	clock := func() time.Time { return h.now }
-	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, PRs: advancingPRs{h}, Projects: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
-	a.Review = reviews.New(engine, h.Store)
-	a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
+	bind := func(prs core.PRs, store core.Store) {
+		engine := core.New(core.Deps{Store: store, Sessions: h.Store, PRs: prs, Projects: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
+		a.Review = reviews.New(engine, h.Store)
+		a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
+	}
+	bind(h.Store, h.Store)
 	h.candidates(a, "A")
+	want := "A"
+	switch scenario {
+	case "advanced":
+		want = "B"
+		bind(advancingPRs{h}, h.Store)
+	case "last PR removed":
+		bind(noReviewTargets{}, h.Store)
+	case "paused gate":
+		a.Review.DispatchGate = &dispatch.Gate{}
+		if !a.Review.DispatchGate.Pause() {
+			t.Fatal("gate unavailable")
+		}
+	case "read error":
+		a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: clock})
+	case "uncertain insert":
+		bind(h.Store, uncertainReviewInsert{h.Store})
+	}
 	h.dispatch(a)
 	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)
+	if scenario == "uncertain insert" {
+		if len(runs) != 1 || len(h.view().Commands) != 1 || h.view().Commands[0].Status != "claimed" {
+			t.Fatal("uncertain insert released for retry")
+		}
+		h.now = h.now.Add(lease + time.Second)
+		h.dispatch(a)
+		if len(h.view().Commands) != 0 || launcher.launches != 0 {
+			t.Fatal("inspection replayed initial launch")
+		}
+		return
+	}
 	if len(runs) != 0 || len(h.view().Commands) != 0 || launcher.launches != 0 {
 		t.Fatal("stale review retained reservation")
 	}
-	h.candidates(a, "B")
+	if scenario == "paused gate" {
+		a.Review.DispatchGate.Resume()
+	} else {
+		bind(h.Store, h.Store)
+	}
+	must(t, h.Sweep(h.ctx, a))
+	if launcher.launches != 0 {
+		t.Fatal("retried without fresh evidence")
+	}
+	h.candidates(a, "refresh")
 	h.dispatch(a)
 	runs, err = h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)
-	if len(runs) != 1 || runs[0].TargetSHA != "B" || launcher.launches != 1 {
+	if len(runs) != 1 || runs[0].TargetSHA != want || launcher.launches != 1 {
 		t.Fatal("replacement head not launched once")
 	}
 }
@@ -270,4 +342,47 @@ func TestImplementationDirectProjectMember(t *testing.T) {
 	must(t, err)
 	h.candidates(a, "idle")
 	h.claim("ao.merge")
+}
+
+func TestImplementationCheckRead(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	a := bindPanel(h, nil)
+	sink := &reactionSink{}
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	_, err := h.Store.SetSessionAutoInjectCI(h.ctx, h.id.Root, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/o/a/pull/1", HeadSHA: "A", CI: domain.CIFailing, UpdatedAt: h.now}
+	checks := []domain.PullRequestCheck{{Name: "test", Status: domain.PRCheckFailed, CommitHash: "A", URL: "run/1"}}
+	capture := func(source string) {
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, nil, ports.ReviewWritePreserve))
+		must(t, a.CaptureSCM(h.ctx, source, scm.RecordedObservation(pr, checks)))
+		must(t, h.Sweep(h.ctx, nil))
+	}
+	capture("failed")
+	// Make only ListChecks fail in the isolated fixture. Upserting the
+	// same check preserves created_at, so repair it before the next poll.
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+	must(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(h.ctx, "UPDATE pr_checks SET created_at='invalid' WHERE pr_url=?", pr.URL)
+	must(t, err)
+	if _, err := h.Store.ListChecks(h.ctx, pr.URL); err == nil {
+		t.Fatal("check read unexpectedly succeeded")
+	}
+	h.dispatch(a)
+	if sink.messages != 0 || len(h.view().Commands) != 0 {
+		t.Fatal("read failure held the lead")
+	}
+	_, err = db.ExecContext(h.ctx, "UPDATE pr_checks SET created_at=? WHERE pr_url=?", h.now, pr.URL)
+	must(t, err)
+	must(t, h.Sweep(h.ctx, a))
+	if sink.messages != 0 {
+		t.Fatal("retried before fresh evidence")
+	}
+	capture("refresh")
+	h.dispatch(a)
+	if sink.messages != 1 || len(h.view().Commands) != 0 {
+		t.Fatal("expected one delivery")
+	}
 }

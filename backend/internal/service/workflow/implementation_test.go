@@ -79,7 +79,7 @@ func (h *harness) dispatch(a *Implementation) {
 }
 
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
+	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "read error", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.now = h.now.Add(2 * time.Minute)
@@ -194,7 +194,10 @@ func TestImplementationPanel(t *testing.T) {
 				must(t, err)
 				h.observe(o)
 			}
-			if blocked {
+			if scenario == "read error" {
+				a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: func() time.Time { return h.now }})
+			}
+			if blocked || scenario == "read error" {
 				h.dispatch(a)
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
@@ -202,13 +205,14 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal("refused reservation retained a command or pass")
 				}
 				blocked = false
+				a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: func() time.Time { return h.now }})
 				must(t, h.Sweep(h.ctx, a))
 				current, err := a.Candidates(h.ctx, h.view(), "feedback cleared")
 				must(t, err)
 				h.observe(current)
 			}
 			h.dispatch(a)
-			if scenario == "feedback blocked" || scenario == "draft" || strings.HasPrefix(scenario, "partial") {
+			if scenario == "feedback blocked" || scenario == "read error" || scenario == "draft" || strings.HasPrefix(scenario, "partial") {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				if len(runs) != 1 || runs[0].TargetSHA != "A" {

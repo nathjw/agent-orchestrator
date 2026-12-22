@@ -648,21 +648,23 @@ func (s *Service) triggerWithOptions(
 	workerID domain.SessionID,
 	opts reviewcore.TriggerOptions,
 ) (reviewcore.TriggerResult, error) {
+	// No engine call has happened on any of these admission exits.
+	refused := reviewcore.TriggerResult{NotAccepted: opts.Expected != nil}
 	if !s.DispatchGate.Enter() {
-		return reviewcore.TriggerResult{}, dispatch.ErrPaused
+		return refused, dispatch.ErrPaused
 	}
 	defer s.DispatchGate.Leave()
 	harness, config := opts.Harness, opts.Config
 	if err := config.Validate(); err != nil {
 		err = fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)
-		return reviewcore.TriggerResult{}, err
+		return refused, err
 	}
 	usesCodex := s.codexReviewUsesCodex(ctx, workerID, harness)
 	if !usesCodex && s.engine != nil {
 		var err error
 		usesCodex, err = s.engine.AdditionalReviewersUseCodex(ctx, workerID)
 		if err != nil {
-			return reviewcore.TriggerResult{}, err
+			return refused, err
 		}
 	}
 	var release func()
@@ -670,7 +672,7 @@ func (s *Service) triggerWithOptions(
 		var err error
 		release, err = s.codexOperationGate.AcquireSharedWait(ctx)
 		if err != nil {
-			return reviewcore.TriggerResult{}, err
+			return refused, err
 		}
 		defer release()
 	}

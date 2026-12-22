@@ -42,6 +42,7 @@ go build ./... && go vet ./...
 | `TestImplementationOverlappingFeedback`, `TestImplementationNativePanelRecovery` | A deferred receipt followed by a larger batch, and recovery after synthesis with no new targets |
 | `TestImplementationCompletionAdmission`, `TestImplementationDirectProjectMember` | Outstanding coordination work, admitted shutdown recovery and project child activity |
 | `TestImplementationCIAfterDialog`, `TestImplementationReviewHeadAdvanced`, `TestImplementationSupervisorReceipt` | Dialogs after CI selection, a locked review read of a replacement head and restart after scheduling a queue notice |
+| `TestRecoveryStaleCommitReleasesTask`, `TestImplementationReviewRefusal`, `TestImplementationCheckRead` | Terminal shutdown failures across restart, refusal before review creation, uncertain inserts and a transient CI read failure |
 | `TestImplementationMergeOne`, `TestImplementationQueueMergeOne`, `TestImplementationVerifiedOffer`, `TestImplementationSettlement` | Late revocation at the callback, one verified receipt, independent lifecycle shutdown |
 
 ## Wiring for increment 05
@@ -98,8 +99,12 @@ go build ./... && go vet ./...
    For a supervisor notice, inspect the pinned boundary, queue item and
    recipient using `SessionRuntime.AttentionScheduled`. Scheduling does
    not prove receipt by the orchestrator. For task shutdown, look up the
-   request and resume any admitted operation by ID.
+   request and resume only a matching nonterminal operation by ID. Record
+   terminal failures and refresh eligibility after a stale closure.
    For proven pre-dispatch refusals, refresh the fact before retrying.
+   Native review reports `TriggerResult.NotAccepted` while admission can
+   still prove no run creation or panel launch began. Preserve uncertainty
+   after dispatch even if the error also occurs during admission.
    Observe again when the caller input gate opens. Only a pending queue
    brief may retry on its bound request. Inspect dispatching Chat work by
    delivery ID and never resend uncertain input.

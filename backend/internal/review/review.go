@@ -213,6 +213,9 @@ func (e *Engine) waitForChatRecovery(ctx stdctx.Context) error {
 // reviewer pane's handle so the UI can attach its terminal, and whether a new
 // pass was started (false when an existing run for the same commit was reused).
 type TriggerResult struct {
+	// NotAccepted is proof that a workflow batch failed before run
+	// creation or panel dispatch. A missing run ID alone is inconclusive.
+	NotAccepted      bool `json:"-"`
 	Run              domain.ReviewRun
 	ReviewerHandleID string
 	Created          bool
@@ -312,7 +315,17 @@ type TriggerOptions struct {
 // this pass under it without editing project config, so picking a reviewer for
 // one session cannot change what any other session in the project runs. The
 // harness-change path below already handles the swap by respawning the pane.
-func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (TriggerResult, error) {
+func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (out TriggerResult, triggerErr error) {
+	// Classify admission failures at their source. The same errors can
+	// also surface after a run insert or a synthesis launch.
+	started := false
+	if opts.Expected != nil {
+		defer func() {
+			if triggerErr != nil && !started {
+				out.NotAccepted = true
+			}
+		}()
+	}
 	if opts.RequestedReview != nil && !domain.PRReviewWorkflowEnabled {
 		return TriggerResult{}, fmt.Errorf("%w: PR Review is temporarily disabled", ErrInvalid)
 	}
@@ -454,6 +467,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if !ok || root.SessionID != workerID {
 				return TriggerResult{}, ErrInvalid
 			}
+			started = true
 			if err := e.advanceReviewPanel(ctx, store, root); err != nil {
 				return TriggerResult{}, err
 			}
@@ -689,6 +703,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
+	// From this point creation may be partial or a prior run restarted.
+	started = true
 	var created []domain.ReviewRun
 	type staleSupersede struct {
 		prURL     string

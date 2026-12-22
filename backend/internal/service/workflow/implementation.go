@@ -162,6 +162,11 @@ func (a *Implementation) check(ctx context.Context, c Claim) (b admission, err e
 	return
 }
 
+// refused is only for failures known to precede the selected effect.
+func refused(err error) Result {
+	return Result{NotAccepted: true, Failure: err.Error()}
+}
+
 func result(key string, err error) Result {
 	if err == nil {
 		return Result{Value: flow.Ref{Kind: "Receipt", ID: key}}
@@ -190,19 +195,19 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		}
 		s, err := a.Auto.Collect(ctx, c.Root)
 		if err != nil {
-			return result(e.Key, err)
+			return refused(err)
 		}
 		evidence := s.ReviewEvidence(b.state.Subjects, false)[0]
 		if !s.Decision.ShouldTrigger() || evidence.Key() != e.Occurrence || evidence.Check.Evidence != e.SourceEvidence {
-			return Result{NotAccepted: true, Failure: ErrStale.Error()}
+			return refused(ErrStale)
 		}
 		batch := core.AutoBatch{EffectKey: e.Key, PanelBatchID: e.SourceEvidence, Heads: map[string]string{}, ReconcileOnly: len(s.Decision.Targets) == 0}
 		for _, t := range s.Decision.Targets {
 			batch.Heads[t.URL] = t.SHA
 		}
 		out, err := a.Review.TriggerBatch(ctx, c.Root, s.Harness, batch)
-		if errors.Is(err, core.ErrFeedbackOutstanding) || errors.Is(err, core.ErrAutoBatchChanged) {
-			return Result{NotAccepted: true, Failure: err.Error()}
+		if err != nil && out.NotAccepted {
+			return refused(err)
 		}
 		if err == nil && out.SkipReason != "" && !batch.ReconcileOnly {
 			return Result{NotAccepted: true, Failure: out.SkipReason}
@@ -214,16 +219,19 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		}
 		db := a.Coordinator.Store
 		pr, found, err := db.GetPR(ctx, b.fact.Check.PRURL)
-		if err != nil || !found {
-			return result(e.Key, ErrStale)
+		if err != nil {
+			return refused(err)
+		}
+		if !found {
+			return refused(ErrStale)
 		}
 		checks, err := db.ListChecks(ctx, pr.URL)
 		if err != nil {
-			return result(e.Key, err)
+			return refused(err)
 		}
 		err = a.Lifecycle.SendReaction(ctx, c.Root, scm.RecordedObservation(pr, checks), b.fact)
 		if errors.Is(err, lifecycle.ErrReactionDeferred) {
-			return Result{NotAccepted: true, Failure: err.Error()}
+			return refused(err)
 		}
 		return result(e.Key, err)
 	case "ao.merge":
@@ -232,7 +240,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		}
 		err := a.Merge.MergeOne(ctx, b.item, b.row.Generation, b.fact.Check, func(ctx context.Context) error { _, err := a.check(ctx, c); return err })
 		if errors.Is(err, workqueue.ErrMergeNotSubmitted) {
-			return Result{NotAccepted: true, Failure: err.Error()}
+			return refused(err)
 		}
 		return result(e.Key, err)
 	case "ao.notifySupervisor":
@@ -241,7 +249,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		}
 		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence)
 		if errors.Is(err, workqueue.ErrNoticeNotScheduled) {
-			return Result{NotAccepted: true, Failure: err.Error()}
+			return refused(err)
 		}
 		return result(e.Key, err)
 	case "ao.requestCompletion":
@@ -249,18 +257,17 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 			return result(e.Key, ErrStale)
 		}
 		task, ok, err := a.Coordinator.Store.GetTaskWorkflow(ctx, c.Root)
-		if err != nil || !ok || task.Epoch != c.Epoch || flow.CompletionEvidence(task, b.fact.Check).Key() != e.Occurrence {
+		if err != nil {
+			return refused(err)
+		}
+		if !ok || task.Epoch != c.Epoch || flow.CompletionEvidence(task, b.fact.Check).Key() != e.Occurrence {
 			return result(e.Key, ErrStale)
 		}
 		_, err = a.Sessions.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: c.Root, RequestID: e.Key, ExpectedRevision: task.Revision, Command: domain.TaskComplete, Reason: "prs_settled"})
-		// Admission and commit can report the same refusal. Only the
-		// absence of a durable operation allows a new completion request.
-		if errors.Is(err, domain.ErrTaskUnsettled) || errors.Is(err, domain.ErrTaskDeliveryUnaccepted) || errors.Is(err, domain.ErrTaskChanged) || errors.Is(err, domain.ErrTaskOperationActive) {
-			if _, found, lookupErr := a.Coordinator.Store.GetTaskOperationByRequest(ctx, e.Key); lookupErr == nil && !found {
-				return Result{NotAccepted: true, Failure: err.Error()}
-			}
+		if err != nil {
+			return a.completionReceipt(ctx, c, err)
 		}
-		return result(e.Key, err)
+		return result(e.Key, nil)
 	default:
 		return a.panel(ctx, c, b)
 	}
@@ -329,7 +336,6 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	if c.Run != a.Run || !c.Reconcile {
 		return Result{Unknown: true}
 	}
-	db := a.Coordinator.Store
 	switch c.Effect.Name {
 	case "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor":
 		run, err := a.inspectionRun(ctx, c)
@@ -342,17 +348,7 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return a.inspectTargets(ctx, c)
 	}
 	if c.Effect.Final {
-		op, ok, err := db.GetTaskOperationByRequest(ctx, c.Effect.Key)
-		if err == nil && ok && op.TaskID == c.Root && op.Epoch == c.Epoch && op.Command == domain.TaskComplete {
-			if op.Phase == domain.TaskOperationSucceeded {
-				return result(c.Effect.Key, nil)
-			}
-			if !op.Phase.Terminal() && a.Sessions != nil {
-				_, err = a.Sessions.ResumeTaskOperation(ctx, op.ID)
-				return result(c.Effect.Key, err)
-			}
-		}
-		return Result{Unknown: true}
+		return a.completionReceipt(ctx, c, nil)
 	}
 	b, err := a.check(ctx, c)
 	if err != nil {
@@ -370,6 +366,45 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		}
 	case "ao.submitReview", "ao.reserveReview":
 		return a.panel(ctx, c, b)
+	}
+	return Result{Unknown: true}
+}
+
+// A lifecycle error can mean a refusal, a retained operation, or a
+// confirmed failure after stopping members. Only inspection may resume.
+func (a *Implementation) completionReceipt(ctx context.Context, c Claim, attemptErr error) Result {
+	key := c.Effect.Key
+	op, found, err := a.Coordinator.Store.GetTaskOperationByRequest(ctx, key)
+	if err != nil {
+		return Result{Unknown: true, Failure: err.Error()}
+	}
+	if !found {
+		if errors.Is(attemptErr, domain.ErrTaskUnsettled) || errors.Is(attemptErr, domain.ErrTaskDeliveryUnaccepted) || errors.Is(attemptErr, domain.ErrTaskChanged) || errors.Is(attemptErr, domain.ErrTaskOperationActive) {
+			return refused(attemptErr)
+		}
+		return Result{Unknown: true}
+	}
+	if op.TaskID != c.Root || op.RequestID != key || op.Epoch != c.Epoch || op.Command != domain.TaskComplete || op.Reason != "prs_settled" {
+		return Result{Unknown: true}
+	}
+	if op.Phase == domain.TaskOperationSucceeded {
+		return result(key, nil)
+	}
+	if op.Phase.Terminal() {
+		message := op.Error
+		if message == "" {
+			message = "task completion " + string(op.Phase)
+		}
+		// A confirmed stale closure released lifecycle ownership. Keep the
+		// failure receipt but allow fresh settlement evidence to try again.
+		return Result{Failure: message, NotAccepted: op.Phase == domain.TaskOperationFailed && op.Error == domain.ErrTaskUnsettled.Error()}
+	}
+	if c.Reconcile && attemptErr == nil && a.Sessions != nil {
+		_, err = a.Sessions.ResumeTaskOperation(ctx, op.ID)
+		if err != nil {
+			return a.completionReceipt(ctx, c, err)
+		}
+		return result(key, nil)
 	}
 	return Result{Unknown: true}
 }
