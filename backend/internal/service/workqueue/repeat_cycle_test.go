@@ -362,43 +362,68 @@ func TestFollowupUsesAvailableLaneAfterOriginalLaneDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	progressing, err := s.AddLane(t.Context(), "p", "Progressing")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = s.DeleteLane(t.Context(), "p", original); err != nil {
 		t.Fatal(err)
 	}
-	next := add(t, s, "occupying", fallback.ID)
-	q := view(t, s).Queue
-	// Occupy the fallback before the follow-up becomes eligible; once it is
-	// eligible, pending admissions drain the lane instead of refilling it.
-	if _, ok, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", time.Now()); err != nil || !ok {
-		t.Fatal(ok, err)
-	}
-	followupPR(t, st, item, 2)
 	rt.ready[item.ID], rt.merged[item.ID] = false, false
-	if err = s.SetLanePaused(t.Context(), "p", fallback.ID, true); err != nil {
+
+	// The first fallback lane is permanently blocked and never drains.
+	blocked := add(t, s, "blocked", fallback.ID)
+	if claimed, ok, err := st.ClaimWorkQueueItem(t.Context(), "p", "blocked-attempt", "blocked-dispatch", time.Now()); err != nil || !ok {
+		t.Fatalf("claim blocked fallback = %+v %v %v", claimed, ok, err)
+	} else {
+		blocked = claimed
+	}
+	blocked.Phase, blocked.Error = "blocked", manualInterventionPrefix+"blocked fallback"
+	if err := st.UpdateWorkQueueItem(t.Context(), blocked); err != nil {
 		t.Fatal(err)
 	}
-	sweep(t, s, 2)
+
+	// The second fallback lane runs two parallelisable items staggered over
+	// time while a replacement waits for capacity.
+	first := addParallel(t, s, "first", progressing.ID, true)
+	second := addParallel(t, s, "second", progressing.ID, true)
+	replacement := addParallel(t, s, "replacement", progressing.ID, false)
+	sweepUntil(t, s, "second fallback lane did not start its parallel items", func() bool {
+		return read(t, s, first.ID).Phase == "running" && read(t, s, second.ID).Phase == "running"
+	})
+	if got := read(t, s, replacement.ID); got.State != "pending" {
+		t.Fatalf("waiting replacement started before capacity: %+v", got)
+	}
+
+	// A new PR makes the completed item an eligible follow-up waiting for a
+	// fallback lane to become empty.
+	followupPR(t, st, item, 2)
+	sweep(t, s, 3)
 	if got := read(t, s, item.ID); got.State != "completed" {
-		t.Fatal("paused fallback admitted follow-up", got)
+		t.Fatalf("follow-up reopened before a lane drained: %+v", got)
 	}
-	if err = s.SetLanePaused(t.Context(), "p", fallback.ID, false); err != nil {
-		t.Fatal(err)
+	rt.ready[first.ID] = true
+	sweep(t, s, 3)
+	if got := read(t, s, first.ID); got.State != "completed" {
+		t.Fatalf("first progressing item did not complete: %+v", got)
 	}
-	if ok, err := st.ReopenWorkQueueItemForPR(t.Context(), item, q.Generation, time.Now()); err != nil || ok {
-		t.Fatal("occupied fallback admitted follow-up", ok, err)
+	if got := read(t, s, replacement.ID); got.State != "pending" {
+		t.Fatalf("replacement refilled the progressing lane while the follow-up waited: %+v", got)
 	}
-	next = read(t, s, next.ID)
-	now := time.Now()
-	next.State, next.Phase, next.Outcome, next.CompletedAt = "completed", "completed", "cancelled", &now
-	if err := st.UpdateWorkQueueItem(t.Context(), next); err != nil {
-		t.Fatal(err)
+	if got := read(t, s, item.ID); got.State != "completed" {
+		t.Fatalf("follow-up reopened while both fallback lanes were occupied: %+v", got)
 	}
-	if ok, err := st.ReopenWorkQueueItemForPR(t.Context(), item, q.Generation, time.Now()); err != nil || !ok {
-		t.Fatal("free fallback did not admit follow-up", ok, err)
-	}
+	rt.ready[second.ID] = true
+	sweepUntil(t, s, "follow-up did not reopen in the progressing lane", func() bool {
+		got := read(t, s, item.ID)
+		return read(t, s, second.ID).State == "completed" && got.State == "in_progress"
+	})
 	got := read(t, s, item.ID)
-	if got.LaneID != fallback.ID || got.State != "in_progress" || got.LeadSessionID != item.LeadSessionID || got.PRCycle != item.PRCycle+1 {
-		t.Fatal("follow-up ownership lost", got)
+	if got.LaneID != progressing.ID || got.LeadSessionID != item.LeadSessionID || got.PRCycle != item.PRCycle+1 {
+		t.Fatalf("follow-up ownership or fallback lane lost: %+v", got)
+	}
+	if replacement := read(t, s, replacement.ID); replacement.State != "pending" {
+		t.Fatalf("replacement refilled the drain before the follow-up reopened: %+v", replacement)
 	}
 }
 

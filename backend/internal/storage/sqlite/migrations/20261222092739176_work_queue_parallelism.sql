@@ -63,15 +63,8 @@ WHERE q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE 
       AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=f.id)
       AND (
         f.original_lane_id=i.lane_id
-        OR (
-          NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=f.original_lane_id
-                     AND original.project_id=f.project_id AND original.completed=FALSE)
-          AND i.lane_id=(
-            SELECT l2.id FROM work_queue_lanes l2
-            WHERE l2.project_id=f.project_id AND l2.completed=FALSE AND l2.paused=FALSE
-            ORDER BY l2.position,l2.id LIMIT 1
-          )
-        )
+        OR NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=f.original_lane_id
+                      AND original.project_id=f.project_id AND original.completed=FALSE)
       )
  )
  AND i.id=(
