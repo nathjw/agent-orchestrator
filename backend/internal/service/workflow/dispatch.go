@@ -134,6 +134,11 @@ func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim
 			if err != nil {
 				return err
 			}
+			if check && e.Session == "fresh" && (e.Deadline == 0 || now < e.Deadline) {
+				if _, active := c.readers.Load(e.Key); active {
+					continue
+				}
+			}
 			candidate := Claim{Run: id, Version: version(r), Effect: e, Generation: cmd.Generation + 1, Reconcile: check}
 			status := "checking"
 			if !check {
@@ -194,6 +199,10 @@ func (c *Coordinator) perform(ctx context.Context, claim Claim, a Adapter) error
 	if claim.Reconcile {
 		result = a.Inspect(ctx, claim)
 	} else {
+		if claim.Effect.Session == "fresh" {
+			c.readers.Store(claim.Effect.Key, true)
+			defer c.readers.Delete(claim.Effect.Key)
+		}
 		result = a.Execute(ctx, claim)
 	}
 	return c.finish(ctx, claim, result)

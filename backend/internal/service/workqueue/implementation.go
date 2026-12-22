@@ -76,10 +76,19 @@ func (r SessionRuntime) queueCurrent(ctx context.Context, item domain.WorkQueueI
 	return nil
 }
 
+// ErrMergeNotSubmitted means the final provider admission was never granted.
+var ErrMergeNotSubmitted = errors.New("merge not submitted")
+
 // MergeOne is shared by direct and queued workflow claims. The extra guard
 // resolves current workflow ownership and any QA decisions for this exact
 // occurrence. Successful submission is never evidence of delivery.
-func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueItem, generation int64, target workflow.Check, authorize func(context.Context) error) error {
+func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueItem, generation int64, target workflow.Check, authorize func(context.Context) error) (err error) {
+	admitted := false
+	defer func() {
+		if err != nil && !admitted {
+			err = errors.Join(ErrMergeNotSubmitted, err)
+		}
+	}()
 	r := s.Runtime
 	if !target.OK() || target.HeadSHA == "" || target.PRURL == "" || authorize == nil || r.FeedbackReady == nil || r.Merger == nil || !item.Settings.AutoMerge || !item.Settings.TaskType.Eligibility().AutoMerge {
 		return prsvc.ErrPRPreconditions
@@ -153,7 +162,13 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 	if err := guard(ctx); err != nil {
 		return err
 	}
-	_, err = r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: target.PRURL, ExpectedHeadSHA: target.HeadSHA, AllowNoChecks: true, BeforeMerge: guard, RequireStackCheck: true})
+	_, err = r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: target.PRURL, ExpectedHeadSHA: target.HeadSHA, AllowNoChecks: true, BeforeMerge: func(ctx context.Context) error {
+		if err := guard(ctx); err != nil {
+			return err
+		}
+		admitted = true
+		return nil
+	}, RequireStackCheck: true})
 	return err
 }
 func (r SessionRuntime) reviewMembersReadyForMerge(ctx context.Context, item domain.WorkQueueItem) error {

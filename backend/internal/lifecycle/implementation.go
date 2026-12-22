@@ -91,8 +91,45 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 	if err != nil {
 		return subjects, nil, err
 	}
-	for _, n := range PlanReactions(gate, facts) {
+	nudges := PlanReactions(gate, facts)
+	// A check rerun and a review edit are independent even on one SHA.
+	// Only complete reads can replace a revision. While a source is partial,
+	// keep its previous obligation but make it unavailable for dispatch.
+	ciKnown := ci == nil && !o.CI.Partial && (o.CI.HeadSHA == "" || o.CI.HeadSHA == head.Identity) &&
+		(pr.CI == domain.CIPassing || pr.CI == domain.CIPending || pr.CI == domain.CIFailing && gate.CheckCI && len(pr.Checks) > 0)
+	feedbackKnown := feedback == nil && facts.FeedbackReady && !o.Review.Partial && !tracked.ReviewPartial
+	if o.Review.Partial && feedback == nil {
+		feedback = domain.ErrReviewFeedbackSnapshotPending
+	}
+	revisions := map[string]flow.Subject{}
+	for _, event := range []string{"ao.ciFailure", "ao.feedbackReady"} {
+		scope := event + "/" + pr.URL
+		if event == "ao.ciFailure" && !ciKnown || event == "ao.feedbackReady" && !feedbackKnown {
+			old := prev[scope]
+			if old.Version > 0 && old.Identity != "clear" && prev[head.Scope] == head {
+				out = append(out, flow.Evidence(event, flow.Check{State: flow.Unknown, Reason: "snapshot_pending", PRURL: pr.URL, HeadSHA: head.Identity}, old.Identity, head, old))
+			}
+			continue
+		}
+		identity := "clear"
+		for _, n := range nudges {
+			if f := reactionFact(head, episode, n); f.Name == event {
+				identity = f.Occurrence
+				break
+			}
+		}
+		revisions[event] = flow.Revision(prev, scope, identity)
+		subjects = append(subjects, revisions[event])
+	}
+	for _, n := range nudges {
 		f := reactionFact(head, episode, n)
+		if !n.Urgent {
+			sub, known := revisions[f.Name]
+			if !known {
+				continue
+			}
+			f = flow.Evidence(f.Name, f.Check, f.Occurrence, head, sub)
+		}
 		if n.Urgent {
 			n.Signature = conflictReceipt(n.Signature, episode)
 		}

@@ -371,6 +371,17 @@ func (f invocation) external(n *node, path string, env Record) result {
 			return f.block(path, "timeout")
 		}
 		if reply.Failure != "" {
+			if reply.Retryable && n.kind == "action" && f.event != nil {
+				// A definitive refusal consumes this attempt, not the event.
+				// Only a fresh authoritative observation may make it ready.
+				s.Attempts[path] = e.Attempt
+				obs := s.Facts[e.Occurrence]
+				obs.Check.State, obs.Check.Reason = Blocked, reply.Failure
+				s.Facts[e.Occurrence] = obs
+				f.change(path, "not_accepted", e.Key)
+				f.wait(path, reply.Failure, e.Occurrence)
+				return waiting
+			}
 			if !reply.Retryable || e.Attempt >= 2 || n.kind != "agent" || n.session != "fresh" {
 				return f.block(path, reply.Failure)
 			}

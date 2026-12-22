@@ -32,8 +32,10 @@ copy. The fragment alone is not a workflow.
    as a new request. A response needs the exact effect key. For a new artifact,
    the output service supplies `Issued`. Human evidence is a Decision reference
    with the gate key as ID and choice, notes, actor and evidence digest as fields.
-   `Retryable` requires proof of non-acceptance. Only fresh simulated agent
-   branches get one additional attempt. Timeout and uncertainty need intervention.
+   `Retryable` requires proof of non-acceptance. A fresh agent branch gets
+   one additional attempt. A refused watch action drops its reservation and
+   requires a fresh ready observation before another attempt. Uncertain
+   outcomes require receipt inspection.
 5. Persist current subjects, observations and the observation baseline before
    exposing the first effect. Supply canonical subject scopes, increasing
    provider revisions and stable semantic occurrence IDs. Include every

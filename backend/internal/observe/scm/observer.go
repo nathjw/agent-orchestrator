@@ -2532,5 +2532,7 @@ func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d tim
 // RecordedObservation reconstructs lifecycle inputs from committed rows.
 // It cannot contact a provider or advance the observer's acknowledgement.
 func RecordedObservation(pr domain.PullRequest, checks []domain.PullRequestCheck) ports.SCMObservation {
-	return observationFromLocal(ports.SCMRepo{}, pr, checks)
+	o := observationFromLocal(ports.SCMRepo{}, pr, checks)
+	o.Review.Partial = pr.ReviewPartial
+	return o
 }

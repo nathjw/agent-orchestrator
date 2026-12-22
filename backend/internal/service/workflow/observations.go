@@ -148,12 +148,12 @@ func (a *Implementation) Candidates(ctx context.Context, v View, source string) 
 			}
 		}
 	}
-	ids, err := db.ListTaskCompletionCandidates(ctx)
+	eligible, err := db.WorkflowCompletionEligible(ctx, a.Run.Root)
 	if err != nil {
 		failures = append(failures, err)
 	} else {
 		check := flow.Check{State: flow.Blocked, Reason: "unsettled"}
-		if slices.Contains(ids, a.Run.Root) {
+		if eligible {
 			check = flow.Check{State: flow.Ready, Reason: "prs_settled"}
 		}
 		o.add(flow.CompletionEvidence(task, check))

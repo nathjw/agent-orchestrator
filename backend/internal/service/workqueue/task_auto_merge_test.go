@@ -76,10 +76,11 @@ func (s *directMergeStore) ListPRReviews(context.Context, string) ([]domain.Pull
 }
 
 type directMerger struct {
-	before func()
-	calls  int
-	task   *readySessions
-	reject error
+	before         func()
+	calls          int
+	task           *readySessions
+	reject         error
+	afterAdmission error
 }
 
 func (m *directMerger) Merge(ctx context.Context, r prsvc.MergeRequest) (prsvc.MergeResult, error) {
@@ -96,6 +97,9 @@ func (m *directMerger) Merge(ctx context.Context, r prsvc.MergeRequest) (prsvc.M
 		panic("missing guarded request")
 	}
 	m.calls++
+	if m.afterAdmission != nil {
+		return prsvc.MergeResult{}, m.afterAdmission
+	}
 	for n := range m.task.task.PRs {
 		if m.task.task.PRs[n].URL == r.PRURL {
 			m.task.task.PRs[n].Merged = true
@@ -608,5 +612,29 @@ func TestImplementationQueueMergeOne(t *testing.T) {
 				t.Fatal(err, m.calls, d)
 			}
 		})
+	}
+}
+
+func TestImplementationMergeRefusalOrLostResponse(t *testing.T) {
+	svc, st, _, merger := directFixture()
+	st.pr.Number = 1
+	item := domain.WorkQueueItem{LeadSessionID: "lead", Revision: st.policy.Revision, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	d, err := svc.Runtime.Delivery(t.Context(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := d.Targets[0].Eligibility
+	target.PRURL, target.HeadSHA = "pr", "head"
+	merge := func() error {
+		return svc.MergeOne(t.Context(), item, 0, target, func(context.Context) error { return nil })
+	}
+	merger.reject = prsvc.ErrPRStacked
+	if err := merge(); !errors.Is(err, ErrMergeNotSubmitted) || !errors.Is(err, prsvc.ErrPRStacked) || merger.calls != 0 {
+		t.Fatal(err, merger.calls)
+	}
+	merger.reject = nil
+	merger.afterAdmission = errors.New("response lost")
+	if err := merge(); !errors.Is(err, merger.afterAdmission) || errors.Is(err, ErrMergeNotSubmitted) || merger.calls != 1 {
+		t.Fatal(err, merger.calls)
 	}
 }

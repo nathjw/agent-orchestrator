@@ -582,7 +582,7 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return err
 		}
 		if envelope.Deferred && assignment == nil && !provisionOnly {
-			return nil
+			return s.observeDeferred(ctx, w)
 		}
 		if !envelope.Deferred && (assignment != nil || provisionOnly) {
 			return domain.ErrCoordinationRequestConflict
@@ -1040,4 +1040,29 @@ func (s *Service) AssignProvisioned(ctx context.Context, item domain.WorkQueueIt
 // delivery. The request retains its original queue ID and composed prompt.
 func (s *Service) ProvisionLead(ctx context.Context, item string) error {
 	return s.process(ctx, domain.WorkQueueLeadRequestID(item), nil, true)
+}
+
+// ReconcileProvisioned looks up the original Chat receipt only. It cannot
+// provision, submit, complete a callback or replay a Terminal input.
+func (s *Service) ReconcileProvisioned(ctx context.Context, item string, lead domain.SessionID) error {
+	w, err := s.Get(ctx, domain.WorkQueueLeadRequestID(item))
+	if err != nil {
+		return err
+	}
+	var envelope launchEnvelope
+	if w.Operation != "spawn" || w.TargetSessionID != lead || json.Unmarshal([]byte(w.PayloadJSON), &envelope) != nil || !envelope.Deferred {
+		return domain.ErrCoordinationRequestConflict
+	}
+	return s.observeDeferred(ctx, w)
+}
+
+func (s *Service) observeDeferred(ctx context.Context, w domain.CoordinationWork) error {
+	if w.Phase != "dispatching" || w.TargetMode != domain.SessionModeChat || w.TargetSessionID == "" {
+		return nil
+	}
+	turn, _, found, err := s.d.Store.CoordinationChatTurn(ctx, w.TargetSessionID, domain.CoordinationWorkDeliveryID(w.ID))
+	if err != nil || !found {
+		return err
+	}
+	return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turn.ID, s.d.Now().UTC())
 }

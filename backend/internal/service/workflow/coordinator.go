@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -48,8 +49,11 @@ type Observation struct {
 	NextPolicy   int64
 }
 type Coordinator struct {
-	Store *store.Store
-	Clock func() time.Time
+	// A local reader still owns its result while the adapter is running.
+	// After restart the durable lease and authenticated lookup take over.
+	readers sync.Map
+	Store   *store.Store
+	Clock   func() time.Time
 	// Human resolves authenticated control context, never user-provided fields.
 	Human func(context.Context, Run) (string, error)
 }

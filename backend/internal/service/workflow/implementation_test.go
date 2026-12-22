@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,20 +26,29 @@ import (
 
 type publication struct {
 	writes, lookups int
-	saved           reviews.SubmittedReview
+	saved           PanelSubmission
+	receipt         PublicationReceipt
 }
 
-func (p *publication) Publish(_ context.Context, _ domain.ReviewRun, r reviews.SubmittedReview) (string, error) {
+func (p *publication) Publish(_ context.Context, run domain.ReviewRun, r PanelSubmission) (PublicationReceipt, error) {
 	p.writes++
 	p.saved = r
-	return "", errors.New("provider response lost")
-}
-func (p *publication) Lookup(_ context.Context, _ domain.ReviewRun, r reviews.SubmittedReview) (string, error) {
-	p.lookups++
-	if r != p.saved {
-		return "", ErrStale
+	p.receipt = PublicationReceipt{ID: "42", Summary: domain.PullRequestReview{ID: "graph-id", URL: run.PRURL + "#pullrequestreview-42", Author: "owner", State: domain.ReviewNone, Body: r.Body, AutoInjectReview: true, TargetSHA: run.TargetSHA}}
+	for i, c := range r.Required {
+		line := c.Line
+		if i == 2 {
+			line = 0
+		} // provider cannot anchor this line, use file scope
+		p.receipt.Comments = append(p.receipt.Comments, domain.PullRequestComment{ID: fmt.Sprint(i + 1), ThreadID: fmt.Sprint("thread-", i), ReviewID: "graph-id", Author: "owner", File: c.File, Line: line, Body: c.Body, AutoInjectReview: true})
 	}
-	return "42", nil
+	return PublicationReceipt{}, errors.New("provider response lost")
+}
+func (p *publication) Lookup(_ context.Context, _ domain.ReviewRun, r PanelSubmission) (PublicationReceipt, error) {
+	p.lookups++
+	if !reflect.DeepEqual(p.saved, r) {
+		return PublicationReceipt{}, ErrStale
+	}
+	return p.receipt, nil
 }
 
 func bindPanel(h *harness, p *Panel) *Implementation {
@@ -63,7 +74,7 @@ func (h *harness) dispatch(a *Implementation) {
 }
 
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed"} {
+	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.now = h.now.Add(2 * time.Minute)
@@ -73,6 +84,7 @@ func TestImplementationPanel(t *testing.T) {
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 			pub := &publication{}
 			diff := h.pin("diff bytes")
+			var a *Implementation
 			panel := &Panel{Publisher: pub, Roles: []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"},
 				Materials: func(context.Context, string, flow.Check) (Materials, error) {
 					return Materials{URL: pr.URL, SHA: "A", Diff: diff, Source: "source-A"}, nil
@@ -92,11 +104,22 @@ func TestImplementationPanel(t *testing.T) {
 							changes = append(changes, finding(4))
 						}
 					}
+					if scenario == "slow reader" && e.Name == "spec-reviewer" {
+						h.now = h.now.Add(45 * time.Second)
+						must(t, h.Sweep(h.ctx, a))
+					}
 					if scenario == "wrong attempt" {
 						e.Attempt++
 					}
 					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, flow.Record{"approved": len(changes) == 0, "requiredChanges": changes, "suggestions": suggestions, "summary": e.Name}}, nil
 				}}
+			var recovered ReaderReceipt
+			panel.LookupReader = func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+				if pass != recovered.Pass || e.Key != recovered.Key {
+					t.Fatal("unrelated lookup")
+				}
+				return recovered, nil
+			}
 			reg := flow.SimulationRegistry()
 			for _, role := range panel.Roles {
 				v := reg.Roles[role]
@@ -107,7 +130,7 @@ func TestImplementationPanel(t *testing.T) {
 			spec := h.pin("specification")
 			h.launch.Pins = []Pin{spec}
 			h.launch.Inputs["plan"] = spec.Ref()
-			a := bindPanel(h, panel)
+			a = bindPanel(h, panel)
 			panel.Roster, err = a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
 			must(t, err)
 			for _, id := range []string{"intent", "spec", "security"} {
@@ -136,6 +159,26 @@ func TestImplementationPanel(t *testing.T) {
 					pr.HeadSHA = "B"
 					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 					h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
+				}
+				if scenario == "reader restart" && i == 3 {
+					claim := pending[k]
+					r := a.Execute(h.ctx, claim)
+					pass := core.WorkflowPrefix
+					for _, reply := range h.view().State.Replies {
+						if ref, ok := reply.Result.(flow.Ref); ok && ref.Kind == "ReviewPass" {
+							pass = ref.ID
+						}
+					}
+					recovered = ReaderReceipt{Key: claim.Effect.Key, Pass: pass, Role: claim.Effect.Name, Attempt: claim.Effect.Attempt, Report: r.Value.(flow.Record)}
+					h.restart()
+					h.now = h.now.Add(lease + time.Second)
+					a = bindPanel(h, panel)
+					panel.Read = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
+						t.Fatal("reader replayed")
+						return ReaderReceipt{}, nil
+					}
+					h.dispatch(a)
+					continue
 				}
 				must(t, h.perform(h.ctx, pending[k], a))
 			}
@@ -180,7 +223,7 @@ func TestImplementationPanel(t *testing.T) {
 			if !ok || run.GithubReviewID != "42" || run.Status != domain.ReviewRunComplete {
 				t.Fatalf("missing receipt %+v", run)
 			}
-			if (scenario == "clean") != (run.Verdict == domain.VerdictApproved) {
+			if (scenario == "clean" || scenario == "slow reader" || scenario == "reader restart") != (run.Verdict == domain.VerdictApproved) {
 				t.Fatal(run.Verdict)
 			}
 			if scenario == "objections" {
@@ -188,6 +231,40 @@ func TestImplementationPanel(t *testing.T) {
 				must(t, json.Unmarshal([]byte(run.Body), &report))
 				if len(report.RequiredChanges) != 3 || len(report.Suggestions) != 1 || report.RequiredChanges[0].Line != 2 || report.RequiredChanges[1].Line != 3 || report.RequiredChanges[2].Line != 4 {
 					t.Fatal(report)
+				}
+				sink := &feedbackSink{}
+				a.Lifecycle = lifecycle.New(h.Store, sink)
+				pr.Author = "owner"
+				pr.Review = domain.ReviewNone
+				if len(pub.receipt.Comments) != 3 || pub.receipt.Comments[2].Line != 0 {
+					t.Fatal("missing file-level finding")
+				}
+				summary := pub.receipt.Summary
+				var threads []domain.PullRequestReviewThread
+				for _, c := range pub.receipt.Comments {
+					threads = append(threads, domain.PullRequestReviewThread{ThreadID: c.ThreadID, Path: c.File, Line: c.Line})
+				}
+				write := func() {
+					pr.ReviewObservedAt = h.now
+					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, []domain.PullRequestReview{summary}, threads, pub.receipt.Comments, ports.ReviewWriteReplace))
+				}
+				write()
+				ready, err := a.Lifecycle.ReviewFeedbackReady(h.ctx, h.id.Root, pr.URL)
+				must(t, err)
+				if ready {
+					t.Fatal("first sighting released feedback")
+				}
+				h.now = h.now.Add(time.Second)
+				write()
+				for _, source := range []string{"complete", "repeat"} {
+					must(t, a.CaptureSCM(h.ctx, source, scm.RecordedObservation(pr, nil)))
+					must(t, h.Sweep(h.ctx, nil))
+					if source == "complete" {
+						h.dispatch(a)
+					}
+				}
+				if len(sink.inputs) != 1 || strings.Count(sink.inputs[0], "spec-reviewer") != 2 || !strings.Contains(sink.inputs[0], "security-reviewer") || len(h.view().Commands) != 0 {
+					t.Fatal(sink.inputs)
 				}
 			}
 			if run.Body != pub.saved.Body {
@@ -311,10 +388,12 @@ func (s *observedSessions) Get(context.Context, domain.SessionID) (domain.Sessio
 
 type completionReceiver struct {
 	Sessions
+	calls  *int
 	engine *taskworkflow.Engine
 }
 
 func (r completionReceiver) ApplyTaskCommand(ctx context.Context, req taskworkflow.Request) (domain.TaskWorkflow, error) {
+	*r.calls++
 	return r.engine.Run(ctx, req)
 }
 
@@ -322,7 +401,8 @@ func TestImplementationSettlement(t *testing.T) {
 	h := fixture(t, implementation, false)
 	h.start()
 	a := bindPanel(h, nil)
-	a.Sessions = completionReceiver{engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+	var calls int
+	a.Sessions = completionReceiver{calls: &calls, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
 	for i, url := range []string{"https://github.com/o/a/pull/1", "https://github.com/o/b/pull/1"} {
 		pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: url, HeadSHA: "A", Merged: i == 0, Closed: true, UpdatedAt: h.now}
 		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
@@ -330,7 +410,13 @@ func TestImplementationSettlement(t *testing.T) {
 	o, err := a.Candidates(h.ctx, h.view(), "terminal")
 	must(t, err)
 	h.observe(o)
+	o, err = a.Candidates(h.ctx, h.view(), "again")
+	must(t, err)
+	h.observe(o)
 	h.dispatch(a)
+	if calls != 1 || len(h.view().Commands) != 0 {
+		t.Fatal(calls, h.view().Commands)
+	}
 	if h.view().State.Outcome != "" {
 		t.Fatal("completion request was treated as shutdown")
 	}
@@ -421,10 +507,26 @@ func TestImplementationNativeBatch(t *testing.T) {
 	a := bindPanel(h, nil)
 	launcher := &nativeLauncher{}
 	clock := func() time.Time { return h.now }
-	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
+	var blocker error = core.ErrFeedbackOutstanding
+	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return blocker }})
 	a.Review = reviews.New(engine, h.Store)
 	a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
 	o, err := a.Candidates(h.ctx, h.view(), "due")
+	must(t, err)
+	h.observe(o)
+	h.dispatch(a)
+	if _, err := h.Replay(h.ctx, h.id); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.view().Commands) != 0 || launcher.launches != 0 {
+		t.Fatal("preflight refusal left a reservation")
+	}
+	blocker = nil
+	must(t, h.Sweep(h.ctx, a))
+	if launcher.launches != 0 {
+		t.Fatal("retried without fresh evidence")
+	}
+	o, err = a.Candidates(h.ctx, h.view(), "feedback-cleared")
 	must(t, err)
 	h.observe(o)
 	h.dispatch(a)
@@ -438,5 +540,147 @@ func TestImplementationNativeBatch(t *testing.T) {
 			t.Fatal(r)
 		}
 		delete(targets, r.PRURL)
+	}
+}
+
+type feedbackSink struct {
+	reactionSink
+	inputs []string
+}
+
+func (s *feedbackSink) SteerFeedback(_ context.Context, _ domain.SessionID, message, key string) error {
+	s.inputs = append(s.inputs, message)
+	return nil
+}
+
+func TestImplementationMergeObservedBeforeInspection(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	a := bindPanel(h, nil)
+	a.Lifecycle = lifecycle.New(h.Store, &reactionSink{})
+	first := domain.PullRequest{SessionID: h.id.Root, Number: 1, HeadSHA: "A", URL: "https://github.com/o/a/pull/1", UpdatedAt: h.now}
+	next := domain.PullRequest{SessionID: h.id.Root, Number: 1, HeadSHA: "B", URL: "https://github.com/o/b/pull/1", UpdatedAt: h.now}
+	observe := func(pr domain.PullRequest) {
+		head := flow.HeadSubject(h.view().State.Subjects, pr.URL, pr.HeadSHA)
+		check := flow.Check{State: flow.Ready, Reason: "ready", PRURL: pr.URL, HeadSHA: pr.HeadSHA}
+		h.observe(Observation{Source: pr.URL, Subjects: []flow.Subject{head}, Facts: []flow.Fact{flow.Evidence("ao.mergeEligible", check, flow.Identity(pr.URL, pr.HeadSHA, h.launch.Policy), head)}})
+	}
+	observe(first)
+	c := h.claim("ao.merge")
+	must(t, h.finish(h.ctx, c, Result{Unknown: true}))
+	first.Merged = true
+	must(t, h.Store.WriteSCMObservation(h.ctx, first, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	must(t, a.CaptureSCM(h.ctx, "terminal", scm.RecordedObservation(first, nil)))
+	h.now = h.now.Add(lease + time.Second)
+	a.Authorize = func(context.Context, Claim) error { return ErrStale }
+	h.dispatch(a)
+	if len(h.view().Commands) != 0 {
+		t.Fatal("merged command still open")
+	}
+	observe(next)
+	a.Authorize = func(context.Context, Claim) error { return nil }
+	target, ok, err := h.Coordinator.claim(h.ctx, h.id, a)
+	must(t, err)
+	if !ok || target.Effect.Name != "ao.merge" {
+		t.Fatal("next target did not acquire provider")
+	}
+
+	if target.Reconcile || target.Effect.Key == c.Effect.Key || target.Effect.Subjects[0].Identity != "B" {
+		t.Fatal(target)
+	}
+}
+
+func TestImplementationSameHeadReplacement(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	a := bindPanel(h, nil)
+	sink := &feedbackSink{}
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	_, err := h.Store.SetSessionAutoInjectCI(h.ctx, h.id.Root, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/o/a/pull/1", HeadSHA: "A", CI: domain.CIFailing, Review: domain.ReviewNone, Mergeability: domain.MergeMergeable, UpdatedAt: h.now}
+	checks := []domain.PullRequestCheck{{Name: "test", Status: domain.PRCheckFailed, CommitHash: "A", URL: "run/1"}}
+	var comments []domain.PullRequestComment
+	capture := func(source string) error {
+		pr.ReviewObservedAt = h.now
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, comments, ports.ReviewWriteReplace))
+		err := a.CaptureSCM(h.ctx, source, scm.RecordedObservation(pr, checks))
+		must(t, h.Sweep(h.ctx, nil))
+		return err
+	}
+	must(t, capture("failing"))
+	if len(h.view().Commands) != 1 {
+		t.Fatal("no ci command")
+	}
+	firstKey := h.view().Commands[0].EffectKey
+	partial := scm.RecordedObservation(pr, checks)
+	partial.CI.Partial = true
+	must(t, a.CaptureSCM(h.ctx, "partial-ci", partial))
+	if h.view().Commands[0].EffectKey != firstKey {
+		t.Fatal("partial CI changed the pending command")
+	}
+	if ok, err := h.DispatchOne(h.ctx, h.id, a); err != nil || ok {
+		t.Fatal("partial CI dispatched", err)
+	}
+	checks[0].URL = "run/2"
+	must(t, capture("replacement-ci"))
+	if len(h.view().Commands) != 1 || h.view().Commands[0].EffectKey == firstKey {
+		t.Fatal("new CI failure did not supersede prior command")
+	}
+	pr.CI = domain.CIPassing
+	checks = nil
+	comments = []domain.PullRequestComment{{ID: "one", Body: "old", AutoInjectReview: true}}
+	must(t, capture("passing"))
+	for _, e := range h.view().State.Pending {
+		if e.Name != "ao.sendFeedback" {
+			t.Fatal("stale CI")
+		}
+	}
+	pr.ReviewPartial = true
+	comments[0].Body = "replacement"
+	if err := capture("partial"); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) || len(h.view().Commands) != 1 {
+		t.Fatal("lost pending feedback", err, len(h.view().Commands))
+	}
+	if ok, err := h.DispatchOne(h.ctx, h.id, a); err != nil || ok {
+		t.Fatal("dispatched incomplete feedback", err)
+	}
+	pr.ReviewPartial = false
+	must(t, capture("complete"))
+	h.dispatch(a)
+	if sink.messages != 0 || len(sink.inputs) != 1 || !strings.Contains(sink.inputs[0], "replacement") || strings.Contains(sink.inputs[0], "old") || len(h.view().Commands) != 0 {
+		t.Fatal(sink)
+	}
+}
+
+func TestImplementationPublicationRequiresThreads(t *testing.T) {
+	p := &publication{}
+	run := domain.ReviewRun{ID: "pass", TargetSHA: "A", PRURL: "https://github.com/o/a/pull/1"}
+	req := PanelSubmission{SubmittedReview: reviews.SubmittedReview{RunID: run.ID, Verdict: domain.VerdictChangesRequested, Body: "report"}, Required: []RequiredComment{{File: "main.go", Body: "fix"}}}
+	_, _ = p.Publish(t.Context(), run, req)
+	if !p.receipt.matches(run, req) {
+		t.Fatal("file-level proof refused")
+	}
+	for _, change := range []string{"body only", "unactionable", "different review", "wrong head", "different file", "invented position", "changed text"} {
+		proof := p.receipt
+		proof.Comments = append([]domain.PullRequestComment(nil), proof.Comments...)
+		switch change {
+		case "body only":
+			proof.Comments = nil
+		case "unactionable":
+			proof.Comments[0].IsBot = true
+		case "different review":
+			proof.Comments[0].ReviewID = "other"
+		case "wrong head":
+			proof.Summary.TargetSHA = "B"
+		case "different file":
+			proof.Comments[0].File = "other"
+		case "invented position":
+			proof.Comments[0].Line = 7
+		case "changed text":
+			proof.Comments[0].Body = "different"
+		}
+		if proof.matches(run, req) {
+			t.Fatal(change)
+		}
 	}
 }

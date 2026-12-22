@@ -199,8 +199,11 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 			batch.Heads[t.URL] = t.SHA
 		}
 		out, err := a.Review.TriggerBatch(ctx, c.Root, s.Harness, batch)
+		if errors.Is(err, core.ErrFeedbackOutstanding) {
+			return Result{NotAccepted: true, Failure: err.Error()}
+		}
 		if err == nil && out.SkipReason != "" && !batch.ReconcileOnly {
-			return Result{Failure: out.SkipReason}
+			return Result{NotAccepted: true, Failure: out.SkipReason}
 		}
 		return result(e.Key, err)
 	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
@@ -221,7 +224,11 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if a.Merge == nil {
 			return result(e.Key, ErrStale)
 		}
-		return result(e.Key, a.Merge.MergeOne(ctx, b.item, b.row.Generation, b.fact.Check, func(ctx context.Context) error { _, err := a.check(ctx, c); return err }))
+		err := a.Merge.MergeOne(ctx, b.item, b.row.Generation, b.fact.Check, func(ctx context.Context) error { _, err := a.check(ctx, c); return err })
+		if errors.Is(err, workqueue.ErrMergeNotSubmitted) {
+			return Result{NotAccepted: true, Failure: err.Error()}
+		}
+		return result(e.Key, err)
 	case "ao.notifySupervisor":
 		if b.item.ID == "" || a.Merge == nil {
 			return result(e.Key, ErrStale)
@@ -271,6 +278,11 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item string) Result {
 	db, key := a.Coordinator.Store, c.Effect.Key
 	if item != "" {
+		if c.Reconcile && a.Merge != nil && a.Merge.Runtime.Coordination != nil {
+			if err := a.Merge.Runtime.Coordination.ReconcileProvisioned(ctx, item, c.Root); err != nil {
+				return Result{Unknown: true}
+			}
+		}
 		w, ok, err := db.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID(item))
 		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root && w.AcceptedAt != nil {
 			return result(w.ID, nil)
@@ -294,6 +306,9 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	db := a.Coordinator.Store
+	if c.Effect.Name == "ao.merge" {
+		return a.inspectMerge(ctx, c)
+	}
 	if c.Effect.Final {
 		op, ok, err := db.GetTaskOperationByRequest(ctx, c.Effect.Key)
 		if err == nil && ok && op.TaskID == c.Root && op.Epoch == c.Epoch && op.Command == domain.TaskComplete {
@@ -311,6 +326,9 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	if err != nil {
 		return Result{Unknown: true}
 	}
+	if c.Effect.Session == "fresh" {
+		return a.panel(ctx, c, b)
+	}
 	switch c.Effect.Name {
 	case "task.lead":
 		return a.inspectAssignment(ctx, c, b.row.Item)
@@ -318,13 +336,49 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		if a.Lifecycle != nil && a.Lifecycle.ReactionAccepted(ctx, c.Root, b.fact) {
 			return result(c.Effect.Key, nil)
 		}
-	case "ao.merge":
-		pr, ok, err := db.GetPR(ctx, b.fact.Check.PRURL)
-		if err == nil && ok && pr.SessionID == c.Root && pr.Merged && pr.HeadSHA == b.fact.Check.HeadSHA {
-			return result(c.Effect.Key, nil)
-		}
 	case "ao.submitReview", "ao.reserveReview":
 		return a.panel(ctx, c, b)
+	}
+	return Result{Unknown: true}
+}
+
+// A recorded merge retires its original head subject. Prove the receipt
+// against the immutable request even if dispatch authority has since ended.
+func (a *Implementation) inspectMerge(ctx context.Context, c Claim) Result {
+	db := a.Coordinator.Store
+	var url, sha string
+	err := db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
+		run, err := q.GetWorkflowRun(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		cmd, err := q.WorkflowCommand(ctx, c.Effect.Key)
+		if err != nil {
+			return err
+		}
+		if run.Root != string(c.Root) || run.Snapshot != a.Plan.Digest() || cmd.RunID != c.ID || cmd.Generation != c.Generation || cmd.Status != "checking" && cmd.Status != "inspection" {
+			return ErrStale
+		}
+		e, err := request(cmd)
+		if err != nil || !reflect.DeepEqual(e, c.Effect) {
+			return ErrStale
+		}
+		for _, sub := range e.Subjects {
+			if target, ok := strings.CutPrefix(sub.Scope, "pr/"); ok {
+				if url != "" || target == "" || sub.Identity == "" {
+					return ErrStale
+				}
+				url, sha = target, sub.Identity
+			}
+		}
+		return nil
+	})
+	if err != nil || url == "" {
+		return Result{Unknown: true}
+	}
+	pr, found, err := db.GetPR(ctx, url)
+	if err == nil && found && pr.SessionID == c.Root && pr.URL == url && pr.Merged && pr.HeadSHA == sha {
+		return result(c.Effect.Key, nil)
 	}
 	return Result{Unknown: true}
 }

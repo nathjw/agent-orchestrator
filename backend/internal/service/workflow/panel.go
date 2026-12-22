@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -20,11 +21,61 @@ type Materials struct {
 	Diff             Pin
 }
 
-// Publisher is the authorised primary's provider boundary. Lookup must match
-// pass, repository, SHA, primary, verdict and body. It must never post.
+// RequiredComment is a finding that must appear in its own actionable
+// provider thread. Line is a requested location, never a diff position.
+type RequiredComment struct {
+	File, Body string
+	Line       int
+}
+
+type PanelSubmission struct {
+	reviews.SubmittedReview
+	Required []RequiredComment
+}
+
+// PublicationReceipt comes from the provider, including the individual
+// comments on an author-account COMMENT review. A body alone cannot
+// establish that the normal SCM feedback route can see every objection.
+type PublicationReceipt struct {
+	ID       string
+	Summary  domain.PullRequestReview
+	Comments []domain.PullRequestComment
+}
+
+// Publisher is the authorised primary's provider boundary. Verify pass,
+// repository, head, primary and verdict. If a line is absent or cannot be
+// anchored, use an actionable file-level thread on the same file. If that
+// is unsupported, return an error for manual recovery. Never invent a line,
+// drop a finding or publish during Lookup.
 type Publisher interface {
-	Publish(context.Context, domain.ReviewRun, reviews.SubmittedReview) (string, error)
-	Lookup(context.Context, domain.ReviewRun, reviews.SubmittedReview) (string, error)
+	Publish(context.Context, domain.ReviewRun, PanelSubmission) (PublicationReceipt, error)
+	Lookup(context.Context, domain.ReviewRun, PanelSubmission) (PublicationReceipt, error)
+}
+
+func (r PublicationReceipt) matches(run domain.ReviewRun, s PanelSubmission) bool {
+	summary := r.Summary
+	if run.ID != s.RunID || summary.ID == "" || !domain.ReviewMatchesPublishedID(r.ID, summary.ID, summary.URL) || summary.TargetSHA != run.TargetSHA || summary.Body != s.Body || len(s.Required) != len(r.Comments) {
+		return false
+	}
+	if summary.State != domain.ReviewNone && !(summary.State == domain.ReviewApproved && s.Verdict == domain.VerdictApproved || summary.State == domain.ReviewChangesRequest && s.Verdict == domain.VerdictChangesRequested) {
+		return false
+	}
+	seen, threads := map[string]bool{}, map[string]bool{}
+	remaining := slices.Clone(s.Required)
+	for _, c := range r.Comments {
+		if c.ID == "" || seen[c.ID] || c.ThreadID == "" || threads[c.ThreadID] || c.ReviewID != summary.ID || c.Author == "" || c.Author != summary.Author || c.Line < 0 || !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+			return false
+		}
+		match := slices.IndexFunc(remaining, func(want RequiredComment) bool {
+			return c.File == want.File && (c.Line == want.Line || c.Line == 0) && c.Body == want.Body
+		})
+		if match < 0 {
+			return false
+		}
+		seen[c.ID], threads[c.ThreadID] = true, true
+		remaining = slices.Delete(remaining, match, match+1)
+	}
+	return true
 }
 
 // ReaderReceipt metadata comes from the authenticated runtime, never the
@@ -40,11 +91,13 @@ type Panel struct {
 	Roles     []string // approved primary first, then enabled supporting members
 	Materials func(context.Context, string, flow.Check) (Materials, error)
 	Read      func(context.Context, string, flow.Effect) (ReaderReceipt, error)
-	Publisher Publisher
+	// LookupReader queries an authenticated durable result without starting work.
+	LookupReader func(context.Context, string, flow.Effect) (ReaderReceipt, error)
+	Publisher    Publisher
 }
 
 func (p *Panel) valid(plan flow.Plan) bool {
-	if p == nil || p.Read == nil || p.Materials == nil || p.Publisher == nil || len(p.Roles) == 0 {
+	if p == nil || p.Read == nil || p.LookupReader == nil || p.Materials == nil || p.Publisher == nil || len(p.Roles) == 0 {
 		return false
 	}
 	if route, err := plan.ReviewRoute(p.Roles); err != nil || route != "ao.reviewTarget" {
@@ -165,7 +218,11 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		if run.Status != domain.ReviewRunRunning || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
 			return result(e.Key, ErrStale)
 		}
-		r, err := p.Read(ctx, pass.ID, e)
+		read := p.Read
+		if c.Reconcile {
+			read = p.LookupReader
+		}
+		r, err := read(ctx, pass.ID, e)
 		if err != nil {
 			return result(e.Key, err)
 		}
@@ -185,8 +242,8 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if err := flow.VerifyPanel(reports, aggregate); err != nil {
 		return Result{Failure: err.Error()}
 	}
-	// Retain every finding in the body. Never invent inline diff positions
-	// or claim that an internal approval satisfied a provider requirement.
+	// Retain the complete report and publish each required change through
+	// the same SCM thread channel as native review feedback.
 	body, err := json.Marshal(aggregate)
 	if err != nil {
 		return Result{Failure: err.Error()}
@@ -207,14 +264,30 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if _, err := a.check(ctx, c); err != nil {
 		return result(e.Key, ErrStale)
 	}
+	request := PanelSubmission{SubmittedReview: submission}
+	for _, raw := range aggregate["requiredChanges"].([]any) {
+		finding := raw.(flow.Record)
+		line, _ := finding["line"].(int)
+		file := finding["file"].(string)
+		location := file
+		if line > 0 {
+			location = fmt.Sprintf("%s:%d", file, line)
+		}
+		body := fmt.Sprintf("[%s] %s — %s\n\n%s", finding["severity"], location, finding["description"], finding["recommendation"])
+		request.Required = append(request.Required, RequiredComment{File: file, Line: line, Body: body})
+	}
+	publish := p.Publisher.Publish
 	if c.Reconcile {
-		submission.GithubReviewID, err = p.Publisher.Lookup(ctx, run, submission)
-	} else {
-		submission.GithubReviewID, err = p.Publisher.Publish(ctx, run, submission)
+		publish = p.Publisher.Lookup
 	}
-	if err != nil || submission.GithubReviewID == "" {
-		return Result{Unknown: true}
+	receipt, err := publish(ctx, run, request)
+	if err != nil {
+		return Result{Unknown: true, Failure: err.Error()}
 	}
+	if !receipt.matches(run, request) {
+		return Result{Unknown: true, Failure: "review or required provider threads could not be verified"}
+	}
+	submission.GithubReviewID = receipt.ID
 	if _, err := a.check(ctx, c); err != nil {
 		return Result{Unknown: true}
 	}

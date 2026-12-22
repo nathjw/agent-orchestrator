@@ -49,6 +49,11 @@ go build ./... && go vet ./...
    definition uses the same compiler and receiver. Allow one route. Only
    grant reader roles when the host can provide the matching approved roster,
    isolated snapshots, authenticated result intake and primary publisher.
+   Keep active reader ownership through the execution timeout. On restart
+   use `Panel.LookupReader` with the original pass, key, role and attempt.
+   `Publisher` must return a `PublicationReceipt` with a matching summary and
+   one actionable thread per required change. Use file-level comments for
+   unavailable line positions. Require manual recovery if unsupported.
 2. Provision via `Manager.ProvisionImplementation` (direct) or
    `SessionRuntime.Provision` (queue). Retain the composed brief and pinned
    attachments or the stable `WorkQueueLeadRequestID` envelope. Confirm
@@ -68,13 +73,17 @@ go build ./... && go vet ./...
 4. Use `CaptureSCM` after persisting the observation. It owns no SCM hash.
    Keep publication verification (`ReviewFeedbackReady`) in the specialist
    reconciliation path. `RecordedFeedbackReady` reads the durable proof and
-   requires a later complete snapshot. Preserve retries for pending panels,
-   incomplete snapshots and failed recording. An acknowledged terminal
+   requires a later complete snapshot. Advance CI and feedback revisions
+   independently on the same head. Keep pending work unavailable during
+   partial reads. Preserve retries for pending panels, incomplete snapshots
+   and failed recording. An acknowledged terminal
    event needs a durable wake for settlement even if the lead is busy.
 5. Use `DispatchOne` for execution, `Inspect` for expired claims and
    `Reconcile` for unresolved receipts. Preserve unknown outcomes for
-   inspection when no matching receipt can be established. Never replay a
-   provider post on uncertainty. Retire superseded custom reservations with
+   inspection when no matching receipt can be established. A merge can be
+   confirmed against the original URL and SHA after its head has retired.
+   For proven pre-dispatch refusals, refresh the fact before retrying.
+   Never replay a provider post on uncertainty. Retire superseded custom reservations with
    `RetireWorkflowPass` after head invalidation. Only the complete SCM batch
    can request corrective input. Re-read each target after mutation.
 6. Call `Implementation.Deliver` with the offered key after current
