@@ -21,7 +21,14 @@ Derive display status from durable facts. Unknown runtime probes do not prove te
 
 API changes start in controller DTOs and `apispec/specgen/build.go`; run `npm run api` and commit both OpenAPI and frontend schema output. Storage changes start in queries/migrations; run `npm run sqlc`, never edit generated accessors. Create migrations through `npm run migration:create -- <name>`. The fork baseline replaces upstream history; add migrations after it rather than editing it. SQLite triggers own change-log emission.
 
-Prefer fakes and `httptest` over network calls in tests. Run focused tests, then the complete affected suites and applicable CI commands. Report native-platform, Docker, credential or runner gaps precisely; do not call an unrun check passed. Publishing or deployment is not a validation step.
+Prefer fakes and `httptest` over network calls in tests.
+
+## Local verification
+
+- Run focused regression tests for changed behavior and directly affected components. Include applicable formatting, build, vet, typecheck and generated contract checks. See [development](docs/development.md#local-verification) for examples.
+- Leave race detection, full suites and platform packaging to PR CI unless explicitly requested or needed to investigate a specific failure.
+- Aim for about five minutes of final pre-push checks, excluding time fixing defects. Reassess scope at that point. Investigate timeouts before retrying and narrow the check or change how it runs.
+- Report what passed, failed, was unavailable or was left to CI. Publishing and deployment do not count as verification.
 
 ## Desktop verification
 
@@ -29,4 +36,6 @@ For real Electron verification, use a separate checkout with its own `npm ci` an
 
 ## Pull requests
 
-Use a feature branch and conventional commits. Follow [.agents/skills/pr-description/SKILL.md](.agents/skills/pr-description/SKILL.md) for the PR description, verified diff counts and before/after evidence. Explain behavior changes and actual validation limits. Check remote CI when available. Do not force-push shared history, merge or deploy without authorization. User-authorized draft PRs may be published incrementally while validation continues.
+Use a feature branch and conventional commits. Follow [.agents/skills/pr-description/SKILL.md](.agents/skills/pr-description/SKILL.md) for the PR description, verified diff counts and before/after evidence. Explain behavior changes and actual validation limits. Do not force-push shared history, merge or deploy without authorization. User-authorized draft PRs may be published incrementally while validation continues.
+
+When authorized, publish the PR once local checks pass. If Orchestrator handles automatic review and CI notifications, ensure the PR is tracked and end the turn without polling so review can start. On a CI failure, reproduce it with the narrowest relevant check and verify the fix.
