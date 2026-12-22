@@ -1,8 +1,9 @@
 package sqlite
 
 import (
-	"github.com/pressly/goose/v3"
 	"testing"
+
+	"github.com/pressly/goose/v3"
 )
 
 func TestTaskGroupCostUpgrade(t *testing.T) {
@@ -10,7 +11,7 @@ func TestTaskGroupCostUpgrade(t *testing.T) {
 	if err := goose.UpTo(db, "migrations", 20261215104619688); err != nil {
 		t.Fatal(err)
 	}
-	forkExec(t, db, "INSERT INTO harness_cost_settings VALUES('opencode',0)")
+	forkExec(t, db, "INSERT INTO harness_cost_settings VALUES('opencode-v2',0)")
 	if err := goose.Up(db, "migrations"); err != nil {
 		t.Fatal(err)
 	}

@@ -61,7 +61,7 @@ func TestHooks_StopFinalMessageFeedsTurnHistoryForEveryAgent(t *testing.T) {
 		{"codex", payload, true, false},
 		{"claude-code", payload, true, true},
 		{"codex", `{"agent_id":"child","last_assistant_message":"all done"}`, false, false},
-		{"opencode", `{"session_id":"ses-1","model":"m","last_assistant_message":"all done"}`, true, false},
+		{"opencode-v2", `{"session_id":"ses-1","model":"m","last_assistant_message":"all done"}`, true, false},
 	} {
 		t.Run(tt.agent, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-7")

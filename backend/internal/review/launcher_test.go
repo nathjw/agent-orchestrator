@@ -1094,7 +1094,7 @@ func TestLauncherCancelCanSendReviewerInput(t *testing.T) {
 	rt := &fakeRuntime{}
 	l := newTestLauncher(t, reviewer, rt)
 
-	if err := l.Cancel(context.Background(), "review-mer-1", domain.ReviewerOpenCode); err != nil {
+	if err := l.Cancel(context.Background(), "review-mer-1", domain.ReviewerOpenCodeV2); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}
 	if !reviewer.cancelled {

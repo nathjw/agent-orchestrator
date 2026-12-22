@@ -44,7 +44,7 @@ func TestTaskCostLimitAggregatesOwnersAndFencesExecution(t *testing.T) {
 	add(conv.ID, domain.SessionConversationOwner(lead.ID), domain.HarnessClaudeCode, 1, true)
 	add(conv.ID, domain.SessionConversationOwner(lead.ID), domain.HarnessClaudeCode, 2, true)
 	add(conv.ID, domain.SessionConversationOwner(lead.ID), domain.HarnessClaudeCode, 99, false)
-	add(childConv.ID, domain.SessionConversationOwner(child.ID), domain.HarnessOpenCode, 3, true)
+	add(childConv.ID, domain.SessionConversationOwner(child.ID), domain.HarnessOpenCodeV2, 3, true)
 	r := domain.Review{ID: "reviewer", SessionID: lead.ID, ProjectID: lead.ProjectID, Harness: domain.ReviewerClaudeCode, CreatedAt: testNow, UpdatedAt: testNow}
 	if err = s.UpsertReview(ctx, r); err != nil {
 		t.Fatal(err)
@@ -64,14 +64,14 @@ func TestTaskCostLimitAggregatesOwnersAndFencesExecution(t *testing.T) {
 	if err != nil || b.ReportedCostUSD != 7 || b.MaxCostUSD != nil {
 		t.Fatalf("unlimited %+v %v", b, err)
 	}
-	if err = s.SetHarnessCostSetting(ctx, domain.HarnessOpenCode, false); err != nil {
+	if err = s.SetHarnessCostSetting(ctx, domain.HarnessOpenCodeV2, false); err != nil {
 		t.Fatal(err)
 	}
 	b, err = s.TaskCostLimit(ctx, lead.ID)
 	if err != nil || b.ReportedCostUSD != 4 {
 		t.Fatalf("excluded %+v %v", b, err)
 	}
-	if err = s.SetHarnessCostSetting(ctx, domain.HarnessOpenCode, true); err != nil {
+	if err = s.SetHarnessCostSetting(ctx, domain.HarnessOpenCodeV2, true); err != nil {
 		t.Fatal(err)
 	}
 	limit := int64(7)
@@ -203,12 +203,12 @@ func TestTaskCostLimitCountsReportedTranscriptCostsOnly(t *testing.T) {
 	s := newTestStore(t)
 	ctx := t.Context()
 	now := testNow
-	lead := seedUsageSession(t, s, domain.HarnessOpenCode)
+	lead := seedUsageSession(t, s, domain.HarnessCodex)
 	binding := mustUpsertUsageBinding(t, s, lead, now, domain.UsageBindingRecord{NativeRootID: "native", State: domain.UsageBindingActive})
-	source := mustInsertUsageSource(t, s, now, domain.UsageSourceRecord{BindingID: binding.ID, Kind: domain.UsageSourceOpenCodeDB, NativeSessionID: "native", ArtifactPath: "/scratch/usage", State: domain.UsageSourcePending})
+	source := mustInsertUsageSource(t, s, now, domain.UsageSourceRecord{BindingID: binding.ID, Kind: domain.UsageSourceCodexRollout, NativeSessionID: "native", ArtifactPath: "/scratch/usage", State: domain.UsageSourcePending})
 	tokens := canonicalUsageTokens(100, 0, 100, 20)
 	events := []domain.ModelUsageEvent{}
-	for i, version := range []string{"opencode:reported", "catalog-v1", ""} {
+	for i, version := range []string{"codex:reported", "catalog-v1", ""} {
 		e := usageEvent(fmt.Sprint(i), tokens)
 		e.Costs.PricingVersion = version
 		if version != "" {
@@ -224,7 +224,7 @@ func TestTaskCostLimitCountsReportedTranscriptCostsOnly(t *testing.T) {
 	if err != nil || b.ReportedCostUSD != 1 {
 		t.Fatalf("counted estimated/token-only usage %+v %v", b, err)
 	}
-	if err = s.SetHarnessCostSetting(ctx, domain.HarnessOpenCode, false); err != nil {
+	if err = s.SetHarnessCostSetting(ctx, domain.HarnessCodex, false); err != nil {
 		t.Fatal(err)
 	}
 	b, err = s.TaskCostLimit(ctx, lead.ID)
@@ -419,7 +419,7 @@ func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
 		t.Fatal("scan waited for A shutdown")
 	}
 	cost := 2.0
-	if err = s.RecordConversationUsageSample(t.Context(), domain.ConversationUsageSample{ID: "later-cost", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(c.ID), Harness: domain.HarnessClaudeCode, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}); err != nil {
+	if err = s.RecordConversationUsageSample(t.Context(), domain.ConversationUsageSample{ID: "later-cost", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(c.ID), Harness: domain.HarnessCodex, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err = svc.Reconcile(ctx); err != nil {

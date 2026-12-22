@@ -159,7 +159,7 @@ func TestSessionRoundTripsOpenCodeHarnessVersions(t *testing.T) {
 	ctx := context.Background()
 	seedProject(t, s, "opencode-project")
 
-	for index, harness := range []domain.AgentHarness{"opencode", "opencode-v2"} {
+	for index, harness := range []domain.AgentHarness{"opencode-v2"} {
 		rec := sampleRecord("opencode-project")
 		rec.Harness = harness
 		created, err := s.CreateSession(ctx, rec)

@@ -254,7 +254,7 @@ func (c *conversation) UnstableCreateElicitation(
 			return acpsdk.NewUnstableCreateElicitationResponseCancel(), err
 		}
 		request.Schema = schema
-		if c.harness == domain.HarnessOpenCode || c.harness == domain.HarnessOpenCodeV2 {
+		if c.harness == domain.HarnessOpenCodeV2 {
 			markOpenCodeCustomAnswers(request.Schema)
 		}
 	case params.Url != nil:

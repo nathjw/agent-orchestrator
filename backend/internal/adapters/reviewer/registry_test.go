@@ -38,7 +38,7 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 				if spec.Input != "\x1b" || len(spec.Inputs) != 0 {
 					t.Errorf("reviewer harness %q cancel input = %q inputs=%#v, want single escape", h, spec.Input, spec.Inputs)
 				}
-			case domain.ReviewerClaudeCode, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2:
+			case domain.ReviewerClaudeCode, domain.ReviewerOpenCodeV2:
 				if spec.Mode != ports.ReviewCancelInput {
 					t.Errorf("reviewer harness %q cancel mode = %q, want %q", h, spec.Mode, ports.ReviewCancelInput)
 				}
@@ -63,7 +63,7 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 	}
 	want := []domain.ReviewerHarness{
 		domain.ReviewerClaudeCode, domain.ReviewerCodex,
-		domain.ReviewerDeepSeek, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
+		domain.ReviewerDeepSeek, domain.ReviewerOpenCodeV2,
 	}
 	if len(registered) != len(want) {
 		t.Fatalf("registered reviewers = %d, want supported set of %d", len(registered), len(want))
@@ -121,7 +121,7 @@ func TestResolverInvalidatesOneReviewersBinary(t *testing.T) {
 // Every reviewer built on a caching worker plugin forwards the invalidation.
 func TestCachingReviewersForwardBinaryInvalidation(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{
-		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
+		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerOpenCodeV2,
 	} {
 		resolver, err := NewResolver()
 		if err != nil {

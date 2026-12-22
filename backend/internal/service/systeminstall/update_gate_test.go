@@ -70,7 +70,7 @@ func harnessMaintenanceService(t *testing.T, sessions []domain.SessionRecord) (*
 	s.sessions = sessionListerStub{sessions: sessions}
 	version := "1.2.0"
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/opt/homebrew/Cellar/opencode/1.2.0/bin/opencode", Output: version}, nil
+		return VerifyResult{ResolvedPath: "/opt/homebrew/Cellar/opencode-v2/1.2.0/bin/opencode", Output: version}, nil
 	})
 	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return true, nil }
 	var mu sync.Mutex
@@ -88,7 +88,7 @@ func harnessMaintenanceService(t *testing.T, sessions []domain.SessionRecord) (*
 }
 
 func TestUpdatesRefuseLiveOrStartingSessions(t *testing.T) {
-	live := []domain.SessionRecord{{ID: "opencode-1", Harness: domain.AgentHarness(TargetOpencode), Activity: domain.Activity{State: domain.ActivityIdle}}}
+	live := []domain.SessionRecord{{ID: "opencode-1", Harness: domain.AgentHarness(TargetOpencodeV2), Activity: domain.Activity{State: domain.ActivityIdle}}}
 	for _, tt := range []struct {
 		name         string
 		sessions     []domain.SessionRecord
@@ -108,13 +108,13 @@ func TestUpdatesRefuseLiveOrStartingSessions(t *testing.T) {
 				s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "codex-1", Harness: domain.AgentHarness(TargetCodex)}}}
 			}
 			if tt.starting {
-				release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetOpencode))
+				release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetOpencodeV2))
 				if !ok {
 					t.Fatal("launch lease rejected")
 				}
 				defer release()
 			}
-			target := TargetOpencode
+			target := TargetOpencodeV2
 			if tt.method == "npm" {
 				target = TargetCodex
 			}
@@ -143,19 +143,19 @@ func TestUpdatesRefuseLiveOrStartingSessions(t *testing.T) {
 func TestSleepingSessionsDoNotBlockUpdates(t *testing.T) {
 	now := time.Now()
 	s, _ := harnessMaintenanceService(t, []domain.SessionRecord{
-		{ID: "hibernated", Harness: domain.AgentHarness(TargetOpencode), HibernatedAt: &now},
-		{ID: "exited", Harness: domain.AgentHarness(TargetOpencode), Activity: domain.Activity{State: domain.ActivityExited}},
+		{ID: "hibernated", Harness: domain.AgentHarness(TargetOpencodeV2), HibernatedAt: &now},
+		{ID: "exited", Harness: domain.AgentHarness(TargetOpencodeV2), Activity: domain.Activity{State: domain.ActivityExited}},
 	})
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "homebrew", AgentOperationUpdate, ""); err != nil {
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencodeV2, "homebrew", AgentOperationUpdate, ""); err != nil {
 		t.Fatalf("update with only sleeping sessions = %v", err)
 	}
 	s.workers.Wait()
-	waitForStatus(t, s, TargetOpencode, StatusSucceeded)
+	waitForStatus(t, s, TargetOpencodeV2, StatusSucceeded)
 }
 
 func TestReinstallNeverRunsAlongsideSessions(t *testing.T) {
-	s, _ := harnessMaintenanceService(t, []domain.SessionRecord{{ID: "opencode-1", Harness: domain.AgentHarness(TargetOpencode)}})
-	_, err := s.StartAgentOperation(context.Background(), TargetOpencode, "homebrew", AgentOperationReinstall, "")
+	s, _ := harnessMaintenanceService(t, []domain.SessionRecord{{ID: "opencode-1", Harness: domain.AgentHarness(TargetOpencodeV2)}})
+	_, err := s.StartAgentOperation(context.Background(), TargetOpencodeV2, "homebrew", AgentOperationReinstall, "")
 	var active *HarnessActiveError
 	if !errors.As(err, &active) {
 		t.Fatalf("reinstall alongside sessions = %v, want blocked", err)
@@ -177,16 +177,16 @@ func TestLaunchesWaitForAnUpdateInsteadOfFailing(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "homebrew", AgentOperationUpdate, ""); err != nil {
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencodeV2, "homebrew", AgentOperationUpdate, ""); err != nil {
 		t.Fatal(err)
 	}
 	<-started
-	if !harnessHeld(s, domain.AgentHarness(TargetOpencode)) {
+	if !harnessHeld(s, domain.AgentHarness(TargetOpencodeV2)) {
 		t.Fatal("a launch could start on a binary being replaced")
 	}
 	launched := make(chan bool, 1)
 	go func() {
-		release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetOpencode))
+		release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetOpencodeV2))
 		if ok {
 			release()
 		}

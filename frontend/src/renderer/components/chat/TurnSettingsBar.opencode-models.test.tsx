@@ -24,7 +24,7 @@ function modelOption(currentValue: string): ChatConfigOption {
 	};
 }
 
-describe.each(["opencode", "opencode-v2"])("%s provider model choices", (harness) => {
+describe.each(["opencode-v2"])("%s provider model choices", (harness) => {
 	it("keeps a readable provider heading for a single-provider menu", async () => {
 		const user = userEvent.setup();
 		const option = modelOption(direct);

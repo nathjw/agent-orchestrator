@@ -2,14 +2,14 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { actOnAgentUILogin, cancelAgentUILogin, getAgentUILogin, startAgentUILogin, submitAgentUILoginCode, type AgentLoginSnapshot, fetchCatalogProviders, startCatalogKeyLogin } from "../../../hooks/useAgentAuth";
+import { actOnAgentUILogin, cancelAgentUILogin, getAgentUILogin, startAgentUILogin, submitAgentUILoginCode, type AgentLoginSnapshot } from "../../../hooks/useAgentAuth";
 import { isAgentLoginPending } from "../../../lib/agent-login-lifecycle";
 import { checkProviderKey, removeProviderKey } from "../../../hooks/useProviderKeys";
 import { aoBridge } from "../../../lib/bridge";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
 
 vi.mock("../../../hooks/useProviderKeys", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../../hooks/useProviderKeys")>()), checkProviderKey: vi.fn(), removeProviderKey: vi.fn() }));
-vi.mock("../../../hooks/useAgentAuth", () => ({ startAgentUILogin: vi.fn(), startCatalogKeyLogin: vi.fn(), fetchCatalogProviders: vi.fn(), getAgentUILogin: vi.fn(), cancelAgentUILogin: vi.fn(), actOnAgentUILogin: vi.fn(), submitAgentUILoginCode: vi.fn() }));
+vi.mock("../../../hooks/useAgentAuth", () => ({ startAgentUILogin: vi.fn(), getAgentUILogin: vi.fn(), cancelAgentUILogin: vi.fn(), actOnAgentUILogin: vi.fn(), submitAgentUILoginCode: vi.fn() }));
 
 const methods = [
 	{ id: "browser", label: "ChatGPT in browser", secret: false },
@@ -103,97 +103,30 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.getByText(/instead of your Claude subscription/).closest("p")?.querySelector("svg.text-warning")).not.toBeNull();
 		expect(screen.getByRole("checkbox", { name: "Share with other apps" })).not.toBeChecked();
 	});
-	it("offers the harness's provider catalog and needs a provider before saving", async () => {
-		const user = userEvent.setup();
-		vi.mocked(fetchCatalogProviders).mockResolvedValue([{ id: "zeta", name: "Zeta AI", env: "ZETA_API_KEY", models: 2 }]);
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "provider_key", label: "Provider API key", secret: true }, { id: "native", label: "Other native sign-in", secret: false }]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		// Once the catalog loads, the row says how many providers it offers.
-		await waitFor(() => expect(screen.getByRole("button", { name: "Provider API key" })).toHaveAccessibleDescription(/^1 provider/));
-		expect(fetchCatalogProviders).toHaveBeenCalledWith("opencode", undefined);
-		await user.type(screen.getByLabelText("API key"), "zeta-secret");
-		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
-		expect(startCatalogKeyLogin).not.toHaveBeenCalled();
-	});
-	it("lists API keys before native sign-in, and keeps a real account sign-in first", () => {
-		vi.mocked(fetchCatalogProviders).mockReturnValue(new Promise(() => undefined));
-		const { unmount } = render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Other native sign-in", secret: false }, { id: "provider_key", label: "Provider API key", secret: true }]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		const order = () => Array.from(document.querySelectorAll("[data-login-method]")).map((button) => button.getAttribute("aria-label"));
-		// The panel shows its own label for the native method.
-		expect(order()).toEqual(["Provider API key", "Native sign-in"]);
-		unmount();
-		render(<HarnessLoginPanel agentId="codex" methods={methods} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		expect(order()[0]).toBe("ChatGPT in browser");
-	});
-	it("says the catalog is loading once, in the form, while the method keeps a plain description", () => {
-		vi.mocked(fetchCatalogProviders).mockReturnValue(new Promise(() => undefined));
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "provider_key", label: "Provider API key", secret: true }]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "Provider API key" })).toHaveAccessibleDescription("Choose a provider from OpenCode's catalog. The key is saved in OpenCode's own settings.");
-		expect(screen.getAllByText("Loading OpenCode's providers…")).toHaveLength(1);
-	});
-
-	it("clears a key typed for one catalog provider when another is chosen", async () => {
-		const user = userEvent.setup();
-		vi.mocked(fetchCatalogProviders).mockResolvedValue([
-			{ id: "zai", name: "Z.AI", env: "ZAI_API_KEY", models: 14 },
-			{ id: "groq", name: "Groq", env: "GROQ_API_KEY", models: 1 },
-		]);
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "provider_key", label: "Provider API key", secret: true }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		await user.click(await screen.findByRole("button", { name: "Provider" }));
-		await user.click(screen.getByRole("menuitem", { name: "Z.AI" }));
-		await user.type(screen.getByLabelText("API key"), "zai-secret");
-		await user.click(screen.getByRole("button", { name: "Provider" }));
-		await user.click(screen.getByRole("menuitem", { name: "Groq" }));
-		expect(screen.getByLabelText("API key")).toHaveValue("");
-		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
-		expect(startCatalogKeyLogin).not.toHaveBeenCalled();
-	});
-	it("picks a catalog provider from the searchable menu and saves its key", async () => {
-		const user = userEvent.setup();
-		vi.mocked(fetchCatalogProviders).mockResolvedValue([
-			{ id: "zai", name: "Z.AI", env: "ZAI_API_KEY", models: 14 },
-			{ id: "zai-coding-plan", name: "Z.AI Coding Plan", env: "ZAI_API_KEY", models: 9 },
-			{ id: "groq", name: "Groq", env: "GROQ_API_KEY", models: 1 },
-		]);
-		vi.mocked(startCatalogKeyLogin).mockResolvedValue({ ...snapshot, agentId: "opencode", method: "provider_key", status: "succeeded", loginUrl: undefined, deviceCode: undefined });
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "provider_key", label: "Provider API key", secret: true }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		await user.click(await screen.findByRole("button", { name: "Provider" }));
-		expect(screen.getAllByRole("menuitem")).toHaveLength(3);
-		await user.type(screen.getByRole("searchbox", { name: "Search provider" }), "coding");
-		expect(screen.getAllByRole("menuitem")).toHaveLength(1);
-		await user.click(screen.getByRole("menuitem", { name: "Z.AI Coding Plan" }));
-		expect(screen.getByRole("button", { name: "Provider" })).toHaveTextContent("Z.AI Coding Plan");
-		// The chosen provider's key variable is the key field's placeholder.
-		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "ZAI_API_KEY");
-		await user.click(screen.getByRole("button", { name: "Provider" }));
-		await user.click(screen.getByRole("menuitem", { name: "Groq" }));
-		await user.type(screen.getByLabelText("API key"), "groq-secret");
-		await user.click(screen.getByRole("button", { name: "Save and verify" }));
-		expect(startCatalogKeyLogin).toHaveBeenCalledWith("opencode", "groq", "groq-secret", undefined);
-	});
 	it("runs a native login invisibly and presents reviewed menu controls", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "menu", selectedOption: "OpenAI", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "menu", selectedOption: "OpenAI", loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		vi.mocked(getAgentUILogin).mockResolvedValue(native);
 		vi.mocked(actOnAgentUILogin).mockResolvedValue({ ...native, nativePrompt: "waiting", selectedOption: undefined });
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		// Native sign-in is the only method, so it starts without a click.
 		expect(await screen.findByText("Selected: OpenAI")).toBeVisible();
 		expect(startAgentUILogin).toHaveBeenCalledTimes(1);
-		expect(startAgentUILogin).toHaveBeenCalledWith("opencode", "native", "", undefined);
+		expect(startAgentUILogin).toHaveBeenCalledWith("opencode-v2", "native", "", undefined);
 		await user.click(screen.getByRole("button", { name: "Next option" }));
-		expect(actOnAgentUILogin).toHaveBeenCalledWith("opencode", "login-1", "next", undefined);
+		expect(actOnAgentUILogin).toHaveBeenCalledWith("opencode-v2", "login-1", "next", undefined);
 		expect(screen.queryByText("Selected: OpenAI")).toBeNull();
 	});
 
 	it("offers the terminal when a native screen stays unrecognized", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
-			const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
+			const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
 			vi.mocked(startAgentUILogin).mockResolvedValue(native);
 			vi.mocked(getAgentUILogin).mockResolvedValue(native);
 			const onTerminal = vi.fn();
-			render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+			render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
 			expect(await screen.findByText("Waiting for the native sign-in flow…")).toBeVisible();
 			await act(async () => { await vi.advanceTimersByTimeAsync(13_000); });
 			expect(screen.getByText("AO can't read this sign-in screen. Continue in the terminal login.")).toBeVisible();
@@ -207,19 +140,19 @@ describe("HarnessLoginPanel", () => {
 
 	it("verifies a native TUI login and stops its hidden PTY while the TUI is still running", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
 		const onVerify = vi.fn().mockResolvedValue(true);
 		const onClose = vi.fn();
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={onVerify} onClose={onClose} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={onVerify} onClose={onClose} onTerminal={vi.fn()} />);
 		await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
-		await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("opencode", "login-1", undefined));
+		await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("opencode-v2", "login-1", undefined));
 		expect(onVerify).toHaveBeenCalledTimes(1);
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 	});
 
-	// OpenCode 2 can only report its own credentials as
+	// OpenCode can only report its own credentials as
 	// present: the sign-in finishes as configured, never as verified.
 	it("finishes a native sign-in the harness can only report as configured", async () => {
 		const user = userEvent.setup();
@@ -234,22 +167,22 @@ describe("HarnessLoginPanel", () => {
 	});
 
 	it("hands an unrecognized first native screen straight to the terminal", async () => {
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "terminal_required", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "terminal_required", loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		const onTerminal = vi.fn().mockResolvedValue(undefined);
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+		render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
 		await waitFor(() => expect(onTerminal).toHaveBeenCalledTimes(1));
-		expect(cancelAgentUILogin).toHaveBeenCalledWith("opencode", "login-1", undefined);
+		expect(cancelAgentUILogin).toHaveBeenCalledWith("opencode-v2", "login-1", undefined);
 	});
 	it("offers the terminal as the main action when a native screen goes unrecognized mid-flow", async () => {
 		const user = userEvent.setup();
-		const menu: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
+		const menu: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
 		const stuck: AgentLoginSnapshot = { ...menu, nativePrompt: "terminal_required", nativeOptions: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(menu);
 		vi.mocked(getAgentUILogin).mockResolvedValue(menu);
 		vi.mocked(actOnAgentUILogin).mockImplementation(async () => { vi.mocked(getAgentUILogin).mockResolvedValue(stuck); return stuck; });
 		const onTerminal = vi.fn().mockResolvedValue(undefined);
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+		render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
 		await user.click(await screen.findByRole("button", { name: "2. OpenAI" }));
 		expect(await screen.findByText("This step needs the terminal. Open the terminal login to continue.")).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Check sign-in" })).toBeNull();
@@ -257,7 +190,7 @@ describe("HarnessLoginPanel", () => {
 		await user.click(screen.getByRole("button", { name: "Open terminal login" }));
 		expect(onTerminal).toHaveBeenCalledTimes(1);
 	});
-	it.each(["opencode", "opencode-v2"] as const)("offers %s provider keys as masked inline methods", async (agentId) => {
+	it.each(["opencode-v2"] as const)("offers %s provider keys as masked inline methods", async (agentId) => {
 		const user = userEvent.setup();
 		render(<HarnessLoginPanel agentId={agentId} methods={[{ id: "anthropic_key", label: "Anthropic API key", secret: true }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: "Anthropic API key" })).toBeVisible();
@@ -294,24 +227,24 @@ describe("HarnessLoginPanel", () => {
 	});
 	it("drives a recognized numbered native menu with one button per option", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "menu", selectedOption: undefined, nativeOptions: ["Anthropic", "OpenAI", "OpenRouter"], loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "menu", selectedOption: undefined, nativeOptions: ["Anthropic", "OpenAI", "OpenRouter"], loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		vi.mocked(getAgentUILogin).mockResolvedValue(native);
 		vi.mocked(actOnAgentUILogin).mockResolvedValue({ ...native, nativePrompt: "waiting", nativeOptions: undefined });
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(await screen.findByRole("button", { name: "2. OpenAI" })).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "2. OpenAI" }));
-		expect(actOnAgentUILogin).toHaveBeenCalledWith("opencode", "login-1", "2", undefined, "OpenAI");
+		expect(actOnAgentUILogin).toHaveBeenCalledWith("opencode-v2", "login-1", "2", undefined, "OpenAI");
 	});
 	it("offers Enter separately for a numbered menu that still waits after a choice", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "opencode-v2", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		vi.mocked(getAgentUILogin).mockResolvedValue(native);
-		render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(await screen.findByRole("group", { name: "Choose how to continue:" })).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "Press Enter" }));
-		expect(actOnAgentUILogin).toHaveBeenCalledWith("opencode", "login-1", "select", undefined);
+		expect(actOnAgentUILogin).toHaveBeenCalledWith("opencode-v2", "login-1", "select", undefined);
 	});
 
 	it.each([undefined, "local"])("explains local sign-in methods and offers terminal login beside Cancel (%s)", (hostId) => {
@@ -592,9 +525,9 @@ describe("HarnessLoginPanel", () => {
 	// Keys are set here, so they are removed here too: AO stops passing the key
 	// to sessions and takes its copy out of the user environment.
 	describe("removing a saved key", () => {
-		const savedOpenAIKey = { name: "OPENAI_API_KEY", label: "OpenAI API key", configured: true, hint: "abcd", device: true, deviceAvailable: true, checkable: false, agents: ["opencode"] };
+		const savedOpenAIKey = { name: "OPENAI_API_KEY", label: "OpenAI API key", configured: true, hint: "abcd", device: true, deviceAvailable: true, checkable: false, agents: ["opencode-v2"] };
 		const renderSaved = (onProviderKeysChanged = vi.fn()) => {
-			render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[savedOpenAIKey]} onProviderKeysChanged={onProviderKeysChanged} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
+			render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[savedOpenAIKey]} onProviderKeysChanged={onProviderKeysChanged} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
 			return onProviderKeysChanged;
 		};
 
@@ -620,7 +553,7 @@ describe("HarnessLoginPanel", () => {
 		});
 
 		it("offers no removal while no key is saved", async () => {
-			render(<HarnessLoginPanel agentId="opencode" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[unsavedKey("OPENAI_API_KEY")]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+			render(<HarnessLoginPanel agentId="opencode-v2" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[unsavedKey("OPENAI_API_KEY")]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
 			expect(await screen.findByLabelText("API key")).toBeVisible();
 			expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 		});

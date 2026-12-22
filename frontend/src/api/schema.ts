@@ -107,40 +107,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agents/{agent}/auth/providers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the key-only providers in an agent's own provider catalog on this device */
-        get: operations["listAgentCatalogProviders"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{agent}/auth/providers/{provider}/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the model IDs an agent's own catalog offers for one provider */
-        get: operations["listAgentCatalogModels"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agents/{agent}/auth/signed-in": {
         parameters: {
             query?: never;
@@ -5979,7 +5945,6 @@ export interface components {
             expectedDestination?: string;
             id: string;
             label: string;
-            notice?: string;
             reason?: string;
             recommended: boolean;
             reinstallAvailable: boolean;
@@ -5998,7 +5963,6 @@ export interface components {
             expectedDestination?: string;
             method: string;
             methods: components["schemas"]["AgentInstallMethod"][];
-            notice?: string;
             reason?: string;
         };
         AgentInstallationObservation: {
@@ -6082,7 +6046,6 @@ export interface components {
             refreshState?: "idle" | "queued" | "refreshing" | "error";
             /** Format: date-time */
             retryAt?: null | string;
-            runnableModels?: string[];
             /** @enum {string} */
             selectionMode: "catalog" | "text" | "mode";
             source: string;
@@ -6394,12 +6357,6 @@ export interface components {
         CancelSessionInterfaceTransitionResponse: {
             ok: boolean;
             sessionId: string;
-        };
-        CatalogProvider: {
-            env?: string;
-            id: string;
-            models: number;
-            name: string;
         };
         ChangePRStateRequest: {
             /** @enum {string} */
@@ -7047,7 +7004,7 @@ export interface components {
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             reviewerConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
-            reviewerHarness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            reviewerHarness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
             /** @enum {string} */
@@ -7791,7 +7748,7 @@ export interface components {
         DelegateTaskRequest: {
             accountId?: string;
             /** @enum {string} */
-            agent?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            agent?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -8189,8 +8146,6 @@ export interface components {
             finishedAt?: null | string;
             /** @description Server-owned installation method selected for this harness job. */
             method?: string;
-            /** @description Fixed user-visible consequence to acknowledge before running this install. */
-            notice?: string;
             /** @description Combined stdout+stderr from the install command, tail-capped to the last ~4000 bytes. Published while the command runs. */
             output?: string;
             /** @description While installing, the phase and percentage the installer's output reports. Absent in every other status. */
@@ -8206,7 +8161,7 @@ export interface components {
              * @description Fixed install target this job ran (or is running) for.
              * @enum {string}
              */
-            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             /** Format: date-time */
             updatedAt?: null | string;
         };
@@ -8287,12 +8242,6 @@ export interface components {
         ListAutomationsResponse: {
             automations: components["schemas"]["AutomationResponse"][];
             nextCursor?: string;
-        };
-        ListCatalogModelsResponse: {
-            models: string[];
-        };
-        ListCatalogProvidersResponse: {
-            providers: components["schemas"]["CatalogProvider"][];
         };
         ListCompactSessionUsageResponse: {
             sessions: components["schemas"]["CompactSessionUsageResponse"][];
@@ -9783,7 +9732,7 @@ export interface components {
         SetSessionReviewerRequest: {
             agentConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            harness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
         };
         SetTaskAutoMergeRequest: {
             enabled: boolean;
@@ -10029,7 +9978,7 @@ export interface components {
             effort?: string;
             effortOverride?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            harness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             issueId?: string;
             /** @enum {string} */
             kind?: "worker" | "orchestrator";
@@ -10096,7 +10045,6 @@ export interface components {
         StartAgentUILoginRequest: {
             device?: null | boolean;
             method: string;
-            provider?: string;
             secret?: string;
         };
         StartAwakeRequest: {
@@ -10412,7 +10360,7 @@ export interface components {
             /** @description Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker. */
             enableAutoInject?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            harness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */
@@ -10512,7 +10460,7 @@ export interface components {
         };
         UsageHookMetadata: {
             /** @enum {string} */
-            harness: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
+            harness: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             modelId?: string;
             /** @description Canonical provider routing hint derived by the trusted local Claude hook. */
             providerId?: string;
@@ -11582,108 +11530,6 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listAgentCatalogProviders: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Agent adapter identifier. */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListCatalogProvidersResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listAgentCatalogModels: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Agent adapter identifier. */
-                agent: string;
-                /** @description Provider ID from the harness's catalog. */
-                provider: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ListCatalogModelsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31400,8 +31246,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, or opencode-v2. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2";
+                /** @description Install target identifier: tmux, gh, claude, codex, or opencode-v2. */
+                target: "tmux" | "gh" | "claude" | "codex" | "opencode-v2";
             };
             cookie?: never;
         };
@@ -31450,8 +31296,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, or opencode-v2. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2";
+                /** @description Install target identifier: tmux, gh, claude, codex, or opencode-v2. */
+                target: "tmux" | "gh" | "claude" | "codex" | "opencode-v2";
             };
             cookie?: never;
         };

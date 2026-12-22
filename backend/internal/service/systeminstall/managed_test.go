@@ -798,31 +798,43 @@ func writeVersionScript(path, version string) error {
 	return os.WriteFile(path, []byte("#!/bin/sh\necho "+version+"\n"), 0755)
 }
 
-func TestManagedOpenCodeMajorsKeepSeparateLaunchers(t *testing.T) {
-	version := "1.2.27"
+func TestManagedOpenCodeKeepsLauncher(t *testing.T) {
+	output := "2.0.0"
 	s := newManagedNPMExecService(t, func(prefix string) error {
-		return writeVersionScript(filepath.Join(prefix, "bin", "opencode"), version)
+		return writeVersionScript(filepath.Join(prefix, "bin", "opencode"), output)
 	})
-	for _, step := range []struct {
-		target            Target
-		version, baseline string
-	}{{TargetOpencode, "1.2.27", "/usr/local/bin/opencode"}, {TargetOpencodeV2, "2.0.0", "/usr/local/bin/opencode"}, {TargetOpencodeV2, "2.0.1", filepath.Join(s.ManagedBinDir(), "opencode-v2")}} {
-		version = step.version
-		plan := Plan{Target: step.target, Method: "npm", Package: "opencode-ai"}
-		if step.target == TargetOpencodeV2 {
-			plan.Package = "@opencode/cli"
+	plan := Plan{Target: TargetOpencodeV2, Method: "npm", Package: "@opencode/cli"}
+	if !s.managedEligible(plan) {
+		t.Fatal("managed OpenCode install unavailable")
+	}
+	launcher := filepath.Join(s.ManagedBinDir(), "opencode-v2")
+	install := func(path, version string) error {
+		return s.runManagedInstall(t.Context(), plan, &installedBaseline{path: path, expected: version}, nil, io.Discard)
+	}
+	if err := install("/usr/local/bin/opencode", "2.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	output = "2.0.1"
+	if err := install(launcher, "2.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		"1.2.27",
+		"error 2.0.2 failed",
+		"2.0.2 >&2",
+		// The bounded log tail alone would look like a valid version.
+		"'error" + strings.Repeat(" ", maxOutputBytes) + "2.0.2'",
+	} {
+		output = invalid
+		if err := install(launcher, ""); err == nil {
+			t.Errorf("accepted invalid version output %.40q", invalid)
 		}
-		if !s.managedEligible(plan) {
-			t.Fatalf("%s cannot install side by side", step.target)
-		}
-		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: step.baseline, expected: version}, nil, io.Discard); err != nil {
-			t.Fatal(err)
+		if out, err := exec.Command(launcher, "--version").Output(); err != nil || strings.TrimSpace(string(out)) != "2.0.1" {
+			t.Errorf("after %.40q launcher=%q,%v; want 2.0.1", invalid, out, err)
 		}
 	}
-	for name, want := range map[string]string{"opencode": "1.2.27", "opencode-v2": "2.0.1"} {
-		out, err := exec.Command(filepath.Join(s.ManagedBinDir(), name), "--version").Output()
-		if err != nil || strings.TrimSpace(string(out)) != want {
-			t.Fatalf("%s launcher=%q,%v; want %s", name, out, err, want)
-		}
+	output = "opencode 2.0.2\necho warning 1.0.0 >&2"
+	if err := install(launcher, "2.0.2"); err != nil {
+		t.Fatalf("valid stdout with unrelated stderr: %v", err)
 	}
 }

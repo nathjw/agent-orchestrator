@@ -24,7 +24,7 @@ export function providerQualifiedChoice<T extends { value: string; name: string;
 	if (slash <= 0 || choice.group || choice.groupName) return choice;
 	const provider = choice.value.slice(0, slash);
 	const namedByProvider = choice.name.toLowerCase().startsWith(`${provider.toLowerCase()}/`);
-	const isOpenCode = harness === "opencode" || harness === "opencode-v2";
+	const isOpenCode = harness === "opencode-v2";
 	if (!namedByProvider && !isOpenCode) return choice;
 	return {
 		...choice,

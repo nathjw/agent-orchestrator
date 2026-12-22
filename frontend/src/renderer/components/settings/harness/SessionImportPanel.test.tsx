@@ -175,17 +175,3 @@ it("stops before importing when a folder cannot be added", async () => {
 	expect(await screen.findByRole("alert")).toHaveTextContent("Import failed");
 	await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
 });
-
-it("imports only selected OpenCode chats through the existing import flow", async () => {
-	api.GET.mockResolvedValue({ data: { candidates: [
-		{ ...chat, id: "opencode-chat", title: "OpenCode parser work", harness: "opencode", projectId: "project" },
-		{ ...chat, id: "other-chat", title: "Another agent", harness: "claude-code", projectId: "project" },
-	] } });
-	api.POST.mockResolvedValue({ data: { results: [{ id: "opencode-chat", status: "created", sessionId: "project-opencode-1" }] } });
-	renderPanel("opencode");
-	expect(await screen.findByRole("checkbox", { name: "Import OpenCode parser work" })).toBeChecked();
-	expect(screen.queryByText("Another agent")).not.toBeInTheDocument();
-	fireEvent.click(screen.getByRole("button", { name: "Import 1 conversation" }));
-	expect(await screen.findByText("1 conversation imported.")).toBeInTheDocument();
-	expect(api.POST).toHaveBeenCalledWith("/api/v1/session-import", { body: { ids: ["opencode-chat"] } });
-});

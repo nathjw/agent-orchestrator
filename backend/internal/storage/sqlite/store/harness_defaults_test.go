@@ -18,7 +18,7 @@ func TestHarnessDefaultsPersistIndependentlyAndReset(t *testing.T) {
 		t.Fatalf("initial defaults = %+v, %v", initial, err)
 	}
 	var wg sync.WaitGroup
-	for _, agent := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode} {
+	for _, agent := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessOpenCodeV2} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -29,17 +29,19 @@ func TestHarnessDefaultsPersistIndependentlyAndReset(t *testing.T) {
 	}
 	wg.Wait()
 	saved, err := s.GetAppSettings(ctx)
-	if err != nil || len(saved.HarnessDefaults) != 2 {
+	if err != nil || len(saved.HarnessDefaults) != 3 {
 		t.Fatalf("saved = %+v, %v", saved, err)
 	}
-	if !slices.Equal(saved.HarnessDefaults["codex"].DisabledModels, []string{"codex-model"}) || !slices.Equal(saved.HarnessDefaults["claude-code"].DisabledModels, []string{"claude-code-model"}) {
-		t.Fatalf("defaults lost values: %+v", saved.HarnessDefaults)
+	for _, id := range []string{"codex", "claude-code", "opencode-v2"} {
+		if !slices.Equal(saved.HarnessDefaults[id].DisabledModels, []string{id + "-model"}) {
+			t.Fatalf("defaults lost values for %s: %+v", id, saved.HarnessDefaults)
+		}
 	}
 	if err := s.SetHarnessDefault(ctx, domain.HarnessCodex, domain.HarnessDefault{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	reset, err := s.GetAppSettings(ctx)
-	if err != nil || len(reset.HarnessDefaults) != 1 || reset.HarnessDefaults["claude-code"].IsZero() {
+	if err != nil || len(reset.HarnessDefaults) != 2 || reset.HarnessDefaults["claude-code"].IsZero() {
 		t.Fatalf("reset changed another harness: %+v, %v", reset, err)
 	}
 	if reset.DefaultSessionMode != initial.DefaultSessionMode {

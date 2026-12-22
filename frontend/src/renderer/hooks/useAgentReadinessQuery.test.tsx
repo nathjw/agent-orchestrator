@@ -40,6 +40,15 @@ beforeEach(() => {
 });
 
 describe("agent readiness query", () => {
+	it("offers only OpenCode with the saved V2 ID from a host snapshot", async () => {
+		getMock.mockResolvedValue({ data: { agents: [
+			agentReadiness("opencode", "OpenCode"),
+			agentReadiness("opencode-v2", "OpenCode 2"),
+		] } });
+		const { result } = renderHook(() => useAgentReadinessQuery(), { wrapper: wrapper(new QueryClient()) });
+		await waitFor(() => expect(result.current.data?.agents).toMatchObject([{ id: "opencode-v2", label: "OpenCode" }]));
+	});
+
 	it("leaves freshness policy to the daemon", () => {
 		expect(agentReadinessQueryOptions.staleTime).toBe(Number.POSITIVE_INFINITY);
 		expect(agentReadinessQueryOptions.gcTime).toBe(Number.POSITIVE_INFINITY);

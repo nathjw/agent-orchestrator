@@ -78,7 +78,7 @@ func TestInstalledAgentHarnessMapsManagedHarnessInstalls(t *testing.T) {
 		{target: systeminstall.TargetClaude, harness: "claude-code", ok: true},
 		{target: systeminstall.TargetClaudeCode, harness: "claude-code", ok: true},
 		{target: systeminstall.TargetCodex, harness: "codex", ok: true},
-		{target: systeminstall.TargetOpencode, harness: "opencode", ok: true},
+		{target: systeminstall.TargetOpencodeV2, harness: "opencode-v2", ok: true},
 		{target: systeminstall.TargetTmux},
 		{target: systeminstall.TargetGH},
 	} {
@@ -210,7 +210,7 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 	}{
 		{domain.HarnessClaudeCode, "claude-code"},
 		{domain.HarnessCodex, "codex"},
-		{domain.HarnessOpenCode, "opencode"},
+		{domain.HarnessOpenCodeV2, "opencode-v2"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)
 		if !ok {
@@ -298,7 +298,7 @@ func TestWiring_UrgentNudgeGateComesFromAdapters(t *testing.T) {
 	}
 	// These adapters cannot distinguish a pending decision from idle input.
 	for _, harness := range []domain.AgentHarness{
-		domain.HarnessCodex, domain.HarnessOpenCode,
+		domain.HarnessCodex, domain.HarnessOpenCodeV2,
 		"definitely-not-an-agent", "",
 	} {
 		if safe(harness) {

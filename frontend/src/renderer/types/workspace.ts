@@ -1,3 +1,4 @@
+import { harnessDisplayName } from "../lib/agent-options";
 import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
@@ -530,7 +531,7 @@ export function orchestratorHealth(workspace: WorkspaceSummary, restarting = fal
 	if (orchestratorNeedsRestart(workspace, orchestrator)) {
 		return {
 			state: "restart_needed",
-			message: `Configured orchestrator agent is ${workspace.orchestratorAgent}; running agent is ${orchestrator.provider}.`,
+			message: `Configured orchestrator agent is ${harnessDisplayName(workspace.orchestratorAgent ?? "")}; running agent is ${harnessDisplayName(orchestrator.provider)}.`,
 		};
 	}
 	return { state: "ok" };

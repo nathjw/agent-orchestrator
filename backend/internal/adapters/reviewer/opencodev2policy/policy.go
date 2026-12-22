@@ -1,4 +1,4 @@
-// Package opencodev2policy shares the OpenCode 2 reviewer's native and ACP
+// Package opencodev2policy shares the OpenCode reviewer's native and ACP
 // permission overlays. Explicit approval postures follow the worker harness;
 // the absent/default posture retains AO's restricted reviewer policy.
 package opencodev2policy
@@ -68,7 +68,7 @@ func PrepareConfigContent(content, taskPromptRoot string, mode ports.PermissionM
 	return string(data), nil
 }
 
-// OpenCode 2 resolves ordered rules by the last match. The catch-all therefore
+// OpenCode resolves ordered rules by the last match. The catch-all therefore
 // comes first, followed only by the inspection and reporting exceptions AO's
 // reviewer task requires. Because these rules belong to the selected agent,
 // they are evaluated after caller/project global rules and cannot inherit a
@@ -87,7 +87,7 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 			Effect:   "allow",
 		})
 	}
-	// OpenCode 2's shell scanner checks each command node separately (a pipeline
+	// OpenCode's shell scanner checks each command node separately (a pipeline
 	// is split, and a redirected command's resource includes its redirect), so
 	// every rule below matches a single command, never a whole pipeline.
 	for _, resource := range []string{

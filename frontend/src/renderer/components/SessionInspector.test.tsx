@@ -218,7 +218,7 @@ function commonGetsResponder(
 ) {
   return async (path: string) => {
     if (path === "/api/v1/agents/readiness") {
-      const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
+      const agents = ["claude-code", "codex", "opencode-v2"].map((id) => agentReadiness(id));
       return { data: { agents } };
     }
     if (path === "/api/v1/agents/{agent}/models") {
@@ -3424,7 +3424,7 @@ describe("SessionInspector summary reviews", () => {
     getMock.mockImplementation(async (path: string) => {
       if (path.endsWith("/reviews/settings")) return {data:{reviewers:[{id:"primary",harness:"claude-code",agentConfig:{},disabled:false}]}};
       if (path === "/api/v1/agents/readiness") {
-        const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
+        const agents = ["claude-code", "codex", "opencode-v2"].map((id) => agentReadiness(id));
         return { data: { agents } };
       }
       if (path === "/api/v1/sessions/{sessionId}/workspace/manifest") {
@@ -3502,7 +3502,7 @@ describe("SessionInspector summary reviews", () => {
     getMock.mockImplementation(async (path: string) => {
       if (path.endsWith("/reviews/settings")) return {data:{reviewers:[{id:"primary",harness:"codex",agentConfig:{},disabled:false}]}};
       if (path === "/api/v1/agents/readiness") {
-        const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
+        const agents = ["claude-code", "codex", "opencode-v2"].map((id) => agentReadiness(id));
         return { data: { agents } };
       }
       if (path === "/api/v1/sessions/{sessionId}/reviews") {
@@ -3641,7 +3641,7 @@ describe("SessionInspector summary reviews", () => {
     };
     getMock.mockImplementation(async (path: string) => {
       if (path === "/api/v1/agents/readiness") {
-        const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
+        const agents = ["claude-code", "codex", "opencode-v2"].map((id) => agentReadiness(id));
         return { data: { agents } };
       }
       if (path === "/api/v1/sessions/{sessionId}/reviews") {
@@ -4740,7 +4740,7 @@ describe("SessionInspector summary reviews", () => {
     await userEvent.click(await screen.findByRole("menuitemradio", {name: /^opencode$/i}));
     await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/settings", {
       params: {path: {sessionId: "sess-1"}},
-      body: {reviewers: [{id: "primary", harness: "opencode", agentConfig: {}, disabled: false}]},
+      body: {reviewers: [{id: "primary", harness: "opencode-v2", agentConfig: {}, disabled: false}]},
     }));
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
     await closeReviewerMenu();

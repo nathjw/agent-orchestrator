@@ -66,7 +66,7 @@ describe("useChatModelChoices", () => {
 			id: "model", name: "Model", category: "model", type: "select", currentValue: "acp-model",
 			choices: [{ value: "acp-model", name: "ACP Model" }],
 		}];
-		const { result } = renderHook(() => useChatModelChoices("opencode", [], options, undefined, undefined, false), { wrapper });
+		const { result } = renderHook(() => useChatModelChoices("opencode-v2", [], options, undefined, undefined, false), { wrapper });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(result.current.models).toEqual([]);
 	});

@@ -48,7 +48,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 
 `--agent` is an alias for `--harness`.
 
-Available harnesses: `claude-code`, `codex`, `opencode`, `opencode-v2`, `deepseek-harness`. Check `ao agent ls --refresh` for readiness.
+Available harnesses: `claude-code`, `codex`, `opencode-v2`, `deepseek-harness`. Check `ao agent ls --refresh` for readiness.
 
 ## Examples
 

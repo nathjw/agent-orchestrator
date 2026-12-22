@@ -1,3 +1,4 @@
+import { harnessDisplayName } from "../../lib/agent-options";
 import { roleLabels } from "./ProjectRolePermissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo } from "react";
@@ -106,7 +107,7 @@ export function AgentModelField({
 
 	if (variant === "task") {
 		return <>
-			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={agentId}
+			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={harnessDisplayName(agentId)}
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
 				disabled={agentId === "" || (query.isFetching && !catalog)}
@@ -200,7 +201,7 @@ export function AgentModelField({
 				models={models}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}
-				agentLabel={agentId}
+				agentLabel={harnessDisplayName(agentId)}
 				agentId={agentId}
 				onRefresh={refreshCatalog}
 				refreshing={catalog?.refreshState === "queued" || catalog?.refreshState === "refreshing"}

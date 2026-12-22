@@ -22,7 +22,7 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 		} : ({
 			models: agent === "codex"
 				? [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }]
-				: agent === "opencode"
+				: agent === "opencode-v2"
 					? ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"].map((id) => ({ id, label: id }))
 					: [],
 		}),
@@ -92,7 +92,7 @@ describe("AgentModelPicker", () => {
 	it.each(["Fast mode", "Thinking"])("keeps the parent menu open after toggling %s", async (label) => {
 		const user = userEvent.setup();
 		const onToggle = vi.fn();
-		open(undefined, false, "opencode", { fast: false, thinking: false, onToggleFast: onToggle, onToggleThinking: onToggle });
+		open(undefined, false, "opencode-v2", { fast: false, thinking: false, onToggleFast: onToggle, onToggleThinking: onToggle });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("switch", { name: label }));
 		expect(onToggle).toHaveBeenCalledExactlyOnceWith(true);
@@ -101,7 +101,7 @@ describe("AgentModelPicker", () => {
 
 	it("keeps a running OpenCode chat's own effort and thinking", async () => {
 		const user = userEvent.setup();
-		open(undefined, false, "opencode", { thinking: true, onToggleThinking: vi.fn() });
+		open(undefined, false, "opencode-v2", { thinking: true, onToggleThinking: vi.fn() });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.getByRole("menuitem", { name: /Effort.*High/ })).toBeInTheDocument();
 		expect(screen.getByText("Thinking")).toBeInTheDocument();
@@ -109,7 +109,7 @@ describe("AgentModelPicker", () => {
 
 	it("keeps the settings in place while the agent answers a change", async () => {
 		const user = userEvent.setup();
-		open(undefined, false, "opencode", { thinking: true, onToggleThinking: vi.fn() }, true);
+		open(undefined, false, "opencode-v2", { thinking: true, onToggleThinking: vi.fn() }, true);
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.queryByText("Loading settings")).not.toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: /Effort/ })).toBeInTheDocument();
@@ -211,7 +211,7 @@ describe("AgentModelPicker", () => {
 		const user = userEvent.setup();
 		const favorites = [
 			{ harness: "claude-code", row: "opus", model: "opus", label: "Opus" },
-			{ harness: "opencode", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
+			{ harness: "opencode-v2", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
 		];
 		favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host"));
 		try {
@@ -236,40 +236,6 @@ describe("AgentModelPicker", () => {
 			expect(within(row).queryByText("Codex")).not.toBeInTheDocument();
 		} finally {
 			act(() => toggleModelFavorite(saved, "picker-test-host"));
-		}
-	});
-
-	it("draws the agent's name on a lone favourite whose logo another agent shares", async () => {
-		const user = userEvent.setup();
-		const saved = { harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" };
-		toggleModelFavorite(saved, "picker-test-host");
-		try {
-			open();
-			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-			const row = await screen.findByRole("menuitemradio", { name: "GPT X, OpenCode 2" });
-			expect(row.querySelector("img")).toBeInTheDocument();
-			expect(within(row).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
-		} finally {
-			act(() => toggleModelFavorite(saved, "picker-test-host"));
-		}
-	});
-
-	it("draws the agent's name where two agents' favourites share a logo and a model name", async () => {
-		const user = userEvent.setup();
-		const favorites = [
-			{ harness: "opencode", row: "gpt-x", model: "gpt-x", label: "GPT X" },
-			{ harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" },
-		];
-		favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host"));
-		try {
-			open();
-			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-			const first = await screen.findByRole("menuitemradio", { name: "GPT X, OpenCode" });
-			const second = screen.getByRole("menuitemradio", { name: "GPT X, OpenCode 2" });
-			expect(within(first).getByText("OpenCode")).toHaveAttribute("aria-hidden", "true");
-			expect(within(second).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
-		} finally {
-			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host")));
 		}
 	});
 

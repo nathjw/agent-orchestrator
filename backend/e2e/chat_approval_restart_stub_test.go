@@ -23,13 +23,13 @@ func TestFakeApprovalACP(t *testing.T) {
 	}
 	logPath := os.Getenv("AO_E2E_ACP_CALLS")
 	var pending []string
-	classified, background := false, false
+	var classified, background, discovery bool
 	record := func(method string) {
 		if !classified {
 			pending = append(pending, method)
 			return
 		}
-		if background {
+		if background || discovery {
 			return
 		}
 		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -60,9 +60,10 @@ func TestFakeApprovalACP(t *testing.T) {
 			continue
 		}
 		if frame.Method == "session/new" {
-			// Cosmetic naming uses a disposable background workspace. The restart
-			// assertions below count only the durable worker's provider calls.
+			// OpenCode opens disposable ACP sessions for model discovery and
+			// title generation. Count only the durable worker across restarts.
 			classified = true
+			discovery = filepath.Base(frame.Params.Cwd) == "model-discovery"
 			background = strings.Contains(filepath.ToSlash(frame.Params.Cwd), "/background-tasks/")
 			for _, method := range pending {
 				record(method)
@@ -99,12 +100,12 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shim := "#!/bin/sh\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '1.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
+	shim := "#!/bin/sh\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '2.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("OPENCODE_DATA_DIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("AO_E2E_TEST_BINARY", testBinary)
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
@@ -116,7 +117,7 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	project := seedProject(t, d, "fake-approval-restart")
 	setPermissions(t, d, project, "default")
 	session := spawn(t, d, map[string]any{
-		"projectId": project, "kind": "worker", "harness": "opencode", "mode": "chat",
+		"projectId": project, "kind": "worker", "harness": "opencode-v2", "mode": "chat",
 		"prompt": "Request approval, then finish.",
 	}).Session.ID
 	before := d.awaitConversation(session, 30*time.Second, "pending approval before restart", func(s snapshot) bool {
@@ -219,12 +220,12 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shim := "#!/bin/sh\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '1.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
+	shim := "#!/bin/sh\ncase \"$1\" in\n  acp) exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$' ;;\n  auth) printf '0 credentials\\n' ;;\n  --version) printf '2.0.0\\n' ;;\n  *) exit 2 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("OPENCODE_DATA_DIR", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 	t.Setenv("AO_E2E_TEST_BINARY", testBinary)
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
@@ -241,7 +242,7 @@ func TestFirstTaskStartupRetryAfterDaemonSIGKILL(t *testing.T) {
 		"config": map[string]any{"postCreate": []string{postCreate}},
 	}, nil)
 	req := map[string]any{
-		"projectId": project, "kind": "worker", "harness": "opencode", "mode": "chat",
+		"projectId": project, "kind": "worker", "harness": "opencode-v2", "mode": "chat",
 		"prompt": "Request approval, then finish.", "clientRequestId": "first-task-retry",
 	}
 	done := make(chan struct{})

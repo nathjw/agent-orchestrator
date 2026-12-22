@@ -19,7 +19,7 @@ type Harness string
 const (
 	HarnessClaudeCode Harness = "claude-code"
 	HarnessCodex      Harness = "codex"
-	HarnessOpenCode   Harness = "opencode"
+	HarnessOpenCodeV2 Harness = "opencode-v2"
 )
 
 // PermissionPolicy is AO's provider-neutral approval policy.
@@ -100,7 +100,7 @@ func BuildLaunchCommand(cfg LaunchConfig) ([]string, error) {
 		return buildClaudeLaunch(cfg)
 	case HarnessCodex:
 		return buildCodexLaunch(cfg), nil
-	case HarnessOpenCode:
+	case HarnessOpenCodeV2:
 		return buildOpencodeLaunch(cfg), nil
 	default:
 		return nil, fmt.Errorf("agentruntime: unsupported harness %q", cfg.Harness)
@@ -123,7 +123,7 @@ func BuildRestoreCommand(cfg RestoreConfig) ([]string, bool, error) {
 		return cmd, err == nil, err
 	case HarnessCodex:
 		return buildCodexRestore(cfg, identity), true, nil
-	case HarnessOpenCode:
+	case HarnessOpenCodeV2:
 		return buildOpencodeRestore(cfg, identity), true, nil
 	default:
 		return nil, false, fmt.Errorf("agentruntime: unsupported harness %q", cfg.Harness)

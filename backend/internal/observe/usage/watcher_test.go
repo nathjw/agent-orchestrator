@@ -203,7 +203,7 @@ func TestTranscriptWatcherMarksOnlyCreationEventsForDiscovery(t *testing.T) {
 
 func TestTranscriptWatcherEmitsSnapshotSourceWrites(t *testing.T) {
 	root := t.TempDir()
-	opencode := filepath.Join(root, "opencode", "usage.json")
+	opencode := filepath.Join(root, "opencode-v2", "usage.json")
 	deepseek := filepath.Join(root, "deepseek", "session.v4.jsonl.zstd")
 	for _, path := range []string{opencode, deepseek} {
 		mustNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

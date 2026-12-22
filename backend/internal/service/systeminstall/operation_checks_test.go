@@ -13,7 +13,7 @@ func TestLayoutOfRecognisesPackageToolDirectories(t *testing.T) {
 	for path, want := range map[string]string{
 		"/Users/me/.local/bin/claude":                                         "",
 		"/Users/me/.local/share/claude/versions/2.1.291":                      "",
-		"/opt/homebrew/Cellar/opencode/1.18.34/bin/opencode":                  layoutHomebrew,
+		"/opt/homebrew/Cellar/opencode-v2/1.18.34/bin/opencode":               layoutHomebrew,
 		"/opt/homebrew/Caskroom/codex/0.160.1/codex":                          layoutHomebrew,
 		"/Users/me/.nvm/versions/node/v22.1.0/lib/node_modules/@openai/codex": layoutNPM,
 		"/Users/me/.bun/install/global/node_modules/omp/bin/omp":              layoutBun,
@@ -163,7 +163,7 @@ func TestConfirmInstalledOwnerRefusesVendorUpdateOfSystemPackage(t *testing.T) {
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/nix/store/abc123-opencode-1.18.34/bin/opencode", Output: "1.18.34"}, nil
 	})
-	if _, err := s.confirmInstalledOwner(context.Background(), TargetOpencode, Plan{Method: "official-installer", Target: TargetOpencode}); !errors.Is(err, ErrInstallOwner) {
+	if _, err := s.confirmInstalledOwner(context.Background(), TargetOpencodeV2, Plan{Method: "official-installer", Target: TargetOpencodeV2}); !errors.Is(err, ErrInstallOwner) {
 		t.Fatalf("err = %v, want ErrInstallOwner for a Nix-managed binary", err)
 	}
 }
@@ -235,14 +235,14 @@ func TestConfirmInstalledOwnerRefusesABrokenCopyAnotherMethodInstalled(t *testin
 	s := newTestService("darwin", "uv", "pipx")
 	// AO last updated Vibe through uv; the copy sessions now resolve is a
 	// broken pipx install the user added since.
-	s.jobs[TargetOpencode] = &Job{Target: TargetOpencode, Status: StatusSucceeded, Method: "uv"}
+	s.jobs[TargetOpencodeV2] = &Job{Target: TargetOpencodeV2, Status: StatusSucceeded, Method: "uv"}
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/Users/test/.local/pipx/venvs/mistral-vibe/bin/vibe"}, errors.New("exec format error")
 	})
 	s.ownsInstallation = func(_ context.Context, _ string, method, _ string, _ bool) (bool, error) {
 		return method == "pipx", nil
 	}
-	if _, err := s.confirmInstalledOwner(context.Background(), TargetOpencode, Plan{Target: TargetOpencode, Method: "uv", Package: "mistral-vibe"}); !errors.Is(err, ErrInstallOwner) {
+	if _, err := s.confirmInstalledOwner(context.Background(), TargetOpencodeV2, Plan{Target: TargetOpencodeV2, Method: "uv", Package: "mistral-vibe"}); !errors.Is(err, ErrInstallOwner) {
 		t.Fatalf("err = %v, want ErrInstallOwner for a copy uv does not own", err)
 	}
 }

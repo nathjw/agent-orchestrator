@@ -137,8 +137,8 @@ func TestReportCountsReportedTotalWithoutSplit(t *testing.T) {
 		return domain.UsageReportEvent{
 			CreatedAt: now.Add(-time.Hour), ProviderID: domain.UsageProviderOpenAI, ModelID: model,
 			Tokens:  domain.UsageTokenMetrics{CachedInputTokens: int64p(0), UncachedInputTokens: int64p(1000), OutputTokens: int64p(10)},
-			Harness: domain.HarnessOpenCode, SessionID: "oc-1", ProjectID: "app",
-			Costs: domain.UsageEventCosts{EstimatedCostNanos: int64p(cost), PricingVersion: "opencode:reported"},
+			Harness: domain.HarnessOpenCodeV2, SessionID: "oc-1", ProjectID: "app",
+			Costs: domain.UsageEventCosts{EstimatedCostNanos: int64p(cost), PricingVersion: "opencode-v2:reported"},
 		}
 	}
 	store := &reportStoreStub{events: []domain.UsageReportEvent{event("paid-model", 7_591_330), event("big-pickle", 0)}}

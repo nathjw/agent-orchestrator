@@ -64,7 +64,7 @@ func TestTaskAutoMergeCreationAndQueueOwnership(t *testing.T) {
 		t.Fatal(policy, err)
 	}
 	item := queueItem(t, s, p, "owned", "lane-a")
-	queued, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: "work:queue-lead-" + item.ID, AutoMergeEnabled: true, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	queued, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, ClientRequestID: "work:queue-lead-" + item.ID, AutoMergeEnabled: true, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

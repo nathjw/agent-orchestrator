@@ -18,7 +18,7 @@ export function reviewerCompactActivities(id) {
 export async function verifyReviewerCompact({ page, expect, evidence, requests, errors }) {
 	const baseline = process.env.AO_THIN_SMOKE_REVIEWER_COMPACT_BASELINE === "1";
 	await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
-	for (const [tab, id] of [["Reviewer", "smoke-review"], ["Reviewer 2 · opencode-v2", "support-a"]]) {
+	for (const [tab, id] of [["Reviewer", "smoke-review"], ["Reviewer 2 · OpenCode", "support-a"]]) {
 		await page.getByRole("tab", { name: tab, exact: true }).click();
 		const editor = page.getByRole("combobox", { name: "Message the agent" });
 		await editor.fill("/");

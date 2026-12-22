@@ -43,7 +43,7 @@ func TestPermissionConfigOptions(t *testing.T) {
 		if input[0].Choices[0].PermissionMode != "" {
 			t.Fatal("mutated provider catalog")
 		}
-		if other := permissionConfigOptions(domain.HarnessOpenCode, input); other[0].Choices[0].PermissionMode != "" {
+		if other := permissionConfigOptions(domain.HarnessOpenCodeV2, input); other[0].Choices[0].PermissionMode != "" {
 			t.Fatal("mapped unknown provider")
 		}
 		input[0].ID = "model"
@@ -56,7 +56,7 @@ func TestPermissionConfigOptions(t *testing.T) {
 func TestPermissionConfigOptionsLabelsOpenCodeTiers(t *testing.T) {
 	// AO injects these as OpenCode agents; build and plan are OpenCode's own
 	// execution modes and must stay out of the approvals vocabulary.
-	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessOpenCodeV2} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCodeV2} {
 		for _, tc := range []struct {
 			value string
 			mode  domain.PermissionMode

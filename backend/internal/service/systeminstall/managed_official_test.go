@@ -34,7 +34,6 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 		env  map[string]string
 		args []string
 	}{
-		TargetOpencode: {env: map[string]string{"VERSION": "1.19.3"}, args: []string{"--no-modify-path"}},
 		TargetCodex: {env: map[string]string{
 			"CODEX_HOME": dir + "/codex-home", "CODEX_INSTALL_DIR": dir + "/bin",
 			"CODEX_RELEASE": "1.19.3", "CODEX_NON_INTERACTIVE": "1",
@@ -83,14 +82,14 @@ func TestOfficialInstallerUpdatesAfterSessionsEnd(t *testing.T) {
 	s := newTestService("darwin", "bash")
 	s.managedRoot = root
 	s.releases = &releaseStoreStub{}
-	s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "oc-1", Harness: domain.HarnessOpenCode}}}
+	s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "oc-1", Harness: domain.HarnessOpenCodeV2}}}
 	userCopy := "/Users/me/.opencode/bin/opencode"
-	launcher := filepath.Join(root, "bin", "opencode")
+	launcher := filepath.Join(root, "bin", "opencode-v2")
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		if target, err := filepath.EvalSymlinks(launcher); err == nil {
 			return VerifyResult{ResolvedPath: launcher, Output: strings.TrimSpace(readFile(target))}, nil
 		}
-		return VerifyResult{ResolvedPath: userCopy, Output: "1.19.2"}, nil
+		return VerifyResult{ResolvedPath: userCopy, Output: "2.19.2"}, nil
 	})
 	var mu sync.Mutex
 	var scripts []ports.InstallScriptCommand
@@ -98,7 +97,7 @@ func TestOfficialInstallerUpdatesAfterSessionsEnd(t *testing.T) {
 		mu.Lock()
 		scripts = append(scripts, command)
 		mu.Unlock()
-		// Like opencode.ai/install: $HOME/.opencode/bin/opencode at $VERSION.
+		// Like opencode.ai/v2/install: $HOME/.opencode/bin/opencode at $VERSION.
 		bin := filepath.Join(envValue(command.Env, "HOME"), ".opencode", "bin")
 		if err := os.MkdirAll(bin, 0o755); err != nil {
 			return ports.InstallScriptResult{}, err
@@ -113,29 +112,29 @@ func TestOfficialInstallerUpdatesAfterSessionsEnd(t *testing.T) {
 		return nil
 	})
 
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.19.3"); !errors.Is(err, ErrHarnessActive) {
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencodeV2, "official-installer", AgentOperationUpdate, "2.19.3"); !errors.Is(err, ErrHarnessActive) {
 		t.Fatalf("update with live session = %v, want blocked", err)
 	}
 	s.sessions = sessionListerStub{}
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.19.3"); err != nil {
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencodeV2, "official-installer", AgentOperationUpdate, "2.19.3"); err != nil {
 		t.Fatal(err)
 	}
 	s.workers.Wait()
-	job, _ := s.Status(context.Background(), TargetOpencode)
+	job, _ := s.Status(context.Background(), TargetOpencodeV2)
 	if job.Status != StatusSucceeded {
 		t.Fatalf("job = %+v", job)
 	}
 	if len(scripts) != 1 {
 		t.Fatalf("installer ran %d times", len(scripts))
 	}
-	release := filepath.Join(root, string(TargetOpencode), "versions", "v1")
+	release := filepath.Join(root, string(TargetOpencodeV2), "versions", "v1")
 	if home := envValue(scripts[0].Env, "HOME"); !strings.HasPrefix(home, release+string(filepath.Separator)) {
 		t.Fatalf("installer HOME = %q, want inside %s", home, release)
 	}
 	if !scripts[0].Isolated {
 		t.Fatal("the installer inherits the daemon's environment, want only the recipe's")
 	}
-	if got := envValue(scripts[0].Env, "VERSION"); got != "1.19.3" {
+	if got := envValue(scripts[0].Env, "VERSION"); got != "2.19.3" {
 		t.Fatalf("installer VERSION = %q, want the requested release", got)
 	}
 	assertResolvesInto(t, launcher, release)

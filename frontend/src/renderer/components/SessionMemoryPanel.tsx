@@ -1,3 +1,4 @@
+import { harnessDisplayName } from "../lib/agent-options";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Loader2 } from "@/components/app-icons";
 import {
@@ -396,7 +397,7 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 						maxBytes={maxBytes}
 						onToggle={() => toggleExpanded(`review:${reviewer.reviewId}`)}
 						reading={reviewer.memory}
-						subtitle={reviewer.harness}
+						subtitle={harnessDisplayName(reviewer.harness)}
 						testId="session-memory-reviewer-row"
 						type="Reviewer"
 					/>
@@ -837,7 +838,7 @@ function aoReport(app: AppMemoryReading | undefined, titles: Map<string, string>
 	const line = (label: string, reading: SessionMemoryReading) => `${label}\nMemory   ${formatMemory(reading.rssBytes)} · CPU ${formatCPU(reading.cpuPercent)}\n`;
 	const reviewers = [...(app.reviewers ?? [])].sort((a, b) => b.memory.rssBytes - a.memory.rssBytes);
 	return [
-		...reviewers.map((reviewer) => line(`${reviewerLabel(reviewer, titles)} · ${reviewer.harness}`, reviewer.memory)),
+		...reviewers.map((reviewer) => line(`${reviewerLabel(reviewer, titles)} · ${harnessDisplayName(reviewer.harness)}`, reviewer.memory)),
 		...(app.own ? [line("Daemon and app", app.own)] : []),
 	];
 }

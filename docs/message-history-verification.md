@@ -67,7 +67,7 @@ Tests use fakes, recorded readers and disposable stores, never live prompts.
 | --- | --- | --- |
 | Codex | `adapters/chatdriver/codexappserver/history_test.go`, `provider_scope_test.go`; `TestMessagePresentationCapturesOnlyAuthoritativeSendReceipt` | Eager SendTurn admission can record Processed. Historic/native imports are not backfilled. |
 | Claude Code | `TestMessagePresentationDeferredPromptReceipts`, ACP driver, prompt failure and recovery suites | The successful ACP prompt reply confirms the bound input and linked drain followers. The local start and generic completion alone carry no receipt. |
-| OpenCode 2 | `adapters/chatdriver/opencodev2acp` suite and ACP history replay | Same deferred-admission limit; recorded replay does not establish universal reads. |
+| OpenCode | `adapters/chatdriver/opencodev2acp` suite and ACP history replay | Same deferred-admission limit; recorded replay does not establish universal reads. |
 | dsh | `adapters/chatdriver/deepseekharnessacp/native_history_test.go` | Preserves order/identity and rejects unsettled/unrenderable input. Deferred Chat admission and native history do not imply Processed. |
 
 Chat and native Terminal facts are deliberately different. Native outgoing Sent

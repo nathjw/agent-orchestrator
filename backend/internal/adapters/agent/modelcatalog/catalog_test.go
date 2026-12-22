@@ -37,7 +37,7 @@ func TestOpenCodeV2RetriesEmptyFirstRunInNewFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{"HOME": t.TempDir(), "XDG_CACHE_HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir()}
-	catalog, err := discoverCommandCatalog(context.Background(), "opencode-v2", binary, t.TempDir(), env, true)
+	catalog, err := discoverCommandCatalog(context.Background(), "opencode-v2", binary, t.TempDir(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +78,8 @@ func TestCommandDiscoveryTimeoutAllowsSlowModelRegistries(t *testing.T) {
 func TestModelDiscoveryErrorExplainsTimeout(t *testing.T) {
 	deadlineCtx, deadlineCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer deadlineCancel()
-	err := modelDiscoveryError(deadlineCtx, "opencode", errors.New("signal: killed"), nil)
-	if !strings.Contains(err.Error(), "opencode model discovery timed out after 20s") {
+	err := modelDiscoveryError(deadlineCtx, "opencode-v2", errors.New("signal: killed"), nil)
+	if !strings.Contains(err.Error(), "opencode-v2 model discovery timed out after 20s") {
 		t.Fatalf("error = %q, want clear timeout", err)
 	}
 }
@@ -87,10 +87,10 @@ func TestModelDiscoveryErrorExplainsTimeout(t *testing.T) {
 func TestModelDiscoveryErrorSurfacesCommandOutput(t *testing.T) {
 	// A live-exit failure must carry the CLI's own stderr so an "exit status 1"
 	// is diagnosable; ANSI is stripped and whitespace collapsed to one line.
-	err := modelDiscoveryError(context.Background(), "opencode", errors.New("exit status 1"),
+	err := modelDiscoveryError(context.Background(), "opencode-v2", errors.New("exit status 1"),
 		[]byte("\x1b[31mError:\x1b[0m Configuration is invalid at\n  /x/opencode.json: bad file reference\n"))
 	msg := err.Error()
-	if !strings.Contains(msg, "opencode model discovery: exit status 1") {
+	if !strings.Contains(msg, "opencode-v2 model discovery: exit status 1") {
 		t.Fatalf("error = %q, want wrapped exit status", err)
 	}
 	if !strings.Contains(msg, "Configuration is invalid at /x/opencode.json: bad file reference") {
@@ -102,7 +102,7 @@ func TestModelDiscoveryErrorSurfacesCommandOutput(t *testing.T) {
 }
 
 func TestModelDiscoveryErrorTailBounded(t *testing.T) {
-	err := modelDiscoveryError(context.Background(), "opencode", errors.New("exit status 1"),
+	err := modelDiscoveryError(context.Background(), "opencode-v2", errors.New("exit status 1"),
 		[]byte(strings.Repeat("x", discoveryErrorDetailMax*3)))
 	// The detail is the wrapped error plus a bounded, ellipsis-prefixed tail.
 	if detail := discoveryErrorDetail([]byte(strings.Repeat("x", discoveryErrorDetailMax*3))); len([]rune(detail)) != discoveryErrorDetailMax+1 {
@@ -113,12 +113,12 @@ func TestModelDiscoveryErrorTailBounded(t *testing.T) {
 	}
 }
 
-func TestOpenCodeDiscoveryUsesStableModelsCommandForEachMajor(t *testing.T) {
+func TestOpenCodeDiscoveryUsesStableModelsCommand(t *testing.T) {
 	// Must be the bare `models` subcommand. `--pure` is a global flag some
 	// opencode builds reject ("Unrecognized flag: --pure"), which would empty the
-	// picker; the stable contract for both verified majors is `opencode models`
+	// picker; the stable contract is `opencode models`
 	// with no rejectable flag.
-	for _, agentID := range []string{"opencode", "opencode-v2"} {
+	for _, agentID := range []string{"opencode-v2"} {
 		spec, ok := commandSpecs[agentID]
 		if !ok {
 			t.Errorf("%s has no discovery command", agentID)
@@ -178,7 +178,7 @@ func TestCustomModelEntryPolicy(t *testing.T) {
 	}{
 		{agent: "claude-code", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
 		{agent: "codex", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
-		{agent: "opencode", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
+		{agent: "opencode-v2", wantEntryMode: "direct", wantSelection: ports.ModelSelectionCatalog},
 	}
 
 	for _, tc := range tests {

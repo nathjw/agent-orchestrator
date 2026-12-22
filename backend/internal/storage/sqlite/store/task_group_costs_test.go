@@ -94,19 +94,12 @@ func TestTaskGroupCostsLifetime(t *testing.T) {
 	add(child, "same", 3, "USD", true)
 	mustNoError(t, s.SetTaskAgentState(ctx, child.ID, false, true, testNow))
 	for i, slot := range []string{"", "support"} {
-		r := domain.Review{ID: fmt.Sprint("review", i), Slot: slot, SessionID: a.ID, ProjectID: p, Harness: domain.ReviewerOpenCode, AgentSessionID: "round-" + fmt.Sprint(i), CreatedAt: testNow, UpdatedAt: testNow}
+		r := domain.Review{ID: fmt.Sprint("review", i), Slot: slot, SessionID: a.ID, ProjectID: p, Harness: domain.ReviewerOpenCodeV2, AgentSessionID: "round-" + fmt.Sprint(i), CreatedAt: testNow, UpdatedAt: testNow}
 		mustNoError(t, s.UpsertReview(ctx, r))
 		c, err := s.CreateReviewConversation(ctx, "chat"+slot, r.ID, p, a.ID, testNow)
 		mustNoError(t, err)
 		cost := 1.0
-		mustNoError(t, s.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{ID: "round" + slot, ConversationID: c.ID, Owner: domain.ReviewConversationOwner(r.ID), BranchID: r.AgentSessionID, Harness: domain.HarnessOpenCode, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}))
-	}
-	bindings, err := s.ListReviewUsageBindings(ctx, 0, 10)
-	if err != nil || len(bindings) != 2 {
-		t.Fatal(bindings, err)
-	}
-	for _, b := range bindings {
-		mustNoError(t, s.ApplyReviewReportedCosts(ctx, b.ID, 1, []domain.ReviewReportedCost{{EventKey: "same", CostNanos: 1000000000}}))
+		mustNoError(t, s.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{ID: "round" + slot, ConversationID: c.ID, Owner: domain.ReviewConversationOwner(r.ID), BranchID: r.AgentSessionID, Harness: domain.HarnessOpenCodeV2, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}))
 	}
 	mustNoError(t, s.SetTaskGroup(ctx, p, a.ID, 0, first))
 	detail(first, 1, 10)
@@ -148,11 +141,11 @@ func TestTaskGroupCostsLifetime(t *testing.T) {
 	}
 	transitionTaskFixture(t, s, b, domain.TaskRestore)
 	detail(first, 2, 17)
-	mustNoError(t, s.SetHarnessCostSetting(ctx, domain.HarnessOpenCode, false))
-	if h := detail(first, 2, 15).Tasks[0].ExcludedHarnesses; len(h) != 1 || h[0] != "opencode" {
+	mustNoError(t, s.SetHarnessCostSetting(ctx, domain.HarnessOpenCodeV2, false))
+	if h := detail(first, 2, 15).Tasks[0].ExcludedHarnesses; len(h) != 1 || h[0] != "opencode-v2" {
 		t.Fatal(h)
 	}
-	mustNoError(t, s.SetHarnessCostSetting(ctx, domain.HarnessOpenCode, true))
+	mustNoError(t, s.SetHarnessCostSetting(ctx, domain.HarnessOpenCodeV2, true))
 	mustNoError(t, s.SetTaskGroup(ctx, p, b.ID, 1, second))
 	detail(first, 1, 10)
 	detail(second, 1, 7)
@@ -189,14 +182,14 @@ func TestTaskGroupCostsLifetime(t *testing.T) {
 func TestTaskGroupCostsOverlappingChatAndTranscript(t *testing.T) {
 	ctx := t.Context()
 	s := newTestStore(t)
-	lead := seedUsageSession(t, s, domain.HarnessOpenCode)
+	lead := seedUsageSession(t, s, domain.HarnessCodex)
 	g := testGroup(t, s, lead.ProjectID, "Shared")
 	mustNoError(t, s.SetTaskGroup(ctx, lead.ProjectID, lead.ID, 0, g))
 	binding := mustUpsertUsageBinding(t, s, lead, testNow, domain.UsageBindingRecord{NativeRootID: "native", State: domain.UsageBindingActive})
-	source := mustInsertUsageSource(t, s, testNow, domain.UsageSourceRecord{BindingID: binding.ID, Kind: domain.UsageSourceOpenCodeDB, NativeSessionID: "native", ArtifactPath: "/scratch/usage", State: domain.UsageSourcePending})
+	source := mustInsertUsageSource(t, s, testNow, domain.UsageSourceRecord{BindingID: binding.ID, Kind: domain.UsageSourceCodexRollout, NativeSessionID: "native", ArtifactPath: "/scratch/usage", State: domain.UsageSourcePending})
 	event := usageEvent("reading", canonicalUsageTokens(100, 0, 100, 20))
 	nanos := int64(3000000)
-	event.Costs.PricingVersion = "opencode:reported"
+	event.Costs.PricingVersion = "codex:reported"
 	event.Costs.EstimatedCostNanos = &nanos
 	mustNoError(t, s.ApplyUsageChunk(ctx, source.ID, 0, source.UpdatedAt, domain.SourceCursorState{ByteOffset: 10, State: domain.UsageSourceActive, UpdatedAt: testNow}, []domain.ModelUsageEvent{event}))
 	other := sampleRecord(string(lead.ProjectID))

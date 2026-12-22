@@ -121,7 +121,7 @@ import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, harnessDisplayName } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
@@ -3024,7 +3024,7 @@ function ChatHeader({
 													onSelect={() => tab.kind === "reviewer" ? onOpenReviewerTerminal?.(tab.terminal) : onOpenReviewerChat?.(tab.terminal)}
 													tabKey={tab.key}
 													tabMenu
-													title={tab.terminal.harness}
+													title={harnessDisplayName(tab.terminal.harness)}
 												/>
 											) : (
 												tab.tab.menu ? (

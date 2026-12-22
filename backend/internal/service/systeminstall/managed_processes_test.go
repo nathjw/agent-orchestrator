@@ -124,7 +124,7 @@ func TestWindowsManagedProcessReferencesKeepOpaqueNativeChildren(t *testing.T) {
 	} {
 		t.Run(tt.process, func(t *testing.T) {
 			snapshot := managedProcessSnapshot{opaque: []string{tt.process}}
-			if got := s.managedReleaseHasProcess(snapshot, TargetOpencode, record, "v1"); got != tt.want {
+			if got := s.managedReleaseHasProcess(snapshot, TargetOpencodeV2, record, "v1"); got != tt.want {
 				t.Fatalf("referenced=%v want %v", got, tt.want)
 			}
 		})

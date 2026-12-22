@@ -247,7 +247,7 @@ func TestWorkQueueContinuationPreservesOriginalReceiptAndExactTurn(t *testing.T)
 	s, p := queueFixture(t)
 	item := queueItem(t, s, p, "continuation", "lane-a")
 	enableQueue(t, s, p)
-	lead, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: "work:queue-lead-" + item.ID, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	lead, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, ClientRequestID: "work:queue-lead-" + item.ID, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,11 +302,11 @@ func TestWorkQueueDerivedInputHoldAndPauseSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lead, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: "work:queue-lead-" + item.ID, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	lead, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, ClientRequestID: "work:queue-lead-" + item.ID, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, TaskParentID: lead.ID, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	child, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, TaskParentID: lead.ID, Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

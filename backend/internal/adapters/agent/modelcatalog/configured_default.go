@@ -3,7 +3,6 @@ package modelcatalog
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -12,12 +11,9 @@ import (
 // configuredDefaultModel returns the model the agent's local configuration
 // selects, or "" when the agent has no such source or nothing is configured.
 func configuredDefaultModel(agentID, workingDir string, env map[string]string) string {
-	home, _ := os.UserHomeDir()
 	switch agentID {
-	case "opencode":
-		return strings.TrimSpace(resolveOpenCodeModel(1, home, workingDir, env))
 	case "opencode-v2":
-		return strings.TrimSpace(resolveOpenCodeModel(2, home, workingDir, env))
+		return strings.TrimSpace(resolveOpenCodeModel(env))
 	}
 	return ""
 }
@@ -115,16 +111,6 @@ func stripJSONC(raw []byte) []byte {
 		}
 	}
 	return out
-}
-
-func xdgDir(home string, env map[string]string, key, fallback string) string {
-	if dir := envValue(env, key); dir != "" {
-		return dir
-	}
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(home, fallback)
 }
 
 // envValue prefers the discovery request's environment and falls back to the

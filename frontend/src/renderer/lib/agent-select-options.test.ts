@@ -271,10 +271,10 @@ describe("defaultAuthorizedAgentForRole", () => {
 
 describe("preferredAgentList", () => {
 	it("orders ready agents by how well AO integrates them", () => {
-		expect(preferredAgentList([agent("opencode"), agent("codex"), agent("claude-code")])).toEqual([
+		expect(preferredAgentList([agent("opencode-v2"), agent("codex"), agent("claude-code")])).toEqual([
 			"claude-code",
 			"codex",
-			"opencode",
+			"opencode-v2",
 		]);
 	});
 
@@ -299,7 +299,7 @@ describe("preferredAgentList", () => {
 	});
 
 	it("ranks agents outside AO's priority list after the ones in it", () => {
-		expect(preferredAgentList([agent("opencode-v2"), agent("opencode")])).toEqual(["opencode", "opencode-v2"]);
+		expect(preferredAgentList([agent("deepseek-harness"), agent("opencode-v2")])).toEqual(["opencode-v2", "deepseek-harness"]);
 	});
 });
 
@@ -329,13 +329,13 @@ describe("defaultProjectAgents", () => {
 	});
 
 	it("reviews with the most preferred unattended-safe reviewer when the top agent is not one", () => {
-		expect(defaultProjectAgents([agent("opencode-v2"), agent("opencode", "unknown", "unknown"), agent("codex", "not_installed")])).toEqual({
+		expect(defaultProjectAgents([agent("opencode-v2"), agent("claude-code", "unknown", "unknown"), agent("codex", "not_installed")])).toEqual({
 			workerAgent: "opencode-v2",
 			orchestratorAgent: "opencode-v2",
-			reviewerAgent: "opencode",
+			reviewerAgent: "claude-code",
 		});
 		// A ready reviewer outranks one AO has not checked yet.
-		expect(defaultProjectAgents([agent("opencode-v2"), agent("opencode", "unknown", "unknown"), agent("codex")]).reviewerAgent).toBe("codex");
+		expect(defaultProjectAgents([agent("opencode-v2"), agent("claude-code", "unknown", "unknown"), agent("codex")]).reviewerAgent).toBe("codex");
 	});
 
 	it("reviews with Claude Code when no unattended-safe reviewer is usable", () => {

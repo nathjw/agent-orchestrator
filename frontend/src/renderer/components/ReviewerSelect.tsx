@@ -29,7 +29,7 @@ import {
 	OptionMenuTrigger,
 } from "./ui/option-menu";
 
-const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "opencode", "opencode-v2"] as const;
+const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "opencode-v2"] as const;
 export const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
 	REVIEWER_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );

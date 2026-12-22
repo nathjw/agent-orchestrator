@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -368,16 +369,34 @@ func (s *Service) probeManagedVersion(ctx context.Context, target Target, cli, b
 	probeCtx, cancel := context.WithTimeout(ctx, defaultVerifyTimeout)
 	defer cancel()
 	output := &capturedOutput{max: maxOutputBytes}
-	if err := s.commands.Run(probeCtx, []string{binary, "--version"}, output, output); err != nil {
+	stderr := output
+	if target == TargetOpencodeV2 {
+		// Launch validates stdout alone. Keep diagnostics out of the version.
+		stderr = &capturedOutput{max: maxOutputBytes}
+	}
+	if err := s.commands.Run(probeCtx, []string{binary, "--version"}, output, stderr); err != nil {
 		detail := fmt.Errorf("the new copy did not start: %w", err)
-		if text := strings.TrimSpace(output.String()); text != "" {
+		text := output.String()
+		if stderr != output {
+			text += "\n" + stderr.String()
+		}
+		if text = strings.TrimSpace(text); text != "" {
 			detail = fmt.Errorf("%w\n%s", detail, text)
 		}
 		return "", installFailed(fmt.Sprintf("The new %s did not start.", cli), detail)
 	}
-	version, ok := versionSchemeFor(target).find(output.String())
+	stdout := output.String()
+	if target == TargetOpencodeV2 {
+		if output.truncated {
+			return "", installFailed("OpenCode version output was too long.", nil)
+		}
+		if err := opencodev2.CheckVersion(binary, stdout); err != nil {
+			return "", installFailed("The new OpenCode did not report a valid 2.x version.", err)
+		}
+	}
+	version, ok := versionSchemeFor(target).find(stdout)
 	if !ok {
-		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), fmt.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String())))
+		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), fmt.Errorf("the new copy reported no version: %q", strings.TrimSpace(stdout)))
 	}
 	return version.display, nil
 }

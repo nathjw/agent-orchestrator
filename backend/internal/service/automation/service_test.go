@@ -494,7 +494,7 @@ func TestAutomationModelSettingsUpdateAndClear(t *testing.T) {
 }
 
 func TestUpdateHarnessResetsOnlyOmittedTuning(t *testing.T) {
-	opencode, claude, codex, projectDefault := domain.HarnessOpenCode, domain.HarnessClaudeCode, domain.HarnessCodex, domain.AgentHarness("")
+	opencode, claude, codex, projectDefault := domain.HarnessOpenCodeV2, domain.HarnessClaudeCode, domain.HarnessCodex, domain.AgentHarness("")
 	model, mode, effort := "claude-sonnet-4-5", "build", "low"
 	tests := []struct {
 		name                            string

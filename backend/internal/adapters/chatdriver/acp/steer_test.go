@@ -95,7 +95,7 @@ func startDrainConversation(
 		agent.agentInfo = &acpsdk.Implementation{Name: "drainer", Version: "1.0.0"}
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessOpenCode,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -333,7 +333,7 @@ func TestACPSteerRequestBindingReplacesTheExtension(t *testing.T) {
 		},
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessOpenCode,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -666,7 +666,7 @@ func TestACPSteerRequestRefusesImagesTheAgentWouldDrop(t *testing.T) {
 				Outcome: func(json.RawMessage) (SteerOutcome, error) { return SteerInjected, nil },
 			}
 			driver := New(Config{
-				Harness:      domain.HarnessOpenCode,
+				Harness:      domain.HarnessOpenCodeV2,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Probe:        func(context.Context) error { return nil },
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },

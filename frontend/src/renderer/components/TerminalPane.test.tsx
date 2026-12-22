@@ -1201,9 +1201,9 @@ describe("providerScrollsByKeyboard", () => {
 	// by keyboard and ignore SGR wheel reports, so they must opt into the
 	// PageUp/PageDown wheel routing (see XtermTerminal's paneScrollsByKeyboard).
 	it("is true for keyboard-scroll TUIs", () => {
-		expect(providerScrollsByKeyboard("opencode")).toBe(true);
 		expect(providerScrollsByKeyboard("opencode-v2")).toBe(true);
-		expect(providerScrollsByKeyboard("opencode")).toBe(true);
+		expect(providerScrollsByKeyboard("opencode-v2")).toBe(true);
+		expect(providerScrollsByKeyboard("opencode-v2")).toBe(true);
 	});
 
 	it("is false for mouse-report/native-scroll providers", () => {

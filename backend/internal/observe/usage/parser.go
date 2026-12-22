@@ -44,8 +44,6 @@ func parseRecordsWithState(
 	case domain.UsageSourceCodexRollout:
 		parseCodex(source, records, state.Codex, &result)
 		result.pendingCodexSpawnCalls = len(state.Codex.PendingSpawnCallIDs)
-	case domain.UsageSourceOpenCodeDB:
-		parseOpenCode(source, records, &result)
 	case domain.UsageSourceDeepSeekSession:
 		parseDeepSeek(source, records, &result)
 	default:

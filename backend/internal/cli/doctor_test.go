@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 )
 
@@ -402,6 +403,7 @@ func TestDoctorJSONOutputIsDecodable(t *testing.T) {
 	clearDoctorGitHubEnv(t)
 	clearDoctorGitLabEnv(t)
 	out, errOut, err := executeCLI(t, Deps{
+		ResolveOpenCode: missingOpenCode,
 		LookPath: func(name string) (string, error) {
 			switch name {
 			case "git":
@@ -439,6 +441,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 	clearDoctorGitHubEnv(t)
 	clearDoctorGitLabEnv(t)
 	out, errOut, err := executeCLI(t, Deps{
+		ResolveOpenCode: missingOpenCode,
 		LookPath: func(name string) (string, error) {
 			switch name {
 			case "git":
@@ -465,7 +468,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 		// Spot-check retained harnesses.
 		"Agent harnesses:\nWARN claude-code:",
 		"WARN codex:",
-		"WARN opencode:",
+		"WARN opencode-v2:",
 		"GitHub:\nWARN github-token:",
 		"GitLab:\nWARN gitlab-token:",
 	} {
@@ -511,32 +514,55 @@ func TestDoctorPathOnlyHarnessPassesOnFind(t *testing.T) {
 	}
 }
 
-// TestDoctorNewVersionedHarnessPassesWithVersion verifies that a Tier-B
-// harness with a --version flag (e.g. opencode) resolves and reports correctly.
-func TestDoctorNewVersionedHarnessPassesWithVersion(t *testing.T) {
-	setConfigEnv(t)
-	c := doctorContext(t,
-		map[string]string{
-			"git":      "/bin/git",
-			"opencode": "/usr/local/bin/opencode",
-		},
-		func(_ context.Context, name string, args ...string) ([]byte, error) {
-			if name == "/bin/git" {
-				return []byte("git version 2.43.0\n"), nil
-			}
-			if name == "/usr/local/bin/opencode" && len(args) == 1 && args[0] == "--version" {
-				return []byte("opencode 0.3.12\n"), nil
-			}
-			t.Fatalf("unexpected command: %s %v", name, args)
-			return nil, nil
-		},
-	)
-
-	check := findDoctorCheck(t, c.runDoctor(context.Background()), "opencode")
-	if check.Level != doctorPass || !strings.Contains(check.Message, "opencode 0.3.12") {
-		t.Fatalf("opencode check = %+v, want PASS with version string", check)
+func TestDoctorOpenCodeUsesLaunchResolution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixtures")
 	}
+	cfg := setConfigEnv(t)
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_DATA_HOME", root)
+	t.Setenv("PATH", root)
+	t.Setenv("AO_MANAGED_HARNESS_INSTALLS", "on")
+	native := filepath.Join(root, "opencode")
+	managed := filepath.Join(cfg.dataDir, "harnesses", "bin", "opencode-v2")
+	writeBinary := func(path, version string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho "+version+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := doctorContext(t, nil, nil)
+	c.deps.ResolveOpenCode = DefaultDeps().ResolveOpenCode
+	checkVersion := func(path, version string) {
+		t.Helper()
+		check := findDoctorCheck(t, c.runDoctor(t.Context()), "opencode-v2")
+		if check.Level != doctorPass || !strings.Contains(check.Message, path) || !strings.Contains(check.Message, version) {
+			t.Fatalf("expected %s (%s), got %+v", path, version, check)
+		}
+	}
+	writeBinary(native, "1.2.3")
+	writeBinary(managed, "2.3.4")
+	checkVersion(managed, "2.3.4")
+	writeBinary(native, "opencode 2.3.12")
+	checkVersion(managed, "2.3.4")
+	t.Setenv("AO_MANAGED_HARNESS_INSTALLS", "off")
+	checkVersion(native, "opencode 2.3.12")
+}
 
+func TestDoctorOpenCodeReportsIncompatibleVersion(t *testing.T) {
+	setConfigEnv(t)
+	c := doctorContext(t, nil, nil)
+	c.deps.ResolveOpenCode = func(context.Context, string) (string, string, error) {
+		return "", "", opencodev2.CheckVersion("/bin/opencode", "1.2.3")
+	}
+	check := findDoctorCheck(t, c.runDoctor(t.Context()), "opencode-v2")
+	if check.Level != doctorWarn || !strings.Contains(check.Message, "requires OpenCode 2") || !strings.Contains(check.Message, "1.2.3") {
+		t.Fatalf("expected incompatible version warning, got %+v", check)
+	}
 }
 
 func clearDoctorGitHubEnv(t *testing.T) {
@@ -628,12 +654,17 @@ func TestDoctorIncludesAOBinaryCheck(t *testing.T) {
 	}
 }
 
+func missingOpenCode(context.Context, string) (string, string, error) {
+	return "", "", errors.New("opencode not found in PATH")
+}
+
 func doctorContext(t *testing.T, paths map[string]string, commandOutput func(context.Context, string, ...string) ([]byte, error)) *commandContext {
 	t.Helper()
 	t.Setenv("AO_TMUX_BINARY", "")
 	clearDoctorGitHubEnv(t)
 	clearDoctorGitLabEnv(t)
 	deps := Deps{
+		ResolveOpenCode: missingOpenCode,
 		LookPath: func(name string) (string, error) {
 			path, ok := paths[name]
 			if !ok || path == "" {

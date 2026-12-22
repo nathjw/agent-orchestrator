@@ -552,7 +552,7 @@ func TestHooks_PayloadLaunchIDFallbackWhenEnvUnset(t *testing.T) {
 	_, _, err := executeCLI(t, Deps{
 		In:           strings.NewReader(`{"launch_id":"launch-from-payload"}`),
 		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "opencode", "permission-blocked")
+	}, "hooks", "opencode-v2", "permission-blocked")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1121,32 +1121,6 @@ func TestHookConversationFactsTrustsOnlyDocumentedClaudeStopAssistantField(t *te
 	}
 }
 
-func TestHookSemanticAcceptanceFacts(t *testing.T) {
-	wrapped := domain.WrapReportDelivery("report-batch:abc123", "worker finished")
-	for _, harness := range []domain.AgentHarness{
-		domain.HarnessOpenCode,
-	} {
-		t.Run(string(harness), func(t *testing.T) {
-			got := hookSemanticAcceptanceFacts(
-				"user-prompt-submit",
-				[]byte(`{"prompt":`+mustJSONString(t, wrapped)+`}`),
-			)
-			if got.CoordinationID != "report-batch:abc123" ||
-				got.CheckpointOrigin != domain.ConversationCheckpointOriginCoordination {
-				t.Fatalf("semantic acceptance = %#v", got)
-			}
-			if got.LatestUserPrompt != "" {
-				t.Fatalf("accepted report leaked into user prompt: %#v", got)
-			}
-		})
-	}
-
-	ordinary := hookSemanticAcceptanceFacts("user-prompt-submit", []byte(`{"prompt":"private prompt"}`))
-	if ordinary != (hookConversationSnapshot{}) {
-		t.Fatalf("ordinary prompt became a semantic checkpoint: %#v", ordinary)
-	}
-}
-
 func TestHookConversationFactsExcludesAOCoordinationUserTurns(t *testing.T) {
 	for _, prompt := range []string{
 		"<ao-handoff-request>\nprepare context",
@@ -1347,7 +1321,7 @@ func TestHooks_OpenCodeUserPromptReportsActive(t *testing.T) {
 	_, _, err := executeCLI(t, Deps{
 		In:           strings.NewReader(`{"session_id":"ses-1","prompt":"fix this"}`),
 		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "opencode", "user-prompt-submit")
+	}, "hooks", "opencode-v2", "user-prompt-submit")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1457,7 +1431,7 @@ func TestHooks_RegisteredHarnessSessionStartReportsAgentSessionID(t *testing.T) 
 	// prompt, so reporting it as active would strand a restored session at an
 	// empty prompt reading as working. It must still report the native id.
 	sessionStartState := map[string]string{
-		"opencode": "active",
+		"opencode-v2": "active",
 	}
 	for agent, wantState := range sessionStartState {
 		t.Run(agent, func(t *testing.T) {

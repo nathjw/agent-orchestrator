@@ -2,50 +2,22 @@ package modelcatalog
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"reflect"
 	"testing"
 )
 
 func providerTestEnv(t *testing.T) map[string]string {
 	t.Helper()
 	return map[string]string{
-		"HOME":              t.TempDir(),
-		"OPENCODE_DATA_DIR": t.TempDir(), "XDG_DATA_HOME": t.TempDir(),
+		"HOME":             t.TempDir(),
+		"XDG_DATA_HOME":    t.TempDir(),
 		"OPENCODE_API_KEY": "", "COHERE_API_KEY": "",
 		"ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "GOOGLE_API_KEY": "",
 		"GROQ_API_KEY": "", "XAI_API_KEY": "", "OPENROUTER_API_KEY": "", "MISTRAL_API_KEY": "", "DEEPSEEK_API_KEY": "",
 	}
 }
 
-func TestConfiguredProvidersOpenCodeScopeAndMalformedStore(t *testing.T) {
-	env := providerTestEnv(t)
-	path := filepath.Join(env["OPENCODE_DATA_DIR"], "auth.json")
-	if err := os.WriteFile(path, []byte(`{"custom":{"type":"api","key":"present"},"empty":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := configuredProviders("opencode", env); !reflect.DeepEqual(got, []string{"custom"}) {
-		t.Fatalf("providers = %v", got)
-	}
-	// OpenCode 2 must not reuse potentially stale OpenCode 1 credentials.
-	if got := configuredProviders("opencode-v2", env); len(got) != 0 {
-		t.Fatalf("v2 providers = %v", got)
-	}
-	if err := os.WriteFile(path, []byte(`invalid JSON`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env["ANTHROPIC_API_KEY"] = "present"
-	if got := configuredProviders("opencode", env); !reflect.DeepEqual(got, []string{"anthropic"}) {
-		t.Fatalf("providers = %v", got)
-	}
-	if got := configuredProviders("unsupported", env); len(got) != 0 {
-		t.Fatalf("unsupported providers = %v", got)
-	}
-}
-
 func TestProviderSelectorsPreserveNativeIDs(t *testing.T) {
-	for _, agentID := range []string{"opencode", "opencode-v2"} {
+	for _, agentID := range []string{"opencode-v2"} {
 		models, err := commandSpecs[agentID].parser([]byte("openrouter/meta-llama/llama-4\nanthropic/claude-sonnet\n"))
 		if err != nil {
 			t.Fatal(err)
@@ -66,9 +38,9 @@ func TestProviderSelectorsPreserveNativeIDs(t *testing.T) {
 
 func TestProviderFingerprintChangesWithCredentialPresence(t *testing.T) {
 	env := providerTestEnv(t)
-	before := CatalogFingerprint(context.Background(), "opencode", "", t.TempDir(), env)
+	before := CatalogFingerprint(context.Background(), "opencode-v2", "", t.TempDir(), env)
 	env["OPENAI_API_KEY"] = "present"
-	after := CatalogFingerprint(context.Background(), "opencode", "", t.TempDir(), env)
+	after := CatalogFingerprint(context.Background(), "opencode-v2", "", t.TempDir(), env)
 	if before == after {
 		t.Fatal("credential presence did not invalidate catalog")
 	}

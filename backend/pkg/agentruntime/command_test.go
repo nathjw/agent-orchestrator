@@ -77,7 +77,7 @@ func TestBuildLaunchCommands(t *testing.T) {
 			// map to --auto.
 			name: "opencode auto",
 			cfg: LaunchConfig{
-				Harness:    HarnessOpenCode,
+				Harness:    HarnessOpenCodeV2,
 				Binary:     "/usr/bin/opencode",
 				Permission: PermissionAuto,
 				Model:      "anthropic/claude-opus-4-8",
@@ -94,7 +94,7 @@ func TestBuildLaunchCommands(t *testing.T) {
 			// leading "-" is never read as a flag.
 			name: "opencode default no prompt flag",
 			cfg: LaunchConfig{
-				Harness:    HarnessOpenCode,
+				Harness:    HarnessOpenCodeV2,
 				Binary:     "opencode",
 				Permission: PermissionDefault,
 			},
@@ -177,7 +177,7 @@ func TestBuildRestoreCommands(t *testing.T) {
 			// maps to --auto with the full-access rule riding the caller's config.
 			name: "opencode metadata identity",
 			cfg: RestoreConfig{
-				Harness:    HarnessOpenCode,
+				Harness:    HarnessOpenCodeV2,
 				Binary:     "opencode",
 				Metadata:   map[string]string{MetadataKeyAgentSessionID: "ses_abc"},
 				Permission: PermissionBypassPermissions,
@@ -257,7 +257,7 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 }
 
 func TestRestoreIdentityRequiresCapturedIDOutsideClaude(t *testing.T) {
-	for _, harness := range []Harness{HarnessCodex, HarnessOpenCode} {
+	for _, harness := range []Harness{HarnessCodex, HarnessOpenCodeV2} {
 		cmd, ok, err := BuildRestoreCommand(RestoreConfig{
 			Harness:   harness,
 			Binary:    "agent",

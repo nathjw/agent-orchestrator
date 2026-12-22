@@ -374,14 +374,9 @@ const readiness = {
 			usageCount: 0,
 		},
 		{
-			id: "opencode-v2", label: "OpenCode 2", effectiveReadiness: "ready",
+			id: "opencode-v2", label: "OpenCode", effectiveReadiness: "ready",
 			installation: { state: "installed", freshness: "fresh" },
 			authentication: { state: "authorized", freshness: "fresh" }, usageCount: 0,
-		},
-		{
-			id: "opencode", label: "OpenCode", effectiveReadiness: "not_ready",
-			installation: { state: "not_installed", freshness: "fresh" },
-			authentication: { state: "unknown", freshness: "fresh" }, usageCount: 0,
 		},
 		{
 			id: "unreal-agent", label: "Unreal Agent", effectiveReadiness: "not_ready",
@@ -1745,7 +1740,7 @@ try {
                 await page.screenshot({path:join(evidence,`deepseek-selector-${deepseekBaseline?"before":"after"}.png`)});
                 if (deepseekBaseline) { console.log(JSON.stringify({scope:"DeepSeek reviewer baseline",evidence,osSandbox:sandbox.enabled})); return; }
             }
-            await page.getByRole("menuitemradio", {name:deepseekReviewer?"DeepSeek":"OpenCode 2",exact:true}).click();
+            await page.getByRole("menuitemradio", {name:deepseekReviewer?"DeepSeek":"OpenCode",exact:true}).click();
             await page.getByRole("menuitem", {name:/^Model/}).click();
             await page.getByRole("menuitemradio", {name:"Fixture alternate",exact:true}).click();
             await page.getByRole("menuitem", {name:/^Effort/}).click();
@@ -1825,7 +1820,7 @@ try {
   else {
    const panel=page.getByRole("region",{name:"Session inspection"});
    for (const id of ["smoke-review","support-a"]) {
-    if(id==="support-a") await page.getByRole("tab",{name:"Reviewer 2 · opencode-v2",exact:true}).click();
+    if(id==="support-a") await page.getByRole("tab",{name:"Reviewer 2 · OpenCode",exact:true}).click();
     await inspect().click();
     await expect(panel.getByRole("button",{name:"Raw JSON",exact:true})).toHaveAttribute("aria-pressed","true");
     await expect(panel.getByText(`"Inspect only the PR assigned to ${id}."`,{exact:false})).toBeVisible();
@@ -1855,7 +1850,7 @@ try {
 			await expect(page.getByRole("tab",{name:/Reviewer [23] ·/})).toHaveCount(0);
 		} else {
 			for (const [number,id] of [[2,"support-a"],[3,"support-b"]]) {
-				await page.getByRole("tab",{name:`Reviewer ${number} · opencode-v2`,exact:true}).click();
+				await page.getByRole("tab",{name:`Reviewer ${number} · OpenCode`,exact:true}).click();
 				await expect(page.getByText(new RegExp(`^Independent report from ${id}:`))).toBeVisible();
 				await capture(id);
 			}
@@ -3206,7 +3201,7 @@ try {
    for (const number of [1,2]) {
     await editor.getByRole("button",{name:"Add adversarial reviewer",exact:true}).click();
     await editor.getByRole("button",{name:`Additional reviewer ${number} harness`,exact:true}).click();
-    await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
+    await page.getByRole("menuitem",{name:"OpenCode",exact:true}).click();
     await expect(editor.getByRole("button",{name:`Additional reviewer ${number} model`,exact:true})).toHaveText("Fixture model");
    }
    await editor.getByRole("button",{name:"Additional reviewer 2 model",exact:true}).click();
@@ -3238,7 +3233,7 @@ try {
   } else {
    await projectDialog.getByRole("button",{name:"Add adversarial reviewer",exact:true}).click();
    await projectDialog.getByRole("button",{name:"Additional reviewer 1 harness",exact:true}).click();
-   await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
+   await page.getByRole("menuitem",{name:"OpenCode",exact:true}).click();
    await expect.poll(()=>projectConfig.additionalReviewers?.[0]?.harness).toBe("opencode-v2");
    await projectDialog.getByRole("button",{name:"Additional reviewer 1 model",exact:true}).scrollIntoViewIfNeeded();
   }
@@ -3904,10 +3899,10 @@ try {
   // Exercise real picker callbacks: model changes clear mode and harness changes
   // persist the concrete default model before submitting.
   await editor.getByRole("button",{name:"Lead model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Lead model",exact:true})).toHaveText("Fixture alternate");
-  await editor.getByRole("button",{name:"Lead harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  await editor.getByRole("button",{name:"Lead harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode",exact:true}).click();await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
   await expect(page.getByRole("menu")).toHaveCount(0);
   const automaticReview=editor.getByRole("checkbox",{name:"Automatic review",exact:true});await expect(automaticReview).toBeChecked();
-  await editor.getByRole("button",{name:"Reviewer harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
+  await editor.getByRole("button",{name:"Reviewer harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode",exact:true}).click();
   await editor.getByRole("button",{name:/Reviewer.*Effort/i}).click();await page.getByRole("menuitemradio",{name:"High",exact:true}).click();
   await editor.getByRole("button",{name:"Reviewer model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Reviewer model",exact:true})).toHaveText("Fixture alternate");
   const autoMerge=editor.getByRole("checkbox",{name:"Auto merge",exact:true});await expect(autoMerge).toBeChecked();
@@ -3919,7 +3914,7 @@ try {
   await expect(editor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");
   await expect(editor.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Implement cancellation without losing task history");
   await expect(editor.getByRole("combobox",{name:"Work item lane",exact:true})).toHaveValue(queueFixture.lanes[1].id);
-  await expect(editor.getByRole("button",{name:"Lead harness",exact:true})).toHaveText("OpenCode 2");
+  await expect(editor.getByRole("button",{name:"Lead harness",exact:true})).toHaveText("OpenCode");
   await expect(editor.getByRole("button",{name:"Reviewer model",exact:true})).toHaveText("Fixture alternate");
   await expect(editor.getByRole("button",{name:/Reviewer.*Effort/i})).toContainText("High");
   await expect(automaticReview).toBeChecked();await expect(autoMerge).toBeChecked();
@@ -4077,7 +4072,7 @@ try {
 			await page.getByRole("menu").getByRole("button", { name: "Switch to another agent", exact: true }).click();
 			const harnessRow = page.getByRole("menuitem", { name: /^Agent.*Codex/ });
 			await harnessRow.hover();
-			const choice = page.getByRole("menuitemradio", { name: "OpenCode 2", exact: true });
+			const choice = page.getByRole("menuitemradio", { name: "OpenCode", exact: true });
 			await expect(choice).toBeVisible();
 			const submenu = choice.locator('xpath=ancestor::*[@role="menu"][1]');
 			const rowBox = await harnessRow.boundingBox();
@@ -4600,7 +4595,7 @@ try {
 	await page.getByRole("button", { name: "Session actions", exact: true }).click();
 	await page.getByRole("menu").getByRole("button", { name: "Switch to another agent", exact: true }).click();
 	await page.getByRole("menuitem", { name: /^Agent.*Codex/ }).hover();
-	await page.getByRole("menuitemradio", { name: "OpenCode 2", exact: true }).click();
+	await page.getByRole("menuitemradio", { name: "OpenCode", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeEnabled();
 	await page.getByRole("button", { name: "Switch", exact: true }).click();
 	const switchAlert = page.getByRole("alert").filter({ hasText: "Agent switch failed" });
@@ -4780,7 +4775,7 @@ try {
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "harnesses-installed.png") });
 	await allHarnesses.check();
-	await expect(page.locator('button[data-agent="opencode"]')).toBeVisible();
+	await expect(page.locator('button[data-agent="opencode-v2"]')).toBeVisible();
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "harnesses-all.png") });
 	await closeSettings();

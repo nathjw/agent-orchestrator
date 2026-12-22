@@ -160,7 +160,7 @@ func TestNativeForkRejectsMissingCutWrongDirectoryAndCancellation(t *testing.T) 
 func TestNativeHandoffKeepsMajorIdentityAndProvesDirectory(t *testing.T) {
 	p, target, src, _ := nativeFixture(t)
 	ctx := context.Background()
-	encoded := opencodeidentity.Encode(domain.HarnessOpenCodeV2, fixtureParent)
+	encoded := opencodeidentity.Encode(fixtureParent)
 	id, ok, err := p.NativeConversationID(ctx, ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: fixtureParent}}, domain.SessionModeTUI, "")
 	if err != nil || !ok || id != encoded {
 		t.Fatal(id, ok, err)
@@ -171,9 +171,10 @@ func TestNativeHandoffKeepsMajorIdentityAndProvesDirectory(t *testing.T) {
 	if _, err := p.NativeConversationExists(ctx, ports.SessionRef{WorkspacePath: target.WorkspacePath}, encoded, target.Env); err == nil {
 		t.Fatal("accepted another workspace")
 	}
-	wrong := opencodeidentity.Encode(domain.HarnessOpenCode, fixtureParent)
-	if _, _, err := p.NativeConversationID(ctx, ports.SessionRef{}, domain.SessionModeChat, wrong); err == nil {
-		t.Fatal("accepted another major")
+	for _, wrong := range []string{fixtureParent, "ao-harness:opencode:" + fixtureParent} {
+		if _, _, err := p.NativeConversationID(ctx, ports.SessionRef{}, domain.SessionModeChat, wrong); err == nil {
+			t.Fatalf("accepted invalid OpenCode chat identity %q", wrong)
+		}
 	}
 	// Ensure a saved encoded handoff id is decoded before reaching the TUI.
 	binary := fakeBinary(t, "2.1.4")

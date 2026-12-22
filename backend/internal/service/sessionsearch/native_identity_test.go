@@ -250,13 +250,13 @@ func TestOpenCodeSessionsSharingADirectoryReadTheirOwnHistory(t *testing.T) {
 	}
 	_ = db.Close()
 
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: dataHome})
 	seedTUIProject(t, f.store, "proj")
 	ids := map[string]string{}
 	for _, native := range []string{"oc-older", "oc-newer"} {
 		session, err := f.store.CreateSession(ctx, domain.SessionRecord{
 			ID: domain.SessionID("sess-" + native), ProjectID: "proj", Kind: domain.KindWorker,
-			Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
+			Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
 			Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
 			Metadata:  domain.SessionMetadata{WorkspacePath: "/tmp/proj", AgentSessionID: native},
 			CreatedAt: testNow, UpdatedAt: testNow,
@@ -370,11 +370,11 @@ func TestOpenCodeSourceRestartsWhenItsProviderSessionChanges(t *testing.T) {
 	exec(`INSERT INTO session VALUES ('oc-a', 'A', '/tmp/proj', 1, 1)`)
 	exec(`INSERT INTO session_message VALUES ('a1', 'oc-a', 'user', 1, 1, 1, '{"text":"zzalpha from session a"}')`)
 
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: dataHome})
 	seedTUIProject(t, f.store, "proj")
 	session, err := f.store.CreateSession(ctx, domain.SessionRecord{
 		ID: "sess-opencode-b", ProjectID: "proj", Kind: domain.KindWorker,
-		Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
+		Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
 		Metadata:  domain.SessionMetadata{WorkspacePath: "/tmp/proj", AgentSessionID: "oc-b"},
 		CreatedAt: testNow, UpdatedAt: testNow,
@@ -592,11 +592,11 @@ func TestOpenCodeRowUpdatedInPlaceIsIndexedAgain(t *testing.T) {
 		`","content":[{"type":"tool","name":"bash","state":{"input":{"command":"grep zzToolNeedle"},"content":"no match"}}]}')`)
 	exec(`INSERT INTO session_message VALUES ('m4', 'oc-live', 'assistant', 4, 4, 4, '{"text":"zzVanishingNeedle"}')`)
 
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: dataHome})
 	seedTUIProject(t, f.store, "proj")
 	if _, err := f.store.CreateSession(ctx, domain.SessionRecord{
 		ID: "sess-opencode-live", ProjectID: "proj", Kind: domain.KindWorker,
-		Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
+		Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
 		Metadata:  domain.SessionMetadata{WorkspacePath: "/tmp/proj", AgentSessionID: "oc-live"},
 		CreatedAt: testNow, UpdatedAt: testNow,

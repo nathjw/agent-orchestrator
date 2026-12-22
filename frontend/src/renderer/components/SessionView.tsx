@@ -1,3 +1,4 @@
+import { harnessDisplayName } from "../lib/agent-options";
 import { createSessionTabState } from "../lib/session-tab-state";
 import { TaskTypeBadge } from "./TaskTypeBadge";
 import { useTaskAgents } from "../../thin-client/renderer/TaskAgents";
@@ -534,7 +535,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		: [], [session, reviewerQuery.data, reviewerChat?.reviewId, reviewerTerminal?.handleId]);
 	const additionalReviewerTabs = additionalReviewerSurfaces.map((surface, index) => {
 		const key = surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`;
-		return { key, surface, label: `Reviewer ${index + 2} · ${surface.harness}` };
+		return { key, surface, label: `Reviewer ${index + 2} · ${harnessDisplayName(surface.harness)}` };
 	});
 	const renderReviewerChat = (reviewId: string) => (
 		<ReviewerChatSurface
@@ -1228,7 +1229,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 					onSelect={onSelect}
 					tabKey={tab.key}
 					tabMenu
-					title={tab.surface.harness}
+					title={harnessDisplayName(tab.surface.harness)}
 				/>,
 				onSelect,
 				};

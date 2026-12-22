@@ -46,15 +46,6 @@ func officialInstallerEnv(dir string, extra ...string) []string {
 func noArgs(string, string) []string { return nil }
 
 var officialManagedRecipes = map[Target]officialManagedRecipe{
-	// opencode.ai/install installs to $HOME/.opencode/bin, takes VERSION, and
-	// skips the install when the opencode on PATH already reports it.
-	TargetOpencode: {
-		binRel: filepath.Join(".install-home", ".opencode", "bin", "opencode"),
-		env: func(dir, pin string) []string {
-			return officialInstallerEnv(dir, "VERSION="+strings.TrimPrefix(pin, "v"))
-		},
-		args: func(string, string) []string { return []string{"--no-modify-path"} },
-	},
 	// Codex keeps each release in its own folder under $CODEX_HOME; a
 	// private CODEX_HOME keeps the user's config, auth and their own
 	// installs out of it.
@@ -73,8 +64,6 @@ var officialManagedRecipes = map[Target]officialManagedRecipe{
 		},
 		args: noArgs,
 	},
-	// OpenCode 2 installs the same opencode binary (plus an opencode2 shim)
-	// to $HOME/.opencode/bin; its launcher stays distinct from version 1's.
 	TargetOpencodeV2: {
 		binRel: filepath.Join(".install-home", ".opencode", "bin", "opencode"),
 		env: func(dir, pin string) []string {

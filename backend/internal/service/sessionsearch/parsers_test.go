@@ -316,20 +316,6 @@ func TestOpenCodeMessageUnits(t *testing.T) {
 	})
 }
 
-func TestOpenCodeLegacyMessage(t *testing.T) {
-	role, text := openCodeLegacyMessage(`{"role":"user","content":[{"type":"text","text":"legacy schema probe"}]}`)
-	if role != "user" || text != "legacy schema probe" {
-		t.Fatalf("role=%q text=%q", role, text)
-	}
-	role, text = openCodeLegacyMessage(`{"role":"assistant","content":[{"type":"tool_use","text":"ignored"}]}`)
-	if role != "assistant" || text != "" {
-		t.Fatalf("role=%q text=%q", role, text)
-	}
-	if _, text := openCodeLegacyMessage(`{`); text != "" {
-		t.Fatalf("malformed payload produced %q", text)
-	}
-}
-
 // A tool call's arguments are JSON of arbitrary shape; every string leaf has to
 // be searchable, because that is where a person's remembered value lives.
 func TestRawJSONTextFlattensEveryStringLeaf(t *testing.T) {

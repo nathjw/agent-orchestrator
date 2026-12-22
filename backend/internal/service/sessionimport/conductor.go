@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,8 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	_ "modernc.org/sqlite"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -44,7 +45,7 @@ func conductorDB(root string) (*sql.DB, error) {
 		}
 		return nil, err
 	}
-	dsn := opencode.ReadOnlyDSN(path, 2000)
+	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() + "?mode=ro&_pragma=busy_timeout(2000)"
 	if _, err := os.Stat(path + "-wal"); errors.Is(err, os.ErrNotExist) {
 		// A mode=ro open of a closed WAL database creates -wal and -shm files
 		// in Conductor's folder; with no -wal file every commit is in the main

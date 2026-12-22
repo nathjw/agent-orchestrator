@@ -95,16 +95,16 @@ func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testi
 	pty := &guidedTerminalFake{closeErr: errors.New("child still running")}
 	svc := New(foundExecutable("opencode"), pty)
 	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "opencode", "native", "")
+	started, err := svc.StartLogin(t.Context(), "opencode-v2", "native", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.CancelLogin(t.Context(), "opencode", started.ID)
+	_, err = svc.CancelLogin(t.Context(), "opencode-v2", started.ID)
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_CANCEL_PENDING" {
 		t.Fatalf("cancel error=%v", err)
 	}
-	_, err = svc.StartLogin(t.Context(), "opencode", "native", "")
+	_, err = svc.StartLogin(t.Context(), "opencode-v2", "native", "")
 	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_CLEANUP_PENDING" {
 		t.Fatalf("restart error=%v", err)
 	}
@@ -117,16 +117,15 @@ func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testi
 }
 
 func TestGuidedNativeLoginHidesTerminalAndCancels(t *testing.T) {
-	// No OpenCode catalog, so OpenCode keeps its fixed key methods.
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	pty := &guidedTerminalFake{output: "private credential=do-not-return\n> OpenAI\n"}
 	svc := New(foundExecutable("opencode"), pty)
 	t.Cleanup(svc.Close)
-	plan, err := svc.Plan(t.Context(), "opencode")
+	plan, err := svc.Plan(t.Context(), "opencode-v2")
 	if err != nil || len(plan.Methods) < 4 || plan.Methods[3].ID != "native" {
 		t.Fatalf("plan methods=%+v err=%v", plan.Methods, err)
 	}
-	started, err := svc.StartLogin(t.Context(), "opencode", "native", "")
+	started, err := svc.StartLogin(t.Context(), "opencode-v2", "native", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +135,7 @@ func TestGuidedNativeLoginHidesTerminalAndCancels(t *testing.T) {
 	var current LoginSnapshot
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		current, err = svc.Login(t.Context(), "opencode", started.ID)
+		current, err = svc.Login(t.Context(), "opencode-v2", started.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +151,7 @@ func TestGuidedNativeLoginHidesTerminalAndCancels(t *testing.T) {
 	if strings.Contains(string(encoded), "do-not-return") || strings.Contains(string(encoded), "private-auth-pty") {
 		t.Fatalf("leaked terminal: %s", encoded)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "next", ""); err != nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode-v2", started.ID, "next", ""); err != nil {
 		t.Fatal(err)
 	}
 	pty.mu.Lock()
@@ -160,7 +159,7 @@ func TestGuidedNativeLoginHidesTerminalAndCancels(t *testing.T) {
 		t.Fatalf("keys=%v argv=%v", pty.keys, pty.input.Argv)
 	}
 	pty.mu.Unlock()
-	if _, err := svc.CancelLogin(t.Context(), "opencode", started.ID); err != nil {
+	if _, err := svc.CancelLogin(t.Context(), "opencode-v2", started.ID); err != nil {
 		t.Fatal(err)
 	}
 	pty.mu.Lock()
@@ -353,14 +352,14 @@ func TestGuidedNativeLoginDrivesNumberedMenuWithDigitsOnly(t *testing.T) {
 	pty := &guidedTerminalFake{output: "Select a provider\n1) Anthropic\n2) OpenAI\n"}
 	svc := New(foundExecutable("opencode"), pty)
 	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "opencode", "native", "")
+	started, err := svc.StartLogin(t.Context(), "opencode-v2", "native", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var current LoginSnapshot
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		current, err = svc.Login(t.Context(), "opencode", started.ID)
+		current, err = svc.Login(t.Context(), "opencode-v2", started.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,29 +371,29 @@ func TestGuidedNativeLoginDrivesNumberedMenuWithDigitsOnly(t *testing.T) {
 	if current.NativePrompt != "menu" || !reflect.DeepEqual(current.NativeOptions, []string{"Anthropic", "OpenAI"}) {
 		t.Fatalf("snapshot=%+v", current)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "next", ""); err == nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode-v2", started.ID, "next", ""); err == nil {
 		t.Fatal("accepted navigation on a numbered menu")
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "3", ""); err == nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode-v2", started.ID, "3", ""); err == nil {
 		t.Fatal("accepted a digit outside the recognized options")
 	}
 	// A choice made on a menu that has since changed is refused.
 	var apiErr *apierr.Error
-	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "2", "Anthropic"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_MENU_CHANGED" {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode-v2", started.ID, "2", "Anthropic"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_MENU_CHANGED" {
 		t.Fatalf("stale choice err=%v", err)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "2", "OpenAI"); err != nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode-v2", started.ID, "2", "OpenAI"); err != nil {
 		t.Fatal(err)
 	}
 	// A CLI that reads a line needs Enter after the digit.
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if current, _ = svc.Login(t.Context(), "opencode", started.ID); current.NativePrompt == "menu" {
+		if current, _ = svc.Login(t.Context(), "opencode-v2", started.ID); current.NativePrompt == "menu" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "select", ""); err != nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode-v2", started.ID, "select", ""); err != nil {
 		t.Fatalf("Enter on a numbered menu: %v", err)
 	}
 	pty.mu.Lock()
@@ -402,7 +401,7 @@ func TestGuidedNativeLoginDrivesNumberedMenuWithDigitsOnly(t *testing.T) {
 		t.Fatalf("keys=%v", pty.keys)
 	}
 	pty.mu.Unlock()
-	if _, err := svc.CancelLogin(t.Context(), "opencode", started.ID); err != nil {
+	if _, err := svc.CancelLogin(t.Context(), "opencode-v2", started.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -421,9 +420,6 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "console", []string{"auth", "login", "--console"}, false},
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
-		{"opencode", "anthropic_key", nil, true},
-		{"opencode", "openai_key", nil, true},
-		{"opencode", "openrouter_key", nil, true},
 		{"opencode-v2", "anthropic_key", []string{"auth", "import", "--standalone"}, true},
 		{"opencode-v2", "openai_key", []string{"auth", "import", "--standalone"}, true},
 		{"opencode-v2", "openrouter_key", []string{"auth", "import", "--standalone"}, true},

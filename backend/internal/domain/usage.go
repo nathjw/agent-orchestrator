@@ -16,7 +16,6 @@ const (
 	UsageSourceClaudeMain      UsageSourceKind = "claude_main"
 	UsageSourceClaudeSubagent  UsageSourceKind = "claude_subagent"
 	UsageSourceCodexRollout    UsageSourceKind = "codex_rollout"
-	UsageSourceOpenCodeDB      UsageSourceKind = "opencode_db"
 	UsageSourceDeepSeekSession UsageSourceKind = "deepseek_session"
 )
 
@@ -25,7 +24,6 @@ var AllUsageSourceKinds = []UsageSourceKind{
 	UsageSourceClaudeMain,
 	UsageSourceClaudeSubagent,
 	UsageSourceCodexRollout,
-	UsageSourceOpenCodeDB,
 	UsageSourceDeepSeekSession,
 }
 

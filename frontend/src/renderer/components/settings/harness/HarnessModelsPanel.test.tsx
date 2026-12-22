@@ -11,7 +11,7 @@ vi.mock("../../../hooks/useSettings", () => ({
 }));
 vi.mock("../../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: () => ({
-		queryKey: ["agent-models", "opencode"],
+		queryKey: ["agent-models", "opencode-v2"],
 		queryFn: async () => ({
 			models: [
 				{ id: "claude-opus-4-8-high", label: "Claude Opus 4.8 High", isDefault: true },
@@ -26,12 +26,12 @@ describe("HarnessModelsPanel", () => {
 	it("disables an individual OpenCode model", async () => {
 		render(
 			<QueryClientProvider client={new QueryClient()}>
-				<HarnessModelsPanel agentId="opencode" installed needsLogin={false} onOpenAccount={() => {}} />
+				<HarnessModelsPanel agentId="opencode-v2" installed needsLogin={false} onOpenAccount={() => {}} />
 			</QueryClientProvider>,
 		);
 		const opus = await screen.findByRole("switch", { name: /Claude Opus 4.8 High(?! Thinking)/ });
 		expect(screen.getAllByRole("switch")).toHaveLength(3);
 		await userEvent.click(opus);
-		expect(update).toHaveBeenCalledWith({ agentId: "opencode", disabledModels: ["claude-opus-4-8-high"] });
+		expect(update).toHaveBeenCalledWith({ agentId: "opencode-v2", disabledModels: ["claude-opus-4-8-high"] });
 	});
 });

@@ -18,7 +18,7 @@ const MODELS_PAGE_SIZE = 10;
 // Multi-provider catalogs can be browsed before credentials are configured.
 // Account-scoped harnesses retain their sign-in gate.
 export const MULTI_PROVIDER_HARNESSES = new Set<string>([
-	"opencode", "opencode-v2",
+	"opencode-v2",
 ]);
 
 /** The harness catalog, browsed by provider. */

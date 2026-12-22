@@ -8,11 +8,10 @@
 | --- | --- |
 | Claude Code | `claude-code` |
 | Codex | `codex` |
-| OpenCode | `opencode` |
-| OpenCode V2 | `opencode-v2` |
+| OpenCode | `opencode-v2` |
 | DeepSeek / DSH | `deepseek-harness` |
 
-If you install the CLI yourself, use the daemon account and keep it on the service’s `PATH`.
+If you install the CLI yourself, use the daemon account and keep it on the service’s `PATH`. For OpenCode, check that `opencode --version` reports a 2.x release. Use `opencode-v2` in AO commands and configuration.
 
 ## Shared file memories
 

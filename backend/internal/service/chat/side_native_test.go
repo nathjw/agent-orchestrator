@@ -16,7 +16,7 @@ import (
 )
 
 func TestSideNativeCurrentUsesCapabilitiesAndIndependentHost(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek} {
 		t.Run(string(provider), func(t *testing.T) {
 			h := newSideWorkflow(t, "", provider)
 			caps := productionCaps()

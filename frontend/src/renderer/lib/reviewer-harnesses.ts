@@ -9,7 +9,7 @@ import type { components } from "../../api/schema";
 export type ReviewerHarnessId = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 
 const REVIEWER_HARNESS_IDS = [
-	"claude-code", "codex", "deepseek-harness", "opencode", "opencode-v2",
+	"claude-code", "codex", "deepseek-harness", "opencode-v2",
 ] as const satisfies readonly ReviewerHarnessId[];
 
 type UnlistedReviewerHarness = Exclude<ReviewerHarnessId, (typeof REVIEWER_HARNESS_IDS)[number]>;
@@ -21,7 +21,6 @@ export const KNOWN_REVIEWER_HARNESS_IDS: ReadonlySet<string> = new Set(REVIEWER_
 export const WORKER_DEFAULT_REVIEWERS: Readonly<Partial<Record<string, ReviewerHarnessId>>> = {
 	"claude-code": "claude-code",
 	codex: "codex",
-	opencode: "opencode",
 };
 
 export function toReviewerHarnessId(value?: string): ReviewerHarnessId | undefined {

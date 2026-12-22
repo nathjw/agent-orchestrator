@@ -29,7 +29,7 @@ vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: false, baseU
 function session(hostId: string): WorkspaceSession {
 	return {
 		id: "same-session", hostId, workspaceId: "same-project", workspaceName: "todo", title: "Fix todo",
-		provider: "opencode", kind: "worker", status: "review_pending", mode: "chat",
+		provider: "opencode-v2", kind: "worker", status: "review_pending", mode: "chat",
 		createdAt: "2026-09-28T00:00:00Z", updatedAt: "2026-09-28T00:00:00Z", autoReviewEnabled: false,
 		autoInjectCI: true, autoInjectReview: true,
 		prs: [{ url: "https://github.com/acme/todo/pull/7", number: 7, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-09-28T00:00:00Z" }],
@@ -52,10 +52,10 @@ it("sends inspector policy and review mutations to the selected host with equal 
 		const request = input instanceof Request ? input : new Request(input);
 		const url = new URL(request.url);
 		if (request.method !== "GET") mutations.push(`${request.method} ${url.origin}${url.pathname}`);
-		if (url.pathname.endsWith("/reviews/settings")) return Response.json({reviewers:[{id:"primary",harness:"opencode",agentConfig:{},disabled:false}]});
+		if (url.pathname.endsWith("/reviews/settings")) return Response.json({reviewers:[{id:"primary",harness:"opencode-v2",agentConfig:{},disabled:false}]});
 		if (url.pathname.endsWith("/reviews")) return Response.json({ reviewerHandleId: "", reviews: [{ prNumber: 7, prUrl: "https://github.com/acme/todo/pull/7", status: "needs_review", targetSha: "head", title: "PR 7" }], runs: [] });
-		if (url.pathname.endsWith("/projects/same-project")) return Response.json({ project: { config: { reviewers: [{ harness: "opencode" }] } } });
-		if (url.pathname.endsWith("/agents/readiness") || url.pathname.endsWith("/agents/readiness/ensure")) return Response.json({ agents: [agentReadiness("opencode")] });
+		if (url.pathname.endsWith("/projects/same-project")) return Response.json({ project: { config: { reviewers: [{ harness: "opencode-v2" }] } } });
+		if (url.pathname.endsWith("/agents/readiness") || url.pathname.endsWith("/agents/readiness/ensure")) return Response.json({ agents: [agentReadiness("opencode-v2")] });
 		if (url.pathname.endsWith("/workspace/paths")) return Response.json({ paths: [], truncated: false });
 		if (url.pathname.endsWith("/pr")) return Response.json({ prs: [] });
 		if (url.pathname.endsWith("/interface-transition")) return Response.json({ supported: false });

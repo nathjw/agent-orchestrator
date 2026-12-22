@@ -1,4 +1,4 @@
-// Package opencodev2 implements the official OpenCode 2 TUI contract. The
+// Package opencodev2 implements the official OpenCode TUI contract. The
 // executable name is still opencode; the registry identity is opencode-v2.
 package opencodev2
 
@@ -13,7 +13,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -21,14 +20,14 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// Plugin is the OpenCode 2 TUI agent adapter.
+// Plugin is the OpenCode TUI agent adapter.
 type Plugin struct {
 	agentbase.Base
 	// nativeBinary is set only by adapter tests.
 	nativeBinary string
 }
 
-// New returns an OpenCode 2 adapter.
+// New returns an OpenCode adapter.
 func New() *Plugin { return &Plugin{} }
 
 var _ adapters.Adapter = (*Plugin)(nil)
@@ -39,7 +38,7 @@ var _ ports.SemanticMessageAcceptanceSignaler = (*Plugin)(nil)
 
 // Manifest describes the adapter.
 func (p *Plugin) Manifest() adapters.Manifest {
-	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode 2", Description: "Run OpenCode 2 worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
+	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode", Description: "Run OpenCode worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
 }
 
 // EmitsSemanticMessageAcceptance uses inbox.delivered, after native admission.
@@ -54,24 +53,24 @@ func (p *Plugin) EmitsCoordinationTurns() bool { return true }
 // command contract before catalog, authentication, install verification, or a
 // session can use it.
 func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
-	return opencode.ResolveBinaryForMajor(ctx, 2)
+	return resolveBinary(ctx)
 }
 
 // GetConfigSpec returns the model and native variant overrides.
 func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
-	return agentbase.ModelEffortConfigSpec(ctx, "Model override for the OpenCode 2 session agent.", "Reasoning variant published by the selected OpenCode 2 model.")
+	return agentbase.ModelEffortConfigSpec(ctx, "Model override for the OpenCode session agent.", "Reasoning variant published by the selected OpenCode model.")
 }
 
-// GetLaunchCommand builds the OpenCode 2 launch argv.
+// GetLaunchCommand builds the OpenCode launch argv.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
-	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
+	binary, err := resolveBinary(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return command(ctx, binary, cfg, "")
 }
 
-// GetRestoreCommand builds the OpenCode 2 restore argv.
+// GetRestoreCommand builds the OpenCode restore argv.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -82,12 +81,12 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	if strings.HasPrefix(nativeID, "ao-harness:") {
 		var err error
-		nativeID, err = opencodeidentity.Decode(domain.HarnessOpenCodeV2, nativeID)
+		nativeID, err = opencodeidentity.Decode(nativeID)
 		if err != nil {
 			return nil, false, err
 		}
 	}
-	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
+	binary, err := resolveBinary(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -236,7 +235,7 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 }
 
 // PrepareACPConfigContent merges AO's standing instructions and permission
-// boundary into OpenCode 2's built-in build agent. OpenCode's ACP bridge may
+// boundary into OpenCode's built-in build agent. OpenCode's ACP bridge may
 // snapshot its built-in modes before custom agents finish loading, so AO keeps
 // the provider-visible mode stable and answers its permission requests itself.
 // User-owned providers, top-level permission rules, and unrelated agents remain
@@ -318,7 +317,7 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 // AuthStatus reports authenticated integrations, including environment connections.
 // Keep this probe private so readiness never starts/replaces a shared service.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
-	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
+	binary, err := resolveBinary(ctx)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
 	}

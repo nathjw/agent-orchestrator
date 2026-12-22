@@ -17,7 +17,6 @@ var deviceSupported = providerkeys.DeviceSupported
 // provider key is device-wide for AO-launched sessions, regardless of project.
 var providerEnvironment = map[string][]LoginMethod{
 	"claude-code": {{"env_ANTHROPIC_API_KEY", "Anthropic API key", true}},
-	"opencode":    {{"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}, {"env_GROQ_API_KEY", "Groq API key", true}, {"env_XAI_API_KEY", "xAI API key", true}, {"env_MISTRAL_API_KEY", "Mistral API key", true}},
 	"opencode-v2": {{"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}, {"env_GROQ_API_KEY", "Groq API key", true}, {"env_XAI_API_KEY", "xAI API key", true}, {"env_MISTRAL_API_KEY", "Mistral API key", true}},
 }
 

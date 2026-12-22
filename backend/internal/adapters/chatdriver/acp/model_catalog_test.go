@@ -30,7 +30,7 @@ func TestDiscoverModelsKeepsPerModelProviderEffortsWithoutPrompt(t *testing.T) {
 					"local/c": {model},
 				},
 			}
-			driver := New(Config{Harness: tc.harness, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil }}, slog.New(slog.DiscardHandler))
+			driver := New(Config{Harness: tc.harness, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode-v2"}, nil }}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeSpawn(agent))
 			models, err := driver.discoverModels(context.Background(), t.TempDir())
 			if err != nil {
@@ -48,7 +48,7 @@ func TestDiscoverModelsKeepsPerModelProviderEffortsWithoutPrompt(t *testing.T) {
 
 func TestDiscoverModelsDoesNotInventEffortsWhenSelectionFails(t *testing.T) {
 	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{selectConfigOption("model", "Model", "model", "a", "a", "b")}, configErr: errors.New("catalog unavailable")}
-	driver := New(Config{Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil }}, slog.New(slog.DiscardHandler))
+	driver := New(Config{Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode-v2"}, nil }}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 	models, err := driver.discoverModels(context.Background(), t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "discover options for model") || models != nil {

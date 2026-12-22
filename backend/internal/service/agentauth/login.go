@@ -45,17 +45,6 @@ type LoginMethod struct {
 }
 
 func loginMethods(agentID string) []LoginMethod {
-	// A harness with a provider catalog on this device offers every provider
-	// in it through one picker instead of a fixed list of key methods.
-	if _, ok := catalogProviders(agentID); ok {
-		methods := []LoginMethod{{catalogKeyMethod, "Provider API key", true}}
-		for _, method := range nativeLoginMethods(agentID) {
-			if !method.Secret {
-				methods = append(methods, method)
-			}
-		}
-		return methods
-	}
 	methods := nativeLoginMethods(agentID)
 	return append(methods, providerEnvironment[agentID]...)
 }
@@ -66,7 +55,7 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Claude subscription", false}, {"console", "Anthropic Console", false}, {"sso", "Organization SSO", false}, {claudeSetupTokenMethod, "Setup token", true}}
 	case "codex":
 		return []LoginMethod{{"browser", "ChatGPT in browser", false}, {"device_code", "Device code", false}, {"api_key", "OpenAI API key", true}, {"access_token", "Access token", true}}
-	case "opencode", "opencode-v2":
+	case "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "deepseek-harness":
 		return []LoginMethod{{"deepseek_api_key", "DeepSeek API key", true}, {"native", "Other native setup", false}}
@@ -122,8 +111,6 @@ type LoginOptions struct {
 	// started outside AO. AO-launched sessions receive it either way. Nil
 	// keeps the key's current setting.
 	Device *bool
-	// Provider is the catalog provider a provider_key login configures.
-	Provider string
 }
 
 func (o LoginOptions) sharesDevice() bool { return o.Device != nil && *o.Device }
@@ -131,12 +118,6 @@ func (o LoginOptions) sharesDevice() bool { return o.Device != nil && *o.Device 
 // StartLoginWithOptions is StartLogin with provider and device settings for
 // provider-key methods. An empty secret reuses the key AO already saved.
 func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, secret string, opts LoginOptions) (LoginSnapshot, error) {
-	if (method == catalogKeyMethod) != (opts.Provider != "") {
-		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_PROVIDER_INVALID", "Choose a provider for a provider key, and only for a provider key.", nil)
-	}
-	if method == catalogKeyMethod && opts.sharesDevice() {
-		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_PROVIDER_INVALID", "A provider key saved in the harness's own store takes no device setting.", nil)
-	}
 	if _, ok := environmentMethod(agentID, method); !ok && opts.sharesDevice() {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_DEVICE_INVALID", "Only provider keys can be added to the device environment.", nil)
 	}
@@ -226,7 +207,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		dataHome, err := opencodev2.DataHome(ctx)
 		if err != nil {
 			cancel()
-			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "OpenCode 2's credential home is unavailable.")
+			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "OpenCode's credential home is unavailable.")
 		}
 		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+dataHome)
 	}
@@ -775,11 +756,6 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 }
 
 func loginArgs(agentID, method string) ([]string, bool, error) {
-	if method == catalogKeyMethod {
-		if _, ok := providerCatalogs[agentID]; ok {
-			return nil, true, nil
-		}
-	}
 	if _, ok := environmentMethod(agentID, method); ok {
 		return nil, true, nil
 	}
@@ -808,13 +784,10 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"login", "--with-access-token"}, true, nil
 		}
 	}
-	if agentID == "opencode" || agentID == "opencode-v2" {
+	if agentID == "opencode-v2" {
 		switch method {
 		case "anthropic_key", "openai_key", "openrouter_key":
-			if agentID == "opencode-v2" {
-				return []string{"auth", "import", "--standalone"}, true, nil
-			}
-			return nil, true, nil
+			return []string{"auth", "import", "--standalone"}, true, nil
 		}
 	}
 	if agentID == "deepseek-harness" && method == "deepseek_api_key" {
@@ -827,8 +800,6 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 // whose documented key stores AO can write directly, without running the CLI.
 func directKeyWriter(agentID string) (func(context.Context, string, string) error, bool) {
 	switch agentID {
-	case "opencode":
-		return saveOpenCodeAPIKey, true
 	case "deepseek-harness":
 		return saveDeepSeekHarnessKey, true
 	}
@@ -846,9 +817,6 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret st
 		return storeErr
 	}
 	agentID := plan.AgentID
-	if method == catalogKeyMethod {
-		return true, s.saveCatalogKey(ctx, plan, opts.Provider, secret)
-	}
 	if writer, ok := directKeyWriter(agentID); ok && !strings.HasPrefix(method, "env_") {
 		if err := writer(ctx, method, secret); err != nil {
 			return true, err

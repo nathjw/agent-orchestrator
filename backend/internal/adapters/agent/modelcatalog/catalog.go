@@ -40,7 +40,7 @@ type commandSpec struct {
 	args   []string
 	parser func([]byte) ([]ports.AgentModelInfo, error)
 	// retryEmpty reruns a listing that exits cleanly with no output once.
-	// OpenCode 2 prints nothing the first time it runs in a new folder.
+	// OpenCode prints nothing the first time it runs in a new folder.
 	retryEmpty bool
 }
 
@@ -55,7 +55,6 @@ var commandSpecs = map[string]commandSpec{
 	// contract every opencode ships; dropping the flag lists an identical catalog
 	// (and still honors the provider-presence env used for cloud scoping) without
 	// betting on a flag that can be rejected.
-	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
 	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
 }
 
@@ -119,7 +118,7 @@ func Manual(agentID string) ports.AgentModelCatalog {
 // availability remain agent-owned and are never listed here.
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
-	case "claude-code", "codex", "opencode", "opencode-v2", "deepseek-harness":
+	case "claude-code", "codex", "opencode-v2", "deepseek-harness":
 		return ports.CustomModelEntryDirect
 	default:
 		return ports.CustomModelEntryNone
@@ -187,7 +186,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		}
 		env["XDG_DATA_HOME"] = dataHome
 	}
-	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, true)
+	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env)
 }
 
 // discoverClaudeCatalog reports only provider-discovered models. Errors leave
@@ -242,12 +241,8 @@ func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured stri
 // cached catalog, since the binary alone does not change when settings do.
 func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
 	fingerprint := CatalogFingerprint(ctx, request.AgentID, request.Binary, request.WorkingDir, request.Env)
-	if hasLocalProviderCatalog(request.AgentID) || browseProviderCredentials[request.AgentID] != nil {
+	if browseProviderCredentials[request.AgentID] != nil {
 		// Replace older task-only snapshots through the normal background refresh.
-		if listsRunnableModels(request.AgentID) {
-			// Snapshots from before RunnableModels lack it.
-			return fingerprint + ":shared-providers-v1:runnable-v1"
-		}
 		return fingerprint + ":shared-providers-v1"
 	}
 	if request.AgentID != "claude-code" || d.ClaudeFingerprint == nil {
@@ -263,9 +258,8 @@ func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentM
 // Manual returns the manual-entry fallback catalog for an agent.
 func (Discoverer) Manual(agentID string) ports.AgentModelCatalog { return Manual(agentID) }
 
-// discoverCommandCatalog combines native output and local provider metadata.
-// Credential-scoped cloud discovery excludes the device-local catalogs.
-func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir string, env map[string]string, includeLocal bool) (ports.AgentModelCatalog, error) {
+// discoverCommandCatalog reads the installed CLI’s model list.
+func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir string, env map[string]string) (ports.AgentModelCatalog, error) {
 	base := Base(agentID)
 	spec, ok := commandSpecs[agentID]
 	if !ok {
@@ -292,17 +286,6 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 		return base, fmt.Errorf("%s model discovery: %w", agentID, err)
 	}
 	base.Providers = reportedJSONProviders(output)
-	if includeLocal {
-		// The model command lists what it can run; the provider cache, every model.
-		if listsRunnableModels(agentID) {
-			for _, model := range normalize(models) {
-				base.RunnableModels = append(base.RunnableModels, model.ID)
-			}
-		}
-		reported := localProviderCatalog(agentID, env)
-		models = append(models, reported.Models...)
-		base.Providers = append(base.Providers, reported.Providers...)
-	}
 	models = normalize(models)
 	if len(models) == 0 && len(base.Providers) == 0 {
 		return base, fmt.Errorf("%s model discovery returned no models", agentID)
@@ -566,8 +549,8 @@ func CatalogFingerprint(ctx context.Context, agentID, binary, workingDir string,
 	// Refresh pre-provider catalogs after upgrading and when observed credential
 	// presence changes. The fingerprint includes names only, never key material.
 	switch agentID {
-	case "opencode", "opencode-v2":
-		config += ";providers-v2=" + strings.Join(configuredProviders(agentID, env), ",") + providerCatalogFingerprint(agentID, env)
+	case "opencode-v2":
+		config += ";providers-v2=" + strings.Join(configuredProviders(agentID, env), ",")
 	}
 	if config == "" {
 		// Keep the executable-only fingerprint byte-identical to what earlier

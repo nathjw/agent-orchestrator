@@ -9,58 +9,6 @@ import (
 	"context"
 )
 
-const listReviewUsageBindings = `-- name: ListReviewUsageBindings :many
-SELECT id, review_id, harness, native_id, cursor FROM review_usage_bindings WHERE id > ? AND harness = 'opencode' ORDER BY id LIMIT ?
-`
-
-type ListReviewUsageBindingsParams struct {
-	ID    int64
-	Limit int64
-}
-
-func (q *Queries) ListReviewUsageBindings(ctx context.Context, arg ListReviewUsageBindingsParams) ([]ReviewUsageBinding, error) {
-	rows, err := q.db.QueryContext(ctx, listReviewUsageBindings, arg.ID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ReviewUsageBinding{}
-	for rows.Next() {
-		var i ReviewUsageBinding
-		if err := rows.Scan(
-			&i.ID,
-			&i.ReviewID,
-			&i.Harness,
-			&i.NativeID,
-			&i.Cursor,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const setReviewUsageCursor = `-- name: SetReviewUsageCursor :exec
-UPDATE review_usage_bindings SET cursor=? WHERE id=?
-`
-
-type SetReviewUsageCursorParams struct {
-	Cursor int64
-	ID     int64
-}
-
-func (q *Queries) SetReviewUsageCursor(ctx context.Context, arg SetReviewUsageCursorParams) error {
-	_, err := q.db.ExecContext(ctx, setReviewUsageCursor, arg.Cursor, arg.ID)
-	return err
-}
-
 const taskReportedReviewTranscriptCosts = `-- name: TaskReportedReviewTranscriptCosts :many
 SELECT b.harness,b.review_id,b.native_id,CAST(SUM(e.cost_nanos)/1000000000.0 AS REAL) AS amount
 FROM review_usage_bindings b CROSS JOIN review_reported_cost_events e ON b.id=e.binding_id
@@ -101,20 +49,4 @@ func (q *Queries) TaskReportedReviewTranscriptCosts(ctx context.Context, reviews
 		return nil, err
 	}
 	return items, nil
-}
-
-const upsertReviewReportedCost = `-- name: UpsertReviewReportedCost :exec
-INSERT INTO review_reported_cost_events(binding_id,event_key,cost_nanos) VALUES(?,?,?)
-ON CONFLICT(binding_id,event_key) DO UPDATE SET cost_nanos=MAX(cost_nanos,excluded.cost_nanos)
-`
-
-type UpsertReviewReportedCostParams struct {
-	BindingID int64
-	EventKey  string
-	CostNanos int64
-}
-
-func (q *Queries) UpsertReviewReportedCost(ctx context.Context, arg UpsertReviewReportedCostParams) error {
-	_, err := q.db.ExecContext(ctx, upsertReviewReportedCost, arg.BindingID, arg.EventKey, arg.CostNanos)
-	return err
 }
