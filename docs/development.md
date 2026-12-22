@@ -9,6 +9,64 @@ npm --prefix frontend run thin:dev
 
 The thin client needs a separately running, paired daemon. It never starts one. Its state defaults to `~/.ao/thin-client`; use a scratch `AO_DATA_DIR` for testing. Do not use production daemon data for tests.
 
+On Linux the thin launcher prepares Electron's sandbox helper. Keep sandboxing enabled. Use a separate checkout and scratch state for real desktop verification; install that checkout's dependencies independently.
+
+## Local verification
+
+Test the changed behavior and directly affected components while editing. On the
+final diff, run any relevant checks that the latest edits still need. For documentation
+changes, check the diff, links and examples.
+
+Aim for about five minutes of final pre-push checks, excluding time spent fixing
+defects. Use this as a point to reassess scope. Investigate failures and timeouts
+before retrying. Narrow the test selection or change the execution method instead
+of repeating an expensive run unchanged. Report results, unavailable checks and
+checks left to CI separately.
+
+[PR CI](../.github/workflows/pr.yml) runs the full suites, Go race detection and
+platform packaging. Run those locally only when explicitly requested or needed
+to investigate a specific failure. Start with the smallest reproducer and use it
+to verify the fix.
+
+### Frontend checks
+
+From the repository root, select the affected test files and typecheck the
+changed workspace. A work queue component change might use these commands.
+
+```sh
+npm --prefix frontend test -- src/thin-client/renderer/WorkQueue.test.tsx
+npm --prefix frontend run typecheck
+```
+
+### Backend validation
+
+Run Go commands from `backend`. Select the affected packages and test names.
+This example starts at the repository root and checks outgoing messages.
+
+```sh
+cd backend
+go test -count=1 ./internal/storage/sqlite/store -run '^TestOutgoing'
+```
+
+From `backend`, finish backend code changes with `gofmt -l .` (expect no output),
+`go build ./...` and `go vet ./...`. For storage or API changes, regenerate the relevant contracts
+as described below, review and commit the generated diff, then regenerate again
+to check for drift. From the repository root, check storage output with
+`git diff --exit-code -- backend/internal/storage/sqlite/gen` and
+`git ls-files --others --exclude-standard -- backend/internal/storage/sqlite/gen`
+(expect no untracked files); check API output with
+`git diff --exit-code -- backend/internal/httpd/apispec/openapi.yaml frontend/src/api/schema.ts`.
+
+## Reproducing CI locally
+
+Use these commands on request or to investigate a specific failure.
+
+### Frontend and packaging
+
+Run the relevant commands from the repository root on the target OS. The full
+frontend suite includes shared views and transport tests. `thin:test` alone
+covers only the thin-client directory.
+
 ```sh
 npm --prefix frontend run thin:build
 npm --prefix frontend test
@@ -18,23 +76,9 @@ npm --prefix packages/product-ui run typecheck
 npm --prefix packages/product-ui test
 ```
 
-GitHub Actions runs frontend and backend checks on every pull request; the release workflow runs only for releases. Run focused tests locally first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
+### Backend race tests
 
-On Linux the thin launcher prepares Electron's sandbox helper. Keep sandboxing enabled. Use a separate checkout and scratch state for real desktop verification; install that checkout's dependencies independently.
-
-## Backend validation
-
-Run Go commands from `backend`, not the repository root. Start with a focused
-regression while editing, then run complete affected packages on the final code.
-For example, from the repository root:
-
-```sh
-cd backend
-go test -count=1 ./internal/storage/sqlite/store -run '^TestOutgoing'
-```
-
-Choose the test name and packages for your change; this example is not a complete
-validation run. For complete suites, the four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
+For complete suites, the four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
 to avoid long serial runs and package-wide timeouts. SQLite-backed tests share a
 process-wide goose lock; separate test processes can make progress independently.
 
@@ -80,15 +124,6 @@ go list ./... | grep -v \
 Install `zsh` and `fish` for shell tests and set `skip_global_compinit=1`.
 Tests may need subprocess execution and ephemeral loopback listeners.
 Check Windows behavior on Windows.
-
-From `backend`, finish backend code changes with `gofmt -l .` (expect no output),
-`go build ./...` and `go vet ./...`. For storage or API changes, regenerate the relevant contracts
-as described below, review and commit the generated diff, then regenerate again
-to check for drift. From the repository root, check storage output with
-`git diff --exit-code -- backend/internal/storage/sqlite/gen` and
-`git ls-files --others --exclude-standard -- backend/internal/storage/sqlite/gen`
-(expect no untracked files); check API output with
-`git diff --exit-code -- backend/internal/httpd/apispec/openapi.yaml frontend/src/api/schema.ts`.
 
 ## Artifact delivery verification
 
@@ -181,7 +216,7 @@ The daemon API is code-first. Edit `backend/internal/httpd/controllers/dto.go` a
 npm run api
 ```
 
-Commit both `backend/internal/httpd/apispec/openapi.yaml` and `frontend/src/api/schema.ts`. Run `go test ./internal/httpd/...` from `backend` for route/spec checks.
+Commit both `backend/internal/httpd/apispec/openapi.yaml` and `frontend/src/api/schema.ts`. From `backend`, run `go test ./internal/httpd/apispec/...` and focused tests for the changed routes.
 
 Edit SQLite queries or add a migration, then run `npm run sqlc`; never hand-edit `backend/internal/storage/sqlite/gen`. Create migrations with `npm run migration:create -- <snake_case_name>`. SQLite initializes from the baseline and applies tracked migrations in order. Unsupported schema versions are rejected. Keep the baseline immutable.
 
