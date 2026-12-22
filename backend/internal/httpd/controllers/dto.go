@@ -266,30 +266,12 @@ type StartAgentUILoginRequest struct {
 	// Device also publishes a provider key to the OS user environment; when
 	// omitted the key keeps its current setting.
 	Device *bool `json:"device,omitempty"`
-	// Provider is the catalog provider a provider_key login configures.
-	Provider string `json:"provider,omitempty"`
-}
-
-// CatalogProviderParam names one provider in a harness's own catalog.
-type CatalogProviderParam struct {
-	Provider string `path:"provider" description:"Provider ID from the harness's catalog."`
 }
 
 // RecordAgentSignInResponse names the AO-saved key the daemon stopped passing
 // the harness after its sign-in, if any.
 type RecordAgentSignInResponse struct {
 	ReleasedKey string `json:"releasedKey,omitempty"`
-}
-
-// ListCatalogProvidersResponse lists the key-only providers in a harness's
-// own provider catalog.
-type ListCatalogProvidersResponse struct {
-	Providers []agentauth.CatalogProvider `json:"providers"`
-}
-
-// ListCatalogModelsResponse lists a catalog provider's model IDs.
-type ListCatalogModelsResponse struct {
-	Models []string `json:"models"`
 }
 
 // ProviderKeyNameParam names one reviewed provider environment variable.
@@ -774,7 +756,7 @@ type SpawnSessionRequest struct {
 	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
-	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,opencode,opencode-v2,deepseek-harness"`
+	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,opencode-v2,deepseek-harness"`
 	Branch          string                 `json:"branch,omitempty"`
 	// BaseBranch starts the session's branch from this branch instead of the
 	// project's default, to stack its work on another pull request.
@@ -1227,7 +1209,7 @@ type RenameSessionRequest struct {
 // SetSessionReviewerRequest sets the durable reviewer preference for a session.
 // Empty clears the preference and falls back to project configuration.
 type SetSessionReviewerRequest struct {
-	Harness     domain.ReviewerHarness `json:"harness,omitempty" enum:"claude-code,codex,opencode,opencode-v2,deepseek-harness"`
+	Harness     domain.ReviewerHarness `json:"harness,omitempty" enum:"claude-code,codex,opencode-v2,deepseek-harness"`
 	AgentConfig domain.AgentConfig     `json:"agentConfig,omitempty"`
 }
 
@@ -1500,7 +1482,7 @@ type DelegateTaskRequest struct {
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
-	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,opencode,opencode-v2,deepseek-harness"`
+	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,opencode-v2,deepseek-harness"`
 	Model      string              `json:"model,omitempty" maxLength:"256"`
 	// Effort is an explicit, provider-advertised model tuning override. Nil
 	// inherits the project default; an empty string selects the provider default.
@@ -1948,7 +1930,7 @@ type SetActivityRequest struct {
 // Code and Codex hooks. It contains paths and identifiers only, never prompt or
 // response content.
 type UsageHookMetadata struct {
-	Harness                domain.AgentHarness `json:"harness" enum:"claude-code,codex,opencode,opencode-v2,deepseek-harness"`
+	Harness                domain.AgentHarness `json:"harness" enum:"claude-code,codex,opencode-v2,deepseek-harness"`
 	ProviderID             string              `json:"providerId,omitempty" description:"Canonical provider routing hint derived by the trusted local Claude hook."`
 	TranscriptPath         string              `json:"transcriptPath,omitempty"`
 	ModelID                string              `json:"modelId,omitempty"`
@@ -2483,7 +2465,7 @@ type SystemRequirementsResponse = systemcheck.Report
 
 // InstallTargetParam is the {target} path parameter for /system/install routes.
 type InstallTargetParam struct {
-	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2" description:"Install target identifier: tmux, gh, claude, codex, opencode, or opencode-v2."`
+	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode-v2" description:"Install target identifier: tmux, gh, claude, codex, or opencode-v2."`
 }
 
 // StartInstallResponse is the body of POST /api/v1/system/install/{target} (202).
@@ -4133,7 +4115,7 @@ func capabilityNames(caps ports.ChatCapabilities) []string {
 type TriggerReviewRequest struct {
 	RequestID     string                       `json:"requestId,omitempty" maxLength:"200"`
 	Publish       *bool                        `json:"publish,omitempty"`
-	Harness       domain.ReviewerHarness       `json:"harness,omitempty" enum:"claude-code,codex,opencode,opencode-v2,deepseek-harness"`
+	Harness       domain.ReviewerHarness       `json:"harness,omitempty" enum:"claude-code,codex,opencode-v2,deepseek-harness"`
 	AgentConfig   domain.AgentConfig           `json:"agentConfig,omitempty"`
 	InterfaceMode domain.ReviewerInterfaceMode `json:"interfaceMode,omitempty" enum:"chat,tui"`
 	PRURL         string                       `json:"prUrl,omitempty" description:"Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session."`

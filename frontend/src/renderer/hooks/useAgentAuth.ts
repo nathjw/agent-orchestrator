@@ -18,12 +18,7 @@ export async function startAgentUILogin(agentId: string, method: string, secret:
 	return startLogin(agentId, method, hostId, { ...(secret ? { secret } : {}), ...(device !== undefined ? { device } : {}) });
 }
 
-/** Saves a key for a provider picked from the harness's own catalog, in that harness's own store. */
-export async function startCatalogKeyLogin(agentId: string, provider: string, secret: string, hostId?: string): Promise<AgentLoginSnapshot> {
-	return startLogin(agentId, "provider_key", hostId, { secret, provider });
-}
-
-async function startLogin(agentId: string, method: string, hostId: string | undefined, options: { secret?: string; device?: boolean; provider?: string }): Promise<AgentLoginSnapshot> {
+async function startLogin(agentId: string, method: string, hostId: string | undefined, options: { secret?: string; device?: boolean }): Promise<AgentLoginSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/auth/operations", {
 		params: { path: { agent: agentId } }, body: { method, ...options },
 	});
@@ -120,13 +115,4 @@ export async function probeAgentAuth(agentId: string, hostId?: string) {
 	});
 	if (error || !data) throw new AgentCheckError("Authentication probe", error, response?.status);
 	return data;
-}
-
-export type CatalogProvider = components["schemas"]["CatalogProvider"];
-
-/** Key-only providers in the harness's own provider catalog on this host. */
-export async function fetchCatalogProviders(agentId: string, hostId?: string): Promise<CatalogProvider[]> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/{agent}/auth/providers", { params: { path: { agent: agentId } } });
-	if (error || !data) throw apiErrorException(error, "Could not load providers.");
-	return data.providers;
 }

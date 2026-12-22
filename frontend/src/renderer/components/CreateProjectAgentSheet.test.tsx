@@ -105,7 +105,7 @@ describe("CreateProjectAgentSheet", () => {
 	});
 
 	it("can create a remote project with an installed agent whose auth is unknown", async () => {
-		const agents = [agentReadiness("opencode", "OpenCode", { authentication: "unknown" })];
+		const agents = [agentReadiness("opencode-v2", "OpenCode", { authentication: "unknown" })];
 		remote.get.mockResolvedValue({ data: { agents } });
 		remote.post.mockResolvedValue({ data: { agents } });
 		const onSubmit = renderSheet(vi.fn().mockResolvedValue(undefined), undefined, { hostId: "box-a" });
@@ -114,8 +114,8 @@ describe("CreateProjectAgentSheet", () => {
 		await chooseOption(screen.getByLabelText("Orchestrator agent"), "OpenCode");
 		await userEvent.click(screen.getByRole("button", { name: "Create and start" }));
 		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-			workerAgent: "opencode",
-			orchestratorAgent: "opencode",
+			workerAgent: "opencode-v2",
+			orchestratorAgent: "opencode-v2",
 		})));
 	});
 
@@ -203,8 +203,7 @@ describe("CreateProjectAgentSheet", () => {
 				agentReadiness("claude-code", "Claude Code", { freshness: "stale" }),
 				agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
 				agentReadiness("deepseek-harness", "DeepSeek", { authentication: "not_applicable" }),
-				agentReadiness("opencode-v2", "OpenCode 2", { installation: "not_installed" }),
-				agentReadiness("opencode", "OpenCode", { authentication: "unknown" }),
+				agentReadiness("opencode-v2", "OpenCode", { authentication: "unknown" }),
 			]}
 		/>);
 		const trigger = screen.getByLabelText("Agent");
@@ -218,7 +217,7 @@ describe("CreateProjectAgentSheet", () => {
 		expect(screen.queryByText("Unverified")).not.toBeInTheDocument();
 		expect(screen.getByRole(role, { name: "OpenCode" })).not.toHaveAttribute("aria-disabled", "true");
 		expect(screen.queryByText("Auth unknown")).not.toBeInTheDocument();
-		for (const name of [/Codex/, /OpenCode 2/]) expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
+		expect(screen.queryByRole(role, { name: /Codex/ })).not.toBeInTheDocument();
 		await userEvent.keyboard("{End}{Enter}");
 		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex" }));
 		expect(onChange).not.toHaveBeenCalled();
@@ -234,10 +233,10 @@ describe("CreateProjectAgentSheet", () => {
 	});
 
 	it("does not send an installed configured agent back to setup", () => {
-		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="opencode" variant="chip" onChange={() => undefined}
-			agents={[agentReadiness("opencode", "opencode", { authentication: "configured" })]} />);
+		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="opencode-v2" variant="chip" onChange={() => undefined}
+			agents={[agentReadiness("opencode-v2", "OpenCode", { authentication: "configured" })]} />);
 
-		expect(screen.getByLabelText("Agent")).toHaveTextContent("opencode");
+		expect(screen.getByLabelText("Agent")).toHaveTextContent("OpenCode");
 		expect(screen.getByLabelText("Agent")).not.toHaveTextContent("Needs setup");
 	});
 

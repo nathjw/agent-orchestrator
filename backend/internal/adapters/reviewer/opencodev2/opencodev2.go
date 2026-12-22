@@ -1,4 +1,4 @@
-// Package opencodev2 adapts the OpenCode 2 worker for read-only code reviews.
+// Package opencodev2 adapts the OpenCode worker for read-only code reviews.
 package opencodev2
 
 import (
@@ -16,12 +16,12 @@ import (
 
 const configContentPrefix = "OPENCODE_CONFIG_CONTENT="
 
-// Reviewer is the OpenCode 2 code-review adapter.
+// Reviewer is the OpenCode code-review adapter.
 type Reviewer struct {
 	agent ports.Agent
 }
 
-// New builds the OpenCode 2 reviewer adapter.
+// New builds the OpenCode reviewer adapter.
 func New() *Reviewer {
 	return &Reviewer{agent: workeragent.New()}
 }

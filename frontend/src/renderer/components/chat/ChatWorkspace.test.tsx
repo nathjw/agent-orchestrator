@@ -3240,7 +3240,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it.each([
 		["codex", false],
-		["opencode", true],
+		["opencode-v2", true],
 	] as const)("on a refused %s login, asks for a sign-in and keeps Resume agent only where the daemon cannot see one: %s", (harness, keepsResume) => {
 		const stopped = { ...chatFixtureSettled, harness, controller: { state: "stopped" as const } };
 		const view = (account: ConversationSnapshot["account"]) => (
@@ -3713,7 +3713,7 @@ describe("ChatWorkspace timeline", () => {
 				<ChatWorkspace
 					snapshot={{
 						...chatFixtureEmpty, latestSequence: 3,
-						items: [marker("switch-1", 1, "claude-code"), marker("switch-2", 2, "opencode"), { ...humanMessage("hello"), sequence: 3, clientMessageId: "m1" }],
+						items: [marker("switch-1", 1, "claude-code"), marker("switch-2", 2, "opencode-v2"), { ...humanMessage("hello"), sequence: 3, clientMessageId: "m1" }],
 					}}
 				/>
 			</QueryClientProvider>,

@@ -546,8 +546,7 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return Preview{}, ctxErr
 			}
-			// An unreadable provider store, such as a locked, corrupt or
-			// older-schema opencode.db, hides only its own chats.
+			// An unreadable provider store hides only its own chats.
 			slog.Warn("session import: skipping a provider whose history could not be read", "harness", harness, "err", err)
 			continue
 		}

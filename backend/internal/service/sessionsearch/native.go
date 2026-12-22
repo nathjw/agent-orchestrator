@@ -155,7 +155,7 @@ func (s *Service) planNativeSession(ctx context.Context, target domain.SessionSe
 	// OpenCode keeps its history in its own database rather than a transcript,
 	// so it is read through its own path.
 	switch target.Harness {
-	case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
+	case domain.HarnessOpenCodeV2:
 		plan.outcome = nativeOpenCode
 		return plan
 	}
@@ -300,10 +300,7 @@ func (s *Service) applyNativePlan(ctx context.Context, plan nativePlan) bool {
 	case nativeSkip:
 		return false
 	case nativeOpenCode:
-		if target.Harness == domain.HarnessOpenCodeV2 {
-			return s.indexOpenCodeSession(ctx, target, s.roots.OpenCodeV2Data)
-		}
-		return s.indexOpenCodeSession(ctx, target, s.roots.OpenCodeData)
+		return s.indexOpenCodeSession(ctx, target, s.roots.OpenCodeV2Data)
 	case nativeUnsupported:
 		s.markUnsupported(ctx, sourceKey, target)
 		return false
@@ -522,7 +519,7 @@ func (s *Service) locateTranscript(target domain.SessionSearchTarget) (string, e
 		return s.locateClaudeTranscript(nativeID, target.WorkspacePath)
 	case domain.HarnessCodex:
 		return s.locateCodexTranscript(nativeID)
-	case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
+	case domain.HarnessOpenCodeV2:
 		// OpenCode history lives in its own SQLite store, read by
 		// indexOpenCodeSession rather than by a JSONL parser.
 		return "", nil

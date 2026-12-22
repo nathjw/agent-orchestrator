@@ -65,7 +65,6 @@ type SourceRoots struct {
 	ClaudeProjects   string
 	CodexSessions    string
 	CodexArchived    string
-	OpenCodeData     string
 	DeepSeekSessions string
 }
 
@@ -92,24 +91,9 @@ func DefaultSourceRoots(ctx context.Context) (SourceRoots, error) {
 		ClaudeProjects:   filepath.Join(claudeHome, "projects"),
 		CodexSessions:    filepath.Join(codexHome, "sessions"),
 		CodexArchived:    filepath.Join(codexHome, "archived_sessions"),
-		OpenCodeData:     openCodeFamilyDataDir(home, "OPENCODE_DATA_DIR", "opencode"),
 		DeepSeekSessions: filepath.Join(deepseekHome(home), "sessions"),
 	}, nil
 }
-
-func openCodeFamilyDataDir(home, dataDirEnv, app string) string {
-	if dataDir := strings.TrimSpace(os.Getenv(dataDirEnv)); dataDir != "" && filepath.IsAbs(dataDir) {
-		return dataDir
-	}
-	if dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dataHome != "" && filepath.IsAbs(dataHome) {
-		return filepath.Join(dataHome, app)
-	}
-	return filepath.Join(home, ".local", "share", app)
-}
-
-const (
-	openCodeApp = "opencode"
-)
 
 func deepseekHome(home string) string {
 	if dir := strings.TrimSpace(os.Getenv("DSH_HOME")); dir != "" && filepath.IsAbs(dir) {
@@ -1979,8 +1963,6 @@ func (c *Collector) validateSourcePath(ctx context.Context, harness domain.Agent
 	}
 	wantExt, whole, pinnedIdentity := ".jsonl", false, ""
 	switch harness {
-	case domain.HarnessOpenCode:
-		wantExt, whole = ".db", true
 	case domain.HarnessDeepSeek:
 		wantExt, whole, pinnedIdentity = ".zstd", true, deepseekSnapshotIdentity
 	}
@@ -2078,11 +2060,6 @@ func validateSourceAttribution(
 			family.transcriptName != "" && filepath.Base(resolved) != family.transcriptName {
 			return rejected()
 		}
-	case domain.UsageSourceOpenCodeDB:
-		if binding.Harness != domain.HarnessOpenCode || nativeSessionID != binding.NativeRootID ||
-			subagentID != "" || !openCodeFamilyDBName(filepath.Base(resolved), openCodeApp) {
-			return rejected()
-		}
 	default:
 		return rejected()
 	}
@@ -2098,8 +2075,6 @@ func (c *Collector) allowedRoots(harness domain.AgentHarness) []string {
 	case domain.HarnessDeepSeek:
 		family, _ := nativeSessionForHarness(harness)
 		return c.nativeSessionRoots(family)
-	case domain.HarnessOpenCode:
-		return []string{c.roots.OpenCodeData}
 	default:
 		return nil
 	}
@@ -2113,8 +2088,6 @@ func sourceKindForHarness(harness domain.AgentHarness) (domain.UsageSourceKind, 
 		return domain.UsageSourceCodexRollout, true
 	case domain.HarnessDeepSeek:
 		return domain.UsageSourceDeepSeekSession, true
-	case domain.HarnessOpenCode:
-		return domain.UsageSourceOpenCodeDB, true
 	default:
 		return "", false
 	}
@@ -2165,8 +2138,6 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 	case domain.HarnessDeepSeek:
 		family, _ := nativeSessionForHarness(harness)
 		return c.discoverNativeSessionPath(ctx, family, nativeID)
-	case domain.HarnessOpenCode:
-		return discoverOpenCodeFamilyDB(ctx, c.roots.OpenCodeData, openCodeApp, nativeID)
 	}
 	type candidate struct {
 		path string
@@ -2508,23 +2479,4 @@ func SourceIdentityFromFile(file *os.File) (string, error) {
 		return "", errors.New(domain.UsageErrorSourceReadFailed)
 	}
 	return fileID, nil
-}
-
-// ReviewUsagePath applies the same provider-root and native-attribution checks
-// as ordinary transcript collection, without inventing an AO session binding.
-func (c *Collector) ReviewUsagePath(ctx context.Context, binding domain.ReviewUsageBinding) (string, error) {
-	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeID)
-	if err != nil || path == "" {
-		return path, err
-	}
-	resolved, _, _, err := c.validateSourcePath(ctx, binding.Harness, path)
-	if err != nil {
-		return "", err
-	}
-	kind, ok := sourceKindForHarness(binding.Harness)
-	if !ok {
-		return "", fmt.Errorf("unsupported review usage harness")
-	}
-	err = validateSourceAttribution(ctx, domain.UsageBindingRecord{Harness: binding.Harness, NativeRootID: binding.NativeID}, kind, binding.NativeID, "", resolved, "")
-	return resolved, err
 }

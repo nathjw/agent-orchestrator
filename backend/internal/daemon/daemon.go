@@ -24,7 +24,6 @@ import (
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
@@ -815,11 +814,11 @@ func Run(version, commit string) (retErr error) {
 	hostCommands := systemexec.New(cfg.DataDir)
 	systemChecks := systemcheck.New(agentSvc, hostCommands)
 	privateNPMPrefixes := map[systeminstall.Target]string{}
-	if prefix, err := opencode.V2NPMPrefix(); err == nil {
+	if prefix, err := opencodev2.V2NPMPrefix(); err == nil {
 		privateNPMPrefixes[systeminstall.TargetOpencodeV2] = prefix
 	}
 	privateInstallerHomes := map[systeminstall.Target]string{}
-	if home, err := opencode.V2InstallerHome(); err == nil {
+	if home, err := opencodev2.V2InstallerHome(); err == nil {
 		privateInstallerHomes[systeminstall.TargetOpencodeV2] = home
 	}
 	systemInstall := systeminstall.NewWithDeps(hostCommands, hostCommands, systeminstall.Deps{
@@ -936,24 +935,6 @@ func Run(version, commit string) (retErr error) {
 			}
 		})
 
-		reviewerCosts := usagepipeline.NewReviewerCosts(store, usageCollector)
-		go func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				err := reviewerCosts.Reconcile(readCtx)
-				cancel()
-				if err != nil && ctx.Err() == nil {
-					log.Warn("reviewer reported cost scan", "err", err)
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		}()
 		ingestor := usagepipeline.NewIngestor(store, usagepipeline.IngestorConfig{})
 		usagePipeline = usagepipeline.NewPipeline(store, ingestor, usagePipelineWatchRoots(roots), usagepipeline.CoordinatorConfig{
 			Logger:     log,
@@ -1499,7 +1480,6 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 		roots.ClaudeProjects,
 		roots.CodexSessions,
 		roots.CodexArchived,
-		roots.OpenCodeData,
 		roots.DeepSeekSessions,
 	}
 }

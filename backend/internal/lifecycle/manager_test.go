@@ -1571,7 +1571,7 @@ func TestActivity_NewNativeConversationClearsPriorConversationCheckpoint(t *test
 // persisted native id (the restore handle) or reset the parent conversation
 // checkpoint. A child id arriving here would be a plugin regression.
 func TestActivity_OpenCodeParentOnlyTrafficPreservesNativeIdentity(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessOpenCodeV2} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCodeV2} {
 		t.Run(string(harness), func(t *testing.T) {
 			m, store, _ := newManager()
 			rec := working("mer-1")
@@ -3644,7 +3644,7 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 		wantSent bool
 	}{
 		{name: "startup-signaling adapter is gated", harness: domain.HarnessOpenCodeV2, gate: true, wantSent: false},
-		{name: "hookless adapter remains deliverable", harness: domain.HarnessOpenCode, gate: false, wantSent: true},
+		{name: "hookless adapter remains deliverable", harness: domain.HarnessOpenCodeV2, gate: false, wantSent: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -5116,7 +5116,7 @@ func TestScopedPostAgentRefreshesIdleProofWithoutStateTransition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _ := newManager()
 			at := time.Now().Add(-time.Minute)
-			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
+			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
 				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: at}, FirstSignalAt: at,
 				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1", AgentSessionID: "native-1", AgentSessionIDLaunchID: "launch-1"}}
 			st.sessions["mer-1"] = rec

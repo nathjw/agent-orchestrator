@@ -27,7 +27,7 @@ func TestEverySupportedHarnessHasAccountSetupMethod(t *testing.T) {
 }
 
 func TestEnvironmentMethodIsHarnessSpecific(t *testing.T) {
-	if _, ok := environmentMethod("opencode", "env_GROQ_API_KEY"); !ok {
+	if _, ok := environmentMethod("opencode-v2", "env_GROQ_API_KEY"); !ok {
 		t.Fatal("OpenCode lost its Groq provider method")
 	}
 	if _, ok := environmentMethod("codex", "env_GROQ_API_KEY"); ok {
@@ -48,7 +48,7 @@ func TestEnvironmentLoginPersistsWithoutStartingCLI(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GROQ_API_KEY", "")
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, dir)
-	login, err := svc.StartLogin(t.Context(), "opencode", "env_GROQ_API_KEY", "test-secret")
+	login, err := svc.StartLogin(t.Context(), "opencode-v2", "env_GROQ_API_KEY", "test-secret")
 	if err != nil || login.Status != "succeeded" {
 		t.Fatalf("StartLogin = %+v, %v", login, err)
 	}
@@ -56,10 +56,10 @@ func TestEnvironmentLoginPersistsWithoutStartingCLI(t *testing.T) {
 	if err != nil || keys["GROQ_API_KEY"] != "test-secret" || os.Getenv("GROQ_API_KEY") != "test-secret" {
 		t.Fatalf("saved key missing: %v, %v", keys, err)
 	}
-	if _, err := svc.StartLogin(t.Context(), "opencode", "env_FAKE_API_KEY", "test-secret"); err == nil {
+	if _, err := svc.StartLogin(t.Context(), "opencode-v2", "env_FAKE_API_KEY", "test-secret"); err == nil {
 		t.Fatal("accepted unreviewed environment variable")
 	}
-	if _, err := svc.StartLogin(t.Context(), "opencode", "env_GROQ_API_KEY", "line\nbreak"); err == nil {
+	if _, err := svc.StartLogin(t.Context(), "opencode-v2", "env_GROQ_API_KEY", "line\nbreak"); err == nil {
 		t.Fatal("accepted multiline credential")
 	}
 }
@@ -70,7 +70,7 @@ func TestEnvironmentLoginReportsDevicePublicationFailure(t *testing.T) {
 	t.Cleanup(func() { publishProviderKey = previous })
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, dir)
-	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err == nil {
+	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", "env_GROQ_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err == nil {
 		t.Fatal("reported success without publishing to the device environment")
 	}
 	keys, err := providerkeys.Load(dir)

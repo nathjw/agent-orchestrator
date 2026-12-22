@@ -92,7 +92,7 @@ before provider I/O and reused unchanged after restart/transport retry. Locks,
 archives, explicit stops and approval/input fences retain their normal force.
 
 All supported Chat harnesses use durable AO turn records. Native Terminal
-guarantees currently require the managed OpenCode 2 or DSH bridge and its
+guarantees currently require the managed OpenCode or DSH bridge and its
 per-launch protocol acknowledgement. Explicitly relaunch an older Terminal to
 load the hooks, or choose Chat / `--notify none`. Unsupported native harnesses
 fail before promising an outcome they cannot identify reliably.

@@ -1,19 +1,15 @@
 package modelcatalog
 
 import (
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 )
 
 // configuredProviders is advisory evidence, never an auth verdict or a filter.
 // Missing/unsupported stores and unresolved key commands leave status unknown.
 func configuredProviders(agentID string, env map[string]string) []string {
-	if agentID != "opencode" && agentID != "opencode-v2" {
+	if agentID != "opencode-v2" {
 		return nil
 	}
 	value := func(name string) string {
@@ -23,13 +19,11 @@ func configuredProviders(agentID string, env map[string]string) []string {
 		return strings.TrimSpace(os.Getenv(name))
 	}
 	found := map[string]bool{}
-	if agentID == "opencode" || agentID == "opencode-v2" {
-		if value("OPENCODE_API_KEY") != "" {
-			found["opencode"] = true
-		}
-		if value("COHERE_API_KEY") != "" {
-			found["cohere"] = true
-		}
+	if value("OPENCODE_API_KEY") != "" {
+		found["opencode"] = true
+	}
+	if value("COHERE_API_KEY") != "" {
+		found["cohere"] = true
 	}
 	// These are OpenCode provider identifiers. Do not
 	// infer an environment mapping for arbitrary/custom provider names.
@@ -45,125 +39,12 @@ func configuredProviders(agentID string, env map[string]string) []string {
 			}
 		}
 	}
-	home := value("HOME")
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	var authPath string
-	if agentID == "opencode" {
-		name := "opencode"
-		dir := value("OPENCODE_DATA_DIR")
-		if dir == "" {
-			dataHome := value("XDG_DATA_HOME")
-			if dataHome == "" && home != "" {
-				dataHome = filepath.Join(home, ".local", "share")
-			}
-			if dataHome != "" {
-				dir = filepath.Join(dataHome, name)
-			}
-		}
-		if dir != "" {
-			authPath = filepath.Join(dir, "auth.json")
-		}
-		// OpenCode 2 uses integrations in its native database. Legacy auth.json
-		// isn't authoritative there; only known environment evidence is reported.
-	}
-	if authPath != "" {
-		if raw, err := readModelConfig(authPath); err == nil {
-			var entries map[string]struct {
-				Type    string `json:"type"`
-				Key     string `json:"key"`
-				Access  string `json:"access"`
-				Refresh string `json:"refresh"`
-			}
-			if json.Unmarshal(raw, &entries) == nil {
-				for provider, entry := range entries {
-					if strings.TrimSpace(provider) == "" {
-						continue
-					}
-					if entry.Type == "oauth" && (strings.TrimSpace(entry.Access) != "" || strings.TrimSpace(entry.Refresh) != "") {
-						found[provider] = true
-					}
-					if entry.Type != "api" && entry.Type != "api_key" {
-						continue
-					}
-					key := strings.TrimSpace(entry.Key)
-					if strings.TrimSpace(key) != "" {
-						found[provider] = true
-					}
-				}
-			}
-		}
-	}
-	// The native models.dev catalog declares each provider's credential variables.
-	// This covers providers beyond AO's small fallback map without guessing names.
-	for provider, names := range providerEnvNames(providerCachePath(agentID, env)) {
-		for _, key := range names {
-			if key != "" && value(key) != "" {
-				found[provider] = true
-			}
-		}
-	}
 	providers := make([]string, 0, len(found))
 	for provider := range found {
 		providers = append(providers, provider)
 	}
 	sort.Strings(providers)
 	return providers
-}
-
-type providerEnvEntry struct {
-	size    int64
-	modTime time.Time
-	names   map[string][]string
-}
-
-var providerEnvCache struct {
-	sync.Mutex
-	entries map[string]providerEnvEntry
-}
-
-// providerEnvNames returns the credential variables a models.dev cache
-// declares for each provider. The cache can be tens of megabytes and catalog
-// fingerprints consult it on every cached read, so a parse is kept until the
-// file's size or modification time changes.
-func providerEnvNames(path string) map[string][]string {
-	if path == "" {
-		return nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil
-	}
-	providerEnvCache.Lock()
-	cached, ok := providerEnvCache.entries[path]
-	providerEnvCache.Unlock()
-	if ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
-		return cached.names
-	}
-	raw, err := readProviderCatalog(path)
-	if err != nil {
-		return nil
-	}
-	var entries map[string]struct {
-		Env []string `json:"env"`
-	}
-	if json.Unmarshal(raw, &entries) != nil {
-		return nil
-	}
-	names := make(map[string][]string, len(entries))
-	for provider, entry := range entries {
-		if len(entry.Env) > 0 {
-			names[provider] = entry.Env
-		}
-	}
-	providerEnvCache.Lock()
-	if providerEnvCache.entries == nil {
-		providerEnvCache.entries = make(map[string]providerEnvEntry)
-	}
-	providerEnvCache.entries[path] = providerEnvEntry{size: info.Size(), modTime: info.ModTime(), names: names}
-	providerEnvCache.Unlock()
-	return names
 }
 
 func uniqueProviders(providers []string) []string {

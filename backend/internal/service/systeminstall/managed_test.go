@@ -798,31 +798,31 @@ func writeVersionScript(path, version string) error {
 	return os.WriteFile(path, []byte("#!/bin/sh\necho "+version+"\n"), 0755)
 }
 
-func TestManagedOpenCodeMajorsKeepSeparateLaunchers(t *testing.T) {
-	version := "1.2.27"
+func TestManagedOpenCodeKeepsLauncher(t *testing.T) {
+	version := "2.0.0"
 	s := newManagedNPMExecService(t, func(prefix string) error {
 		return writeVersionScript(filepath.Join(prefix, "bin", "opencode"), version)
 	})
-	for _, step := range []struct {
-		target            Target
-		version, baseline string
-	}{{TargetOpencode, "1.2.27", "/usr/local/bin/opencode"}, {TargetOpencodeV2, "2.0.0", "/usr/local/bin/opencode"}, {TargetOpencodeV2, "2.0.1", filepath.Join(s.ManagedBinDir(), "opencode-v2")}} {
-		version = step.version
-		plan := Plan{Target: step.target, Method: "npm", Package: "opencode-ai"}
-		if step.target == TargetOpencodeV2 {
-			plan.Package = "@opencode/cli"
-		}
-		if !s.managedEligible(plan) {
-			t.Fatalf("%s cannot install side by side", step.target)
-		}
-		if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: step.baseline, expected: version}, nil, io.Discard); err != nil {
-			t.Fatal(err)
-		}
+	plan := Plan{Target: TargetOpencodeV2, Method: "npm", Package: "@opencode/cli"}
+	if !s.managedEligible(plan) {
+		t.Fatal("managed OpenCode install unavailable")
 	}
-	for name, want := range map[string]string{"opencode": "1.2.27", "opencode-v2": "2.0.1"} {
-		out, err := exec.Command(filepath.Join(s.ManagedBinDir(), name), "--version").Output()
-		if err != nil || strings.TrimSpace(string(out)) != want {
-			t.Fatalf("%s launcher=%q,%v; want %s", name, out, err, want)
-		}
+	launcher := filepath.Join(s.ManagedBinDir(), "opencode-v2")
+	install := func(path string) error {
+		return s.runManagedInstall(t.Context(), plan, &installedBaseline{path: path, expected: version}, nil, io.Discard)
+	}
+	if err := install("/usr/local/bin/opencode"); err != nil {
+		t.Fatal(err)
+	}
+	version = "2.0.1"
+	if err := install(launcher); err != nil {
+		t.Fatal(err)
+	}
+	version = "1.2.27"
+	if err := install(launcher); err == nil {
+		t.Fatal("accepted incompatible release")
+	}
+	if out, err := exec.Command(launcher, "--version").Output(); err != nil || strings.TrimSpace(string(out)) != "2.0.1" {
+		t.Fatalf("launcher=%q,%v; want 2.0.1", out, err)
 	}
 }

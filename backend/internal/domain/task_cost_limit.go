@@ -32,18 +32,3 @@ type HarnessCostSetting struct {
 	Harness            AgentHarness `json:"harness"`
 	CountsTowardsLimit bool         `json:"countsTowardsLimit"`
 }
-
-// ReviewUsageBinding retains a terminal review's native identity across rounds.
-type ReviewUsageBinding struct {
-	ID       int64
-	ReviewID string
-	Harness  AgentHarness
-	NativeID string
-	Cursor   int64
-}
-
-// ReviewReportedCost is one provider-priced event, never a token estimate.
-type ReviewReportedCost struct {
-	EventKey  string
-	CostNanos int64
-}

@@ -3021,7 +3021,7 @@ func (s *Service) SetConfigOption(
 }
 
 func isOpenCodeHarness(harness domain.AgentHarness) bool {
-	return harness == domain.HarnessOpenCode || harness == domain.HarnessOpenCodeV2
+	return harness == domain.HarnessOpenCodeV2
 }
 
 // Restore the provider-owned choice before publishing a controller. A rejected
@@ -3334,7 +3334,7 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				case "bypassPermissions":
 					choice.PermissionMode = domain.PermissionModeBypassPermissions
 				}
-			case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
+			case domain.HarnessOpenCodeV2:
 				// AO's own permission tiers, injected as OpenCode agents. OpenCode
 				// reports an agent's key as its display name, so they are relabelled
 				// here into the vocabulary the rest of AO uses. Its native build and

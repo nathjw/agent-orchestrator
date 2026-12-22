@@ -41,11 +41,11 @@ describe("checkRequirementsAgain", () => {
 });
 
 describe("InstallDependencyDialog", () => {
-	it("uses the OpenCode 2 installer preview notice and legacy install endpoint", async () => {
+	it("offers one OpenCode installer and posts its durable ID", async () => {
 		apiMocks.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/system/install/{target}") {
 				return {
-					data: { target: "opencode-v2", status: "idle", notice: "The daemon says this replaces OpenCode 1." },
+					data: { target: "opencode-v2", status: "idle" },
 					error: undefined,
 				};
 			}
@@ -60,9 +60,8 @@ describe("InstallDependencyDialog", () => {
 			/>,
 		);
 
-		await userEvent.click(screen.getByRole("radio", { name: /OpenCode 2/i }));
+		await userEvent.click(screen.getByRole("radio", { name: /OpenCode/i }));
 
-		expect(await screen.findByText("The daemon says this replaces OpenCode 1.")).toHaveAttribute("role", "status");
 		await userEvent.click(screen.getByRole("button", { name: "Install selected" }));
 
 		expect(apiMocks.post).toHaveBeenCalledWith("/api/v1/system/install/{target}", {

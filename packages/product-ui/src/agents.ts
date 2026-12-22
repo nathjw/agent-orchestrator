@@ -1,7 +1,6 @@
 export const AGENT_OPTIONS = [
 	"claude-code",
 	"codex",
-	"opencode",
 	"opencode-v2",
 	"deepseek-harness",
 ] as const;
@@ -19,8 +18,7 @@ export type AgentIdentity = {
 export const AGENT_LABELS: Record<AgentId, string> = {
 	"claude-code": "Claude Code",
 	codex: "Codex",
-	opencode: "OpenCode",
-	"opencode-v2": "OpenCode 2",
+	"opencode-v2": "OpenCode",
 	"deepseek-harness": "DeepSeek",
 };
 
@@ -66,4 +64,9 @@ function findAgentIdentity(provider: string): AgentIdentity | undefined {
 		if (id === provider) return AGENT_IDENTITIES.get(id);
 	}
 	return undefined;
+}
+
+/** For surfaces that otherwise display the harness ID verbatim. */
+export function harnessDisplayName(id: string): string {
+	return id === "opencode-v2" ? AGENT_LABELS[id] : id;
 }

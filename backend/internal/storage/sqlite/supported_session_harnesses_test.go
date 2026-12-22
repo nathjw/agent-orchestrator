@@ -11,6 +11,7 @@ func TestSessionHarnessWriteGuards(t *testing.T) {
 	forkExec(t, db, "PRAGMA ignore_check_constraints=ON")
 	for _, query := range []string{
 		"INSERT INTO sessions(id,project_id,num,harness,activity_last_at,created_at,updated_at) VALUES('bad','p',2,'unknown',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		"UPDATE sessions SET harness='opencode' WHERE id='seed'",
 		"UPDATE sessions SET harness='unknown' WHERE id='seed'",
 	} {
 		if _, err := db.Exec(query); err == nil {
@@ -18,5 +19,5 @@ func TestSessionHarnessWriteGuards(t *testing.T) {
 		}
 	}
 	forkCount(t, db, "SELECT COUNT(*) FROM sessions WHERE harness='codex'", 1)
-	forkExec(t, db, "UPDATE sessions SET harness='opencode' WHERE id='seed'")
+	forkExec(t, db, "UPDATE sessions SET harness='opencode-v2' WHERE id='seed'")
 }

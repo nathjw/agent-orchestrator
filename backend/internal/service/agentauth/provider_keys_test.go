@@ -58,7 +58,7 @@ func TestProviderKeysListSharedProvidersWithoutValues(t *testing.T) {
 		if key.Name != "DEEPSEEK_API_KEY" {
 			continue
 		}
-		if !key.Configured || key.Hint != "1234" || key.Device || !key.Checkable || len(key.Agents) < 2 {
+		if !key.Configured || key.Hint != "1234" || key.Device || !key.Checkable || len(key.Agents) != 1 || key.Agents[0] != "opencode-v2" {
 			t.Fatalf("DeepSeek key = %+v", key)
 		}
 		return
@@ -100,7 +100,7 @@ func TestRemoveProviderKeyWithdrawsOnlyWhatAOPublished(t *testing.T) {
 	t.Setenv("XAI_API_KEY", "")
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, dir)
-	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err != nil {
+	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", "env_GROQ_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SaveProviderKey(t.Context(), "XAI_API_KEY", "xai-secret", false); err != nil {
@@ -129,13 +129,13 @@ func TestEnvironmentLoginReusesSavedKey(t *testing.T) {
 	t.Setenv("GROQ_API_KEY", "")
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, dir)
-	if _, err := svc.StartLogin(t.Context(), "opencode", "env_GROQ_API_KEY", ""); err == nil {
+	if _, err := svc.StartLogin(t.Context(), "opencode-v2", "env_GROQ_API_KEY", ""); err == nil {
 		t.Fatal("accepted an empty key with nothing saved")
 	}
 	if _, err := svc.SaveProviderKey(t.Context(), "GROQ_API_KEY", "saved-secret", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.StartLogin(t.Context(), "opencode", "env_GROQ_API_KEY", ""); err != nil {
+	if _, err := svc.StartLogin(t.Context(), "opencode-v2", "env_GROQ_API_KEY", ""); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := providerkeys.Load(dir)
@@ -475,18 +475,18 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	t.Cleanup(func() { _ = providerkeys.RestoreInherited("GROQ_API_KEY") })
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
-	shared, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "sk-test-secret", LoginOptions{Device: new(true)})
+	shared, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", "env_GROQ_API_KEY", "sk-test-secret", LoginOptions{Device: new(true)})
 	if err != nil || shared.Status != "succeeded" || shared.WithdrawFailed {
 		t.Fatalf("sharing = %+v, %v", shared, err)
 	}
-	off, err := svc.StartLoginWithOptions(t.Context(), "opencode", "env_GROQ_API_KEY", "", LoginOptions{Device: new(false)})
+	off, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", "env_GROQ_API_KEY", "", LoginOptions{Device: new(false)})
 	if err != nil || off.Status != "succeeded" {
 		t.Fatalf("turning sharing off = %+v, %v; want it saved", off, err)
 	}
 	if !off.WithdrawFailed {
 		t.Fatal("the login did not report that AO's copy could not be withdrawn")
 	}
-	if found, err := svc.Login(t.Context(), "opencode", off.ID); err != nil || !found.WithdrawFailed {
+	if found, err := svc.Login(t.Context(), "opencode-v2", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
 	}
 }
@@ -537,7 +537,7 @@ func TestStoredKeyOutsideCatalogRemovableAfterRestart(t *testing.T) {
 	if names, err := providerkeys.DeviceNames(dir); err != nil || names[name] {
 		t.Errorf("device marker remains: %v", err)
 	}
-	if inject, _, err := providerkeys.ForSession(dir, "opencode"); err != nil || inject[name] != "" {
+	if inject, _, err := providerkeys.ForSession(dir, "opencode-v2"); err != nil || inject[name] != "" {
 		t.Errorf("session received the removed key: %v", err)
 	}
 	restarted := NewWithAgentResolver(nil, nil, nil, dir)

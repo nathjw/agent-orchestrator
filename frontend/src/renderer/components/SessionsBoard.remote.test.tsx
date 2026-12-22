@@ -108,7 +108,7 @@ vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
 function worker(hostId: string, title = "Fix login", status = "working") {
 	return {
 		hostId, id: "worker-1", workspaceId: "shared", workspaceName: "Todo App",
-		title, provider: "opencode", kind: "worker", status,
+		title, provider: "opencode-v2", kind: "worker", status,
 		updatedAt: "2026-09-28T00:00:00Z", prs: [],
 	};
 }
@@ -134,8 +134,8 @@ beforeEach(() => {
 	mocks.remoteHosts = [];
 	useUiStore.setState({ archiveModal: null });
 	mocks.workspaces = {
-		"box-a": { hostId: "box-a", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode", sessions: [worker("box-a")] },
-		"box-b": { hostId: "box-b", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode", sessions: [worker("box-b", "Fix billing")] },
+		"box-a": { hostId: "box-a", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode-v2", sessions: [worker("box-a")] },
+		"box-b": { hostId: "box-b", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode-v2", sessions: [worker("box-b", "Fix billing")] },
 	};
 	mocks.remoteGet.mockResolvedValue({ data: { prs: [] } });
 	mocks.remotePost.mockResolvedValue({ data: {}, error: undefined });
@@ -479,7 +479,7 @@ it("keeps total spend across filters and loads archived history only on demand",
 	const summary = { groupId: "csv", taskCount: 2, reportingTaskCount: 1, reportedCostUsd: 17 };
 	const tasks = [
 		{ taskId: "history", displayName: "Prototype", archived: true, reportedCostUsd: 17 },
-		{ taskId: "worker-1", displayName: "API", archived: false, excludedHarnesses: ["opencode"] },
+		{ taskId: "worker-1", displayName: "API", archived: false, excludedHarnesses: ["opencode-v2"] },
 	];
 	const costs = vi.fn((host: string, path: string) => {
 		const group = host === "box-b" ? { ...summary, reportedCostUsd: 7 } : summary;
@@ -497,7 +497,7 @@ it("keeps total spend across filters and loads archived history only on demand",
 	fireEvent.click(spend);
 	expect(await screen.findByText("Tasks reporting USD · 1 of 2")).toBeVisible();
 	expect(screen.getByText("No reported USD")).toBeVisible();
-	expect(screen.getByText("Excluded · opencode")).toBeVisible();
+	expect(screen.getByText("Excluded · OpenCode")).toBeVisible();
 	expect(costs).toHaveBeenCalledTimes(2);
 	fireEvent.click(screen.getByRole("button", { name: /Prototype/ }));
 	expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({

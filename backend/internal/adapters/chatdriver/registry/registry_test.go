@@ -16,14 +16,16 @@ import (
 // use the shared ACP transport.
 func TestShippedChatDrivers(t *testing.T) {
 	r := Build(nil, nil)
-	if got := len(r.Harnesses()); got != 5 {
-		t.Fatalf("registered Chat harnesses = %d, want 5", got)
+	if r.SupportsChat("opencode") {
+		t.Fatal("retired ID has a chat driver")
+	}
+	if got := len(r.Harnesses()); got != 4 {
+		t.Fatalf("registered Chat harnesses = %d, want 4", got)
 	}
 
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessCodex,
 		domain.HarnessClaudeCode,
-		domain.HarnessOpenCode,
 		domain.HarnessOpenCodeV2,
 		domain.HarnessDeepSeek,
 	} {

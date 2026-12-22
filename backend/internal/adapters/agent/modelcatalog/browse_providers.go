@@ -10,7 +10,7 @@ import (
 // credential for, read from that harness's own configuration, credential
 // store and environment variables. Presence is the evidence: whether the
 // provider accepts the credential is not proven. Each harness registers its
-// check from its own file. Both OpenCode versions use
+// check from its own file. OpenCode uses
 // configuredProviders instead.
 var browseProviderCredentials = map[string]func(workingDir string, env map[string]string) []string{}
 

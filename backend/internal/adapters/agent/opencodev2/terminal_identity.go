@@ -13,7 +13,6 @@ import (
 	"runtime"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -113,7 +112,7 @@ func (p *Plugin) NativeConversationLoaded(ctx context.Context, ref ports.Session
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	raw, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
+	raw, err := opencodeidentity.Decode(id)
 	if err != nil {
 		return false, err
 	}

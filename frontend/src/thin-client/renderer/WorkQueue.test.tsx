@@ -73,7 +73,7 @@ it("shows saved lead effort and all reviewers, with full details on hover",async
  data.items=[make("configured",{reviewer:{harness:"codex",agentConfig:{model:"gpt-review",effort:"high"}},additionalReviewers:[{harness:"claude-code",agentConfig:{model:"opus",effort:"max"}}]})];
  await setup();
  const card=within(screen.getByRole("article"));
- expect(card.getByTitle("Lead: OpenCode 2 · local/deepseek · max")).toHaveTextContent("OpenCode 2 · local/deepseek · max");
+ expect(card.getByTitle("Lead: OpenCode · local/deepseek · max")).toHaveTextContent("OpenCode · local/deepseek · max");
  const reviewers=card.getByTitle("Reviewers (primary first): Codex · gpt-review · high; Claude Code · opus · max");
  expect(within(reviewers).getByRole("img",{name:"codex"})).toBeVisible();
  expect(within(reviewers).getByRole("img",{name:"claude-code"})).toBeVisible();
@@ -93,7 +93,7 @@ it("keeps saved lead and automation details when the daemon omits reviewer metad
  mocks.get.mockResolvedValueOnce({data:{...data,items:[item]}});
  await setup();
  const card=within(screen.getByRole("article"));
- expect(card.getByTitle("Lead: OpenCode 2 · local/deepseek · max")).toHaveTextContent("OpenCode 2 · local/deepseek · max");
+ expect(card.getByTitle("Lead: OpenCode · local/deepseek · max")).toHaveTextContent("OpenCode · local/deepseek · max");
  expect(card.getByText("Auto review",{exact:true})).toBeVisible();
  expect(card.getByText("Auto merge",{exact:true})).toBeVisible();
  expect(card.queryByText(/^Review:/)).not.toBeInTheDocument();

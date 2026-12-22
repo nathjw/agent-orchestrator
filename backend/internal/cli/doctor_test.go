@@ -465,7 +465,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 		// Spot-check retained harnesses.
 		"Agent harnesses:\nWARN claude-code:",
 		"WARN codex:",
-		"WARN opencode:",
+		"WARN opencode-v2:",
 		"GitHub:\nWARN github-token:",
 		"GitLab:\nWARN gitlab-token:",
 	} {
@@ -525,15 +525,15 @@ func TestDoctorNewVersionedHarnessPassesWithVersion(t *testing.T) {
 				return []byte("git version 2.43.0\n"), nil
 			}
 			if name == "/usr/local/bin/opencode" && len(args) == 1 && args[0] == "--version" {
-				return []byte("opencode 0.3.12\n"), nil
+				return []byte("opencode 2.3.12\n"), nil
 			}
 			t.Fatalf("unexpected command: %s %v", name, args)
 			return nil, nil
 		},
 	)
 
-	check := findDoctorCheck(t, c.runDoctor(context.Background()), "opencode")
-	if check.Level != doctorPass || !strings.Contains(check.Message, "opencode 0.3.12") {
+	check := findDoctorCheck(t, c.runDoctor(context.Background()), "opencode-v2")
+	if check.Level != doctorPass || !strings.Contains(check.Message, "opencode 2.3.12") {
 		t.Fatalf("opencode check = %+v, want PASS with version string", check)
 	}
 

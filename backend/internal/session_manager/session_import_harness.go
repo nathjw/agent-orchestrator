@@ -7,7 +7,6 @@ import (
 var importedConfigKeys = map[domain.AgentHarness]string{
 	domain.HarnessClaudeCode: "CLAUDE_CONFIG_DIR",
 	domain.HarnessCodex:      "CODEX_HOME",
-	domain.HarnessOpenCode:   "OPENCODE_DATA_DIR",
 }
 
 // writableTranscriptOwner also covers providers without a session registry.

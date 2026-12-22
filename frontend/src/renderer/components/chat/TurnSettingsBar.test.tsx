@@ -1211,7 +1211,7 @@ describe("OpenCode's live permission tiers", () => {
 		const onChangeConfigOption = vi.fn();
 		render(
 			<TurnSettingsBar
-				harness="opencode"
+				harness="opencode-v2"
 				models={[]}
 				settings={{ approvalMode: "auto" }}
 				configOptions={[{ ...OPENCODE_MODES, currentValue: "plan" }]}
@@ -1229,7 +1229,7 @@ describe("OpenCode's live permission tiers", () => {
 		const onChangeConfigOption = vi.fn();
 		render(
 			<TurnSettingsBar
-				harness="opencode"
+				harness="opencode-v2"
 				models={[]}
 				settings={{}}
 				configOptions={[OPENCODE_MODES]}
@@ -1254,7 +1254,7 @@ describe("OpenCode's live permission tiers", () => {
 	it("can switch back to the agent's permission policy", async () => {
 		const user = userEvent.setup();
 		const onChangeConfigOption = vi.fn();
-		render(<TurnSettingsBar harness="opencode" models={[]} settings={{ approvalMode: "accept-edits" }}
+		render(<TurnSettingsBar harness="opencode-v2" models={[]} settings={{ approvalMode: "accept-edits" }}
 			configOptions={[{ ...OPENCODE_MODES, currentValue: "ao-accept-edits" }]}
 			onChangeConfigOption={onChangeConfigOption} />);
 		await user.click(screen.getByRole("button", { name: "Session Mode" }));
@@ -1314,7 +1314,7 @@ describe("OpenCode-style execution modes", () => {
 		const onChange = vi.fn();
 		render(
 			<TurnSettingsBar
-				harness="opencode"
+				harness="opencode-v2"
 				models={[]}
 			settings={{ approvalMode: "accept-edits" }}
 				configOptions={[OPENCODE_MODES]}
@@ -1463,7 +1463,7 @@ describe("permissions for the agent picked for the next message", () => {
 				models={[]}
 				settings={{ approvalMode: "auto" }}
 				onChange={vi.fn()}
-				agentSwitch={{ projectId: "p", pending: { harness: "opencode" }, pendingPermissionModes: ["bypass-permissions"], onPendingChange: vi.fn() }}
+				agentSwitch={{ projectId: "p", pending: { harness: "opencode-v2" }, pendingPermissionModes: ["bypass-permissions"], onPendingChange: vi.fn() }}
 			/>,
 		);
 		const note = "OpenCode can't run in Auto-approve. It will start in Bypass permissions.";
@@ -1489,7 +1489,7 @@ describe("permissions for the agent picked for the next message", () => {
 	it("goes back to the chat's own mode when leaving an agent that needed another", () => {
 		render(
 			<TurnSettingsBar
-				harness="opencode"
+				harness="opencode-v2"
 				models={[]}
 				settings={{ approvalMode: "bypass-permissions" }}
 				onChange={vi.fn()}

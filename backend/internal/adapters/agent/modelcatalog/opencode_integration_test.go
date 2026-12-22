@@ -2,11 +2,9 @@ package modelcatalog
 
 import (
 	"context"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -15,14 +13,8 @@ import (
 // opencode is installed, keeping CI green on machines without it.
 func resolveRealOpenCode(t *testing.T) string {
 	t.Helper()
-	if path, err := exec.LookPath("opencode"); err == nil && path != "" {
+	if path, err := opencodev2.New().ResolveBinary(t.Context()); err == nil {
 		return path
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		candidate := filepath.Join(home, ".opencode", "bin", "opencode")
-		if info, err := os.Stat(candidate); err == nil && info.Mode()&0o111 != 0 {
-			return candidate
-		}
 	}
 	t.Skip("opencode binary not installed; skipping live discovery integration test")
 	return ""
@@ -34,7 +26,7 @@ func resolveRealOpenCode(t *testing.T) string {
 func TestOpenCodeDiscoveryRunsAgainstRealBinary(t *testing.T) {
 	binary := resolveRealOpenCode(t)
 	catalog, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
-		AgentID: "opencode",
+		AgentID: "opencode-v2",
 		Binary:  binary,
 	})
 	if err != nil {

@@ -167,7 +167,7 @@ it.each(["codex", "opencode-v2", "deepseek-harness"])("starts new %s reviewers r
   expect(put.mock.lastCall?.[1].body.reviewers[2].agentConfig.permissions).toBe("auto");
 });
 
-it.each(["claude-code", "opencode"])("does not offer unsupported approval overrides for %s", async (harness) => {
+it.each(["claude-code"])("does not offer unsupported approval overrides for %s", async (harness) => {
   const settings=roster();
   settings.reviewers[0].harness=harness;
   settings.reviewers[0].agentConfig.permissions="bypass-permissions";

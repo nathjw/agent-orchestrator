@@ -112,7 +112,7 @@ func TestBuild_OpenCodeV2HarnessContracts(t *testing.T) {
 		if !slices.Contains(values, "opencode-v2") {
 			t.Errorf("%s.%s enum = %v, missing opencode-v2", schema, field, values)
 		}
-		if !slices.Contains(values, "opencode") {
+		if !slices.Contains(values, "opencode-v2") {
 			t.Errorf("%s.%s enum = %v, missing existing opencode", schema, field, values)
 		}
 	}
@@ -125,7 +125,7 @@ func TestBuild_OpenCodeV2HarnessContracts(t *testing.T) {
 		if !slices.Contains(values, "opencode-v2") {
 			t.Errorf("%s.%s enum = %v, missing opencode-v2", schema, field, values)
 		}
-		if !slices.Contains(values, "opencode") {
+		if !slices.Contains(values, "opencode-v2") {
 			t.Errorf("%s.%s enum = %v, missing existing opencode reviewer", schema, field, values)
 		}
 	}
@@ -158,16 +158,16 @@ func TestBuild_OpenCodeV2InstallContracts(t *testing.T) {
 			targets = parameter.Schema.Enum
 		}
 	}
-	if !slices.Contains(targets, "opencode-v2") {
-		t.Fatalf("InstallTargetParam target enum = %v, missing opencode-v2", targets)
+	if !slices.Contains(targets, "opencode-v2") || slices.Contains(targets, "opencode") {
+		t.Fatalf("InstallTargetParam target enum = %v, expected only opencode-v2 for OpenCode", targets)
 	}
 	for schema := range map[string]bool{
 		"AgentInstallPlan":   true,
 		"AgentInstallMethod": true,
 		"InstallJob":         true,
 	} {
-		if _, ok := doc.Components.Schemas[schema].Properties["notice"]; !ok {
-			t.Errorf("%s is missing the install replacement notice", schema)
+		if _, ok := doc.Components.Schemas[schema].Properties["notice"]; ok {
+			t.Errorf("%s still exposes the obsolete install replacement notice", schema)
 		}
 	}
 }

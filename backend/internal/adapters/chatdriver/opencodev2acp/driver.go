@@ -1,4 +1,4 @@
-// Package opencodev2acp binds the user's OpenCode 2 installation to AO's
+// Package opencodev2acp binds the user's OpenCode installation to AO's
 // reusable ACP Chat transport.
 package opencodev2acp
 
@@ -21,23 +21,19 @@ import (
 )
 
 // New launches `opencode acp` from the exact major-two binary resolved by the
-// OpenCode 2 agent plugin. The shared ACP driver owns the detached host and
+// OpenCode agent plugin. The shared ACP driver owns the detached host and
 // transport lifecycle.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return &workspaceDriver{Driver: nativeacp.New(plugin, nativeacp.Config{
-		Harness:              domain.HarnessOpenCodeV2,
-		Configure:            configure,
-		SessionMode:          sessionMode,
-		SessionOptions:       sessionOptions,
-		PermissionPolicy:     permissionPolicy,
-		ReadOnly:             readOnlySession,
-		ValidateTurnSettings: validateTurnSettings,
-		EncodeProviderConversationID: func(providerID string) string {
-			return opencodeidentity.Encode(domain.HarnessOpenCodeV2, providerID)
-		},
-		DecodeProviderConversationID: func(providerID string) (string, error) {
-			return opencodeidentity.Decode(domain.HarnessOpenCodeV2, providerID)
-		},
+		Harness:                      domain.HarnessOpenCodeV2,
+		Configure:                    configure,
+		SessionMode:                  sessionMode,
+		SessionOptions:               sessionOptions,
+		PermissionPolicy:             permissionPolicy,
+		ReadOnly:                     readOnlySession,
+		ValidateTurnSettings:         validateTurnSettings,
+		EncodeProviderConversationID: opencodeidentity.Encode,
+		DecodeProviderConversationID: opencodeidentity.Decode,
 	}, log), plugin: plugin}
 }
 
@@ -53,7 +49,7 @@ func (d *workspaceDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sourc
 	if !ok {
 		return "", ports.ErrChatCapabilityUnavailable
 	}
-	raw, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, sourceID)
+	raw, err := opencodeidentity.Decode(sourceID)
 	if err != nil {
 		return "", err
 	}
@@ -63,7 +59,7 @@ func (d *workspaceDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sourc
 	if err != nil {
 		return "", err
 	}
-	return opencodeidentity.Encode(domain.HarnessOpenCodeV2, id), nil
+	return opencodeidentity.Encode(id), nil
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
@@ -93,7 +89,7 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	return []string{"acp"}, env, nil
 }
 
-// OpenCode 2's ACP bridge advertises the built-in modes before custom agents
+// OpenCode's ACP bridge advertises the built-in modes before custom agents
 // have necessarily loaded. Keep the provider mode stable and implement AO's
 // approval postures through permissionPolicy.
 func sessionMode(ports.PermissionMode) string {
@@ -136,7 +132,7 @@ func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSetting
 	provider, model, found := strings.Cut(settings.Model, "/")
 	if !found || provider == "" || model == "" ||
 		strings.TrimSpace(provider) != provider || strings.TrimSpace(model) != model {
-		return fmt.Errorf("%w: OpenCode 2 model %q must use provider/model format (for example, anthropic/claude-sonnet); select a full model ID from `opencode models`, or clear the model override to use agent settings", ports.ErrChatConfigOptionInvalid, settings.Model)
+		return fmt.Errorf("%w: OpenCode model %q must use provider/model format (for example, anthropic/claude-sonnet); select a full model ID from `opencode models`, or clear the model override to use agent settings", ports.ErrChatConfigOptionInvalid, settings.Model)
 	}
 	return nil
 }

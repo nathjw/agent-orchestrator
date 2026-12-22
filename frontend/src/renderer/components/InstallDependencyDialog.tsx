@@ -20,20 +20,18 @@ import {
 } from "./ui/dialog";
 
 type InstallJob = components["schemas"]["InstallJob"];
-type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2";
+type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode-v2";
 type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
 
 const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }> = [
 	{ target: "claude", label: "Claude Code" },
 	{ target: "codex", label: "Codex" },
-	{ target: "opencode", label: "opencode" },
-	{ target: "opencode-v2", label: "OpenCode 2" },
+	{ target: "opencode-v2", label: "OpenCode" },
 ];
 
 const AGENT_INSTALL_DESCRIPTIONS: Record<AgentInstallTarget, string> = {
 	claude: "Anthropic Claude Code CLI",
 	codex: "OpenAI command-line agent",
-	opencode: "Open-source terminal agent",
 	"opencode-v2": "Open-source terminal agent",
 };
 
@@ -182,7 +180,6 @@ export function InstallDependencyDialog({
 	};
 
 	const title = harnessBlocking ? "No coding agent found" : "Missing dependency";
-	const opencodeV2Notice = selectedAgent === "opencode-v2" ? install.jobFor("opencode-v2")?.notice : undefined;
 
 	return (
 		<Dialog open onOpenChange={() => {}}>
@@ -249,9 +246,6 @@ export function InstallDependencyDialog({
 									</RadioGroup.Item>
 								))}
 							</RadioGroup.Root>
-							{opencodeV2Notice ? (
-								<p className="mt-2 text-caption text-warning" role="status">{opencodeV2Notice}</p>
-							) : null}
 							<div className="mt-2">
 								<InstallAction
 									primaryLabel="Install selected"

@@ -807,7 +807,7 @@ func validateUsageEvent(harness domain.AgentHarness, event domain.ModelUsageEven
 		expectedProvider = domain.UsageProviderOpenAI
 	}
 	validProvider := event.ProviderID == expectedProvider
-	if harness == domain.HarnessOpenCode || harness == domain.HarnessDeepSeek {
+	if harness == domain.HarnessDeepSeek {
 		validProvider = event.ProviderID == domain.UsageProviderOpenAI ||
 			event.ProviderID == domain.UsageProviderAnthropic
 	}

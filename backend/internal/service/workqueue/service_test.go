@@ -125,7 +125,7 @@ func (r *fakeRuntime) Merge(_ context.Context, i domain.WorkQueueItem, _ int64) 
 	return r.mergeError
 }
 func settingsFixture() domain.WorkQueueSettings {
-	return domain.WorkQueueSettings{TaskType: domain.TaskImplementation, Lead: domain.RoleOverride{Harness: domain.HarnessOpenCode, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
+	return domain.WorkQueueSettings{TaskType: domain.TaskImplementation, Lead: domain.RoleOverride{Harness: domain.HarnessOpenCodeV2, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
 }
 func fixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
 	t.Helper()
@@ -349,7 +349,7 @@ func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
 	settings := settingsFixture()
 	settings.AutoReview = true
 	settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "sonnet", Permissions: domain.PermissionModeBypassPermissions}}
-	settings.TaskAgents = []domain.AgentPreset{{Name: "Cross check", Harness: domain.HarnessOpenCode, AgentConfig: settings.Lead.AgentConfig}}
+	settings.TaskAgents = []domain.AgentPreset{{Name: "Cross check", Harness: domain.HarnessOpenCodeV2, AgentConfig: settings.Lead.AgentConfig}}
 	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "settings", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +363,7 @@ func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
 	if rt.lastSettings.Reviewer.AgentConfig.Permissions != domain.PermissionModeBypassPermissions || rt.lastSettings.Lead.AgentConfig.Effort != "max" {
 		t.Fatal("launch dropped saved settings")
 	}
-	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{ID: "snapshot-lead", ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(i.ID)), CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{ID: "snapshot-lead", ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, ClientRequestID: domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(i.ID)), CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

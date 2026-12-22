@@ -44,13 +44,14 @@ func TestStartRejectsUnstartablePlans(t *testing.T) {
 }
 
 func TestStartOpensResolvedPlanAndReturnsSafeTerminal(t *testing.T) {
-	t.Parallel()
+	root := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", root)
 
 	terminal := shellterm.ShellTerminal{HandleID: "shellterm-123", Title: "Log in to OpenCode"}
 	opener := &recordingTerminalOpener{terminal: terminal}
 	svc := New(foundExecutable("opencode"), opener)
 
-	got, err := svc.Start(context.Background(), "opencode")
+	got, err := svc.Start(context.Background(), "opencode-v2")
 	if err != nil {
 		t.Fatalf("Start(opencode): %v", err)
 	}
@@ -58,14 +59,15 @@ func TestStartOpensResolvedPlanAndReturnsSafeTerminal(t *testing.T) {
 		t.Fatalf("OpenCommandTerminal calls = %d, want 1", opener.calls)
 	}
 	wantInput := shellterm.OpenCommandTerminalInput{
-		Owner: "agentauth:opencode",
+		Owner: "agentauth:opencode-v2",
+		Env:   map[string]string{"XDG_DATA_HOME": filepath.Join(root, "opencode-v2-home")},
 		Argv:  []string{"/test/bin/opencode", "auth", "login"},
 		Title: "Log in to OpenCode",
 	}
 	if !reflect.DeepEqual(opener.input, wantInput) {
 		t.Fatalf("OpenCommandTerminal input = %#v, want %#v", opener.input, wantInput)
 	}
-	if got.AgentID != "opencode" || got.Action != ActionLogin || got.Guidance != "Native provider chooser" || got.Terminal != terminal {
+	if got.AgentID != "opencode-v2" || got.Action != ActionLogin || got.Guidance != "Native provider chooser" || got.Terminal != terminal {
 		t.Fatalf("Start(opencode) = %#v, want display-safe OpenCode result with terminal %#v", got, terminal)
 	}
 	data, err := json.Marshal(got)
@@ -149,10 +151,10 @@ func TestStartPrefersAdapterResolvedBinaryOverGenericPATHMatch(t *testing.T) {
 	t.Parallel()
 
 	opener := &recordingTerminalOpener{}
-	resolver := managedExecutableResolver{agentID: "opencode", path: "/validated/opencode"}
+	resolver := managedExecutableResolver{agentID: "opencode-v2", path: "/validated/opencode"}
 	svc := NewWithAgentResolver(foundExecutable("opencode"), resolver, opener, "")
 
-	_, err := svc.Start(context.Background(), "opencode")
+	_, err := svc.Start(context.Background(), "opencode-v2")
 	if err != nil {
 		t.Fatalf("Start(opencode): %v", err)
 	}
@@ -222,7 +224,7 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 	}{
 		{"claude-code", []string{"auth", "logout"}},
 		{"codex", []string{"logout"}},
-		{"opencode", []string{"auth", "logout"}},
+		{"opencode-v2", []string{"auth", "logout"}},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "logout-terminal"}}

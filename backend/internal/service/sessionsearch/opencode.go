@@ -18,12 +18,6 @@ import (
 // OpenCode keeps its history in its own SQLite database rather than a JSONL
 // transcript, so it is read as a second native source shape: the database is
 // opened strictly read-only and queried by session id.
-//
-// Two schemas exist in the wild. Older OpenCode v1 builds store one row per
-// message in `message(session_id, data)`. Newer v1 builds and all v2 builds use
-// `session_message(session_id, type, seq, data)`, where `type` is already
-// `user`/`assistant`/`idle`. The reader probes which one the file has rather
-// than assuming a version.
 
 // openCodeStore is the read-only handle to one OpenCode database.
 type openCodeStore struct {
@@ -101,26 +95,6 @@ LIMIT 1`, workspacePath).Scan(&id)
 	return id, true, nil
 }
 
-// messages reads one session's messages, in order. It returns the searchable
-// units and a cursor: the highest seq (session_message) or row count (message)
-// it saw, which is what the incremental pass compares against, the latest
-// update time it saw, and the rows at or below the cursor it read again
-// because they changed (session_message only).
-func (s *openCodeStore) messages(ctx context.Context, sessionID string, afterSeq, afterUpdated int64) (openCodeRead, error) {
-	if ok, err := s.hasTable(ctx, "session_message"); err != nil {
-		return openCodeRead{}, err
-	} else if ok {
-		return s.sessionMessages(ctx, sessionID, afterSeq, afterUpdated)
-	}
-	if ok, err := s.hasTable(ctx, "message"); err != nil {
-		return openCodeRead{}, err
-	} else if ok {
-		lines, highest, err := s.legacyMessages(ctx, sessionID)
-		return openCodeRead{lines: lines, cursor: highest}, err
-	}
-	return openCodeRead{}, fmt.Errorf("opencode store has no message table")
-}
-
 // openCodeRead is what one pass read from an OpenCode session.
 type openCodeRead struct {
 	lines []nativeLine
@@ -129,16 +103,6 @@ type openCodeRead struct {
 	// revisited are rows at or below the previous cursor read again because
 	// they changed: their earlier documents are replaced, not added to.
 	revisited []int64
-}
-
-func (s *openCodeStore) hasTable(ctx context.Context, name string) (bool, error) {
-	var count int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name,
-	).Scan(&count); err != nil {
-		return false, err
-	}
-	return count > 0, nil
 }
 
 // sessionMessages reads the newer schema. Only `user` and `assistant` rows carry
@@ -182,41 +146,6 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 		}
 	}
 	return read, rows.Err()
-}
-
-// legacyMessages reads the older schema, whose rows carry their own ordering.
-func (s *openCodeStore) legacyMessages(ctx context.Context, sessionID string) ([]nativeLine, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, data, COALESCE(time_created, 0)
-FROM message
-WHERE session_id = ?
-ORDER BY COALESCE(time_created, 0), id`, sessionID)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = rows.Close() }()
-	var lines []nativeLine
-	var ordinal int64
-	for rows.Next() {
-		var id, data string
-		var created int64
-		if err := rows.Scan(&id, &data, &created); err != nil {
-			return nil, 0, err
-		}
-		ordinal++
-		role, text := openCodeLegacyMessage(data)
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		searchKind := domain.SessionSearchKindAssistant
-		if role == "user" {
-			searchKind = domain.SessionSearchKindUser
-		}
-		lines = append(lines, nativeLine{
-			kind: searchKind, text: text, at: time.UnixMilli(created).UTC(), offset: ordinal,
-		})
-	}
-	return lines, ordinal, rows.Err()
 }
 
 // openCodeMessageUnits reads one session_message row of the newer schema.
@@ -301,31 +230,6 @@ func openCodeToolUnit(name string, run openCodeToolRun) (nativeLine, bool) {
 	}
 }
 
-// openCodeLegacyMessage extracts the role and text from a legacy message row.
-func openCodeLegacyMessage(data string) (role, text string) {
-	var payload struct {
-		Role    string `json:"role"`
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if json.Unmarshal([]byte(data), &payload) != nil {
-		return "", ""
-	}
-	var builder strings.Builder
-	for _, part := range payload.Content {
-		if part.Type != "text" || strings.TrimSpace(part.Text) == "" {
-			continue
-		}
-		if builder.Len() > 0 {
-			builder.WriteString("\n\n")
-		}
-		builder.WriteString(part.Text)
-	}
-	return payload.Role, builder.String()
-}
-
 // openCodeDatabasePath resolves the OpenCode database for a data home.
 func openCodeDatabasePath(dataHome string) string {
 	if strings.TrimSpace(dataHome) == "" {
@@ -398,7 +302,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 		})
 		return false
 	}
-	read, err := store.messages(ctx, providerID, cursor, updated)
+	read, err := store.sessionMessages(ctx, providerID, cursor, updated)
 	if err != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, err)
 		return false

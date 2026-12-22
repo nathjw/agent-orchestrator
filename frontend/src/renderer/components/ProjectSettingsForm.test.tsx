@@ -151,8 +151,7 @@ const agentCatalogResponse = {
 			agentReadiness("claude-code", "Claude Code"),
 			agentReadiness("codex", "Codex"),
 			agentReadiness("deepseek-harness", "DeepSeek"),
-			agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" }),
-			agentReadiness("opencode", "OpenCode"),
+			agentReadiness("opencode-v2", "OpenCode"),
 		],
 	},
 	error: undefined,
@@ -300,7 +299,7 @@ describe("ProjectSettingsForm", () => {
 				agents: [
 					agentReadiness("claude-code", "Claude Code", { authentication: "unauthorized" }),
 					agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
-					agentReadiness("opencode", "OpenCode"),
+					agentReadiness("opencode-v2", "OpenCode"),
 				],
 			},
 			error: undefined,
@@ -746,7 +745,7 @@ describe("ProjectSettingsForm", () => {
 		expect(permissionMode).toHaveTextContent("Auto");
 
 		await chooseOption(workerAgent, "OpenCode");
-		await chooseOption(orchestratorAgent, "OpenCode 2");
+		await chooseOption(orchestratorAgent, "OpenCode");
 		await chooseCustomModel("Worker model", "openai/gpt-5.4");
 		await chooseCustomModel("Orchestrator model", "anthropic/claude-sonnet");
 
@@ -766,7 +765,7 @@ describe("ProjectSettingsForm", () => {
 					reviewers: [{ harness: "claude-code", agentConfig: { model: "claude-opus-4-5", permissions: "auto" } }],
 					// Agents changes applied
 					worker: {
-						agent: "opencode",
+						agent: "opencode-v2",
 						agentConfig: { model: "openai/gpt-5.4", permissions: "auto" },
 					},
 					orchestrator: {
@@ -1022,7 +1021,7 @@ describe("ProjectSettingsForm", () => {
 			if (path === "/api/v1/agents/{agent}/models") {
 				return {
 					data: {
-						agentId: "opencode",
+						agentId: "opencode-v2",
 						selectionMode: "catalog",
 						models: [],
 						customModelEntry: "configured",
@@ -1044,7 +1043,7 @@ describe("ProjectSettingsForm", () => {
 						path: "/repo/project-one",
 						repo: "",
 						defaultBranch: "main",
-						config: { worker: { agent: "opencode" }, orchestrator: { agent: "opencode" } },
+						config: { worker: { agent: "opencode-v2" }, orchestrator: { agent: "opencode-v2" } },
 					},
 				},
 				error: undefined,
@@ -1056,7 +1055,7 @@ describe("ProjectSettingsForm", () => {
 		const workerModel = await screen.findByRole("button", { name: "Worker model" });
 		expect(screen.queryByRole("textbox", { name: "Worker model" })).not.toBeInTheDocument();
 		await userEvent.click(workerModel);
-		expect(screen.getByText("Configure the model in opencode, then refresh.")).toBeInTheDocument();
+		expect(screen.getByText("Configure the model in OpenCode, then refresh.")).toBeInTheDocument();
 	});
 
 	it("preserves existing reviewer-only config fields when saving project settings", async () => {
@@ -1190,7 +1189,7 @@ describe("ProjectSettingsForm", () => {
 				config: expect.objectContaining({
 					reviewers: [
 						expect.objectContaining({
-							harness: "opencode",
+							harness: "opencode-v2",
 							agentConfig: undefined,
 						}),
 					],
@@ -1485,10 +1484,9 @@ describe("ProjectSettingsForm", () => {
 			"Codex",
 			"OpenCode",
 			"DeepSeek",
-			"OpenCode 2",
 			"Manage agents…",
 		]);
-		expect(options[4]).not.toHaveAttribute("aria-disabled", "true");
+		expect(options[2]).not.toHaveAttribute("aria-disabled", "true");
 	});
 
 	it("shows DeepSeek as a reviewer option and saves it in the reviewers payload", async () => {
@@ -2037,7 +2035,7 @@ describe("ProjectSettingsForm", () => {
 		], "agents");
 
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		expect(orchestratorAgent).toHaveTextContent("OpenCode 2");
+		expect(orchestratorAgent).toHaveTextContent("OpenCode");
 
 		submitSettings();
 
@@ -2066,7 +2064,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "agents");
 
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "OpenCode 2");
+		await chooseOption(orchestratorAgent, "OpenCode");
 		submitSettings();
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
@@ -2101,7 +2099,7 @@ describe("ProjectSettingsForm", () => {
 		const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "OpenCode 2");
+		await chooseOption(orchestratorAgent, "OpenCode");
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));

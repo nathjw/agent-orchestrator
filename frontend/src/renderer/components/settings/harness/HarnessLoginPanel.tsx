@@ -1,7 +1,7 @@
 import { Building2, Check, ChevronDown, ChevronRight, ChevronUp, Copy, ExternalLink, KeyRound, LoaderCircle, Smartphone, Terminal, UserRound } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState } from "react";
 import type { components } from "../../../../api/schema";
-import { actOnAgentUILogin, cancelAgentUILogin, fetchCatalogProviders, getAgentUILogin, startAgentUILogin, startCatalogKeyLogin, submitAgentUILoginCode, type AgentLoginSnapshot, type CatalogProvider } from "../../../hooks/useAgentAuth";
+import { actOnAgentUILogin, cancelAgentUILogin, getAgentUILogin, startAgentUILogin, submitAgentUILoginCode, type AgentLoginSnapshot } from "../../../hooks/useAgentAuth";
 import { checkProviderKey, providerKeyName, removeProviderKey, type ProviderKey } from "../../../hooks/useProviderKeys";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { apiErrorCode } from "../../../lib/api-client";
@@ -10,12 +10,9 @@ import { aoBridge } from "../../../lib/bridge";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
-import { SettingsOptionMenu } from "../SettingsOptionMenu";
-import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
 import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
 import { cn } from "../../../lib/utils";
 
-const CATALOG_METHOD = "provider_key";
 // A native screen AO cannot read stays "waiting"; after this long the panel
 // offers the terminal instead of a silent spinner.
 const NATIVE_STALL_MS = 12_000;
@@ -44,10 +41,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const [methodId, setMethodId] = useState(availableMethods[0]?.id ?? "browser");
 	const [secret, setSecret] = useState("");
 	const [device, setDevice] = useState(false);
-	// The harness's own provider catalog, for its provider_key method.
-	const [catalog, setCatalog] = useState<CatalogProvider[]>();
-	const [catalogError, setCatalogError] = useState("");
-	const [catalogProvider, setCatalogProvider] = useState("");
 	const [loginCode, setLoginCode] = useState("");
 	const [operation, setOperation] = useState<AgentLoginSnapshot>();
 	const [busy, setBusy] = useState(false);
@@ -103,17 +96,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		};
 	}, [agentId, hostId]);
 
-	const offersCatalog = availableMethods.some((item) => item.id === CATALOG_METHOD);
-	useEffect(() => {
-		if (!offersCatalog) return;
-		let active = true;
-		void fetchCatalogProviders(agentId, hostId).then((providers) => {
-			if (active) setCatalog(providers);
-		}).catch((err) => {
-			if (active) setCatalogError(err instanceof Error ? err.message : "This harness has no provider catalog on this device.");
-		});
-		return () => { active = false; };
-	}, [agentId, hostId, offersCatalog]);
 
 	// Bring the inline credential field into view and focus it without the
 	// browser's instant focus jump.
@@ -188,8 +170,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 
 	const start = async (target = method) => {
 		const targetKey = providerKeyFor(target?.id);
-		const targetCatalog = target?.id === CATALOG_METHOD;
-		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured) || (targetCatalog && !catalogProvider)) return;
+		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured)) return;
 		pending.current = true;
 		setBusy(true);
 		setError("");
@@ -223,9 +204,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				if (!mounted.current) return;
 				// The device choice is sent only where it is shown; otherwise the
 				// key keeps its current setting.
-				const next = targetCatalog
-					? await startCatalogKeyLogin(agentId, catalogProvider, credential, hostId)
-					: targetKey?.deviceAvailable
+				const next = targetKey?.deviceAvailable
 					? await startAgentUILogin(agentId, target.id, credential, hostId, device)
 					: await startAgentUILogin(agentId, target.id, credential, hostId);
 				if (!mounted.current) {
@@ -329,7 +308,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		// Clicking an open credential row again collapses it.
 		setMethodId(item.secret && selectedMethodId === item.id ? "" : item.id);
 		setSecret("");
-		setCatalogProvider("");
 		setDevice(providerKeyFor(item.id)?.device ?? false);
 		setLoginCode("");
 		setError("");
@@ -373,14 +351,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				setBusy(false);
 			}
 		}
-	};
-	// A key typed for one catalog provider never goes to another: choosing a
-	// different provider clears it with the rest of the form.
-	const chooseCatalogProvider = (id: string) => {
-		if (id === catalogProvider) return;
-		setCatalogProvider(id);
-		setSecret("");
-		setError("");
 	};
 	const act = (action: () => Promise<unknown>) => void action().catch(() => setError("Authentication failed."));
 	// A numbered choice carries the label the user saw, so the daemon can refuse
@@ -449,7 +419,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const methodHint = (item: components["schemas"]["AgentLoginMethod"], key: string) => {
 		if (item.id === "native") return "AO runs the harness login in the background and shows recognized steps here.";
 		// Loading and load errors show once, in the form, not here as well.
-		if (item.id === CATALOG_METHOD) return catalog ? `Choose from ${catalog.length} providers in ${agentLabel(agentId)}'s catalog. The key is saved in ${agentLabel(agentId)}'s own settings.` : `Choose a provider from ${agentLabel(agentId)}'s catalog. The key is saved in ${agentLabel(agentId)}'s own settings.`;
 		if (item.id.startsWith("env_")) return savedKeySummary(providerKeyFor(item.id)) ?? "Not set";
 		return methodHints.get(key) ?? (key.endsWith("_browser") ? "Finish sign-in in your browser." : item.label);
 	};
@@ -457,9 +426,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
 	// Pickers take the same surface, height and inset as the shared Input so
 	// the provider and key fields read as one form.
-	const fieldTriggerClass = "h-control-form w-full justify-between rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 text-control text-settings-label";
-	// The chosen catalog provider, so its key variable can show beside the key field.
-	const chosenProvider = catalog?.find((provider) => provider.id === catalogProvider);
 	// While a key form is open its errors show inside it, next to the field.
 	const errorInForm = Boolean(method?.secret) && !connected && !running && !verifying;
 
@@ -484,14 +450,13 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const MethodIcon = item.id === "native" ? Terminal : item.secret ? KeyRound : item.id.startsWith("device_code") ? Smartphone : item.id === "sso" || item.id === "console" ? Building2 : UserRound;
 					const selected = selectedMethodId === item.id;
 					const open = item.secret && selected;
-					const saveButton = <Button type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey) || (item.id === CATALOG_METHOD && !catalogProvider)}>
+					const saveButton = <Button type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey)}>
 						{busy && !confirmRemove && <LoaderCircle className="animate-spin" aria-hidden="true" />}
 						Save and verify
 					</Button>;
 					// One line per method. A sign-in's hint only restates its label, so it is
 					// read to screen readers; a key row shows its saved state instead.
-					const trailing = item.id === CATALOG_METHOD ? (catalog ? `${catalog.length} providers` : "")
-						: item.id.startsWith("env_") ? savedKeySummary(providerKeyFor(item.id)) ?? "Not set"
+					const trailing = item.id.startsWith("env_") ? savedKeySummary(providerKeyFor(item.id)) ?? "Not set"
 						: "";
 					return <div key={item.id}><button type="button" data-login-method="" aria-label={label} aria-expanded={item.secret ? selected : undefined} aria-describedby={titleId + "-" + item.id} onClick={() => choose(item)} className="group/method relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
 						<MethodIcon className="size-3.5 shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
@@ -503,17 +468,10 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 							: <ExternalLink className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />}
 					</button>
 					{open && <div ref={secretRowRef} className="grid scroll-mb-4 grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 pt-0.5 pr-3 pb-3.5 pl-9" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); choose(item); } }}>
-						{item.id === CATALOG_METHOD && <>
-							<span id={titleId + "-provider"} className={fieldLabelClass}>Provider</span>
-							{catalog
-								? <SettingsOptionMenu aria-label="Provider" value={catalogProvider} options={catalog.map((provider) => ({ value: provider.id, label: provider.name }))} onChange={chooseCatalogProvider} placeholder="Choose a provider" searchable searchPlaceholder="Search providers" disabled={locked} triggerClassName={fieldTriggerClass} menuAlign="start" menuClassName="w-(--radix-dropdown-menu-trigger-width) max-h-72" />
-								: catalogError ? <p role="alert" className="text-xs leading-4 text-error">{catalogError}</p>
-								: <CatalogProviderPickerSkeleton label={`Loading ${agentLabel(agentId)}'s providers…`} />}
-						</>}
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>
 							<div className="flex min-w-0 items-center gap-2">
-							<Input id={titleId + "-secret"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type="password" value={secret} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={savedKey ? "Leave empty to keep the saved key" : secretPlaceholder(item.id) ?? (item.id === CATALOG_METHOD ? chosenProvider?.env : selectedKey?.name)} onChange={(event) => { setSecret(event.target.value); setError(""); }} />
+							<Input id={titleId + "-secret"} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} type="password" value={secret} disabled={locked} autoComplete="off" spellCheck={false} maxLength={16384} aria-invalid={error ? true : undefined} placeholder={savedKey ? "Leave empty to keep the saved key" : secretPlaceholder(item.id) ?? selectedKey?.name} onChange={(event) => { setSecret(event.target.value); setError(""); }} />
 							{saveButton}
 							</div>
 						</>
@@ -619,7 +577,6 @@ const methodLabels = new Map([
 	["api_key", "OpenAI API key"],
 	["access_token", "Access token"],
 	["deepseek_api_key", "DeepSeek API key"],
-	["provider_key", "Provider API key"],
 	["setup_token", "Setup token"],
 ]);
 

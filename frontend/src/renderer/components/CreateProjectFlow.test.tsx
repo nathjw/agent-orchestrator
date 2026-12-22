@@ -58,7 +58,7 @@ vi.mock("../lib/host-clients", () => {
 	return { clientForHost: client, clientForSessionHost: client };
 });
 
-const PROJECT_AGENTS = vi.hoisted(() => ({ workerAgent: "opencode", orchestratorAgent: "opencode", reviewerAgent: "opencode" }));
+const PROJECT_AGENTS = vi.hoisted(() => ({ workerAgent: "opencode-v2", orchestratorAgent: "opencode-v2", reviewerAgent: "opencode-v2" }));
 // The ranking itself is covered in agent-select-options.test.ts; with
 // Developer Mode on every project starts on this fixed agent set so the flow
 // tests can assert it is sent.

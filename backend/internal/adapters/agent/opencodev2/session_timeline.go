@@ -32,7 +32,7 @@ func (p *Plugin) inspectionExport(ctx context.Context, ref ports.NativeInspectio
 	id := ref.NativeSessionID
 	if strings.HasPrefix(id, "ao-harness:") {
 		var err error
-		id, err = opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
+		id, err = opencodeidentity.Decode(id)
 		if err != nil {
 			return nil, "", err
 		}

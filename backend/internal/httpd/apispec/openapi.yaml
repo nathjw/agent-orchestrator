@@ -334,92 +334,6 @@ paths:
       summary: Submit a one-time Claude sign-in code to the existing native login
       tags:
       - agents
-  /api/v1/agents/{agent}/auth/providers:
-    get:
-      operationId: listAgentCatalogProviders
-      parameters:
-      - description: Agent adapter identifier.
-        in: path
-        name: agent
-        required: true
-        schema:
-          description: Agent adapter identifier.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListCatalogProvidersResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List the key-only providers in an agent's own provider catalog on this
-        device
-      tags:
-      - agents
-  /api/v1/agents/{agent}/auth/providers/{provider}/models:
-    get:
-      operationId: listAgentCatalogModels
-      parameters:
-      - description: Agent adapter identifier.
-        in: path
-        name: agent
-        required: true
-        schema:
-          description: Agent adapter identifier.
-          type: string
-      - description: Provider ID from the harness's catalog.
-        in: path
-        name: provider
-        required: true
-        schema:
-          description: Provider ID from the harness's catalog.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListCatalogModelsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List the model IDs an agent's own catalog offers for one provider
-      tags:
-      - agents
   /api/v1/agents/{agent}/auth/signed-in:
     post:
       operationId: recordAgentSignIn
@@ -16590,20 +16504,17 @@ paths:
     get:
       operationId: getSystemInstallStatus
       parameters:
-      - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          or opencode-v2.'
+      - description: 'Install target identifier: tmux, gh, claude, codex, or opencode-v2.'
         in: path
         name: target
         required: true
         schema:
-          description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            or opencode-v2.'
+          description: 'Install target identifier: tmux, gh, claude, codex, or opencode-v2.'
           enum:
           - tmux
           - gh
           - claude
           - codex
-          - opencode
           - opencode-v2
           type: string
       responses:
@@ -16637,20 +16548,17 @@ paths:
     post:
       operationId: startSystemInstall
       parameters:
-      - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          or opencode-v2.'
+      - description: 'Install target identifier: tmux, gh, claude, codex, or opencode-v2.'
         in: path
         name: target
         required: true
         schema:
-          description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            or opencode-v2.'
+          description: 'Install target identifier: tmux, gh, claude, codex, or opencode-v2.'
           enum:
           - tmux
           - gh
           - claude
           - codex
-          - opencode
           - opencode-v2
           type: string
       responses:
@@ -18321,8 +18229,6 @@ components:
           type: string
         label:
           type: string
-        notice:
-          type: string
         reason:
           type: string
         recommended:
@@ -18367,8 +18273,6 @@ components:
           items:
             $ref: '#/components/schemas/AgentInstallMethod'
           type: array
-        notice:
-          type: string
         reason:
           type: string
       required:
@@ -18600,10 +18504,6 @@ components:
           type:
           - "null"
           - string
-        runnableModels:
-          items:
-            type: string
-          type: array
         selectionMode:
           enum:
           - catalog
@@ -19436,21 +19336,6 @@ components:
       required:
       - ok
       - sessionId
-      type: object
-    CatalogProvider:
-      properties:
-        env:
-          type: string
-        id:
-          type: string
-        models:
-          type: integer
-        name:
-          type: string
-      required:
-      - id
-      - name
-      - models
       type: object
     ChangePRStateRequest:
       properties:
@@ -21125,7 +21010,6 @@ components:
           enum:
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string
@@ -23090,7 +22974,6 @@ components:
           enum:
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string
@@ -24101,10 +23984,6 @@ components:
           description: Server-owned installation method selected for this harness
             job.
           type: string
-        notice:
-          description: Fixed user-visible consequence to acknowledge before running
-            this install.
-          type: string
         output:
           description: Combined stdout+stderr from the install command, tail-capped
             to the last ~4000 bytes. Published while the command runs.
@@ -24138,7 +24017,6 @@ components:
           - claude
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string
@@ -24335,24 +24213,6 @@ components:
           type: string
       required:
       - automations
-      type: object
-    ListCatalogModelsResponse:
-      properties:
-        models:
-          items:
-            type: string
-          type: array
-      required:
-      - models
-      type: object
-    ListCatalogProvidersResponse:
-      properties:
-        providers:
-          items:
-            $ref: '#/components/schemas/CatalogProvider'
-          type: array
-      required:
-      - providers
       type: object
     ListCompactSessionUsageResponse:
       properties:
@@ -28203,7 +28063,6 @@ components:
           enum:
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string
@@ -28830,7 +28689,6 @@ components:
           enum:
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string
@@ -29001,8 +28859,6 @@ components:
           - "null"
           - boolean
         method:
-          type: string
-        provider:
           type: string
         secret:
           type: string
@@ -29797,7 +29653,6 @@ components:
           enum:
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string
@@ -30090,7 +29945,6 @@ components:
           enum:
           - claude-code
           - codex
-          - opencode
           - opencode-v2
           - deepseek-harness
           type: string

@@ -1,6 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { harnessDisplayName } from "../lib/agent-options";
 import { AgentCheckError } from "../lib/agent-check-error";
 import { defaultProjectAgents, preferredAgentNeedsChecks, type ProjectAgentDefaults } from "../lib/agent-select-options";
 import type { components } from "../../api/schema";
@@ -14,10 +15,16 @@ export type AgentReadinessPurpose = components["schemas"]["EnsureAgentReadinessR
 export const agentReadinessQueryKey = ["agent-readiness"] as const;
 export const agentReadinessQueryKeyForHost = (hostId?: string) => hostId ? ["agent-readiness", hostId] as const : agentReadinessQueryKey;
 
+function supportedReadiness(data: AgentReadiness): AgentReadiness {
+	return { ...data, agents: data.agents.filter((agent) => agent.id !== "opencode").map((agent) =>
+		agent.id === "opencode-v2" ? { ...agent, label: harnessDisplayName(agent.id) } : agent,
+	) };
+}
+
 async function fetchAgentReadiness(hostId?: string): Promise<AgentReadiness> {
 	const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/agents/readiness");
 	if (error) throw apiErrorException(error);
-	return data as AgentReadiness;
+	return supportedReadiness(data as AgentReadiness);
 }
 
 export async function ensureAgentReadiness(
@@ -29,7 +36,7 @@ export async function ensureAgentReadiness(
 		body: { agentIds, purpose },
 	});
 	if (error || !data) throw new AgentCheckError("Readiness refresh", error, response?.status);
-	return data as AgentReadiness;
+	return supportedReadiness(data as AgentReadiness);
 }
 
 export function mergeAgentReadiness(

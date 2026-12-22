@@ -103,12 +103,12 @@ func TestProviderSwitchRouteNamesTheModeAnAgentNeeds(t *testing.T) {
 	refusal := &domain.ProviderSwitchError{
 		Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "opencode lacks approvals",
 		Cause: &ports.ChatCapabilityError{
-			Harness: domain.HarnessOpenCode, Missing: []ports.ChatCapability{ports.ChatCapabilityApprovals},
+			Harness: domain.HarnessOpenCodeV2, Missing: []ports.ChatCapability{ports.ChatCapabilityApprovals},
 			AllowedPermissionModes: []ports.PermissionMode{ports.PermissionModeBypassPermissions},
 		},
 	}
 	status, body := providerSwitchRouteRequest(t, &fakeConversationService{switchErr: refusal},
-		http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"opencode"}`)
+		http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"opencode-v2"}`)
 	var got struct {
 		Details struct {
 			MissingCapabilities  []string `json:"missingCapabilities"`
@@ -219,16 +219,16 @@ type unavailableChatService struct {
 
 func (s *unavailableChatService) ChatUnavailable(_ context.Context, harnesses []domain.AgentHarness) map[domain.AgentHarness]string {
 	s.asked = harnesses
-	return map[domain.AgentHarness]string{domain.HarnessOpenCode: "opencode is not installed"}
+	return map[domain.AgentHarness]string{domain.HarnessOpenCodeV2: "opencode is not installed"}
 }
 
 func TestUnavailableChatAgentsRouteListsMissingAdapters(t *testing.T) {
 	svc := &unavailableChatService{}
-	status, body := providerSwitchRouteRequest(t, svc, http.MethodGet, "/agents/chat/unavailable?agents=codex,%20opencode,,", "")
-	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"agents":[{"agent":"opencode","reason":"opencode is not installed"}]}` {
+	status, body := providerSwitchRouteRequest(t, svc, http.MethodGet, "/agents/chat/unavailable?agents=codex,%20opencode-v2,,", "")
+	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"agents":[{"agent":"opencode-v2","reason":"opencode is not installed"}]}` {
 		t.Fatalf("unavailable = %d %s", status, body)
 	}
-	if len(svc.asked) != 2 || svc.asked[0] != domain.HarnessCodex || svc.asked[1] != domain.HarnessOpenCode {
+	if len(svc.asked) != 2 || svc.asked[0] != domain.HarnessCodex || svc.asked[1] != domain.HarnessOpenCodeV2 {
 		t.Fatalf("asked = %v, want codex and opencode", svc.asked)
 	}
 }
@@ -237,7 +237,7 @@ type permissionModesChatService struct{ fakeConversationService }
 
 func (permissionModesChatService) PermissionModes(_ context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
 	switch harness {
-	case domain.HarnessOpenCode:
+	case domain.HarnessOpenCodeV2:
 		return []ports.PermissionMode{ports.PermissionModeBypassPermissions}, nil
 	case domain.HarnessDeepSeek:
 		return []ports.PermissionMode{ports.PermissionModeDefault}, nil
@@ -247,8 +247,8 @@ func (permissionModesChatService) PermissionModes(_ context.Context, harness dom
 
 func TestChatPermissionModesRouteListsEachAgentsModes(t *testing.T) {
 	status, body := providerSwitchRouteRequest(t, &permissionModesChatService{}, http.MethodGet,
-		"/agents/chat/permission-modes?agents=opencode,deepseek-harness,unknown", "")
-	want := `{"agents":[{"agent":"opencode","modes":["bypass-permissions"]},{"agent":"deepseek-harness","modes":["default"]}]}`
+		"/agents/chat/permission-modes?agents=opencode-v2,opencode,deepseek-harness,unknown", "")
+	want := `{"agents":[{"agent":"opencode-v2","modes":["bypass-permissions"]},{"agent":"deepseek-harness","modes":["default"]}]}`
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != want {
 		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
 	}

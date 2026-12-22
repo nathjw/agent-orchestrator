@@ -630,7 +630,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "example-model", IsDefault: true, Efforts: []string{"low", "high"}},
 	}}}}
-	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode} {
+	for _, harness := range []domain.AgentHarness{"unsupported"} {
 		// A flagged explicit effort override must fail loudly instead of being
 		// silently discarded: the caller asked for something the harness cannot
 		// honor.
@@ -641,7 +641,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for Codex, Claude Code, OpenCode 2") {
+		if !strings.Contains(err.Error(), "only supported for Codex, Claude Code, OpenCode") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
@@ -661,7 +661,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 	// Inherited project/role effort still clears silently: nothing explicit was
 	// requested, so there is nothing to reject.
 	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode,
+		ProjectID: "p", Kind: domain.KindWorker, Harness: "unsupported",
 		AgentConfig: ports.AgentConfig{Model: "example-model"},
 	}, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}}})
 	if err != nil {

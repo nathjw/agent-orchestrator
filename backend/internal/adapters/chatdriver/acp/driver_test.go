@@ -136,15 +136,15 @@ func TestPersistentACPDriverSurvivesRealProcessDetach(t *testing.T) {
 	// These are protocol contract tests, not claims of authenticated E2E for
 	// every vendor. Each runs the real detached host with a fake ACP process.
 	for _, harness := range []domain.AgentHarness{
-		domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
-		domain.HarnessDeepSeek, domain.HarnessOpenCode,
+		domain.HarnessClaudeCode, domain.HarnessOpenCodeV2,
+		domain.HarnessDeepSeek, domain.HarnessOpenCodeV2,
 	} {
 		t.Run(string(harness), func(t *testing.T) { testACPProcessDetach(t, harness, 0) })
 	}
 }
 
 func TestPersistentACPLargeReplaySurvivesRestarts(t *testing.T) {
-	testACPProcessDetach(t, domain.HarnessOpenCode, 6375)
+	testACPProcessDetach(t, domain.HarnessOpenCodeV2, 6375)
 }
 
 func testACPProcessDetach(t *testing.T, harness domain.AgentHarness, replayFrames int) {
@@ -1508,7 +1508,7 @@ func TestACPDriverValidatesHandshakeIdentityBeforeOpeningSession(t *testing.T) {
 	agent := &fakeAgent{}
 	validated := false
 	driver := New(Config{
-		Harness: domain.HarnessOpenCode,
+		Harness: domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityStreaming: true,
 			ports.ChatCapabilityApprovals: true,
@@ -1545,7 +1545,7 @@ func TestACPInterruptWaitsForProviderPromptCompletion(t *testing.T) {
 	completePrompt := make(chan struct{})
 	responseSent := make(chan error, 1)
 	driver := New(Config{
-		Harness: domain.HarnessOpenCode,
+		Harness: domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityStreaming: true,
 			ports.ChatCapabilityInterrupt: true,
@@ -1802,7 +1802,7 @@ func TestACPDriverReappliesLaunchContextWhenResuming(t *testing.T) {
 	agent := &fakeAgent{}
 	var got LaunchConfig
 	driver := New(Config{
-		Harness:      domain.HarnessOpenCode,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(_ context.Context, cfg LaunchConfig) (Launch, error) {
@@ -1917,7 +1917,7 @@ func preambleText(prompt []acpsdk.ContentBlock) string {
 // standing context only as an embedded resource on the first prompt.
 func preambleConfig() Config {
 	return Config{
-		Harness:      domain.HarnessOpenCode,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -3794,7 +3794,7 @@ func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.
 		selectConfigOption("reasoning_effort", "Effort", "thought_level", "high", "high", "low"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessOpenCode,
+		Harness: domain.HarnessOpenCodeV2,
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
 			return []SessionOption{
@@ -4017,7 +4017,7 @@ func TestACPDriverMapsAdvertisedSteeringOntoAO(t *testing.T) {
 func TestACPSteerMethodNotFoundIsDefiniteRefusal(t *testing.T) {
 	agent := &fakeAgent{steering: true, steerMethodNotFound: true}
 	driver := New(Config{
-		Harness:      domain.HarnessOpenCode,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -4055,7 +4055,7 @@ func TestACPSteerTransportFailureIsNotARefusal(t *testing.T) {
 		steerExtensionErr: &acpsdk.RequestError{Code: -32603, Message: "Internal error"},
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessOpenCode,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -4108,9 +4108,9 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 		selectConfigOption("model", "Model", "model", "sonnet", "sonnet", "opus"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessOpenCode,
+		Harness: domain.HarnessOpenCodeV2,
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
-			return Launch{Command: "opencode", Args: []string{"--acp"}}, nil
+			return Launch{Command: "opencode-v2", Args: []string{"--acp"}}, nil
 		},
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
@@ -5488,7 +5488,7 @@ func TestProviderPrefixedModelsRequireExactID(t *testing.T) {
 }
 
 func TestConfigDiscoveryUsesConfigOptions(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{"", domain.HarnessOpenCodeV2, domain.HarnessDeepSeek, domain.HarnessOpenCode} {
+	for _, harness := range []domain.AgentHarness{"", domain.HarnessOpenCodeV2, domain.HarnessDeepSeek, domain.HarnessOpenCodeV2} {
 		t.Run(string(harness), func(t *testing.T) {
 			agent := &legacyAgent{}
 			driver := New(Config{
@@ -5510,7 +5510,7 @@ func TestConfigDiscoveryUsesConfigOptions(t *testing.T) {
 }
 
 func TestToolPayloadUsesInputContract(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCodeV2, domain.HarnessClaudeCode, domain.HarnessDeepSeek, domain.HarnessOpenCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCodeV2, domain.HarnessClaudeCode, domain.HarnessDeepSeek, domain.HarnessOpenCodeV2} {
 		t.Run(string(harness), func(t *testing.T) {
 			conv := &conversation{harness: harness}
 			tool := &toolState{id: "tool", kind: acpsdk.ToolKindOther, rawInput: map[string]any{"task": "inspect"}}

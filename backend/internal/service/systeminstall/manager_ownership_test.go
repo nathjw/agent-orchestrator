@@ -133,12 +133,12 @@ func TestManagerOwnsBinaryRecognizesSupportedManagerPackages(t *testing.T) {
 			},
 		},
 		{
-			name: "winget", method: "winget", pkg: "SST.opencode",
+			name: "winget", method: "winget", pkg: "Vendor.Agent",
 			path: func(root string) string {
-				return filepath.Join(root, "AppData", "Local", "Microsoft", "WinGet", "Packages", "SST.opencode", "opencode.exe")
+				return filepath.Join(root, "AppData", "Local", "Microsoft", "WinGet", "Packages", "Vendor.Agent", "agent.exe")
 			},
-			wantArgv: []string{"winget", "list", "--id", "SST.opencode", "--exact", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"},
-			output:   func(_, _ string) string { return "OpenCode  SST.opencode  1.2.3  winget\n" },
+			wantArgv: []string{"winget", "list", "--id", "Vendor.Agent", "--exact", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"},
+			output:   func(_, _ string) string { return "Agent  Vendor.Agent  1.2.3  winget\n" },
 		},
 		{
 			name: "pnpm", method: "pnpm", pkg: "@openai/codex",
@@ -234,7 +234,7 @@ func TestManagerOwnsBinaryRejectsWrongExactPackage(t *testing.T) {
 		_, err := io.WriteString(stdout, "Other Tool  Vendor.Other  1.2.3  winget\n")
 		return err
 	}))
-	owned, err := owner(context.Background(), "/Users/me/AppData/Local/Microsoft/WinGet/Packages/SST.opencode/opencode.exe", "winget", "SST.opencode", false)
+	owned, err := owner(context.Background(), "/Users/me/AppData/Local/Microsoft/WinGet/Packages/Vendor.Agent/agent.exe", "winget", "Vendor.Agent", false)
 	if err != nil || owned {
 		t.Fatalf("owned=%t err=%v", owned, err)
 	}

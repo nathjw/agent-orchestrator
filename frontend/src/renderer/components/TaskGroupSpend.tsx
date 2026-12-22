@@ -1,3 +1,4 @@
+import { harnessDisplayName } from "../lib/agent-options";
 import { useMemo, useState } from "react";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { Button } from "./ui/button";
@@ -140,7 +141,7 @@ function GroupBreakdown({ hostId, group, connected }: Scope & { connected: boole
 					</DialogClose>
 					{task.archived && <span className="ml-2 text-xs text-muted-foreground">Archived</span>}
 					{!!task.excludedHarnesses?.length && <p className="text-xs text-muted-foreground">
-						{`Excluded · ${task.excludedHarnesses.join(", ")}`}
+						{`Excluded · ${task.excludedHarnesses.map(harnessDisplayName).join(", ")}`}
 					</p>}
 				</div>
 				<span className="shrink-0 tabular-nums">{task.reportedCostUsd == null ? "No reported USD" : usd(task.reportedCostUsd)}</span>

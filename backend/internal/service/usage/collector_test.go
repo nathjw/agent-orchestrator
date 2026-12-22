@@ -1863,7 +1863,6 @@ func TestSourceKindForHarness(t *testing.T) {
 	}{
 		{harness: domain.HarnessClaudeCode, want: domain.UsageSourceClaudeMain, ok: true},
 		{harness: domain.HarnessCodex, want: domain.UsageSourceCodexRollout, ok: true},
-		{harness: domain.HarnessOpenCode, want: domain.UsageSourceOpenCodeDB, ok: true},
 		{harness: domain.HarnessDeepSeek, want: domain.UsageSourceDeepSeekSession, ok: true},
 		{harness: domain.HarnessOpenCodeV2, ok: false},
 	}

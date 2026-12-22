@@ -39,18 +39,18 @@ func (p *Plugin) NativeConversationID(ctx context.Context, ref ports.SessionRef,
 		if providerID == "" {
 			return "", false, nil
 		}
-		id, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, providerID)
+		id, err := opencodeidentity.Decode(providerID)
 		return providerID, nativeSessionID.MatchString(id), err
 	}
 	if selected, managed, err := nativeUIIdentity(ref, ref.Metadata[ports.MetadataKeyRuntimeLaunchID]); managed || err != nil {
-		return opencodeidentity.Encode(domain.HarnessOpenCodeV2, selected), selected != "", err
+		return opencodeidentity.Encode(selected), selected != "", err
 	}
 	id := ref.Metadata[ports.MetadataKeyAgentSessionID]
 	if strings.HasPrefix(id, "ao-harness:") {
-		raw, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
+		raw, err := opencodeidentity.Decode(id)
 		return id, nativeSessionID.MatchString(raw), err
 	}
-	return opencodeidentity.Encode(domain.HarnessOpenCodeV2, id), nativeSessionID.MatchString(id), nil
+	return opencodeidentity.Encode(id), nativeSessionID.MatchString(id), nil
 }
 
 // NativeConversationExists verifies the exported identity and bound workspace.
@@ -58,7 +58,7 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.Session
 	raw := id
 	if strings.HasPrefix(id, "ao-harness:") {
 		var err error
-		raw, err = opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
+		raw, err = opencodeidentity.Decode(id)
 		if err != nil {
 			return false, err
 		}
@@ -79,7 +79,7 @@ func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.Session
 func (p *Plugin) ForkNativeSession(ctx context.Context, id, sourceWorkspace, cut string, target ports.ForkTarget) (string, error) {
 	if strings.HasPrefix(id, "ao-harness:") {
 		var err error
-		id, err = opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
+		id, err = opencodeidentity.Decode(id)
 		if err != nil {
 			return "", err
 		}

@@ -6,7 +6,7 @@ const retired = [
 	"ao.chat.modelFavorites", "ao.clone.lastDestinationParent", "ao.import.lastRemoteUrl",
 	'ao.agentModels.v1:["box","codex"]:""',
 	'ao.agentModels.v1:["local","codex"]:"@cred:openai_api_key"',
-	'ao.agentModels.v1:["box","opencode"]:"old-project"',
+	'ao.agentModels.v1:["box","opencode-v2"]:"old-project"',
 	"ao.cloudPreparedSessions.v1",
 	"ao.cloudShellTerminals",
 	"ao.cloudNotifications.cleared:https://cloud.test:org:user",

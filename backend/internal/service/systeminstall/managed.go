@@ -379,6 +379,9 @@ func (s *Service) probeManagedVersion(ctx context.Context, target Target, cli, b
 	if !ok {
 		return "", installFailed(fmt.Sprintf("The new %s did not report its version.", cli), fmt.Errorf("the new copy reported no version: %q", strings.TrimSpace(output.String())))
 	}
+	if target == TargetOpencodeV2 && version.core[0] != 2 {
+		return "", installFailed("OpenCode requires version 2.", fmt.Errorf("unexpected OpenCode version %s", version.display))
+	}
 	return version.display, nil
 }
 

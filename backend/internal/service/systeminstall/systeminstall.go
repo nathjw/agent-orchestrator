@@ -49,14 +49,13 @@ const (
 	TargetClaude     Target = "claude"
 	TargetClaudeCode Target = "claude-code"
 	TargetCodex      Target = "codex"
-	TargetOpencode   Target = "opencode"
 	TargetOpencodeV2 Target = "opencode-v2"
 	TargetDeepSeek   Target = "deepseek-harness"
 )
 
 // agentTargets is the stable settings-page order.
 var agentTargets = []Target{
-	TargetClaudeCode, TargetCodex, TargetOpencode, TargetOpencodeV2,
+	TargetClaudeCode, TargetCodex, TargetOpencodeV2,
 	TargetDeepSeek,
 }
 
@@ -72,7 +71,7 @@ var agentTargetSet = func() map[Target]bool {
 // Agent-only targets use /agents/{agent}/install instead.
 var systemTargetSet = map[Target]bool{
 	TargetTmux: true, TargetGH: true, TargetClaude: true,
-	TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true,
+	TargetCodex: true, TargetOpencodeV2: true,
 }
 
 // knownTargets is the exhaustive allowlist backing Valid.
@@ -134,11 +133,7 @@ type Plan struct {
 	// Homebrew's metadata so `brew upgrade` sees the release AO announced. A
 	// failed step is noted in the output; Command still runs and post-update
 	// verification decides the outcome.
-	Prepare [][]string
-	// Cleanup runs after Command with the same environment, whether or not
-	// Command succeeded, e.g. restoring a Homebrew link Prepare removed. After
-	// a successful Command, a failed step fails the operation.
-	Cleanup             [][]string
+	Prepare             [][]string
 	Script              *ports.InstallScriptCommand
 	Package             string
 	PackagePrefix       string
@@ -147,7 +142,6 @@ type Plan struct {
 	NeedsRoot           bool   // Command must run as root; the caller supplies the privilege
 	Unsupported         bool
 	Reason              string // set when Unsupported, or as extra context otherwise
-	Notice              string // fixed user-visible consequence that applies even when available
 	Method              string
 	DocsURL             string
 	ExpectedDestination string
@@ -160,13 +154,6 @@ type Plan struct {
 	// migration. Method and Package always describe what the operation runs.
 	sourceMethod  string
 	sourcePackage string
-	// alsoChanges are other harnesses whose executable the run makes
-	// unavailable for a while (Prepare unlinks it, Cleanup restores it). The
-	// run holds each one's harness gate throughout, so its launches wait and
-	// its own install, reinstall or update is refused meanwhile.
-	alsoChanges []Target
-	// homebrewV1Prefix defers the v1 linked-state check until its gate is held.
-	homebrewV1Prefix string
 
 	// daemonRuntimeRejected and daemonPrefixRejected mark an npm plan rejected
 	// only for the daemon's own Node/npm or global prefix. An install runs
@@ -199,7 +186,6 @@ type AgentPlan struct {
 	Method              string               `json:"method"`
 	Command             string               `json:"command,omitempty"`
 	Reason              string               `json:"reason,omitempty"`
-	Notice              string               `json:"notice,omitempty"`
 	DocumentationURL    string               `json:"documentationUrl"`
 	ExpectedDestination string               `json:"expectedDestination,omitempty"`
 	Methods             []AgentInstallMethod `json:"methods"`
@@ -214,7 +200,6 @@ type AgentInstallMethod struct {
 	Recommended         bool   `json:"recommended"`
 	Command             string `json:"command,omitempty"`
 	Reason              string `json:"reason,omitempty"`
-	Notice              string `json:"notice,omitempty"`
 	ExpectedDestination string `json:"expectedDestination,omitempty"`
 	ReinstallAvailable  bool   `json:"reinstallAvailable"`
 	ReinstallCommand    string `json:"reinstallCommand,omitempty"`
@@ -268,21 +253,13 @@ const maxOutputBytes = 4000
 // realistic expected duration.
 const defaultInstallTimeout = 15 * time.Minute
 
-// cleanupTimeout bounds each of a plan's Cleanup steps, which still run after
-// the install itself timed out.
-const cleanupTimeout = 2 * time.Minute
-
-// otherHarnessHoldWait is how long a run waits for launches of a harness in
-// Plan.alsoChanges to release it before failing.
-const otherHarnessHoldWait = 10 * time.Second
-
 // defaultPersistenceTimeout keeps best-effort worker state writes from
 // consuming the daemon's entire shutdown drain budget behind a blocked DB.
 const defaultPersistenceTimeout = 2 * time.Second
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode,opencode-v2,deepseek-harness" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode-v2,deepseek-harness" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
 	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
@@ -290,7 +267,6 @@ type Job struct {
 	Output              string    `json:"output,omitempty" description:"Combined stdout+stderr from the install command, tail-capped to the last ~4000 bytes. Published while the command runs."`
 	Progress            *Progress `json:"progress,omitempty" description:"While installing, the phase and percentage the installer's output reports. Absent in every other status."`
 	Error               string    `json:"error,omitempty" description:"Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message."`
-	Notice              string    `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
 	// Pointers, not time.Time: omitempty has no effect on a struct, so a bare
 	// time.Time always serializes (as the zero value's "0001-01-01..."
 	// timestamp) even when nothing has happened yet. A nil pointer actually
@@ -334,9 +310,7 @@ type Deps struct {
 	// release is deleted only once no live session runs it.
 	Releases           ManagedReleaseStore
 	PrivateNPMPrefixes map[Target]string
-	// PrivateInstallerHomes is the HOME a target's official installer runs
-	// with, for installers that write only under $HOME and would otherwise
-	// replace another harness's executable there (OpenCode 2 over OpenCode 1).
+	// PrivateInstallerHomes preserves target-specific installer locations.
 	PrivateInstallerHomes map[Target]string
 }
 
@@ -372,9 +346,6 @@ type Service struct {
 	// override it with a short duration to exercise the timeout path without
 	// a real multi-minute wait.
 	installTimeout time.Duration
-	// cleanupStepLimit bounds each Cleanup step; zero means cleanupTimeout.
-	// Tests shorten it.
-	cleanupStepLimit time.Duration
 	// persistenceTimeout bounds worker-owned transition and terminal writes.
 	persistenceTimeout time.Duration
 	onSucceeded        func(Target)
@@ -484,7 +455,7 @@ func (s *Service) AgentPlans(ctx context.Context) ([]AgentPlan, error) {
 			methods = append(methods, AgentInstallMethod{
 				ID: methodPlan.Method, Label: installMethodLabel(methodPlan.Method),
 				Available: !methodPlan.Unsupported, Recommended: index == recommended,
-				Command: displayCommand(methodPlan), Reason: methodPlan.Reason, Notice: methodPlan.Notice,
+				Command: displayCommand(methodPlan), Reason: methodPlan.Reason,
 				ExpectedDestination: methodPlan.ExpectedDestination,
 				ReinstallAvailable:  !reinstallPlan.Unsupported,
 				ReinstallCommand:    displayCommand(reinstallPlan), ReinstallReason: reinstallPlan.Reason,
@@ -495,7 +466,7 @@ func (s *Service) AgentPlans(ctx context.Context) ([]AgentPlan, error) {
 		out = append(out, AgentPlan{
 			AgentID: string(target), Available: !plan.Unsupported,
 			Automatic: !plan.Unsupported, Method: plan.Method,
-			Command: displayCommand(plan), Reason: plan.Reason, Notice: plan.Notice,
+			Command: displayCommand(plan), Reason: plan.Reason,
 			DocumentationURL:    plan.DocsURL,
 			ExpectedDestination: plan.ExpectedDestination,
 			Methods:             methods,
@@ -601,7 +572,6 @@ func (s *Service) startPlanLocked(target Target, plan Plan) Job {
 			Method:     plan.Method,
 			Command:    command,
 			Error:      plan.Reason,
-			Notice:     plan.Notice,
 			StartedAt:  &now,
 			FinishedAt: &now,
 		}
@@ -614,7 +584,6 @@ func (s *Service) startPlanLocked(target Target, plan Plan) Job {
 		Status:    StatusRunning,
 		Method:    plan.Method,
 		Command:   command,
-		Notice:    plan.Notice,
 		StartedAt: &now,
 	}
 	s.jobs[target] = job
@@ -748,7 +717,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{
 			Target: target, Status: StatusUnsupported, Method: plan.Method,
 			Command: displayCommand(plan), ExpectedDestination: plan.ExpectedDestination,
-			Error: plan.Reason, Notice: plan.Notice, StartedAt: &now, FinishedAt: &now, UpdatedAt: &now,
+			Error: plan.Reason, StartedAt: &now, FinishedAt: &now, UpdatedAt: &now,
 		}, nil
 	}
 	s.mu.Lock()
@@ -757,10 +726,6 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, ErrInstallActive
 	}
 	if !requiresHarnessGate && s.changing[target] {
-		// Another run holds this harness (e.g. OpenCode 2's Homebrew install
-		// has OpenCode 1 unlinked); installing it now would race that run.
-		// Checked under the same lock that registers this job, and that
-		// holdOtherHarnesses reserves under, so exactly one of them proceeds.
 		s.mu.Unlock()
 		return Job{}, ErrInstallActive
 	}
@@ -774,7 +739,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 	job := &Job{
 		Target: target, Status: status, Method: plan.Method,
 		Command: displayCommand(plan), ExpectedDestination: plan.ExpectedDestination,
-		Error: plan.Reason, Notice: plan.Notice, StartedAt: &now, FinishedAt: finishedAt, UpdatedAt: &now,
+		Error: plan.Reason, StartedAt: &now, FinishedAt: finishedAt, UpdatedAt: &now,
 	}
 	s.jobs[target] = job
 	s.mu.Unlock()
@@ -905,7 +870,6 @@ func (s *Service) Status(ctx context.Context, target Target) (Job, error) {
 		Status:  status,
 		Command: displayCommand(plan),
 		Error:   plan.Reason,
-		Notice:  plan.Notice,
 	}, nil
 }
 
@@ -1032,22 +996,10 @@ func (s *Service) beginWorker() bool {
 	return true
 }
 
-// ShutdownTimeout reserves time for both Homebrew cleanup steps, a pending
-// harness hold, command termination delays, and terminal state persistence. The daemon
-// must drain for at least this long so normal shutdown cannot skip v1 relinking.
-func (s *Service) ShutdownTimeout() time.Duration {
-	return shutdownTimeoutForCleanup(s.cleanupStepTimeout())
-}
+// ShutdownTimeout allows for command termination and terminal state persistence.
+func (s *Service) ShutdownTimeout() time.Duration { return DefaultShutdownTimeout() }
 
-// DefaultShutdownTimeout is the installer drain budget available before the
-// service is constructed, so a replacement daemon can wait for its predecessor.
-func DefaultShutdownTimeout() time.Duration {
-	return shutdownTimeoutForCleanup(cleanupTimeout)
-}
-
-func shutdownTimeoutForCleanup(stepTimeout time.Duration) time.Duration {
-	return 2*stepTimeout + otherHarnessHoldWait + 2*defaultPersistenceTimeout + 30*time.Second
-}
+func DefaultShutdownTimeout() time.Duration { return 2*defaultPersistenceTimeout + 30*time.Second }
 
 // Close cancels and drains daemon-owned harness installation work.
 func (s *Service) Close(ctx context.Context) error {
@@ -1156,16 +1108,6 @@ func (s *Service) systemTargetInstalled(target Target) bool {
 }
 
 func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation AgentOperation, job *Job, baseline *installedBaseline) {
-	release, err := s.holdOtherHarnesses(plan.alsoChanges)
-	if err != nil {
-		s.finishAgentJob(job, StatusFailed, "", err.Error(), "")
-		return
-	}
-	defer release()
-	plan = plan.withLinkedOpenCodeV1()
-	s.mu.Lock()
-	job.Command = displayCommand(plan)
-	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
 	defer cancel()
 	out := &capturedOutput{max: maxOutputBytes}
@@ -1204,20 +1146,6 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 		if ctx.Err() == nil {
 			runErr = runCommand(ctx, plan.Command)
-		}
-		// Cleanup undoes what Prepare changed, so it runs even after a timeout
-		// or a failed Command. Each step has its own deadline: one that hangs
-		// must not leave the next (restoring another harness) without time.
-		for _, argv := range plan.Cleanup {
-			cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), s.cleanupStepTimeout())
-			err := runCommand(cleanupCtx, argv)
-			cancelCleanup()
-			if err != nil {
-				_, _ = fmt.Fprintf(out, "\n%s failed (%v).\n", strings.Join(argv, " "), err)
-				if runErr == nil && ctx.Err() == nil {
-					runErr = fmt.Errorf("%s: %w", strings.Join(argv, " "), err)
-				}
-			}
 		}
 	}
 	stopProgress()
@@ -1455,14 +1383,11 @@ func displayCommand(plan Plan) string {
 	if plan.NeedsRoot && len(argv) > 0 {
 		argv = append([]string{"sudo"}, argv...)
 	}
-	steps := make([]string, 0, len(plan.Prepare)+1+len(plan.Cleanup))
+	steps := make([]string, 0, len(plan.Prepare)+1)
 	for _, prepare := range plan.Prepare {
 		steps = append(steps, strings.Join(prepare, " "))
 	}
 	steps = append(steps, strings.Join(argv, " "))
-	for _, cleanup := range plan.Cleanup {
-		steps = append(steps, strings.Join(cleanup, " "))
-	}
 	return strings.Join(steps, "; ")
 }
 
@@ -1504,8 +1429,6 @@ func (s *Service) planFor(target Target) Plan {
 		return s.planNPM(TargetClaude, "@anthropic-ai/claude-code")
 	case TargetCodex:
 		return s.planNPM(TargetCodex, "@openai/codex")
-	case TargetOpencode:
-		return s.planOpencode()
 	case TargetOpencodeV2:
 		return s.planAgent(TargetOpencodeV2)
 	default:
@@ -1572,7 +1495,7 @@ func (p requestPlanner) planNPM(target Target, pkg string) Plan {
 		privatePrefix = strings.TrimSpace(s.privateNPMPrefixes[target])
 		if privatePrefix == "" {
 			plan.Unsupported = true
-			plan.Reason = "OpenCode 2's private npm prefix could not be resolved."
+			plan.Reason = "OpenCode's private npm prefix could not be resolved."
 			return plan
 		}
 		plan.Command = []string{"npm", "install", "-g", "--prefix", privatePrefix, pkg}
@@ -1612,14 +1535,14 @@ func (p requestPlanner) planNPM(target Target, pkg string) Plan {
 			prefix = privatePrefix
 			if s.pathWritable == nil {
 				plan.Unsupported = true
-				plan.Reason = "OpenCode 2's private npm prefix could not be validated."
+				plan.Reason = "OpenCode's private npm prefix could not be validated."
 				return plan
 			}
 			var err error
 			prefixWritable, err = s.pathWritable.PathWritable(p.ctx, prefix)
 			if err != nil {
 				plan.Unsupported = true
-				plan.Reason = "OpenCode 2's private npm prefix could not be validated."
+				plan.Reason = "OpenCode's private npm prefix could not be validated."
 				return plan
 			}
 		}
@@ -1642,7 +1565,7 @@ func (p requestPlanner) planNPM(target Target, pkg string) Plan {
 			plan.Unsupported = true
 			plan.daemonPrefixRejected = privatePrefix == ""
 			if privatePrefix != "" {
-				plan.Reason = fmt.Sprintf("OpenCode 2's private npm prefix %s is not writable by the current user.", prefix)
+				plan.Reason = fmt.Sprintf("OpenCode's private npm prefix %s is not writable by the current user.", prefix)
 			} else {
 				plan.Reason = fmt.Sprintf("npm's global prefix %s is not writable by the current user. Configure a user-owned prefix; Orchestrator will not use sudo.", prefix)
 			}
@@ -1701,16 +1624,6 @@ func versionAtLeast(got, minimum [3]int) bool {
 		}
 	}
 	return true
-}
-
-func (s *Service) planOpencode() Plan {
-	if s.goos == "windows" {
-		return s.planWinget(TargetOpencode, "SST.opencode")
-	}
-	return Plan{
-		Target: TargetOpencode, Unsupported: true, Method: "manual",
-		Reason: "Orchestrator does not automatically execute opencode's mutable remote installer script.",
-	}
 }
 
 func (s *Service) planBrew(target Target, pkg string) Plan {

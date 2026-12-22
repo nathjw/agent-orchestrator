@@ -301,7 +301,7 @@ func TestProviderSwitchQueuedBehindAnotherStartsFromItsResult(t *testing.T) {
 		driver.beforeStart = nil
 		driver.mu.Unlock()
 		go func() {
-			second <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode})
+			second <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCodeV2})
 		}()
 		time.Sleep(50 * time.Millisecond) // the second switch reaches the lock
 	}
@@ -312,7 +312,7 @@ func TestProviderSwitchQueuedBehindAnotherStartsFromItsResult(t *testing.T) {
 		t.Fatalf("second SwitchProvider: %v", err)
 	}
 	record, _, err := h.st.GetSession(ctx, testSession)
-	if err != nil || record.Harness != domain.HarnessOpenCode {
+	if err != nil || record.Harness != domain.HarnessOpenCodeV2 {
 		t.Fatalf("session after both switches = %q, %v; want opencode", record.Harness, err)
 	}
 	if _, err := h.svc.Controller(testSession); err != nil {
@@ -330,7 +330,7 @@ func TestProviderSwitchRestoredTargetKeepsItsHandoffNote(t *testing.T) {
 	driver.startErr = errProviderSwitchTarget
 	driver.resumed[driver.fresh.providerConversationID] = driver.fresh
 	driver.mu.Unlock()
-	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode}); err == nil {
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCodeV2}); err == nil {
 		t.Fatal("second SwitchProvider succeeded, want the target to fail")
 	}
 	driver.mu.Lock()
@@ -403,7 +403,7 @@ func TestProviderSwitchBackToClaudeOnAutoClearsTheSavedCompactionWindow(t *testi
 	ctx := context.Background()
 	for _, req := range []domain.ProviderSwitchRequest{
 		{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "to-claude", AutoCompactWindow: "1m"},
-		{TargetHarness: domain.HarnessOpenCode, IdempotencyKey: "to-opencode"},
+		{TargetHarness: domain.HarnessOpenCodeV2, IdempotencyKey: "to-opencode"},
 		{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "back-on-auto"},
 	} {
 		if err := h.svc.SwitchProvider(ctx, testSession, req); err != nil {
@@ -466,12 +466,12 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	driver.mu.Lock()
 	driver.onlyMode = ports.PermissionModeBypassPermissions
 	driver.mu.Unlock()
-	modes, err := h.svc.PermissionModes(ctx, domain.HarnessOpenCode)
+	modes, err := h.svc.PermissionModes(ctx, domain.HarnessOpenCodeV2)
 	if err != nil || len(modes) != 1 || modes[0] != ports.PermissionModeBypassPermissions {
 		t.Fatalf("PermissionModes = %v, %v; want only bypass-permissions", modes, err)
 	}
 
-	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode}); err != nil {
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCodeV2}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
 	if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {
@@ -635,7 +635,7 @@ func TestSwitchWithAMessageKeepsOtherSwitchesOutUntilItIsSent(t *testing.T) {
 	<-targetStarting
 	second := make(chan error, 1)
 	go func() {
-		second <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode, IdempotencyKey: "second"})
+		second <- h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCodeV2, IdempotencyKey: "second"})
 	}()
 	select {
 	case err := <-second:
@@ -702,7 +702,7 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 			t.Fatal("the first turn did not finish")
 		}
 	}
-	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode, IdempotencyKey: "second"}); err != nil {
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCodeV2, IdempotencyKey: "second"}); err != nil {
 		t.Fatal(err)
 	}
 	// The renderer sends a fresh switch key with each attempt, and the same delivery id.
@@ -710,7 +710,7 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 	if err != nil || !switched || turn.ID != "" {
 		t.Fatalf("retry = %+v, switched %v, %v; want a duplicate", turn, switched, err)
 	}
-	if rec, _, _ := h.st.GetSession(ctx, testSession); rec.Harness != domain.HarnessOpenCode {
+	if rec, _, _ := h.st.GetSession(ctx, testSession); rec.Harness != domain.HarnessOpenCodeV2 {
 		t.Fatalf("harness after the retry = %q, want the later switch's opencode", rec.Harness)
 	}
 }

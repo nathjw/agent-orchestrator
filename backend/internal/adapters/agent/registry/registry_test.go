@@ -26,12 +26,15 @@ func TestDeepSeekHarnessAdapterIsSelectable(t *testing.T) {
 	}
 }
 
-func TestOpenCodeMajorsAreIndependentlySelectable(t *testing.T) {
+func TestOnlyOpenCodeV2IsRegistered(t *testing.T) {
 	reg, err := Build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"opencode", "opencode-v2"} {
+	if _, ok := reg.Get("opencode"); ok {
+		t.Fatal("retired OpenCode adapter registered")
+	}
+	for _, id := range []string{"opencode-v2"} {
 		adapter, ok := reg.Get(id)
 		if !ok {
 			t.Fatalf("%s is not registered", id)

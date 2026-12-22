@@ -30,39 +30,18 @@ func TestDataHomeRejectsRelativeXDGDataHome(t *testing.T) {
 	}
 }
 
-func TestDataHomeMigratesLegacyStoreWithoutOverwritingIsolatedState(t *testing.T) {
+func TestDataHomeIgnoresOtherStores(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)
-	legacy := filepath.Join(parent, "opencode")
-	if err := os.MkdirAll(filepath.Join(legacy, "storage"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(parent, "opencode"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "auth.json"), []byte("legacy-auth"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacy, "storage", "session.json"), []byte("legacy-session"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	home, err := DataHome(context.Background())
+	home, err := DataHome(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"auth.json": "legacy-auth", filepath.Join("storage", "session.json"): "legacy-session"} {
-		got, err := os.ReadFile(filepath.Join(home, "opencode", name))
-		if err != nil || string(got) != want {
-			t.Fatalf("migrated %s = %q, %v; want %q", name, got, err, want)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(home, "opencode", "auth.json"), []byte("isolated-auth"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DataHome(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(filepath.Join(home, "opencode", "auth.json"))
-	if err != nil || string(got) != "isolated-auth" {
-		t.Fatalf("existing isolated auth = %q, %v; want preserved", got, err)
+	if _, err := os.Stat(filepath.Join(home, "opencode")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected store copy: %v", err)
 	}
 }
 

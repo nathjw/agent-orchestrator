@@ -65,8 +65,8 @@ func TestDataDirTakeoverWaitIncludesInstallerDrain(t *testing.T) {
 		shutdown time.Duration
 		want     time.Duration
 	}{
-		{"default", 10 * time.Second, 382 * time.Second},
-		{"short shutdown", time.Second, 310 * time.Second},
+		{"default", 10 * time.Second, 132 * time.Second},
+		{"short shutdown", time.Second, 60 * time.Second},
 		{"long shutdown", 5 * time.Minute, 2718 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

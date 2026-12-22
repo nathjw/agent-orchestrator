@@ -65,7 +65,7 @@ export async function verifyWorkItemEditor({ page, app, expect, evidence, queueF
   await expect(action).toBeDisabled();
   await disclose('Additional reviewers');
   await editor.getByRole('button', { name: 'Additional reviewer 1 harness', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'OpenCode 2', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'OpenCode', exact: true }).click();
   await expect(action).toBeEnabled();
   await editor.getByRole('button', { name: 'Remove additional reviewer 1' }).scrollIntoViewIfNeeded();
   await shot('reviewers');

@@ -1929,7 +1929,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for Codex, Claude Code, OpenCode 2, or DeepSeek", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for Codex, Claude Code, OpenCode, or DeepSeek", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
@@ -6903,15 +6903,8 @@ func (m *Manager) prepareSystemPromptFile(id domain.SessionID, harness domain.Ag
 	if err == nil || path != "" {
 		return path, err
 	}
-	if systemPromptFileRequired(harness) {
-		return "", err
-	}
 	m.logger.Warn("system prompt file unavailable; falling back to inline system prompt", "session", id, "harness", harness, "err", err)
 	return "", nil
-}
-
-func systemPromptFileRequired(harness domain.AgentHarness) bool {
-	return harness == domain.HarnessOpenCode
 }
 
 func (m *Manager) systemPromptDir(id domain.SessionID) string {

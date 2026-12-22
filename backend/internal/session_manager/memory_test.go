@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -139,13 +138,12 @@ func TestMemoryTransportRefusedBeforeSessionCreation(t *testing.T) {
 		mode      domain.SessionMode
 		validator ports.AgentPromptTransportValidator
 	}{
-		{domain.HarnessOpenCode, domain.SessionModeChat, opencode.New()},
 		{domain.HarnessOpenCodeV2, domain.SessionModeChat, opencodev2.New()},
 		{domain.HarnessOpenCodeV2, domain.SessionModeTUI, opencodev2.New()},
 	} {
 		t.Run(string(tc.harness)+"/"+string(tc.mode), func(t *testing.T) {
 			for _, source := range []string{"index", "standing rules", "existing config"} {
-				if tc.harness == domain.HarnessOpenCode && source != "existing config" {
+				if tc.harness == domain.HarnessOpenCodeV2 && source != "existing config" {
 					continue
 				}
 				t.Run(source, func(t *testing.T) {
@@ -187,7 +185,6 @@ func TestOrdinaryMemoryTransportFitsStandingPrompt(t *testing.T) {
 		mode      domain.SessionMode
 		validator ports.AgentPromptTransportValidator
 	}{
-		{domain.HarnessOpenCode, domain.SessionModeChat, opencode.New()},
 		{domain.HarnessOpenCodeV2, domain.SessionModeChat, opencodev2.New()},
 		{domain.HarnessOpenCodeV2, domain.SessionModeTUI, opencodev2.New()},
 	} {

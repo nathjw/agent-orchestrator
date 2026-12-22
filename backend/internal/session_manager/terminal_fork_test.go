@@ -19,7 +19,6 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 		want    []string
 	}{
 		{domain.HarnessCodex, []string{"codex", "resume", "-c", "x=1", "--model", "m", "S"}, []string{"codex", "fork", "-c", "x=1", "--model", "m", "S"}},
-		{domain.HarnessOpenCode, []string{"opencode", "--model", "m", "--session", "S"}, []string{"opencode", "--model", "m", "--session", "S", "--fork"}},
 	} {
 		got, ok := terminalForkArgv(tc.harness, tc.restore, "S")
 		if !ok || !slices.Equal(got, tc.want) {
@@ -29,7 +28,7 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 	if _, ok := terminalForkArgv(domain.HarnessDeepSeek, []string{"dsh"}, "S"); ok {
 		t.Error("dsh has no fork command")
 	}
-	if _, ok := terminalForkArgv(domain.HarnessOpenCode, []string{"opencode", "--model", "m"}, "S"); ok {
+	if _, ok := terminalForkArgv(domain.HarnessOpenCodeV2, []string{"opencode-v2", "--model", "m"}, "S"); ok {
 		t.Error("a restore argv without the session id can't be forked")
 	}
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1759,7 +1760,7 @@ func (g *rejectingHarnessUseGate) TryBeginHarnessUse(harness domain.AgentHarness
 func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	m, st, rt, _ := newManager()
 	project := st.projects["mer"]
-	project.Config.Worker.Harness = domain.HarnessOpenCode
+	project.Config.Worker.Harness = domain.HarnessOpenCodeV2
 	st.projects["mer"] = project
 	gate := &rejectingHarnessUseGate{}
 	m.SetHarnessUseGate(gate)
@@ -1768,7 +1769,7 @@ func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	if !errors.Is(err, ErrHarnessInstallActive) {
 		t.Fatalf("Spawn error = %v, want ErrHarnessInstallActive", err)
 	}
-	if gate.harness != domain.HarnessOpenCode {
+	if gate.harness != domain.HarnessOpenCodeV2 {
 		t.Fatalf("gated harness = %q, want resolved OpenCode default", gate.harness)
 	}
 	if rt.created != 0 {
@@ -1867,7 +1868,7 @@ func TestSpawnModelPersisted(t *testing.T) {
 // orchestrator case is asserted explicitly rather than left implied.
 func TestSpawn_DropsRoleModelOnHarnessMismatch(t *testing.T) {
 	roleConfig := domain.RoleOverride{
-		Harness:     domain.HarnessOpenCode,
+		Harness:     domain.HarnessOpenCodeV2,
 		AgentConfig: domain.AgentConfig{Model: "custom/gpt-5.5", Permissions: domain.PermissionModeAuto},
 	}
 	for _, tc := range []struct {
@@ -5924,34 +5925,6 @@ func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 	}
 }
 
-func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
-	st := newFakeStore()
-	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    singleAgent{agent: agent},
-		Workspace: &fakeWorkspace{},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   dataDir,
-		LookPath:  lookPath,
-	})
-
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, Prompt: "do it"})
-	if err == nil {
-		t.Fatal("Spawn succeeded, want prompt-file error for file-only harness")
-	}
-	if !strings.Contains(err.Error(), "system prompt file") {
-		t.Fatalf("Spawn err = %v, want system prompt file error", err)
-	}
-	if _, ok := st.sessions["mer-1"]; ok {
-		t.Fatal("seed row still exists after prompt-file failure")
-	}
-}
-
 func TestSpawnWorker_SkipsTerminatedOrchestratorContact(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
@@ -6409,35 +6382,6 @@ func TestRestore_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 	}
 }
 
-func TestRestore_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, IsTerminated: true,
-		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", Prompt: "do it"},
-	}
-	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    singleAgent{agent: agent},
-		Workspace: &fakeWorkspace{},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   dataDir,
-		LookPath:  lookPath,
-	})
-
-	_, err := m.RestoreWithMode(ctx, "mer-1")
-	if err == nil {
-		t.Fatal("Restore succeeded, want prompt-file error for file-only harness")
-	}
-	if !strings.Contains(err.Error(), "system prompt file") {
-		t.Fatalf("Restore err = %v, want system prompt file error", err)
-	}
-}
-
 // TestRestore_FallbackLaunchCarriesSystemPrompt: when the agent has no native
 // session to resume, the fresh-launch fallback must carry the re-derived
 // system prompt alongside the persisted task prompt.
@@ -6589,7 +6533,7 @@ func TestRestore_CodexWithoutAgentSessionIDFallsBackToSavedPrompt(t *testing.T) 
 func TestRestore_OpenCodeWithoutAgentSessionIDFallsBackToSavedPrompt(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, IsTerminated: true,
+		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, IsTerminated: true,
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", Prompt: "continue the task"},
 	}
 	rt := &fakeRuntime{}
@@ -7366,6 +7310,21 @@ func TestSpawn_FindsHomebrewTmuxMissingFromDaemonPATH(t *testing.T) {
 	}
 }
 
+func TestSpawnRejectsRetiredOpenCode(t *testing.T) {
+	m, store, rt, ws := newManager()
+	registry := testAgentRegistry{}
+	for _, entry := range agentregistry.Harnessed() {
+		registry[entry.Harness] = entry.Agent
+	}
+	m.agents = registry
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: "opencode", RequestedMode: mode})
+		if !errors.Is(err, ErrUnknownHarness) || len(store.sessions) != 0 || ws.lastCfg.SessionID != "" || rt.created != 0 {
+			t.Fatalf("%s: retired harness was not rejected before spawn: %v", mode, err)
+		}
+	}
+}
+
 func TestSpawn_RejectsUnknownHarness(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{}
@@ -7416,39 +7375,6 @@ func TestSpawn_RejectsUnsupportedClaudeTUIEffortBeforeSessionRow(t *testing.T) {
 	}
 	if rt.created != 0 {
 		t.Fatal("runtime must not be created for an unsupported Claude effort")
-	}
-}
-
-func TestSpawn_RejectsExplicitEffortForUnsupportedHarnessBeforeSessionRow(t *testing.T) {
-	m, st, rt, ws := newManager()
-	m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
-		{ID: "example-model", IsDefault: true, Efforts: []string{"low", "high"}},
-	}}})
-
-	// TUI is the default session mode: an explicit --effort for a harness that
-	// cannot honor it must fail before any durable state exists, not ride
-	// along unused while the CLI reports success.
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
-		ProjectID:     "mer",
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessOpenCode,
-		RequestedMode: domain.SessionModeTUI,
-		AgentConfig: ports.AgentConfig{
-			Model: "example-model", Effort: "high",
-		},
-		EffortOverride: true,
-	})
-	if !errors.Is(err, ports.ErrUnsupportedEffort) {
-		t.Fatalf("err = %v, want ErrUnsupportedEffort", err)
-	}
-	if len(st.sessions) != 0 {
-		t.Fatalf("no session row should be created, got %d", len(st.sessions))
-	}
-	if ws.lastCfg.SessionID != "" || ws.destroyed != 0 {
-		t.Fatal("workspace must not be created for an unsupported harness effort")
-	}
-	if rt.created != 0 {
-		t.Fatal("runtime must not be created for an unsupported harness effort")
 	}
 }
 
@@ -7654,7 +7580,7 @@ func TestSpawn_HookPATHPinUnavailable(t *testing.T) {
 // pin as its base rather than being clobbered or clobbering: the daemon dir
 // still comes first.
 func TestValidateSpawnModelDefersDynamicChoicesToHarness(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{"opencode", "opencode", "codex"} {
+	for _, harness := range []domain.AgentHarness{"opencode-v2", "codex"} {
 		if err := validateSpawnModel(harness, "agent-owned-model"); err != nil {
 			t.Fatalf("%s dynamic model should be validated by the agent: %v", harness, err)
 		}
@@ -11269,7 +11195,7 @@ func TestSend_TUIStartupPendingRejectsDelivery(t *testing.T) {
 func TestSend_HooklessTUIStartupAllowsDelivery(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = domain.SessionRecord{
-		ID: "s1", Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
+		ID: "s1", Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 		Metadata: domain.SessionMetadata{RuntimeHandleID: "h1"},
 	}

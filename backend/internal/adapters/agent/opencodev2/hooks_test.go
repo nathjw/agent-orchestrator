@@ -14,19 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestGetAgentHooksInstallsV2AndRemovesOnlyManagedV1(t *testing.T) {
+func TestGetAgentHooksInstallsV2AndPreservesUserPlugins(t *testing.T) {
 	workspace := t.TempDir()
 	ctx := context.Background()
 	userPlugin := filepath.Join(workspace, ".opencode", "plugins", "user.ts")
 	writeV2TestFile(t, userPlugin, "export default { id: 'user' }\n", 0o600)
 
-	if err := opencode.New().GetAgentHooks(ctx, ports.WorkspaceHookConfig{WorkspacePath: workspace}); err != nil {
-		t.Fatalf("install v1 setup: %v", err)
-	}
 	if err := New().GetAgentHooks(ctx, ports.WorkspaceHookConfig{WorkspacePath: workspace}); err != nil {
 		t.Fatalf("install v2: %v", err)
 	}
@@ -36,9 +32,6 @@ func TestGetAgentHooksInstallsV2AndRemovesOnlyManagedV1(t *testing.T) {
 
 	if installed, err := New().AreHooksInstalled(ctx, workspace); err != nil || !installed {
 		t.Fatalf("AreHooksInstalled = (%v, %v), want (true, nil)", installed, err)
-	}
-	if _, err := os.Stat(filepath.Join(workspace, ".opencode", "plugins", "ao-activity.ts")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("managed v1 plugin survived v2 install: %v", err)
 	}
 	if data, err := os.ReadFile(userPlugin); err != nil || string(data) != "export default { id: 'user' }\n" {
 		t.Fatalf("user plugin changed: data=%q err=%v", data, err)
@@ -506,4 +499,31 @@ func envWithoutPath(env []string) []string {
 		}
 	}
 	return out
+}
+
+func TestWorkspaceSkillOwnership(t *testing.T) {
+	workspace := t.TempDir()
+	plugin := New()
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace}
+	ctx := context.Background()
+	file := filepath.Join(opencodeSkillDir(workspace), "SKILL.md")
+	writeV2TestFile(t, file, "user skill", 0o600)
+	if err := plugin.GetAgentHooks(ctx, cfg); err == nil {
+		t.Fatal("accepted a user-owned using-ao skill")
+	}
+	if err := plugin.UninstallHooks(ctx, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "user skill" {
+		t.Fatalf("user skill changed: data=%q err=%v", data, err)
+	}
+
+	// A marker identifies a partial AO install that is safe to repair.
+	writeV2TestFile(t, opencodeSkillMarkerPath(workspace), opencodeSkillSentinel+"\n", 0o600)
+	if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(opencodeSkillDir(workspace), "commands", "spawn.md")); err != nil {
+		t.Fatalf("incomplete skill after reinstall: %v", err)
+	}
 }

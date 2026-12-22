@@ -15,7 +15,8 @@ var executableHarness = map[string]domain.AgentHarness{
 	"claude":      domain.HarnessClaudeCode,
 	"claude-code": domain.HarnessClaudeCode,
 	"codex":       domain.HarnessCodex,
-	"opencode":    domain.HarnessOpenCode,
+	"opencode":    domain.HarnessOpenCodeV2,
+	"opencode-v2": domain.HarnessOpenCodeV2,
 	"dsh":         domain.HarnessDeepSeek,
 }
 
@@ -23,7 +24,6 @@ var executableHarness = map[string]domain.AgentHarness{
 // the package directory.
 var packageDirHarness = map[string]domain.AgentHarness{
 	"claude-code": domain.HarnessClaudeCode,
-	"opencode-ai": domain.HarnessOpenCode,
 }
 
 var interpreters = map[string]bool{"node": true, "nodejs": true, "bun": true, "deno": true, "python": true, "python3": true}

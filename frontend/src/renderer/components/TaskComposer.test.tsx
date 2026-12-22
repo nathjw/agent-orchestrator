@@ -332,15 +332,15 @@ describe("TaskComposer", () => {
 	it("does not start a remote task with the project's uninstalled default agent", async () => {
 		h.agentCatalog = { agents: [
 			agentReadiness("claude-code", "Claude Code", { installation: "not_installed" }),
-			agentReadiness("opencode", "OpenCode", { authentication: "unknown" }),
+			agentReadiness("opencode-v2", "OpenCode", { authentication: "unknown" }),
 		] };
 		h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
-			? { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode"] } }
+			? { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } }
 			: { data: { status: "ok", project: { id: "project-a", config: { worker: { agent: "claude-code" } } } } });
 		h.remotePost.mockImplementation(async (path: string) => path === "/api/v1/agents/readiness/ensure"
 			? { data: { agents: [
 				agentReadiness("claude-code", "Claude Code", { installation: "not_installed" }),
-				agentReadiness("opencode", "OpenCode", { authentication: "unknown" }),
+				agentReadiness("opencode-v2", "OpenCode", { authentication: "unknown" }),
 			] } }
 			: { data: {} });
 		render(<Wrap><TaskComposer hostId="box-a" projectId="project-a" onCreated={vi.fn()} /></Wrap>);
@@ -351,15 +351,15 @@ describe("TaskComposer", () => {
 	});
 
 	it("creates a remote project task through its host, not the local daemon", async () => {
-		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode", { authentication: "unknown" })] };
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode", { authentication: "unknown" })] };
 		const onCreated = vi.fn();
 		h.remoteGet.mockImplementation(async (path: string) => {
-			if (path.includes("/models")) return { data: { agent: "opencode", selectionMode: "text", models: [], allowCustom: true } };
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode"] } };
-			return { data: { status: "ok", project: { id: "project-a", config: { worker: { agent: "opencode" } } } } };
+			if (path.includes("/models")) return { data: { agent: "opencode-v2", selectionMode: "text", models: [], allowCustom: true } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } };
+			return { data: { status: "ok", project: { id: "project-a", config: { worker: { agent: "opencode-v2" } } } } };
 		});
 		h.remotePost.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("opencode", "OpenCode", { authentication: "unknown" })] } };
+			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("opencode-v2", "OpenCode", { authentication: "unknown" })] } };
 			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "" } };
 			if (path === "/api/v1/orchestrators/delegate") return { data: { workerId: "remote-task" } };
 			return { data: {} };
@@ -377,19 +377,19 @@ describe("TaskComposer", () => {
 	});
 
 	it("reuses a task request id after an uncertain response and changes it with the draft", async () => {
-		h.agentCatalog = { agents: [agentReadiness("opencode", "OpenCode")] };
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode")] };
 		h.remoteGet.mockImplementation(async (path: string) => {
-			if (path.includes("/models")) return { data: { agent: "opencode", selectionMode: "text", models: [], allowCustom: true } };
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode"] } };
+			if (path.includes("/models")) return { data: { agent: "opencode-v2", selectionMode: "text", models: [], allowCustom: true } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["opencode-v2"] } };
 			return {
 				data: {
 					status: "ok",
-					project: { id: "project-a", config: { worker: { agent: "opencode" } } },
+					project: { id: "project-a", config: { worker: { agent: "opencode-v2" } } },
 				},
 			};
 		});
 		h.remotePost.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("opencode", "OpenCode")] } };
+			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("opencode-v2", "OpenCode")] } };
 			if (path === "/api/v1/projects/{id}/tasks/prepare") return { data: { taskPreparation: "" } };
 			if (path === "/api/v1/orchestrators/delegate") return { error: { code: "SPAWN_TIMEOUT", message: "response lost" } };
 			return { data: {} };
@@ -418,7 +418,7 @@ describe("TaskComposer", () => {
 			agents: [
 				agentReadiness("claude-code", "Claude Code"),
 				agentReadiness("codex", "Codex", { usageCount: 3, lastUsedAt: "2026-09-20T12:00:00Z" }),
-				agentReadiness("opencode", "OpenCode", { authentication: "unauthorized" }),
+				agentReadiness("opencode-v2", "OpenCode", { authentication: "unauthorized" }),
 			],
 		};
 
@@ -1579,9 +1579,9 @@ describe("TaskComposer", () => {
 	it("offers an explicit approval-less retry from structured capability details", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
-				return { data: { agent: "opencode", selectionMode: "text", models: [], allowCustom: true } };
+				return { data: { agent: "opencode-v2", selectionMode: "text", models: [], allowCustom: true } };
 			}
-			return { data: { status: "ok", project: { agent: "opencode", config: {} } } };
+			return { data: { status: "ok", project: { agent: "opencode-v2", config: {} } } };
 		});
 		h.post
 			.mockResolvedValueOnce({
@@ -1602,7 +1602,7 @@ describe("TaskComposer", () => {
 				<TaskComposer projectId="proj-1" onCreated={onCreated} />
 			</Wrap>,
 		);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "opencode"));
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "opencode-v2"));
 		fireEvent.change(task(), { target: { value: "Use approval-less Chat" } });
 		fireEvent.click(screen.getByText("Start task"));
 
@@ -2024,7 +2024,7 @@ describe("TaskComposer", () => {
 			if (path.includes("/models")) {
 				return {
 					data: {
-						agentId: "opencode",
+						agentId: "opencode-v2",
 						selectionMode: "catalog",
 						models: [],
 						customModelEntry: "configured",
@@ -2032,7 +2032,7 @@ describe("TaskComposer", () => {
 					},
 				};
 			}
-			return { data: { status: "ok", project: { agent: "opencode", config: {} } } };
+			return { data: { status: "ok", project: { agent: "opencode-v2", config: {} } } };
 		});
 
 		render(
@@ -2548,12 +2548,11 @@ describe("useTaskLaunch agent choices", () => {
 		h.agentCatalog = { agents: [
 			agentReadiness("claude-code", "Claude Code"),
 			agentReadiness("deepseek-harness", "DeepSeek", { authentication: "unknown" }),
-			agentReadiness("opencode", "opencode", { authentication: "configured" }),
-			agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unauthorized" }),
+			agentReadiness("opencode-v2", "OpenCode", { authentication: "configured" }),
 			agentReadiness("codex", "Codex", { installation: "unknown" }),
 		] };
 		render(<Wrap><Choices /></Wrap>);
-		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort()).toEqual(["claude-code", "opencode"]));
+		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort()).toEqual(["claude-code", "opencode-v2"]));
 	});
 });
 
@@ -2607,7 +2606,7 @@ describe("useTaskLaunch on the new chat page", () => {
 
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "", approvalMode: "bypass-permissions" }));
 		try {
-			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode")] };
 			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
 				? { data: { defaultSessionMode: defaultMode, chatHarnesses: ["opencode-v2"] } }
 				: path.includes("/models") ? { data: { agent: "opencode-v2", selectionMode: "catalog", refreshRecommended: false, models: [{ id: "local/deepseek", label: "DeepSeek", isDefault: true }] } }
@@ -2643,7 +2642,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	it("disables Chat for a Terminal-only harness without changing the saved default", async () => {
 
 		try {
-			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode")] };
 			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
 				? { data: { defaultSessionMode: "chat", chatHarnesses: [] } }
 				: { data: { status: "ok", project: { id: "terminal-only", config: { worker: { agent: "opencode-v2" } } }, models: [], selectionMode: "text", allowCustom: true } });
@@ -2661,7 +2660,7 @@ describe("useTaskLaunch on the new chat page", () => {
 
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "80", approvalMode: "accept-edits" }));
 		try {
-			h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("opencode-v2", "OpenCode 2")] };
+			h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("opencode-v2", "OpenCode")] };
 			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
 				? { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "opencode-v2"] } }
 				: path.includes("/models") ? { data: { agent: "opencode-v2", selectionMode: "catalog", refreshRecommended: false, models: [{ id: "local/deepseek", label: "DeepSeek", isDefault: true, efforts: ["tiny", "80"], defaultEffort: "tiny" }] } }
@@ -2713,7 +2712,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	);
 
 	it("says at once that Scratchpad has no ready agent", async () => {
-		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unauthorized" })] };
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode", { authentication: "unauthorized" })] };
 		render(<Wrap><LoadError /></Wrap>);
 		await screen.findByText("No agent is ready. Set one up in Settings.");
 	});

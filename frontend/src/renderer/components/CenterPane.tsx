@@ -22,7 +22,7 @@ import type { ShellTerminal } from "../hooks/useShellTerminals";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import { getAgentActivityView } from "../lib/session-presentation";
-import { agentLabel } from "../lib/agent-options";
+import { agentLabel, harnessDisplayName } from "../lib/agent-options";
 import { aoBridge } from "../lib/bridge";
 import { handleTerminalTabListKeyDown } from "../lib/terminal-tabs";
 import { cn } from "../lib/utils";
@@ -316,11 +316,11 @@ export function CenterPane({
 		: "No session";
 	const activeTerminalLabel =
 		reviewerChatSelected && reviewerChat
-			? `Reviewer · ${reviewerChat.harness}`
+			? `Reviewer · ${harnessDisplayName(reviewerChat.harness)}`
 			: target.kind === "shell"
 			? (shellTerminals.find((shell) => shell.handleId === target.handleId)?.title ?? target.title)
 			: target.kind === "reviewer"
-				? `Reviewer · ${target.harness}`
+				? `Reviewer · ${harnessDisplayName(target.harness)}`
 				: (session?.title ?? sessionTabLabel);
 	const reorderAuxiliaryTabs = useCallback(
 		(nextKeys: string[]) => {
@@ -610,7 +610,7 @@ export function CenterPane({
 																: onSelectReviewerChat?.(tab.terminal)}
 														tabKey={tab.key}
 														tabMenu
-														title={tab.terminal.harness}
+														title={harnessDisplayName(tab.terminal.harness)}
 													/>
 												) : tab.kind === "shell" ? (
 													<ShellTerminalTab

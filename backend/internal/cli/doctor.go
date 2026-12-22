@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -78,7 +79,7 @@ type harnessProbeSpec struct {
 var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"claude-code": {BinaryName: "claude", VersionArg: "--version"},
 	"codex":       {BinaryName: "codex", VersionArg: "--version"},
-	"opencode":    {BinaryName: "opencode", VersionArg: "--version"},
+	"opencode-v2": {BinaryName: "opencode", VersionArg: "--version"},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
@@ -538,6 +539,11 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 		return doctorCheck{
 			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
 			Message: fmt.Sprintf("%s resolves to %s, but `%s %s` failed: %v", harness.BinaryName, path, harness.BinaryName, harness.VersionArg, err),
+		}
+	}
+	if harness.Name == "opencode-v2" {
+		if err := opencodev2.CheckVersion(path, string(out)); err != nil {
+			return doctorCheck{Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name, Message: err.Error()}
 		}
 	}
 	version := firstOutputLine(out)

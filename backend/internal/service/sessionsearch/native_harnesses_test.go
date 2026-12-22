@@ -113,9 +113,9 @@ func TestOpenCodeStoreIsIndexedReadOnly(t *testing.T) {
 		t.Fatalf("stat opencode db: %v", err)
 	}
 
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: dataHome})
 	seedTUIProject(t, f.store, "proj")
-	seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCode)
+	seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCodeV2)
 	if _, err := f.svc.IndexAll(context.Background()); err != nil {
 		t.Fatalf("IndexAll: %v", err)
 	}
@@ -177,54 +177,12 @@ func seedOpenCodeDatabase(t *testing.T, path string) {
 	}
 }
 
-// The older OpenCode schema stores one row per message with no type column.
-func TestOpenCodeLegacySchemaIsIndexed(t *testing.T) {
-	dataHome := t.TempDir()
-	databaseDir := filepath.Join(dataHome, "opencode")
-	if err := os.MkdirAll(databaseDir, 0o750); err != nil {
-		t.Fatalf("mkdir opencode dir: %v", err)
-	}
-	databasePath := filepath.Join(databaseDir, "opencode.db")
-	db, err := sql.Open("sqlite", "file:"+databasePath)
-	if err != nil {
-		t.Fatalf("open fixture database: %v", err)
-	}
-	for _, statement := range []string{
-		`CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT NOT NULL, directory TEXT,
-			time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)`,
-		`CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
-			time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)`,
-	} {
-		if _, err := db.Exec(statement); err != nil {
-			t.Fatalf("seed legacy schema: %v", err)
-		}
-	}
-	if _, err := db.Exec(`INSERT INTO session VALUES ('sess-opencode', 'Legacy store', '/tmp/proj', 1, 2)`); err != nil {
-		t.Fatalf("seed legacy session: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO message VALUES ('m1', 'sess-opencode', 1, 1,
-		'{"role":"user","content":[{"type":"text","text":"legacy schema probe"}]}')`); err != nil {
-		t.Fatalf("seed legacy message: %v", err)
-	}
-	_ = db.Close()
-
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
-	seedTUIProject(t, f.store, "proj")
-	seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCode)
-	if _, err := f.svc.IndexAll(context.Background()); err != nil {
-		t.Fatalf("IndexAll: %v", err)
-	}
-	if got := search(t, f.svc, "legacy schema probe"); len(got.Results) != 1 {
-		t.Fatalf("legacy opencode message missing: %+v", got.Results)
-	}
-}
-
 // A missing OpenCode install must not be reported as an error the person sees;
 // the session stays findable by title.
 func TestOpenCodeWithoutAStoreStaysFindableByTitle(t *testing.T) {
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: t.TempDir()})
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: t.TempDir()})
 	seedTUIProject(t, f.store, "proj")
-	record := seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCode)
+	record := seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCodeV2)
 	record.DisplayName = "Deadlock investigation"
 	if err := f.store.UpdateSession(context.Background(), record); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
@@ -250,9 +208,9 @@ func TestOpenCodeStoreIsReleasedAfterIndexing(t *testing.T) {
 	}
 	databasePath := filepath.Join(databaseDir, "opencode.db")
 	seedOpenCodeDatabase(t, databasePath)
-	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: dataHome})
 	seedTUIProject(t, f.store, "proj")
-	seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCode)
+	seedTUI(t, f.store, "proj", "sess-opencode", domain.HarnessOpenCodeV2)
 	if _, err := f.svc.IndexAll(context.Background()); err != nil {
 		t.Fatalf("IndexAll: %v", err)
 	}

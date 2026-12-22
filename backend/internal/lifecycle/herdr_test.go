@@ -18,7 +18,7 @@ func TestActivitySignalExpectedHarnessFencesStateAndMetadata(t *testing.T) {
 		m := New(store, nil)
 		if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{
 			Valid: state, State: domain.ActivityActive, LaunchID: "launch-1",
-			AgentSessionID: "opencode-native", ExpectedHarness: domain.HarnessOpenCode,
+			AgentSessionID: "opencode-native", ExpectedHarness: domain.HarnessOpenCodeV2,
 		}); err != nil {
 			t.Fatal(err)
 		}

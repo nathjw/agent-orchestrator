@@ -12,7 +12,7 @@ vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({useAgentReadiness
 vi.mock("../../renderer/components/settings/ProjectAgentRoleControls", () => ({AgentModelField: ({agentId,hostId,onModelChange,onEffortChange}: {agentId:string;hostId:string;onModelChange:(s:string)=>void;onEffortChange:(s:string)=>void}) => <div><span>{hostId}:{agentId}</span><button onClick={()=>onModelChange('["deepseek-official","deepseek-v4-flash"]')}>Select model</button><button onClick={()=>onEffortChange("high")}>Select effort</button></div>}));
 
 it("selects a ready DeepSeek additional reviewer using only the owning host and retains its configuration", async () => {
- readiness.mockImplementation((_enabled:boolean,host:string)=>({data:{agents:host==="dsh-host"?[agentReadiness("deepseek-harness","DeepSeek"),agentReadiness("opencode","OpenCode",{installation:"not_installed"})]:[]}}));
+ readiness.mockImplementation((_enabled:boolean,host:string)=>({data:{agents:host==="dsh-host"?[agentReadiness("deepseek-harness","DeepSeek"),agentReadiness("opencode-v2","OpenCode",{installation:"not_installed"})]:[]}}));
  type Reviewer=components["schemas"]["WorkQueueSettings"]["reviewer"];
  function Editor(){const [value,setValue]=useState<Reviewer[]>([{harness:"codex",agentConfig:{}}]);return <><AdditionalReviewersEditor hostId="dsh-host" value={value} onChange={setValue} onValidityChange={()=>{}}/><output data-testid="saved">{JSON.stringify(value)}</output></>;}
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});

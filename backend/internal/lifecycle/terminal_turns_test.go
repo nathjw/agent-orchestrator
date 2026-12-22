@@ -35,7 +35,7 @@ func TestTerminalTurnsAreRecordedFromHooksInTerminalModeOnly(t *testing.T) {
 		// AO's own message opens a turn the user did not ask for.
 		{Event: "user-prompt-submit", ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination},
 		{Event: "pre-tool-use", LatestUserPrompt: "not a main-turn boundary", TurnUserRequest: "nor is this"},
-		// OpenCode and OpenCode report the request outside the replay-checkpoint field.
+		// OpenCode reports the request outside the replay-checkpoint field.
 		{Event: "user-prompt-submit", TurnUserRequest: "add a retry"},
 		// A helper agent finishing is not the end of the turn.
 		{Event: "stop", SubagentID: "helper-1", FinalAssistantMessage: "helper done"},

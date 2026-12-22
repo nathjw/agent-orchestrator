@@ -2,27 +2,15 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 	"time"
 
-	_ "modernc.org/sqlite" // register sqlite driver
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 )
 
 const defaultSQLiteChunkRows = 1000
-
-type sqliteUsageReader func(ctx context.Context, db *sql.DB, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)
-
-var sqliteUsageReaders = map[domain.UsageSourceKind]sqliteUsageReader{
-	domain.UsageSourceOpenCodeDB: readOpenCodeSteps,
-}
 
 type snapshotUsageReader func(ctx context.Context, path, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)
 
@@ -31,26 +19,8 @@ var snapshotUsageReaders = map[domain.UsageSourceKind]snapshotUsageReader{
 }
 
 func sqliteUsageSource(kind domain.UsageSourceKind) bool {
-	_, ok := sqliteUsageReaders[kind]
-	if !ok {
-		_, ok = snapshotUsageReaders[kind]
-	}
+	_, ok := snapshotUsageReaders[kind]
 	return ok
-}
-
-func openSQLiteUsageDB(ctx context.Context, path string) (*sql.DB, error) {
-	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath() +
-		"?mode=ro&_pragma=busy_timeout(1000)&_pragma=query_only(1)"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
 }
 
 func (i *Ingestor) ingestSQLite(
@@ -77,39 +47,6 @@ func (i *Ingestor) ingestSQLite(
 				return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
 			}
 			return i.retrySource(ctx, source.Source, domain.UsageErrorSourceReadFailed, now, fmt.Errorf("read usage snapshot: %w", err))
-		}
-	} else {
-		read := sqliteUsageReaders[source.Source.Kind]
-		identity, err := usagesvc.SourceIdentity(ctx, path)
-		if err != nil {
-			if ctx.Err() != nil {
-				return result, ctx.Err()
-			}
-			return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
-		}
-		if identity != source.Source.FileIdentity {
-			return i.replaceSource(ctx, source, identity, now)
-		}
-		db, err := openSQLiteUsageDB(ctx, path)
-		if err != nil {
-			if ctx.Err() != nil {
-				return result, ctx.Err()
-			}
-			return i.retrySource(ctx, source.Source, domain.UsageErrorSourceReadFailed, now, fmt.Errorf("open usage database: %w", err))
-		}
-		defer func() { _ = db.Close() }()
-		records, err = read(ctx, db, source.Source.NativeSessionID, source.Source.ByteOffset, limit)
-		if err != nil {
-			if ctx.Err() != nil {
-				return result, ctx.Err()
-			}
-			return i.retrySource(ctx, source.Source, domain.UsageErrorSourceReadFailed, now, fmt.Errorf("read usage database: %w", err))
-		}
-		if after, err := usagesvc.SourceIdentity(ctx, path); err != nil || after != identity {
-			if ctx.Err() != nil {
-				return result, ctx.Err()
-			}
-			return i.retrySource(ctx, source.Source, domain.UsageErrorSourceReadFailed, now, errors.New("usage database replaced during ingestion"))
 		}
 	}
 	nextOffset := source.Source.ByteOffset

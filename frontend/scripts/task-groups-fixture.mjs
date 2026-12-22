@@ -92,7 +92,7 @@ export function taskGroupFixture(navigation) {
         const tasks = [
           { taskId: "smoke-session", displayName: "API", reportedCostUsd: 10, archived: false },
           { taskId: "desktop", displayName: "Desktop", reportedCostUsd: 7, archived: false },
-          { taskId: "help", displayName: "Help text", excludedHarnesses: ["opencode"], archived: false },
+          { taskId: "help", displayName: "Help text", excludedHarnesses: ["opencode-v2"], archived: false },
           { taskId: "format", displayName: "File format", archived: false },
           { taskId: "history", displayName: "Prototype", reportedCostUsd: 0, archived: true },
         ];
@@ -167,7 +167,7 @@ export async function verifyTaskGroups({ app, page, expect, evidence, baseline, 
     await shot("filtered");
     await spend.press("Enter");
     const breakdown = page.getByRole("dialog", { name: "Export CSV" });
-    await expect(breakdown.getByText("Excluded · opencode")).toBeVisible();
+    await expect(breakdown.getByText("Excluded · OpenCode")).toBeVisible();
     await expect(breakdown.getByText("Archived", { exact: true })).toBeVisible();
     await shot("breakdown");
     if (process.env.AO_THIN_SMOKE_GROUP_BUDGET === "1") {

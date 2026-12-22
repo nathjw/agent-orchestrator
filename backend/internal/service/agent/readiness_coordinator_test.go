@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,7 +13,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -584,7 +581,7 @@ func TestReadinessCoordinatorClassifiesTimeouts(t *testing.T) {
 }
 
 func TestReadinessCoordinatorAllowsOpenCodeVersionProbeBudget(t *testing.T) {
-	for _, id := range []string{"opencode", "opencode-v2"} {
+	for _, id := range []string{"opencode-v2"} {
 		t.Run(id, func(t *testing.T) {
 			agent := &readinessTestAgent{resolve: func(ctx context.Context) (string, error) {
 				deadline, ok := ctx.Deadline()
@@ -604,68 +601,6 @@ func TestReadinessCoordinatorAllowsOpenCodeVersionProbeBudget(t *testing.T) {
 			}
 			if got := items[0].Installation.State; got != domain.AgentInstallationInstalled {
 				t.Fatalf("installation = %#v, want installed", items[0].Installation)
-			}
-		})
-	}
-}
-
-func TestReadinessCoordinatorDoesNotSurfaceSeparateOpenCodeVersionAsMismatch(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		id                  string
-		label               string
-		expected, found     int
-		version, binaryPath string
-		wantReasonHas       string
-	}{
-		// OpenCode 2 at OpenCode 1's default location replaced it; say so and how to repair it.
-		{"opencode", "OpenCode", 1, 2, "2.0.0", "/usr/local/bin/opencode", "/usr/local/bin/opencode is OpenCode 2 (2.0.0), which replaced OpenCode 1"},
-		// OpenCode 2 only where AO keeps it apart: OpenCode 1 simply is not installed.
-		{"opencode", "OpenCode", 1, 2, "2.0.0", "/opt/homebrew/opt/opencode-v2/bin/opencode", ""},
-		{"opencode-v2", "OpenCode 2", 2, 1, "1.18.33", "/opt/homebrew/bin/opencode", ""},
-	} {
-		t.Run(tc.id+tc.binaryPath, func(t *testing.T) {
-			t.Parallel()
-			if runtime.GOOS == "windows" && strings.Contains(tc.binaryPath, "/opt/homebrew/opt/") {
-				t.Skip("Homebrew opt links do not exist on Windows")
-			}
-			testAgent := &readinessTestAgent{
-				resolve: func(context.Context) (string, error) {
-					return "", &opencode.IncompatibleVersionError{
-						ExpectedMajor: tc.expected,
-						FoundMajor:    tc.found,
-						FoundVersion:  tc.version,
-						Path:          tc.binaryPath,
-					}
-				},
-			}
-			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
-				Agents: []agentregistry.HarnessAgent{readinessHarness(tc.id, tc.label, testAgent)},
-			})
-
-			items, err := coordinator.Ensure(context.Background(), []string{tc.id}, domain.AgentReadinessPurposeDisplay)
-			if err != nil {
-				t.Fatal(err)
-			}
-			observation := items[0].Installation
-			if observation.State != domain.AgentInstallationNotInstalled || observation.Freshness != domain.AgentReadinessFresh {
-				t.Fatalf("installation = %#v, want fresh not_installed", observation)
-			}
-			if observation.ReasonCode != domain.AgentReadinessReasonNotInstalled {
-				t.Fatalf("installation reason code = %q, want not_installed", observation.ReasonCode)
-			}
-			if tc.wantReasonHas != "" {
-				if !strings.Contains(observation.Reason, tc.wantReasonHas) || !strings.Contains(observation.Reason, "first reinstall OpenCode 2 from Orchestrator") {
-					t.Fatalf("installation reason = %q, want replacement explanation %q with repair steps", observation.Reason, tc.wantReasonHas)
-				}
-			} else if wantReason := tc.label + " is not installed."; observation.Reason != wantReason {
-				t.Fatalf("installation reason = %q, want %q", observation.Reason, wantReason)
-			}
-			if items[0].EffectiveReadiness != domain.AgentReadinessNotReady {
-				t.Fatalf("effective readiness = %q, want not_ready", items[0].EffectiveReadiness)
-			}
-			if got := testAgent.authCalls.Load(); got != 0 {
-				t.Fatalf("authentication checks = %d, want none", got)
 			}
 		})
 	}
@@ -696,72 +631,6 @@ func TestReadinessCoordinatorClassifiesAuthenticationTimeout(t *testing.T) {
 			}
 			if items[0].Authentication.State != domain.AgentAuthenticationUnknown || items[0].Authentication.Freshness != domain.AgentReadinessStale {
 				t.Fatalf("authentication timeout snapshot = %#v", items[0].Authentication)
-			}
-		})
-	}
-}
-
-func TestReadinessCoordinatorOpenCodeV2MigrationOutlivesWaiter(t *testing.T) {
-	for _, shutdown := range []bool{false, true} {
-		t.Run(fmt.Sprintf("shutdown=%t", shutdown), func(t *testing.T) {
-			daemonCtx, stop := context.WithCancel(context.Background())
-			defer stop()
-			release := make(chan struct{})
-			completed := make(chan error, 1)
-			testAgent := &readinessTestAgent{
-				resolve: func(context.Context) (string, error) { return "/bin/opencode", nil },
-				auth: func(ctx context.Context) (ports.AgentAuthStatus, error) {
-					select {
-					case <-release:
-						completed <- nil
-						return ports.AgentAuthStatusAuthorized, nil
-					case <-ctx.Done():
-						completed <- ctx.Err()
-						return ports.AgentAuthStatusUnknown, ctx.Err()
-					}
-				},
-			}
-			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
-				Context: daemonCtx,
-				Agents: []agentregistry.HarnessAgent{
-					readinessHarness("opencode-v2", "OpenCode 2", testAgent),
-				},
-			})
-			waitCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			defer cancel()
-			if _, err := coordinator.Ensure(waitCtx, nil, domain.AgentReadinessPurposeLaunch); !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("waiter error = %v, want deadline while migration continues", err)
-			}
-			if shutdown {
-				stop()
-			} else {
-				timer := time.NewTimer(defaultAuthCheckTimeout + 100*time.Millisecond)
-				defer timer.Stop()
-				select {
-				case err := <-completed:
-					t.Fatalf("migration ended at the ordinary auth deadline: %v", err)
-				case <-timer.C:
-				}
-				close(release)
-			}
-			select {
-			case err := <-completed:
-				if shutdown && !errors.Is(err, context.Canceled) || !shutdown && err != nil {
-					t.Fatalf("migration error = %v, shutdown=%t", err, shutdown)
-				}
-			case <-time.After(time.Second):
-				t.Fatal("migration did not stop or complete")
-			}
-			if !shutdown {
-				finishCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-				defer cancel()
-				items, err := coordinator.Ensure(finishCtx, nil, domain.AgentReadinessPurposeLaunch)
-				if err != nil || items[0].Authentication.State != domain.AgentAuthenticationAuthorized {
-					t.Fatalf("readiness = %#v, %v, want authorized after migration", items, err)
-				}
-			}
-			if calls := testAgent.authCalls.Load(); calls != 1 {
-				t.Fatalf("authentication calls = %d, want one uninterrupted migration", calls)
 			}
 		})
 	}

@@ -46,12 +46,6 @@ type AgentSignInRecorder interface {
 	RecordSignIn(ctx context.Context, agentID string) (string, error)
 }
 
-// ProviderCatalogService reads a harness's own provider catalog.
-type ProviderCatalogService interface {
-	CatalogProviders(ctx context.Context, agentID string) ([]agentauth.CatalogProvider, error)
-	CatalogModels(ctx context.Context, agentID, providerID string) ([]string, error)
-}
-
 // AgentAuthController owns the safe native authentication routes.
 type AgentAuthController struct {
 	Svc AgentAuthService
@@ -80,8 +74,6 @@ func (c *AgentAuthController) registerProviderKeys(r chi.Router) {
 // harness's provider catalog, and its guided menu.
 func (c *AgentAuthController) registerUILogin(r chi.Router) {
 	r.Post("/agents/{agent}/auth/operations", c.startUILogin)
-	r.Get("/agents/{agent}/auth/providers", c.catalogProviders)
-	r.Get("/agents/{agent}/auth/providers/{provider}/models", c.catalogModels)
 	r.Get("/agents/{agent}/auth/operations/{operationId}", c.uiLogin)
 	r.Delete("/agents/{agent}/auth/operations/{operationId}", c.uiLogin)
 	r.Post("/agents/{agent}/auth/operations/{operationId}/actions", c.uiLoginAction)
@@ -193,11 +185,11 @@ func (c *AgentAuthController) startUILogin(w http.ResponseWriter, r *http.Reques
 	}
 	var result agentauth.LoginSnapshot
 	var err error
-	if req.Device != nil || req.Provider != "" {
+	if req.Device != nil {
 		if withOptions, ok := c.Svc.(interface {
 			StartLoginWithOptions(context.Context, string, string, string, agentauth.LoginOptions) (agentauth.LoginSnapshot, error)
 		}); ok {
-			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Device: req.Device, Provider: req.Provider})
+			result, err = withOptions.StartLoginWithOptions(r.Context(), chi.URLParam(r, "agent"), req.Method, req.Secret, agentauth.LoginOptions{Device: req.Device})
 		} else {
 			err = apierr.Invalid("AGENT_AUTH_OPTIONS_INVALID", "This login method does not accept these options.", nil)
 		}
@@ -354,32 +346,4 @@ func decodeOne(w http.ResponseWriter, r *http.Request, into any, what string) bo
 		return false
 	}
 	return true
-}
-
-func (c *AgentAuthController) catalogProviders(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.Svc.(ProviderCatalogService)
-	if !ok {
-		apispec.NotImplemented(w, r, r.Method, "/api/v1/agents/{agent}/auth/providers")
-		return
-	}
-	providers, err := svc.CatalogProviders(r.Context(), chi.URLParam(r, "agent"))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, ListCatalogProvidersResponse{Providers: providers})
-}
-
-func (c *AgentAuthController) catalogModels(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.Svc.(ProviderCatalogService)
-	if !ok {
-		apispec.NotImplemented(w, r, r.Method, "/api/v1/agents/{agent}/auth/providers/{provider}/models")
-		return
-	}
-	models, err := svc.CatalogModels(r.Context(), chi.URLParam(r, "agent"), chi.URLParam(r, "provider"))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, ListCatalogModelsResponse{Models: models})
 }

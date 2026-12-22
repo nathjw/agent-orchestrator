@@ -32,19 +32,9 @@ func TestSpawnHelpListsSupportedHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Agent harness / --agent: claude-code, codex, opencode, opencode-v2, deepseek-harness (default:"
+	want := "Agent harness / --agent: claude-code, codex, opencode-v2, deepseek-harness (default:"
 	if !strings.Contains(out, want) {
 		t.Fatalf("spawn help has an unexpected harness list:\n%s", out)
-	}
-}
-
-func TestSpawnHelpListsOpenCodeV2Harness(t *testing.T) {
-	out, _, err := executeCLI(t, Deps{}, "spawn", "--help")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "opencode, opencode-v2") {
-		t.Fatalf("spawn help does not list OpenCode 1 and 2 distinctly:\n%s", out)
 	}
 }
 
@@ -1232,7 +1222,7 @@ func TestSpawnEffortSurfacesDaemonUnsupportedEffort(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
 			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo"}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
-			_, _ = io.WriteString(w, authorizedAgentsJSON("opencode"))
+			_, _ = io.WriteString(w, authorizedAgentsJSON("opencode-v2"))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"error":"invalid","code":"UNSUPPORTED_EFFORT","message":"effort is only supported for codex, claude-code, and command-code agents","requestId":"req-1"}`)
@@ -1243,7 +1233,7 @@ func TestSpawnEffortSurfacesDaemonUnsupportedEffort(t *testing.T) {
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 
-	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "opencode", "--name", "Worker", "--effort", "high")
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "opencode-v2", "--name", "Worker", "--effort", "high")
 	if err == nil || ExitCode(err) != 1 {
 		t.Fatalf("err=%v exit=%d, want daemon error exit 1", err, ExitCode(err))
 	}

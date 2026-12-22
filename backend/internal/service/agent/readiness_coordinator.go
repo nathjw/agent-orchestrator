@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -22,7 +22,6 @@ const (
 	defaultLaunchReadinessTTL   = 30 * time.Second
 	defaultInstallCheckTimeout  = 2 * time.Second
 	opencodeInstallCheckTimeout = 12 * time.Second
-	opencodeV2MigrationTimeout  = 30 * time.Minute
 	defaultAuthCheckTimeout     = 10 * time.Second
 	defaultReadinessWorkers     = 4
 )
@@ -539,7 +538,7 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 	timeout := c.installTimeout
 	if timeout == defaultInstallCheckTimeout {
 		switch item.Harness {
-		case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
+		case domain.HarnessOpenCodeV2:
 			timeout = opencodeInstallCheckTimeout
 		}
 	}
@@ -563,12 +562,9 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) {
 		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, item.Manifest.Name+" is not installed."), false
 	}
-	var incompatibleVersion *opencode.IncompatibleVersionError
+	var incompatibleVersion *opencodev2.IncompatibleVersionError
 	if errors.As(err, &incompatibleVersion) {
-		message := item.Manifest.Name + " is not installed."
-		if replaced := incompatibleVersion.ReplacedOpenCode1Message(); replaced != "" {
-			message = replaced
-		}
+		message := incompatibleVersion.Error()
 		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -609,15 +605,7 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 	if !ok {
 		return successfulAuthentication(attempted, domain.AgentAuthenticationUnknown, domain.AgentReadinessReasonAuthCheckUnsupported, "Authentication checks are not supported for this harness."), false
 	}
-	timeout := c.authTimeout
-	if timeout == defaultAuthCheckTimeout {
-		switch item.Harness {
-		case domain.HarnessOpenCodeV2:
-			// First-use migration needs its own budget; the adapter bounds its auth CLI separately.
-			timeout = opencodeV2MigrationTimeout
-		}
-	}
-	ctx, cancel := context.WithTimeout(evidenceCtx, timeout)
+	ctx, cancel := context.WithTimeout(evidenceCtx, c.authTimeout)
 	defer cancel()
 	var status ports.AgentAuthStatus
 	var account domain.AgentAccountIdentity
