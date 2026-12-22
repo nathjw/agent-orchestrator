@@ -66,11 +66,11 @@ func (f invocation) run(fn *program, inputs Record) result {
 			}
 			if !obs.Check.OK() {
 				f.wait(path, obs.Check.Reason, obs.Key())
-				if obs.Check.State == Failed || obs.Check.State == Unknown {
+				if obs.Check.State == Failed || obs.Check.State == Unknown || f.failed[path] {
 					active = true
 					f.obligations = true
 				}
-				if !f.reserved[path] {
+				if !f.reserved[path] && !f.failed[path] {
 					continue
 				}
 			}
@@ -79,14 +79,19 @@ func (f invocation) run(fn *program, inputs Record) result {
 			handler := f
 			handler.event = obs
 			res := handler.sequence(h.steps, path, local)
+			if res.pending {
+				active = true
+				continue
+			}
+			// The occurrence marker bypasses every step on replay. It must
+			// expire with the evidence that settled or rejected the handler.
+			if len(res.waits) > 0 {
+				f.State.WaitSubjects[path] = res.waits
+			}
 			if res.end != "" {
 				// A rejected/exhausted child blocks this occurrence and its caller,
 				// while unrelated subscriptions remain live.
 				f.block(path, res.end)
-				active = true
-				continue
-			}
-			if res.pending {
 				active = true
 				continue
 			}
@@ -136,7 +141,7 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	if v, done := s.Results[path]; done {
 		return result{value: v, waits: s.WaitSubjects[path]}
 	}
-	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] {
+	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] && !f.failed[path] {
 		return waiting
 	}
 	if reason := s.Failures[path]; reason != "" {
@@ -265,16 +270,28 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		}
 		return result{value: outputs, end: "success"}
 	case "emit":
+		// Dispatch yields after the first guarded offer. Keep only the first
+		// eligible one unless a later receipt moves the freshness barrier.
+		forwarded := f.root || slices.Contains(f.forward, n.name)
+		if forwarded && n.steady && (f.observed() <= f.State.Barrier || f.guardedSequence > f.State.Barrier) {
+			f.wait(path, "requires_fresh_settlement", "")
+			return waiting
+		}
 		v := n.expr.eval(env)
 		if err := checked(n.expr.typ, path+".value", v); err != nil {
 			return f.block(path, err.Error())
 		}
-		if !f.root && !slices.Contains(f.forward, n.name) {
+		if !forwarded {
 			return result{}
 		}
 		key := digest([]any{f.State.Run, path, n.name, v})
 		if len(f.waits) > 0 {
 			key = digest([]any{key, f.waits})
+		}
+		if n.steady {
+			f.guardedSequence = f.observed()
+		} else {
+			f.independent++
 		}
 		f.queue = append(f.queue, candidate{waits: f.waits, effect: Effect{Path: path, Key: key}, signal: &Signal{path, n.name, key, v}, gated: n.steady, sequence: f.observed()})
 		return waiting

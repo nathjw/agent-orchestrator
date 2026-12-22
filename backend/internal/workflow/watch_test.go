@@ -122,7 +122,19 @@ func TestWatchReservationAfterBlock(t *testing.T) {
 		}
 		feedback := x.expect(d, "ao.sendFeedback")[0]
 		x.expect(x.send(ack(feedback)))
-		x.expect(x.step(facts(a, "ciFailure")))
+		if !timeout {
+			x.expect(x.step(facts(a, "ciFailure")))
+			continue
+		}
+		// CI stays disabled. The timeout remains an obligation across wakes.
+		for _, event := range []string{"completionCandidate", "mergeEligible", "taskCompleted"} {
+			blocked := x.step(facts(a, event))
+			x.expect(blocked)
+			if x.s.Outcome != "" || !slices.ContainsFunc(blocked.Waits, func(w Transition) bool { return w.Path == ci.Path && w.Reason == "timeout" }) {
+				t.Errorf("%s lost the timeout: outcome %q, waits %v", event, x.s.Outcome, blocked.Waits)
+			}
+		}
+		x.expect(x.step(facts(bHead, "mergeEligible")), "ao.merge")
 	}
 }
 
@@ -188,5 +200,155 @@ func TestBlockedWatchSettlesWithoutAdvancing(t *testing.T) {
 	d := x.step(facts(a, "prOpened"))
 	if len(d.Effects) != 1 || d.Effects[0].Kind != "human" || d.Effects[0].Inputs["candidate"].(Ref).ID != "pinned" {
 		t.Fatal(d.Effects)
+	}
+}
+
+func TestWatchMarkerDependsOnParentWait(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = `apiVersion: ao/v1
+id: watcher@1
+inputs: {}
+outputs: {}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - {id: checked, call: check@1, with: {head: $opened}}
+  - {id: done, wait: ao.taskCompleted}
+  - end: {}
+`
+	src["check@1"] = `apiVersion: ao/v1
+id: check@1
+inputs: {head: Head}
+outputs: {}
+watch:
+  - id: verify
+    event: ao.queueAttention
+    steps:
+      - {id: check, call: approval@1, with: {head: $in.head}}
+steps:
+  - end: {}
+`
+	src["approval@1"] = `apiVersion: ao/v1
+id: approval@1
+inputs: {head: Head}
+outputs: {}
+steps:
+  - {id: gate, human: Verify, with: {head: $in.head}, choices: [approve, reject]}
+  - if: {eq: [$gate.choice, reject]}
+    then:
+      - end: rejected
+  - end: {}
+`
+	p := compileFixture(t, watcher, src)
+	for _, choice := range []string{"approve", "reject"} {
+		t.Run(choice, func(t *testing.T) {
+			x := start(t, p, Record{}, false)
+			x.expect(x.step(facts(Subject{"queue", 1, "request"}, "queueAttention")))
+			first := x.expect(x.step(facts(a, "prOpened")), "Verify")[0]
+			x.expect(x.send(x.gate(first, choice, "")))
+			if (len(x.s.Failures) > 0) != (choice == "reject") {
+				t.Fatal(x.s.Failures)
+			}
+			x.expect(x.send())
+			next := x.expect(x.step(facts(bHead, "prOpened")), "Verify")[0]
+			if first.Key == next.Key || next.Inputs["head"].(Ref).ID != "B-ao.prOpened" || len(x.s.Failures) != 0 {
+				t.Fatal(next, x.s.Failures)
+			}
+			x.expect(x.step(facts(bHead, "taskCompleted")))
+			if x.s.Outcome != "" {
+				t.Fatal("settled before the new approval")
+			}
+			x.expect(x.send(x.gate(next, "approve", "")))
+			if x.s.Outcome != "success" {
+				t.Fatal(x.s.Outcome)
+			}
+		})
+	}
+}
+
+func TestWatchSignalBatch(t *testing.T) {
+	src := map[string]string{watcher: `apiVersion: ao/v1
+id: watcher@1
+inputs: {items: "Text[]"}
+outputs: {}
+signals: {report: "Text[]"}
+watch:
+  - id: send
+    event: ao.prOpened
+    steps:
+      - {emit: report, value: {concat: [$in.items, $in.items]}}
+steps:
+  - {id: done, wait: ao.taskCompleted}
+  - end: {}
+`}
+	p := compileFixture(t, watcher, src)
+	items := make([]any, 1024)
+	for i := range items {
+		items[i] = "test"
+	}
+	x := start(t, p, Record{"items": items}, false)
+	in := facts(a, "prOpened")
+	in.Sequence = 1
+	const count = 193
+	for i := 1; i < count; i++ {
+		f := in.Facts[0]
+		f.Occurrence = fmt.Sprint(i + 1)
+		in.Facts = append(in.Facts, f)
+	}
+	// Inspect expansion before dispatch, which separately limits emitted signals.
+	r := round{Decision: Decision{State: x.s.clone()}, plan: p, budget: 64}
+	for _, fact := range in.Facts {
+		r.observations = append(r.observations, observation{Fact: fact, Sequence: 1, HasValue: true})
+	}
+	frame := invocation{round: &r, path: "$", root: true, passive: true}
+	frame.run(p.root, x.s.Inputs)
+	if len(r.queue) != 64 || !r.Yield {
+		t.Errorf("expanded %d signals before dispatch, yield %v", len(r.queue), r.Yield)
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 6; i++ {
+		d := Decide(p, x.s, in)
+		if len(d.Signals) > 64 {
+			t.Fatal(len(d.Signals))
+		}
+		for _, signal := range d.Signals {
+			if seen[signal.Path] || len(signal.Value.([]any)) != 2*len(items) {
+				t.Fatal(signal.Path)
+			}
+			seen[signal.Path] = true
+		}
+		x.s = d.State
+		if !d.Yield {
+			if len(seen) != count {
+				t.Fatalf("delivered %d signals", len(seen))
+			}
+			if again := Decide(p, x.s, in); len(again.Signals) != 0 || again.Yield {
+				t.Fatal("duplicate delivery")
+			}
+			return
+		}
+	}
+	t.Fatal("failed to drain bounded signal batch")
+}
+
+func TestGuardedSignalBatch(t *testing.T) {
+	x := start(t, compileFixture(t, implementation, catalogue(t)), brief(), false)
+	in := facts(a, "readyForHuman")
+	in.Sequence = 1
+	for i := 1; i < 66; i++ {
+		f := in.Facts[0]
+		f.Occurrence = fmt.Sprint(i + 1)
+		in.Facts = append(in.Facts, f)
+	}
+	seen := map[string]bool{}
+	for range in.Facts {
+		d := Decide(x.p, x.s, in)
+		if !d.Yield || len(d.Signals) != 1 || seen[d.Signals[0].Key] {
+			t.Fatal("expected one new guarded signal per decision", len(d.Signals))
+		}
+		seen[d.Signals[0].Key] = true
+		x.s = d.State
+	}
+	if d := Decide(x.p, x.s, in); d.Yield || len(d.Signals) != 0 {
+		t.Fatal("failed to settle guarded signal batch")
 	}
 }

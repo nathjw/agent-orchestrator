@@ -131,14 +131,16 @@ type candidate struct {
 }
 type round struct {
 	Decision
-	plan         Plan
-	queue        []candidate
-	reserved     map[string]bool
-	observations []observation
-	waitFacts    map[string]observation
-	independent  int
-	obligations  bool
-	budget       int
+	plan            Plan
+	queue           []candidate
+	reserved        map[string]bool
+	failed          map[string]bool
+	guardedSequence int64
+	observations    []observation
+	waitFacts       map[string]observation
+	independent     int
+	obligations     bool
+	budget          int
 }
 
 func (r *round) change(path, reason, key string) {
@@ -154,6 +156,21 @@ func (r *round) current(subjects []Subject) bool {
 		}
 	}
 	return true
+}
+
+func pathAncestors[T any](paths map[string]T) map[string]bool {
+	index := make(map[string]bool)
+	for path := range paths {
+		for path != "" && !index[path] {
+			index[path] = true
+			i := strings.LastIndexByte(path, '/')
+			if i < 0 {
+				break
+			}
+			path = path[:i]
+		}
+	}
+	return index
 }
 
 // Decide consumes recorded evidence only. Values reachable through input and
@@ -196,18 +213,10 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 		r.wait("$", s.Hold, "")
 		return r.Decision
 	}
-	// Keep blocked handler traversal limited to previously admitted paths.
-	r.reserved = map[string]bool{}
-	for path := range s.Pending {
-		for path != "" && !r.reserved[path] {
-			r.reserved[path] = true
-			i := strings.LastIndexByte(path, '/')
-			if i < 0 {
-				break
-			}
-			path = path[:i]
-		}
-	}
+	// A failure can outlive its reservation. Index both after invalidation
+	// so only the current occurrence can block its enclosing invocation.
+	r.reserved = pathAncestors(s.Pending)
+	r.failed = pathAncestors(s.Failures)
 	for _, f := range s.Facts {
 		r.observations = append(r.observations, f)
 	}
