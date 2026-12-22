@@ -26,7 +26,8 @@ SELECT r.* FROM workflow_runs r JOIN workflow_owners o ON r.root=o.root AND o.ru
 JOIN task_workflows t ON t.task_id=r.root AND t.epoch=r.epoch WHERE r.id=?;
 
 -- name: AdvanceWorkflowRun :execrows
-UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?
+UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?,
+ generation=?,item_revision=?
 WHERE id=? AND revision=? AND active=1 AND policy=sqlc.arg(expected_policy);
 
 -- name: RecordWorkflowStep :exec
@@ -91,7 +92,11 @@ UPDATE workflow_signals SET receipt=sqlc.arg(receipt),offered=0 WHERE run_id=(
  WHERE i.id=sqlc.arg(item) AND i.pr_cycle=r.cycle AND i.cancel_requested=0 AND i.phase='running'
  AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=r.root AND (s.task_agent_locked=1 OR s.task_agent_stop_pending=1 OR s.is_terminated=1))
  AND r.blocked=0 AND r.contract<>'' AND t.lifecycle IN ('open','completed')
- AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id AND c.status IN ('pending','gate','claimed','checking','inspection')))
+ -- An unclaimed final request can follow queue delivery. In-flight work
+ -- and any uncertain acceptance must still settle first.
+ AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
+  AND c.status IN ('pending','gate','claimed','checking','inspection')
+  AND NOT (c.status='pending' AND c.final=1 AND c.superseded=0)))
 AND offered=1 AND receipt='' AND signal_key=sqlc.arg(signal_key);
 
 -- name: QueueWorkflowOwned :one

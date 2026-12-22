@@ -34,13 +34,18 @@ type Launch struct {
 	Cycle, Generation, ItemRevision int64
 	Baseline                        Observation
 }
+
+// QueueBinding is the pair the queue has revalidated after releasing a
+// hold or restarting. It cannot change the owner, item or cycle.
+type QueueBinding struct{ Generation, ItemRevision int64 }
 type Observation struct {
-	Source     string
-	Facts      []flow.Fact
-	Subjects   []flow.Subject
-	Pins       []Pin
-	Hold, Stop string
-	NextPolicy int64
+	RefreshQueue *QueueBinding
+	Source       string
+	Facts        []flow.Fact
+	Subjects     []flow.Subject
+	Pins         []Pin
+	Hold, Stop   string
+	NextPolicy   int64
 }
 type Coordinator struct {
 	Store *store.Store
@@ -64,22 +69,11 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 	if err != nil {
 		return err
 	}
-	var snapshot flow.Snapshot
-	if err = json.Unmarshal([]byte(l.Plan.Snapshot()), &snapshot); err != nil {
-		return err
-	}
-	contract := ""
-	if l.Item != "" {
-		contract = snapshot.Registry.RequiredSignal
-		guarded := false
-		for _, spec := range snapshot.Registry.Facts {
-			if spec.Barrier && spec.Result == snapshot.Registry.RequiredType {
-				guarded = true
-			}
-		}
-		if contract == "" || !guarded {
-			return errors.New("queue requires a guarded signal binding")
-		}
+	contract, proofType := l.Plan.GuardedSignal()
+	if l.Item == "" {
+		contract = ""
+	} else if contract == "" {
+		return errors.New("queue requires a guarded signal binding")
 	}
 	return c.Store.WorkflowWrite(ctx, l.Root, func(q *gen.Queries) error {
 		if err := store.AdmitWorkflow(ctx, q, l.Root); err != nil {
@@ -96,9 +90,6 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 			return ErrStale
 		}
 		if l.Item != "" {
-			if err := store.CheckWorkflowContract(ctx, q, l.Item, snapshot.Registry.RequiredType); err != nil {
-				return err
-			}
 			n, err = q.BindQueueWorkflow(ctx, gen.BindQueueWorkflowParams{ID: l.Item, Root: string(l.Root), Cycle: l.Cycle, Revision: l.ItemRevision, Digest: s.Plan})
 			if err != nil {
 				return err
@@ -107,6 +98,9 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 				return ErrStale
 			}
 			l.ItemRevision++
+			if err := store.CheckWorkflowContract(ctx, q, l.Item, proofType, s.Plan); err != nil {
+				return err
+			}
 		}
 		initial, err := encode(s)
 		if err != nil {
@@ -167,6 +161,26 @@ func (c *Coordinator) Observe(ctx context.Context, id Run, v Version, o Observat
 		if err != nil {
 			return err
 		}
+		if binding := o.RefreshQueue; binding != nil {
+			if r.Item == "" || o.Stop != "" || o.Hold != "" || (r.Generation == binding.Generation && r.ItemRevision == binding.ItemRevision) {
+				return ErrStale
+			}
+			if err := store.AdmitWorkflow(ctx, q, id.Root); err != nil {
+				return err
+			}
+			name, proofType := p.GuardedSignal()
+			if name == "" || name != r.Contract {
+				return ErrStale
+			}
+			if err := store.CheckWorkflowContract(ctx, q, r.Item, proofType, r.Snapshot); err != nil {
+				return err
+			}
+			// Persist the new binding only with the decision that fences old proofs.
+			r.Generation, r.ItemRevision = binding.Generation, binding.ItemRevision
+			if err := admitQueue(ctx, q, r); err != nil {
+				return err
+			}
+		}
 		return c.observe(ctx, q, r, s, p, o, source, nil)
 	})
 }
@@ -178,7 +192,11 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 		}
 		policy = o.NextPolicy
 	}
-	in := flow.RecordedInput{Sequence: s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop, Subjects: o.Subjects, Facts: o.Facts, Responses: responses}
+	in := flow.RecordedInput{
+		RefreshSettlement: o.RefreshQueue != nil || policy != r.Policy,
+		Sequence:          s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop,
+		Subjects: o.Subjects, Facts: o.Facts, Responses: responses,
+	}
 	values := []any{}
 	for _, f := range in.Facts {
 		values = append(values, f.Value)
@@ -235,14 +253,14 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	blocked := d.Obligations || next.Hold != "" || next.Outcome != "" && next.Outcome != "success"
 	deadline := int64(0)
 	for _, e := range next.Pending {
-		if !e.Guarded {
+		if !e.Guarded || !guardReady(next, e) {
 			blocked = true
 		}
 		if next.Hold == "" && e.Deadline > 0 && (deadline == 0 || e.Deadline < deadline) {
 			deadline = e.Deadline
 		}
 	}
-	if err = signals(ctx, q, r, d, policy); err != nil {
+	if err = signals(ctx, q, r, d); err != nil {
 		return err
 	}
 	state, err := encode(next)
@@ -264,7 +282,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	if err = q.RecordWorkflowStep(ctx, gen.RecordWorkflowStepParams{RunID: r.ID, Revision: revision, Source: source, Recorded: in.Now, Policy: policy, Evidence: evidence, Transitions: string(changes), Waits: string(waits)}); err != nil {
 		return err
 	}
-	n, err := q.AdvanceWorkflowRun(ctx, gen.AdvanceWorkflowRunParams{ID: r.ID, Revision: r.Revision, ExpectedPolicy: r.Policy, Policy: policy, Checkpoint: state, Deadline: deadline, Blocked: blocked, Active: next.Outcome == "", Continuation: d.Yield})
+	n, err := q.AdvanceWorkflowRun(ctx, gen.AdvanceWorkflowRunParams{
+		ID: r.ID, Revision: r.Revision, ExpectedPolicy: r.Policy, Policy: policy,
+		Generation: r.Generation, ItemRevision: r.ItemRevision,
+		Checkpoint: state, Deadline: deadline, Blocked: blocked, Active: next.Outcome == "", Continuation: d.Yield,
+	})
 	if err != nil {
 		return err
 	}
@@ -274,7 +296,7 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	return nil
 }
 
-func signals(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, d flow.Decision, policy int64) error {
+func signals(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, d flow.Decision) error {
 	for _, sig := range d.Signals {
 		data, err := encode(sig)
 		if err != nil {
@@ -305,7 +327,7 @@ func signals(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, d flow.Deci
 				ok = false
 			}
 		}
-		if !ok || !obs.Check.OK() || sig.Sequence <= d.State.Barrier || d.State.Outcome == "stopped" || r.Policy != policy {
+		if !ok || !obs.Check.OK() || sig.Sequence <= d.State.OfferBarrier || d.State.Outcome == "stopped" {
 			if err = q.ExpireWorkflowOffer(ctx, gen.ExpireWorkflowOfferParams{RunID: r.ID, SignalKey: sig.Key}); err != nil {
 				return err
 			}

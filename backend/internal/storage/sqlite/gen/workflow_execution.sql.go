@@ -13,8 +13,9 @@ import (
 )
 
 const advanceWorkflowRun = `-- name: AdvanceWorkflowRun :execrows
-UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?
-WHERE id=? AND revision=? AND active=1 AND policy=?9
+UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?,
+ generation=?,item_revision=?
+WHERE id=? AND revision=? AND active=1 AND policy=?11
 `
 
 type AdvanceWorkflowRunParams struct {
@@ -24,6 +25,8 @@ type AdvanceWorkflowRunParams struct {
 	Continuation   bool
 	Deadline       int64
 	Policy         int64
+	Generation     int64
+	ItemRevision   int64
 	ID             string
 	Revision       int64
 	ExpectedPolicy int64
@@ -37,6 +40,8 @@ func (q *Queries) AdvanceWorkflowRun(ctx context.Context, arg AdvanceWorkflowRun
 		arg.Continuation,
 		arg.Deadline,
 		arg.Policy,
+		arg.Generation,
+		arg.ItemRevision,
 		arg.ID,
 		arg.Revision,
 		arg.ExpectedPolicy,
@@ -147,7 +152,11 @@ UPDATE workflow_signals SET receipt=?1,offered=0 WHERE run_id=(
  WHERE i.id=?2 AND i.pr_cycle=r.cycle AND i.cancel_requested=0 AND i.phase='running'
  AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=r.root AND (s.task_agent_locked=1 OR s.task_agent_stop_pending=1 OR s.is_terminated=1))
  AND r.blocked=0 AND r.contract<>'' AND t.lifecycle IN ('open','completed')
- AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id AND c.status IN ('pending','gate','claimed','checking','inspection')))
+ -- An unclaimed final request can follow queue delivery. In-flight work
+ -- and any uncertain acceptance must still settle first.
+ AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
+  AND c.status IN ('pending','gate','claimed','checking','inspection')
+  AND NOT (c.status='pending' AND c.final=1 AND c.superseded=0)))
 AND offered=1 AND receipt='' AND signal_key=?3
 `
 

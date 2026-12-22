@@ -52,8 +52,8 @@ func (f invocation) run(fn *program, inputs Record) result {
 	for _, h := range fn.handlers {
 		prefix := f.path + "/watch/" + h.id
 		watch, armed := f.State.Watches[prefix]
-		if !armed {
-			watch.Baseline = f.State.Sequence
+		if !armed || !f.current(watch.ParentWaits) {
+			watch = Subscription{Baseline: f.State.Sequence, ParentWaits: f.waits}
 		}
 		// A superseded exit wait reopens the invocation.
 		if out.pending && !f.Yield {
@@ -389,6 +389,9 @@ func (f invocation) external(n *node, path string, env Record) result {
 			f.change(path, "accepted", e.Key)
 			if n.kind != "human" {
 				s.Barrier = s.Sequence - 1
+				if !e.Final {
+					s.OfferBarrier = s.Barrier
+				}
 			}
 			return result{value: reply.Result}
 		}

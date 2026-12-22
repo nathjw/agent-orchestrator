@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -53,10 +54,17 @@ func (s *Store) CheckWorkflowClosure(ctx context.Context, id domain.SessionID, r
 
 // CheckWorkflowContract binds the trusted registry result to the approved
 // queue policy. An arbitrary document signal of another type cannot deliver.
-func CheckWorkflowContract(ctx context.Context, q *gen.Queries, id, result string) error {
+func CheckWorkflowContract(ctx context.Context, q *gen.Queries, id, result, snapshot string) error {
 	row, err := q.GetWorkQueueItem(ctx, id)
 	if err != nil {
 		return err
+	}
+	var settings struct{ WorkflowSnapshot string }
+	if err := json.Unmarshal([]byte(row.SettingsJson), &settings); err != nil {
+		return err
+	}
+	if settings.WorkflowSnapshot != snapshot || row.State != "in_progress" {
+		return domain.ErrWorkQueueConflict
 	}
 	item, err := itemFromGen(row)
 	if err != nil {

@@ -39,11 +39,20 @@ func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
 	return nil
 }
 
+// Use the same current guard for dispatch and the lifecycle exemption.
+func guardReady(s flow.RunState, e flow.Effect) bool {
+	if e.Occurrence == "" {
+		return true
+	}
+	obs := s.Facts[e.Occurrence]
+	return obs.Check.OK() && (!e.Guarded || obs.Sequence > s.Barrier)
+}
+
 func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
 	if !r.Active || r.Continuation || s.Hold != "" || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
 		return ErrStale
 	}
-	if e.Occurrence != "" && !s.Facts[e.Occurrence].Check.OK() {
+	if !guardReady(s, e) {
 		return ErrStale
 	}
 	for _, sub := range e.Subjects {
@@ -148,7 +157,7 @@ func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim
 				// An exclusive request may have been reserved just before a
 				// new obligation arrived. Require another current observation
 				// after any intervening receipt.
-				if e.Guarded && (r.Blocked || len(cmds) != 1 || e.Occurrence != "" && s.Facts[e.Occurrence].Sequence <= s.Barrier) {
+				if e.Guarded && (r.Blocked || len(cmds) != 1) {
 					continue
 				}
 				if err = adapter.Admit(candidate); err != nil {

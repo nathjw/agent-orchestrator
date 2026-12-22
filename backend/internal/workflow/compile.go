@@ -29,6 +29,18 @@ type Plan struct {
 func (p Plan) Digest() string   { return p.hash }
 func (p Plan) Snapshot() string { return canonical(p.snapshot) }
 
+// GuardedSignal returns the queue binding only when the registered fact
+// requires fresh settlement evidence. Compilation verifies the root port.
+func (p Plan) GuardedSignal() (name, result string) {
+	r := p.snapshot.Registry
+	for _, spec := range r.Facts {
+		if spec.Barrier && spec.Result == r.RequiredType {
+			return r.RequiredSignal, r.RequiredType
+		}
+	}
+	return "", ""
+}
+
 type program struct {
 	inputs, outputs, signals scope
 	handlers                 []handler

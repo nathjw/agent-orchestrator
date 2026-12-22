@@ -539,7 +539,8 @@ func TestRecoveryCancellationDuringIO(t *testing.T) {
 
 type stopEffects struct {
 	inert
-	h *harness
+	duringStop *Observation
+	h          *harness
 }
 
 func (e stopEffects) StopMember(ctx context.Context, _ domain.TaskOperation, member domain.TaskStoppedMember) error {
@@ -552,27 +553,44 @@ func (e stopEffects) StopMember(ctx context.Context, _ domain.TaskOperation, mem
 	}
 	// The lifecycle owns dispatch. A new durable observation may still
 	// invalidate its original candidate during shutdown.
-	e.h.observe(fact("feedbackReady", "FeedbackBatch", 2))
+	if e.duringStop != nil {
+		e.h.observe(*e.duringStop)
+	}
 	return nil
 }
 func TestRecoveryStaleCommitReleasesTask(t *testing.T) {
-	h := fixture(t, implementation, false)
-	h.start()
-	h.observe(fact("completionCandidate", "CompletionCandidate", 1))
-	claim := h.claim("ao.requestCompletion")
-	task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
-	must(t, err)
-	_, err = taskworkflow.New(h.Store, stopEffects{h: h}).Run(h.ctx, taskworkflow.Request{TaskID: h.id.Root, Command: domain.TaskComplete, Reason: "accepted", RequestID: claim.Effect.Key, ExpectedRevision: task.Revision})
-	if !errors.Is(err, domain.ErrTaskChanged) {
-		t.Fatal("expected invalidation", err)
+	blocked := fact("completionCandidate", "CompletionCandidate", 1)
+	blocked.Source = "revoked"
+	blocked.Facts[0].Check = flow.Check{State: flow.Blocked, Reason: "no longer eligible"}
+	for _, tc := range []struct {
+		name   string
+		update Observation
+	}{
+		{"new subject", fact("feedbackReady", "FeedbackBatch", 2)},
+		{"same subject blocked", blocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			h.start()
+			h.observe(fact("completionCandidate", "CompletionCandidate", 1))
+			claim := h.claim("ao.requestCompletion")
+			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			_, err = taskworkflow.New(h.Store, stopEffects{h: h, duringStop: &tc.update}).Run(h.ctx, taskworkflow.Request{TaskID: h.id.Root, Command: domain.TaskComplete, Reason: "accepted", RequestID: claim.Effect.Key, ExpectedRevision: task.Revision})
+			if !errors.Is(err, domain.ErrTaskChanged) {
+				t.Fatal("expected invalidation", err)
+			}
+			task, _, err = h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			if task.Lifecycle != domain.TaskOpen || task.Operation != nil {
+				t.Fatalf("stale completion left owner %+v", task)
+			}
+			must(t, h.finish(h.ctx, claim, Result{Failure: "superseded"}))
+			if tc.update.Source != "revoked" {
+				h.claim("ao.sendFeedback")
+			}
+		})
 	}
-	task, _, err = h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
-	must(t, err)
-	if task.Lifecycle != domain.TaskOpen || task.Operation != nil {
-		t.Fatalf("stale completion left owner %+v", task)
-	}
-	must(t, h.finish(h.ctx, claim, Result{Failure: "superseded"}))
-	h.claim("ao.sendFeedback")
 }
 
 func TestRecoveryServe(t *testing.T) {
@@ -627,4 +645,133 @@ func TestRecoveryServe(t *testing.T) {
 	if events.SubscriberCount() != 0 {
 		t.Fatal("subscriber leaked")
 	}
+}
+
+func (h *harness) deliveryItem() domain.WorkQueueItem {
+	h.Helper()
+	item, _, err := h.Store.GetWorkQueueItem(h.ctx, "item")
+	must(h.T, err)
+	item.State = "completed"
+	item.Outcome = "completed"
+	item.Phase = "completed"
+	item.CompletedAt = &h.now
+	return item
+}
+func (h *harness) deliver(key string) {
+	h.Helper()
+	item := h.deliveryItem()
+	must(h.T, h.Store.DeliverWorkflowOffer(h.ctx, item, key))
+	if !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, item, key), domain.ErrWorkQueueConflict) {
+		h.Fatal("duplicate delivery")
+	}
+}
+func TestRecoveryConcurrentDeliveryAndCompletion(t *testing.T) {
+	for _, order := range []string{"delivery first", "completion first"} {
+		t.Run(order, func(t *testing.T) {
+			h := fixture(t, implementation, true)
+			h.start()
+			o := fact("readyForHuman", "ReadyProof", 1)
+			o.Facts = append(o.Facts, fact("completionCandidate", "CompletionCandidate", 1).Facts...)
+			h.observe(o)
+			h.restart()
+			must(t, h.Sweep(h.ctx, nil))
+			key := h.view().Signals[0].SignalKey
+			if order == "delivery first" {
+				h.deliver(key)
+			}
+			c := h.claim("ao.requestCompletion")
+			if order == "completion first" && !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, h.deliveryItem(), key), domain.ErrWorkQueueConflict) {
+				t.Fatal("delivered during an unresolved claim")
+			}
+			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			_, err = taskworkflow.New(h.Store, stopEffects{h: h}).Run(h.ctx, taskworkflow.Request{
+				TaskID: h.id.Root, Command: domain.TaskComplete, Reason: "accepted", RequestID: c.Effect.Key, ExpectedRevision: task.Revision,
+			})
+			must(t, err)
+			must(t, h.finish(h.ctx, c, Result{Value: ref("Receipt", "closed")}))
+			h.observe(fact("taskCompleted", "Settlement", 1))
+			h.restart()
+			if order == "completion first" {
+				h.deliver(key)
+			}
+			v := h.view()
+			if v.State.Outcome != "success" || len(v.Signals) != 1 || v.Signals[0].Receipt == "" {
+				t.Fatal(v.State.Outcome, v.Signals)
+			}
+			_, err = h.Replay(h.ctx, h.id)
+			must(t, err)
+		})
+	}
+}
+func TestRecoveryPolicyWithFreshProof(t *testing.T) {
+	h := fixture(t, implementation, true)
+	h.start()
+	h.observe(fact("readyForHuman", "ReadyProof", 1))
+	must(t, h.Sweep(h.ctx, nil))
+	o := fact("readyForHuman", "ReadyProof", 2)
+	o.NextPolicy = 2
+	h.observe(o)
+	h.restart()
+	must(t, h.Sweep(h.ctx, nil))
+	v := h.view()
+	if len(v.Signals) != 2 || v.Signals[0].Offered || !v.Signals[1].Offered || v.Policy != 2 {
+		t.Fatal("wrong offers after policy update")
+	}
+	h.deliver(v.Signals[1].SignalKey)
+}
+
+func TestRecoveryQueueRefresh(t *testing.T) {
+	h := fixture(t, implementation, true)
+	h.start()
+	h.observe(fact("readyForHuman", "ReadyProof", 1))
+	must(t, h.Sweep(h.ctx, nil))
+	key := h.view().Signals[0].SignalKey
+	lifecycle := func(command domain.TaskCommand) {
+		task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+		must(t, err)
+		_, err = taskworkflow.New(h.Store, stopEffects{h: h}).Run(h.ctx, taskworkflow.Request{TaskID: h.id.Root, Command: command, RequestID: string(command), ExpectedRevision: task.Revision})
+		must(t, err)
+	}
+	lifecycle(domain.TaskHold)
+	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
+	must(t, err)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, false, "ready", h.now)
+	must(t, err)
+	lifecycle(domain.TaskReleaseHold)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+	must(t, err)
+	h.restart()
+	item := h.deliveryItem()
+	if q.Generation == h.launch.Generation || item.Revision <= h.launch.ItemRevision+1 {
+		t.Fatal("fixture did not change binding")
+	}
+	if !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, item, key), domain.ErrWorkQueueConflict) {
+		t.Fatal("accepted stale binding")
+	}
+	before := h.view().Version
+	for _, bad := range []QueueBinding{{q.Generation - 1, item.Revision}, {q.Generation, item.Revision - 1}} {
+		err = h.Observe(h.ctx, h.id, before, Observation{Source: "refresh", RefreshQueue: &bad})
+		if !errors.Is(err, ErrStale) || h.view().Version != before {
+			t.Fatal("stale refresh committed", err)
+		}
+	}
+	refresh := Observation{Source: "refresh", RefreshQueue: &QueueBinding{Generation: q.Generation, ItemRevision: item.Revision}}
+	must(t, h.Observe(h.ctx, h.id, before, refresh))
+	h.restart()
+	must(t, h.Observe(h.ctx, h.id, before, refresh))
+	if h.view().Signals[0].Offered {
+		t.Error("old proof survived refresh")
+	}
+	if !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, item, key), domain.ErrWorkQueueConflict) {
+		t.Fatal("revived old proof")
+	}
+	h.observe(fact("ciFailure", "CIFailure", 2))
+	c := h.claim("ao.sendCI")
+	must(t, h.finish(h.ctx, c, Result{Value: ref("Receipt", "sent")}))
+	h.observe(fact("readyForHuman", "ReadyProof", 2))
+	must(t, h.Sweep(h.ctx, nil))
+	h.deliver(h.view().Signals[1].SignalKey)
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
 }

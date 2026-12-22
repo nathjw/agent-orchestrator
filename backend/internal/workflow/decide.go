@@ -53,9 +53,11 @@ type Response struct {
 type RecordedInput struct {
 	Sequence, Now int64
 	Stop, Hold    string
-	Subjects      []Subject
-	Facts         []Fact
-	Responses     []Response
+	// A policy or admission change requires newly observed settlement evidence.
+	RefreshSettlement bool
+	Subjects          []Subject
+	Facts             []Fact
+	Responses         []Response
 }
 type observation struct {
 	Fact
@@ -65,7 +67,10 @@ type observation struct {
 
 // Subscription is scoped to one invocation and handler. Exit freezes
 // admission while previously observed occurrences finish.
-type Subscription struct{ Baseline, Cursor, Exit int64 }
+type Subscription struct {
+	Baseline, Cursor, Exit int64
+	ParentWaits            []Subject
+}
 type RunState struct {
 	Watches                map[string]Subscription
 	Frames                 map[string]Record
@@ -73,16 +78,19 @@ type RunState struct {
 	Inputs, Context        Record
 	Timeout                int64
 	Sequence, Now, Barrier int64
-	Subjects               map[string]Subject
-	Facts                  map[string]observation
-	Pending                map[string]Effect
-	Replies                map[string]Response
-	Attempts               map[string]int
-	Results                Record
-	WaitSubjects           map[string][]Subject
-	Failures               map[string]string
-	Outcome                string
-	Outputs                Record
+	// A final receipt fences new guarded actions but does not revoke an
+	// already emitted offer whose underlying evidence remains current.
+	OfferBarrier int64
+	Subjects     map[string]Subject
+	Facts        map[string]observation
+	Pending      map[string]Effect
+	Replies      map[string]Response
+	Attempts     map[string]int
+	Results      Record
+	WaitSubjects map[string][]Subject
+	Failures     map[string]string
+	Outcome      string
+	Outputs      Record
 }
 type Transition struct{ Path, Reason, Key string }
 type Signal struct {
@@ -219,6 +227,10 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 		s.Sequence = in.Sequence
 		s.Now = in.Now
 		s.Hold = in.Hold
+		if in.RefreshSettlement {
+			s.Barrier = in.Sequence - 1
+			s.OfferBarrier = s.Barrier
+		}
 		if err := r.observe(in); err != nil {
 			return Decision{State: state, Waits: []Transition{{Path: "$", Reason: err.Error()}}}
 		}

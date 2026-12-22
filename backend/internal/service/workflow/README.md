@@ -38,6 +38,12 @@ change-log notifications. The pure golden trace remains in
   A successful `Observe` commits the evidence before the source can acknowledge
   it. On `ErrStale`, refresh the facts and version. Never acknowledge the real
   source from a shadow run.
+* After a hold or queue restart, revalidate the same owner, item and cycle.
+  Pass the current generation and item revision in `Observation.RefreshQueue`.
+  The coordinator checks the task, queue and pinned contract in the same
+  transaction that invalidates prior offers. Supply fresh settlement facts
+  with the refresh or in a later observation. The same rule applies to
+  `NextPolicy`. See `TestRecoveryQueueRefresh` and `TestRecoveryPolicyWithFreshProof`.
 * Use `Coordinator.Replay` for comparison without a receiver. Compare the
   ordered decisions, waits, effects and signals with legacy decisions for the
   same inputs. Use `Sweep(ctx, nil)` to advance due timers and yielded slices
@@ -55,7 +61,10 @@ change-log notifications. The pure golden trace remains in
   copy even after normal capture history expires.
 * A root offer carries a signal key and original occurrence. Only after fresh
   queue readiness checks may the queue call `Store.DeliverWorkflowOffer`
-  with the updated item and that key. Lifecycle requests use the claimed final
+  with the updated item and that key. A current offer can be consumed before
+  the final claim or after confirmed completion. An unresolved claim blocks
+  delivery. See `TestRecoveryConcurrentDeliveryAndCompletion`.
+  Lifecycle requests use the claimed final
   effect key as `taskworkflow.Request.RequestID`. Keep these calls on the
   scratch store during shadow comparison.
 
