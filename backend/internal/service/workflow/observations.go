@@ -128,6 +128,14 @@ func (a *Implementation) Candidates(ctx context.Context, v View, source string) 
 			if err != nil || !found {
 				return o, errors.Join(ErrStale, err)
 			}
+		} else {
+			// Direct delivery enumerates the same project members as
+			// TaskMergeService.permitted, including active task agents.
+			root, found, err := db.GetSession(ctx, a.Run.Root)
+			if err != nil || !found || root.TaskParentID != "" {
+				return o, errors.Join(ErrStale, err)
+			}
+			item.ProjectID = root.ProjectID
 		}
 		runtime := a.Merge.Runtime
 		if a.Lifecycle != nil {

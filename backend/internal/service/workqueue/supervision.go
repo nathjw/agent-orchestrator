@@ -412,37 +412,18 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
 	}
-	prefix := "queue-attention-" + item.ID + "-"
-	originalID := prefix + progress.Boundary
-	id := originalID
-	for {
-		saved, found, err := r.Work(ctx, id)
-		if err != nil {
-			return err
-		}
-		if !found {
-			break
-		}
-		if saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
-			return fmt.Errorf("saved attention notice does not belong to this orchestrator")
-		}
-		if saved.Phase == "finished" && (saved.Outcome == "failed" || saved.Outcome == "delivery_unknown") {
-			return fmt.Errorf("attention request %s %s: %s", saved.ID, saved.Outcome, domain.BoundCoordinationText(saved.ErrorMessage, 700))
-		}
-		// Older daemons used this same boundary for informational feedback,
-		// which could mask a CI failure or conflict on the same snapshot.
-		// Keep existing actionable IDs and the queue's 12-byte boundary format.
-		if id == originalID && legacyReviewNotice(saved) {
-			hash := sha256.Sum256([]byte("actionable:" + originalID))
-			progress.Boundary = hex.EncodeToString(hash[:12])
-			id = prefix + progress.Boundary
-			continue
-		}
+	boundary, saved, found, err := r.attentionRequest(ctx, item, progress.Boundary)
+	if err != nil {
+		return err
+	}
+	if found {
 		if saved.Phase == "pending" || saved.Phase == "dispatching" {
 			return errRecoveryPending
 		}
 		return nil
 	}
+	progress.Boundary = boundary
+	id := attentionID(item.ID, boundary)
 	command, err := r.cliCommand()
 	if err != nil {
 		return err
@@ -455,6 +436,34 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	}
 	// Reserving an asynchronous input does not prove the orchestrator received it.
 	return errRecoveryPending
+}
+
+func attentionID(item, boundary string) string {
+	return "queue-attention-" + item + "-" + boundary
+}
+
+// Share the legacy notice fallback between scheduling and receipt lookup.
+// An informational feedback message cannot satisfy an actionable notice.
+func (r SessionRuntime) attentionRequest(ctx context.Context, item domain.WorkQueueItem, boundary string) (string, domain.CoordinationWork, bool, error) {
+	originalID := attentionID(item.ID, boundary)
+	for {
+		id := attentionID(item.ID, boundary)
+		saved, found, err := r.Work(ctx, id)
+		if err != nil || !found {
+			return boundary, saved, found, err
+		}
+		if saved.ID != id || saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
+			return boundary, saved, false, fmt.Errorf("saved attention notice does not belong to this orchestrator")
+		}
+		if saved.Phase == "finished" && (saved.Outcome == "failed" || saved.Outcome == "delivery_unknown") {
+			return boundary, saved, false, fmt.Errorf("attention request %s %s: %s", saved.ID, saved.Outcome, domain.BoundCoordinationText(saved.ErrorMessage, 700))
+		}
+		if id != originalID || !legacyReviewNotice(saved) {
+			return boundary, saved, true, nil
+		}
+		hash := sha256.Sum256([]byte("actionable:" + originalID))
+		boundary = hex.EncodeToString(hash[:12])
+	}
 }
 
 func legacyReviewNotice(saved domain.CoordinationWork) bool {

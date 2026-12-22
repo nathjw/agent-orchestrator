@@ -177,11 +177,11 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 		return err
 	}
 	if !found || rec.ExecutionBlocked() || !selected.Check.OK() || selected.Check.HeadSHA != o.PR.HeadSHA || selected.Check.PRURL != pr.URL {
-		return domain.ErrTaskChanged
+		return ErrReactionDeferred
 	}
 	gate := PlanObservation(rec, pr)
 	if !gate.Deliver {
-		return domain.ErrTaskChanged
+		return ErrReactionDeferred
 	}
 	facts, err, _, _, _ := m.collectReactions(ctx, id, pr, gate, m.RecordedFeedbackReady)
 	if err != nil {
@@ -192,7 +192,7 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 		return err
 	}
 	if !found || tracked.SessionID != id || tracked.Merged || tracked.Closed || tracked.HeadSHA != facts.HeadSHA || facts.HeadSHA != o.PR.HeadSHA || tracked.CI != pr.CI || tracked.Mergeability != pr.Mergeability || tracked.Review != pr.Review {
-		return domain.ErrTaskChanged
+		return ErrReactionDeferred
 	}
 	state, err := m.recordedReactions(ctx, pr.URL)
 	if err != nil {
@@ -229,7 +229,9 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 		}
 		return nil
 	}
-	return domain.ErrTaskChanged
+	// Revalidation can remove a selected nudge before the guard is
+	// reached, for example when a dialog disables CI input.
+	return ErrReactionDeferred
 }
 
 func mirrorCompletion(id domain.SessionID, prs []domain.PullRequest, done bool) {

@@ -26,15 +26,18 @@ import (
 
 // ErrInvalid and ErrNotFound let the transport layer map failures to 422/404.
 // ErrConflict marks a trigger the caller asked to reject rather than reuse; the
-// two specific conflicts wrap it so the transport can name which one occurred.
+// specific conflicts wrap it so the transport can name which one occurred.
 var (
 	ErrInvalid  = errors.New("review: invalid input")
 	ErrNotFound = errors.New("review: not found")
 	ErrConflict = errors.New("review: conflict")
 
 	ErrReviewAlreadyRunning = fmt.Errorf("%w: review already running", ErrConflict)
-	ErrFeedbackOutstanding  = fmt.Errorf("%w: outstanding review feedback", ErrConflict)
-	ErrHeadAlreadyReviewed  = fmt.Errorf("%w: head already reviewed", ErrConflict)
+	// ErrAutoBatchChanged proves that the locked target set no longer
+	// matched the selection and no review runs were inserted.
+	ErrAutoBatchChanged    = fmt.Errorf("%w: automatic review targets changed", ErrConflict)
+	ErrFeedbackOutstanding = fmt.Errorf("%w: outstanding review feedback", ErrConflict)
+	ErrHeadAlreadyReviewed = fmt.Errorf("%w: head already reviewed", ErrConflict)
 	// ErrPROwnedElsewhere means a named PR belongs to another active session,
 	// which a review trigger never takes over.
 	ErrPROwnedElsewhere = fmt.Errorf("%w: pull request owned by another session", ErrConflict)
@@ -668,12 +671,12 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				continue
 			}
 			if batch.Heads[state.PRURL] != state.TargetSHA || state.TargetSHA == "" {
-				return TriggerResult{}, ErrInvalid
+				return TriggerResult{}, ErrAutoBatchChanged
 			}
 			count++
 		}
 		if count == 0 || count != len(batch.Heads) {
-			return TriggerResult{}, ErrInvalid
+			return TriggerResult{}, ErrAutoBatchChanged
 		}
 	}
 	now := e.clock()

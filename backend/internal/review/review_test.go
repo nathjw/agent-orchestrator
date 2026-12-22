@@ -3528,7 +3528,7 @@ func TestGroupBudgetDuringReviewerPreflight(t *testing.T) {
 }
 
 func TestWorkflowAutoBatch(t *testing.T) {
-	for _, scenario := range []string{"both", "missing", "advanced", "reconcile"} {
+	for _, scenario := range []string{"both", "missing", "advanced", "extra", "reconcile"} {
 		t.Run(scenario, func(t *testing.T) {
 			st := &fakeStore{}
 			prs := fakePRs{prs: []domain.PullRequest{{URL: "a", Number: 1, HeadSHA: "A"}, {URL: "b", Number: 1, HeadSHA: "A"}}}
@@ -3539,6 +3539,8 @@ func TestWorkflowAutoBatch(t *testing.T) {
 				delete(batch.Heads, "b")
 			case "advanced":
 				batch.Heads["b"] = "B"
+			case "extra":
+				batch.Heads["c"] = "C"
 			case "reconcile":
 				batch.ReconcileOnly = true
 			}
@@ -3549,6 +3551,8 @@ func TestWorkflowAutoBatch(t *testing.T) {
 				}
 			} else if len(st.runs) != 0 || result.Created {
 				t.Fatal("unexpected run", st.runs)
+			} else if scenario != "reconcile" && !errors.Is(err, ErrAutoBatchChanged) {
+				t.Fatal("expected pre-insert refusal", err)
 			}
 		})
 	}

@@ -28,8 +28,9 @@ func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
 	if p.State == "needs_attention" && p.Boundary != "" {
 		check.State = workflow.Ready
 		check.Reason = p.Reason
+		check.Evidence = p.Boundary
 	}
-	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
+	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, item.OrchestratorID, p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
 }
 
 // ErrNoticeNotScheduled indicates that no coordination input was attempted.
@@ -49,11 +50,33 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	err = r.NotifyAttention(ctx, item, progress)
 	if errors.Is(err, errRecoveryPending) {
 		// A persisted queue input is the receipt for notification scheduling.
-		if w, ok, e := r.Work(ctx, "queue-attention-"+item.ID+"-"+progress.Boundary); e == nil && ok && w.TargetSessionID == item.OrchestratorID {
+		if r.AttentionScheduled(ctx, item, progress.Boundary) {
 			return nil
 		}
 	}
 	return err
+}
+
+// AttentionScheduled reads only the durable scheduling receipt. A saved
+// notice is not evidence that the orchestrator has processed it.
+func (r SessionRuntime) AttentionScheduled(ctx context.Context, item domain.WorkQueueItem, boundary string) bool {
+	_, w, found, err := r.attentionRequest(ctx, item, boundary)
+	if err != nil || !found || legacyReviewNotice(w) {
+		return false
+	}
+	id, ok := domain.WorkQueueAttentionItem(w)
+	if !ok || id != item.ID {
+		return false
+	}
+	if m := w.MessageMetadata; m != nil {
+		if m.Subject != nil && m.Subject.SessionID != item.LeadSessionID {
+			return false
+		}
+		if m.Recipient != nil && m.Recipient.SessionID != item.OrchestratorID {
+			return false
+		}
+	}
+	return true
 }
 
 func (r SessionRuntime) queueCurrent(ctx context.Context, item domain.WorkQueueItem, generation int64) error {

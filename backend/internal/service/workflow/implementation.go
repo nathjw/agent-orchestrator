@@ -201,7 +201,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 			batch.Heads[t.URL] = t.SHA
 		}
 		out, err := a.Review.TriggerBatch(ctx, c.Root, s.Harness, batch)
-		if errors.Is(err, core.ErrFeedbackOutstanding) {
+		if errors.Is(err, core.ErrFeedbackOutstanding) || errors.Is(err, core.ErrAutoBatchChanged) {
 			return Result{NotAccepted: true, Failure: err.Error()}
 		}
 		if err == nil && out.SkipReason != "" && !batch.ReconcileOnly {
@@ -253,6 +253,13 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 			return result(e.Key, ErrStale)
 		}
 		_, err = a.Sessions.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: c.Root, RequestID: e.Key, ExpectedRevision: task.Revision, Command: domain.TaskComplete, Reason: "prs_settled"})
+		// Admission and commit can report the same refusal. Only the
+		// absence of a durable operation allows a new completion request.
+		if errors.Is(err, domain.ErrTaskUnsettled) || errors.Is(err, domain.ErrTaskDeliveryUnaccepted) || errors.Is(err, domain.ErrTaskChanged) || errors.Is(err, domain.ErrTaskOperationActive) {
+			if _, found, lookupErr := a.Coordinator.Store.GetTaskOperationByRequest(ctx, e.Key); lookupErr == nil && !found {
+				return Result{NotAccepted: true, Failure: err.Error()}
+			}
+		}
 		return result(e.Key, err)
 	default:
 		return a.panel(ctx, c, b)
@@ -323,7 +330,15 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	db := a.Coordinator.Store
-	if c.Effect.Name == "ao.merge" || c.Effect.Name == "ao.requestNativeReview" {
+	switch c.Effect.Name {
+	case "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor":
+		run, err := a.inspectionRun(ctx, c)
+		if err != nil {
+			return Result{Unknown: true}
+		}
+		if c.Effect.Name == "ao.notifySupervisor" {
+			return a.inspectSupervisor(ctx, c, run.Item)
+		}
 		return a.inspectTargets(ctx, c)
 	}
 	if c.Effect.Final {
@@ -359,14 +374,13 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	return Result{Unknown: true}
 }
 
-// Observing a merge or a running review can retire the original subjects.
-// Prove the receipt against the immutable request even after dispatch
-// authority has ended.
-func (a *Implementation) inspectTargets(ctx context.Context, c Claim) Result {
-	db := a.Coordinator.Store
-	heads := map[string]string{}
-	err := db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
-		run, err := q.GetWorkflowRun(ctx, c.ID)
+// Verify the immutable request even after dispatch authority has ended.
+// Inspection can confirm an existing receipt but cannot schedule new work.
+func (a *Implementation) inspectionRun(ctx context.Context, c Claim) (gen.WorkflowRun, error) {
+	var run gen.WorkflowRun
+	err := a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
+		var err error
+		run, err = q.GetWorkflowRun(ctx, c.ID)
 		if err != nil {
 			return err
 		}
@@ -381,18 +395,44 @@ func (a *Implementation) inspectTargets(ctx context.Context, c Claim) Result {
 		if err != nil || !reflect.DeepEqual(e, c.Effect) {
 			return ErrStale
 		}
-		for _, sub := range e.Subjects {
-			if target, ok := strings.CutPrefix(sub.Scope, "pr/"); ok {
-				if heads[target] != "" || target == "" || sub.Identity == "" {
-					return ErrStale
-				}
-				heads[target] = sub.Identity
-			}
-		}
 		return nil
 	})
-	if err != nil {
+	return run, err
+}
+
+func (a *Implementation) inspectSupervisor(ctx context.Context, c Claim, itemID string) Result {
+	db := a.Coordinator.Store
+	item, found, err := db.GetWorkQueueItem(ctx, itemID)
+	if err != nil || !found || item.ID != itemID || item.LeadSessionID != c.Root || item.OrchestratorID == "" {
 		return Result{Unknown: true}
+	}
+	// Match the original item revision and recipient even if the queue has
+	// advanced while the notification was in flight.
+	boundary := c.Effect.SourceEvidence
+	for _, sub := range c.Effect.Subjects {
+		if sub.Scope != "item" || sub.Identity != itemID {
+			continue
+		}
+		item.Revision = sub.Version
+		f := workqueue.AttentionEvidence(item, workqueue.Progress{Boundary: boundary})
+		runtime := workqueue.SessionRuntime{Store: db}
+		if f.Key() == c.Effect.Occurrence && runtime.AttentionScheduled(ctx, item, boundary) {
+			return result(c.Effect.Key, nil)
+		}
+	}
+	return Result{Unknown: true}
+}
+
+func (a *Implementation) inspectTargets(ctx context.Context, c Claim) Result {
+	db := a.Coordinator.Store
+	heads := map[string]string{}
+	for _, sub := range c.Effect.Subjects {
+		if target, ok := strings.CutPrefix(sub.Scope, "pr/"); ok {
+			if heads[target] != "" || target == "" || sub.Identity == "" {
+				return Result{Unknown: true}
+			}
+			heads[target] = sub.Identity
+		}
 	}
 	if c.Effect.Name == "ao.requestNativeReview" {
 		if batch := c.Effect.SourceEvidence; batch != "" && len(heads) == 0 {

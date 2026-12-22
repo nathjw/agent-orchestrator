@@ -27,7 +27,7 @@ These commands do not start a daemon, review a real PR or submit a merge.
 ```sh
 export AO_DATA_DIR="$(mktemp -d)"
 go test -count=1 ./internal/workflow/... ./internal/service/workflow ./internal/taskworkflow ./internal/autoreview
-go test -count=1 ./internal/{lifecycle,review,observe/scm,service/{review,pr,workqueue,coordination,session},session_manager} -run 'Implementation|WorkflowAutoBatch|Parity|HeadChangedBetweenReads|AutoTrigger|AutoMerge|ReviewBatch|Panel|Publication|Feedback|PRObservation|TerminalReconciliation|LifecycleAcknowledg|QueueStopDuringSpawn|ChatSpawnPersistsResolvedEffort|CompleteSettledTasks|ClaimPR|ActionServiceMerge|GuardStack|MergeStack|Supervision|Ownership|QueueAttention|Nudge'
+go test -count=1 ./internal/{lifecycle,review,observe/scm,service/{review,pr,workqueue,coordination,session},session_manager} -run 'Implementation|WorkflowAutoBatch|Parity|HeadChangedBetweenReads|AutoTrigger|AutoMerge|ReviewBatch|Panel|Publication|Feedback|PRObservation|TerminalReconciliation|LifecycleAcknowledg|QueueStopDuringSpawn|ChatSpawnPersistsResolvedEffort|CompleteSettledTasks|ClaimPR|ActionServiceMerge|GuardStack|MergeStack|Supervision|Ownership|Attention|Nudge'
 go build ./... && go vet ./...
 ```
 
@@ -40,6 +40,8 @@ go build ./... && go vet ./...
 | `TestImplementationNativeBatch`, `TestImplementationNativePanelWithoutNewTargets`, `TestImplementationDurableSCM` | Same PR number in two repositories, supporting reports before primary synthesis, simultaneous CI and conflict, rerun and terminal invalidation |
 | `TestImplementationMergeConsent`, `TestImplementationSupervisorResumed` | Same-head consent changes for both owners and withdrawal of an obsolete attention notice |
 | `TestImplementationOverlappingFeedback`, `TestImplementationNativePanelRecovery` | A deferred receipt followed by a larger batch, and recovery after synthesis with no new targets |
+| `TestImplementationCompletionAdmission`, `TestImplementationDirectProjectMember` | Outstanding coordination work, admitted shutdown recovery and project child activity |
+| `TestImplementationCIAfterDialog`, `TestImplementationReviewHeadAdvanced`, `TestImplementationSupervisorReceipt` | Dialogs after CI selection, a locked review read of a replacement head and restart after scheduling a queue notice |
 | `TestImplementationMergeOne`, `TestImplementationQueueMergeOne`, `TestImplementationVerifiedOffer`, `TestImplementationSettlement` | Late revocation at the callback, one verified receipt, independent lifecycle shutdown |
 
 ## Wiring for increment 05
@@ -72,7 +74,8 @@ go build ./... && go vet ./...
    collection failure. Re-read on stale version. Refresh guarded facts after
    receipts and after policy, generation or hold changes. Include current
    delivery evidence with consent changes even when all heads are unchanged.
-   Refresh progress after a supervisor notice is declined. Schedule the
+   Refresh progress after a supervisor notice is declined. Direct delivery
+   must read members from the root session's project. Schedule the
    sampled review due time and reconcile on startup and missed wakes.
 4. Use `CaptureSCM` after persisting the observation. It owns no SCM hash.
    Keep publication verification (`ReviewFeedbackReady`) in the specialist
@@ -92,6 +95,10 @@ go build ./... && go vet ./...
    A reconciliation with no new targets pins the existing panel batch in
    `Effect.SourceEvidence`. Verify the primary's recorded synthesis or
    completion. The dispatch claim alone cannot confirm delivery.
+   For a supervisor notice, inspect the pinned boundary, queue item and
+   recipient using `SessionRuntime.AttentionScheduled`. Scheduling does
+   not prove receipt by the orchestrator. For task shutdown, look up the
+   request and resume any admitted operation by ID.
    For proven pre-dispatch refusals, refresh the fact before retrying.
    Observe again when the caller input gate opens. Only a pending queue
    brief may retry on its bound request. Inspect dispatching Chat work by
