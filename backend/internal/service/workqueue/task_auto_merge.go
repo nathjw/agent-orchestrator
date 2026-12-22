@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // TaskMergeStore persists direct-task merge policy and reconciliation observations.
@@ -164,21 +165,22 @@ func (s *TaskMergeService) memberReady(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return err
 	}
-	if current.ID != rec.ID || current.StatusReadiness != "ready" {
+	if !workflow.DirectRuntime(rec.ID, current.ID, current.StatusReadiness).OK() {
 		return fmt.Errorf("waiting for runtime ownership verification for %s", rec.ID)
 	}
 	return mergeMemberActivity(current.SessionRecord)
 }
 func mergeMemberActivity(rec domain.SessionRecord) error {
-	// Stop/ExitAgent records an exited controller without terminating its session.
-	// Idle Chat hibernation keeps ActivityIdle and is deliberately eligible.
-	if rec.IsTerminated || rec.ExecutionBlocked() || rec.Activity.State == domain.ActivityExited {
-		return fmt.Errorf("%w: agent %s is stopped, locked, archived or held; resume it before merging", errTaskMergeHeld, rec.ID)
+	check := workflow.DirectMember(rec)
+	if check.OK() {
+		return nil
 	}
-	if rec.Metadata.ConversationCheckpointUnsettled || rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput {
+	switch check.Reason {
+	case "member_stopped":
+		return fmt.Errorf("%w: agent %s is stopped, locked, archived or held; resume it before merging", errTaskMergeHeld, rec.ID)
+	default:
 		return fmt.Errorf("waiting for agent %s to settle", rec.ID)
 	}
-	return nil
 }
 
 func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge) (domain.Session, error) {
@@ -189,30 +191,27 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 	if err != nil {
 		return domain.Session{}, err
 	}
-	i := domain.WorkQueueItem{ProjectID: rec.ProjectID, LeadSessionID: rec.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	i := domain.WorkQueueItem{ProjectID: rec.ProjectID, LeadSessionID: rec.ID, Revision: p.Revision, Settings: domain.WorkQueueSettings{AutoMerge: true}}
 	ready, err := s.Runtime.MergeReady(ctx, i)
 	if err != nil {
 		return domain.Session{}, err
-	}
-	if !ready {
-		task, e := s.Runtime.Sessions.Get(ctx, rec.ID)
-		if e != nil {
-			return task, e
-		}
-		if len(task.PRs) == 0 {
-			return task, errors.New("waiting for a tracked PR")
-		}
-		if task.DisplayStatus != "" {
-			return task, fmt.Errorf("waiting for merge guards: %s", task.DisplayStatus)
-		}
-		return task, errors.New("waiting for settled task work, current-head review and passing checks")
 	}
 	task, err := s.Runtime.Sessions.Get(ctx, rec.ID)
 	if err != nil {
 		return task, err
 	}
-	if task.StatusReadiness != "" && task.StatusReadiness != "ready" {
-		return task, errors.New("waiting for runtime ownership verification")
+	check := workflow.DirectAdmission(ready, task)
+	if !check.OK() {
+		switch check.Reason {
+		case "no_pr":
+			return task, errors.New("waiting for a tracked PR")
+		case "display_status":
+			return task, fmt.Errorf("waiting for merge guards: %s", task.DisplayStatus)
+		case "runtime_unverified":
+			return task, errors.New("waiting for runtime ownership verification")
+		default:
+			return task, errors.New("waiting for settled task work, current-head review and passing checks")
+		}
 	}
 	if _, err := s.executionReady(ctx, p); err != nil {
 		return task, err
@@ -222,7 +221,7 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 	if err != nil {
 		return task, err
 	}
-	if !current.Enabled || current.Owner != "task" || current.Revision != p.Revision {
+	if !workflow.Consent(p.Revision, current).OK() {
 		return task, errors.New("auto merge was disabled or its policy owner changed")
 	}
 	return task, nil
@@ -232,7 +231,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	if err != nil {
 		return "", "", err
 	}
-	if current.Owner != "task" || !current.Enabled || current.Revision != p.Revision {
+	if !workflow.Consent(p.Revision, current).OK() {
 		return "blocked", "Managed by the work queue or setting changed", nil
 	}
 	// Completion is an observation of tracked PR facts, not admission to new
@@ -241,7 +240,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	if err != nil {
 		return "", "", err
 	}
-	if allPRsMerged(task.PRs) {
+	if workflow.AllMerged(task.PRs) {
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
 	}
 	// Any unmerged PR (including a later follow-up) still needs every guard.
@@ -252,7 +251,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 		}
 		return "pending", err.Error(), nil
 	}
-	if allPRsMerged(task.PRs) {
+	if workflow.AllMerged(task.PRs) {
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
 	}
 	if s.Runtime.Merger == nil {
@@ -260,7 +259,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	}
 	reason := "Waiting for provider requirements and stack ordering"
 	for _, pr := range task.PRs {
-		if pr.Merged {
+		if !workflow.MergeEligibility(pr, current.Enabled).OK() {
 			continue
 		}
 		guard := func(ctx context.Context) error {
@@ -298,7 +297,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	if err != nil {
 		return "", "", err
 	}
-	if allPRsMerged(task.PRs) {
+	if workflow.AllMerged(task.PRs) {
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
 	}
 	return "pending", reason, nil
