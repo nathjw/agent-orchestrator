@@ -28,7 +28,7 @@ JOIN task_workflows t ON t.task_id=r.root AND t.epoch=r.epoch WHERE r.id=?;
 -- name: AdvanceWorkflowRun :execrows
 UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?,
  generation=?,item_revision=?
-WHERE id=? AND revision=? AND active=1 AND policy=sqlc.arg(expected_policy);
+WHERE id=? AND revision=? AND active=sqlc.arg(expected_active) AND policy=sqlc.arg(expected_policy);
 
 -- name: RecordWorkflowStep :exec
 INSERT INTO workflow_history(run_id,revision,source,recorded,policy,evidence,transitions,waits) VALUES(?,?,?,?,?,?,?,?);
@@ -80,8 +80,8 @@ INSERT INTO workflow_signals(run_id,signal_key,name,revision,evidence,offered) V
 -- name: WorkflowSignals :many
 SELECT * FROM workflow_signals WHERE run_id=? ORDER BY revision,rowid;
 
--- name: ExpireWorkflowOffer :exec
-UPDATE workflow_signals SET offered=0 WHERE run_id=? AND signal_key=? AND receipt='';
+-- name: SetWorkflowOffer :exec
+UPDATE workflow_signals SET offered=? WHERE run_id=? AND signal_key=? AND receipt='';
 
 -- name: ConsumeWorkflowOffer :execrows
 UPDATE workflow_signals SET receipt=sqlc.arg(receipt),offered=0 WHERE run_id=(
@@ -117,7 +117,14 @@ SELECT * FROM workflow_pins WHERE run_id=? AND ref=?;
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
  (r.blocked=1 OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
  AND c.status IN ('claimed','checking','inspection','pending','gate')
- AND NOT (c.final=1 AND c.superseded=0 AND c.status='claimed' AND c.effect_key=sqlc.arg(request_id)))));
+ -- After admission the task operation retains ownership while the
+ -- receiver is inspected. An inspection alone cannot admit a new operation.
+ AND NOT (c.final=1 AND c.superseded=0 AND c.effect_key=sqlc.arg(request_id)
+  AND (c.status='claimed' OR (c.status IN ('checking','inspection') AND EXISTS(
+   SELECT 1 FROM task_operations op WHERE op.task_id=r.root AND op.epoch=r.epoch
+    AND op.command='complete' AND op.request_id=c.effect_key
+    AND op.phase NOT IN ('succeeded','failed','cancelled')
+  )))))));
 
 -- name: WorkflowExecutionLocked :one
 SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND

@@ -55,9 +55,11 @@ type RecordedInput struct {
 	Stop, Hold    string
 	// A policy or admission change requires newly observed settlement evidence.
 	RefreshSettlement bool
-	Subjects          []Subject
-	Facts             []Fact
-	Responses         []Response
+	// A closed invocation can only recheck a previously emitted proof.
+	RecheckOffer bool
+	Subjects     []Subject
+	Facts        []Fact
+	Responses    []Response
 }
 type observation struct {
 	Fact
@@ -199,7 +201,13 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 // state are immutable. A yielded continuation uses the same sequence and clock.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	r := round{Decision: Decision{State: state}, plan: p, budget: 64}
-	if state.Outcome != "" {
+	if in.RecheckOffer {
+		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
+			in.Hold != "" || in.Stop != "" || !r.current(in.Subjects) || !state.Facts[in.Facts[0].Key()].HasValue {
+			r.wait("$", "invalid_offer_recheck", "")
+			return r.Decision
+		}
+	} else if state.Outcome != "" {
 		r.Late = slices.Clone(in.Responses)
 		return r.Decision
 	}
@@ -234,6 +242,12 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 		if err := r.observe(in); err != nil {
 			return Decision{State: state, Waits: []Transition{{Path: "$", Reason: err.Error()}}}
 		}
+	}
+	if in.RecheckOffer {
+		// observe checked the immutable occurrence and its typed payload.
+		// Never run steps or reopen subscriptions after the return.
+		r.change("$", "offer_rechecked", in.Facts[0].Key())
+		return r.Decision
 	}
 	if s.Hold != "" {
 		r.wait("$", s.Hold, "")

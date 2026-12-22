@@ -15,7 +15,7 @@ import (
 const advanceWorkflowRun = `-- name: AdvanceWorkflowRun :execrows
 UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?,
  generation=?,item_revision=?
-WHERE id=? AND revision=? AND active=1 AND policy=?11
+WHERE id=? AND revision=? AND active=?11 AND policy=?12
 `
 
 type AdvanceWorkflowRunParams struct {
@@ -29,6 +29,7 @@ type AdvanceWorkflowRunParams struct {
 	ItemRevision   int64
 	ID             string
 	Revision       int64
+	ExpectedActive bool
 	ExpectedPolicy int64
 }
 
@@ -44,6 +45,7 @@ func (q *Queries) AdvanceWorkflowRun(ctx context.Context, arg AdvanceWorkflowRun
 		arg.ItemRevision,
 		arg.ID,
 		arg.Revision,
+		arg.ExpectedActive,
 		arg.ExpectedPolicy,
 	)
 	if err != nil {
@@ -203,20 +205,6 @@ func (q *Queries) CurrentWorkflowRun(ctx context.Context, id string) (WorkflowRu
 		&i.Checkpoint,
 	)
 	return i, err
-}
-
-const expireWorkflowOffer = `-- name: ExpireWorkflowOffer :exec
-UPDATE workflow_signals SET offered=0 WHERE run_id=? AND signal_key=? AND receipt=''
-`
-
-type ExpireWorkflowOfferParams struct {
-	RunID     string
-	SignalKey string
-}
-
-func (q *Queries) ExpireWorkflowOffer(ctx context.Context, arg ExpireWorkflowOfferParams) error {
-	_, err := q.db.ExecContext(ctx, expireWorkflowOffer, arg.RunID, arg.SignalKey)
-	return err
 }
 
 const getWorkflowRun = `-- name: GetWorkflowRun :one
@@ -489,6 +477,21 @@ func (q *Queries) SaveWorkflowSnapshot(ctx context.Context, arg SaveWorkflowSnap
 	return err
 }
 
+const setWorkflowOffer = `-- name: SetWorkflowOffer :exec
+UPDATE workflow_signals SET offered=? WHERE run_id=? AND signal_key=? AND receipt=''
+`
+
+type SetWorkflowOfferParams struct {
+	Offered   bool
+	RunID     string
+	SignalKey string
+}
+
+func (q *Queries) SetWorkflowOffer(ctx context.Context, arg SetWorkflowOfferParams) error {
+	_, err := q.db.ExecContext(ctx, setWorkflowOffer, arg.Offered, arg.RunID, arg.SignalKey)
+	return err
+}
+
 const settleWorkflowCommand = `-- name: SettleWorkflowCommand :execrows
 UPDATE workflow_commands SET status=?1,decision_id=?2,receipt=?3,expires=0
 WHERE effect_key=?4 AND generation=?5 AND status=?6
@@ -641,7 +644,14 @@ const workflowObligations = `-- name: WorkflowObligations :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=?1 AND
  (r.blocked=1 OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
  AND c.status IN ('claimed','checking','inspection','pending','gate')
- AND NOT (c.final=1 AND c.superseded=0 AND c.status='claimed' AND c.effect_key=?2))))
+ -- After admission the task operation retains ownership while the
+ -- receiver is inspected. An inspection alone cannot admit a new operation.
+ AND NOT (c.final=1 AND c.superseded=0 AND c.effect_key=?2
+  AND (c.status='claimed' OR (c.status IN ('checking','inspection') AND EXISTS(
+   SELECT 1 FROM task_operations op WHERE op.task_id=r.root AND op.epoch=r.epoch
+    AND op.command='complete' AND op.request_id=c.effect_key
+    AND op.phase NOT IN ('succeeded','failed','cancelled')
+  )))))))
 `
 
 type WorkflowObligationsParams struct {

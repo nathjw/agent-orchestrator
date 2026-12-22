@@ -666,7 +666,7 @@ func (h *harness) deliver(key string) {
 	}
 }
 func TestRecoveryConcurrentDeliveryAndCompletion(t *testing.T) {
-	for _, order := range []string{"delivery first", "completion first"} {
+	for _, order := range []string{"delivery first", "completion first", "queue restart after completion"} {
 		t.Run(order, func(t *testing.T) {
 			h := fixture(t, implementation, true)
 			h.start()
@@ -680,7 +680,7 @@ func TestRecoveryConcurrentDeliveryAndCompletion(t *testing.T) {
 				h.deliver(key)
 			}
 			c := h.claim("ao.requestCompletion")
-			if order == "completion first" && !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, h.deliveryItem(), key), domain.ErrWorkQueueConflict) {
+			if order != "delivery first" && !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, h.deliveryItem(), key), domain.ErrWorkQueueConflict) {
 				t.Fatal("delivered during an unresolved claim")
 			}
 			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
@@ -692,7 +692,39 @@ func TestRecoveryConcurrentDeliveryAndCompletion(t *testing.T) {
 			must(t, h.finish(h.ctx, c, Result{Value: ref("Receipt", "closed")}))
 			h.observe(fact("taskCompleted", "Settlement", 1))
 			h.restart()
-			if order == "completion first" {
+			if order == "queue restart after completion" {
+				q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
+				must(t, err)
+				q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, false, "ready", h.now)
+				must(t, err)
+				q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+				must(t, err)
+				item := h.deliveryItem()
+				if !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, item, key), domain.ErrWorkQueueConflict) {
+					t.Fatal("outdated binding delivered")
+				}
+				refresh := fact("readyForHuman", "ReadyProof", 1)
+				refresh.Source = "confirm after queue restart"
+				refresh.RefreshQueue = &QueueBinding{Generation: q.Generation, ItemRevision: item.Revision}
+				v := h.view().Version
+				forged := fact("readyForHuman", "ReadyProof", 1)
+				forged.Facts[0].Value = ref("ReadyProof", "replacement")
+				for _, invalid := range []Observation{{}, forged, fact("taskCompleted", "Settlement", 1), fact("readyForHuman", "ReadyProof", 2)} {
+					invalid.Source = refresh.Source
+					invalid.RefreshQueue = refresh.RefreshQueue
+					if err := h.Observe(h.ctx, h.id, v, invalid); err == nil || h.view().Version != v {
+						t.Fatal("invalid proof updated completed run", err)
+					}
+				}
+				must(t, h.Observe(h.ctx, h.id, v, refresh))
+				h.restart()
+				must(t, h.Observe(h.ctx, h.id, v, refresh))
+				h.idle()
+				if err := h.Observe(h.ctx, h.id, h.view().Version, fact("ciFailure", "CIFailure", 1)); err == nil {
+					t.Fatal("reopened handler after completion")
+				}
+			}
+			if order != "delivery first" {
 				h.deliver(key)
 			}
 			v := h.view()
@@ -774,4 +806,100 @@ func TestRecoveryQueueRefresh(t *testing.T) {
 	h.deliver(h.view().Signals[1].SignalKey)
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
+}
+
+func TestRecoveryOfferAvailability(t *testing.T) {
+	h := fixture(t, implementation, true)
+	h.start()
+	h.observe(fact("readyForHuman", "ReadyProof", 1))
+	must(t, h.Sweep(h.ctx, nil))
+	key := h.view().Signals[0].SignalKey
+	unavailable := fact("readyForHuman", "ReadyProof", 1)
+	unavailable.Source = "outage"
+	unavailable.Facts[0].Check = flow.Check{State: flow.Unknown, Reason: "provider unavailable"}
+	unavailable.Facts[0].Value = nil
+	h.observe(unavailable)
+	if !errors.Is(h.Store.DeliverWorkflowOffer(h.ctx, h.deliveryItem(), key), domain.ErrWorkQueueConflict) {
+		t.Fatal("delivered during outage")
+	}
+	h.restart()
+	h.observe(Observation{Source: "policy", NextPolicy: 2})
+	if h.view().Signals[0].Offered {
+		t.Fatal("policy change revived stale proof")
+	}
+	fresh := fact("readyForHuman", "ReadyProof", 1)
+	fresh.Source = "recovered"
+	h.observe(fresh)
+	h.deliver(key)
+	recovered := h.view().Signals[0].Receipt
+	fresh.Source = "again"
+	h.observe(fresh)
+	v := h.view()
+	if recovered == "" || len(v.Signals) != 1 || v.Signals[0].Receipt != recovered || v.Signals[0].Offered {
+		t.Fatal("reopened consumed proof")
+	}
+	_, err := h.Replay(h.ctx, h.id)
+	must(t, err)
+}
+
+func TestRecoveryInspectBeforeLifecycleResume(t *testing.T) {
+	for _, status := range []string{"checking", "inspection"} {
+		t.Run(status, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			h.start()
+			h.observe(fact("completionCandidate", "CompletionCandidate", 1))
+			claim := h.claim("ao.requestCompletion")
+			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			op, _, err := h.Store.BeginTaskOperation(h.ctx, h.id.Root, claim.Effect.Key, domain.TaskComplete, "accepted", task.Revision, h.now)
+			must(t, err)
+			h.restart()
+			h.now = h.now.Add(lease)
+			resume := func() {
+				if !errors.Is(h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, "another"), domain.ErrTaskUnsettled) {
+					t.Fatal("other request exempted")
+				}
+				task, err := taskworkflow.New(h.Store, stopEffects{h: h}).Resume(h.ctx, op.ID)
+				must(t, err)
+				if task.Lifecycle != domain.TaskCompleted {
+					t.Fatal(task.Lifecycle)
+				}
+			}
+			must(t, h.Sweep(h.ctx, fake{inspect: func(c Claim) Result {
+				if c.Effect.Key != claim.Effect.Key {
+					t.Fatal("wrong inspection")
+				}
+				if status == "checking" {
+					resume()
+				}
+				return Result{Unknown: true}
+			}}))
+			if h.view().Commands[0].Status != "inspection" {
+				t.Fatal("unresolved command lost")
+			}
+			if status == "inspection" {
+				resume()
+			}
+			must(t, h.Reconcile(h.ctx, h.id, claim.Effect.Key, fake{inspect: func(Claim) Result { return Result{Value: ref("Receipt", "confirmed")} }}))
+			h.observe(fact("taskCompleted", "Settlement", 1))
+			if h.view().State.Outcome != "success" {
+				t.Fatal("workflow did not settle")
+			}
+		})
+	}
+}
+
+func TestRecoveryInspectionCannotAdmitCompletion(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	h.observe(fact("completionCandidate", "CompletionCandidate", 1))
+	claim := h.claim("ao.requestCompletion")
+	h.now = h.now.Add(lease)
+	must(t, h.Sweep(h.ctx, fake{inspect: func(Claim) Result { return Result{Unknown: true} }}))
+	task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+	must(t, err)
+	_, _, err = h.Store.BeginTaskOperation(h.ctx, h.id.Root, claim.Effect.Key, domain.TaskComplete, "accepted", task.Revision, h.now)
+	if !errors.Is(err, domain.ErrTaskUnsettled) {
+		t.Fatal("inspection admitted a new completion", err)
+	}
 }

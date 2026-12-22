@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -27,6 +29,31 @@ func AdmitWorkflow(ctx context.Context, q *gen.Queries, id domain.SessionID) err
 	if err := requireTaskExecution(ctx, q, id); err != nil {
 		return err
 	}
+	return checkWorkflowLock(ctx, q, id)
+}
+
+// AdmitCompletedDelivery permits evidence refresh only. The run remains
+// closed to dispatch and the queue still rechecks admission at consumption.
+func AdmitCompletedDelivery(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	task, err := q.GetTaskWorkflow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if task.Lifecycle != string(domain.TaskCompleted) {
+		return domain.ErrTaskExecutionClosed
+	}
+	if _, err = q.GetActiveTaskOperation(ctx, task.TaskID); err == nil {
+		return domain.ErrTaskOperationActive
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err = requireBudgetOpen(ctx, q, id); err != nil {
+		return err
+	}
+	return checkWorkflowLock(ctx, q, id)
+}
+
+func checkWorkflowLock(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
 	locked, err := q.WorkflowExecutionLocked(ctx, id)
 	if err != nil {
 		return err

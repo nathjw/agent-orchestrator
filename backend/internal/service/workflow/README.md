@@ -63,9 +63,18 @@ change-log notifications. The pure golden trace remains in
   queue readiness checks may the queue call `Store.DeliverWorkflowOffer`
   with the updated item and that key. A current offer can be consumed before
   the final claim or after confirmed completion. An unresolved claim blocks
-  delivery. See `TestRecoveryConcurrentDeliveryAndCompletion`.
+  delivery. If the queue generation changes after successful completion,
+  submit `RefreshQueue` with one fresh check of the original emitted fact
+  under a new source ID. This updates only delivery evidence and the queue
+  binding. The completed run cannot start steps or accept a different proof.
+  A temporary outage also requires a fresh check before an unconsumed offer
+  is available again. See `TestRecoveryConcurrentDeliveryAndCompletion` and
+  `TestRecoveryOfferAvailability`.
   Lifecycle requests use the claimed final
-  effect key as `taskworkflow.Request.RequestID`. Keep these calls on the
+  effect key as `taskworkflow.Request.RequestID`. An already admitted
+  operation can resume during inspection of that key. Inspection alone
+  cannot start completion. See `TestRecoveryInspectBeforeLifecycleResume`.
+  Keep these calls on the
   scratch store during shadow comparison.
 
 The checkpoint and input journal are private, trusted Go data. The snapshot

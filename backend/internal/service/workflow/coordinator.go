@@ -150,7 +150,7 @@ func (c *Coordinator) Observe(ctx context.Context, id Run, v Version, o Observat
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if version(r) != v || !r.Active || r.Continuation && o.Stop == "" {
+		if version(r) != v || r.Continuation && o.Stop == "" {
 			return ErrStale
 		}
 		s, err := checkpoint(r)
@@ -161,11 +161,18 @@ func (c *Coordinator) Observe(ctx context.Context, id Run, v Version, o Observat
 		if err != nil {
 			return err
 		}
-		if binding := o.RefreshQueue; binding != nil {
-			if r.Item == "" || o.Stop != "" || o.Hold != "" || (r.Generation == binding.Generation && r.ItemRevision == binding.ItemRevision) {
+		if !r.Active || o.RefreshQueue != nil {
+			if r.Item == "" || o.Stop != "" || o.Hold != "" {
 				return ErrStale
 			}
-			if err := store.AdmitWorkflow(ctx, q, id.Root); err != nil {
+			if !r.Active {
+				if s.Outcome != "success" || len(o.Facts) != 1 || len(o.Pins) != 0 {
+					return ErrStale
+				}
+				if err := store.AdmitCompletedDelivery(ctx, q, id.Root); err != nil {
+					return err
+				}
+			} else if err := store.AdmitWorkflow(ctx, q, id.Root); err != nil {
 				return err
 			}
 			name, proofType := p.GuardedSignal()
@@ -176,7 +183,12 @@ func (c *Coordinator) Observe(ctx context.Context, id Run, v Version, o Observat
 				return err
 			}
 			// Persist the new binding only with the decision that fences old proofs.
-			r.Generation, r.ItemRevision = binding.Generation, binding.ItemRevision
+			if binding := o.RefreshQueue; binding != nil {
+				if r.Generation == binding.Generation && r.ItemRevision == binding.ItemRevision {
+					return ErrStale
+				}
+				r.Generation, r.ItemRevision = binding.Generation, binding.ItemRevision
+			}
 			if err := admitQueue(ctx, q, r); err != nil {
 				return err
 			}
@@ -193,6 +205,7 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 		policy = o.NextPolicy
 	}
 	in := flow.RecordedInput{
+		RecheckOffer:      !r.Active,
 		RefreshSettlement: o.RefreshQueue != nil || policy != r.Policy,
 		Sequence:          s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop,
 		Subjects: o.Subjects, Facts: o.Facts, Responses: responses,
@@ -283,9 +296,9 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 		return err
 	}
 	n, err := q.AdvanceWorkflowRun(ctx, gen.AdvanceWorkflowRunParams{
-		ID: r.ID, Revision: r.Revision, ExpectedPolicy: r.Policy, Policy: policy,
+		ID: r.ID, Revision: r.Revision, ExpectedActive: r.Active, ExpectedPolicy: r.Policy, Policy: policy,
 		Generation: r.Generation, ItemRevision: r.ItemRevision,
-		Checkpoint: state, Deadline: deadline, Blocked: blocked, Active: next.Outcome == "", Continuation: d.Yield,
+		Checkpoint: state, Deadline: deadline, Blocked: blocked, Active: r.Active && next.Outcome == "", Continuation: d.Yield,
 	})
 	if err != nil {
 		return err
@@ -313,8 +326,18 @@ func signals(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, d flow.Deci
 	if err != nil {
 		return err
 	}
+	// The receipt belongs to the entire queue cycle. Never rearm any
+	// signal after consumption, even if the workflow continues to monitor.
+	delivered := false
 	for _, row := range all {
-		if !row.Offered {
+		if row.Receipt != "" {
+			delivered = true
+			break
+		}
+	}
+	rechecked := false
+	for _, row := range all {
+		if row.Receipt != "" || row.Name != r.Contract {
 			continue
 		}
 		var sig flow.Signal
@@ -327,11 +350,22 @@ func signals(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, d flow.Deci
 				ok = false
 			}
 		}
-		if !ok || !obs.Check.OK() || sig.Sequence <= d.State.OfferBarrier || d.State.Outcome == "stopped" {
-			if err = q.ExpireWorkflowOffer(ctx, gen.ExpireWorkflowOfferParams{RunID: r.ID, SignalKey: sig.Key}); err != nil {
+		// Use the latest verified observation for availability. The original
+		// signal (including every forwarded subject) remains immutable.
+		if !delivered && ok && obs.Sequence == d.State.Sequence {
+			rechecked = true
+		}
+		offered := !delivered && ok && obs.Check.OK() && obs.Sequence > d.State.OfferBarrier && d.State.Outcome != "stopped"
+		if offered != row.Offered {
+			if err = q.SetWorkflowOffer(ctx, gen.SetWorkflowOfferParams{RunID: r.ID, SignalKey: sig.Key, Offered: offered}); err != nil {
 				return err
 			}
 		}
+	}
+	// A completed run may only update evidence for an actual outstanding
+	// root offer. Roll back the binding change for any unrelated observation.
+	if !r.Active && !rechecked {
+		return ErrStale
 	}
 	return nil
 }
