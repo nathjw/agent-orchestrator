@@ -270,10 +270,8 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		}
 		return result{value: outputs, end: "success"}
 	case "emit":
-		// Dispatch yields after the first guarded offer. Keep only the first
-		// eligible one unless a later receipt moves the freshness barrier.
 		forwarded := f.root || slices.Contains(f.forward, n.name)
-		if forwarded && n.steady && (f.observed() <= f.State.Barrier || f.guardedSequence > f.State.Barrier) {
+		if forwarded && n.steady && !f.canQueueGuardedSignal(f.observed()) {
 			f.wait(path, "requires_fresh_settlement", "")
 			return waiting
 		}
@@ -298,6 +296,19 @@ func (f invocation) execute(n *node, path string, env Record) result {
 	default:
 		return f.external(n, path, env)
 	}
+}
+
+// Dispatch uses the first eligible offer. A later receipt can advance
+// the barrier to Sequence-1, so retain at most one fallback from the
+// current sequence when the first candidate is older.
+func (r *round) canQueueGuardedSignal(sequence int64) bool {
+	if sequence <= r.State.Barrier {
+		return false
+	}
+	if r.guardedSequence == 0 {
+		return true
+	}
+	return sequence == r.State.Sequence && r.guardedSequence < sequence
 }
 
 func (f invocation) observed() int64 {

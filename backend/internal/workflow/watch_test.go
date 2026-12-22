@@ -352,3 +352,52 @@ func TestGuardedSignalBatch(t *testing.T) {
 		t.Fatal("failed to settle guarded signal batch")
 	}
 }
+
+func TestGuardedSignalMixedSequences(t *testing.T) {
+	p := compileFixture(t, implementation, catalogue(t))
+	for _, withReceipt := range []bool{true, false} {
+		t.Run(fmt.Sprintf("completion_receipt=%t", withReceipt), func(t *testing.T) {
+			x := start(t, p, brief(), false)
+			fresh := facts(a, "allMerged")
+			fresh.Facts[0].Occurrence = "B"
+			fresh.Facts[0].Value = ref("MergeProof", "B")
+			fresh.Facts[0].Order = 1
+			older := facts(a, "allMerged")
+			older.Facts[0].Occurrence = "A"
+			older.Facts[0].Value = ref("MergeProof", "A")
+			if withReceipt {
+				completion := x.expect(x.step(facts(a, "completionCandidate")), "ao.requestCompletion")[0]
+				fresh.Responses = []Response{ack(completion)}
+			} else {
+				x.expect(x.send())
+				older.Hold = "paused"
+			}
+			d := x.step(older)
+			x.expect(d)
+			if len(d.Signals) != 0 || d.Yield {
+				t.Fatal("premature delivery", d.Signals)
+			}
+			// The completion handler runs after the signal handler. Its receipt
+			// invalidates A while leaving the current sequence's B eligible.
+			fresh.Sequence, fresh.Now = 3, 3
+			d = x.step(fresh)
+			want := []string{"B"}
+			if !withReceipt {
+				want = []string{"A", "B"}
+			}
+			for _, id := range want {
+				x.expect(d)
+				if len(d.Signals) != 1 || d.Signals[0].Name != "merged" || d.Signals[0].Value.(Ref).ID != id || !d.Yield {
+					t.Fatalf("want %s once, got signals %v, yield %v, waits %v", id, d.Signals, d.Yield, d.Waits)
+				}
+				d = Decide(p, d.State, fresh)
+			}
+			if len(d.Signals) != 0 || len(d.Effects) != 0 || d.Yield {
+				t.Fatal("unexpected continuation", d.Signals, d.Effects)
+			}
+			if duplicate := Decide(p, d.State, fresh); len(duplicate.Signals) != 0 || len(duplicate.Transitions) != 0 || duplicate.Yield {
+				t.Fatal("duplicate wake advanced")
+			}
+		})
+	}
+}
