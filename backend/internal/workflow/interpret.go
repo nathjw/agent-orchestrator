@@ -371,6 +371,15 @@ func (f invocation) external(n *node, path string, env Record) result {
 			return f.block(path, "timeout")
 		}
 		if reply.Failure != "" {
+			if reply.Retryable && n.kind == "agent" && n.session == "lead" {
+				// Keep the assignment outstanding until the next observation.
+				// A deferred delivery has no external receipt to inspect.
+				s.Attempts[path] = e.Attempt
+				f.obligations = true
+				f.change(path, "not_accepted", e.Key)
+				f.wait(path, reply.Failure, e.Key)
+				return waiting
+			}
 			if reply.Retryable && n.kind == "action" && f.event != nil {
 				// A definitive refusal consumes this attempt, not the event.
 				// Only a fresh authoritative observation may make it ready.

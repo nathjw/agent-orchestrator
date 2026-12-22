@@ -82,7 +82,12 @@ go build ./... && go vet ./...
    `Reconcile` for unresolved receipts. Preserve unknown outcomes for
    inspection when no matching receipt can be established. A merge can be
    confirmed against the original URL and SHA after its head has retired.
+   Native launches use `review.WorkflowBatchID` with the original effect key.
+   Require primary runs for the exact set of repository URLs and heads.
    For proven pre-dispatch refusals, refresh the fact before retrying.
+   Observe again when the caller input gate opens. Only a pending queue
+   brief may retry on its bound request. Inspect dispatching Chat work by
+   delivery ID and never resend uncertain input.
    Never replay a provider post on uncertainty. Retire superseded custom reservations with
    `RetireWorkflowPass` after head invalidation. Only the complete SCM batch
    can request corrective input. Re-read each target after mutation.

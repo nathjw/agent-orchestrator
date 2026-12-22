@@ -145,6 +145,9 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 	return subjects, out, errors.Join(ci, feedback, conflict)
 }
 
+// ErrReactionDeferred means the guard declined input before any send.
+var ErrReactionDeferred = errors.New("session cannot accept the reaction yet")
+
 // SendReaction rechecks policy and the complete snapshot, then applies just
 // the selected occurrence through the existing durable guard and dedup path.
 func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports.SCMObservation, selected flow.Fact) error {
@@ -197,7 +200,10 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 		if err != nil {
 			return err
 		}
-		if outcome == sendOnceSuppressed {
+		switch outcome {
+		case sendOnceSuppressed:
+			return ErrReactionDeferred
+		case sendOnceReconciled:
 			return errors.New("reaction awaiting delivery")
 		}
 		return nil

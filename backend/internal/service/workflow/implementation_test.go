@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
@@ -39,7 +40,7 @@ func (p *publication) Publish(_ context.Context, run domain.ReviewRun, r PanelSu
 		if i == 2 {
 			line = 0
 		} // provider cannot anchor this line, use file scope
-		p.receipt.Comments = append(p.receipt.Comments, domain.PullRequestComment{ID: fmt.Sprint(i + 1), ThreadID: fmt.Sprint("thread-", i), ReviewID: "graph-id", Author: "owner", File: c.File, Line: line, Body: c.Body, AutoInjectReview: true})
+		p.receipt.Comments = append(p.receipt.Comments, domain.PullRequestComment{ID: fmt.Sprint(i + 1), ThreadID: fmt.Sprint("thread-", i), ReviewID: "42", Author: "owner", File: c.File, Line: line, Body: c.Body, AutoInjectReview: true})
 	}
 	return PublicationReceipt{}, errors.New("provider response lost")
 }
@@ -52,9 +53,13 @@ func (p *publication) Lookup(_ context.Context, _ domain.ReviewRun, r PanelSubmi
 }
 
 func bindPanel(h *harness, p *Panel) *Implementation {
+	return bindPanelFeedback(h, p, func(context.Context, domain.PullRequest) error { return nil })
+}
+
+func bindPanelFeedback(h *harness, p *Panel, check func(context.Context, domain.PullRequest) error) *Implementation {
 	db := h.Store
 	clock := func() time.Time { return h.now }
-	engine := core.New(core.Deps{Store: db, Sessions: db, Projects: db, PRs: db, Clock: clock, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
+	engine := core.New(core.Deps{Store: db, Sessions: db, Projects: db, PRs: db, Clock: clock, FeedbackCheck: check})
 	service := reviews.New(engine, db, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
 		if id != "42" || run.TargetSHA != "A" {
 			return ErrStale
@@ -74,7 +79,7 @@ func (h *harness) dispatch(a *Implementation) {
 }
 
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart"} {
+	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.now = h.now.Add(2 * time.Minute)
@@ -130,7 +135,13 @@ func TestImplementationPanel(t *testing.T) {
 			spec := h.pin("specification")
 			h.launch.Pins = []Pin{spec}
 			h.launch.Inputs["plan"] = spec.Ref()
-			a = bindPanel(h, panel)
+			blocked := scenario == "feedback blocked"
+			a = bindPanelFeedback(h, panel, func(context.Context, domain.PullRequest) error {
+				if blocked {
+					return fmt.Errorf("open thread: %w", core.ErrFeedbackOutstanding)
+				}
+				return nil
+			})
 			panel.Roster, err = a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
 			must(t, err)
 			for _, id := range []string{"intent", "spec", "security"} {
@@ -146,7 +157,27 @@ func TestImplementationPanel(t *testing.T) {
 			}
 			h.launch.Baseline = Observation{Subjects: facts[0].Subjects, Facts: facts}
 			h.start()
+			if blocked {
+				h.dispatch(a)
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				if len(runs) != 0 || len(h.view().Commands) != 0 {
+					t.Fatal("refused reservation retained a command or pass")
+				}
+				blocked = false
+				must(t, h.Sweep(h.ctx, a))
+				current, err := a.Candidates(h.ctx, h.view(), "feedback cleared")
+				must(t, err)
+				h.observe(current)
+			}
 			h.dispatch(a)
+			if scenario == "feedback blocked" {
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				if len(runs) != 1 || runs[0].TargetSHA != "A" {
+					t.Fatal(runs)
+				}
+			}
 			var pending []Claim
 			for _, role := range panel.Roles {
 				pending = append(pending, h.claim(role))
@@ -223,7 +254,7 @@ func TestImplementationPanel(t *testing.T) {
 			if !ok || run.GithubReviewID != "42" || run.Status != domain.ReviewRunComplete {
 				t.Fatalf("missing receipt %+v", run)
 			}
-			if (scenario == "clean" || scenario == "slow reader" || scenario == "reader restart") != (run.Verdict == domain.VerdictApproved) {
+			if (scenario != "objections") != (run.Verdict == domain.VerdictApproved) {
 				t.Fatal(run.Verdict)
 			}
 			if scenario == "objections" {
@@ -529,17 +560,45 @@ func TestImplementationNativeBatch(t *testing.T) {
 	o, err = a.Candidates(h.ctx, h.view(), "feedback-cleared")
 	must(t, err)
 	h.observe(o)
+	launch := h.claim("ao.requestNativeReview")
+	if res := a.Execute(h.ctx, launch); res.Unknown || res.Failure != "" {
+		t.Fatal(res)
+	}
+	// Crash after launch, before the workflow can commit its receipt.
+	h.restart()
+	a = bindPanel(h, nil)
+	o, err = a.Candidates(h.ctx, h.view(), "running")
+	must(t, err)
+	h.observe(o)
+	retired := false
+	for _, cmd := range h.view().Commands {
+		if cmd.EffectKey == launch.Effect.Key {
+			retired = cmd.Superseded
+		}
+	}
+	if !retired {
+		t.Fatal("running batch did not supersede the launch subject")
+	}
+	h.now = h.now.Add(lease + time.Second)
+	a.Authorize = func(context.Context, Claim) error { return ErrStale }
 	h.dispatch(a)
+	for _, cmd := range h.view().Commands {
+		if cmd.EffectKey == launch.Effect.Key {
+			t.Fatal("native launch still holds the review resource", cmd.Status)
+		}
+	}
 	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)
-	if launcher.launches != 1 || len(runs) != 2 || len(h.view().Commands) != 0 {
+	if launcher.launches != 1 || len(runs) != 2 {
 		t.Fatal(launcher.launches, len(runs), o.Facts, h.view().Commands)
 	}
-	for _, r := range runs {
-		if targets[r.PRURL] != r.TargetSHA || r.TriggerSource != domain.ReviewTriggerAuto || r.BatchID != runs[0].BatchID {
-			t.Fatal(r)
-		}
-		delete(targets, r.PRURL)
+	batch := core.WorkflowBatchID(launch.Effect.Key)
+	if !nativeBatchAccepted(runs, h.id.Root, batch, targets) || nativeBatchAccepted(runs[:1], h.id.Root, batch, targets) || nativeBatchAccepted(runs, h.id.Root, "other", targets) {
+		t.Fatal("expected only the complete original batch", runs)
+	}
+	runs[0].TargetSHA = "replacement"
+	if nativeBatchAccepted(runs, h.id.Root, batch, targets) {
+		t.Fatal("accepted replacement head")
 	}
 }
 
@@ -658,7 +717,11 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 	req := PanelSubmission{SubmittedReview: reviews.SubmittedReview{RunID: run.ID, Verdict: domain.VerdictChangesRequested, Body: "report"}, Required: []RequiredComment{{File: "main.go", Body: "fix"}}}
 	_, _ = p.Publish(t.Context(), run, req)
 	if !p.receipt.matches(run, req) {
-		t.Fatal("file-level proof refused")
+		t.Fatal("numeric parent of opaque GraphQL summary refused")
+	}
+	p.receipt.Comments[0].ReviewID = p.receipt.Summary.ID
+	if !p.receipt.matches(run, req) {
+		t.Fatal("opaque parent refused")
 	}
 	for _, change := range []string{"body only", "unactionable", "different review", "wrong head", "different file", "invented position", "changed text"} {
 		proof := p.receipt
@@ -669,7 +732,7 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 		case "unactionable":
 			proof.Comments[0].IsBot = true
 		case "different review":
-			proof.Comments[0].ReviewID = "other"
+			proof.Comments[0].ReviewID = "43"
 		case "wrong head":
 			proof.Summary.TargetSHA = "B"
 		case "different file":
@@ -682,5 +745,135 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 		if proof.matches(run, req) {
 			t.Fatal(change)
 		}
+	}
+}
+
+func TestImplementationConflictAfterDialog(t *testing.T) {
+	h := fixture(t, implementation, false)
+	h.start()
+	a := bindPanel(h, nil)
+	sink := &reactionSink{}
+	a.Lifecycle = lifecycle.New(h.Store, sink)
+	_, err := h.Store.SetSessionAutoInjectCI(h.ctx, h.id.Root, true, h.now)
+	must(t, err)
+	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/o/a/pull/1", HeadSHA: "A", CI: domain.CIPassing, Review: domain.ReviewNone, Mergeability: domain.MergeConflicting, UpdatedAt: h.now}
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	setActivity := func(state domain.ActivityState) {
+		_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(rec *domain.SessionRecord) (bool, error) {
+			rec.Activity.State = state
+			return true, nil
+		})
+		must(t, err)
+	}
+	capture := func(source string) {
+		must(t, a.CaptureSCM(h.ctx, source, scm.RecordedObservation(pr, nil)))
+		must(t, h.Sweep(h.ctx, nil))
+	}
+	capture("conflict")
+	setActivity(domain.ActivityBlocked)
+	h.dispatch(a)
+	if sink.messages != 0 || len(h.view().Commands) != 0 {
+		t.Fatal("suppressed conflict holds a command", sink.messages)
+	}
+	setActivity(domain.ActivityIdle)
+	must(t, h.Sweep(h.ctx, a))
+	if sink.messages != 0 {
+		t.Fatal("retried without new evidence")
+	}
+	capture("dialog closed")
+	h.dispatch(a)
+	capture("same conflict")
+	if sink.messages != 1 || len(h.view().Commands) != 0 {
+		t.Fatal("expected a single delivery", sink.messages)
+	}
+}
+
+type queueLead struct {
+	coordination.Store
+	coordination.Messenger
+	target          domain.SessionID
+	busy, uncertain bool
+	spawns, sends   int
+	key, brief      string
+}
+
+func (q *queueLead) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	r, ok, err := q.Store.GetSession(ctx, id)
+	r.Mode = domain.SessionModeChat
+	return r, ok, err
+}
+func (q *queueLead) Spawn(ctx context.Context, _ ports.SpawnConfig) (domain.Session, int, int, error) {
+	q.spawns++
+	rec, _, err := q.GetSession(ctx, q.target)
+	return domain.Session{SessionRecord: rec}, 0, 0, err
+}
+func (q *queueLead) AcquireSessionInput(domain.SessionID) (func(), bool) {
+	return func() {}, !q.busy
+}
+func (q *queueLead) Submit(_ context.Context, _ domain.SessionID, brief, key string, _ domain.SessionID, _ *domain.MessageMetadata) error {
+	q.sends++
+	q.key, q.brief = key, brief
+	if q.uncertain {
+		return coordination.ErrDeliveryUncertain
+	}
+	return nil
+}
+func (q *queueLead) CoordinationChatTurn(_ context.Context, id domain.SessionID, key string) (domain.ConversationTurn, string, bool, error) {
+	return domain.ConversationTurn{ID: "turn", State: domain.TurnStateRunning}, "", id == q.target && key == q.key && !q.uncertain, nil
+}
+
+func TestImplementationDeferredLead(t *testing.T) {
+	for _, uncertain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("uncertain=%v", uncertain), func(t *testing.T) {
+			h := fixture(t, implementation, true)
+			caller, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+			must(t, err)
+			item, _, err := h.Store.GetWorkQueueItem(h.ctx, "item")
+			must(t, err)
+			item.OrchestratorID = caller.ID
+			must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			h.launch.ItemRevision = item.Revision
+			h.launch.Context["assign"] = true
+			q := &queueLead{Store: h.Store, target: h.id.Root, uncertain: uncertain}
+			svc := coordination.New(coordination.Deps{Store: q, Spawner: q, Messenger: q, InputGate: q})
+			id := domain.WorkQueueLeadRequestID(item.ID)
+			_, err = svc.Provision(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, QueueGroupID: "group"}})
+			must(t, err)
+			h.start()
+			a := bindPanel(h, nil)
+			a.Merge = &workqueue.TaskMergeService{Runtime: workqueue.SessionRuntime{Coordination: svc}}
+			q.busy = true
+			h.dispatch(a)
+			w, err := svc.Get(h.ctx, id)
+			must(t, err)
+			if w.Phase != "pending" || q.sends != 0 || len(h.view().Commands) != 0 {
+				t.Fatal("busy gate", w.Phase, q.sends, len(h.view().Commands))
+			}
+			q.busy = false
+			must(t, h.Sweep(h.ctx, a))
+			if q.sends != 0 {
+				t.Fatal("retried without re-selection")
+			}
+			h.observe(Observation{Source: "available"})
+			h.dispatch(a)
+			if uncertain {
+				h.now = h.now.Add(lease + time.Second)
+				h.dispatch(a)
+				if q.sends != 1 || len(h.view().Commands) != 1 || h.view().Commands[0].Status != "inspection" {
+					t.Fatal("uncertain send replayed or lost")
+				}
+				q.uncertain = false
+				must(t, h.Reconcile(h.ctx, h.id, h.view().Commands[0].EffectKey, a))
+			}
+			_, err = h.Replay(h.ctx, h.id)
+			must(t, err)
+			w, err = svc.Get(h.ctx, id)
+			must(t, err)
+			if w.AcceptedAt == nil || q.spawns != 1 || q.sends != 1 || q.key != domain.CoordinationWorkDeliveryID(id) || q.brief != "saved brief" || len(h.view().Commands) != 0 {
+				t.Fatal("delivery", w.Phase, q.spawns, q.sends, q.key, q.brief)
+			}
+		})
 	}
 }

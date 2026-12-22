@@ -157,7 +157,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 			return err
 		}
-		if outcome == sendOnceSuppressed && strings.HasPrefix(n.Key, "feedback:") {
+		if outcome != sendOnceAccounted && strings.HasPrefix(n.Key, "feedback:") {
 			feedbackErr = fmt.Errorf("review feedback delivery is pending session readiness or receipt reconciliation")
 		}
 	}
@@ -902,6 +902,9 @@ const (
 	// message did NOT reach the worker; the caller must not mark it delivered so
 	// it re-fires on the next observation once the session is workable again.
 	sendOnceSuppressed
+	// A prior overlapping batch was delivered. The current selection
+	// still needs receipt reconciliation.
+	sendOnceReconciled
 )
 
 // ReactionReceipt selects the existing handle before checking signatures.
@@ -1073,7 +1076,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		}
 	}
 	if receipt.ReconcileSelection {
-		return sendOnceSuppressed, nil
+		return sendOnceReconciled, nil
 	}
 	return sendOnceAccounted, nil
 }

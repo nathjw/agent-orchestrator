@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -63,7 +64,7 @@ func (r PublicationReceipt) matches(run domain.ReviewRun, s PanelSubmission) boo
 	seen, threads := map[string]bool{}, map[string]bool{}
 	remaining := slices.Clone(s.Required)
 	for _, c := range r.Comments {
-		if c.ID == "" || seen[c.ID] || c.ThreadID == "" || threads[c.ThreadID] || c.ReviewID != summary.ID || c.Author == "" || c.Author != summary.Author || c.Line < 0 || !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+		if c.ID == "" || seen[c.ID] || c.ThreadID == "" || threads[c.ThreadID] || (c.ReviewID != summary.ID && c.ReviewID != r.ID) || c.Author == "" || c.Author != summary.Author || c.Line < 0 || !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
 			return false
 		}
 		match := slices.IndexFunc(remaining, func(want RequiredComment) bool {
@@ -143,6 +144,9 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 			return result(key, ErrStale)
 		}
 		if _, err := a.Review.ReserveWorkflowPass(ctx, c.Root, c.Effect.Key, m.URL, m.SHA, a.Panel.Roster); err != nil {
+			if errors.Is(err, core.ErrFeedbackOutstanding) {
+				return Result{NotAccepted: true, Failure: err.Error()}
+			}
 			return result(key, err)
 		}
 	}

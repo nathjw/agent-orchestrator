@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -194,7 +195,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if !s.Decision.ShouldTrigger() || s.ReviewEvidence(b.state.Subjects, false)[0].Key() != e.Occurrence {
 			return result(e.Key, ErrStale)
 		}
-		batch := core.AutoBatch{Heads: map[string]string{}, ReconcileOnly: len(s.Decision.Targets) == 0}
+		batch := core.AutoBatch{EffectKey: e.Key, Heads: map[string]string{}, ReconcileOnly: len(s.Decision.Targets) == 0}
 		for _, t := range s.Decision.Targets {
 			batch.Heads[t.URL] = t.SHA
 		}
@@ -219,7 +220,11 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if err != nil {
 			return result(e.Key, err)
 		}
-		return result(e.Key, a.Lifecycle.SendReaction(ctx, c.Root, scm.RecordedObservation(pr, checks), b.fact))
+		err = a.Lifecycle.SendReaction(ctx, c.Root, scm.RecordedObservation(pr, checks), b.fact)
+		if errors.Is(err, lifecycle.ErrReactionDeferred) {
+			return Result{NotAccepted: true, Failure: err.Error()}
+		}
+		return result(e.Key, err)
 	case "ao.merge":
 		if a.Merge == nil {
 			return result(e.Key, ErrStale)
@@ -284,8 +289,15 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 			}
 		}
 		w, ok, err := db.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID(item))
-		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root && w.AcceptedAt != nil {
-			return result(w.ID, nil)
+		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root {
+			if w.AcceptedAt != nil {
+				return result(w.ID, nil)
+			}
+			// Only pending proves the bound brief never entered dispatch or
+			// was explicitly deferred. A dispatching send needs a receipt.
+			if w.Phase == "pending" {
+				return Result{NotAccepted: true, Failure: "lead assignment deferred"}
+			}
 		}
 	} else if rec, ok, err := db.GetSession(ctx, c.Root); err == nil && ok {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -306,8 +318,8 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	db := a.Coordinator.Store
-	if c.Effect.Name == "ao.merge" {
-		return a.inspectMerge(ctx, c)
+	if c.Effect.Name == "ao.merge" || c.Effect.Name == "ao.requestNativeReview" {
+		return a.inspectTargets(ctx, c)
 	}
 	if c.Effect.Final {
 		op, ok, err := db.GetTaskOperationByRequest(ctx, c.Effect.Key)
@@ -342,11 +354,12 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	return Result{Unknown: true}
 }
 
-// A recorded merge retires its original head subject. Prove the receipt
-// against the immutable request even if dispatch authority has since ended.
-func (a *Implementation) inspectMerge(ctx context.Context, c Claim) Result {
+// Observing a merge or a running review can retire the original subjects.
+// Prove the receipt against the immutable request even after dispatch
+// authority has ended.
+func (a *Implementation) inspectTargets(ctx context.Context, c Claim) Result {
 	db := a.Coordinator.Store
-	var url, sha string
+	heads := map[string]string{}
 	err := db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
 		run, err := q.GetWorkflowRun(ctx, c.ID)
 		if err != nil {
@@ -365,20 +378,48 @@ func (a *Implementation) inspectMerge(ctx context.Context, c Claim) Result {
 		}
 		for _, sub := range e.Subjects {
 			if target, ok := strings.CutPrefix(sub.Scope, "pr/"); ok {
-				if url != "" || target == "" || sub.Identity == "" {
+				if heads[target] != "" || target == "" || sub.Identity == "" {
 					return ErrStale
 				}
-				url, sha = target, sub.Identity
+				heads[target] = sub.Identity
 			}
 		}
 		return nil
 	})
-	if err != nil || url == "" {
+	if err != nil || len(heads) == 0 {
 		return Result{Unknown: true}
 	}
-	pr, found, err := db.GetPR(ctx, url)
-	if err == nil && found && pr.SessionID == c.Root && pr.URL == url && pr.Merged && pr.HeadSHA == sha {
-		return result(c.Effect.Key, nil)
+	if c.Effect.Name == "ao.requestNativeReview" {
+		batch := core.WorkflowBatchID(c.Effect.Key)
+		runs, err := db.ListReviewRunsByBatch(ctx, c.Root, batch)
+		if err == nil && nativeBatchAccepted(runs, c.Root, batch, heads) {
+			return result(c.Effect.Key, nil)
+		}
+		return Result{Unknown: true}
+	}
+	if len(heads) == 1 {
+		for url, sha := range heads {
+			pr, found, err := db.GetPR(ctx, url)
+			if err == nil && found && pr.SessionID == c.Root && pr.URL == url && pr.Merged && pr.HeadSHA == sha {
+				return result(c.Effect.Key, nil)
+			}
+		}
 	}
 	return Result{Unknown: true}
+}
+
+// Acceptance belongs to the primary runs. Supporting readers have their
+// own batches. No partial insert, unrelated pass or verdict proves launch.
+func nativeBatchAccepted(runs []domain.ReviewRun, root domain.SessionID, batch string, heads map[string]string) bool {
+	if len(heads) == 0 || len(runs) != len(heads) {
+		return false
+	}
+	got := make(map[string]string, len(runs))
+	for _, run := range runs {
+		if run.SessionID != root || run.BatchID != batch || run.ParentRunID != "" || run.TriggerSource != domain.ReviewTriggerAuto {
+			return false
+		}
+		got[run.PRURL] = run.TargetSHA
+	}
+	return maps.Equal(got, heads)
 }

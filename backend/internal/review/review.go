@@ -258,12 +258,19 @@ type RestoreReviewerResult struct {
 	Restored         bool
 }
 
-// TriggerOptions selects the reviewer, its surface, and the same-commit policy
-// for one trigger.
+// AutoBatch pins the eligible heads for a workflow-selected native pass.
 type AutoBatch struct {
+	EffectKey     string
 	Heads         map[string]string
 	ReconcileOnly bool
 }
+
+// WorkflowBatchID correlates the persisted primary runs with one native
+// launch, including when the workflow loses its response.
+func WorkflowBatchID(effectKey string) string { return "native-" + effectKey }
+
+// TriggerOptions selects the reviewer, its surface, and the same-commit policy
+// for one trigger.
 type TriggerOptions struct {
 	Expected        *AutoBatch
 	RequestedReview *domain.ReviewRequest
@@ -680,6 +687,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	var pendingSupersedes []staleSupersede
 	var restarted []domain.ReviewRun
 	batchID := ""
+	if opts.Expected != nil && opts.Expected.EffectKey != "" {
+		batchID = WorkflowBatchID(opts.Expected.EffectKey)
+	}
 	for _, reviewState := range reviews {
 		if !due(reviewState) {
 			continue
