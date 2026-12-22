@@ -66,8 +66,8 @@ describe("release workflow", () => {
     expect(verify).toContain("needs: publish");
     expect(verify).toContain("attestations: read");
     expect(verify).not.toMatch(/: write|environment: release/);
-    expect(verify).toContain('gh release verify "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"');
-    expect(verify).toContain("no attestations for tag $RELEASE_TAG");
+    expect(verify).toContain("persist-credentials: false");
+    expect(verify).toMatch(/python3 scripts\/wait_for_release_attestation\.py\s+gh release verify "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY"\s*$/);
     expect(publish).toContain("id-token: write");
     expect(publish).toContain("attestations: write");
     expect(publish).toMatch(/release\.py upload[\s\S]*actions\/attest@[a-f0-9]{40}[\s\S]*gh attestation verify[\s\S]*release\.py publish/);
