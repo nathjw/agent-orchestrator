@@ -1,0 +1,403 @@
+package workflow
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const watcher = "watcher@1"
+
+func watching(step string) string {
+	return `apiVersion: ao/v1
+id: watcher@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+watch:
+  - id: observe
+    event: ao.prOpened
+    steps:
+      - ` + step + `
+steps:
+  - id: done
+    wait: ao.taskCompleted
+  - end: {result: $done}
+`
+}
+
+func TestWatchCompileBoundaries(t *testing.T) {
+	const call = `{id: child, call: middle@1, with: {prompt: $in.prompt, files: $in.files}}`
+	src := catalogue(t)
+	src[watcher] = watching(call)
+	src["middle@1"] = `apiVersion: ao/v1
+id: middle@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {}
+steps:
+  - {id: child, call: inner@1, with: {prompt: $in.prompt, files: $in.files}}
+  - end: {}
+`
+	for _, tc := range []struct{ reason, definition string }{
+		{"writer", `apiVersion: ao/v1
+id: inner@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {}
+steps:
+  - id: assign
+    agent: task.lead
+    session: lead
+    prompt: Work
+    with: {brief: $in.prompt, files: $in.files}
+    returns: Receipt
+  - end: {}
+`},
+		{"watch", strings.Replace(watching(`{id: gate, human: Check, with: {target: $event}, choices: [accept]}`), watcher, "inner@1", 1)},
+	} {
+		src["inner@1"] = tc.definition
+		if _, err := Compile(watcher, src, SimulationRegistry()); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("watch admitted %s: %v", tc.reason, err)
+		}
+	}
+}
+
+func TestWatchBoundedDecision(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = watching(`{id: gate, human: Check, with: {target: $event}, choices: [accept]}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	in := facts(a, "prOpened")
+	for i := 1; i < 100; i++ {
+		f := in.Facts[0]
+		f.Occurrence = fmt.Sprint(i + 1)
+		in.Facts = append(in.Facts, f)
+	}
+	d := x.step(in)
+	if !d.Yield || len(d.Effects) != 64 {
+		t.Fatal(d.Yield, len(d.Effects))
+	}
+	d = Decide(x.p, d.State, RecordedInput{Sequence: d.State.Sequence, Now: d.State.Now})
+	if d.Yield || len(d.Effects) != 36 || len(d.State.Pending) != 100 {
+		t.Fatal(d.Yield, len(d.Effects))
+	}
+}
+
+func TestWatchChildRejected(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = watching(`{id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	draft := x.expect(x.step(facts(a, "prOpened")), "specification-writer")[0]
+	gate := x.send(reply(draft, ref("Artifact", "proposal"))).Effects[0]
+	d := x.send(x.gate(gate, "reject", ""))
+	x.expect(d)
+	if len(d.State.Failures) != 1 || len(d.State.Pending) != 0 {
+		t.Fatal(d.Transitions)
+	}
+	d = x.step(facts(a, "taskCompleted"))
+	x.expect(d)
+	if d.State.Outcome != "" || !slices.ContainsFunc(d.Waits, func(w Transition) bool { return w.Reason == "rejected" }) {
+		t.Fatal(d.Waits, d.State.Outcome)
+	}
+}
+
+func TestWatchReservationAfterBlock(t *testing.T) {
+	p := compileFixture(t, implementation, catalogue(t))
+	for _, timeout := range []bool{false, true} {
+		x := start(t, p, brief(), false)
+		ci := x.expect(x.step(facts(a, "ciFailure", "feedbackReady")), "ao.sendCI")[0]
+		in := facts(a, "ciFailure")
+		in.Facts[0].Check = Check{State: Blocked, Reason: "disabled"}
+		in.Facts[0].Value = nil
+		if timeout {
+			in.Now = ci.Deadline
+		} else {
+			in.Responses = []Response{ack(ci)}
+		}
+		d := x.step(in)
+		if _, stuck := x.s.Pending[ci.Path]; stuck {
+			t.Errorf("timeout=%v: CI still pending", timeout)
+			continue
+		}
+		if timeout && x.s.Failures[ci.Path] != "timeout" {
+			t.Fatal(x.s.Failures)
+		}
+		feedback := x.expect(d, "ao.sendFeedback")[0]
+		x.expect(x.send(ack(feedback)))
+		if !timeout {
+			x.expect(x.step(facts(a, "ciFailure")))
+			continue
+		}
+		// CI stays disabled. The timeout remains an obligation across wakes.
+		for _, event := range []string{"completionCandidate", "mergeEligible", "taskCompleted"} {
+			blocked := x.step(facts(a, event))
+			x.expect(blocked)
+			if x.s.Outcome != "" || !slices.ContainsFunc(blocked.Waits, func(w Transition) bool { return w.Path == ci.Path && w.Reason == "timeout" }) {
+				t.Errorf("%s lost the timeout: outcome %q, waits %v", event, x.s.Outcome, blocked.Waits)
+			}
+		}
+		x.expect(x.step(facts(bHead, "mergeEligible")), "ao.merge")
+	}
+}
+
+func TestWaitContinuation(t *testing.T) {
+	src := catalogue(t)
+	src["head@1"] = `apiVersion: ao/v1
+id: head@1
+inputs: {}
+outputs: {target: Head}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - end: {target: $opened}
+`
+	src[watcher] = `apiVersion: ao/v1
+id: watcher@1
+inputs: {}
+outputs: {target: Head}
+steps:
+  - {id: opened, call: head@1, with: {}}
+  - {id: selected, transform: {head: $opened.target}}
+  - {id: gate, human: Approve, with: {target: $selected.head}, choices: [approve]}
+  - end: {target: $selected.head}
+`
+	x := start(t, compileFixture(t, watcher, src), Record{}, false)
+	gate := x.expect(x.step(facts(a, "prOpened")), "Approve")[0]
+	if !slices.Equal(gate.Subjects, []Subject{a}) {
+		t.Error("missing wait subjects")
+	}
+	in := facts(bHead, "prOpened")
+	in.Responses = []Response{x.gate(gate, "approve", "")}
+	d := x.step(in)
+	if x.s.Outcome != "" || len(d.Late) != 1 {
+		t.Fatal("stale approval advanced", x.s.Outcome, d.Late)
+	}
+	next := x.expect(d, "Approve")[0]
+	if next.Key == gate.Key || !slices.Equal(next.Subjects, []Subject{bHead}) || next.Inputs["target"].(Ref).ID != "B-ao.prOpened" {
+		t.Fatal(next)
+	}
+	x.expect(x.send(x.gate(gate, "approve", "")))
+	if x.s.Outcome != "" {
+		t.Fatal("late approval")
+	}
+	x.expect(x.send(x.gate(next, "approve", "")))
+	if x.s.Outcome != "success" {
+		t.Fatal(x.s.Outcome)
+	}
+}
+
+func TestBlockedWatchSettlesWithoutAdvancing(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = watching(`{id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	draft := x.expect(x.step(facts(a, "prOpened")), "specification-writer")[0]
+	in := facts(a, "prOpened")
+	in.Facts[0].Check = Check{State: Unknown, Reason: "unavailable"}
+	in.Facts[0].Value = nil
+	in.Responses = []Response{reply(draft, ref("Artifact", "pinned"))}
+	x.expect(x.step(in))
+	if len(x.s.Pending) != 0 || x.s.Results[draft.Path].(Ref).ID != "pinned" {
+		t.Fatal(x.s.Pending)
+	}
+	x.expect(x.send())
+	d := x.step(facts(a, "prOpened"))
+	if len(d.Effects) != 1 || d.Effects[0].Kind != "human" || d.Effects[0].Inputs["candidate"].(Ref).ID != "pinned" {
+		t.Fatal(d.Effects)
+	}
+}
+
+func TestWatchMarkerDependsOnParentWait(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = `apiVersion: ao/v1
+id: watcher@1
+inputs: {}
+outputs: {}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - {id: checked, call: check@1, with: {head: $opened}}
+  - {id: done, wait: ao.taskCompleted}
+  - end: {}
+`
+	src["check@1"] = `apiVersion: ao/v1
+id: check@1
+inputs: {head: Head}
+outputs: {}
+watch:
+  - id: verify
+    event: ao.queueAttention
+    steps:
+      - {id: check, call: approval@1, with: {head: $in.head}}
+steps:
+  - end: {}
+`
+	src["approval@1"] = `apiVersion: ao/v1
+id: approval@1
+inputs: {head: Head}
+outputs: {}
+steps:
+  - {id: gate, human: Verify, with: {head: $in.head}, choices: [approve, reject]}
+  - if: {eq: [$gate.choice, reject]}
+    then:
+      - end: rejected
+  - end: {}
+`
+	p := compileFixture(t, watcher, src)
+	for _, choice := range []string{"approve", "reject"} {
+		t.Run(choice, func(t *testing.T) {
+			x := start(t, p, Record{}, false)
+			x.expect(x.step(facts(Subject{"queue", 1, "request"}, "queueAttention")))
+			first := x.expect(x.step(facts(a, "prOpened")), "Verify")[0]
+			x.expect(x.send(x.gate(first, choice, "")))
+			if (len(x.s.Failures) > 0) != (choice == "reject") {
+				t.Fatal(x.s.Failures)
+			}
+			x.expect(x.send())
+			next := x.expect(x.step(facts(bHead, "prOpened")), "Verify")[0]
+			if first.Key == next.Key || next.Inputs["head"].(Ref).ID != "B-ao.prOpened" || len(x.s.Failures) != 0 {
+				t.Fatal(next, x.s.Failures)
+			}
+			x.expect(x.step(facts(bHead, "taskCompleted")))
+			if x.s.Outcome != "" {
+				t.Fatal("settled before the new approval")
+			}
+			x.expect(x.send(x.gate(next, "approve", "")))
+			if x.s.Outcome != "success" {
+				t.Fatal(x.s.Outcome)
+			}
+		})
+	}
+}
+
+func TestWatchSignalBatch(t *testing.T) {
+	src := map[string]string{watcher: `apiVersion: ao/v1
+id: watcher@1
+inputs: {items: "Text[]"}
+outputs: {}
+signals: {report: "Text[]"}
+watch:
+  - id: send
+    event: ao.prOpened
+    steps:
+      - {emit: report, value: {concat: [$in.items, $in.items]}}
+steps:
+  - {id: done, wait: ao.taskCompleted}
+  - end: {}
+`}
+	p := compileFixture(t, watcher, src)
+	items := make([]any, 1024)
+	for i := range items {
+		items[i] = "test"
+	}
+	x := start(t, p, Record{"items": items}, false)
+	in := facts(a, "prOpened")
+	in.Sequence = 1
+	const count = 193
+	for i := 1; i < count; i++ {
+		f := in.Facts[0]
+		f.Occurrence = fmt.Sprint(i + 1)
+		in.Facts = append(in.Facts, f)
+	}
+	// Inspect expansion before dispatch, which separately limits emitted signals.
+	r := round{Decision: Decision{State: x.s.clone()}, plan: p, budget: 64}
+	for _, fact := range in.Facts {
+		r.observations = append(r.observations, observation{Fact: fact, Sequence: 1, HasValue: true})
+	}
+	frame := invocation{round: &r, path: "$", root: true, passive: true}
+	frame.run(p.root, x.s.Inputs)
+	if len(r.queue) != 64 || !r.Yield {
+		t.Errorf("expanded %d signals before dispatch, yield %v", len(r.queue), r.Yield)
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 6; i++ {
+		d := Decide(p, x.s, in)
+		if len(d.Signals) > 64 {
+			t.Fatal(len(d.Signals))
+		}
+		for _, signal := range d.Signals {
+			if seen[signal.Path] || len(signal.Value.([]any)) != 2*len(items) {
+				t.Fatal(signal.Path)
+			}
+			seen[signal.Path] = true
+		}
+		x.s = d.State
+		if !d.Yield {
+			if len(seen) != count {
+				t.Fatalf("delivered %d signals", len(seen))
+			}
+			if again := Decide(p, x.s, in); len(again.Signals) != 0 || again.Yield {
+				t.Fatal("duplicate delivery")
+			}
+			return
+		}
+	}
+	t.Fatal("failed to drain bounded signal batch")
+}
+
+func TestGuardedSignalBatch(t *testing.T) {
+	x := start(t, compileFixture(t, implementation, catalogue(t)), brief(), false)
+	in := facts(a, "readyForHuman")
+	in.Sequence = 1
+	for i := 1; i < 66; i++ {
+		f := in.Facts[0]
+		f.Occurrence = fmt.Sprint(i + 1)
+		in.Facts = append(in.Facts, f)
+	}
+	seen := map[string]bool{}
+	for range in.Facts {
+		d := Decide(x.p, x.s, in)
+		if !d.Yield || len(d.Signals) != 1 || seen[d.Signals[0].Key] {
+			t.Fatal("expected one new guarded signal per decision", len(d.Signals))
+		}
+		seen[d.Signals[0].Key] = true
+		x.s = d.State
+	}
+	if d := Decide(x.p, x.s, in); d.Yield || len(d.Signals) != 0 {
+		t.Fatal("failed to settle guarded signal batch")
+	}
+}
+
+func TestGuardedSignalMixedSequences(t *testing.T) {
+	p := compileFixture(t, implementation, catalogue(t))
+	for _, withReceipt := range []bool{true, false} {
+		t.Run(fmt.Sprintf("completion_receipt=%t", withReceipt), func(t *testing.T) {
+			x := start(t, p, brief(), false)
+			fresh := facts(a, "allMerged")
+			fresh.Facts[0].Occurrence = "B"
+			fresh.Facts[0].Value = ref("MergeProof", "B")
+			fresh.Facts[0].Order = 1
+			older := facts(a, "allMerged")
+			older.Facts[0].Occurrence = "A"
+			older.Facts[0].Value = ref("MergeProof", "A")
+			if withReceipt {
+				completion := x.expect(x.step(facts(a, "completionCandidate")), "ao.requestCompletion")[0]
+				fresh.Responses = []Response{ack(completion)}
+			} else {
+				x.expect(x.send())
+				older.Hold = "paused"
+			}
+			d := x.step(older)
+			x.expect(d)
+			if len(d.Signals) != 0 || d.Yield {
+				t.Fatal("premature delivery", d.Signals)
+			}
+			// The completion handler runs after the signal handler. Its receipt
+			// invalidates A while leaving the current sequence's B eligible.
+			fresh.Sequence, fresh.Now = 3, 3
+			d = x.step(fresh)
+			want := []string{"B"}
+			if !withReceipt {
+				want = []string{"A", "B"}
+			}
+			for _, id := range want {
+				x.expect(d)
+				if len(d.Signals) != 1 || d.Signals[0].Name != "merged" || d.Signals[0].Value.(Ref).ID != id || !d.Yield {
+					t.Fatalf("want %s once, got signals %v, yield %v, waits %v", id, d.Signals, d.Yield, d.Waits)
+				}
+				d = Decide(p, d.State, fresh)
+			}
+			if len(d.Signals) != 0 || len(d.Effects) != 0 || d.Yield {
+				t.Fatal("unexpected continuation", d.Signals, d.Effects)
+			}
+			if duplicate := Decide(p, d.State, fresh); len(duplicate.Signals) != 0 || len(duplicate.Transitions) != 0 || duplicate.Yield {
+				t.Fatal("duplicate wake advanced")
+			}
+		})
+	}
+}

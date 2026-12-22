@@ -1,0 +1,64 @@
+apiVersion: ao/v1
+id: team.review-panel@1
+types:
+  Finding:
+    file: Text
+    line: "Int?"
+    severity: {enum: [low, medium, high, critical]}
+    description: Text
+    recommendation: Text
+  ReviewResult:
+    approved: Bool
+    summary: Text
+    requiredChanges: "Finding[]"
+    suggestions: "Finding[]"
+  PanelReport:
+    approved: Bool
+    requiredChanges: "Finding[]"
+    suggestions: "Finding[]"
+    reports: "ReviewResult[]"
+validate:
+  ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
+inputs:
+  head: Head
+  diff: Artifact
+  source: Snapshot
+  prompt: Text
+  files: "Artifact[]"
+  spec: Artifact
+outputs: {report: PanelReport}
+steps:
+  - id: reviews
+    parallel:
+      - id: general
+        agent: general-reviewer
+        session: fresh
+        prompt: "Check the PR for bugs and regressions. Cite the changed lines."
+        with: {head: $in.head, diff: $in.diff}
+        returns: ReviewResult
+      - id: intent
+        agent: context-reviewer
+        session: fresh
+        prompt: "Compare the change with the user's request and supporting files."
+        with: {head: $in.head, diff: $in.diff, brief: $in.prompt, files: $in.files}
+        returns: ReviewResult
+      - id: compliance
+        agent: spec-reviewer
+        session: fresh
+        prompt: "Check each acceptance criterion. Cite concrete gaps in the change."
+        with: {head: $in.head, diff: $in.diff, spec: $in.spec}
+        returns: ReviewResult
+      - id: security
+        agent: security-reviewer
+        session: fresh
+        prompt: "Check permissions, input handling and trust boundaries in the changed code."
+        with: {head: $in.head, diff: $in.diff, source: $in.source}
+        returns: ReviewResult
+    join: all
+  - id: combined
+    transform:
+      approved: {all: "$reviews[].approved"}
+      requiredChanges: {flatten: "$reviews[].requiredChanges"}
+      suggestions: {flatten: "$reviews[].suggestions"}
+      reports: $reviews
+  - end: {report: $combined}

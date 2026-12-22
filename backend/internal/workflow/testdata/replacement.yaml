@@ -1,0 +1,17 @@
+id: review
+event: ao.reviewTarget
+steps:
+  - id: pass
+    action: ao.reserveReview
+    with: {target: $event}
+  - id: panel
+    call: team.review-panel@1
+    with:
+      head: $pass.head
+      diff: $pass.diff
+      source: $pass.source
+      prompt: $in.prompt
+      files: $in.files
+      spec: $in.plan
+  - action: ao.submitReview
+    with: {pass: $pass, report: $panel.report}

@@ -1,0 +1,34 @@
+apiVersion: ao/v1
+id: team.specification@1
+inputs:
+  prompt: Text
+  files: "Artifact[]"
+  seed: "Artifact?"
+outputs: {spec: Artifact, approval: Decision}
+steps:
+  - repeat: 3
+    initial: {previous: $in.seed, notes: ""}
+    steps:
+      - id: draft
+        agent: specification-writer
+        session: fresh
+        prompt: "Write a scoped specification with acceptance criteria and verification. Incorporate the requested changes. Explain unresolved trade-offs."
+        with:
+          brief: $in.prompt
+          files: $in.files
+          previous: $state.previous
+          changes: $state.notes
+        returns: Artifact
+      - id: decision
+        human: "Is this specification ready to use?"
+        with: {candidate: $draft, previous: $state.previous}
+        choices: [approve, revise, reject]
+        requireNotes: [revise]
+      - if: {eq: [$decision.choice, approve]}
+        then:
+          - end: {spec: $draft, approval: $decision}
+      - if: {eq: [$decision.choice, reject]}
+        then:
+          - end: rejected
+    next: {previous: $draft, notes: $decision.notes}
+  - end: exhausted
