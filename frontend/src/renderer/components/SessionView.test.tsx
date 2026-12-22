@@ -4009,7 +4009,11 @@ describe("SessionView", () => {
 		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 		const actions = screen.getByTestId("panel-topbar-controls");
+		const width = within(actions).getByRole("button", { name: "Expand inspector to maximum width" });
 		const toggle = within(actions).getByRole("button", { name: "Close inspector panel" });
+		expect(within(actions).getAllByRole("button")).toEqual([width, toggle]);
+		fireEvent.click(width);
+		expect(within(actions).getByRole("button", { name: "Restore previous inspector width" })).toBe(width);
 		expect(toggle).toHaveAttribute("aria-pressed", "true");
 
 		fireEvent.click(toggle);
@@ -4019,6 +4023,10 @@ describe("SessionView", () => {
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toBe(toggle);
 		expect(toggle).toHaveAttribute("aria-pressed", "false");
+		expect(within(actions).getAllByRole("button")).toEqual([toggle]);
+
+		fireEvent.click(toggle);
+		expect(within(actions).getAllByRole("button")).toEqual([width, toggle]);
 	});
 
 	it("restores and clamps the persisted inspector width in pixels", () => {

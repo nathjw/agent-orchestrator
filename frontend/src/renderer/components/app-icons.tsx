@@ -168,6 +168,7 @@ import {
 	FileJson2 as LucideFileJson2,
 	FilePen as LucideFilePen,
 	FileSearch as LucideFileSearch,
+	FoldHorizontal as LucideFoldHorizontal,
 	FolderGit2 as LucideFolderGit2,
 	FolderOpen as LucideFolderOpen,
 	FolderTree as LucideFolderTree,
@@ -220,6 +221,7 @@ import {
 	Play as LucidePlay,
 	Copy as LucideCopy,
 	Undo2 as LucideUndo2,
+	UnfoldHorizontal as LucideUnfoldHorizontal,
 	type LucideIcon as LucideComponent,
 } from "lucide-react";
 import { cn } from "../lib/utils";
@@ -351,6 +353,7 @@ export const FileSearch = fromLucide(LucideFileSearch, "file-search");
 export const FileText = fromMyna(MynaFileText, "file-text");
 export const Filter = fromMyna(MynaFilter, "filter");
 export const FlaskConical = fromMyna(MynaFlaskConical, "flask-conical");
+export const FoldHorizontal = fromLucide(LucideFoldHorizontal, "fold-horizontal");
 export const Folder = fromMyna(MynaFolder, "folder");
 export const FolderClosed = fromMyna(MynaFolder, "folder-closed");
 export const FolderGit2 = fromLucide(LucideFolderGit2, "folder-git-2");
@@ -482,6 +485,7 @@ export const TerminalSquare = fromMyna(MynaTerminal, "square-terminal");
 export const Trash2 = fromMyna(MynaTrash, "trash-2");
 export const TriangleAlert = fromMyna(MynaDangerTriangle, "triangle-alert");
 export const Undo2 = fromLucide(LucideUndo2, "undo-2");
+export const UnfoldHorizontal = fromLucide(LucideUnfoldHorizontal, "unfold-horizontal");
 export const User = fromMyna(MynaUser, "user");
 export const UserRound = fromMyna(MynaUser, "user-round");
 export const Users = fromMyna(MynaUsers, "users");

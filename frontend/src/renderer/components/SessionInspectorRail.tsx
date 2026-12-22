@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useReducedMotion } from "motion/react";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
-import { isMacPlatform } from "../lib/platform";
 import type { InspectorView } from "../stores/ui-store";
 import { ResizeHandle } from "./ResizeHandle";
-import { ChevronLeft, ChevronRight } from "./app-icons";
+import { FoldHorizontal, UnfoldHorizontal } from "./app-icons";
+import { PageTopbarTrailingAction, noDragStyle } from "./PageTopbar";
+import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const inspectorWidthVar = "--ao-inspector-w";
-const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 export const INSPECTOR_SPRING_MS = 300;
 export const INSPECTOR_SPRING_EASING = "linear(0, 0.333 12.5%, 0.642 25%, 0.813 37.5%, 0.902 50%, 0.949 62.5%, 0.974 75%, 0.986 87.5%, 1)";
 
@@ -143,6 +143,7 @@ export function SessionInspectorRail({
 	// Expansion is temporary: keep the resize hook's preferred width untouched.
 	// CSS follows the live limit, including sidebar changes without a window resize.
 	const width = isMaximized ? "var(--session-inspector-max-width)" : `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
+	const WidthIcon = isMaximized ? FoldHorizontal : UnfoldHorizontal;
 	const toggleLabel = isMaximized ? "Restore previous inspector width" : "Expand inspector to maximum width";
 
 	return <>
@@ -164,22 +165,27 @@ export function SessionInspectorRail({
 			style={{ width }}
 		>
 			<ResizeHandle className={!isOpen ? "hidden" : undefined} data-testid="inspector-resize-handle" onDoubleClick={onDoubleClick} onPointerDown={onPointerDown} side="left" style={noDragStyle} />
-			{isOpen && <Tooltip>
+			<div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+		</div>
+		{/* Keep the portal mounted so the width action stays before the panel toggle on reopen. */}
+		<PageTopbarTrailingAction>
+			<Tooltip>
 				<TooltipTrigger asChild>
-					<button
+					<Button
 						type="button"
 						aria-label={toggleLabel}
 						aria-pressed={isMaximized}
-						className="absolute left-0 top-1/2 z-[6] flex h-10 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-border-strong bg-background text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+						className="focus-visible:ring-2 focus-visible:ring-ring"
+						hidden={!isOpen}
 						onClick={() => setIsMaximized((value) => !value)}
-						style={noDragStyle}
+						size="icon-sm"
+						variant="ghost"
 					>
-						{isMaximized ? <ChevronRight aria-hidden="true" className="size-3.5" /> : <ChevronLeft aria-hidden="true" className="size-3.5" />}
-					</button>
+						<WidthIcon aria-hidden="true" className="size-icon-xl" strokeWidth={2} />
+					</Button>
 				</TooltipTrigger>
-				<TooltipContent side="left">{toggleLabel}</TooltipContent>
-			</Tooltip>}
-			<div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-		</div>
+				<TooltipContent side="bottom">{toggleLabel}</TooltipContent>
+			</Tooltip>
+		</PageTopbarTrailingAction>
 	</>;
 }

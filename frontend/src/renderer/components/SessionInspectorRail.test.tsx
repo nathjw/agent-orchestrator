@@ -5,6 +5,7 @@ import { INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "./Se
 
 import userEvent from "@testing-library/user-event";
 import { inspectorMaxWidthCss } from "../lib/inspector-width";
+import { PageTopbarSurface } from "./PageTopbar";
 import { TooltipProvider } from "./ui/tooltip";
 
 vi.mock("motion/react", () => ({ useReducedMotion: () => false }));
@@ -114,11 +115,18 @@ describe("SessionInspectorRail session navigation", () => {
 function Rail({ isOpen = true, files = false }) {
 	const splitRef = useRef<HTMLDivElement>(null);
 	const sizing = inspectorSizing(files ? "files" : "summary");
-	return <TooltipProvider><div ref={splitRef} style={{ "--session-inspector-max-width": inspectorMaxWidthCss(sizing.maxPercent, sizing.chatMinWidth) } as React.CSSProperties}>
-		<SessionInspectorRail sessionKey="test" isOpen={isOpen} settledClosed={!isOpen} sizing={sizing} splitRef={splitRef}>
-			<p>Inspector content</p>
-		</SessionInspectorRail>
-	</div></TooltipProvider>;
+	const style = { "--session-inspector-max-width": inspectorMaxWidthCss(sizing.maxPercent, sizing.chatMinWidth) } as React.CSSProperties;
+	return (
+		<TooltipProvider>
+			<PageTopbarSurface notifications>
+				<div ref={splitRef} style={style}>
+					<SessionInspectorRail sessionKey="test" isOpen={isOpen} settledClosed={!isOpen} sizing={sizing} splitRef={splitRef}>
+						<p>Inspector content</p>
+					</SessionInspectorRail>
+				</div>
+			</PageTopbarSurface>
+		</TooltipProvider>
+	);
 }
 
 describe("inspector width toggle", () => {

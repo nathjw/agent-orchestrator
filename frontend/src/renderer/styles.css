@@ -4285,7 +4285,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .session-inspector__tab-button {
-	flex: none;
+	/* Let all six tabs fit beside the pinned actions even in a 300px rail. */
+	flex: 0 1 auto;
 	gap: 0;
 }
 
