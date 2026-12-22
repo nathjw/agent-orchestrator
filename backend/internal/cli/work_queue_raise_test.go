@@ -20,6 +20,9 @@ func TestWorkQueueRaiseValidation(t *testing.T) {
 	t.Setenv("AO_SHELL_TERMINAL", "")
 	for _, args := range [][]string{
 		{"--description", "Proposal"},
+		{"--request-id", "proposal", "--description", "Proposal", "--depends-on", ""},
+		{"--request-id", "proposal", "--description", "Proposal", "--depends-on", "wq-proposal"},
+		{"--request-id", "proposal", "--description", "Proposal", "--depends-on", "wq-a", "--depends-on", "wq-a"},
 		{"--request-id", "proposal"},
 		{"--request-id", "proposal", "--description", "Proposal", "--category", "arbitrary"},
 		{"--request-id", "proposal", "--description", "Proposal", "--auto-merge"},
@@ -65,7 +68,7 @@ func TestWorkQueueRaiseUploadsAllowedFieldsAndPreservesErrors(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		if len(body) != 6 {
+		if len(body) != 7 || string(body["dependencyIds"]) != `["wq-a","wq-b"]` {
 			t.Error("unexpected settings", body)
 		}
 		var in queueAgentDraft
@@ -88,7 +91,7 @@ func TestWorkQueueRaiseUploadsAllowedFieldsAndPreservesErrors(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	writeRunFileFor(t, cfg, server)
-	args := []string{"work-queue", "raise", "--request-id", "proposal", "--title", "Reconnect", "--description-file", description, "--category", "bug", "--lane", "main", "--attach", file}
+	args := []string{"work-queue", "raise", "--request-id", "proposal", "--title", "Reconnect", "--description-file", description, "--category", "bug", "--lane", "main", "--attach", file, "--depends-on", "wq-a", "--depends-on", "wq-b"}
 	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 	if err != nil || !strings.Contains(out, `"draft": true`) || !strings.Contains(out, `"raisedByAgent"`) {
 		t.Fatal(out, err)

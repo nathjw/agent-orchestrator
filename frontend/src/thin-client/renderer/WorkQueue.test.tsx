@@ -708,6 +708,20 @@ it("saves dependencies from another lane and keeps them in an unsent draft",asyn
  expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items",expect.objectContaining({body:expect.objectContaining({dependencyIds:["cross-lane"]})}));
 });
 
+it("shows an agent draft's cross-lane prerequisite and keeps it on approval",async()=>{
+ const dependency={id:"wq-a",title:"Foundation",laneId:"b",state:"pending",draft:true};
+ const item={...make("first",{draft:true,raisedByAgent:{sessionId:"planner",name:"Planner"},dependencies:[dependency]}),prompt:"Saved brief",settings,dependencyIds:[dependency.id]};
+ data.items=[item];
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const editor=within(await screen.findByRole("dialog",{name:"Work item"}));
+ expect(editor.getByText("Depends on")).toBeVisible();
+ expect(editor.getByText("Foundation · Draft")).toBeVisible();
+ await user.click(editor.getByRole("checkbox",{name:"Draft"}));
+ await user.click(editor.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({dependencyIds:["wq-a"],draft:false,revision:1})}));
+});
+
 it("retains dependencies outside the queue page and explicitly removes them",async()=>{
 data.hasMore=true;
  const saved={...make("first"),prompt:"Implement first",settings,dependencyIds:["old"],dependencies:[{id:"old",title:"Older prerequisite",laneId:"history",state:"completed",outcome:"completed"}],dependents:[{id:"next",title:"Next work",laneId:"b",state:"pending"}]};

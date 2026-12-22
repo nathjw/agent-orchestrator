@@ -14,6 +14,7 @@ type AgentDraftInput struct {
 	Description     string             `json:"description" maxLength:"102400"`
 	Attachments     *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
 	Category        *string            `json:"category,omitempty" enum:"feature,bug,chore,other"`
+	DependencyIDs   []string           `json:"dependencyIds,omitempty" maxItems:"1000"`
 	LaneID          string             `json:"laneId,omitempty"`
 }
 
@@ -32,5 +33,5 @@ func (s *Service) Raise(ctx context.Context, project domain.ProjectID, caller do
 		name = string(actor.ID)
 	}
 	draft := true
-	return s.create(ctx, project, ItemInput{ClientRequestID: in.ClientRequestID, Title: in.Title, Prompt: in.Description, Attachments: in.Attachments, Category: in.Category, LaneID: in.LaneID, Draft: &draft}, &domain.WorkQueueAgent{SessionID: actor.ID, Name: name})
+	return s.create(ctx, project, ItemInput{ClientRequestID: in.ClientRequestID, Title: in.Title, Prompt: in.Description, Attachments: in.Attachments, Category: in.Category, LaneID: in.LaneID, DependencyIDs: in.DependencyIDs, Draft: &draft}, &domain.WorkQueueAgent{SessionID: actor.ID, Name: name})
 }

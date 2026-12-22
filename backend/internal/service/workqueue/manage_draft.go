@@ -12,15 +12,16 @@ import (
 )
 
 // AgentDraftEdit is a partial brief edit, never an execution-settings edit.
-// Attachments is a complete replacement list of item-owned paths and uploads;
-// nil preserves all files and an empty list explicitly clears them.
+// Dependencies and attachments are replacement lists. A nil slice preserves
+// dependencies, a nil attachment pointer preserves files, and [] clears either.
 type AgentDraftEdit struct {
-	Revision    int64              `json:"revision"`
-	Title       *string            `json:"title,omitempty" maxLength:"120"`
-	Description *string            `json:"description,omitempty" maxLength:"102400"`
-	Category    *string            `json:"category,omitempty" enum:"feature,bug,chore,other"`
-	LaneID      *string            `json:"laneId,omitempty"`
-	Attachments *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
+	Revision      int64              `json:"revision"`
+	Title         *string            `json:"title,omitempty" maxLength:"120"`
+	Description   *string            `json:"description,omitempty" maxLength:"102400"`
+	Category      *string            `json:"category,omitempty" enum:"feature,bug,chore,other"`
+	LaneID        *string            `json:"laneId,omitempty"`
+	DependencyIDs []string           `json:"dependencyIds,omitzero" maxItems:"1000" description:"Replace all prerequisite item IDs. Omit to preserve or send [] to clear."`
+	Attachments   *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
 }
 
 // AgentDraftEditResult reports the committed draft and applied field names.
@@ -113,6 +114,10 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 		}
 		item.LaneID = *in.LaneID
 		out.ChangedFields = append(out.ChangedFields, "laneId")
+	}
+	if in.DependencyIDs != nil {
+		item.DependencyIDs = in.DependencyIDs
+		out.ChangedFields = append(out.ChangedFields, "dependencyIds")
 	}
 	if in.Attachments != nil {
 		out.ChangedFields = append(out.ChangedFields, "attachments")

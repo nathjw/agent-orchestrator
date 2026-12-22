@@ -31,13 +31,14 @@ type queueAgentDraft struct {
 	Attachments     []queueDraftAttachment `json:"attachments,omitempty"`
 	Category        string                 `json:"category,omitempty"`
 	LaneID          string                 `json:"laneId,omitempty"`
+	DependencyIDs   []string               `json:"dependencyIds,omitempty"`
 }
 
 func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command {
 	var in queueAgentDraft
 	var descriptionFile string
 	var attachments []string
-	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. Only the brief, files, category and lane can be proposed. Reuse --request-id only for an exact retry. Deleted work item IDs are retired; use a fresh request ID for a new proposal.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. You can propose the brief, files, category, lane and dependencies. Reuse --request-id only for an exact retry. Deleted work item IDs are retired; use a fresh request ID for a new proposal.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("description") && cmd.Flags().Changed("description-file") {
 			return usageError{fmt.Errorf("choose --description or --description-file")}
 		}
@@ -50,6 +51,9 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		}
 		if !domain.ValidCoordinationRequestID(in.ClientRequestID) || len(in.ClientRequestID) > 64 {
 			return usageError{fmt.Errorf("provide --request-id with a safe ID of at most 64 characters")}
+		}
+		if err := validateDraftDependencies("wq-"+in.ClientRequestID, in.DependencyIDs); err != nil {
+			return err
 		}
 		if descriptionFile != "" {
 			data, err := readQueueDraftFile(descriptionFile, 102400)
@@ -90,6 +94,7 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "Attach a file; repeat up to 8 times, 10 MiB combined")
 	cmd.Flags().StringVar(&in.Category, "category", "other", "feature, bug, chore or other")
 	cmd.Flags().StringVar(&in.LaneID, "lane", "", "Lane ID (defaults to the project's first lane; see work-queue list)")
+	cmd.Flags().StringArrayVar(&in.DependencyIDs, "depends-on", nil, "Require `ITEM_ID` from any lane in this project to succeed (repeatable)")
 	return cmd
 }
 

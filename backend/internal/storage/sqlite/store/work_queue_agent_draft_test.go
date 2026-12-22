@@ -31,6 +31,7 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prerequisite := queueItem(t, s, p, "prerequisite", "lane")
 	item := queueItem(t, s, p, "draft", "lane")
 	item.Draft = true
 	if err := s.EditWorkQueueItem(t.Context(), item); err != nil {
@@ -45,8 +46,19 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 	item.Title = "Edited"
 	item.UpdatedAt = time.Now().UTC()
 	revision := item.Revision
+	item.DependencyIDs = []string{prerequisite.ID, "missing"}
+	if err := s.EditWorkQueueDraft(t.Context(), &item, actor.ID); !errors.Is(err, domain.ErrWorkQueueDependency) {
+		t.Fatal("invalid link", err)
+	}
+	if saved := readQueueItem(t, s, item.ID); saved.Revision != revision || saved.Title == item.Title || len(saved.Dependencies) != 0 {
+		t.Fatal("failed validation wrote the draft", saved)
+	}
+	item.DependencyIDs = []string{prerequisite.ID}
 	if err := s.EditWorkQueueDraft(t.Context(), &item, actor.ID); err != nil {
 		t.Fatal(err)
+	}
+	if len(item.Dependencies) != 1 || item.Dependencies[0].ID != prerequisite.ID {
+		t.Fatal("edit returned stale dependencies", item.Dependencies)
 	}
 	if err := s.EditWorkQueueDraft(t.Context(), &item, actor.ID); !errors.Is(err, domain.ErrWorkQueueConflict) {
 		t.Fatal("replayed edit", err)
@@ -67,13 +79,17 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 {
-		t.Fatal("expected one trigger event per mutation", events)
-	}
+	itemEvents := 0
 	for _, event := range events {
 		if !strings.Contains(string(event.Payload), "workQueueChanged") {
 			t.Fatal(event)
 		}
+		if strings.Contains(string(event.Payload), `"itemId":"draft"`) {
+			itemEvents++
+		}
+	}
+	if itemEvents != 2 || len(events) != 3 {
+		t.Fatal("expected item edit, dependency insertion and item deletion events", events)
 	}
 	uri := url.URL{Scheme: "file", Path: filepath.Join(dir, "ao.db"), RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite", uri.String())
