@@ -107,6 +107,17 @@ func TestWorkQueueHTTPLaneConcurrencyRequiresExplicitValueAndScope(t *testing.T)
 	}
 }
 
+func TestWorkQueueHTTPRenameRejectsConcurrencyFields(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane", strings.NewReader(`{"name":"Renamed","maxConcurrency":4}`)))
+	if w.Code != 400 || f.calls != 0 {
+		t.Fatal("rename accepted lane concurrency field", w.Code, f.calls, w.Body.String())
+	}
+}
+
 func TestWorkQueueHTTPAcceptsParallelisable(t *testing.T) {
 	f := &queueHTTPFake{}
 	r := chi.NewRouter()

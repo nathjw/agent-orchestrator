@@ -4527,8 +4527,13 @@ type WorkQueueRunningRequest struct {
 	Revision int64 `json:"revision" minimum:"1"`
 }
 
-// WorkQueueLaneRequest names a lane and optionally bounds its concurrency on creation.
+// WorkQueueLaneRequest renames a lane.
 type WorkQueueLaneRequest struct {
+	Name string `json:"name" maxLength:"60"`
+}
+
+// WorkQueueLaneCreateRequest adds a lane with an optional concurrency limit.
+type WorkQueueLaneCreateRequest struct {
 	Name           string `json:"name" maxLength:"60"`
 	MaxConcurrency *int   `json:"maxConcurrency,omitempty" minimum:"1" maximum:"100"`
 }

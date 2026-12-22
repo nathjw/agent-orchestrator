@@ -34,6 +34,7 @@ const categoryColors: Record<Category,string> = {feature:"bg-primary/10 text-pri
 type Settings = components["schemas"]["WorkQueueSettings"];
 const attachmentKey=(host:string,project:string,request:string)=>JSON.stringify(["queue",host,project,request]);
 type Lane = components["schemas"]["WorkQueueLane"];
+type LaneEditorState = {id?: string; name: string; maxConcurrency: string; originalName?: string; originalMaxConcurrency?: number};
 export const workQueueKey = (host: string, project: string) => ["project-work-queue", host, project] as const;
 export function workQueuePhase(item: Summary, running: boolean) {
  if (item.cancelRequested && item.state !== "completed") return "Cancelling";
@@ -73,7 +74,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
  const error = actionError || draft?.error || "";
  const [itemEditor, setEditor] = useState<{item: Item; laneId: string} | null>(null);
  const editor = itemEditor ?? (draft ? {laneId:draft.laneId,item:undefined} : null);
- const [laneEditor, setLaneEditor] = useState<{id?: string; name: string; maxConcurrency: string} | null>(null);
+ const [laneEditor, setLaneEditor] = useState<LaneEditorState | null>(null);
  const [confirmation, setConfirmation] = useState<{title: string; description: string; action: () => Promise<unknown>} | null>(null);
  useBackNavigation(completedOpen&&!editor&&!confirmation,()=>{if(!busy)setCompletedOpen(false);},40);
  useBackNavigation(Boolean(laneEditor),()=>{if(!busy)setLaneEditor(null);},50);
@@ -131,16 +132,16 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   <div className="p-6 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>
  </>;
  const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),title:"",category:"other",prompt:"",parallelisable:false,isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:Boolean(data.defaults.autoMerge)})});
- const saveLane = (editor: {id?: string; name: string; maxConcurrency: string}) => run(async()=>{
+ const saveLane = (editor: LaneEditorState) => run(async()=>{
   const maxConcurrency=Number(editor.maxConcurrency);
   if(editor.id){
    const saved=data!.lanes.find(lane=>lane.id===editor.id);
    if(!saved)return {error:{message:"Lane not found. Refresh and try again."}};
-   if(editor.name.trim()!==saved.name){
+   if(editor.name.trim()!==editor.originalName){
     const result=await client().PUT("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:editor.id}},body:{name:editor.name}});
     if(result.error)return result;
    }
-   if(maxConcurrency!==(saved.maxConcurrency??2)){
+   if(maxConcurrency!==editor.originalMaxConcurrency){
     const result=await client().PUT("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/concurrency",{params:{path:{...path,laneId:editor.id}},body:{maxConcurrency}});
     if(result.error)return result;
    }
@@ -171,7 +172,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
     {data.lanes.map(lane=>{
      const live=orderedQueueItems(data.items,lane.id).filter(item=>item.state!=="completed");
      return <section key={lane.id} aria-label={lane.name} className="min-w-0 rounded-xl bg-muted/25 p-3">
-      <div className="mb-3 flex items-center gap-2 px-1"><h2 className="min-w-0 flex-1 truncate text-sm font-medium">{lane.name}</h2>{lane.paused&&<span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground" title="New work waits until this lane is resumed. Running tasks continue.">Paused</span>}<span className="text-xs text-muted-foreground" title="Maximum concurrent items in this lane">max {lane.maxConcurrency??2}</span><span className="text-xs text-muted-foreground">{live.length}</span><DropdownMenu><DropdownMenuTrigger asChild><Button variant="quiet" size="icon-sm" disabled={busy} aria-label={`${lane.name} options`}><MoreVertical/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem disabled={busy} onSelect={()=>void setLanePaused(lane)}>{lane.paused?<Play/>:<Pause/>}{lane.paused?"Resume lane":"Pause lane"}</DropdownMenuItem><DropdownMenuItem onSelect={()=>setLaneEditor({id:lane.id,name:lane.name,maxConcurrency:String(lane.maxConcurrency??2)})}>Edit lane</DropdownMenuItem><DropdownMenuItem disabled={live.length>0||data.lanes.length===1} onSelect={()=>setConfirmation({title:`Delete ${lane.name}?`,description:"This empty lane will be removed.",action:()=>client().DELETE("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:lane.id}}})})}>Delete empty lane</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
+      <div className="mb-3 flex items-center gap-2 px-1"><h2 className="min-w-0 flex-1 truncate text-sm font-medium">{lane.name}</h2>{lane.paused&&<span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground" title="New work waits until this lane is resumed. Running tasks continue.">Paused</span>}<span className="text-xs text-muted-foreground" title="Maximum concurrent items in this lane">max {lane.maxConcurrency??2}</span><span className="text-xs text-muted-foreground">{live.length}</span><DropdownMenu><DropdownMenuTrigger asChild><Button variant="quiet" size="icon-sm" disabled={busy} aria-label={`${lane.name} options`}><MoreVertical/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem disabled={busy} onSelect={()=>void setLanePaused(lane)}>{lane.paused?<Play/>:<Pause/>}{lane.paused?"Resume lane":"Pause lane"}</DropdownMenuItem><DropdownMenuItem onSelect={()=>setLaneEditor({id:lane.id,name:lane.name,originalName:lane.name,maxConcurrency:String(lane.maxConcurrency??2),originalMaxConcurrency:lane.maxConcurrency??2})}>Edit lane</DropdownMenuItem><DropdownMenuItem disabled={live.length>0||data.lanes.length===1} onSelect={()=>setConfirmation({title:`Delete ${lane.name}?`,description:"This empty lane will be removed.",action:()=>client().DELETE("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:lane.id}}})})}>Delete empty lane</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
       <div className="space-y-2">{live.map((item,index)=><QueueCard key={item.id} item={item} running={data.queue.running} busy={busy} hostId={hostId} projectId={projectId} lanes={data.lanes} onToggleDraft={()=>void toggleDraft(item)} onOpen={()=>void openItem(item.id)} onMove={(target)=>void move(item,target)} onUp={index>0&&live[index-1].state==="pending"?()=>void move(item,lane.id,live[index-1].id):undefined} onDown={index<live.length-1?()=>void move(item,lane.id,live[index+2]?.id):undefined}
        onRetry={()=>void run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/retry",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}}))}
        onRemove={()=>setConfirmation(item.state==="pending"?{title:"Delete work item?",description:"This pending prompt will be removed from the queue.",action:()=>client().DELETE("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id},query:{revision:item.revision}}})}:{title:"Cancel this work item?",description:"Its lead, task agents and reviewer will stop. The next pending item can start once shutdown is confirmed. History is retained.",action:()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}})})}/>)}

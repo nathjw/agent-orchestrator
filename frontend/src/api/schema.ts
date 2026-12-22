@@ -10801,11 +10801,14 @@ export interface components {
         WorkQueueLaneConcurrencyRequest: {
             maxConcurrency: number;
         };
+        WorkQueueLaneCreateRequest: {
+            maxConcurrency?: null | number;
+            name: string;
+        };
         WorkQueueLanePauseRequest: {
             paused: boolean;
         };
         WorkQueueLaneRequest: {
-            maxConcurrency?: null | number;
             name: string;
         };
         WorkQueueLaneResponse: {
@@ -19444,7 +19447,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkQueueLaneRequest"];
+                "application/json": components["schemas"]["WorkQueueLaneCreateRequest"];
             };
         };
         responses: {

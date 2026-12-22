@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
-import { WorkQueue, orderedQueueItems, workQueuePhase } from "./WorkQueue";
+import { WorkQueue, orderedQueueItems, workQueueKey, workQueuePhase } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
 import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
 import { ThinBackNavigation } from "./BackNavigation";
@@ -31,7 +31,7 @@ beforeEach(()=>{
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
-async function setup(hostId="host",projectId="p",navigation:BackNavigation|"history"|null=null){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});const queue=<WorkQueue hostId={hostId} projectId={projectId}/>;render(<QueryClientProvider client={cache}>{navigation==="history"?<ThinBackNavigation>{queue}</ThinBackNavigation>:<BackNavigationContext.Provider value={navigation}>{queue}</BackNavigationContext.Provider>}</QueryClientProvider>);await screen.findByRole("region",{name:"Project work queue"});return userEvent.setup();}
+async function setup(hostId="host",projectId="p",navigation:BackNavigation|"history"|null=null,cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})){const queue=<WorkQueue hostId={hostId} projectId={projectId}/>;render(<QueryClientProvider client={cache}>{navigation==="history"?<ThinBackNavigation>{queue}</ThinBackNavigation>:<BackNavigationContext.Provider value={navigation}>{queue}</BackNavigationContext.Provider>}</QueryClientProvider>);await screen.findByRole("region",{name:"Project work queue"});return userEvent.setup();}
 it("shows one page header and keeps queue actions out of the open editor",async()=>{
  const user=await setup();
  const queue=screen.getByRole("heading",{name:"Work queue"});
@@ -590,6 +590,22 @@ it("creates a lane with the default max concurrency and edits it",async()=>{
  await user.clear(concurrency);await user.type(concurrency,"5");
  await user.click(edit.getByRole("button",{name:"Save"}));
  await waitFor(()=>expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/concurrency",{params:{path:{projectId:"p",laneId:"a"}},body:{maxConcurrency:5}}));
+});
+it("does not raise a concurrently lowered lane limit while renaming",async()=>{
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
+ const user=await setup("host","p",null,cache);
+ await user.click(screen.getByRole("button",{name:"Main options"}));
+ await user.click(screen.getByRole("menuitem",{name:"Edit lane"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Edit lane"}));
+ await user.clear(dialog.getByRole("textbox",{name:"Lane name"}));
+ await user.type(dialog.getByRole("textbox",{name:"Lane name"}),"Renamed");
+ data={...data,lanes:data.lanes.map((lane,index)=>index===0?{...lane,maxConcurrency:1}:lane)};
+ await act(()=>cache.invalidateQueries({queryKey:workQueueKey("host","p")}));
+ await waitFor(()=>expect(screen.getByText("max 1")).toBeVisible());
+ expect(dialog.getByRole("spinbutton",{name:"Max concurrency"})).toHaveValue(2);
+ await user.click(dialog.getByRole("button",{name:"Save"}));
+ await waitFor(()=>expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{projectId:"p",laneId:"a"}},body:{name:"Renamed"}}));
+ expect(mocks.put).not.toHaveBeenCalledWith(expect.stringContaining("/concurrency"),expect.anything());
 });
 it("flags a work item as parallelisable and shows the flag on its card",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));

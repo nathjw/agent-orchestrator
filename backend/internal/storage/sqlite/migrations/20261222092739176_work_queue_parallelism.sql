@@ -46,6 +46,34 @@ WHERE q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE 
  AND (SELECT COUNT(*) FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress') < l.max_concurrency
  AND (i.parallelisable=TRUE OR NOT EXISTS(SELECT 1 FROM work_queue_items a
     WHERE a.lane_id=i.lane_id AND a.state='in_progress' AND a.parallelisable=FALSE))
+ -- Let a lane drain while an otherwise eligible follow-up PR is waiting for it;
+ -- follow-up admission runs before pending claims once the lane is empty.
+ AND NOT EXISTS (
+    SELECT 1 FROM work_queue_items f
+    WHERE f.project_id=i.project_id
+      AND f.state='completed' AND f.outcome='completed' AND f.cancel_requested=FALSE
+      AND json_extract(f.settings_json,'$.autoMerge')=TRUE
+      AND f.error NOT LIKE 'Manual intervention required:%'
+      AND NOT EXISTS(SELECT 1 FROM task_cost_holds h WHERE h.task_id=f.lead_session_id)
+      AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs u WHERE u.item_id=f.id)
+      AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=f.lead_session_id
+                 AND s.project_id=f.project_id AND s.is_terminated=FALSE
+                 AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
+      AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=f.lead_session_id AND pr.pr_state IN ('open','draft'))
+      AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=f.id)
+      AND (
+        f.original_lane_id=i.lane_id
+        OR (
+          NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=f.original_lane_id
+                     AND original.project_id=f.project_id AND original.completed=FALSE)
+          AND i.lane_id=(
+            SELECT l2.id FROM work_queue_lanes l2
+            WHERE l2.project_id=f.project_id AND l2.completed=FALSE AND l2.paused=FALSE
+            ORDER BY l2.position,l2.id LIMIT 1
+          )
+        )
+      )
+ )
  AND i.id=(
     SELECT h.id FROM work_queue_items h
     WHERE h.project_id=i.project_id AND h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE

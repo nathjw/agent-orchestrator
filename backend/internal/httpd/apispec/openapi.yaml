@@ -6419,7 +6419,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/WorkQueueLaneRequest'
+              $ref: '#/components/schemas/WorkQueueLaneCreateRequest'
         required: true
       responses:
         "201":
@@ -30891,6 +30891,20 @@ components:
       required:
       - maxConcurrency
       type: object
+    WorkQueueLaneCreateRequest:
+      properties:
+        maxConcurrency:
+          maximum: 100
+          minimum: 1
+          type:
+          - "null"
+          - integer
+        name:
+          maxLength: 60
+          type: string
+      required:
+      - name
+      type: object
     WorkQueueLanePauseRequest:
       properties:
         paused:
@@ -30900,12 +30914,6 @@ components:
       type: object
     WorkQueueLaneRequest:
       properties:
-        maxConcurrency:
-          maximum: 100
-          minimum: 1
-          type:
-          - "null"
-          - integer
         name:
           maxLength: 60
           type: string

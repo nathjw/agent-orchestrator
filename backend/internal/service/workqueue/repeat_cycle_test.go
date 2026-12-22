@@ -365,6 +365,13 @@ func TestFollowupUsesAvailableLaneAfterOriginalLaneDeleted(t *testing.T) {
 	if err = s.DeleteLane(t.Context(), "p", original); err != nil {
 		t.Fatal(err)
 	}
+	next := add(t, s, "occupying", fallback.ID)
+	q := view(t, s).Queue
+	// Occupy the fallback before the follow-up becomes eligible; once it is
+	// eligible, pending admissions drain the lane instead of refilling it.
+	if _, ok, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", time.Now()); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
 	followupPR(t, st, item, 2)
 	rt.ready[item.ID], rt.merged[item.ID] = false, false
 	if err = s.SetLanePaused(t.Context(), "p", fallback.ID, true); err != nil {
@@ -376,11 +383,6 @@ func TestFollowupUsesAvailableLaneAfterOriginalLaneDeleted(t *testing.T) {
 	}
 	if err = s.SetLanePaused(t.Context(), "p", fallback.ID, false); err != nil {
 		t.Fatal(err)
-	}
-	next := add(t, s, "occupying", fallback.ID)
-	q := view(t, s).Queue
-	if _, ok, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", time.Now()); err != nil || !ok {
-		t.Fatal(ok, err)
 	}
 	if ok, err := st.ReopenWorkQueueItemForPR(t.Context(), item, q.Generation, time.Now()); err != nil || ok {
 		t.Fatal("occupied fallback admitted follow-up", ok, err)

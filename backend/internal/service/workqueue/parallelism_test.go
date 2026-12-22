@@ -190,3 +190,42 @@ func TestSchedulerRaisedLaneConcurrencyAdmitsWaitingItem(t *testing.T) {
 		return read(t, s, third.ID).Phase == "running"
 	})
 }
+
+func TestSchedulerDrainsParallelLaneForWaitingFollowup(t *testing.T) {
+	s, st, rt, waiting := followupFixture(t)
+	lane := view(t, s).Lanes[0].ID
+	rt.ready[waiting.ID], rt.merged[waiting.ID] = false, false
+	first := addParallel(t, s, "first", lane, true)
+	second := addParallel(t, s, "second", lane, true)
+	replacement := addParallel(t, s, "replacement", lane, true)
+	sweepUntil(t, s, "default concurrency did not fill the lane", func() bool {
+		return read(t, s, first.ID).Phase == "running" && read(t, s, second.ID).Phase == "running"
+	})
+	if got := read(t, s, replacement.ID); got.State != "pending" {
+		t.Fatalf("replacement ignored lane concurrency: %+v", got)
+	}
+	// A new PR makes the completed item an eligible follow-up waiting for this lane.
+	followupPR(t, st, waiting, 2)
+	sweep(t, s, 3)
+	if got := read(t, s, waiting.ID); got.State != "completed" {
+		t.Fatalf("follow-up reopened before the lane drained: %+v", got)
+	}
+	rt.ready[first.ID] = true
+	sweep(t, s, 3)
+	if got := read(t, s, first.ID); got.State != "completed" {
+		t.Fatalf("first parallel item did not complete: %+v", got)
+	}
+	if got := read(t, s, replacement.ID); got.State != "pending" {
+		t.Fatalf("replacement refilled the lane while the follow-up waited: %+v", got)
+	}
+	if got := read(t, s, waiting.ID); got.State != "completed" {
+		t.Fatalf("follow-up reopened while the lane was still occupied: %+v", got)
+	}
+	rt.ready[second.ID] = true
+	sweepUntil(t, s, "waiting follow-up did not reopen after the lane drained", func() bool {
+		return read(t, s, second.ID).State == "completed" && read(t, s, waiting.ID).State == "in_progress"
+	})
+	sweepUntil(t, s, "replacement did not run alongside the reopened follow-up", func() bool {
+		return read(t, s, replacement.ID).Phase == "running"
+	})
+}

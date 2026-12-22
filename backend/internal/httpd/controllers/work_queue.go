@@ -158,26 +158,31 @@ func (c *WorkQueueController) lane(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, id := queueProject(r), chi.URLParam(r, "laneId")
-	var err error
 	if r.Method == http.MethodDelete {
-		err = c.Svc.DeleteLane(r.Context(), p, id)
-	} else {
-		var in WorkQueueLaneRequest
+		err := c.Svc.DeleteLane(r.Context(), p, id)
+		queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in WorkQueueLaneCreateRequest
 		if !queueDecode(w, r, &in) {
 			return
 		}
-		if r.Method == http.MethodPost {
-			var v domain.WorkQueueLane
-			if in.MaxConcurrency != nil {
-				v, err = c.Svc.AddLaneWithConcurrency(r.Context(), p, in.Name, *in.MaxConcurrency)
-			} else {
-				v, err = c.Svc.AddLane(r.Context(), p, in.Name)
-			}
-			queueReply(w, r, 201, WorkQueueLaneResponse{Lane: v}, err)
-			return
+		var v domain.WorkQueueLane
+		var err error
+		if in.MaxConcurrency != nil {
+			v, err = c.Svc.AddLaneWithConcurrency(r.Context(), p, in.Name, *in.MaxConcurrency)
+		} else {
+			v, err = c.Svc.AddLane(r.Context(), p, in.Name)
 		}
-		err = c.Svc.RenameLane(r.Context(), p, id, in.Name)
+		queueReply(w, r, 201, WorkQueueLaneResponse{Lane: v}, err)
+		return
 	}
+	var in WorkQueueLaneRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	err := c.Svc.RenameLane(r.Context(), p, id, in.Name)
 	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
 }
 func (c *WorkQueueController) lanePaused(w http.ResponseWriter, r *http.Request) {
