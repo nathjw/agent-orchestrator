@@ -46,11 +46,10 @@ Each archive has a SHA-256 file and build manifest. `ao-client.json`, `ao-daemon
 `ao-daemon-macos.json` (Mac) list the exact files, sizes, hashes and compatibility for updaters.
 Public installs and managed updates rely on GitHub’s HTTPS release API. They require immutable releases and check feed and archive digests before installation. They do not perform local Sigstore verification. The private bootstrap commands also verify the signed release attestation.
 
-The final workflow step verifies the signed release after publication. If it fails,
-check whether the release is already public before retrying. Use a new version to
-correct a published release.
-
-For a transient failure use **Re-run failed jobs** on the original run.
+The read-only **Verify published release** job retries for about two minutes if
+GitHub hasn't made the release attestation available yet. Other errors fail
+immediately. If the attestation is still pending, use **Re-run failed jobs**
+on the original run to repeat verification without publishing again.
 For changed code or conflicting assets, use a new tag. Never move an existing tag.
 
 ## Verify a public release

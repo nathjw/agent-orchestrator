@@ -50,7 +50,8 @@ describe("release workflow", () => {
   it("uses one pipeline for a pushed tag and an on-demand branch release", async () => {
     const workflow = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
     const [prepare, rest] = workflow.split("\n  build:\n");
-    const [build, publish] = rest.split("\n  publish:\n");
+    const [build, finalJobs] = rest.split("\n  publish:\n");
+    const [publish, verify] = finalJobs.split("\n  verify:\n");
     expect(workflow).not.toMatch(/pull_request|AO_RELEASE_|secrets\./);
     expect(prepare).toContain("name: Tag and release client and daemon");
     expect(prepare).toContain("github.ref_protected");
@@ -61,7 +62,12 @@ describe("release workflow", () => {
     expect(publish).toContain("environment: release");
     expect(publish).toContain("deployment_branch_policy");
     expect(publish).toContain('--source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"');
-    expect(publish).toContain('gh release verify "$RELEASE_TAG"');
+    expect(publish).not.toContain("gh release verify");
+    expect(verify).toContain("needs: publish");
+    expect(verify).toContain("attestations: read");
+    expect(verify).not.toMatch(/: write|environment: release/);
+    expect(verify).toContain("persist-credentials: false");
+    expect(verify).toMatch(/python3 scripts\/wait_for_release_attestation\.py\s+gh release verify "\$RELEASE_TAG" --repo "\$GITHUB_REPOSITORY"\s*$/);
     expect(publish).toContain("id-token: write");
     expect(publish).toContain("attestations: write");
     expect(publish).toMatch(/release\.py upload[\s\S]*actions\/attest@[a-f0-9]{40}[\s\S]*gh attestation verify[\s\S]*release\.py publish/);
