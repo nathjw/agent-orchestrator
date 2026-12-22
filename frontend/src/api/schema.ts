@@ -2227,7 +2227,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add a sequential lane */
+        /** Add a lane with an optional concurrency limit */
         post: operations["createWorkQueueLane"];
         delete?: never;
         options?: never;
@@ -2248,6 +2248,23 @@ export interface paths {
         post?: never;
         /** Delete an empty lane */
         delete: operations["deleteWorkQueueLane"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/concurrency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the maximum number of items running at once in a lane */
+        put: operations["setWorkQueueLaneConcurrency"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10618,6 +10635,7 @@ export interface components {
             dependencyIds?: string[];
             draft?: null | boolean;
             laneId: string;
+            parallelisable?: null | boolean;
             prompt: string;
             /** Format: int64 */
             revision?: number;
@@ -10681,6 +10699,7 @@ export interface components {
             orchestratorId?: string;
             /** @enum {string} */
             outcome?: "completed" | "cancelled";
+            parallelisable?: boolean;
             /** @enum {string} */
             phase: "pending" | "starting" | "running" | "stopping" | "paused" | "blocked" | "completed";
             /** Format: int64 */
@@ -10708,6 +10727,7 @@ export interface components {
             dependencyIds?: string[];
             draft?: null | boolean;
             laneId: string;
+            parallelisable?: null | boolean;
             prompt: string;
             /** Format: int64 */
             revision?: number;
@@ -10743,6 +10763,7 @@ export interface components {
             mode: "chat" | "tui";
             /** @enum {string} */
             outcome?: "completed" | "cancelled";
+            parallelisable?: boolean;
             /** @enum {string} */
             phase: "pending" | "starting" | "running" | "stopping" | "paused" | "blocked" | "completed";
             /** Format: int64 */
@@ -10770,11 +10791,19 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             id: string;
+            maxConcurrency: number;
             name: string;
             paused: boolean;
             /** Format: int64 */
             position: number;
             projectId: string;
+        };
+        WorkQueueLaneConcurrencyRequest: {
+            maxConcurrency: number;
+        };
+        WorkQueueLaneCreateRequest: {
+            maxConcurrency?: null | number;
+            name: string;
         };
         WorkQueueLanePauseRequest: {
             paused: boolean;
@@ -19418,7 +19447,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkQueueLaneRequest"];
+                "application/json": components["schemas"]["WorkQueueLaneCreateRequest"];
             };
         };
         responses: {
@@ -19561,6 +19590,78 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkQueueActionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setWorkQueueLaneConcurrency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                laneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkQueueLaneConcurrencyRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

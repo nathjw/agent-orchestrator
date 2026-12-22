@@ -10,6 +10,7 @@ export type WorkQueueDraft = {
 	isDraft?: boolean;
 	dependencyIds?: string[];
 	prompt: string;
+	parallelisable?: boolean;
 	attachments?: FileAttachment[];
 	laneId: string;
 	settings: components["schemas"]["WorkQueueSettings"];

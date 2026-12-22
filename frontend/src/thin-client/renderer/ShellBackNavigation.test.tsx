@@ -64,7 +64,7 @@ beforeEach(() => {
 	mocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/work-queue") ? {
 		defaults: settings,
 		queue: { projectId: "project", running: false, revision: 1 },
-		lanes: [{ id: "lane", projectId: "project", name: "Main", position: 1024 }], items: [],
+		lanes: [{ id: "lane", projectId: "project", name: "Main", maxConcurrency: 2, position: 1024 }], items: [],
 	} : path === "/api/v1/settings" ? { defaultSessionMode: "chat", promptGuidanceDefaults: {} } : { projects: [] } }));
 });
 afterEach(() => {

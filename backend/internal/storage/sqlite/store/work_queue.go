@@ -25,7 +25,7 @@ func (s *Store) EnsureWorkQueue(ctx context.Context, project domain.ProjectID, l
 		if err := q.InsertProjectWorkQueue(ctx, gen.InsertProjectWorkQueueParams{ProjectID: string(project), CreatedAt: now, UpdatedAt: now}); err != nil {
 			return err
 		}
-		return q.InsertWorkQueueLane(ctx, gen.InsertWorkQueueLaneParams{ID: laneID, ProjectID: string(project), Name: "Lane 1", Position: 1024, CreatedAt: now})
+		return q.InsertWorkQueueLane(ctx, gen.InsertWorkQueueLaneParams{ID: laneID, ProjectID: string(project), Name: "Lane 1", Position: 1024, MaxConcurrency: int64(domain.DefaultWorkQueueLaneConcurrency), CreatedAt: now})
 	})
 }
 
@@ -122,6 +122,12 @@ func (s *Store) CreateWorkQueueLane(ctx context.Context, lane domain.WorkQueueLa
 	if err := domain.ValidateWorkQueueLaneName(lane.Name); err != nil {
 		return lane, err
 	}
+	if lane.MaxConcurrency == 0 {
+		lane.MaxConcurrency = domain.DefaultWorkQueueLaneConcurrency
+	}
+	if err := domain.ValidateWorkQueueLaneConcurrency(lane.MaxConcurrency); err != nil {
+		return lane, err
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err := s.inTx(ctx, "add queue lane", func(q *gen.Queries) error {
@@ -137,7 +143,7 @@ func (s *Store) CreateWorkQueueLane(ctx context.Context, lane domain.WorkQueueLa
 				lane.Position = r.Position + 1024
 			}
 		}
-		return q.InsertWorkQueueLane(ctx, gen.InsertWorkQueueLaneParams{ID: lane.ID, ProjectID: string(lane.ProjectID), Name: lane.Name, Position: lane.Position, CreatedAt: lane.CreatedAt})
+		return q.InsertWorkQueueLane(ctx, gen.InsertWorkQueueLaneParams{ID: lane.ID, ProjectID: string(lane.ProjectID), Name: lane.Name, Position: lane.Position, MaxConcurrency: int64(lane.MaxConcurrency), CreatedAt: lane.CreatedAt})
 	})
 	return lane, err
 }
@@ -158,6 +164,17 @@ func (s *Store) SetWorkQueueLanePaused(ctx context.Context, project domain.Proje
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	n, err := s.qw.SetWorkQueueLanePaused(ctx, gen.SetWorkQueueLanePausedParams{ID: id, ProjectID: string(project), Paused: paused})
+	return queueChanged(n, err)
+}
+
+// SetWorkQueueLaneConcurrency bounds concurrent active items in one lane.
+func (s *Store) SetWorkQueueLaneConcurrency(ctx context.Context, project domain.ProjectID, id string, maxConcurrency int) error {
+	if err := domain.ValidateWorkQueueLaneConcurrency(maxConcurrency); err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetWorkQueueLaneConcurrency(ctx, gen.SetWorkQueueLaneConcurrencyParams{ID: id, ProjectID: string(project), MaxConcurrency: int64(maxConcurrency)})
 	return queueChanged(n, err)
 }
 
@@ -241,7 +258,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if err != nil {
 			return err
 		}
-		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), CreationHash: item.CreationHash, RaisedBySessionID: raisedBySession, RaisedByName: raisedByName, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
+		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), CreationHash: item.CreationHash, RaisedBySessionID: raisedBySession, RaisedByName: raisedByName, Parallelisable: item.Parallelisable, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
 		if err != nil {
 			return err
 		}
@@ -400,7 +417,7 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		if err != nil {
 			return err
 		}
-		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), UpdatedAt: item.UpdatedAt})
+		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), Parallelisable: item.Parallelisable, UpdatedAt: item.UpdatedAt})
 		if err := queueChanged(n, err); err != nil {
 			return err
 		}
@@ -667,7 +684,7 @@ func workQueueFromGen(r gen.ProjectWorkQueue) domain.ProjectWorkQueue {
 	return domain.ProjectWorkQueue{ProjectID: domain.ProjectID(r.ProjectID), Running: r.Running, Generation: r.Generation, Revision: r.Revision, CompletionRule: r.CompletionRule, Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 func laneFromGen(r gen.WorkQueueLane) domain.WorkQueueLane {
-	return domain.WorkQueueLane{ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), Name: r.Name, Paused: r.Paused, Position: r.Position, CreatedAt: r.CreatedAt}
+	return domain.WorkQueueLane{ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), Name: r.Name, Paused: r.Paused, MaxConcurrency: int(r.MaxConcurrency), Position: r.Position, CreatedAt: r.CreatedAt}
 }
 func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 	var settings domain.WorkQueueSettings
@@ -683,7 +700,7 @@ func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 		raisedBy = &domain.WorkQueueAgent{SessionID: domain.SessionID(r.RaisedBySessionID), Name: r.RaisedByName}
 	}
 	settings.TaskType = settings.TaskType.WithDefault()
-	return domain.WorkQueueItem{TaskGroupID: r.TaskGroupID.String, RootHoldOperationID: r.RootHoldOperationID, LastTaskHoldAt: queueTime(r.LastTaskHoldAt), RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
+	return domain.WorkQueueItem{TaskGroupID: r.TaskGroupID.String, RootHoldOperationID: r.RootHoldOperationID, LastTaskHoldAt: queueTime(r.LastTaskHoldAt), RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Parallelisable: r.Parallelisable, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
 }
 func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error) {
 	out := make([]domain.WorkQueueItem, 0, len(rows))

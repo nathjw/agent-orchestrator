@@ -107,14 +107,17 @@ type ProjectWorkQueue struct {
 	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
-// WorkQueueLane is one independently sequential stream in a project queue.
+// WorkQueueLane is one independently scheduled stream in a project queue.
+// Items run sequentially unless they opt into parallel work or the lane allows
+// an item to overlap another item.
 type WorkQueueLane struct {
-	ID        string    `json:"id"`
-	ProjectID ProjectID `json:"projectId"`
-	Name      string    `json:"name"`
-	Paused    bool      `json:"paused"`
-	Position  int64     `json:"position"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID             string    `json:"id"`
+	ProjectID      ProjectID `json:"projectId"`
+	Name           string    `json:"name"`
+	Paused         bool      `json:"paused"`
+	MaxConcurrency int       `json:"maxConcurrency"`
+	Position       int64     `json:"position"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // WorkQueueAttachment describes daemon-owned bytes retained before a lead exists.
@@ -161,6 +164,7 @@ type WorkQueueItem struct {
 	LaneID           string                `json:"laneId"`
 	Position         int64                 `json:"position"`
 	Title            string                `json:"title,omitempty" maxLength:"120"`
+	Parallelisable   bool                  `json:"parallelisable,omitempty"`
 	Category         string                `json:"category,omitempty" enum:"feature,bug,chore,other"`
 	Draft            bool                  `json:"draft,omitempty"`
 	Prompt           string                `json:"prompt"`
@@ -217,6 +221,7 @@ type WorkQueueItemSummary struct {
 	LaneID          string                `json:"laneId"`
 	Position        int64                 `json:"position"`
 	Title           string                `json:"title,omitempty" maxLength:"120"`
+	Parallelisable  bool                  `json:"parallelisable,omitempty"`
 	Category        string                `json:"category,omitempty" enum:"feature,bug,chore,other"`
 	Draft           bool                  `json:"draft,omitempty"`
 	PromptPreview   string                `json:"promptPreview"`
@@ -274,6 +279,20 @@ func ValidateWorkQueuePrompt(prompt string) error {
 func ValidateWorkQueueLaneName(name string) error {
 	if name == "" || name != strings.TrimSpace(name) || len([]rune(name)) > 60 || strings.ContainsFunc(name, unicode.IsControl) {
 		return fmt.Errorf("use a lane name of 1–60 characters")
+	}
+	return nil
+}
+
+// Work queue lanes default to two concurrent items and may be tuned per lane.
+const (
+	DefaultWorkQueueLaneConcurrency = 2
+	MaxWorkQueueLaneConcurrency     = 100
+)
+
+// ValidateWorkQueueLaneConcurrency bounds the lane's concurrent active items.
+func ValidateWorkQueueLaneConcurrency(maxConcurrency int) error {
+	if maxConcurrency < 1 || maxConcurrency > MaxWorkQueueLaneConcurrency {
+		return fmt.Errorf("choose a max concurrency from 1 to %d", MaxWorkQueueLaneConcurrency)
 	}
 	return nil
 }

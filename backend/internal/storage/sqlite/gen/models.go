@@ -1315,16 +1315,18 @@ type WorkQueueItem struct {
 	RootHoldOperationID     string
 	LastTaskHoldAt          sql.NullTime
 	TaskGroupID             sql.NullString
+	Parallelisable          bool
 }
 
 type WorkQueueLane struct {
-	ID        string
-	ProjectID string
-	Name      string
-	Position  int64
-	CreatedAt time.Time
-	Paused    bool
-	Completed bool
+	ID             string
+	ProjectID      string
+	Name           string
+	Position       int64
+	CreatedAt      time.Time
+	Paused         bool
+	Completed      bool
+	MaxConcurrency int64
 }
 
 type WorkQueuePause struct {
