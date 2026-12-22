@@ -1,0 +1,32 @@
+apiVersion: ao/v1
+id: team.design-first@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {plan: Artifact, result: Settlement}
+signals: {opened: Head, ready: ReadyProof, merged: MergeProof}
+steps:
+  - id: analysis
+    parallel:
+      - id: impact
+        agent: impact-reader
+        session: fresh
+        prompt: "Map affected components, existing behaviour and integration risks."
+        with: {brief: $in.prompt, files: $in.files, source: $ctx.source}
+        returns: Artifact
+      - id: tests
+        agent: test-reader
+        session: fresh
+        prompt: "Propose acceptance checks and identify missing regression coverage."
+        with: {brief: $in.prompt, files: $in.files, source: $ctx.source}
+        returns: Artifact
+    join: all
+  - id: context
+    transform:
+      files: {concat: [$in.files, $analysis]}
+  - id: design
+    call: team.specification@1
+    with: {prompt: $in.prompt, files: $context.files}
+  - id: build
+    call: ao.implementation@1
+    with: {prompt: $in.prompt, files: $in.files, plan: $design.spec}
+    forward: [opened, ready, merged]
+  - end: {plan: $design.spec, result: $build.result}

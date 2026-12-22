@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func TestReviewParity(t *testing.T) {
@@ -28,6 +29,16 @@ func TestReviewParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+	const id = "ao.implementation@1"
+	registry := workflow.SimulationRegistry()
+	plan, err := workflow.Compile(id, map[string]string{id: workflow.Implementation}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := workflow.Start(plan, "parity", workflow.Record{"prompt": "", "files": []any{}}, workflow.Record{"assign": false}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			session := domain.SessionRecord{ID: "lead", Kind: domain.KindWorker, AutoReviewEnabled: !tc.Disabled, ReviewerHarness: domain.ReviewerCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Duration(tc.Idle) * time.Second)}}
@@ -55,6 +66,23 @@ func TestReviewParity(t *testing.T) {
 			}
 			if reason != tc.Reason || !slices.Equal(targets, tc.Targets) {
 				t.Fatal(reason, targets)
+			}
+			// A running pass may need service reconciliation without a new request.
+			subjects := []workflow.Subject{}
+			for _, target := range targets {
+				subjects = append(subjects, workflow.Subject{Scope: target, Identity: target, Version: 1})
+			}
+			in := workflow.RecordedInput{Sequence: 1, Subjects: subjects}
+			if len(subjects) > 0 {
+				in.Facts = []workflow.Fact{{Name: "ao.reviewBatch", Occurrence: "pass", Subjects: subjects, Value: workflow.Ref{Kind: "ReviewBatch", ID: "batch"}, Check: workflow.Check{State: workflow.Ready, Reason: reason}}}
+			}
+			decision := workflow.Decide(plan, state, in)
+			if reason == "eligible" {
+				if len(decision.Effects) != 1 || decision.Effects[0].Name != "ao.requestNativeReview" || len(decision.Effects[0].Subjects) != len(tc.Targets) {
+					t.Fatal(decision)
+				}
+			} else if len(decision.Effects) != 0 {
+				t.Fatal(decision)
 			}
 			trigger := &fakeTrigger{}
 			want := tc.Reason

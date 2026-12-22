@@ -1,0 +1,321 @@
+package workflow
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Subject.Version is a monotonic revision in one adapter-owned scope. One
+// occurrence can depend on multiple subjects (for example a batch of heads).
+type Subject struct {
+	Scope    string
+	Version  int64
+	Identity string
+}
+type Fact struct {
+	Name, Occurrence string
+	Subjects         []Subject
+	Value            any
+	Check            Check
+	Order            int // dependency rank before canonical subject order
+}
+
+func (f Fact) Key() string {
+	subjects := slices.Clone(f.Subjects)
+	slices.SortFunc(subjects, func(a, b Subject) int { return cmp.Compare(a.Scope, b.Scope) })
+	return digest([]any{f.Name, subjects, f.Occurrence})
+}
+
+type Effect struct {
+	Key, Path, Kind, Name, Session, Prompt, Resource string
+	Attempt                                          int
+	Evidence                                         string
+	Gates                                            []string
+	Inputs                                           Record
+	Choices, RequireNotes                            []string
+	Subjects                                         []Subject
+	Deadline                                         int64
+}
+type Response struct {
+	Key      string
+	Received int64
+	Result   any
+	// Issued is populated by the trusted output service, never by model JSON.
+	Issued    *Ref
+	Retryable bool // previous attempt conclusively failed before acceptance
+	Failure   string
+}
+type RecordedInput struct {
+	Sequence, Now int64
+	Stop, Hold    string
+	Subjects      []Subject
+	Facts         []Fact
+	Responses     []Response
+}
+type observation struct {
+	Fact
+	Sequence int64
+}
+type RunState struct {
+	Run, Plan, Hold        string
+	Inputs, Context        Record
+	Timeout                int64
+	Sequence, Now, Barrier int64
+	Subjects               map[string]Subject
+	Facts                  map[string]observation
+	Pending                map[string]Effect
+	Replies                map[string]Response
+	Attempts               map[string]int
+	Results                Record
+	Failures               map[string]string
+	Outcome                string
+	Outputs                Record
+}
+type Transition struct{ Path, Reason, Key string }
+type Signal struct {
+	Path, Name, Key string
+	Value           any
+}
+type Decision struct {
+	State       RunState
+	Transitions []Transition
+	Effects     []Effect
+	Signals     []Signal
+	Late        []Response
+	Waits       []Transition
+	Yield       bool
+}
+
+func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState, error) {
+	if run == "" || p.root == nil || timeout < 0 {
+		return RunState{}, fmt.Errorf("invalid run, plan or timeout")
+	}
+	if err := checked(record(p.root.inputs), "inputs", inputs); err != nil {
+		return RunState{}, err
+	}
+	source := &schema{kind: "Snapshot", optional: !p.needsSource}
+	if err := checked(record(scope{"assign": boolType, "source": source}), "ctx", context); err != nil {
+		return RunState{}, err
+	}
+	return RunState{Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout, Subjects: map[string]Subject{}, Facts: map[string]observation{}, Pending: map[string]Effect{}, Replies: map[string]Response{}, Attempts: map[string]int{}, Results: Record{}, Failures: map[string]string{}}, nil
+}
+
+func (s RunState) clone() RunState {
+	s.Subjects = maps.Clone(s.Subjects)
+	s.Facts = maps.Clone(s.Facts)
+	s.Pending = maps.Clone(s.Pending)
+	s.Replies = maps.Clone(s.Replies)
+	s.Attempts = maps.Clone(s.Attempts)
+	s.Results = maps.Clone(s.Results)
+	s.Failures = maps.Clone(s.Failures)
+	return s
+}
+
+type candidate struct {
+	effect   Effect
+	gated    bool
+	sequence int64
+	signal   *Signal
+}
+type round struct {
+	Decision
+	plan         Plan
+	queue        []candidate
+	observations []observation
+	obligations  bool
+	budget       int
+}
+
+func (r *round) change(path, reason, key string) {
+	r.Transitions = append(r.Transitions, Transition{path, reason, key})
+}
+func (r *round) wait(path, reason, key string) {
+	r.Waits = append(r.Waits, Transition{path, reason, key})
+}
+func (r *round) current(subjects []Subject) bool {
+	for _, s := range subjects {
+		if s.Scope == "" || s.Version < 1 || r.State.Subjects[s.Scope] != s {
+			return false
+		}
+	}
+	return true
+}
+
+// Decide consumes recorded evidence only. Values reachable through input and
+// state are immutable. A yielded continuation uses the same sequence and clock.
+func Decide(p Plan, state RunState, in RecordedInput) Decision {
+	r := round{Decision: Decision{State: state}, plan: p, budget: 64}
+	if state.Outcome != "" {
+		r.Late = slices.Clone(in.Responses)
+		return r.Decision
+	}
+	if state.Plan != p.hash || p.root == nil || state.Run == "" {
+		r.wait("$", "plan_mismatch", "")
+		return r.Decision
+	}
+	s := &r.State
+	*s = state.clone()
+	if in.Stop != "" {
+		for _, path := range keys(s.Pending) {
+			r.change(path, "cancelled", s.Pending[path].Key)
+		}
+		r.Late = slices.Clone(in.Responses)
+		clear(s.Pending)
+		s.Outcome = "stopped"
+		r.change("$", in.Stop, "")
+		return r.Decision
+	}
+	if in.Sequence < s.Sequence || in.Now < s.Now || in.Sequence < 1 {
+		r.wait("$", "stale_input", "")
+		return r.Decision
+	}
+	if in.Sequence > s.Sequence {
+		s.Sequence = in.Sequence
+		s.Now = in.Now
+		s.Hold = in.Hold
+		if err := r.observe(in); err != nil {
+			return Decision{State: state, Waits: []Transition{{Path: "$", Reason: err.Error()}}}
+		}
+	}
+	if s.Hold != "" {
+		r.wait("$", s.Hold, "")
+		return r.Decision
+	}
+	for _, f := range s.Facts {
+		r.observations = append(r.observations, f)
+	}
+	slices.SortFunc(r.observations, func(a, b observation) int {
+		return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(canonical(a.Subjects), canonical(b.Subjects)), cmp.Compare(a.Key(), b.Key()))
+	})
+	frame := invocation{round: &r, path: "$", root: true, passive: true}
+	out := frame.run(p.root, s.Inputs)
+	r.dispatch()
+	if out.end != "" && len(s.Pending) == 0 && len(r.queue) == 0 && !r.Yield {
+		s.Outcome = out.end
+		if out.end == "success" {
+			s.Outputs = out.value.(Record)
+		}
+		r.change("$", out.end, "")
+	}
+	return r.Decision
+}
+
+func (r *round) observe(in RecordedInput) error {
+	s := &r.State
+	for _, sub := range in.Subjects {
+		prev := s.Subjects[sub.Scope]
+		if sub.Scope == "" || sub.Version < 1 || sub.Identity == "" || prev.Version == sub.Version && prev != sub {
+			return fmt.Errorf("subjects: invalid or ambiguous revision")
+		}
+		if sub.Version > prev.Version {
+			s.Subjects[sub.Scope] = sub
+		}
+	}
+	for _, k := range keys(s.Facts) {
+		if !r.current(s.Facts[k].Subjects) {
+			delete(s.Facts, k)
+			r.change("$", "superseded", k)
+		}
+	}
+	for _, path := range keys(s.Pending) {
+		e := s.Pending[path]
+		if !r.current(e.Subjects) {
+			delete(s.Pending, path)
+			r.change(path, "invalidated", e.Key)
+		}
+	}
+	for _, f := range in.Facts {
+		spec, ok := r.plan.snapshot.Registry.Facts[f.Name]
+		if !ok || spec.Version != 1 || len(f.Subjects) == 0 || strings.TrimSpace(f.Occurrence) == "" {
+			return fmt.Errorf("facts.%s: missing subject, occurrence or version", f.Name)
+		}
+		f.Subjects = slices.Clone(f.Subjects)
+		slices.SortFunc(f.Subjects, func(a, b Subject) int { return cmp.Compare(a.Scope, b.Scope) })
+		for i := 1; i < len(f.Subjects); i++ {
+			if f.Subjects[i].Scope == f.Subjects[i-1].Scope {
+				return fmt.Errorf("facts.%s: duplicate subject", f.Name)
+			}
+		}
+		if !r.current(f.Subjects) {
+			continue
+		}
+		if f.Check.OK() {
+			if err := checked(r.plan.facts[f.Name], f.Name, f.Value); err != nil {
+				return err
+			}
+		}
+		k := f.Key()
+		if prev, ok := s.Facts[k]; ok && prev.Check.OK() && f.Check.OK() && canonical(prev.Value) != canonical(f.Value) {
+			return fmt.Errorf("facts.%s: conflicting occurrence", f.Name)
+		}
+		s.Facts[k] = observation{f, in.Sequence}
+	}
+	for _, reply := range in.Responses {
+		if reply.Key == "" || reply.Received > in.Now || reply.Received < 0 {
+			return fmt.Errorf("responses: invalid key or timestamp")
+		}
+		if _, ok := s.Replies[reply.Key]; ok {
+			continue
+		}
+		matched := false
+		for _, e := range s.Pending {
+			if e.Key != reply.Key {
+				continue
+			}
+			s.Replies[reply.Key] = reply
+			matched = true
+			break
+		}
+		if !matched {
+			r.Late = append(r.Late, reply)
+		}
+	}
+	return nil
+}
+
+func (r *round) dispatch() {
+	s := &r.State
+	busy := map[string]bool{}
+	for _, e := range s.Pending {
+		busy[e.Resource] = true
+	}
+	for _, c := range r.queue {
+		if !c.gated && c.signal == nil {
+			r.obligations = true
+		}
+	}
+	for _, c := range r.queue {
+		e := c.effect
+		if c.gated && (r.obligations || len(s.Pending) > 0 || r.Yield || c.sequence <= s.Barrier) {
+			r.wait(e.Path, "requires_fresh_settlement", e.Key)
+			continue
+		}
+		if r.budget <= 0 {
+			r.Yield = true
+			continue
+		}
+		if c.signal != nil {
+			r.budget--
+			r.Signals = append(r.Signals, *c.signal)
+			s.Results[e.Path] = true
+			r.change(e.Path, "emitted", e.Key)
+			r.Yield = true
+			continue
+		}
+		if e.Resource != "" && busy[e.Resource] {
+			r.wait(e.Path, "resource_busy", e.Key)
+			continue
+		}
+		if e.Kind != "human" && s.Timeout > 0 {
+			e.Deadline = s.Now + s.Timeout
+		}
+		r.budget--
+		busy[e.Resource] = true
+		s.Pending[e.Path] = e
+		r.Effects = append(r.Effects, e)
+		r.change(e.Path, "requested", e.Key)
+	}
+}

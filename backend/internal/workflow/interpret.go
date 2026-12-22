@@ -1,0 +1,323 @@
+package workflow
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Reconstruct local bindings from immutable results. A settled call, branch or
+// iteration never re-enters a child subscription or requests a second effect.
+type invocation struct {
+	*round
+	path          string
+	root, passive bool
+	forward       []string
+	event         *observation
+}
+type result struct {
+	value   any
+	end     string
+	pending bool
+}
+
+var waiting = result{pending: true}
+
+func (f invocation) run(fn *program, inputs Record) result {
+	env := Record{"in": inputs, "ctx": f.State.Context}
+	out := f.sequence(fn.steps, f.path, maps.Clone(env))
+	active := false
+	for _, h := range fn.handlers {
+		for i := range f.observations {
+			obs := &f.observations[i]
+			if obs.Name != h.event {
+				continue
+			}
+			path := f.path + "/watch/" + h.id + "/" + obs.Key()
+			if _, done := f.State.Results[path]; done {
+				continue
+			}
+			if !obs.Check.OK() {
+				f.wait(path, obs.Check.Reason, obs.Key())
+				if obs.Check.State == Failed || obs.Check.State == Unknown {
+					active = true
+					f.obligations = true
+				}
+				continue
+			}
+			local := maps.Clone(env)
+			local["event"] = obs.Value
+			handler := f
+			handler.event = obs
+			handler.passive = f.passive
+			res := handler.sequence(h.steps, path, local)
+			if res.pending || res.end != "" {
+				active = true
+				continue
+			}
+			f.State.Results[path] = true
+			f.change(path, "handled", obs.Key())
+		}
+	}
+	if active {
+		return waiting
+	}
+	return out
+}
+
+func (f invocation) sequence(steps []*node, path string, env Record) result {
+	for i, n := range steps {
+		local := f
+		if n.kind == "call" || n.kind == "if" || n.kind == "repeat" {
+			for _, after := range steps[i+1:] {
+				if after.kind != "end" && after.kind != "transform" {
+					local.passive = false
+				}
+			}
+		}
+		r := local.step(n, fmt.Sprintf("%s/%d", path, i), env)
+		if r.pending || r.end != "" {
+			return r
+		}
+		if n.id != "" {
+			env[n.id] = r.value
+		}
+	}
+	return result{}
+}
+
+func (f invocation) step(n *node, path string, env Record) (out result) {
+	defer func() {
+		if v := recover(); v != nil {
+			if msg, ok := v.(expansionError); ok {
+				out = f.block(path, string(msg))
+				return
+			}
+			panic(v)
+		}
+	}()
+	s := &f.State
+	if v, done := s.Results[path]; done {
+		return result{value: v}
+	}
+	if reason := s.Failures[path]; reason != "" {
+		f.wait(path, reason, "")
+		f.obligations = true
+		return waiting
+	}
+	if f.budget <= 0 {
+		f.Yield = true
+		return waiting
+	}
+	res := f.execute(n, path, env)
+	if res.pending || res.end != "" {
+		return res
+	}
+	if n.result != nil {
+		if err := checked(n.result, path, res.value); err != nil {
+			return f.block(path, err.Error())
+		}
+	}
+	f.budget--
+	s.Results[path] = res.value
+	f.change(path, "settled", "")
+	return res
+}
+func (f invocation) block(path, reason string) result {
+	f.State.Failures[path] = reason
+	f.change(path, reason, "")
+	f.obligations = true
+	return waiting
+}
+
+func (f invocation) execute(n *node, path string, env Record) result {
+	switch n.kind {
+	case "if":
+		if n.expr.eval(env) == true {
+			return f.sequence(n.body, path+"/then", maps.Clone(env))
+		}
+		return f.sequence(n.other, path+"/else", maps.Clone(env))
+	case "repeat":
+		state := n.inputs.eval(env)
+		if err := checked(record(n.inputs.shape()), path+".initial", state); err != nil {
+			return f.block(path, err.Error())
+		}
+		for i := 1; i <= n.count; i++ {
+			local := maps.Clone(env)
+			local["state"] = state
+			out := f.sequence(n.body, fmt.Sprintf("%s/round/%d", path, i), local)
+			if out.end != "" || out.pending {
+				return out
+			}
+			state = n.next.eval(local)
+			if err := checked(record(n.inputs.shape()), path+".next", state); err != nil {
+				return f.block(path, err.Error())
+			}
+		}
+		return result{}
+	case "transform":
+		return result{value: n.inputs.eval(env)}
+	case "call":
+		inputs := n.inputs.eval(env)
+		if err := checked(record(n.child.inputs), path+".with", inputs); err != nil {
+			return f.block(path, err.Error())
+		}
+		child := f
+		child.root = false
+		child.path = path + "/call"
+		child.forward = nil
+		for _, name := range n.forward {
+			if f.root || slices.Contains(f.forward, name) {
+				child.forward = append(child.forward, name)
+			}
+		}
+		res := child.run(n.child, inputs)
+		if res.end == "success" {
+			res.end = ""
+		}
+		return res
+	case "parallel":
+		values := []any{}
+		pending := false
+		var outcome string
+		for _, branch := range n.body {
+			child := f
+			child.passive = false
+			r := child.step(branch, path+"/"+branch.id, maps.Clone(env))
+			pending = pending || r.pending
+			if outcome == "" {
+				outcome = r.end
+			}
+			values = append(values, r.value)
+		}
+		if pending {
+			return waiting
+		}
+		return result{value: values, end: outcome}
+	case "wait":
+		reason := "awaiting " + n.name
+		for _, obs := range f.observations {
+			if obs.Name != n.name {
+				continue
+			}
+			if obs.Check.OK() {
+				return result{value: obs.Value}
+			}
+			reason = obs.Check.Reason
+		}
+		f.wait(path, reason, "")
+		return waiting
+	case "end":
+		if n.outcome != "" {
+			return result{end: n.outcome}
+		}
+		outputs := n.inputs.eval(env)
+		if err := checked(n.result, path, outputs); err != nil {
+			return f.block(path, err.Error())
+		}
+		return result{value: outputs, end: "success"}
+	case "emit":
+		v := n.expr.eval(env)
+		if err := checked(n.expr.typ, path+".value", v); err != nil {
+			return f.block(path, err.Error())
+		}
+		if !f.root && !slices.Contains(f.forward, n.name) {
+			return result{}
+		}
+		key := digest([]any{f.State.Run, path, n.name, v})
+		f.queue = append(f.queue, candidate{effect: Effect{Path: path, Key: key}, signal: &Signal{path, n.name, key, v}, gated: n.steady, sequence: f.observed()})
+		return waiting
+	default:
+		return f.external(n, path, env)
+	}
+}
+
+func (f invocation) observed() int64 {
+	if f.event != nil {
+		return f.event.Sequence
+	}
+	return f.State.Sequence
+}
+func (f invocation) external(n *node, path string, env Record) result {
+	s := &f.State
+	if n.final && !f.passive {
+		f.wait(path, "active_caller", "")
+		return waiting
+	}
+	if e, ok := s.Pending[path]; ok {
+		reply, received := s.Replies[e.Key]
+		timedOut := e.Deadline != 0 && s.Now >= e.Deadline && (!received || reply.Received >= e.Deadline)
+		if !received && !timedOut {
+			f.wait(path, "awaiting_response", e.Key)
+			return waiting
+		}
+		delete(s.Pending, path)
+		if timedOut {
+			if received {
+				f.Late = append(f.Late, reply)
+			}
+			return f.block(path, "timeout")
+		}
+		if reply.Failure != "" {
+			if !reply.Retryable || e.Attempt >= 2 || n.kind != "agent" || n.session != "fresh" {
+				return f.block(path, reply.Failure)
+			}
+			s.Attempts[path] = e.Attempt
+			f.change(path, "retry", e.Key)
+		} else {
+			if err := validateReply(n, e, reply); err != nil {
+				if n.kind == "human" {
+					delete(s.Replies, e.Key)
+					s.Pending[path] = e
+					f.change(path, err.Error(), e.Key)
+					return waiting
+				}
+				return f.block(path, err.Error())
+			}
+			f.change(path, "accepted", e.Key)
+			if n.kind != "human" {
+				s.Barrier = s.Sequence - 1
+			}
+			return result{value: reply.Result}
+		}
+	}
+	inputs := n.inputs.eval(env)
+	if err := checked(record(n.inputs.shape()), path+".with", inputs); err != nil {
+		return f.block(path, err.Error())
+	}
+	e := Effect{Path: path, Kind: n.kind, Name: n.name, Session: n.session, Prompt: n.prompt, Resource: n.resource, Attempt: s.Attempts[path] + 1, Inputs: inputs, Choices: n.choices, RequireNotes: n.notes, Evidence: digest(inputs)}
+	if f.event != nil {
+		e.Subjects = f.event.Subjects
+		if n.kind == "action" {
+			for _, k := range keys(env) {
+				if v, ok := env[k].(Ref); ok && v.Kind == "Decision" {
+					e.Gates = append(e.Gates, v.ID)
+				}
+			}
+		}
+	}
+	e.Key = digest([]any{s.Run, path, n.kind, n.name, e.Attempt, e.Evidence})
+	f.queue = append(f.queue, candidate{effect: e, gated: n.steady, sequence: f.observed()})
+	return waiting
+}
+
+func validateReply(n *node, e Effect, r Response) error {
+	if err := checked(n.result, e.Path+".result", r.Result); err != nil {
+		return err
+	}
+	if n.kind == "human" {
+		fields := r.Result.(Ref).Fields
+		choice := fields["choice"].(string)
+		if r.Result.(Ref).ID != e.Key || fields["evidence"] != e.Evidence || strings.TrimSpace(fields["actor"].(string)) == "" || !slices.Contains(n.choices, choice) {
+			return fmt.Errorf("decision.choice: stale or unauthorised decision")
+		}
+		if slices.Contains(n.notes, choice) && strings.TrimSpace(fields["notes"].(string)) == "" {
+			return fmt.Errorf("decision.notes: required for %s", choice)
+		}
+	}
+	if n.session == "fresh" {
+		return validateModel(e, r)
+	}
+	return nil
+}

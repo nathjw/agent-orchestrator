@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func TestReactionParity(t *testing.T) {
@@ -33,6 +34,16 @@ func TestReactionParity(t *testing.T) {
 		"feedback": {"feedback:p:" + batch, batch, false},
 		"conflict": {"merge-conflict:p", "conflicting", true},
 	}
+	const id = "ao.implementation@1"
+	registry := workflow.SimulationRegistry()
+	plan, err := workflow.Compile(id, map[string]string{id: workflow.Implementation}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := workflow.Start(plan, "parity", workflow.Record{"prompt": "", "files": []any{}}, workflow.Record{"assign": false}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			rec := domain.SessionRecord{TerminateOnPRMerge: true, Activity: domain.Activity{State: tc.Activity}}
@@ -44,6 +55,28 @@ func TestReactionParity(t *testing.T) {
 			got := PlanReactions(gate, facts)
 			if gate.Rearm != tc.Rearm || gate.CheckCompletion != tc.Completion || len(got) != len(tc.Want) {
 				t.Fatal(gate, got)
+			}
+			// Drive the same occurrences through the embedded workflow. Only one
+			// lead input may be outstanding even with all three facts in one read.
+			subjects := []workflow.Subject{{Scope: "p", Version: 1, Identity: "a"}}
+			in := workflow.RecordedInput{Sequence: 1, Subjects: subjects}
+			names := map[string]string{"ci": "ao.ciFailure", "feedback": "ao.feedbackReady", "conflict": "ao.stackConflict"}
+			actions := map[string]string{"ci": "ao.sendCI", "feedback": "ao.sendFeedback", "conflict": "ao.sendConflict"}
+			for i, n := range got {
+				name := names[tc.Want[i]]
+				in.Facts = append(in.Facts, workflow.Fact{Name: name, Subjects: subjects, Occurrence: n.Signature, Value: workflow.Ref{Kind: registry.Facts[name].Result, ID: n.Key}, Check: workflow.Check{State: workflow.Ready}})
+			}
+			d := workflow.Decide(plan, state, in)
+			for _, want := range tc.Want {
+				if len(d.Effects) != 1 || d.Effects[0].Name != actions[want] {
+					t.Fatal(d)
+				}
+				in.Sequence++
+				in.Responses = []workflow.Response{{Key: d.Effects[0].Key, Result: workflow.Ref{Kind: "Receipt", ID: want}}}
+				d = workflow.Decide(plan, d.State, in)
+			}
+			if len(d.Effects) != 0 {
+				t.Fatal(d)
 			}
 			for i, n := range got {
 				want := expected[tc.Want[i]]

@@ -1,0 +1,407 @@
+package workflow
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+const ReducerVersion = 1
+
+// Snapshot pins only reachable documents, and the host registry used to
+// validate them. Recompile from this snapshot, never from a floating catalogue.
+type Snapshot struct {
+	Version  int
+	Root     string
+	Sources  map[string]string
+	Registry Registry
+}
+type Plan struct {
+	root        *program
+	facts       scope
+	snapshot    Snapshot
+	hash        string
+	needsSource bool
+}
+
+func (p Plan) Digest() string   { return p.hash }
+func (p Plan) Snapshot() string { return canonical(p.snapshot) }
+
+type program struct {
+	inputs, outputs, signals scope
+	handlers                 []handler
+	steps                    []*node
+	emitted                  map[string]bool
+}
+type handler struct {
+	id, event string
+	steps     []*node
+}
+type node struct {
+	id, kind, name, prompt, session, resource, outcome string
+	steady, final                                      bool
+	result                                             *schema
+	inputs, next                                       bindings
+	expr                                               *expression
+	body, other                                        []*node
+	child                                              *program
+	forward, choices, notes                            []string
+	count                                              int
+}
+
+type compiler struct {
+	catalogue   map[string]string
+	needsSource bool
+	Snapshot
+	base                   scope
+	contracts              *schemas
+	stack, routes, actions map[string]bool
+	cost, writers          int
+}
+type block struct {
+	*compiler
+	*schemas
+	fn       *program
+	event    string
+	weight   int
+	parallel bool
+}
+
+// Compile takes a catalogue indexed by immutable workflow ID.
+func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, err error) {
+	defer diagnose(&err)
+	if r.Version != 1 {
+		return plan, fmt.Errorf("unsupported registry version")
+	}
+	// Deep-copy host bindings, including input schemas.
+	var pinned Registry
+	if err = json.Unmarshal([]byte(canonical(r)), &pinned); err != nil {
+		return
+	}
+	c := &compiler{catalogue: catalogue, Snapshot: Snapshot{ReducerVersion, root, map[string]string{}, pinned}, stack: map[string]bool{}, routes: map[string]bool{}, actions: map[string]bool{}}
+	c.base, c.contracts = pinned.schemas()
+	facts := scope{}
+	for _, name := range keys(pinned.Facts) {
+		spec := pinned.Facts[name]
+		if spec.Version != 1 {
+			return plan, fmt.Errorf("facts.%s: unsupported version", name)
+		}
+		facts[name] = c.contracts.resolve("facts."+name, spec.Result, 0)
+	}
+	fn := c.compile(root, 1, false)
+	if r.RequiredAction != "" && !c.actions[r.RequiredAction] {
+		return plan, fmt.Errorf("steps: missing guarded action %s", r.RequiredAction)
+	}
+	if k := r.RequiredSignal; k != "" {
+		if !fn.emitted[k] || fn.signals[k].optional || fn.signals[k].kind != r.RequiredType {
+			return plan, fmt.Errorf("signals.%s: missing or incompatible offer", k)
+		}
+	}
+	return Plan{root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
+}
+
+func (c *compiler) compile(id string, weight int, parallel bool) *program {
+	d, err := Import(c.catalogue[id])
+	if err != nil {
+		panic(Diagnostic{id, "$", 0, err.Error()})
+	}
+	d.closed("$", d.Fields, "apiVersion id types validate inputs outputs signals watch steps")
+	if d.Fields["apiVersion"] != "ao/v1" {
+		d.fail("$.apiVersion", "expected ao/v1")
+	}
+	if d.Fields["id"] != id || !revisionPattern.MatchString(id) {
+		d.fail("$.id", "expected pinned revision "+id)
+	}
+	c.stack[id] = true
+	defer delete(c.stack, id)
+	c.Sources[id] = d.Canonical()
+	d.needsSource = &c.needsSource
+	if len(c.Sources[id]) > maxBytes {
+		d.fail("$", "canonical source too large")
+	}
+	s := d.types(c.base)
+	fn := &program{inputs: s.fields("$.inputs", d.Fields["inputs"], 0), outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
+	if v, ok := d.Fields["signals"]; ok {
+		fn.signals = s.fields("$.signals", v, 0)
+	}
+	b := block{c, s, fn, "", weight, parallel}
+	env := scope{"in": record(fn.inputs), "ctx": record(scope{"assign": boolType, "source": c.base["Snapshot"]})}
+	if v, ok := d.Fields["watch"]; ok {
+		seen := map[string]bool{}
+		for i, x := range d.array("$.watch", v) {
+			p := fmt.Sprintf("$.watch.%d", i)
+			m := d.object(p, x)
+			d.closed(p, m, "id event steps")
+			name, _ := m["id"].(string)
+			event, _ := m["event"].(string)
+			if !namePattern.MatchString(name) || seen[name] {
+				d.fail(p+".id", "invalid or duplicate handler")
+			}
+			seen[name] = true
+			fact := b.fact(p+".event", event)
+			if key := fact.Exclusive; key != "" {
+				if c.routes[key] {
+					d.fail(p+".event", "conflicting route "+key)
+				}
+				c.routes[key] = true
+			}
+			local := maps.Clone(env)
+			local["event"] = c.contracts.resolve(p, fact.Result, 0)
+			h := b
+			h.event = event
+			steps, _ := h.sequence(p+".steps", m["steps"], local)
+			fn.handlers = append(fn.handlers, handler{name, event, steps})
+		}
+	}
+	var terminal bool
+	fn.steps, terminal = b.sequence("$.steps", d.Fields["steps"], env)
+	if !terminal {
+		d.fail("$.steps", "missing terminal path")
+	}
+	return fn
+}
+
+func (b block) fact(p, name string) FactSpec {
+	f := b.Registry.Facts[name]
+	if f.Version != 1 || f.Admission == "" || f.Subject == "" || f.Occurrence == "" {
+		b.fail(p, "unknown or incomplete fact "+name)
+	}
+	return f
+}
+func (b block) sequence(p string, v any, env scope) ([]*node, bool) {
+	var steps []*node
+	terminal := false
+	for i, x := range b.array(p, v) {
+		path := fmt.Sprintf("%s.%d", p, i)
+		if terminal {
+			b.fail(path, "unreachable step")
+		}
+		n, ends := b.step(path, x, env)
+		if n.id != "" {
+			bound := *n.result
+			bound.producer = n.kind
+			if n.kind == "action" {
+				bound.producer = n.name
+			}
+			env[n.id] = &bound
+		}
+		steps = append(steps, n)
+		terminal = ends
+	}
+	return steps, terminal
+}
+
+var fieldsByKind = map[string]string{
+	"agent": "id session prompt with returns", "action": "id with", "call": "id with forward",
+	"parallel": "id join", "transform": "id", "if": "then else", "human": "id with choices requireNotes",
+	"repeat": "initial steps next", "wait": "id", "emit": "value", "end": "",
+}
+
+func (b block) step(p string, v any, env scope) (*node, bool) {
+	b.cost += b.weight
+	if b.cost > maxNodes || b.Registry.Limit > 0 && b.cost > b.Registry.Limit {
+		b.fail(p, "expanded work limit")
+	}
+	m := b.object(p, v)
+	n := &node{}
+	for _, k := range keys(m) {
+		if _, ok := fieldsByKind[k]; ok {
+			if n.kind != "" {
+				b.fail(p+"."+k, "multiple operations")
+			}
+			n.kind = k
+		}
+	}
+	if n.kind == "" {
+		b.fail(p, "missing operation")
+	}
+	b.closed(p, m, n.kind+" "+fieldsByKind[n.kind])
+	if x, ok := m["id"]; ok {
+		n.id, _ = x.(string)
+		if !namePattern.MatchString(n.id) || env[n.id] != nil || slices.Contains([]string{"state", "event", "value"}, n.id) {
+			b.fail(p+".id", "invalid or duplicate binding")
+		}
+	} else if strings.HasPrefix(fieldsByKind[n.kind], "id") && n.kind != "action" {
+		b.fail(p+".id", "required binding")
+	}
+	value := m[n.kind]
+	n.name, _ = value.(string)
+	path := p + "." + n.kind
+	switch n.kind {
+	case "agent":
+		role := b.Registry.Roles[n.name]
+		n.session, _ = m["session"].(string)
+		n.prompt, _ = m["prompt"].(string)
+		if role.Version != 1 || role.Model == "" || role.Harness == "" || n.session != role.Session || strings.TrimSpace(n.prompt) == "" {
+			b.fail(path, "invalid role, session or prompt")
+		}
+		n.result = b.resolve(p+".returns", m["returns"], 0)
+		if !b.contracts.resolve(path, role.Result, 0).same(n.result) {
+			b.fail(p+".returns", "role contract mismatch")
+		}
+		switch n.session {
+		case "fresh":
+			if !role.Isolated || role.Tools != "read-only" || role.Context != "selected" || !modelSafe(n.result) {
+				b.fail(path, "unsafe reader or result")
+			}
+		case "lead":
+			b.writers++
+			if b.parallel || b.weight > 1 || b.writers > 1 || b.event != "" || n.result.kind != "Receipt" {
+				b.fail(path, "conflicting writer or invalid acknowledgement")
+			}
+			n.resource = "lead"
+		default:
+			b.fail(path, "unsupported session")
+		}
+		n.inputs = b.bind(p+".with", m["with"], env, b.contracts.fields(path, role.Inputs, 0))
+		for _, k := range keys(role.Bindings) {
+			if e := n.inputs[k]; e == nil || strings.Join(e.path, ".") != role.Bindings[k] {
+				b.fail(p+".with."+k, "outside role context")
+			}
+		}
+	case "action":
+		a := b.Registry.Actions[n.name]
+		if a.Version != 1 || a.Authority == "" || a.Admission == "" || a.RetryOwner == "" || a.Cancel == "" || a.Reconcile == "" || a.Event != "" && a.Event != b.event {
+			b.fail(path, "unknown or unauthorised action "+n.name)
+		}
+		if a.Event != "" && (b.actions[n.name] || b.weight > 1) {
+			b.fail(path, "duplicate event action")
+		}
+		if b.parallel && a.Resource != "" {
+			b.fail(path, "parallel writer")
+		}
+		b.actions[n.name] = true
+		n.resource = a.Resource
+		n.steady = a.Exclusive
+		n.final = a.Final
+		n.inputs = b.bind(p+".with", m["with"], env, b.contracts.fields(path, a.Inputs, 0))
+		if a.Event != "" {
+			for _, k := range keys(n.inputs) {
+				e := n.inputs[k]
+				if e.typ.kind == b.Registry.Facts[a.Event].Result && !slices.Equal(e.path, []string{"event"}) {
+					b.fail(p+".with."+k, "requires current event")
+				}
+			}
+		}
+		for _, k := range keys(a.Producers) {
+			e := n.inputs[k]
+			if e == nil || len(e.path) == 0 || env[e.path[0]] == nil || env[e.path[0]].producer != a.Producers[k] {
+				b.fail(p+".with."+k, "requires result from "+a.Producers[k])
+			}
+		}
+		n.result = b.contracts.resolve(path, a.Result, 0)
+	case "call":
+		if b.stack[n.name] || len(b.stack) >= maxDepth || b.catalogue[n.name] == "" {
+			b.fail(path, "recursive, missing or too deep call "+n.name)
+		}
+		n.child = b.compile(n.name, b.weight, b.parallel)
+		n.inputs = b.bind(p+".with", m["with"], env, n.child.inputs)
+		n.result = record(n.child.outputs)
+		if f, ok := m["forward"]; ok {
+			n.forward = b.names(p+".forward", f)
+			for _, k := range n.forward {
+				if !n.child.emitted[k] || !b.fn.signals[k].same(n.child.signals[k]) {
+					b.fail(p+".forward", "incompatible signal "+k)
+				}
+				b.fn.emitted[k] = true
+			}
+		}
+	case "parallel":
+		branches := b.array(path, value)
+		if len(branches) > maxWidth || m["join"] != "all" {
+			b.fail(path, "expected at most eight branches and join all")
+		}
+		b.parallel = true
+		seen := map[string]bool{}
+		for i, x := range branches {
+			q := fmt.Sprintf("%s.%d", path, i)
+			branch, _ := b.step(q, x, env)
+			if branch.id == "" || seen[branch.id] || branch.result == nil {
+				b.fail(q, "expected unique named result")
+			}
+			seen[branch.id] = true
+			if n.result == nil {
+				n.result = list(branch.result)
+			} else if !n.result.elem.same(branch.result) {
+				b.fail(q, "incompatible join type")
+			}
+			n.body = append(n.body, branch)
+		}
+	case "transform":
+		n.inputs = b.bind(path, value, env, nil)
+		n.result = record(n.inputs.shape())
+	case "if":
+		n.expr = b.expr(path, value, env)
+		if !boolType.same(n.expr.typ) {
+			b.fail(path, "expected Bool")
+		}
+		var left, right bool
+		n.body, left = b.sequence(p+".then", m["then"], maps.Clone(env))
+		if x, ok := m["else"]; ok {
+			n.other, right = b.sequence(p+".else", x, maps.Clone(env))
+		}
+		return n, left && right
+	case "human":
+		if strings.TrimSpace(n.name) == "" {
+			b.fail(path, "missing question")
+		}
+		n.inputs = b.bind(p+".with", m["with"], env, nil)
+		n.choices = b.names(p+".choices", m["choices"])
+		if x, ok := m["requireNotes"]; ok {
+			n.notes = b.names(p+".requireNotes", x)
+			for _, k := range n.notes {
+				if !slices.Contains(n.choices, k) {
+					b.fail(p+".requireNotes", "unknown choice "+k)
+				}
+			}
+		}
+		n.result = b.contracts.resolve(path, "Decision", 0)
+	case "repeat":
+		n.count, _ = value.(int)
+		if n.count < 1 || n.count > maxRepeat {
+			b.fail(path, "repeat outside 1..10")
+		}
+		b.weight *= n.count
+		n.inputs = b.bind(p+".initial", m["initial"], env, nil)
+		local := maps.Clone(env)
+		local["state"] = record(n.inputs.shape())
+		n.body, _ = b.sequence(p+".steps", m["steps"], local)
+		n.next = b.bind(p+".next", m["next"], local, n.inputs.shape())
+		if len(n.next) != len(n.inputs) {
+			b.fail(p+".next", "incomplete state")
+		}
+	case "wait":
+		n.result = b.contracts.resolve(path, b.fact(path, n.name).Result, 0)
+	case "emit":
+		n.expr = b.expr(p+".value", m["value"], env)
+		if !b.fn.signals[n.name].same(n.expr.typ) {
+			b.fail(path, "incompatible signal")
+		}
+		b.fn.emitted[n.name] = true
+		for _, spec := range b.Registry.Facts {
+			if spec.Barrier && spec.Result == n.expr.typ.kind {
+				if b.Registry.Facts[b.event].Result != spec.Result || !slices.Equal(n.expr.path, []string{"event"}) {
+					b.fail(path, "offer requires current registered evidence")
+				}
+				n.steady = true
+			}
+		}
+	case "end":
+		if b.event != "" {
+			b.fail(path, "handler must return to listening")
+		}
+		if _, ok := value.(string); ok {
+			if !slices.Contains([]string{"rejected", "insufficient", "exhausted"}, n.name) {
+				b.fail(path, "invalid outcome")
+			}
+			n.outcome = n.name
+		} else {
+			n.inputs = b.bind(path, value, env, b.fn.outputs)
+			n.result = record(b.fn.outputs)
+		}
+		return n, true
+	}
+	return n, false
+}

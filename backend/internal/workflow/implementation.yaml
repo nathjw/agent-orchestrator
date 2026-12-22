@@ -1,0 +1,79 @@
+apiVersion: ao/v1
+id: ao.implementation@1
+inputs:
+  prompt: Text
+  files: "Artifact[]"
+  plan: "Artifact?"
+outputs: {result: Settlement}
+signals: {opened: Head, ready: ReadyProof, merged: MergeProof}
+
+watch:
+  - id: review
+    event: ao.reviewBatch
+    steps:
+      - action: ao.requestNativeReview
+        with: {batch: $event}
+
+  - id: ci
+    event: ao.ciFailure
+    steps:
+      - action: ao.sendCI
+        with: {failure: $event}
+
+  - id: feedback
+    event: ao.feedbackReady
+    steps:
+      - action: ao.sendFeedback
+        with: {batch: $event}
+
+  - id: conflict
+    event: ao.stackConflict
+    steps:
+      - action: ao.sendConflict
+        with: {conflict: $event}
+
+  - id: help
+    event: ao.queueAttention
+    steps:
+      - action: ao.notifySupervisor
+        with: {notice: $event}
+
+  - id: merge
+    event: ao.mergeEligible
+    steps:
+      - action: ao.merge
+        with: {target: $event}
+
+  - id: observed
+    event: ao.prOpened
+    steps:
+      - {emit: opened, value: $event}
+
+  - id: readyForHuman
+    event: ao.readyForHuman
+    steps:
+      - {emit: ready, value: $event}
+
+  - id: allMerged
+    event: ao.allMerged
+    steps:
+      - {emit: merged, value: $event}
+
+  - id: complete
+    event: ao.completionCandidate
+    steps:
+      - action: ao.requestCompletion
+        with: {candidate: $event}
+
+steps:
+  - if: $ctx.assign
+    then:
+      - id: work
+        agent: task.lead
+        session: lead
+        prompt: "Carry out the brief within the saved task instructions and authorised scope."
+        with: {brief: $in.prompt, files: $in.files, plan: $in.plan}
+        returns: Receipt
+  - id: closed
+    wait: ao.taskCompleted
+  - end: {result: $closed}
