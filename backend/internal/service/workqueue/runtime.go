@@ -390,9 +390,10 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		}
 	}
 
-	// Tracked activity can include unrelated historical messages. Only an
-	// actual continuation for this lead should suppress a requested retry.
-	leadContinued := false
+	// The original request stays interrupted even after its continuation is
+	// saved. Keep that coverage across recovery after the pause is consumed.
+	// Explicit Retry starts a new attempt and resets the generation.
+	leadContinued := i.ResumeGeneration != 0
 	tracked := map[domain.SessionID]bool{}
 	for _, w := range requests {
 		if w.Phase == "running" || w.Outcome == "completed" && w.CompletedAt != nil && !w.CompletedAt.Before(snapshot.CapturedAt) {

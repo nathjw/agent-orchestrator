@@ -115,6 +115,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	delete(s.mergeAfter, i.ID)
 	s.mergeMu.Unlock()
 	i.Attempt = s.d.NewID()
+	i.ResumeGeneration = 0
 	i.RuntimeFailures = 0
 	i.Phase = "paused"
 	i.Error = ""
@@ -803,12 +804,15 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 				return false, err
 			}
 			i.Error, i.RuntimeFailures, i.DispatchAccepted = "", 0, true
+			// Persist the accepted continuation before restoration can clear
+			// the pause. A restart between those writes must not retry the root.
+			i.ResumeGeneration = q.Generation
 			if paused {
 				// A Stop may have captured the lead before this pass observed
 				// the prompt. Restore those controllers before allowing new work.
 				i.Phase = "paused"
 			} else {
-				i.Phase, i.ResumeGeneration = "running", q.Generation
+				i.Phase = "running"
 			}
 			return s.save(ctx, i)
 		}

@@ -231,6 +231,28 @@ func TestQueueStopStartAfterHumanContinuation(t *testing.T) {
 			require.Len(t, prompts, tc.wantPrompts)
 			if !tc.complete {
 				require.True(t, strings.HasPrefix(prompts[0], "queue-resume-"))
+				w, found, err := st.GetCoordinationWork(ctx, prompts[0])
+				require.NoError(t, err)
+				require.True(t, found)
+				require.Equal(t, "pending", w.Phase)
+			}
+			// Recover after the pause has been consumed but before delivery.
+			require.NoError(t, s.Recover(ctx))
+			sweep(t, s, 1)
+			require.Equal(t, "running", read(t, s, i.ID).Phase)
+			require.Equal(t, prompts, queueLeadPrompts(t, st, i))
+			if !tc.complete && !tc.observed {
+				// A failed continuation still permits a new, explicit Retry.
+				require.NoError(t, st.FinishCoordinationWork(ctx, prompts[0], "failed", "", "delivery failed", time.Now().UTC()))
+				sweep(t, s, 1)
+				blocked := read(t, s, i.ID)
+				require.Equal(t, "blocked", blocked.Phase)
+				require.NoError(t, s.Retry(ctx, "p", i.ID, blocked.Revision))
+				sweep(t, s, 1)
+				retry := queueLeadPrompts(t, st, i)
+				require.Len(t, retry, 2)
+				require.Equal(t, prompts[0], retry[0])
+				require.True(t, strings.HasPrefix(retry[1], "queue-retry-"))
 			}
 		})
 	}
