@@ -522,7 +522,7 @@ func (q *Queries) ListActiveReviewPanels(ctx context.Context) ([]ReviewRun, erro
 }
 
 const listCurrentHeadReviewRunsBySession = `-- name: ListCurrentHeadReviewRunsBySession :many
-SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at,
+SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.target_sha, review_run.status, review_run.verdict, review_run.created_at,
        (
            SELECT COUNT(*)
            FROM review_run failed
@@ -564,6 +564,7 @@ type ListCurrentHeadReviewRunsBySessionRow struct {
 	ID               string
 	Harness          domain.ReviewerHarness
 	PRURL            string
+	TargetSha        string
 	Status           domain.ReviewRunStatus
 	Verdict          domain.ReviewVerdict
 	CreatedAt        time.Time
@@ -592,6 +593,7 @@ func (q *Queries) ListCurrentHeadReviewRunsBySession(ctx context.Context, sessio
 			&i.ID,
 			&i.Harness,
 			&i.PRURL,
+			&i.TargetSha,
 			&i.Status,
 			&i.Verdict,
 			&i.CreatedAt,
@@ -616,7 +618,7 @@ WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
 )
-SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at,
+SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.target_sha, review_run.status, review_run.verdict, review_run.created_at,
        (
            SELECT COUNT(*)
            FROM review_run failed
@@ -659,6 +661,7 @@ type ListCurrentHeadReviewRunsBySessionsRow struct {
 	ID               string
 	Harness          domain.ReviewerHarness
 	PRURL            string
+	TargetSha        string
 	Status           domain.ReviewRunStatus
 	Verdict          domain.ReviewVerdict
 	CreatedAt        time.Time
@@ -683,6 +686,7 @@ func (q *Queries) ListCurrentHeadReviewRunsBySessions(ctx context.Context, jsonE
 			&i.ID,
 			&i.Harness,
 			&i.PRURL,
+			&i.TargetSha,
 			&i.Status,
 			&i.Verdict,
 			&i.CreatedAt,

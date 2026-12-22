@@ -102,7 +102,7 @@ func autoMergeFixture(t *testing.T) (SessionRuntime, *mergeStore, *readySessions
 	t.Helper()
 	url := "https://github.com/example/repo/pull/1"
 	sessions := &readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: url, Number: 1, HeadSHA: strings.Repeat("a", 40)}}}}
-	store := &mergeStore{readyStore: readyStore{requests: []domain.CoordinationWork{{ID: "work", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: url, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}, settled: true}, queue: domain.ProjectWorkQueue{ProjectID: "p", Running: true, Generation: 7}, item: domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", State: "in_progress", Phase: "running", Revision: 2, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}}}, prs: map[string]domain.PullRequest{url: {URL: url, Number: 1, SessionID: "lead", HeadSHA: strings.Repeat("a", 40), Provider: "github", Host: "github.com", Repo: "example/repo"}}}
+	store := &mergeStore{readyStore: readyStore{requests: []domain.CoordinationWork{{ID: "work", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: url, TargetSHA: sessions.task.PRs[0].HeadSHA, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}, settled: true}, queue: domain.ProjectWorkQueue{ProjectID: "p", Running: true, Generation: 7}, item: domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", State: "in_progress", Phase: "running", Revision: 2, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}}}, prs: map[string]domain.PullRequest{url: {URL: url, Number: 1, SessionID: "lead", HeadSHA: strings.Repeat("a", 40), Provider: "github", Host: "github.com", Repo: "example/repo"}}}
 	scm := &queueSCM{store: store, sessions: sessions, confirm: true, remoteMerged: map[string]bool{}}
 	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm, HeadChecks: scm})
 	return SessionRuntime{Store: store, Sessions: sessions, Merger: merger}, store, sessions, scm
@@ -209,7 +209,7 @@ func TestAutoMergeFollowupRequiresItsOwnCurrentHeadReview(t *testing.T) {
 			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != cycle-1 {
 				t.Fatal("old PR approval authorized follow-up", scm.merges, err)
 			}
-			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: previous.URL, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
+			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: previous.URL, TargetSHA: previous.HeadSHA, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
 		}
 		if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != cycle {
 			t.Fatal("approved follow-up was not merged exactly once", scm.merges, err)

@@ -634,8 +634,7 @@ func (r *leadChecks) collectDelivery(ctx context.Context, i domain.WorkQueueItem
 			if pr.Merged {
 				continue
 			}
-			check, err := r.feedbackCheck(ctx, f.Lead, pr.URL)
-			check.PRURL, check.HeadSHA = pr.URL, pr.HeadSHA
+			check, err := r.feedbackCheck(ctx, f.Lead, pr)
 			f.Feedback[n] = check
 			if err != nil || !check.OK() {
 				return err
@@ -652,7 +651,7 @@ func (r *leadChecks) collectDelivery(ctx context.Context, i domain.WorkQueueItem
 		return err
 	}
 	f.ReviewsKnown = true
-	f.Reviews = workflow.BindReviews(f.PRs, runs)
+	f.Reviews = slices.Clone(runs)
 	if !f.ReviewBarrier(*p).OK() || !p.RequireReview || (p.AutoMerge && workflow.AllMerged(f.PRs)) {
 		return nil
 	}
@@ -676,20 +675,26 @@ func (r *leadChecks) collectDelivery(ctx context.Context, i domain.WorkQueueItem
 	return nil
 }
 
-func (r *leadChecks) feedbackCheck(ctx context.Context, id domain.SessionID, url string) (workflow.Check, error) {
+func (r *leadChecks) feedbackCheck(ctx context.Context, id domain.SessionID, pr domain.PRFacts) (workflow.Check, error) {
+	url := pr.URL
 	ready, err := r.FeedbackReady(ctx, id, url)
 	if errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
-		return workflow.Check{State: workflow.Blocked, Reason: "panel_pending"}, nil
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Blocked, Reason: "panel_pending"}, nil
 	}
 	if errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
-		return workflow.Check{State: workflow.Unknown, Reason: "snapshot_pending"}, nil
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "snapshot_pending"}, nil
 	}
 	if err != nil || !ready {
-		return workflow.Check{State: workflow.Unknown, Reason: "feedback_pending"}, err
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "feedback_pending"}, err
 	}
 	tracked, found, err := r.Store.GetPR(ctx, url)
 	if err != nil || !found {
-		return workflow.Check{State: workflow.Unknown, Reason: "pr_unavailable"}, err
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "pr_unavailable"}, err
+	}
+	// The PR may have advanced since the session read. Never apply the
+	// new head's feedback to the earlier snapshot or read further guards.
+	if tracked.HeadSHA != pr.HeadSHA {
+		return workflow.Check{PRURL: url, HeadSHA: tracked.HeadSHA, State: workflow.Unknown, Reason: "feedback_head_changed"}, nil
 	}
 	comments, err := r.Store.ListPRComments(ctx, url)
 	if err != nil {
@@ -700,7 +705,9 @@ func (r *leadChecks) feedbackCheck(ctx context.Context, id domain.SessionID, url
 		return workflow.Check{}, err
 	}
 	items, excluded := domain.StoredReviewFeedback(tracked.Author, tracked.Review, comments, reviews)
-	return workflow.Feedback(items, excluded), nil
+	check := workflow.Feedback(items, excluded)
+	check.PRURL, check.HeadSHA = url, tracked.HeadSHA
+	return check, nil
 }
 
 // reviewMembersReady verifies live runtimes before an open review task releases

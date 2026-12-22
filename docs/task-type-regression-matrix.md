@@ -44,7 +44,7 @@ Run the comparisons from `backend` with disposable AO state.
 
 ```sh
 export AO_DATA_DIR="$(mktemp -d)"
-go test -count=1 ./internal/{workflow,autoreview,lifecycle,service/workqueue} -run Parity
+go test -count=1 ./internal/{workflow,autoreview,lifecycle,service/workqueue} -run 'Parity|HeadChangedBetweenReads'
 go test -count=1 ./internal/{service/workqueue,autoreview,lifecycle,review,service/review,taskworkflow}
 go test -count=1 ./internal/{service/pr,storage/sqlite/store,session_manager} -run 'Test.*(Stack|ActionServiceMerge|TaskCompletion|PRCompletion|TaskLifecycle|TaskOperation|TaskAutoMerge|CompletionAfterManagerRestart|CurrentHeadReview|TaskType)'
 ```
@@ -56,7 +56,7 @@ use the same recorded evidence and clock as the caller. Keep dispatch disabled.
 
 | Fixture | Inputs and expected results |
 | --- | --- |
-| `delivery.json` | `facts` and `policy` map to `workflow.EvaluateDelivery`. Compare aggregate readiness and assignment as `state/reason`, and each target as `URL@SHA state/reason [approval ID]`. Feedback entries follow PR order. The adapter binds SQL-filtered current reviews to the observed heads. Direct reviewer resolution can inherit project settings. Queue Auto Merge with Auto Review uses the saved primary. |
+| `delivery.json` | `facts` and `policy` map to `workflow.EvaluateDelivery`. Compare aggregate readiness and assignment as `state/reason`, and each target as `URL@SHA state/reason [approval ID]`. Feedback entries follow PR order. Reviews retain the stored `TargetSHA`. Feedback retains the tracked `HeadSHA`. Both must match the session head before they can clear a guard. Direct reviewer resolution can inherit project settings. Queue Auto Merge with Auto Review uses the saved primary. |
 | `review.json` | Idle seconds relative to the fixed clock in `TestReviewParity`, optional prior run and second PR. Compare `SessionGate`, `PlanReview`, ordered heads and trigger call count. A running panel can require reconciliation with zero new targets. |
 | `reactions.json` | Variations on a failing check and one comment in `TestReactionParity`. Compare the ordered CI, feedback and conflict candidates, signatures, urgency, repeated poll suppression, clear and terminal flags. Live Chat and Terminal guards still decide whether delivery succeeds. |
 

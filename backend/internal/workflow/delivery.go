@@ -49,26 +49,7 @@ type DeliveryFacts struct {
 	Feedback                            []Check // paired with PRs in snapshot order
 	Work                                OwnedWork
 	ReviewsKnown                        bool
-	Reviews                             []HeadReview
-}
-
-// HeadReview binds the store's current-head projection to the snapshot
-// for replay. The store already filters review runs by SHA.
-type HeadReview struct {
-	domain.CurrentHeadReviewRun
-	HeadSHA string
-}
-
-func BindReviews(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun) []HeadReview {
-	heads := make(map[string]string, len(prs))
-	for _, pr := range prs {
-		heads[pr.URL] = pr.HeadSHA
-	}
-	result := make([]HeadReview, len(runs))
-	for n, run := range runs {
-		result[n] = HeadReview{run, heads[run.PRURL]}
-	}
-	return result
+	Reviews                             []domain.CurrentHeadReviewRun
 }
 
 type Target struct {
@@ -156,7 +137,7 @@ func (f DeliveryFacts) ReviewBarrier(p DeliveryPolicy) Check {
 	if p.AutoMerge {
 		for _, run := range f.Reviews {
 			if run.Status == domain.ReviewRunRunning {
-				return Check{State: Blocked, Reason: "review_running", Evidence: run.ID, PRURL: run.PRURL, HeadSHA: run.HeadSHA}
+				return Check{State: Blocked, Reason: "review_running", Evidence: run.ID, PRURL: run.PRURL, HeadSHA: run.TargetSHA}
 			}
 		}
 	}
@@ -198,7 +179,7 @@ func (f DeliveryFacts) readiness(p DeliveryPolicy, targets []Target) Check {
 			}
 			approved := false
 			for _, run := range f.Reviews {
-				if run.PRURL == pr.URL && run.HeadSHA == pr.HeadSHA && run.Harness == p.Reviewer && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
+				if run.PRURL == pr.URL && run.TargetSHA == pr.HeadSHA && run.Harness == p.Reviewer && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
 					targets[n].ApprovalID = run.ID
 					approved = true
 					break

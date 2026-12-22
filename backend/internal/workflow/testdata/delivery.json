@@ -10,7 +10,7 @@
     "policy": {"Owner":"task","Revision":2,"AutoMerge":true,"RequireFeedback":true,"RequireReview":true,"Reviewer":"codex"},
     "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"pr","HeadSHA":"head"}],
       "Feedback":[{"State":"ready","Reason":"feedback_clear","PRURL":"pr","HeadSHA":"head"}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},
-      "ReviewsKnown":true,"Reviews":[{"ID":"pass","PRURL":"pr","HeadSHA":"head","Harness":"codex","Status":"complete","Verdict":"approved"}]},
+      "ReviewsKnown":true,"Reviews":[{"ID":"pass","PRURL":"pr","TargetSHA":"head","Harness":"codex","Status":"complete","Verdict":"approved"}]},
     "readiness": "ready/ready", "assignment": "blocked/no_assignment", "targets": ["pr@head ready/ready pass"]
   },
   {
@@ -23,7 +23,7 @@
     "name": "saved queue primary overrides lead",
     "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true,"RequireReview":true,"Reviewer":"codex"},
     "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a"}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},
-      "ReviewsKnown":true,"Reviews":[{"ID":"wrong","PRURL":"one","HeadSHA":"a","Harness":"claude-code","Status":"delivered","Verdict":"approved"}]},
+      "ReviewsKnown":true,"Reviews":[{"ID":"wrong","PRURL":"one","TargetSHA":"a","Harness":"claude-code","Status":"delivered","Verdict":"approved"}]},
     "readiness": "blocked/approval_required", "assignment": "blocked/awaiting_merge", "targets": ["one@a blocked/approval_required"]
   },
   {
@@ -38,8 +38,8 @@
     "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true,"RequireReview":true,"Reviewer":"codex"},
     "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a"},{"URL":"two","HeadSHA":"new"}],
       "Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},"ReviewsKnown":true,
-      "Reviews":[{"ID":"pass","PRURL":"one","HeadSHA":"a","Harness":"codex","Status":"delivered","Verdict":"approved"},
-        {"ID":"stale","PRURL":"two","HeadSHA":"old","Harness":"codex","Status":"delivered","Verdict":"approved"}]},
+      "Reviews":[{"ID":"pass","PRURL":"one","TargetSHA":"a","Harness":"codex","Status":"delivered","Verdict":"approved"},
+        {"ID":"stale","PRURL":"two","TargetSHA":"old","Harness":"codex","Status":"delivered","Verdict":"approved"}]},
     "readiness": "blocked/approval_required", "assignment": "blocked/awaiting_merge", "targets": ["one@a blocked/approval_required pass","two@new blocked/approval_required"]
   },
   {

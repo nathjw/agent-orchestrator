@@ -102,7 +102,7 @@ func (m *directMerger) Merge(ctx context.Context, r prsvc.MergeRequest) (prsvc.M
 func directFixture() (*TaskMergeService, *directMergeStore, *readySessions, *directMerger) {
 	rec := domain.SessionRecord{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerCodex, Mode: domain.SessionModeTUI}
 	sessions := &readySessions{task: domain.Session{SessionRecord: rec, StatusReadiness: "ready", KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", Number: 1, HeadSHA: "head"}}}}
-	st := &directMergeStore{policy: domain.TaskAutoMerge{TaskID: "lead", Enabled: true, Revision: 1, Owner: "task"}, rec: rec, pr: domain.PullRequest{URL: "pr", SessionID: "lead", HeadSHA: "head"}, readyStore: readyStore{settled: true, agents: []domain.SessionRecord{rec}, reviews: []domain.CurrentHeadReviewRun{{PRURL: "pr", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}}}
+	st := &directMergeStore{policy: domain.TaskAutoMerge{TaskID: "lead", Enabled: true, Revision: 1, Owner: "task"}, rec: rec, pr: domain.PullRequest{URL: "pr", SessionID: "lead", HeadSHA: "head"}, readyStore: readyStore{settled: true, agents: []domain.SessionRecord{rec}, reviews: []domain.CurrentHeadReviewRun{{PRURL: "pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}}}
 	merger := &directMerger{task: sessions}
 	reviews := reviewsvc.New(reviewcore.New(reviewcore.Deps{Sessions: st, Projects: st}), nil)
 	svc := &TaskMergeService{Store: st, Runtime: SessionRuntime{Store: st, Sessions: sessions, Reviews: reviews, Merger: merger, FeedbackReady: func(context.Context, domain.SessionID, string) (bool, error) { return true, nil }}}
@@ -316,7 +316,7 @@ func TestDirectAutoMergeRepeatedReconciliationAndFuturePR(t *testing.T) {
 		t.Fatalf("merges=%d state=%s", m.calls, st.state)
 	}
 	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "later-pr", Number: 2, HeadSHA: "head"})
-	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "later-pr", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
+	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "later-pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
 	if err := svc.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestDirectAutoMergeRepeatedReconciliationAndFuturePR(t *testing.T) {
 func TestDirectAutoMergeMultiplePRs(t *testing.T) {
 	svc, st, sessions, m := directFixture()
 	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "second-pr", Number: 2, HeadSHA: "head"})
-	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "second-pr", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
+	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "second-pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
 	if err := svc.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 			svc.Runtime.FeedbackReady = feedback
 			sessions.task.StatusReadiness = "ready"
 			sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "followup", Number: 2, HeadSHA: "head"})
-			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "followup", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
+			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "followup", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
 			if err := svc.Reconcile(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -459,10 +459,31 @@ func TestDirectAutoMergeMergedObservationRespectsPolicyAndTrackedPRs(t *testing.
 	}
 }
 
+// Each readiness pass reads feedback first. Advance the PR only on the
+// separate GetPR at the final guard, after both passes have succeeded.
+type finalGuardStore struct {
+	*directMergeStore
+	readingFeedback bool
+}
+
+func (s *finalGuardStore) GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error) {
+	pr, found, err := s.directMergeStore.GetPR(ctx, url)
+	if !s.readingFeedback {
+		pr.HeadSHA = "new-head"
+	}
+	s.readingFeedback = false
+	return pr, found, err
+}
+
 // A final guard failure remains pending and retryable without reaching the provider.
 func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
 	svc, st, _, merger := directFixture()
-	st.pr.HeadSHA = "new-head"
+	late := &finalGuardStore{directMergeStore: st}
+	svc.Runtime.Store = late
+	svc.Runtime.FeedbackReady = func(context.Context, domain.SessionID, string) (bool, error) {
+		late.readingFeedback = true
+		return true, nil
+	}
 	_, _, err := svc.reconcileTask(t.Context(), st.policy)
 	if !errors.Is(err, prsvc.ErrPRHeadChanged) {
 		t.Fatalf("final guard error lost: %v", err)
@@ -473,7 +494,7 @@ func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
 	if st.state != "pending" || st.reason != prsvc.ErrPRHeadChanged.Error() || merger.calls != 0 {
 		t.Fatalf("state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
 	}
-	st.pr.HeadSHA = "head"
+	svc.Runtime.Store = st
 	if err := svc.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}

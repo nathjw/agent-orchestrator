@@ -7,8 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
@@ -66,8 +69,8 @@ func TestDeliveryParity(t *testing.T) {
 			st.reviews = nil
 			for _, run := range f.Reviews {
 				for _, pr := range f.PRs {
-					if pr.URL == run.PRURL && pr.HeadSHA == run.HeadSHA {
-						st.reviews = append(st.reviews, run.CurrentHeadReviewRun)
+					if pr.URL == run.PRURL && pr.HeadSHA == run.TargetSHA {
+						st.reviews = append(st.reviews, run)
 					}
 				}
 			}
@@ -132,5 +135,67 @@ func TestSupervisionParity(t *testing.T) {
 				t.Fatal(got)
 			}
 		})
+	}
+}
+
+func TestDeliveryReviewHeadChangedBetweenReads(t *testing.T) {
+	ctx := t.Context()
+	store := sqlitetest.MustOpen(t)
+	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := domain.WorkQueueItem{ID: "i", ProjectID: "p", LeadSessionID: rec.ID, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerCodex}}}
+	task := domain.Session{SessionRecord: rec, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", HeadSHA: "A"}}}
+	checks := leadChecks{SessionRuntime: SessionRuntime{Store: store, Sessions: readySessions{task: task}}}
+	snapshot, err := checks.leadSession(ctx, rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The store now considers B current, but the earlier session read saw A.
+	if err := store.WriteSCMObservation(ctx, domain.PullRequest{URL: "pr", Number: 1, SessionID: rec.ID, HeadSHA: "B", UpdatedAt: now, ObservedAt: now}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertReview(ctx, domain.Review{ID: "review", SessionID: rec.ID, ProjectID: "p", Harness: domain.ReviewerCodex, PRURL: "pr", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertReviewRun(ctx, domain.ReviewRun{ID: "pass-B", ReviewID: "review", SessionID: rec.ID, Harness: domain.ReviewerCodex, PRURL: "pr", TargetSHA: "B", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	f := workflow.DeliveryFacts{Lead: rec.ID, Kanban: snapshot.KanbanColumn, PRs: snapshot.PRs}
+	p := workflow.DeliveryPolicy{Owner: workflow.Queue, AutoMerge: true, RequireReview: true}
+	if err := checks.collectDelivery(ctx, item, false, &f, &p); err != nil {
+		t.Fatal(err)
+	}
+	got := workflow.EvaluateDelivery(f, p)
+	if len(f.Reviews) != 1 || f.Reviews[0].TargetSHA != "B" || got.Targets[0].ApprovalID != "" || got.Readiness.OK() {
+		t.Fatalf("reviews=%+v decision=%+v", f.Reviews, got)
+	}
+	if ready, err := checks.MergeReady(ctx, item); err != nil || ready {
+		t.Fatal(ready, err)
+	}
+}
+
+func TestMergeReadyFeedbackHeadChangedBetweenReads(t *testing.T) {
+	svc, store, sessions, _ := directFixture()
+	store.pr.HeadSHA = "B"
+	// Later guards must not run once GetPR contradicts the session.
+	store.requests = []domain.CoordinationWork{{ID: "later", Phase: "finished", Outcome: "delivery_unknown"}}
+	item := domain.WorkQueueItem{LeadSessionID: sessions.task.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	checks := leadChecks{SessionRuntime: svc.Runtime}
+	f := workflow.DeliveryFacts{Lead: item.LeadSessionID, Kanban: domain.KanbanReady, PRs: sessions.task.PRs}
+	p := workflow.DeliveryPolicy{Owner: workflow.Direct, AutoMerge: true, RequireFeedback: true}
+	if err := checks.collectDelivery(t.Context(), item, false, &f, &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Feedback) != 1 || f.Feedback[0].HeadSHA != "B" || f.Feedback[0].State != workflow.Unknown || f.ReviewsKnown || f.Work.Requests.State != "" {
+		t.Fatalf("unexpected feedback or later guard read: %+v", f)
+	}
+	if ready, err := svc.Runtime.MergeReady(t.Context(), item); err != nil || ready {
+		t.Fatalf("MergeReady=%v err=%v", ready, err)
 	}
 }

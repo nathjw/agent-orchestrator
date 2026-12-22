@@ -125,7 +125,7 @@ FROM review_run WHERE session_id = ? AND batch_id = ? ORDER BY created_at ASC, i
 -- review compares against its retry limit. auto_retry_blocked mirrors the other
 -- reasons auto review will not run this head again for this harness: any
 -- cancelled pass, or any pass with a verdict, even if a later pass superseded it.
-SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at,
+SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.target_sha, review_run.status, review_run.verdict, review_run.created_at,
        (
            SELECT COUNT(*)
            FROM review_run failed
@@ -170,7 +170,7 @@ WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
 )
-SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.status, review_run.verdict, review_run.created_at,
+SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_url, review_run.target_sha, review_run.status, review_run.verdict, review_run.created_at,
        (
            SELECT COUNT(*)
            FROM review_run failed
