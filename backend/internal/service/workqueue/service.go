@@ -25,6 +25,7 @@ import (
 
 // Store is the queue's transactional persistence boundary.
 type Store interface {
+	humanContinuationStore
 	GetWorkQueueStateNotice(context.Context, domain.ProjectID) (domain.WorkQueueStateNotice, bool, error)
 	PrepareWorkQueueStateNotice(context.Context, domain.WorkQueueStateNotice) error
 	PublishWorkQueueStateNotice(context.Context, domain.ProjectID, string) error

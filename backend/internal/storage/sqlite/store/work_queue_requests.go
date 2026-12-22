@@ -12,6 +12,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+// HasWorkQueueHumanContinuation checks the lead's Chat history without replaying input.
+func (s *Store) HasWorkQueueHumanContinuation(ctx context.Context, lead domain.SessionID, turnID string) (bool, error) {
+	row, err := s.qr.LatestWorkQueueHumanContinuation(ctx, gen.LatestWorkQueueHumanContinuationParams{LeadID: lead, TurnID: turnID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return row.CompletedAt.Valid && row.CreatedAt.After(row.CompletedAt.Time), err
+}
+
 // WorkQueueItemForRequest includes startup receipts and work in child tabs.
 func (s *Store) WorkQueueItemForRequest(ctx context.Context, id string) (domain.WorkQueueItem, bool, error) {
 	r, err := findWorkQueueItemForRequest(ctx, s.qr, id)

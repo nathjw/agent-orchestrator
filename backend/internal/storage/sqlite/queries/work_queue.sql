@@ -296,3 +296,23 @@ WHERE i.id=? AND l.completed=FALSE AND l.paused=FALSE
  AND (l.id=i.original_lane_id OR NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=i.original_lane_id AND original.project_id=i.project_id AND original.completed=FALSE))
  AND NOT EXISTS(SELECT 1 FROM work_queue_items active WHERE active.lane_id=l.id AND active.state='in_progress')
 ORDER BY l.position,l.id LIMIT 1;
+
+-- name: LatestWorkQueueHumanContinuation :one
+-- A person must send a new prompt after the interrupted turn ended. Use the
+-- immutable message time (queue order can change) and actual provider receipt.
+SELECT m.created_at, interrupted.completed_at
+FROM conversation_turns interrupted
+JOIN conversations c ON c.id = interrupted.conversation_id
+JOIN conversation_messages m ON m.conversation_id = c.id
+JOIN conversation_turns t ON t.id = m.turn_id AND t.conversation_id = c.id
+JOIN conversation_input_receipts r ON r.turn_id = t.id AND r.provider_turn_id = t.provider_turn_id
+WHERE interrupted.id = sqlc.arg(turn_id) AND interrupted.state = 'interrupted'
+  AND interrupted.handled_by_session_id = sqlc.arg(lead_id)
+  AND interrupted.rolled_back_at IS NULL AND c.current_session_id = sqlc.arg(lead_id)
+  AND t.handled_by_session_id = sqlc.arg(lead_id) AND t.id <> interrupted.id
+  AND t.branch_id = c.active_branch_id
+  AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
+  AND t.state IN ('running', 'completed')
+  AND m.role = 'user'
+  AND (m.authored_by_user OR (m.origin = 'human' AND m.sender_session_id = ''))
+ORDER BY m.sequence DESC LIMIT 1;

@@ -42,7 +42,12 @@ type Runtime interface {
 	NotifyAttention(context.Context, domain.WorkQueueItem, Progress) error
 }
 
+type humanContinuationStore interface {
+	HasWorkQueueHumanContinuation(context.Context, domain.SessionID, string) (bool, error)
+}
+
 type runtimeStore interface {
+	humanContinuationStore
 	WorkQueueRestorationContext(context.Context, domain.WorkQueueItem) (context.Context, error)
 	ValidateWorkQueueRestoration(context.Context) error
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
@@ -427,9 +432,16 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		return err
 	}
 	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
-		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
-		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, "queue-retry-"+hex.EncodeToString(hash[:20]), "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
+		// Restoring a controller must not replay a task the person already resumed.
+		continued, err := humanContinuedRoot(ctx, r.Store, i, root)
+		if err != nil {
 			return err
+		}
+		if !continued {
+			hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
+			if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, "queue-retry-"+hex.EncodeToString(hash[:20]), "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
+				return err
+			}
 		}
 	}
 	if snapshot.Reviewer && r.Reviews != nil {
@@ -909,6 +921,16 @@ func (r SessionRuntime) ValidateReviewTarget(ctx context.Context, project domain
 		return fmt.Errorf("PR target validation is unavailable on this host")
 	}
 	return validator.ValidateReviewTarget(ctx, project, settings)
+}
+
+// The original coordination receipt remains interrupted. Only a later human
+// input accepted by the same Chat lead can supersede that interruption.
+func humanContinuedRoot(ctx context.Context, store humanContinuationStore, i domain.WorkQueueItem, root domain.CoordinationWork) (bool, error) {
+	if root.Outcome != "interrupted" || root.TargetTurnID == "" || root.TargetSessionID != i.LeadSessionID ||
+		root.TargetMode != domain.SessionModeChat || root.WakeState == "delivery_unknown" {
+		return false, nil
+	}
+	return store.HasWorkQueueHumanContinuation(ctx, i.LeadSessionID, root.TargetTurnID)
 }
 
 // Only an interrupted initial request can be settled by an intentional hold.

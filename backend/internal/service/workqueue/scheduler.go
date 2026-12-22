@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	runtimeRetryLimit = 3
-	stopFailureDetail = "\nStop failed: "
+	runtimeRetryLimit     = 3
+	interruptedRootPrefix = manualInterventionPrefix + "task request interrupted."
+	stopFailureDetail     = "\nStop failed: "
 )
 
 func budgetBlocked(ctx context.Context, store any, id string) (bool, error) {
@@ -276,9 +277,11 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 				i.LeadSessionID, retainedLead = lead.ID, true
 			}
 		}
-		if !strings.HasPrefix(i.Error, manualInterventionPrefix) || retainedLead {
+		// A later failed input must survive recovery of the original interruption.
+		replace := !strings.HasPrefix(i.Error, manualInterventionPrefix) || strings.HasPrefix(i.Error, interruptedRootPrefix)
+		if replace || retainedLead {
 			i.Phase = "blocked"
-			if !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+			if replace {
 				i.Error = manualInterventionPrefix + "agent request " + w.ID + " " + w.Outcome + ". " + domain.BoundCoordinationText(w.ErrorMessage, 700)
 			}
 			if _, err := s.save(ctx, i); err != nil {
@@ -610,7 +613,8 @@ func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error
 	return err == nil, err
 }
 func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, i domain.WorkQueueItem) (bool, error) {
-	if q.Running && !i.CancelRequested && i.Phase != "stopping" && strings.HasPrefix(i.Error, manualInterventionPrefix) {
+	interrupted := i.Phase == "blocked" && strings.HasPrefix(i.Error, interruptedRootPrefix)
+	if q.Running && !i.CancelRequested && i.Phase != "stopping" && strings.HasPrefix(i.Error, manualInterventionPrefix) && !interrupted {
 		if i.Phase != "blocked" {
 			i.Phase = "blocked"
 			return s.save(ctx, i)
@@ -766,29 +770,35 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		}
 		return s.saveRestoration(ctx, i)
 	}
-	if i.Phase == "blocked" {
-		if found {
-			checks := s.itemChecks()
-			ready, err := checks.Ready(ctx, i)
-			// Retain the existing blocked diagnostic until readiness is proven.
-			if err == nil && ready {
-				now := s.d.Now().UTC()
-				i.State = "completed"
-				i.Phase = "completed"
-				i.Outcome = "completed"
-				i.CompletedAt = &now
-				i.Error = ""
-				return s.save(ctx, i)
-			}
-			if strings.HasPrefix(i.Error, workflowAttentionPrefix) {
-				return s.reconcileAttention(ctx, i, checks)
-			}
-		}
-		return false, nil
+	// Check both orderings: the person may continue before we observe the
+	// interruption, or after we have saved the block (including at startup).
+	if i.Phase == "blocked" && !interrupted && !startupFailure(i) {
+		return s.reconcileBlocked(ctx, i, found)
 	}
 	root, rootFound, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
 	if err != nil {
 		return false, err
+	}
+	if found && rootFound && root.Phase == "finished" && root.Outcome == "interrupted" &&
+		i.ResumeGeneration == 0 && i.PRCycle == 0 && !intentionallyHeldRoot(i, root) && !lead.ExecutionBlocked() && !lead.IsTerminated {
+		continued, err := humanContinuedRoot(ctx, s.d.Store, i, root)
+		if err != nil {
+			return false, err
+		}
+		if continued {
+			if uncertain, err := s.d.Store.UncertainWorkQueueInput(ctx, i.ID); err != nil || uncertain != "" {
+				return false, err
+			}
+			i.Phase, i.Error, i.DispatchAccepted = "running", "", true
+			i.ResumeGeneration = q.Generation
+			return s.save(ctx, i)
+		}
+	}
+	if interrupted {
+		return false, nil
+	}
+	if i.Phase == "blocked" {
+		return s.reconcileBlocked(ctx, i, found)
 	}
 	if i.Phase == "starting" {
 		if rootFound && root.Phase == "finished" && (root.Outcome != "completed" && !intentionallyHeldRoot(i, root) || root.TargetSessionID == "") {
@@ -849,6 +859,27 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			return s.save(ctx, i)
 		}
 		return s.reconcileAttention(ctx, i, checks)
+	}
+	return false, nil
+}
+
+func (s *Service) reconcileBlocked(ctx context.Context, i domain.WorkQueueItem, found bool) (bool, error) {
+	if found {
+		checks := s.itemChecks()
+		ready, err := checks.Ready(ctx, i)
+		// Retain the existing blocked diagnostic until readiness is proven.
+		if err == nil && ready {
+			now := s.d.Now().UTC()
+			i.State = "completed"
+			i.Phase = "completed"
+			i.Outcome = "completed"
+			i.CompletedAt = &now
+			i.Error = ""
+			return s.save(ctx, i)
+		}
+		if strings.HasPrefix(i.Error, workflowAttentionPrefix) {
+			return s.reconcileAttention(ctx, i, checks)
+		}
 	}
 	return false, nil
 }

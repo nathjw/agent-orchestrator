@@ -62,6 +62,7 @@ To delete a group, remove all members, including archived tasks and saved queue 
 | Action | Effect |
 | --- | --- |
 | Edit a lane | Rename it or change **Max concurrency**. Higher concurrency lets more parallelisable work overlap up to the limit. |
+| Interrupt the lead’s first Chat turn | Send a new message in the same conversation to continue. Once the provider accepts it, the queue clears the interruption and resumes its usual checks. |
 | Pause a lane | Current work continues. New items and follow-up PRs wait, even after a queue restart. |
 | Stop the queue | Check shutdown status before restarting. The queue retains ownership and saved settings. |
 | Open **Completed** | Find successful and cancelled items. Follow-up PRs normally return to the original lane. |
