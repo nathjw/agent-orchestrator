@@ -1,0 +1,11 @@
+[
+  {"name":"all","activity":"idle","merge":"conflicting","want":["ci","feedback","conflict"]},
+  {"name":"incomplete feedback","activity":"idle","merge":"conflicting","incomplete":true,"want":["ci","conflict"]},
+  {"name":"stacked","activity":"idle","merge":"conflicting","parent":true,"want":["ci","feedback"]},
+  {"name":"disabled","activity":"idle","merge":"conflicting","ciOff":true,"want":["feedback"]},
+  {"name":"ordinary guard still owns feedback","activity":"waiting_input","merge":"conflicting","want":["feedback","conflict"]},
+  {"name":"unknown does not rearm","activity":"exited","merge":"unknown","want":[]},
+  {"name":"clear while exited","activity":"exited","merge":"mergeable","rearm":true,"want":[]},
+  {"name":"closed while active","activity":"active","closed":true,"want":[]},
+  {"name":"terminal check only","activity":"idle","closed":true,"completion":true,"want":[]}
+]

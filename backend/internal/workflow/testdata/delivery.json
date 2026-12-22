@@ -1,0 +1,87 @@
+[
+  {
+    "name": "direct local work",
+    "policy": {"Owner":"task","Revision":2,"AutoMerge":true,"RequireFeedback":true},
+    "facts": {"Lead":"lead"},
+    "readiness": "blocked/no_pr", "assignment": "blocked/no_assignment", "targets": []
+  },
+  {
+    "name": "direct inherited primary",
+    "policy": {"Owner":"task","Revision":2,"AutoMerge":true,"RequireFeedback":true,"RequireReview":true,"Reviewer":"codex"},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"pr","HeadSHA":"head"}],
+      "Feedback":[{"State":"ready","Reason":"feedback_clear","PRURL":"pr","HeadSHA":"head"}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},
+      "ReviewsKnown":true,"Reviews":[{"ID":"pass","PRURL":"pr","TargetSHA":"head","Harness":"codex","Status":"complete","Verdict":"approved"}]},
+    "readiness": "ready/ready", "assignment": "blocked/no_assignment", "targets": ["pr@head ready/ready pass"]
+  },
+  {
+    "name": "manual without review",
+    "policy": {"Owner":"queue","ItemID":"i"},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a"}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}}},
+    "readiness": "ready/ready", "assignment": "ready/ready_for_human", "targets": ["one@a blocked/manual_merge"]
+  },
+  {
+    "name": "saved queue primary overrides lead",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true,"RequireReview":true,"Reviewer":"codex"},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a"}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},
+      "ReviewsKnown":true,"Reviews":[{"ID":"wrong","PRURL":"one","TargetSHA":"a","Harness":"claude-code","Status":"delivered","Verdict":"approved"}]},
+    "readiness": "blocked/approval_required", "assignment": "blocked/awaiting_merge", "targets": ["one@a blocked/approval_required"]
+  },
+  {
+    "name": "stack candidates still require provider guard",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a","SourceBranch":"base"},{"URL":"two","HeadSHA":"b","TargetBranch":"base"}],
+      "Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},"ReviewsKnown":true},
+    "readiness": "ready/ready", "assignment": "blocked/awaiting_merge", "targets": ["one@a ready/ready","two@b ready/ready"]
+  },
+  {
+    "name": "one stale approval blocks siblings",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true,"RequireReview":true,"Reviewer":"codex"},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a"},{"URL":"two","HeadSHA":"new"}],
+      "Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},"ReviewsKnown":true,
+      "Reviews":[{"ID":"pass","PRURL":"one","TargetSHA":"a","Harness":"codex","Status":"delivered","Verdict":"approved"},
+        {"ID":"stale","PRURL":"two","TargetSHA":"old","Harness":"codex","Status":"delivered","Verdict":"approved"}]},
+    "readiness": "blocked/approval_required", "assignment": "blocked/awaiting_merge", "targets": ["one@a blocked/approval_required pass","two@new blocked/approval_required"]
+  },
+  {
+    "name": "partial success",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a","Merged":true},{"URL":"two","HeadSHA":"b"}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},"ReviewsKnown":true},
+    "readiness": "ready/ready", "assignment": "blocked/awaiting_merge", "targets": ["one@a blocked/already_merged","two@b ready/ready"]
+  },
+  {
+    "name": "closed without merge",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true},
+    "facts": {"Lead":"lead","StatusMerged":true,"PRs":[{"URL":"one","HeadSHA":"a","Merged":true},{"URL":"two","HeadSHA":"b","Closed":true}]},
+    "readiness": "blocked/kanban_not_ready", "assignment": "blocked/closed_unmerged", "targets": ["one@a blocked/already_merged","two@b blocked/kanban_not_ready"]
+  },
+  {
+    "name": "unsettled child after merge",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true},
+    "facts": {"Lead":"lead","PRs":[{"URL":"one","HeadSHA":"a","Merged":true}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"},"Members":[{"ID":"child","Activity":"active"}]}},
+    "readiness": "blocked/member_active", "assignment": "blocked/member_active", "targets": ["one@a blocked/already_merged"]
+  },
+  {
+    "name": "settled auto merge",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true},
+    "facts": {"Lead":"lead","PRs":[{"URL":"one","HeadSHA":"a","Merged":true}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}},"ReviewsKnown":true},
+    "readiness": "ready/ready", "assignment": "ready/merged_and_settled", "targets": ["one@a blocked/already_merged"]
+  },
+  {
+    "name": "manual merged status",
+    "policy": {"Owner":"queue","ItemID":"i","RequireReview":true},
+    "facts": {"Lead":"lead","StatusMerged":true,"PRs":[{"URL":"one","HeadSHA":"a","Merged":true}],"Work":{"Requests":{"State":"ready","Reason":"requests_settled"}}},
+    "readiness": "ready/ready", "assignment": "ready/ready_for_human", "targets": ["one@a blocked/already_merged"]
+  },
+  {
+    "name": "hold wins",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true},
+    "facts": {"Lead":"lead","Held":true,"PRs":[{"URL":"one","HeadSHA":"a"}]},
+    "readiness": "blocked/on_hold", "assignment": "blocked/on_hold", "targets": ["one@a blocked/on_hold"]
+  },
+  {
+    "name": "partial feedback snapshot",
+    "policy": {"Owner":"queue","ItemID":"i","AutoMerge":true,"RequireFeedback":true},
+    "facts": {"Lead":"lead","Kanban":"ready","PRs":[{"URL":"one","HeadSHA":"a"}],"Feedback":[{"State":"unknown","Reason":"snapshot_pending","PRURL":"one","HeadSHA":"a"}]},
+    "readiness": "unknown/snapshot_pending", "assignment": "blocked/awaiting_merge", "targets": ["one@a unknown/snapshot_pending"]
+  }
+]

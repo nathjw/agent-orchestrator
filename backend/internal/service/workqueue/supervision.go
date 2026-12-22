@@ -203,33 +203,101 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 	if err != nil {
 		return unknown, err
 	}
+	plan := PlanSupervision(task)
+	if plan.Result.State != "" {
+		return plan.Result, nil
+	}
+	if len(task.PRs) > 0 && (item.Settings.AutoReview || task.AutoReviewEnabled) {
+		runs, err := r.currentReviews(ctx)
+		if err != nil {
+			return unknown, err
+		}
+		plan = plan.WithReviews(item, task, runs)
+		if plan.Result.State != "" {
+			return plan.Result, nil
+		}
+	}
+	var blocker string
+	if plan.FeedbackPending {
+		if domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
+			blocker = unsupportedReviewFeedbackReason
+		} else {
+			blocker, err = r.reviewFeedbackBlocker(ctx, task)
+			if err != nil {
+				return unknown, err
+			}
+		}
+	}
+	plan = plan.WithFeedback(blocker)
+	if plan.Result.State != "" {
+		return plan.Result, nil
+	}
+	root, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(item.ID))
+	if err != nil || !plan.RootFinished(found, root.Phase) {
+		return unknown, err
+	}
+	settled, err := r.settledOwnedWork(ctx, item)
+	if err != nil {
+		return unknown, err
+	}
+	if !settled {
+		return plan.Attention(item, task, false, domain.ConversationTurn{}, nil), nil
+	}
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item.ID)
+	if err != nil {
+		return unknown, err
+	}
+	var turn domain.ConversationTurn
+	if domain.NormalizeSessionMode(task.Mode) == domain.SessionModeChat {
+		conversation, err := r.Store.ConversationForSession(ctx, item.LeadSessionID)
+		if err != nil {
+			return unknown, err
+		}
+		turn, err = r.Store.LatestConversationTurn(ctx, conversation.ID)
+		if err != nil {
+			return unknown, err
+		}
+	}
+	return plan.Attention(item, task, true, turn, requests), nil
+}
+
+// Supervision separates the idle/PR and review gates from the durable
+// notice boundary. A nonempty Result ends evaluation without further reads.
+type Supervision struct {
+	Result           Progress
+	Reason           string
+	FeedbackPending  bool
+	ReviewBoundaries []string
+}
+
+func PlanSupervision(task domain.Session) Supervision {
+	unknown := Progress{State: "unknown"}
 	if task.IsTerminated || task.TaskAgentLocked || task.TaskAgentArchived || task.Metadata.ConversationCheckpointUnsettled || task.StatusReadiness == "checking" || task.StatusReadiness == "unavailable" {
-		return unknown, nil
+		return Supervision{Result: unknown}
 	}
 	if task.Activity.State == domain.ActivityExited || task.Activity.State == domain.ActivityBlocked || task.Activity.State == domain.ActivityWaitingInput {
-		return unknown, nil
+		return Supervision{Result: unknown}
 	}
 	if task.Activity.State == domain.ActivityActive {
-		return Progress{State: "active"}, nil
+		return Supervision{Result: Progress{State: "active"}}
 	}
 	if task.Activity.State != domain.ActivityIdle {
-		return unknown, nil
+		return Supervision{Result: unknown}
 	}
 	if !task.TaskType.Eligibility().ImplementationReview {
-		return unknown, nil
+		return Supervision{Result: unknown}
 	}
 	reason := missingPRAttention
-	var reviewBoundaries []string
+	feedbackPending := false
 	if len(task.PRs) > 0 {
 		reason = ""
-		feedbackPending := false
 		for _, pr := range task.PRs {
 			if pr.Merged {
 				continue
 			}
 			hasFeedback := !pr.Closed && (pr.Review == domain.ReviewChangesRequest || pr.ReviewComments)
 			if hasFeedback && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
-				return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
+				return Supervision{Result: Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}}
 			}
 			switch {
 			case pr.Closed:
@@ -248,83 +316,75 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 				break
 			}
 		}
-		if item.Settings.AutoReview || task.AutoReviewEnabled {
-			runs, err := r.currentReviews(ctx)
-			if err != nil {
-				return unknown, err
-			}
-			selected := item.Settings.Reviewer.Harness
-			if selected == "" {
-				selected = task.ReviewerHarness
-			}
-			reviewRunning := false
-			for _, run := range runs {
-				if selected != "" && run.Harness != selected {
-					continue
-				}
-				reviewBoundaries = append(reviewBoundaries, run.ID+":"+string(run.Status)+":"+string(run.Verdict))
-				if run.Status == domain.ReviewRunRunning {
-					reviewRunning = true
-				}
-				if reason == "" && run.Verdict == domain.VerdictChangesRequested {
-					feedbackPending = true
-				}
-				if run.Status == domain.ReviewRunCancelled || run.Status == domain.ReviewRunFailed && (run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit || run.AutoRetryBlocked) {
-					return Progress{State: "manual_intervention", Reason: manualInterventionPrefix + "automatic review could not complete and automatic retries have stopped. A person must repair or retry the review; agents must not diagnose application failures."}, nil
-				}
-			}
-			if reviewRunning {
-				return Progress{State: "active"}, nil
-			}
+	}
+	return Supervision{Reason: reason, FeedbackPending: feedbackPending}
+}
+
+func (plan Supervision) WithReviews(item domain.WorkQueueItem, task domain.Session, runs []domain.CurrentHeadReviewRun) Supervision {
+	if plan.Result.State != "" {
+		return plan
+	}
+	var reviewBoundaries []string
+	selected := item.Settings.Reviewer.Harness
+	if selected == "" {
+		selected = task.ReviewerHarness
+	}
+	reviewRunning := false
+	for _, run := range runs {
+		if selected != "" && run.Harness != selected {
+			continue
 		}
-		if feedbackPending {
-			if domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
-				return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
-			}
-			blocker, err := r.reviewFeedbackBlocker(ctx, task)
-			if err != nil {
-				return unknown, err
-			}
-			if blocker != "" {
-				return Progress{State: "manual_intervention", Reason: blocker}, nil
-			}
+		reviewBoundaries = append(reviewBoundaries, run.ID+":"+string(run.Status)+":"+string(run.Verdict))
+		if run.Status == domain.ReviewRunRunning {
+			reviewRunning = true
 		}
-		// The daemon delivers eligible feedback directly to the lead. Only a
-		// separate actionable reason should wake the project orchestrator.
-		if reason == "" {
-			return Progress{State: "waiting"}, nil
+		if plan.Reason == "" && run.Verdict == domain.VerdictChangesRequested {
+			plan.FeedbackPending = true
+		}
+		if run.Status == domain.ReviewRunCancelled || run.Status == domain.ReviewRunFailed && (run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit || run.AutoRetryBlocked) {
+			return Supervision{Result: Progress{State: "manual_intervention", Reason: manualInterventionPrefix + "automatic review could not complete and automatic retries have stopped. A person must repair or retry the review; agents must not diagnose application failures."}}
 		}
 	}
-	root, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(item.ID))
-	if err != nil || !found || root.Phase != "finished" {
-		return unknown, err
+	if reviewRunning {
+		return Supervision{Result: Progress{State: "active"}}
 	}
-	settled, err := r.settledOwnedWork(ctx, item)
-	if err != nil {
-		return unknown, err
+
+	plan.ReviewBoundaries = reviewBoundaries
+	return plan
+}
+
+// Pending feedback is delivered through SCM. Only an independent reason
+// should generate a notice after the lead and owned work settle.
+func (plan Supervision) WithFeedback(blocker string) Supervision {
+	if plan.Result.State != "" {
+		return plan
+	}
+	if blocker != "" {
+		plan.Result = Progress{State: "manual_intervention", Reason: blocker}
+	} else if plan.Reason == "" {
+		plan.Result = Progress{State: "waiting"}
+	}
+	return plan
+}
+
+func (plan Supervision) RootFinished(found bool, phase string) bool {
+	return plan.Result.State == "" && found && phase == "finished"
+}
+
+func (plan Supervision) Attention(item domain.WorkQueueItem, task domain.Session, settled bool, turn domain.ConversationTurn, requests []domain.CoordinationWork) Progress {
+	if plan.Result.State != "" {
+		return plan.Result
 	}
 	if !settled {
-		return Progress{State: "active"}, nil
-	}
-	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item.ID)
-	if err != nil {
-		return unknown, err
+		return Progress{State: "active"}
 	}
 	var boundaries []string
 	if domain.NormalizeSessionMode(task.Mode) == domain.SessionModeChat {
-		conversation, err := r.Store.ConversationForSession(ctx, item.LeadSessionID)
-		if err != nil {
-			return unknown, err
-		}
-		turn, err := r.Store.LatestConversationTurn(ctx, conversation.ID)
-		if err != nil {
-			return unknown, err
-		}
 		if !turn.State.Terminal() {
-			return Progress{State: "active"}, nil
+			return Progress{State: "active"}
 		}
 		if turn.State == domain.TurnStateRecovered || turn.State == domain.TurnStateInterrupted || turn.State == domain.TurnStateCancelled {
-			return unknown, nil
+			return Progress{State: "unknown"}
 		}
 		boundaries = append(boundaries, "lead-turn:"+turn.ID+":"+string(turn.State))
 	}
@@ -334,10 +394,10 @@ func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (P
 	for _, pr := range task.PRs {
 		boundaries = append(boundaries, fmt.Sprintf("%s:%s:%t:%t:%s:%s:%s:%s:%s:%s", pr.URL, pr.HeadSHA, pr.Draft, pr.Closed, pr.CI, pr.Review, pr.Mergeability, pr.CIChangedAt, pr.StateChangedAt, pr.LastReviewAt))
 	}
-	boundaries = append(boundaries, reviewBoundaries...)
+	boundaries = append(boundaries, plan.ReviewBoundaries...)
 	sort.Strings(boundaries)
 	hash := sha256.Sum256([]byte(item.Attempt + "\n" + strings.Join(boundaries, "\n")))
-	return Progress{State: "needs_attention", Boundary: hex.EncodeToString(hash[:12]), Reason: reason}, nil
+	return Progress{State: "needs_attention", Boundary: hex.EncodeToString(hash[:12]), Reason: plan.Reason}
 }
 
 // NotifyAttention saves one idempotent, queue-fenced orchestrator input per boundary.

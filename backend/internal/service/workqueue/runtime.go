@@ -21,6 +21,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // Runtime delegates all process and requested-turn work to existing services.
@@ -49,6 +50,7 @@ type humanContinuationStore interface {
 
 type runtimeStore interface {
 	humanContinuationStore
+	WithPRFeedbackSnapshot(context.Context, func(context.Context) error) error
 	WorkQueueRestorationContext(context.Context, domain.WorkQueueItem) (context.Context, error)
 	ValidateWorkQueueRestoration(context.Context) error
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
@@ -544,7 +546,13 @@ func (r *leadChecks) ready(ctx context.Context, i domain.WorkQueueItem, completi
 	if err != nil {
 		return false, err
 	}
-	if task.TaskLifecycle == domain.TaskOnHold || task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
+	facts := workflow.DeliveryFacts{
+		Lead:       i.LeadSessionID,
+		Held:       task.TaskLifecycle == domain.TaskOnHold,
+		CostLimit:  task.TaskCostLimitReached,
+		Checkpoint: task.Metadata.ConversationCheckpointUnsettled,
+	}
+	if !facts.Hold().OK() {
 		return false, nil
 	}
 	if task.TaskType.WithDefault() == domain.TaskPlanning {
@@ -589,104 +597,132 @@ func (r *leadChecks) ready(ctx context.Context, i domain.WorkQueueItem, completi
 		}
 		return r.settledOwnedWork(ctx, i)
 	}
-	merged := task.Status == domain.StatusMerged
-	if i.Settings.AutoMerge {
-		merged = allPRsMerged(task.PRs)
-		if completing && !merged {
-			return false, nil
-		}
+	facts.PRs = slices.Clone(task.PRs)
+	facts.Kanban = task.KanbanColumn
+	facts.StatusMerged = task.Status == domain.StatusMerged
+	policy := workflow.DeliveryPolicy{
+		Owner:           workflow.Queue,
+		ItemID:          i.ID,
+		Revision:        i.Revision,
+		AutoMerge:       i.Settings.AutoMerge,
+		RequireFeedback: r.FeedbackReady != nil,
+		RequireReview:   task.AutoReviewEnabled || i.Settings.AutoReview,
+		Reviewer:        task.ReviewerHarness,
 	}
-	if !merged && (task.KanbanColumn != domain.KanbanReady || len(task.PRs) == 0) {
-		return false, nil
+	if i.ID == "" {
+		policy.Owner = workflow.Direct
 	}
-	if i.Settings.AutoMerge && r.FeedbackReady != nil {
-		for _, pr := range task.PRs {
+	err = r.collectDelivery(ctx, i, completing, &facts, &policy)
+	if err != nil {
+		return false, err
+	}
+	result := workflow.EvaluateDelivery(facts, policy)
+	if completing {
+		return result.Assignment.OK(), nil
+	}
+	return result.Readiness.OK(), nil
+}
+
+// Preserve short-circuit reads. Later guards may be unavailable or expensive
+// and must not turn an ordinary wait into an error.
+func (r *leadChecks) collectDelivery(ctx context.Context, i domain.WorkQueueItem, completing bool, f *workflow.DeliveryFacts, p *workflow.DeliveryPolicy) error {
+	if !f.Admission(*p, completing).OK() {
+		return nil
+	}
+	if p.AutoMerge && p.RequireFeedback {
+		f.Feedback = make([]workflow.Check, len(f.PRs))
+		for n, pr := range f.PRs {
 			if pr.Merged {
 				continue
 			}
-			ready, err := r.FeedbackReady(ctx, task.ID, pr.URL)
-			if errors.Is(err, domain.ErrReviewFeedbackPanelPending) || errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
-				return false, nil
-			}
-			if err != nil || !ready {
-				return false, err
-			}
-			tracked, found, err := r.Store.GetPR(ctx, pr.URL)
-			if err != nil {
-				return false, err
-			}
-			if !found {
-				return false, nil
-			}
-			comments, err := r.Store.ListPRComments(ctx, pr.URL)
-			if err != nil {
-				return false, err
-			}
-			reviews, err := r.Store.ListPRReviews(ctx, pr.URL)
-			if err != nil {
-				return false, err
-			}
-			items, excluded := domain.StoredReviewFeedback(tracked.Author, tracked.Review, comments, reviews)
-			if excluded || len(items) > 0 {
-				return false, nil
+			check, err := r.feedbackCheck(ctx, f.Lead, pr)
+			f.Feedback[n] = check
+			if err != nil || !check.OK() {
+				return err
 			}
 		}
 	}
-	settled, err := r.settledOwnedWork(ctx, i)
-	if err != nil || !settled {
-		return false, err
+	var err error
+	f.Work, err = r.ownedWork(ctx, i)
+	if err != nil || !f.Work.Settlement().OK() || !f.NeedsReviews(*p) {
+		return err
 	}
-	var runs []domain.CurrentHeadReviewRun
-	if i.Settings.AutoMerge || (!merged && (task.AutoReviewEnabled || i.Settings.AutoReview)) {
-		runs, err = r.currentReviews(ctx)
-		if err != nil {
-			return false, err
-		}
-		if i.Settings.AutoMerge {
-			for _, run := range runs {
-				if run.Status == domain.ReviewRunRunning {
-					return false, nil
-				}
-			}
-		}
+	runs, err := r.currentReviews(ctx)
+	if err != nil {
+		return err
 	}
-	if merged || (!task.AutoReviewEnabled && !i.Settings.AutoReview) {
-		return true, nil
+	f.ReviewsKnown = true
+	f.Reviews = slices.Clone(runs)
+	if !f.ReviewBarrier(*p).OK() || !p.RequireReview || (p.AutoMerge && workflow.AllMerged(f.PRs)) {
+		return nil
 	}
-	reviewer := task.ReviewerHarness
-	if i.Settings.AutoMerge && i.Settings.AutoReview {
-		reviewer = i.Settings.Reviewer.Harness
-	} else if i.ID == "" {
-		// Direct tasks can inherit their primary reviewer or save a task-local
-		// roster. Resolve it exactly as review execution does; an empty session
-		// override is not a reviewer identity. Queue policies retain their snapshot.
+	if p.AutoMerge && i.Settings.AutoReview {
+		p.Reviewer = i.Settings.Reviewer.Harness
+	} else if p.Owner == workflow.Direct {
+		// Resolve the inherited or task-local primary exactly as review
+		// execution does. Queue policies retain their saved reviewer.
 		if r.Reviews == nil {
-			return false, errors.New("task reviewer settings are unavailable")
+			return errors.New("task reviewer settings are unavailable")
 		}
-		settings, err := r.Reviews.TaskReviewerSettings(ctx, task.ID)
+		settings, err := r.Reviews.TaskReviewerSettings(ctx, f.Lead)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if len(settings.Reviewers) == 0 || settings.Reviewers[0].Harness == "" || settings.Reviewers[0].Disabled {
-			return false, errors.New("task primary reviewer is unavailable")
+			return errors.New("task primary reviewer is unavailable")
 		}
-		reviewer = settings.Reviewers[0].Harness
+		p.Reviewer = settings.Reviewers[0].Harness
 	}
-	for _, pr := range task.PRs {
-		if pr.Merged {
-			continue
-		}
-		approved := false
-		for _, run := range runs {
-			if run.PRURL == pr.URL && run.Harness == reviewer && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
-				approved = true
-			}
-		}
-		if !approved {
-			return false, nil
-		}
+	return nil
+}
+
+func (r *leadChecks) feedbackCheck(ctx context.Context, id domain.SessionID, pr domain.PRFacts) (workflow.Check, error) {
+	url := pr.URL
+	ready, err := r.FeedbackReady(ctx, id, url)
+	if errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Blocked, Reason: "panel_pending"}, nil
 	}
-	return true, nil
+	if errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "snapshot_pending"}, nil
+	}
+	if err != nil || !ready {
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "feedback_pending"}, err
+	}
+	var check workflow.Check
+	err = r.Store.WithPRFeedbackSnapshot(ctx, func(ctx context.Context) error {
+		var readErr error
+		check, readErr = r.storedFeedbackCheck(ctx, pr)
+		return readErr
+	})
+	return check, err
+}
+
+func (r *leadChecks) storedFeedbackCheck(ctx context.Context, pr domain.PRFacts) (workflow.Check, error) {
+	url := pr.URL
+	tracked, found, err := r.Store.GetPR(ctx, url)
+	if err != nil || !found {
+		return workflow.Check{PRURL: url, HeadSHA: pr.HeadSHA, State: workflow.Unknown, Reason: "pr_unavailable"}, err
+	}
+	// The PR may have advanced since the session read. Never apply the
+	// new head's feedback to the earlier snapshot or read further guards.
+	if tracked.HeadSHA != pr.HeadSHA {
+		return workflow.Check{PRURL: url, HeadSHA: tracked.HeadSHA, State: workflow.Unknown, Reason: "feedback_head_changed"}, nil
+	}
+	if tracked.ReviewPartial {
+		return workflow.Check{PRURL: url, HeadSHA: tracked.HeadSHA, State: workflow.Unknown, Reason: "snapshot_pending"}, nil
+	}
+	comments, err := r.Store.ListPRComments(ctx, url)
+	if err != nil {
+		return workflow.Check{}, err
+	}
+	reviews, err := r.Store.ListPRReviews(ctx, url)
+	if err != nil {
+		return workflow.Check{}, err
+	}
+	items, excluded := domain.StoredReviewFeedback(tracked.Author, tracked.Review, comments, reviews)
+	check := workflow.Feedback(items, excluded)
+	check.PRURL, check.HeadSHA = url, tracked.HeadSHA
+	return check, nil
 }
 
 // reviewMembersReady verifies live runtimes before an open review task releases
@@ -716,6 +752,12 @@ func (r SessionRuntime) reviewMembersReady(ctx context.Context, task domain.Sess
 
 // settledOwnedWork is shared by milestone completion and incomplete-turn detection.
 func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	work, err := r.ownedWork(ctx, i)
+	return err == nil && work.Settlement().OK(), err
+}
+
+func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (workflow.OwnedWork, error) {
+	var work workflow.OwnedWork
 	var requests []domain.CoordinationWork
 	var err error
 	if i.ID == "" {
@@ -723,40 +765,29 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 			ListTaskAutoMergeWork(context.Context, domain.SessionID) ([]domain.CoordinationWork, error)
 		})
 		if !ok {
-			return false, errors.New("task work guard unavailable")
+			return work, errors.New("task work guard unavailable")
 		}
 		requests, err = st.ListTaskAutoMergeWork(ctx, i.LeadSessionID)
 	} else {
 		requests, err = r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
 	}
 	if err != nil {
-		return false, err
+		return work, err
 	}
-	if len(requests) > 1000 {
-		return false, fmt.Errorf("too many requests to verify completion safely")
+	check := workflow.RequestSettlement(i.ID, i.LeadSessionID, i.OrchestratorID, requests)
+	work.Requests = check
+	switch check.Reason {
+	case "request_limit":
+		return work, fmt.Errorf("too many requests to verify completion safely")
+	case "delivery_unknown":
+		return work, fmt.Errorf("request %s has uncertain delivery; inspect its receipt before continuing", check.Evidence)
 	}
-	for _, w := range requests {
-		if w.Phase != "finished" {
-			return false, nil
-		}
-		if w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown" {
-			return false, fmt.Errorf("request %s has uncertain delivery; inspect its receipt before continuing", w.ID)
-		}
-		// The daemon owns queue completion. Its launch-result notice to the
-		// orchestrator is informational, and may remain held after that caller
-		// stops. Keep the receipt and delivery fences intact, but do not make
-		// acceptance of this notice a prerequisite for merging finished work.
-		if i.ID != "" && w.ID == domain.WorkQueueLeadRequestID(i.ID) && w.Operation == "spawn" &&
-			w.CallerSessionID == i.OrchestratorID && w.TargetSessionID == i.LeadSessionID {
-			continue
-		}
-		if w.WakeState == "pending" || w.WakeState == "dispatching" {
-			return false, nil
-		}
+	if !check.OK() {
+		return work, nil
 	}
 	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
 	if err != nil {
-		return false, err
+		return work, err
 	}
 	for _, rec := range rows {
 		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
@@ -765,8 +796,10 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 		if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.IsTerminated {
 			continue
 		}
-		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput || rec.Metadata.ConversationCheckpointUnsettled {
-			return false, nil
+		work.Members = append(work.Members, workflow.Member{ID: rec.ID, Activity: rec.Activity.State, Checkpoint: rec.Metadata.ConversationCheckpointUnsettled})
+		member := &work.Members[len(work.Members)-1]
+		if !member.Settlement().OK() {
+			return work, nil
 		}
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			conv, err := r.Store.ConversationForSession(ctx, rec.ID)
@@ -774,27 +807,16 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 				continue
 			}
 			if err != nil {
-				return false, err
+				return work, err
 			}
 			settled, err := r.Store.LatestVisibleUserTurnSettled(ctx, conv.ID, rec.ID)
+			member.TurnPending = !settled
 			if err != nil || !settled {
-				return false, err
+				return work, err
 			}
 		}
 	}
-	return true, nil
-}
-
-func allPRsMerged(prs []domain.PRFacts) bool {
-	if len(prs) == 0 {
-		return false
-	}
-	for _, pr := range prs {
-		if !pr.Merged {
-			return false
-		}
-	}
-	return true
+	return work, nil
 }
 
 // Merge applies the item's explicit permission through the ordinary guarded PR
@@ -811,14 +833,14 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 	if err != nil {
 		return err
 	}
-	if allPRsMerged(task.PRs) {
+	if workflow.AllMerged(task.PRs) {
 		return nil
 	}
 	if r.Merger == nil {
 		return errors.New("auto merge is unavailable on this host")
 	}
 	for _, pr := range task.PRs {
-		if pr.Merged {
+		if !workflow.MergeEligibility(pr, i.Settings.AutoMerge).OK() {
 			continue
 		}
 		// Capture this reviewed head; never retry an advanced head with old approval.
@@ -849,14 +871,14 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 			if err != nil {
 				return err
 			}
-			if !found || !q.Running || q.Generation != generation {
+			if !found || !workflow.QueueGeneration(generation, q).OK() {
 				return domain.ErrWorkQueueConflict
 			}
 			current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
 			if err != nil {
 				return err
 			}
-			if !found || current.State != "in_progress" || current.Phase != "running" || current.CancelRequested || current.Revision != i.Revision || current.LeadSessionID != i.LeadSessionID || !current.Settings.AutoMerge {
+			if !found || !workflow.QueueItem(i, current).OK() {
 				return domain.ErrWorkQueueConflict
 			}
 			if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {

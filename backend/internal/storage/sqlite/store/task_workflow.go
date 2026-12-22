@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func taskWorkflowFromRow(r gen.TaskWorkflow) domain.TaskWorkflow {
@@ -494,23 +495,15 @@ func taskDeliveryPRsSettled(ctx context.Context, q *gen.Queries, id domain.Sessi
 	if err != nil {
 		return false, err
 	}
-	accepted := false
-	for _, pr := range prs {
-		if pr.IsMerged == 0 && pr.IsClosed == 0 {
-			return false, nil
-		}
-		if pr.IsMerged == 0 {
-			continue
-		}
+	evidence := make([]workflow.CompletionPR, len(prs))
+	for n, pr := range prs {
 		mergedAt := pr.MergedAtProvider
 		if !mergedAt.Valid {
 			mergedAt = pr.StateChangedAt
 		}
-		if !task.DeliveryAfter.Valid || mergedAt.Valid && mergedAt.Time.After(task.DeliveryAfter.Time) {
-			accepted = true
-		}
+		evidence[n] = workflow.CompletionPR{Merged: pr.IsMerged != 0, Closed: pr.IsClosed != 0, MergedAt: mergedAt.Time, TimeKnown: mergedAt.Valid}
 	}
-	return accepted, nil
+	return workflow.PRsSettled(evidence, task.DeliveryAfter.Time, task.DeliveryAfter.Valid).OK(), nil
 }
 
 // ListTaskCompletionCandidates filters the SQL preselection with the same

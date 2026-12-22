@@ -45,7 +45,7 @@ func TestListCurrentHeadReviewRunsForSessionDropsStaleSHAs(t *testing.T) {
 	if len(runs) != 1 {
 		t.Fatalf("runs = %+v, want only the current-head pass", runs)
 	}
-	if runs[0].PRURL != "pr/1" || runs[0].Status != domain.ReviewRunRunning {
+	if runs[0].PRURL != "pr/1" || runs[0].TargetSHA != "head2" || runs[0].Status != domain.ReviewRunRunning {
 		t.Fatalf("run = %+v, want the running head2 pass", runs[0])
 	}
 }
@@ -413,6 +413,9 @@ func TestListCurrentHeadReviewRunsForSessionsKeepsLatestRunPerHarness(t *testing
 
 	byHarness := map[domain.ReviewerHarness]domain.ReviewVerdict{}
 	for _, run := range got[first.ID] {
+		if run.TargetSHA != "head1" {
+			t.Fatalf("batched run lost target: %+v", run)
+		}
 		if run.SessionID != first.ID {
 			t.Fatalf("run session = %q, want %q", run.SessionID, first.ID)
 		}

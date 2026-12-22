@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,22 +52,38 @@ type reactionPayload struct {
 	FeedbackPayloads map[string]string                  `json:"feedbackPayloads,omitempty"`
 }
 
-// pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
-// each condition's nudge (instead of sending inline and returning) keeps the
-// conditions independent — none can suppress another — and centralizes the
-// send + dedup in a single loop.
-type pendingNudge struct {
-	feedbackItems []domain.ReviewFeedbackItem
-	key           string
-	sig           string
-	msg           string
-	maxAttempts   int
-	// urgent routes the send through sessionguard.NudgeUrgent instead of
-	// Nudge: it still reaches a session idle at a needs-input prompt instead
-	// of being suppressed until the agent resumes. Reserved for the
-	// merge-conflict nudge (see ApplyPRObservation) — every other nudge type
-	// keeps the ordinary Nudge gate.
-	urgent bool
+// Reaction carries the existing receipt identity and exact input.
+type Reaction struct {
+	FeedbackItems           []domain.ReviewFeedbackItem
+	Key, Signature, Message string
+	MaxAttempts             int
+	Urgent                  bool
+}
+
+// ReactionGate is evaluated before loading feedback or policies. A confirmed
+// clear re-arms conflict delivery even while a controller is dead.
+type ReactionGate struct {
+	CheckCompletion, Rearm, Deliver, CheckCI bool
+}
+
+func PlanObservation(rec domain.SessionRecord, o ports.PRObservation) ReactionGate {
+	if !o.Fetched {
+		return ReactionGate{}
+	}
+	if o.Merged || o.Closed {
+		return ReactionGate{CheckCompletion: !rec.IsTerminated && rec.TerminateOnPRMerge && rec.Activity.State != domain.ActivityActive}
+	}
+	eligibility := rec.TaskType.Eligibility()
+	live := !rec.IsTerminated && rec.Activity.State != domain.ActivityExited
+	deliver := live && (eligibility.AutoFixCI || eligibility.AutoFixReviewComments || eligibility.AutoFixConflicts)
+	return ReactionGate{Rearm: mergeabilityClearsConflict(o.Mergeability), Deliver: deliver,
+		CheckCI: deliver && !rec.Activity.State.NeedsInput() && o.CI == domain.CIFailing}
+}
+
+type ReactionFacts struct {
+	Observation                                 ports.PRObservation
+	Reviews                                     []domain.PullRequestReview
+	FeedbackReady, InjectCI, ConflictActionable bool
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -89,30 +106,12 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// open PR remains and at least one of them merged. The observer persists the
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
-	if o.Merged || o.Closed {
-		rec, ok, err := m.store.GetSession(ctx, id)
-		if err != nil || !ok {
-			return err
-		}
-		if rec.IsTerminated || !rec.TerminateOnPRMerge {
-			return nil
-		}
-		// A merge must not race the still-working agent (#2879). A session whose
-		// agent is still ActivityActive is genuinely mid-climb: with one PR merged
-		// it is very likely raising the next PR in the same session, and
-		// flag-terminating it now (#2811's flag-only lane) would drop it from the
-		// SCM observer roster — the follow-up PR would never be attributed,
-		// enriched, or nudged alert. Defer the completed-session teardown until the
-		// agent has actually quiesced: the observer keeps polling this live session
-		// regardless because it is still observed, so the next observation of the
-		// still-merged PR re-runs this reaction after the agent exits and lands the
-		// termination then. The is_terminated / needs-input dead-session gates that
-		// the rest of reactions.go consults (see ApplyRuntimeObservation) still
-		// bound this lane at each poll; only the "sessionComplete reads PR rows"
-		// bar must additionally wait on genuine agent quiescence.
-		if rec.Activity.State == domain.ActivityActive {
-			return nil
-		}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		return err
+	}
+	gate := PlanObservation(rec, o)
+	if gate.CheckCompletion {
 		done, err := m.sessionComplete(ctx, id)
 		if err != nil {
 			return err
@@ -121,10 +120,6 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			return m.terminateCompletedSession(ctx, id)
 		}
 		return nil
-	}
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil || !ok {
-		return err
 	}
 	// Re-arm the merge-conflict dedup on a definitively-cleared observation
 	// BEFORE the dead-session delivery gate below. Re-arming is non-delivery
@@ -138,116 +133,57 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// the nudge send loop (returned as rearmErr) so a persist failure here cannot
 	// discard CI/review nudges an unstable PR still queues below.
 	var rearmErr error
-	if mergeabilityClearsConflict(o.Mergeability) {
+	if gate.Rearm {
 		rearmErr = m.rearmMergeConflict(ctx, o.URL)
 	}
 	// A genuinely dead session — terminated, or its pane already exited to a
 	// shell — has nowhere to deliver any nudge, merge-conflict included, so
 	// return once the non-delivery re-arm above has run.
-	if !rec.TaskType.Eligibility().AutoFixCI && !rec.TaskType.Eligibility().AutoFixReviewComments && !rec.TaskType.Eligibility().AutoFixConflicts {
+	if !gate.Deliver {
 		return rearmErr
 	}
-	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
-		return rearmErr
+	var ciPolicyErr, feedbackErr error
+	var facts ReactionFacts
+	reviews, err := m.store.ListPRReviews(ctx, o.URL)
+	if err != nil {
+		return fmt.Errorf("list persisted reviews for %s: %w", o.URL, err)
 	}
-	// cannotNudge's remaining condition, needs-input, defers CI-failure and
-	// review-feedback nudges until the agent is active again: both are
-	// actionable only by the agent, so re-surfacing them once it resumes loses
-	// nothing. A merge conflict is different — the human parked at the
-	// needs-input prompt may be exactly who needs to act (rebase it themselves,
-	// or redirect the agent), so the merge-conflict nudge below is deliberately
-	// exempted from this gate instead of loosening it for every nudge type. It
-	// still funnels through sendOnce's urgent path (sessionguard.NudgeUrgent),
-	// which refuses while the session is blocked on a live permission dialog and
-	// while it sits at a waiting_input prompt on a harness that cannot prove that
-	// prompt is a genuine idle composer rather than a masked permission decision
-	// (the urgentNudgeWaitingInputSafe gate) — so only a provably-idle needs-input
-	// prompt is pasted into unsolicited.
-	needsInput := rec.Activity.State.NeedsInput()
-	// A single PR can trip several actionable conditions at once (failing CI,
-	// unresolved review comments, a merge conflict). Queue every applicable nudge
-	// and send them together, so each surfaces independently instead of one
-	// returning early and hiding the rest — the bug this reducer had, where a CI
-	// failure suppressed review feedback on the same PR. Each nudge self-dedups
-	// via sendOnce; a send error short-circuits, and nudges already sent have
-	// persisted their own dedup signature so the next poll retries only the rest.
-	ident := prIdentity(o)
-	var nudges []pendingNudge
-	var ciPolicyErr error
-	var feedbackErr error
+	comments, err := m.store.ListPRComments(ctx, o.URL)
+	if err != nil {
+		return fmt.Errorf("list persisted comments for %s: %w", o.URL, err)
+	}
+	// The worker posts with the PR author's account, so its own replies
+	// ("Fixed in abc123") come back as review comments; never inject them.
+	// Unknown author (no PR row yet): nothing is filtered.
+	var prAuthor string
+	if pr, ok, err := m.store.GetPR(ctx, o.URL); err == nil && ok {
+		prAuthor = pr.Author
+	}
+	o.Comments = prCommentObservations(domain.WithoutPRAuthorReviewReplies(comments, prAuthor))
 
-	{
-		reviews, err := m.store.ListPRReviews(ctx, o.URL)
-		if err != nil {
-			return fmt.Errorf("list persisted reviews for %s: %w", o.URL, err)
-		}
-		comments, err := m.store.ListPRComments(ctx, o.URL)
-		if err != nil {
-			return fmt.Errorf("list persisted comments for %s: %w", o.URL, err)
-		}
-		// The worker posts with the PR author's account, so its own replies
-		// ("Fixed in abc123") come back as review comments; never inject them.
-		// Unknown author (no PR row yet): nothing is filtered.
-		var prAuthor string
-		if pr, ok, err := m.store.GetPR(ctx, o.URL); err == nil && ok {
-			prAuthor = pr.Author
-		}
-		o.Comments = prCommentObservations(domain.WithoutPRAuthorReviewReplies(comments, prAuthor))
-
-		if !needsInput && o.CI == domain.CIFailing {
-			pr, ok, err := m.store.GetPR(ctx, o.URL)
-			switch {
-			case err != nil:
-				ciPolicyErr = fmt.Errorf("load CI injection policy for %s: %w", o.URL, err)
-			case !ok:
-				ciPolicyErr = fmt.Errorf("load CI injection policy for %s: PR not found", o.URL)
-			case pr.AutoInjectCI:
-				checks := failedPRChecks(o.Checks)
-				if len(checks) > 0 {
-					msg := formatCIFailureMessage(checks)
-					if ident != "your PR" {
-						msg = strings.Replace(msg, "your PR", ident, 1)
-					}
-					if o.URL != "" {
-						msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-					}
-					nudges = append(nudges, pendingNudge{key: "ci:" + o.URL, sig: ciFailureSignature(checks), msg: msg, maxAttempts: 0})
-				}
-			}
-		}
-
-		// One complete snapshot is one provider input. Never wake the lead on
-		// the first inline comment while the rest of the review is still queued.
-		ready, err := m.reviewFeedbackReady(ctx, id, o.URL)
-		if err != nil {
-			feedbackErr = err
-		} else if !ready {
-			feedbackErr = domain.ErrReviewFeedbackSnapshotPending
-		}
-		if ready {
-			var selected []ports.PRCommentObservation
-			for _, comment := range unresolvedReviewComments(o.Comments) {
-				if comment.AutoInjectReview {
-					selected = append(selected, comment)
-				}
-			}
-			sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
-			sort.Slice(reviews, func(i, j int) bool { return reviews[i].ID < reviews[j].ID })
-			var selectedReviews []domain.PullRequestReview
-			if o.Review == domain.ReviewChangesRequest {
-				for _, review := range reviews {
-					if review.State == domain.ReviewChangesRequest && review.AutoInjectReview {
-						selectedReviews = append(selectedReviews, review)
-					}
-				}
-			}
-			if len(selected) > 0 || len(selectedReviews) > 0 {
-				msg := formatReviewFeedbackMessage(o.URL, selected, selectedReviews)
-				sig := reviewFeedbackSignature(selected, selectedReviews)
-				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge, feedbackItems: reviewFeedbackItems(selected, selectedReviews)})
-			}
+	if gate.CheckCI {
+		pr, ok, err := m.store.GetPR(ctx, o.URL)
+		switch {
+		case err != nil:
+			ciPolicyErr = fmt.Errorf("load CI injection policy for %s: %w", o.URL, err)
+		case !ok:
+			ciPolicyErr = fmt.Errorf("load CI injection policy for %s: PR not found", o.URL)
+		case pr.AutoInjectCI:
+			facts.InjectCI = true
 		}
 	}
+
+	// One complete snapshot is one provider input. Never wake the lead on
+	// the first inline comment while the rest of the review is still queued.
+	ready, err := m.reviewFeedbackReady(ctx, id, o.URL)
+	if err != nil {
+		feedbackErr = err
+	} else if !ready {
+		feedbackErr = domain.ErrReviewFeedbackSnapshotPending
+	}
+	facts.Observation = o
+	facts.Reviews = reviews
+	facts.FeedbackReady = ready
 
 	// Only the merge-conflict nudge needs a store read (the parent-stack check).
 	// A read error there must NOT discard the CI/review nudges already queued
@@ -279,17 +215,15 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			// nudging the agent to rebase it now would be noise. Mergeability
 			// UNKNOWN (the brief post-retarget recompute window) never reaches
 			// here.
-			skip, err = m.prBlockedByOpenParent(ctx, id, o.URL)
+			var prs []domain.PullRequest
+			prs, err = m.store.ListPRsBySession(ctx, id)
+			skip = BlockedByOpenParent(prs, o.URL)
 		}
 		switch {
 		case err != nil:
 			blockedCheckErr = err
 		case !skip:
-			msg := "There are merge conflicts on " + ident + ". Rebase onto the base branch and resolve them."
-			if o.URL != "" {
-				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true})
+			facts.ConflictActionable = true
 		}
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
@@ -297,16 +231,16 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// signature; rearmErr is surfaced at the end of this function alongside the
 	// other deferred read errors.
 
-	for _, n := range nudges {
-		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.feedbackItems)
+	for _, n := range PlanReactions(gate, facts) {
+		outcome, err := m.sendOnce(ctx, id, o.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
 		if err != nil {
-			if strings.HasPrefix(n.key, "feedback:") {
+			if strings.HasPrefix(n.Key, "feedback:") {
 				feedbackErr = err
 				continue
 			}
 			return err
 		}
-		if outcome == sendOnceSuppressed && strings.HasPrefix(n.key, "feedback:") {
+		if outcome == sendOnceSuppressed && strings.HasPrefix(n.Key, "feedback:") {
 			feedbackErr = fmt.Errorf("review feedback delivery is pending session readiness or receipt reconciliation")
 		}
 	}
@@ -322,6 +256,62 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		return feedbackErr
 	}
 	return rearmErr
+}
+
+// PlanReactions keeps CI, complete feedback and urgent conflict independent,
+// in delivery order. A policy or stack lookup failure disables only that input.
+func PlanReactions(gate ReactionGate, f ReactionFacts) []Reaction {
+	if !gate.Deliver {
+		return nil
+	}
+	o := f.Observation
+	ident := prIdentity(o)
+	var nudges []Reaction
+	if gate.CheckCI && f.InjectCI {
+		checks := failedPRChecks(o.Checks)
+		if len(checks) > 0 {
+			msg := formatCIFailureMessage(checks)
+			if ident != "your PR" {
+				msg = strings.Replace(msg, "your PR", ident, 1)
+			}
+			if o.URL != "" {
+				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
+			}
+			nudges = append(nudges, Reaction{Key: "ci:" + o.URL, Signature: ciFailureSignature(checks), Message: msg, MaxAttempts: 0})
+		}
+	}
+	if f.FeedbackReady {
+		reviews := slices.Clone(f.Reviews)
+		var selected []ports.PRCommentObservation
+		for _, comment := range unresolvedReviewComments(o.Comments) {
+			if comment.AutoInjectReview {
+				selected = append(selected, comment)
+			}
+		}
+		sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
+		sort.Slice(reviews, func(i, j int) bool { return reviews[i].ID < reviews[j].ID })
+		var selectedReviews []domain.PullRequestReview
+		if o.Review == domain.ReviewChangesRequest {
+			for _, review := range reviews {
+				if review.State == domain.ReviewChangesRequest && review.AutoInjectReview {
+					selectedReviews = append(selectedReviews, review)
+				}
+			}
+		}
+		if len(selected) > 0 || len(selectedReviews) > 0 {
+			msg := formatReviewFeedbackMessage(o.URL, selected, selectedReviews)
+			sig := reviewFeedbackSignature(selected, selectedReviews)
+			nudges = append(nudges, Reaction{Key: "feedback:" + o.URL + ":" + sig, Signature: sig, Message: msg, MaxAttempts: reviewMaxNudge, FeedbackItems: reviewFeedbackItems(selected, selectedReviews)})
+		}
+	}
+	if o.Mergeability == domain.MergeConflicting && f.ConflictActionable {
+		msg := "There are merge conflicts on " + ident + ". Rebase onto the base branch and resolve them."
+		if o.URL != "" {
+			msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
+		}
+		nudges = append(nudges, Reaction{Key: mergeConflictKey(o.URL), Signature: string(o.Mergeability), Message: msg, MaxAttempts: 0, Urgent: true})
+	}
+	return nudges
 }
 
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {
@@ -349,16 +339,20 @@ func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (boo
 	if err != nil {
 		return false, err
 	}
+	return SessionComplete(prs), nil
+}
+
+func SessionComplete(prs []domain.PullRequest) bool {
 	merged := false
 	for _, pr := range prs {
 		if !pr.Merged && !pr.Closed {
-			return false, nil
+			return false
 		}
 		if pr.Merged {
 			merged = true
 		}
 	}
-	return merged, nil
+	return merged
 }
 
 // mergeConflictKey is the reaction-dedup key for a PR's merge-conflict nudge.
@@ -433,16 +427,12 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	return nil
 }
 
-// prBlockedByOpenParent reports whether the PR at prURL is stacked on top of
+// BlockedByOpenParent reports whether the PR at prURL is stacked on top of
 // another still-open PR in the same session — i.e. its target branch is the
 // source branch of a sibling open PR. Such a PR is not the bottom of its stack
 // and is exempt from merge-conflict nudges. Branch facts are read from the
 // store, which the observer has already updated for this observation.
-func (m *Manager) prBlockedByOpenParent(ctx context.Context, id domain.SessionID, prURL string) (bool, error) {
-	prs, err := m.store.ListPRsBySession(ctx, id)
-	if err != nil {
-		return false, err
-	}
+func BlockedByOpenParent(prs []domain.PullRequest, prURL string) bool {
 	openSources := make(map[string]bool, len(prs))
 	for _, pr := range prs {
 		if !pr.Merged && !pr.Closed && pr.SourceBranch != "" {
@@ -451,10 +441,10 @@ func (m *Manager) prBlockedByOpenParent(ctx context.Context, id domain.SessionID
 	}
 	for _, pr := range prs {
 		if pr.URL == prURL {
-			return pr.TargetBranch != "" && openSources[pr.TargetBranch], nil
+			return pr.TargetBranch != "" && openSources[pr.TargetBranch]
 		}
 	}
-	return false, nil
+	return false
 }
 
 // ApplySCMObservation is the provider-neutral lifecycle entrypoint used by the
@@ -905,6 +895,54 @@ const (
 	sendOnceSuppressed
 )
 
+// ReactionReceipt selects the existing handle before checking signatures.
+// Overlapping pending batches must reconcile before a changed selection.
+type ReactionReceipt struct {
+	Key, Signature     string
+	Items              []domain.ReviewFeedbackItem
+	Skip, Blocker      string
+	ReconcileSelection bool
+}
+
+func PriorReaction(n Reaction, feedback domain.ReviewFeedbackDeliveryState, seen map[string]string, attempts map[string]int) ReactionReceipt {
+	r := ReactionReceipt{Key: n.Key, Signature: n.Signature, Items: n.FeedbackItems}
+	if len(r.Items) > 0 {
+		if reason := feedback.Blocker(r.Items); reason != "" {
+			r.Skip, r.Blocker = "delivery_blocked", reason
+			return r
+		}
+		// Recover the reserved receipt before permitting a changed selection to
+		// create another handle. The exact original payload is loaded below.
+		pendingKeys := make([]string, 0, len(feedback.Pending))
+		for pendingKey := range feedback.Pending {
+			pendingKeys = append(pendingKeys, pendingKey)
+		}
+		sort.Strings(pendingKeys)
+		for _, pendingKey := range pendingKeys {
+			batch := feedback.Pending[pendingKey]
+			if domain.ReviewFeedbackOverlaps(batch.Items, r.Items) {
+				r.ReconcileSelection = pendingKey != r.Key
+				r.Key, r.Signature, r.Items = pendingKey, batch.Signature, batch.Items
+				break
+			}
+		}
+		covered := true
+		for _, item := range r.Items {
+			covered = covered && feedback.Accepted[item.Key()]
+		}
+		if covered {
+			r.Skip = "accepted"
+			return r
+		}
+	}
+	if seen[r.Key] == r.Signature {
+		r.Skip = "duplicate"
+	} else if n.MaxAttempts > 0 && attempts[r.Key] >= n.MaxAttempts {
+		r.Skip = "attempt_limit"
+	}
+	return r
+}
+
 func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, feedbackItems []domain.ReviewFeedbackItem) (sendOnceOutcome, error) {
 	if m.guard == nil {
 		return sendOnceAccounted, nil
@@ -920,45 +958,22 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	}
 
 	feedback := m.react.feedbackStates[prURL]
-	reconcileSelection := false
-	if len(feedbackItems) > 0 {
-		if reason := feedback.Blocker(feedbackItems); reason != "" {
-			// Retry a failed durable blocker write, but never redispatch the input.
-			if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
-				return sendOnceSuppressed, err
-			}
-			return sendOnceSuppressed, fmt.Errorf("%w: %s", domain.ErrReviewFeedbackDeliveryBlocked, reason)
+	receipt := PriorReaction(Reaction{Key: key, Signature: sig, FeedbackItems: feedbackItems, MaxAttempts: maxAttempts}, feedback, m.react.seen, m.react.attempts)
+	switch receipt.Skip {
+	case "delivery_blocked":
+		// Retry a failed durable blocker write, but never redispatch the input.
+		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+			return sendOnceSuppressed, err
 		}
-		// Recover the reserved receipt before permitting a changed selection to
-		// create another handle. The exact original payload is loaded below.
-		pendingKeys := make([]string, 0, len(feedback.Pending))
-		for pendingKey := range feedback.Pending {
-			pendingKeys = append(pendingKeys, pendingKey)
-		}
-		sort.Strings(pendingKeys)
-		for _, pendingKey := range pendingKeys {
-			batch := feedback.Pending[pendingKey]
-			if domain.ReviewFeedbackOverlaps(batch.Items, feedbackItems) {
-				reconcileSelection = pendingKey != key
-				key, sig, feedbackItems = pendingKey, batch.Signature, batch.Items
-				break
-			}
-		}
-		covered := true
-		for _, item := range feedbackItems {
-			covered = covered && feedback.Accepted[item.Key()]
-		}
-		if covered {
-			return sendOnceAccounted, m.persistPRSignaturesLocked(ctx, prURL)
-		}
-	}
-	if m.react.seen[key] == sig {
+		return sendOnceSuppressed, fmt.Errorf("%w: %s", domain.ErrReviewFeedbackDeliveryBlocked, receipt.Blocker)
+	case "accepted":
+		return sendOnceAccounted, m.persistPRSignaturesLocked(ctx, prURL)
+	case "":
+	default:
 		return sendOnceAccounted, nil
 	}
+	key, sig, feedbackItems = receipt.Key, receipt.Signature, receipt.Items
 	attempts := m.react.attempts[key]
-	if maxAttempts > 0 && attempts >= maxAttempts {
-		return sendOnceAccounted, nil
-	}
 	// The guard re-reads the session immediately before pasting: the caller's
 	// NeedsInput() entry check ran before this function's dedup/persist I/O, so
 	// a permission hook could have stored blocked (or the session could have
@@ -1048,7 +1063,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 			return sendOnceAccounted, err
 		}
 	}
-	if reconcileSelection {
+	if receipt.ReconcileSelection {
 		return sendOnceSuppressed, nil
 	}
 	return sendOnceAccounted, nil

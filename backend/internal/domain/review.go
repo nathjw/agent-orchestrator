@@ -149,6 +149,7 @@ type CurrentHeadReviewRun struct {
 	SessionID SessionID
 	Harness   ReviewerHarness
 	PRURL     string
+	TargetSHA string
 	Status    ReviewRunStatus
 	Verdict   ReviewVerdict
 	ID        string

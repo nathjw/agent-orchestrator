@@ -91,7 +91,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		}
 		return Result{}, err
 	}
-	if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
+	if reason := SessionGate(session, c.clock(), c.idleThreshold); reason != "" {
 		return Result{Reason: reason}, nil
 	}
 	project, ok, err := c.store.GetProject(ctx, string(session.ProjectID))
@@ -101,7 +101,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		}
 		return Result{}, err
 	}
-	harness := effectiveReviewerHarness(session, project.Config)
+	harness := EffectiveReviewerHarness(session, project.Config)
 	if harness == "" {
 		return Result{Reason: "missing_reviewer_harness"}, nil
 	}
@@ -113,40 +113,9 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	if err != nil {
 		return Result{}, err
 	}
-	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
-	for _, run := range runs {
-		if run.ParentRunID == "" && (run.Harness == harness || run.Harness == "") {
-			harnessRuns = append(harnessRuns, run)
-		}
-	}
-	states := reviewcore.Plan(prs, harnessRuns)
-	if len(states) == 0 {
-		return Result{Reason: "no_pr"}, nil
-	}
-	eligible := false
-	hasRunning := false
-	reason := "planner_ineligible"
-	for _, state := range states {
-		switch state.Status {
-		case reviewcore.ReviewStateRunning:
-			hasRunning = true
-			reason = "review_running"
-		case reviewcore.ReviewStateUpToDate:
-			reason = "already_approved"
-		case reviewcore.ReviewStateChangesRequested:
-			reason = "changes_requested_same_sha"
-		case reviewcore.ReviewStateIneligible:
-			reason = ineligibleReason(prs, state.PRURL)
-		case reviewcore.ReviewStateNeedsReview:
-			if blocked := existingHeadReason(harnessRuns, state.PRURL, state.TargetSHA); blocked != "" {
-				reason = blocked
-				continue
-			}
-			eligible = true
-		}
-	}
-	if !eligible && !hasRunning {
-		return Result{Reason: reason}, nil
+	decision := PlanReview(prs, runs, harness)
+	if !decision.ShouldTrigger() {
+		return Result{Reason: decision.Reason}, nil
 	}
 	result, err := c.reviews.TriggerAuto(ctx, id, harness)
 	if err != nil {
@@ -159,6 +128,58 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		return Result{Reason: triggerResultReason(prs, result, harness)}, nil
 	}
 	return Result{Triggered: true, Reason: "triggered"}, nil
+}
+
+type ReviewHead struct{ URL, SHA string }
+type ReviewDecision struct {
+	Targets []ReviewHead
+	Running bool
+	Reason  string
+}
+
+// Running panels still enter TriggerAuto for reconciliation. The specialist
+// rechecks drafts, feedback and the precise target set before launch.
+func (d ReviewDecision) ShouldTrigger() bool { return d.Running || len(d.Targets) > 0 }
+
+func PlanReview(prs []domain.PullRequest, runs []domain.ReviewRun, harness domain.ReviewerHarness) ReviewDecision {
+	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
+	for _, run := range runs {
+		if run.ParentRunID == "" && (run.Harness == harness || run.Harness == "") {
+			harnessRuns = append(harnessRuns, run)
+		}
+	}
+	states := reviewcore.Plan(prs, harnessRuns)
+	if len(states) == 0 {
+		return ReviewDecision{Reason: "no_pr"}
+	}
+	var decision ReviewDecision
+	reason := "planner_ineligible"
+	for _, state := range states {
+		switch state.Status {
+		case reviewcore.ReviewStateRunning:
+			decision.Running = true
+			reason = "review_running"
+		case reviewcore.ReviewStateUpToDate:
+			reason = "already_approved"
+		case reviewcore.ReviewStateChangesRequested:
+			reason = "changes_requested_same_sha"
+		case reviewcore.ReviewStateIneligible:
+			reason = ineligibleReason(prs, state.PRURL)
+		case reviewcore.ReviewStateNeedsReview:
+			if blocked := existingHeadReason(harnessRuns, state.PRURL, state.TargetSHA); blocked != "" {
+				reason = blocked
+				continue
+			}
+			decision.Targets = append(decision.Targets, ReviewHead{URL: state.PRURL, SHA: state.TargetSHA})
+		}
+	}
+	if len(decision.Targets) > 0 {
+		reason = "eligible"
+	} else if decision.Running {
+		reason = "review_running"
+	}
+	decision.Reason = reason
+	return decision
 }
 
 func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResult, harness domain.ReviewerHarness) string {
@@ -209,7 +230,7 @@ func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string
 	return ""
 }
 
-func effectiveReviewerHarness(session domain.SessionRecord, config domain.ProjectConfig) domain.ReviewerHarness {
+func EffectiveReviewerHarness(session domain.SessionRecord, config domain.ProjectConfig) domain.ReviewerHarness {
 	if session.ReviewerHarness != "" {
 		return session.ReviewerHarness
 	}
@@ -237,7 +258,7 @@ func ineligibleReason(prs []domain.PullRequest, url string) string {
 	return "planner_ineligible"
 }
 
-func sessionGate(session domain.SessionRecord, now time.Time, threshold time.Duration) string {
+func SessionGate(session domain.SessionRecord, now time.Time, threshold time.Duration) string {
 	if !session.TaskType.Eligibility().ImplementationReview {
 		return "task type does not allow implementation review"
 	}
@@ -271,7 +292,7 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 		return err
 	}
 	for _, session := range sessions {
-		if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
+		if reason := SessionGate(session, c.clock(), c.idleThreshold); reason != "" {
 			continue
 		}
 		if _, err := c.EvaluateSession(ctx, session.ID); err != nil {
