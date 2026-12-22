@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 const manualInterventionPrefix = "Manual intervention required: "
@@ -189,7 +190,13 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 	return (&leadChecks{SessionRuntime: r}).Progress(ctx, item)
 }
 
-func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
+func (r *leadChecks) Progress(ctx context.Context, item domain.WorkQueueItem) (progress Progress, resultErr error) {
+	defer func() {
+		if resultErr == nil && item.Revision > 0 {
+			f := AttentionEvidence(item, progress)
+			shadow.Compare(f, "ao.notifySupervisor", f.Check)
+		}
+	}()
 	unknown := Progress{State: "unknown"}
 	if store, ok := r.Store.(interface {
 		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)

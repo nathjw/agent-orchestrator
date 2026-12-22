@@ -40,9 +40,8 @@ type Role struct {
 	Isolated                                                      bool
 }
 
-// SimulationRegistry declares the contracts used by the examples. It contains
-// no live dispatchers. Replace the simulated role and policy grants at admission.
-func SimulationRegistry() Registry {
+// ImplementationRegistry provides versioned schemas, without granting any roles.
+func ImplementationRegistry() Registry {
 	r := Registry{Version: 1, Limit: maxNodes, Facts: map[string]FactSpec{}, Actions: map[string]Action{}, Roles: map[string]Role{},
 		Opaque: map[string]Record{
 			"Artifact": nil, "Head": nil, "Snapshot": nil, "Receipt": nil, "Settlement": nil,
@@ -90,6 +89,20 @@ func SimulationRegistry() Registry {
 		r.Actions[name] = a
 	}
 	r.Actions["ao.submitReview"] = Action{Producers: map[string]string{"pass": "ao.reserveReview", "report": "call"}, Version: 1, Inputs: Record{"pass": "ReviewPass", "report": "PanelReport"}, Result: "Receipt", Event: "ao.reviewTarget", Authority: "ao.submitReview", Admission: "current-pass", Resource: "review", Cancel: "fence", RetryOwner: "service", Reconcile: "publication"}
+	return r
+}
+
+// BindLead adds the standard task role using the resolved host identity.
+// Callers must supply a trusted harness, model, effort and instructions.
+func (r Registry) BindLead(lead Role) {
+	lead.Version, lead.Session, lead.Tools = 1, "lead", "checkout"
+	lead.Inputs = Record{"brief": "Text", "files": "Artifact[]", "plan": "Artifact?"}
+	lead.Result = "Receipt"
+	r.Roles["task.lead"] = lead
+}
+
+func SimulationRegistry() Registry {
+	r := ImplementationRegistry()
 	role := func(names, result string, ports Record) {
 		for _, name := range strings.Fields(names) {
 			v := Role{Version: 1, Harness: "fake", Model: "fake", Effort: "default", Instructions: name, Session: "fresh", Context: "selected", Tools: "read-only", Inputs: ports, Result: result, Isolated: true}
@@ -103,13 +116,13 @@ func SimulationRegistry() Registry {
 				}
 			}
 			if name == "task.lead" {
-				v.Session = "lead"
-				v.Tools = "checkout"
+				r.BindLead(v)
+				continue
 			}
 			r.Roles[name] = v
 		}
 	}
-	role("task.lead", "Receipt", Record{"brief": "Text", "files": "Artifact[]", "plan": "Artifact?"})
+	role("task.lead", "Receipt", nil)
 	role("impact-reader test-reader", "Artifact", Record{"brief": "Text", "files": "Artifact[]", "source": "Snapshot"})
 	role("specification-writer", "Artifact", Record{"brief": "Text", "files": "Artifact[]", "previous": "Artifact?", "changes": "Text"})
 	role("evidence-reader critical-reader", "Evidence", Record{"question": "Text", "sources": "Artifact[]"})

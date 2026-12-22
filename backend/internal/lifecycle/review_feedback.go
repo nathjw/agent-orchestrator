@@ -82,6 +82,23 @@ func (m feedbackMessenger) Send(ctx context.Context, id domain.SessionID, messag
 }
 
 func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, prURL string) (bool, error) {
+	return m.feedbackBarrier(ctx, id, prURL, m.reviewPublicationObserved)
+}
+
+// RecordedFeedbackReady cannot fetch a missing publication or persist a first
+// sighting. Those remain the responsibility of publication reconciliation.
+func (m *Manager) RecordedFeedbackReady(ctx context.Context, id domain.SessionID, url string) (bool, error) {
+	return m.feedbackBarrier(ctx, id, url, func(ctx context.Context, pr domain.PullRequest, id string, _ []domain.PullRequestReview) (bool, error) {
+		p, err := m.recordedReactions(ctx, pr.URL)
+		if err != nil {
+			return false, err
+		}
+		at, err := time.Parse(time.RFC3339Nano, p.Seen["published-review:"+pr.URL+":"+id])
+		return err == nil && pr.ReviewObservedAt.After(at), nil
+	})
+}
+
+func (m *Manager) feedbackBarrier(ctx context.Context, id domain.SessionID, prURL string, publication func(context.Context, domain.PullRequest, string, []domain.PullRequestReview) (bool, error)) (bool, error) {
 	pr, found, err := m.store.GetPR(ctx, prURL)
 	if err != nil {
 		return false, err
@@ -114,7 +131,7 @@ func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, 
 				continue
 			}
 			if run.Verdict == domain.VerdictChangesRequested && run.GithubReviewID != "" {
-				observed, err := m.reviewPublicationObserved(ctx, pr, run.GithubReviewID, reviews)
+				observed, err := publication(ctx, pr, run.GithubReviewID, reviews)
 				if err != nil {
 					return false, err
 				}

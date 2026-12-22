@@ -1,0 +1,330 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+)
+
+// Sessions is implemented by session_manager.Manager. Provisioning happens
+// outside this receiver. A workspace receipt cannot settle task.lead.
+type Sessions interface {
+	SendSemantic(context.Context, domain.SessionID, string, string) error
+	ApplyTaskCommand(context.Context, taskworkflow.Request) (domain.TaskWorkflow, error)
+	ResumeTaskOperation(context.Context, string) (domain.TaskWorkflow, error)
+}
+
+// Implementation is bound by the host to one admitted snapshot. Never install
+// it on a live daemon until ownership and legacy fences are enabled together.
+type Implementation struct {
+	Coordinator *Coordinator
+	Run         Run
+	Plan        flow.Plan
+	Sessions    Sessions
+	Auto        *autoreview.Coordinator
+	Review      *reviews.Service
+	Lifecycle   *lifecycle.Manager
+	Merge       *workqueue.TaskMergeService
+	Panel       *Panel
+	// Mandatory host authority, including the policy revision and capabilities.
+	Authorize func(context.Context, Claim) error
+}
+
+func (a *Implementation) Admit(c Claim) error {
+	if a.Run != c.Run || a.Authorize == nil || c.Effect.Key == "" {
+		return ErrStale
+	}
+	route, err := a.Plan.ImplementationRoute()
+	if err != nil {
+		return err
+	}
+	if (route == "ao.reviewTarget") != (a.Panel != nil) {
+		return ErrStale
+	}
+	switch c.Effect.Name {
+	case "task.lead", "ao.sendCI", "ao.sendConflict", "ao.sendFeedback", "ao.merge", "ao.notifySupervisor", "ao.requestCompletion":
+		return nil
+	case "ao.requestNativeReview":
+		if a.Panel == nil {
+			return nil
+		}
+	case "ao.reserveReview", "ao.submitReview":
+		if a.Panel != nil {
+			return nil
+		}
+	default:
+		if a.Panel != nil && c.Effect.Session == "fresh" && slices.Contains(a.Panel.Roles, c.Effect.Name) {
+			return nil
+		}
+	}
+	return ErrStale
+}
+
+type admission struct {
+	row   gen.WorkflowRun
+	state flow.RunState
+	fact  flow.Fact
+	item  domain.WorkQueueItem
+}
+
+// Recheck even after a successful claim. In particular, another observation
+// can retire a head or introduce a blocking obligation during provider I/O.
+func (a *Implementation) check(ctx context.Context, c Claim) (b admission, err error) {
+	if err = a.Admit(c); err != nil {
+		return
+	}
+	if err = a.Authorize(ctx, c); err != nil {
+		return
+	}
+	e := c.Effect
+	db := a.Coordinator.Store
+	err = db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
+		r, err := current(ctx, q, c.Run)
+		if err != nil {
+			return err
+		}
+		if r.Policy != c.Policy || r.Epoch != c.Epoch || r.Snapshot != a.Plan.Digest() || e.Guarded && r.Blocked {
+			return ErrStale
+		}
+		cmd, err := q.WorkflowCommand(ctx, e.Key)
+		if err != nil {
+			return err
+		}
+		if cmd.Generation != c.Generation || cmd.Superseded || cmd.RunID != c.ID || cmd.Status != "claimed" && !c.Reconcile {
+			return ErrStale
+		}
+		s, err := checkpoint(r)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(s.Pending[e.Path], e) {
+			return ErrStale
+		}
+		if err := allowed(ctx, q, r, s, e, a.Coordinator.now()); err != nil {
+			return err
+		}
+		b.row, b.state, b.fact = r, s, s.Facts[e.Occurrence].Fact
+		if e.Occurrence != "" && b.fact.Key() != e.Occurrence {
+			return ErrStale
+		}
+		if e.Guarded {
+			open, err := q.OpenWorkflowCommands(ctx, c.ID)
+			if err != nil {
+				return err
+			}
+			if len(open) != 1 {
+				return ErrStale
+			}
+		}
+		for _, key := range e.Gates {
+			row, err := q.WorkflowCommand(ctx, key)
+			if err != nil {
+				return err
+			}
+			gate, err := request(row)
+			if err != nil {
+				return err
+			}
+			ref, ok := s.Replies[key].Result.(flow.Ref)
+			if !ok || row.RunID != c.ID || row.Status != "settled" || gate.Kind != "human" || gate.Occurrence != e.Occurrence || ref.ID != key || ref.Fields["choice"] != "approve" || ref.Fields["evidence"] != gate.Evidence || !reflect.DeepEqual(gate.Subjects, e.Subjects) {
+				return ErrStale
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	if b.row.Item != "" {
+		var found bool
+		b.item, found, err = db.GetWorkQueueItem(ctx, b.row.Item)
+		delivered := b.item.State == "completed" && b.item.Outcome == "completed"
+		if err == nil && (!found || b.item.CancelRequested || b.item.LeadSessionID != c.Root || !delivered && b.item.Revision != b.row.ItemRevision || b.item.PRCycle != b.row.Cycle || delivered && (e.Name == "task.lead" || e.Name == "ao.merge" || e.Name == "ao.notifySupervisor")) {
+			err = ErrStale
+		}
+	} else {
+		b.item = domain.WorkQueueItem{LeadSessionID: c.Root, Revision: c.Policy, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	}
+	return
+}
+
+func result(key string, err error) Result {
+	if err == nil {
+		return Result{Value: flow.Ref{Kind: "Receipt", ID: key}}
+	}
+	if errors.Is(err, ErrStale) {
+		return Result{Failure: err.Error()}
+	}
+	return Result{Unknown: true, Failure: err.Error()}
+}
+
+func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
+	if c.Reconcile {
+		return Result{Unknown: true}
+	}
+	b, err := a.check(ctx, c)
+	if err != nil {
+		return Result{Failure: err.Error()}
+	}
+	e := c.Effect
+	switch e.Name {
+	case "task.lead":
+		return a.assign(ctx, c, b.item)
+	case "ao.requestNativeReview":
+		if a.Auto == nil || a.Review == nil {
+			return result(e.Key, ErrStale)
+		}
+		s, err := a.Auto.Collect(ctx, c.Root)
+		if err != nil {
+			return result(e.Key, err)
+		}
+		if !s.Decision.ShouldTrigger() || s.ReviewEvidence(b.state.Subjects, false)[0].Key() != e.Occurrence {
+			return result(e.Key, ErrStale)
+		}
+		batch := core.AutoBatch{Heads: map[string]string{}, ReconcileOnly: len(s.Decision.Targets) == 0}
+		for _, t := range s.Decision.Targets {
+			batch.Heads[t.URL] = t.SHA
+		}
+		out, err := a.Review.TriggerBatch(ctx, c.Root, s.Harness, batch)
+		if err == nil && out.SkipReason != "" && !batch.ReconcileOnly {
+			return Result{Failure: out.SkipReason}
+		}
+		return result(e.Key, err)
+	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
+		if a.Lifecycle == nil {
+			return result(e.Key, ErrStale)
+		}
+		db := a.Coordinator.Store
+		pr, found, err := db.GetPR(ctx, b.fact.Check.PRURL)
+		if err != nil || !found {
+			return result(e.Key, ErrStale)
+		}
+		checks, err := db.ListChecks(ctx, pr.URL)
+		if err != nil {
+			return result(e.Key, err)
+		}
+		return result(e.Key, a.Lifecycle.SendReaction(ctx, c.Root, scm.RecordedObservation(pr, checks), b.fact))
+	case "ao.merge":
+		if a.Merge == nil {
+			return result(e.Key, ErrStale)
+		}
+		return result(e.Key, a.Merge.MergeOne(ctx, b.item, b.row.Generation, b.fact.Check, func(ctx context.Context) error { _, err := a.check(ctx, c); return err }))
+	case "ao.notifySupervisor":
+		if b.item.ID == "" || a.Merge == nil {
+			return result(e.Key, ErrStale)
+		}
+		return result(e.Key, a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence))
+	case "ao.requestCompletion":
+		if a.Sessions == nil {
+			return result(e.Key, ErrStale)
+		}
+		task, ok, err := a.Coordinator.Store.GetTaskWorkflow(ctx, c.Root)
+		if err != nil || !ok || task.Epoch != c.Epoch || flow.CompletionEvidence(task, b.fact.Check).Key() != e.Occurrence {
+			return result(e.Key, ErrStale)
+		}
+		_, err = a.Sessions.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: c.Root, RequestID: e.Key, ExpectedRevision: task.Revision, Command: domain.TaskComplete, Reason: "prs_settled"})
+		return result(e.Key, err)
+	default:
+		return a.panel(ctx, c, b)
+	}
+}
+
+func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQueueItem) Result {
+	key := c.Effect.Key
+	rec, found, err := a.Coordinator.Store.GetSession(ctx, c.Root)
+	if err != nil || !found || rec.Kind != domain.KindWorker || rec.IsTerminated || rec.ExecutionBlocked() || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed || rec.TaskParentID != "" {
+		return result(key, ErrStale)
+	}
+	if item.ID != "" {
+		if a.Merge == nil || a.Merge.Runtime.Coordination == nil {
+			return result(key, ErrStale)
+		}
+		if err := a.Merge.Runtime.Coordination.AssignProvisioned(ctx, item); err != nil {
+			return result(key, err)
+		}
+		return a.inspectAssignment(ctx, c, item.ID)
+	}
+	brief, _ := c.Effect.Inputs["brief"].(string)
+	if a.Sessions == nil || strings.TrimSpace(brief) == "" {
+		return result(key, ErrStale)
+	}
+	// The normal composer has already staged the selected files in this checkout.
+	if plan, ok := c.Effect.Inputs["plan"].(flow.Ref); ok {
+		brief += "\n\nApproved plan: " + plan.ID
+	}
+	return result(key, a.Sessions.SendSemantic(ctx, c.Root, brief, key))
+}
+
+func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item string) Result {
+	db, key := a.Coordinator.Store, c.Effect.Key
+	if item != "" {
+		w, ok, err := db.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID(item))
+		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root && w.AcceptedAt != nil {
+			return result(w.ID, nil)
+		}
+	} else if rec, ok, err := db.GetSession(ctx, c.Root); err == nil && ok {
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			if conv, err := db.ConversationForSession(ctx, c.Root); err == nil {
+				if _, ok, err := db.ConversationMessageByClientID(ctx, conv.ID, key); ok && err == nil {
+					return result(key, nil)
+				}
+			}
+		} else if ok, err := db.SemanticDeliveryAccepted(ctx, c.Root, rec.Metadata.RuntimeLaunchID, key); ok && err == nil {
+			return result(key, nil)
+		}
+	}
+	return Result{Unknown: true}
+}
+
+func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
+	if c.Run != a.Run || !c.Reconcile {
+		return Result{Unknown: true}
+	}
+	db := a.Coordinator.Store
+	if c.Effect.Final {
+		op, ok, err := db.GetTaskOperationByRequest(ctx, c.Effect.Key)
+		if err == nil && ok && op.TaskID == c.Root && op.Epoch == c.Epoch && op.Command == domain.TaskComplete {
+			if op.Phase == domain.TaskOperationSucceeded {
+				return result(c.Effect.Key, nil)
+			}
+			if !op.Phase.Terminal() && a.Sessions != nil {
+				_, err = a.Sessions.ResumeTaskOperation(ctx, op.ID)
+				return result(c.Effect.Key, err)
+			}
+		}
+		return Result{Unknown: true}
+	}
+	b, err := a.check(ctx, c)
+	if err != nil {
+		return Result{Unknown: true}
+	}
+	switch c.Effect.Name {
+	case "task.lead":
+		return a.inspectAssignment(ctx, c, b.row.Item)
+	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
+		if a.Lifecycle != nil && a.Lifecycle.ReactionAccepted(ctx, c.Root, b.fact) {
+			return result(c.Effect.Key, nil)
+		}
+	case "ao.merge":
+		pr, ok, err := db.GetPR(ctx, b.fact.Check.PRURL)
+		if err == nil && ok && pr.SessionID == c.Root && pr.Merged && pr.HeadSHA == b.fact.Check.HeadSHA {
+			return result(c.Effect.Key, nil)
+		}
+	case "ao.submitReview", "ao.reserveReview":
+		return a.panel(ctx, c, b)
+	}
+	return Result{Unknown: true}
+}

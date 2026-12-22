@@ -1028,7 +1028,26 @@ func New(d Deps) *Manager {
 // workspace and runtime, then reports completion to the LCM. If workspace
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
-func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
+	return m.spawn(ctx, cfg, nil)
+}
+
+// ProvisionImplementation uses the ordinary composer, attachments and system
+// settings. Return the exact unsent task input separately. Async callers must
+// still observe durable provisioning success before admitting the assignment.
+func (m *Manager) ProvisionImplementation(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, string, error) {
+	if cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || cfg.TaskType.WithDefault() != domain.TaskImplementation || cfg.CoordinationRequestID != "" {
+		return domain.SessionRecord{}, "", domain.ErrTaskChanged
+	}
+	var brief string
+	rec, _, _, err := m.spawn(ctx, cfg, &brief)
+	if err != nil {
+		return rec, "", err
+	}
+	return rec, brief, nil
+}
+
+func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *string) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
 	if !m.DispatchGate.Enter() {
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
@@ -1397,6 +1416,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrompt, err)
 	}
+	if deferInput != nil {
+		*deferInput = appendAttachmentReferences(prompt, initialAttachmentRefs)
+		prompt = ""
+		initialAttachmentRefs = nil
+	}
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
 	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
@@ -1747,6 +1771,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("bind tracked native spawn: %w", err)
 		}
+	}
+	if prompt != "" {
+		mirrorInitialAssignment(rec)
 	}
 	// Untracked native initial prompts have no exact acceptance receipt. Keep
 	// their outgoing fact unconfirmed; runtime creation alone is not Sent.

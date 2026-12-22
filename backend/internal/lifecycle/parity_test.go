@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 
@@ -58,13 +59,17 @@ func TestReactionParity(t *testing.T) {
 			}
 			// Drive the same occurrences through the embedded workflow. Only one
 			// lead input may be outstanding even with all three facts in one read.
-			subjects := []workflow.Subject{{Scope: "p", Version: 1, Identity: "a"}}
+			subjects := []workflow.Subject{workflow.HeadSubject(nil, "p", "a"), workflow.Revision(nil, "conflict/p", "conflict")}
 			in := workflow.RecordedInput{Sequence: 1, Subjects: subjects}
 			names := map[string]string{"ci": "ao.ciFailure", "feedback": "ao.feedbackReady", "conflict": "ao.stackConflict"}
 			actions := map[string]string{"ci": "ao.sendCI", "feedback": "ao.sendFeedback", "conflict": "ao.sendConflict"}
 			for i, n := range got {
 				name := names[tc.Want[i]]
-				in.Facts = append(in.Facts, workflow.Fact{Name: name, Subjects: subjects, Occurrence: n.Signature, Value: workflow.Ref{Kind: registry.Facts[name].Result, ID: n.Key}, Check: workflow.Check{State: workflow.Ready}})
+				f := reactionFact(subjects[0], subjects[1], n)
+				if f.Name != name || f.Occurrence != workflow.Identity(expected[tc.Want[i]].key, expected[tc.Want[i]].sig) {
+					t.Fatal(f)
+				}
+				in.Facts = append(in.Facts, f)
 			}
 			d := workflow.Decide(plan, state, in)
 			for _, want := range tc.Want {
@@ -96,5 +101,75 @@ func TestReactionParity(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestImplementationMixedSCM(t *testing.T) {
+	st := &feedbackStore{fakeStore: newFakeStore(), runs: []domain.ReviewRun{{PRURL: "url", ID: "panel", Status: domain.ReviewRunRunning}}}
+	rec := working("lead")
+	rec.Mode = domain.SessionModeChat
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "url", SessionID: rec.ID, HeadSHA: "A", CI: domain.CIFailing, Mergeability: domain.MergeConflicting, Review: domain.ReviewNone}}
+	st.comments["url"] = []domain.PullRequestComment{{ID: "one", Body: "fix", AutoInjectReview: true}}
+	msg := &feedbackRecorder{}
+	m := New(st, msg)
+	o := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "url", HeadSHA: "A"}, Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)}, CI: ports.SCMCIObservation{Summary: string(domain.CIFailing), FailedChecks: []ports.SCMCheckObservation{{Name: "check", URL: "run-1"}}}}
+	prev := map[string]workflow.Subject{}
+	collect := func() []workflow.Fact {
+		subs, facts, err := m.SCMFacts(t.Context(), rec.ID, o, prev)
+		if err != nil && !errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
+			t.Fatal(err)
+		}
+		for _, s := range subs {
+			prev[s.Scope] = s
+		}
+		return facts
+	}
+	first := collect()
+	if len(msg.msgs) != 0 || len(first) != 2 || first[0].Name != "ao.ciFailure" || first[1].Name != "ao.stackConflict" {
+		t.Fatal(first)
+	}
+	if err := m.SendReaction(t.Context(), rec.ID, o, first[0]); err != nil || len(msg.msgs) != 1 {
+		t.Fatal(err, msg.msgs)
+	}
+	o.CI.FailedChecks[0].URL = "run-2"
+	if collect()[0].Key() == first[0].Key() {
+		t.Fatal("lost rerun")
+	}
+	for range 2 {
+		if err := m.SendReaction(t.Context(), rec.ID, o, first[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatal(msg.msgs)
+	}
+	o.Mergeability.State = string(domain.MergeUnknown)
+	collect()
+	o.Mergeability.State = string(domain.MergeConflicting)
+	if len(collect()) != 1 || !m.ReactionAccepted(t.Context(), rec.ID, first[1]) {
+		t.Fatal("unknown rearmed")
+	}
+	o.Mergeability.State = string(domain.MergeMergeable)
+	collect()
+	o.Mergeability.State = string(domain.MergeConflicting)
+	if collect()[1].Key() == first[1].Key() {
+		t.Fatal("clear did not rearm")
+	}
+	if err := m.SendReaction(t.Context(), rec.ID, o, collect()[1]); err != nil || len(msg.msgs) != 3 {
+		t.Fatal(err, msg.msgs)
+	}
+	st.runs = nil
+	next := collect()
+	if len(next) != 2 || next[1].Name != "ao.feedbackReady" {
+		t.Fatal(next)
+	}
+	for range 2 {
+		if err := m.SendReaction(t.Context(), rec.ID, o, next[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.keys) != 1 || len(msg.msgs) != 4 || !m.ReactionAccepted(t.Context(), rec.ID, next[1]) || len(collect()) != 1 {
+		t.Fatal("double feedback", msg.msgs)
 	}
 }

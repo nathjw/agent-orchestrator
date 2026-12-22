@@ -60,6 +60,9 @@ steps and pending gates before any response can advance the continuation.
 
 ## Adapter boundary
 
+See [Implementation adapters and comparisons](../service/workflow/implementation.md)
+for the controlled service bindings and the legacy dispatch inventory.
+
 `SimulationRegistry()` supplies fake roles, capabilities and evidence contracts.
 It grants no live permissions. `EvaluateImplementation` adapts increment 01
 checks without merging the queue assignment and lifecycle decisions. The

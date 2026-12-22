@@ -85,7 +85,7 @@ type Result struct {
 	Unknown     bool
 }
 
-// Adapter is a fake receiver in this increment. Admit is a pure veto under
+// Adapter receives one selected operation. Admit is a pure veto under
 // the mutation gate. Inspect must query by the original key, never resubmit.
 type Adapter interface {
 	Admit(Claim) error

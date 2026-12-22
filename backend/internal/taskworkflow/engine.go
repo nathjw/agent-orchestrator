@@ -11,6 +11,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskmutation"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 // Store persists lifecycle, intent and exact-generation stop receipts.
@@ -136,6 +138,10 @@ func (e *Engine) Run(ctx context.Context, request Request) (domain.TaskWorkflow,
 		if err != nil {
 			return task, err
 		}
+	}
+	if !exists && request.Command == domain.TaskComplete && request.Reason == "prs_settled" {
+		check := workflow.Check{State: workflow.Ready, Reason: "prs_settled"}
+		shadow.Compare(workflow.CompletionEvidence(task, check), "ao.requestCompletion", check)
 	}
 	release, err := e.effects.Prepare(effectCtx, task, request.Command)
 	if err != nil {

@@ -260,7 +260,12 @@ type RestoreReviewerResult struct {
 
 // TriggerOptions selects the reviewer, its surface, and the same-commit policy
 // for one trigger.
+type AutoBatch struct {
+	Heads         map[string]string
+	ReconcileOnly bool
+}
 type TriggerOptions struct {
+	Expected        *AutoBatch
 	RequestedReview *domain.ReviewRequest
 	// Harness and Config override the resolved reviewer for this pass only.
 	Harness domain.ReviewerHarness
@@ -405,6 +410,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
+	for _, run := range runs {
+		if strings.HasPrefix(run.ID, WorkflowPrefix) && run.Status == domain.ReviewRunRunning {
+			return TriggerResult{}, ErrReviewAlreadyRunning
+		}
+	}
 	if err := overrideConfig.Validate(); err != nil {
 		return TriggerResult{}, fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)
 	}
@@ -412,6 +422,29 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	harness, config, err := e.reviewerSelection(ctx, worker)
 	if err != nil {
 		return TriggerResult{}, err
+	}
+	if opts.Expected != nil && (source != domain.ReviewTriggerAuto || opts.Rerun || override != harness) {
+		return TriggerResult{}, ErrInvalid
+	}
+	// Reconcile only this worker under its existing lock and account gate.
+	// A global panel sweep here could launch unrelated reviewers.
+	if opts.Expected != nil && opts.Expected.ReconcileOnly {
+		if len(opts.Expected.Heads) != 0 {
+			return TriggerResult{}, ErrInvalid
+		}
+		for _, root := range runs {
+			if root.Status != domain.ReviewRunRunning || root.ParentRunID != "" || root.PanelSnapshot == "" || root.Harness != harness {
+				continue
+			}
+			store, ok := e.store.(panelStore)
+			if !ok || root.SessionID != workerID {
+				return TriggerResult{}, ErrInvalid
+			}
+			if err := e.advanceReviewPanel(ctx, store, root); err != nil {
+				return TriggerResult{}, err
+			}
+			return TriggerResult{Run: root, SkipReason: "panel_reconciled"}, nil
+		}
 	}
 	_, hasTaskSettings, err := e.savedTaskReviewerSettings(ctx, workerID)
 	if err != nil {
@@ -611,6 +644,24 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
+	if batch := opts.Expected; batch != nil {
+		if batch.ReconcileOnly {
+			return TriggerResult{SkipReason: "panel_reconciled"}, nil
+		}
+		count := 0
+		for _, state := range reviews {
+			if !due(state) {
+				continue
+			}
+			if batch.Heads[state.PRURL] != state.TargetSHA || state.TargetSHA == "" {
+				return TriggerResult{}, ErrInvalid
+			}
+			count++
+		}
+		if count == 0 || count != len(batch.Heads) {
+			return TriggerResult{}, ErrInvalid
+		}
+	}
 	now := e.clock()
 	// Planning a pass can be a no-op (including after a stop). Do not
 	// revive a saved surface until a launch or notification is actually due.

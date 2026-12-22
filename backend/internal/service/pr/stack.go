@@ -384,11 +384,20 @@ func (s *ActionService) loadStackPR(ctx context.Context, prID, prURL string) (do
 // guardStackedMerge refuses a plain merge of a layer with unmerged layers below
 // it, which would land on its parent's branch rather than the stack's base.
 func (s *ActionService) guardStackedMerge(ctx context.Context, ref ports.SCMPRRef) error {
+	return s.checkStack(ctx, ref, false)
+}
+func (s *ActionService) checkStack(ctx context.Context, ref ports.SCMPRRef, strict bool) error {
 	if s.stacker == nil {
+		if strict {
+			return ErrPRPreconditions
+		}
 		return nil
 	}
 	stack, inStack, err := s.stacker.PullRequestStack(ctx, ref)
 	if err != nil {
+		if strict {
+			return err
+		}
 		// Not knowing is no reason to block the ordinary path.
 		if !errors.Is(err, ports.ErrSCMUnsupported) {
 			s.logger.Warn("pull request stack check failed before merge", "pr", ref.URL, "err", err)
@@ -405,6 +414,9 @@ func (s *ActionService) guardStackedMerge(ctx context.Context, ref ports.SCMPRRe
 		if !layer.Merged {
 			return ErrPRStacked
 		}
+	}
+	if strict {
+		return ErrPRPreconditions
 	}
 	return nil
 }

@@ -134,3 +134,25 @@ func TestQueueStartupWaitsForAsynchronousOrchestratorProvisioning(t *testing.T) 
 		t.Fatal("ready orchestrator was not given its saved startup")
 	}
 }
+
+func TestImplementationProvisionBeforeAssignment(t *testing.T) {
+	svc, _, msg, caller, _ := coordinationFixture(t)
+	item := domain.WorkQueueItem{ID: "work", OrchestratorID: caller}
+	id := domain.WorkQueueLeadRequestID(item.ID)
+	input := Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, QueueGroupID: "group"}}
+	w, err := svc.Provision(t.Context(), input)
+	if err != nil || w.TargetSessionID == "" || w.AcceptedAt != nil || w.Phase != "pending" {
+		t.Fatal(w, err)
+	}
+	item.LeadSessionID = w.TargetSessionID
+	if err := svc.Process(t.Context(), id); err != nil || len(msg.deliveries) != 0 {
+		t.Fatal("background dispatcher assigned the lead", err)
+	}
+	if err := svc.AssignProvisioned(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	w, err = svc.Get(t.Context(), id)
+	if err != nil || w.AcceptedAt == nil || len(msg.deliveries) != 1 || msg.deliveries[0].text != "saved brief" || svc.d.Spawner.(*testSpawner).calls != 1 {
+		t.Fatal(w, err, msg.deliveries)
+	}
+}

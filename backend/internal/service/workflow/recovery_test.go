@@ -311,18 +311,7 @@ func TestRecoveryClaimRace(t *testing.T) {
 
 func TestRecoveryReviewPanel(t *testing.T) {
 	h := fixture(t, implementation, false)
-	const custom = "team.implementation@1"
-	read := func(file string) string {
-		data, err := os.ReadFile("../../workflow/testdata/" + file + ".yaml")
-		must(t, err)
-		return string(data)
-	}
-	prefix, _, _ := strings.Cut(flow.Implementation, "  - id: review")
-	_, suffix, _ := strings.Cut(flow.Implementation, "  - id: ci")
-	handler := strings.ReplaceAll(strings.TrimSpace(read("replacement")), "\n", "\n    ")
-	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
-	plan, err := flow.Compile(custom, map[string]string{custom: source, "team.review-panel@1": read("panel")}, flow.SimulationRegistry())
-	must(t, err)
+	plan := panelPlan(t, flow.SimulationRegistry())
 	spec := h.pin("spec")
 	h.launch.Plan = plan
 	h.launch.Inputs["plan"] = spec.Ref()
@@ -366,7 +355,7 @@ func TestRecoveryReviewPanel(t *testing.T) {
 		return Result{Value: ref("Receipt", "published")}
 	}}))
 	h.idle()
-	_, err = h.Replay(h.ctx, h.id)
+	_, err := h.Replay(h.ctx, h.id)
 	must(t, err)
 }
 
@@ -902,4 +891,21 @@ func TestRecoveryInspectionCannotAdmitCompletion(t *testing.T) {
 	if !errors.Is(err, domain.ErrTaskUnsettled) {
 		t.Fatal("inspection admitted a new completion", err)
 	}
+}
+
+func panelPlan(t *testing.T, reg flow.Registry) flow.Plan {
+	t.Helper()
+	const custom = "team.implementation@1"
+	read := func(file string) string {
+		data, err := os.ReadFile("../../workflow/testdata/" + file + ".yaml")
+		must(t, err)
+		return string(data)
+	}
+	prefix, _, _ := strings.Cut(flow.Implementation, "  - id: review")
+	_, suffix, _ := strings.Cut(flow.Implementation, "  - id: ci")
+	handler := strings.ReplaceAll(strings.TrimSpace(read("replacement")), "\n", "\n    ")
+	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
+	plan, err := flow.Compile(custom, map[string]string{custom: source, "team.review-panel@1": read("panel")}, reg)
+	must(t, err)
+	return plan
 }

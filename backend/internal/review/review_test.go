@@ -3526,3 +3526,30 @@ func TestGroupBudgetDuringReviewerPreflight(t *testing.T) {
 		t.Fatalf("review escaped group stop: %v %+v", err, launcher.fakeLauncher)
 	}
 }
+
+func TestWorkflowAutoBatch(t *testing.T) {
+	for _, scenario := range []string{"both", "missing", "advanced", "reconcile"} {
+		t.Run(scenario, func(t *testing.T) {
+			st := &fakeStore{}
+			prs := fakePRs{prs: []domain.PullRequest{{URL: "a", Number: 1, HeadSHA: "A"}, {URL: "b", Number: 1, HeadSHA: "A"}}}
+			eng := newEngineForTest(st, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, &fakeLauncher{handle: "review-mer-1"})
+			batch := &AutoBatch{Heads: map[string]string{"a": "A", "b": "A"}}
+			switch scenario {
+			case "missing":
+				delete(batch.Heads, "b")
+			case "advanced":
+				batch.Heads["b"] = "B"
+			case "reconcile":
+				batch.ReconcileOnly = true
+			}
+			result, err := eng.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: domain.ReviewerClaudeCode, Expected: batch})
+			if scenario == "both" {
+				if err != nil || len(result.CreatedRuns) != 2 {
+					t.Fatal(result, err)
+				}
+			} else if len(st.runs) != 0 || result.Created {
+				t.Fatal("unexpected run", st.runs)
+			}
+		})
+	}
+}

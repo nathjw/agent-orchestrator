@@ -22,6 +22,7 @@ import (
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 // Runtime delegates all process and requested-turn work to existing services.
@@ -148,6 +149,14 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	return r.launch(ctx, i, false)
+}
+
+// Provision records the same assignment and binds the lead without sending it.
+func (r SessionRuntime) Provision(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	return r.launch(ctx, i, true)
+}
+func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, deferred bool) (domain.CoordinationWork, error) {
 	if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
 		return domain.CoordinationWork{}, err
 	} else if held {
@@ -190,7 +199,11 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{UseMemories: &settings.UseMemories, Review: settings.Review, RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), QueueGroupID: i.TaskGroupID, MaxCostUSD: settings.MaxCostUSD,
+	submit := r.Coordination.Submit
+	if deferred {
+		submit = r.Coordination.Provision
+	}
+	return submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{UseMemories: &settings.UseMemories, Review: settings.Review, RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), QueueGroupID: i.TaskGroupID, MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -497,6 +510,7 @@ func (s *Service) itemChecks() itemChecks {
 // leadChecks lives only for the read-only portion of one item reconciliation.
 // Action paths (including the provider merge guard) use the original runtime.
 type leadChecks struct {
+	delivery *workflow.Delivery
 	SessionRuntime
 	task     *domain.Session
 	reviews  []domain.CurrentHeadReviewRun
@@ -617,6 +631,8 @@ func (r *leadChecks) ready(ctx context.Context, i domain.WorkQueueItem, completi
 		return false, err
 	}
 	result := workflow.EvaluateDelivery(facts, policy)
+	shadow.Delivery(facts, policy, result, completing)
+	r.delivery = &result
 	if completing {
 		return result.Assignment.OK(), nil
 	}
@@ -845,48 +861,7 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 		}
 		// Capture this reviewed head; never retry an advanced head with old approval.
 		guard := func(ctx context.Context) error {
-			project, found, err := r.Store.GetProject(ctx, string(i.ProjectID))
-			if err != nil {
-				return err
-			}
-			if !found || !project.ArchivedAt.IsZero() {
-				return domain.ErrWorkQueueConflict
-			}
-			tracked, found, err := r.Store.GetPR(ctx, pr.URL)
-			if err != nil {
-				return err
-			}
-			if !found || tracked.SessionID != i.LeadSessionID || tracked.HeadSHA != pr.HeadSHA {
-				return prsvc.ErrPRHeadChanged
-			}
-			ready, err := r.MergeReady(ctx, i)
-			if err != nil {
-				return err
-			}
-			if !ready {
-				return prsvc.ErrPRPreconditions
-			}
-			// Read Stop/cancel intent last, after potentially slow readiness work.
-			q, found, err := r.Store.GetWorkQueue(ctx, i.ProjectID)
-			if err != nil {
-				return err
-			}
-			if !found || !workflow.QueueGeneration(generation, q).OK() {
-				return domain.ErrWorkQueueConflict
-			}
-			current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
-			if err != nil {
-				return err
-			}
-			if !found || !workflow.QueueItem(i, current).OK() {
-				return domain.ErrWorkQueueConflict
-			}
-			if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
-				return err
-			} else if held {
-				return prsvc.ErrPRPreconditions
-			}
-			return ctx.Err()
+			return r.queueGuard(ctx, i, generation, pr)
 		}
 		if err := guard(ctx); err != nil {
 			if errors.Is(err, prsvc.ErrPRHeadChanged) || errors.Is(err, prsvc.ErrPRPreconditions) {
@@ -1017,4 +992,49 @@ func (r SessionRuntime) inferResumeSnapshot(ctx context.Context, i domain.WorkQu
 		}
 	}
 	return snapshot, nil
+}
+
+func (r SessionRuntime) queueGuard(ctx context.Context, i domain.WorkQueueItem, generation int64, pr domain.PRFacts) error {
+	project, found, err := r.Store.GetProject(ctx, string(i.ProjectID))
+	if err != nil {
+		return err
+	}
+	if !found || !project.ArchivedAt.IsZero() {
+		return domain.ErrWorkQueueConflict
+	}
+	tracked, found, err := r.Store.GetPR(ctx, pr.URL)
+	if err != nil {
+		return err
+	}
+	if !found || tracked.SessionID != i.LeadSessionID || tracked.HeadSHA != pr.HeadSHA {
+		return prsvc.ErrPRHeadChanged
+	}
+	ready, err := r.MergeReady(ctx, i)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return prsvc.ErrPRPreconditions
+	}
+	// Read Stop/cancel intent last, after potentially slow readiness work.
+	q, found, err := r.Store.GetWorkQueue(ctx, i.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !found || !workflow.QueueGeneration(generation, q).OK() {
+		return domain.ErrWorkQueueConflict
+	}
+	current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	if !found || !workflow.QueueItem(i, current).OK() {
+		return domain.ErrWorkQueueConflict
+	}
+	if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
+		return err
+	} else if held {
+		return prsvc.ErrPRPreconditions
+	}
+	return ctx.Err()
 }

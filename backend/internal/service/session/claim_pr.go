@@ -13,6 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 var (
@@ -154,6 +156,8 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		s.recordClaimed(ctx, id, pr, actionStatusForError(err), err)
 		return ClaimPRResult{}, err
 	}
+	f := workflow.Opened(workflow.Revision(nil, "cycle", string(id)), pr.URL, pr.HeadSHA)
+	shadow.Compare(f, "opened", f.Check)
 	s.recordClaimed(ctx, id, pr, domain.ActivityStatusCompleted, nil)
 	// The PR has changed hands: tell the previous owner now, so a later read
 	// failing doesn't leave it acting on a PR it no longer owns.

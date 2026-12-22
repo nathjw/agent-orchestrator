@@ -233,6 +233,11 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		return MergeResult{}, ErrPRPreconditions
 	}
 
+	if request.RequireStackCheck {
+		if err := s.checkStack(ctx, ref, true); err != nil {
+			return MergeResult{}, err
+		}
+	}
 	if request.BeforeMerge != nil {
 		if err := request.BeforeMerge(ctx); err != nil {
 			return MergeResult{}, err
