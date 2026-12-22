@@ -23,13 +23,13 @@ func TestFakeApprovalACP(t *testing.T) {
 	}
 	logPath := os.Getenv("AO_E2E_ACP_CALLS")
 	var pending []string
-	classified, background := false, false
+	var classified, background, discovery bool
 	record := func(method string) {
 		if !classified {
 			pending = append(pending, method)
 			return
 		}
-		if background {
+		if background || discovery {
 			return
 		}
 		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -60,9 +60,10 @@ func TestFakeApprovalACP(t *testing.T) {
 			continue
 		}
 		if frame.Method == "session/new" {
-			// Cosmetic naming uses a disposable background workspace. The restart
-			// assertions below count only the durable worker's provider calls.
+			// OpenCode opens disposable ACP sessions for model discovery and
+			// title generation. Count only the durable worker across restarts.
 			classified = true
+			discovery = filepath.Base(frame.Params.Cwd) == "model-discovery"
 			background = strings.Contains(filepath.ToSlash(frame.Params.Cwd), "/background-tasks/")
 			for _, method := range pending {
 				record(method)
