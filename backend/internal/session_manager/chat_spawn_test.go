@@ -2085,3 +2085,13 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 		})
 	}
 }
+
+func TestImplementationProvisionUsesSavedComposerWithoutAssignment(t *testing.T) {
+	launch := &recordingLauncher{}
+	m, _, _ := newChatManager(launch)
+	cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, Prompt: "Implement the change"}
+	rec, brief, err := m.ProvisionImplementation(t.Context(), cfg)
+	if err != nil || rec.ID == "" || brief != buildPrompt(cfg) || len(launch.started) != 1 || len(launch.turns)+len(launch.queued) != 0 {
+		t.Fatal(rec.ID, brief, err, launch.turns, launch.queued)
+	}
+}

@@ -11,6 +11,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 // ApplyTaskCommand is the task lifecycle entry point. Runtime, agent and
@@ -35,7 +37,14 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
-	return m.taskWorkflow.Run(ctx, request)
+	task, err := m.taskWorkflow.Run(ctx, request)
+	if err == nil && task.CompletedAt != nil && task.Operation == nil {
+		f := workflow.CompletionEvidence(task, workflow.Check{})
+		if f.Name == "ao.taskCompleted" {
+			shadow.Compare(f, "settled", f.Check)
+		}
+	}
+	return task, err
 }
 
 // ResumeTaskOperation retries recorded intent with fresh runtime admission.

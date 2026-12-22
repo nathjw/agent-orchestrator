@@ -371,6 +371,26 @@ func (f invocation) external(n *node, path string, env Record) result {
 			return f.block(path, "timeout")
 		}
 		if reply.Failure != "" {
+			if reply.Retryable && n.kind == "agent" && n.session == "lead" {
+				// Keep the assignment outstanding until the next observation.
+				// A deferred delivery has no external receipt to inspect.
+				s.Attempts[path] = e.Attempt
+				f.obligations = true
+				f.change(path, "not_accepted", e.Key)
+				f.wait(path, reply.Failure, e.Key)
+				return waiting
+			}
+			if reply.Retryable && n.kind == "action" && f.event != nil {
+				// A definitive refusal consumes this attempt, not the event.
+				// Only a fresh authoritative observation may make it ready.
+				s.Attempts[path] = e.Attempt
+				obs := s.Facts[e.Occurrence]
+				obs.Check.State, obs.Check.Reason = Blocked, reply.Failure
+				s.Facts[e.Occurrence] = obs
+				f.change(path, "not_accepted", e.Key)
+				f.wait(path, reply.Failure, e.Occurrence)
+				return waiting
+			}
 			if !reply.Retryable || e.Attempt >= 2 || n.kind != "agent" || n.session != "fresh" {
 				return f.block(path, reply.Failure)
 			}
@@ -406,6 +426,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 	e := Effect{Final: n.final, Guarded: n.steady, Path: path, Kind: n.kind, Name: n.name, Session: n.session, Prompt: n.prompt, Resource: n.resource, Attempt: s.Attempts[path] + 1, Inputs: inputs, Choices: n.choices, RequireNotes: n.notes, Evidence: digest(inputs)}
 	if f.event != nil {
 		e.Occurrence = f.event.Key()
+		e.SourceEvidence = f.event.Check.Evidence
 		e.Subjects = f.event.Subjects
 		if n.kind == "action" {
 			for _, k := range keys(env) {

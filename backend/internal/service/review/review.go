@@ -648,21 +648,23 @@ func (s *Service) triggerWithOptions(
 	workerID domain.SessionID,
 	opts reviewcore.TriggerOptions,
 ) (reviewcore.TriggerResult, error) {
+	// No engine call has happened on any of these admission exits.
+	refused := reviewcore.TriggerResult{NotAccepted: opts.Expected != nil}
 	if !s.DispatchGate.Enter() {
-		return reviewcore.TriggerResult{}, dispatch.ErrPaused
+		return refused, dispatch.ErrPaused
 	}
 	defer s.DispatchGate.Leave()
 	harness, config := opts.Harness, opts.Config
 	if err := config.Validate(); err != nil {
 		err = fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)
-		return reviewcore.TriggerResult{}, err
+		return refused, err
 	}
 	usesCodex := s.codexReviewUsesCodex(ctx, workerID, harness)
 	if !usesCodex && s.engine != nil {
 		var err error
 		usesCodex, err = s.engine.AdditionalReviewersUseCodex(ctx, workerID)
 		if err != nil {
-			return reviewcore.TriggerResult{}, err
+			return refused, err
 		}
 	}
 	var release func()
@@ -670,7 +672,7 @@ func (s *Service) triggerWithOptions(
 		var err error
 		release, err = s.codexOperationGate.AcquireSharedWait(ctx)
 		if err != nil {
-			return reviewcore.TriggerResult{}, err
+			return refused, err
 		}
 		defer release()
 	}
@@ -822,7 +824,10 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 	runs := make([]domain.ReviewRun, 0, len(reviews))
 	var supersededRunIDs []string
 	for _, review := range reviews {
-		run, err := s.submitOne(ctx, workerID, review)
+		if strings.HasPrefix(review.RunID, reviewcore.WorkflowPrefix) {
+			return nil, ErrInvalid
+		}
+		run, err := s.submitOne(ctx, workerID, review, nil)
 		if err != nil {
 			// A newer trigger or lifecycle cancellation may have made one queued
 			// run terminal while the reviewer was working. That run is no longer
@@ -853,7 +858,7 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 	return runs, nil
 }
 
-func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, review SubmittedReview) (domain.ReviewRun, error) {
+func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, review SubmittedReview, recheck func() error) (domain.ReviewRun, error) {
 	runID := review.RunID
 	verdict := review.Verdict
 	body := review.Body
@@ -935,6 +940,11 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			return domain.ReviewRun{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 		}
 		autoInject := session.TaskType.Eligibility().AutoFixReviewComments && session.AutoInjectReview && run.ParentRunID == ""
+		if recheck != nil {
+			if err := recheck(); err != nil {
+				return domain.ReviewRun{}, err
+			}
+		}
 		updated, err := s.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunComplete, verdict, body, githubReviewID, autoInject)
 		if err != nil {
 			return domain.ReviewRun{}, err
@@ -1036,4 +1046,10 @@ func (s *Service) TaskReviewerSettings(ctx context.Context, id domain.SessionID)
 // SaveTaskReviewerSettings validates and saves the task-local reviewer roster.
 func (s *Service) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionID, settings domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error) {
 	return s.engine.SaveTaskReviewerSettings(ctx, id, settings)
+}
+
+// TriggerBatch retains the ordinary automatic gates and reviewer roster.
+// The engine compares all due heads under its worker lock before creation.
+func (s *Service) TriggerBatch(ctx context.Context, id domain.SessionID, h domain.ReviewerHarness, b reviewcore.AutoBatch) (reviewcore.TriggerResult, error) {
+	return s.triggerWithOptions(ctx, id, reviewcore.TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: h, Expected: &b})
 }

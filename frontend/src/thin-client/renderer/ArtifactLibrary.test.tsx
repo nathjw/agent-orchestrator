@@ -49,8 +49,11 @@ it("indexes View transcript from an active file and preserves subsequent native 
 	await waitFor(() => expect(mocks.history.location.href).toBe(transcript));
 	expect(mocks.history.location.state.__TSR_index).toBe(2);
 	await user.click(screen.getByRole("button", { name: "Expand preview" }));
+	expect(screen.getByRole("dialog", { name: "Preview" })).toBeVisible();
 	await act(async () => mocks.history.back());
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	// The router stays on the transcript while the browser restores the blocked Back.
+	await waitFor(() => expect(window.location.hash).toBe(`#${transcript}`));
 	expect(mocks.history.location.href).toBe(transcript);
 	expect(mocks.history.location.state.__TSR_index).toBe(2);
 	await act(async () => mocks.history.back());

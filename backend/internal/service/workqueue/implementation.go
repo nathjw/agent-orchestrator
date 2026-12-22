@@ -1,0 +1,221 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"strconv"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+)
+
+// Delivery reads both admission and assignment evidence without selecting an
+// operation. An empty item ID denotes a direct owner.
+func (r SessionRuntime) Delivery(ctx context.Context, item domain.WorkQueueItem) (workflow.Delivery, error) {
+	checks := &leadChecks{SessionRuntime: r}
+	if _, err := checks.MergeReady(ctx, item); err != nil {
+		return workflow.Delivery{}, err
+	}
+	if checks.delivery == nil {
+		return workflow.Delivery{}, prsvc.ErrPRPreconditions
+	}
+	return *checks.delivery, nil
+}
+
+func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
+	check := workflow.Check{State: workflow.Blocked, Reason: p.State}
+	if p.State == "needs_attention" && p.Boundary != "" {
+		check.State = workflow.Ready
+		check.Reason = p.Reason
+		check.Evidence = p.Boundary
+	}
+	return workflow.Evidence("ao.queueAttention", check, workflow.Identity(item.ID, item.OrchestratorID, p.Boundary), workflow.Subject{Scope: "item", Version: item.Revision, Identity: item.ID})
+}
+
+// ErrNoticeNotScheduled indicates that no coordination input was attempted.
+var ErrNoticeNotScheduled = errors.New("supervisor notice not scheduled")
+
+func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueueItem, generation int64, boundary string) error {
+	progress, err := r.Progress(ctx, item)
+	if err != nil {
+		return errors.Join(ErrNoticeNotScheduled, err)
+	}
+	if progress.State != "needs_attention" || AttentionEvidence(item, progress).Occurrence != boundary {
+		return errors.Join(ErrNoticeNotScheduled, domain.ErrWorkQueueConflict)
+	}
+	if err := r.queueCurrent(ctx, item, generation); err != nil {
+		return errors.Join(ErrNoticeNotScheduled, err)
+	}
+	err = r.NotifyAttention(ctx, item, progress)
+	if errors.Is(err, errRecoveryPending) {
+		// A persisted queue input is the receipt for notification scheduling.
+		if r.AttentionScheduled(ctx, item, progress.Boundary) {
+			return nil
+		}
+	}
+	return err
+}
+
+// AttentionScheduled reads only the durable scheduling receipt. A saved
+// notice is not evidence that the orchestrator has processed it.
+func (r SessionRuntime) AttentionScheduled(ctx context.Context, item domain.WorkQueueItem, boundary string) bool {
+	_, w, found, err := r.attentionRequest(ctx, item, boundary)
+	if err != nil || !found || legacyReviewNotice(w) {
+		return false
+	}
+	id, ok := domain.WorkQueueAttentionItem(w)
+	if !ok || id != item.ID {
+		return false
+	}
+	if m := w.MessageMetadata; m != nil {
+		if m.Subject != nil && m.Subject.SessionID != item.LeadSessionID {
+			return false
+		}
+		if m.Recipient != nil && m.Recipient.SessionID != item.OrchestratorID {
+			return false
+		}
+	}
+	return true
+}
+
+func (r SessionRuntime) queueCurrent(ctx context.Context, item domain.WorkQueueItem, generation int64) error {
+	q, found, err := r.Store.GetWorkQueue(ctx, item.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !found || !workflow.QueueGeneration(generation, q).OK() {
+		return domain.ErrWorkQueueConflict
+	}
+	current, found, err := r.Store.GetWorkQueueItem(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	if !found || current.ID != item.ID || current.ProjectID != item.ProjectID || current.Settings.AutoMerge != item.Settings.AutoMerge || current.LeadSessionID != item.LeadSessionID || current.State != "in_progress" || current.Phase != "running" || current.CancelRequested || current.PRCycle != item.PRCycle || current.Revision != item.Revision {
+		return domain.ErrWorkQueueConflict
+	}
+	if blocked, err := budgetBlocked(ctx, r.Store, item.ID); err != nil {
+		return err
+	} else if blocked {
+		return prsvc.ErrPRPreconditions
+	}
+	return nil
+}
+
+// ErrMergeNotSubmitted means the final provider admission was never granted.
+var ErrMergeNotSubmitted = errors.New("merge not submitted")
+
+// MergeOne is shared by direct and queued workflow claims. The extra guard
+// resolves current workflow ownership and any QA decisions for this exact
+// occurrence. Successful submission is never evidence of delivery.
+func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueItem, generation int64, target workflow.Check, authorize func(context.Context) error) (err error) {
+	admitted := false
+	defer func() {
+		if err != nil && !admitted {
+			err = errors.Join(ErrMergeNotSubmitted, err)
+		}
+	}()
+	r := s.Runtime
+	if !target.OK() || target.HeadSHA == "" || target.PRURL == "" || authorize == nil || r.FeedbackReady == nil || r.Merger == nil || !item.Settings.AutoMerge || !item.Settings.TaskType.Eligibility().AutoMerge {
+		return prsvc.ErrPRPreconditions
+	}
+	if !s.DispatchGate.Enter() {
+		return prsvc.ErrPRPreconditions
+	}
+	defer s.DispatchGate.Leave()
+	pr, ok, err := r.Store.GetPR(ctx, target.PRURL)
+	if err != nil {
+		return err
+	}
+	if !ok || pr.SessionID != item.LeadSessionID || pr.HeadSHA != target.HeadSHA || pr.Merged || pr.Closed || pr.Draft {
+		return prsvc.ErrPRHeadChanged
+	}
+	pinned := domain.PRFacts{URL: target.PRURL, HeadSHA: target.HeadSHA, Number: pr.Number}
+	guard := func(ctx context.Context) error {
+		task, err := r.Sessions.Get(ctx, item.LeadSessionID)
+		if err != nil {
+			return err
+		}
+		if task.ID != item.LeadSessionID || task.StatusReadiness != "ready" || task.TaskAgentLocked || task.TaskAgentStopPending || task.WorkQueueHeld {
+			return prsvc.ErrPRPreconditions
+		}
+		match := false
+		for _, p := range task.PRs {
+			if p.Closed && !p.Merged {
+				return prsvc.ErrPRPreconditions
+			}
+			if p.URL == pinned.URL && p.HeadSHA == pinned.HeadSHA && !p.Merged && !p.Draft {
+				match = true
+			}
+		}
+		if !match {
+			return prsvc.ErrPRHeadChanged
+		}
+		if item.ID == "" {
+			if err := s.directGuard(ctx, domain.TaskAutoMerge{TaskID: item.LeadSessionID, Revision: item.Revision, Enabled: true, Owner: "task"}, pinned); err != nil {
+				return err
+			}
+		} else {
+			if err := r.queueGuard(ctx, item, generation, pinned); err != nil {
+				return err
+			}
+			if err := r.reviewMembersReadyForMerge(ctx, item); err != nil {
+				return err
+			}
+		}
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		latest, found, err := r.Store.GetPR(ctx, pinned.URL)
+		if err != nil {
+			return err
+		}
+		if !found || latest.SessionID != item.LeadSessionID || latest.HeadSHA != pinned.HeadSHA || latest.Merged || latest.Draft || latest.Closed || latest.ReviewPartial {
+			return prsvc.ErrPRHeadChanged
+		}
+		if item.ID != "" {
+			return r.queueCurrent(ctx, item, generation)
+		}
+		policy, err := s.Store.TaskAutoMerge(ctx, item.LeadSessionID)
+		if err != nil {
+			return err
+		}
+		if !workflow.Consent(item.Revision, policy).OK() {
+			return prsvc.ErrPRPreconditions
+		}
+		return ctx.Err()
+	}
+	if err := guard(ctx); err != nil {
+		return err
+	}
+	_, err = r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: target.PRURL, ExpectedHeadSHA: target.HeadSHA, AllowNoChecks: true, BeforeMerge: func(ctx context.Context) error {
+		if err := guard(ctx); err != nil {
+			return err
+		}
+		admitted = true
+		return nil
+	}, RequireStackCheck: true})
+	return err
+}
+func (r SessionRuntime) reviewMembersReadyForMerge(ctx context.Context, item domain.WorkQueueItem) error {
+	members, err := r.Store.ListSessions(ctx, item.ProjectID)
+	if err != nil {
+		return err
+	}
+	for _, m := range members {
+		if m.TaskParentID != item.LeadSessionID || m.TaskAgentArchived {
+			continue
+		}
+		if !workflow.DirectMember(m).OK() {
+			return prsvc.ErrPRPreconditions
+		}
+		child, err := r.Sessions.Get(ctx, m.ID)
+		if err != nil {
+			return err
+		}
+		if !workflow.DirectRuntime(m.ID, child.ID, child.StatusReadiness).OK() {
+			return prsvc.ErrPRPreconditions
+		}
+	}
+	return nil
+}

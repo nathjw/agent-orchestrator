@@ -12,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
@@ -311,18 +312,7 @@ func TestRecoveryClaimRace(t *testing.T) {
 
 func TestRecoveryReviewPanel(t *testing.T) {
 	h := fixture(t, implementation, false)
-	const custom = "team.implementation@1"
-	read := func(file string) string {
-		data, err := os.ReadFile("../../workflow/testdata/" + file + ".yaml")
-		must(t, err)
-		return string(data)
-	}
-	prefix, _, _ := strings.Cut(flow.Implementation, "  - id: review")
-	_, suffix, _ := strings.Cut(flow.Implementation, "  - id: ci")
-	handler := strings.ReplaceAll(strings.TrimSpace(read("replacement")), "\n", "\n    ")
-	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
-	plan, err := flow.Compile(custom, map[string]string{custom: source, "team.review-panel@1": read("panel")}, flow.SimulationRegistry())
-	must(t, err)
+	plan := panelPlan(t, flow.SimulationRegistry())
 	spec := h.pin("spec")
 	h.launch.Plan = plan
 	h.launch.Inputs["plan"] = spec.Ref()
@@ -366,7 +356,7 @@ func TestRecoveryReviewPanel(t *testing.T) {
 		return Result{Value: ref("Receipt", "published")}
 	}}))
 	h.idle()
-	_, err = h.Replay(h.ctx, h.id)
+	_, err := h.Replay(h.ctx, h.id)
 	must(t, err)
 }
 
@@ -558,36 +548,86 @@ func (e stopEffects) StopMember(ctx context.Context, _ domain.TaskOperation, mem
 	}
 	return nil
 }
+
+// Lose the result between the lifecycle commit and workflow receipt.
+type lostCompletionReceipt struct{ *Implementation }
+
+func (a lostCompletionReceipt) Execute(ctx context.Context, c Claim) Result {
+	a.Implementation.Execute(ctx, c)
+	return Result{Unknown: true}
+}
+
 func TestRecoveryStaleCommitReleasesTask(t *testing.T) {
-	blocked := fact("completionCandidate", "CompletionCandidate", 1)
-	blocked.Source = "revoked"
-	blocked.Facts[0].Check = flow.Check{State: flow.Blocked, Reason: "no longer eligible"}
-	for _, tc := range []struct {
-		name   string
-		update Observation
-	}{
-		{"new subject", fact("feedbackReady", "FeedbackBatch", 2)},
-		{"same subject blocked", blocked},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, scenario := range []string{"new work", "same subject blocked", "restart"} {
+		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.start()
-			h.observe(fact("completionCandidate", "CompletionCandidate", 1))
-			claim := h.claim("ao.requestCompletion")
+			a := bindPanel(h, nil)
+			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/o/a/pull/1", HeadSHA: "A", Merged: true, Closed: true, UpdatedAt: h.now}
+			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			h.candidates(a, "merged")
+			key := h.view().Commands[0].EffectKey
+			update := fact("feedbackReady", "FeedbackBatch", 2)
+			if scenario != "new work" {
+				task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+				must(t, err)
+				update = Observation{Source: "revoked"}
+				update.add(flow.CompletionEvidence(task, flow.Check{State: flow.Blocked, Reason: "no longer eligible"}))
+			}
+			calls := 0
+			a.Sessions = completionReceiver{calls: &calls, engine: taskworkflow.New(h.Store, stopEffects{h: h, duringStop: &update})}
+			var receiver Adapter = a
+			if scenario == "restart" {
+				receiver = lostCompletionReceipt{a}
+			}
+			ok, err := h.DispatchOne(h.ctx, h.id, receiver)
+			must(t, err)
+			if !ok || calls != 1 {
+				t.Fatal("completion not dispatched")
+			}
+			op, found, err := h.Store.GetTaskOperationByRequest(h.ctx, key)
+			must(t, err)
+			if !found || op.Phase != domain.TaskOperationFailed || op.Error != domain.ErrTaskUnsettled.Error() {
+				t.Fatal("expected stale closure", op)
+			}
+			if scenario == "restart" {
+				h.restart()
+				h.now = h.now.Add(lease + time.Second)
+				a = bindPanel(h, nil)
+				a.Sessions = completionReceiver{} // resuming a terminal operation is invalid
+				ok, err = h.DispatchOne(h.ctx, h.id, a)
+				must(t, err)
+				if !ok {
+					t.Fatal("missing expired claim")
+				}
+			}
 			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
 			must(t, err)
-			_, err = taskworkflow.New(h.Store, stopEffects{h: h, duringStop: &tc.update}).Run(h.ctx, taskworkflow.Request{TaskID: h.id.Root, Command: domain.TaskComplete, Reason: "accepted", RequestID: claim.Effect.Key, ExpectedRevision: task.Revision})
-			if !errors.Is(err, domain.ErrTaskChanged) {
-				t.Fatal("expected invalidation", err)
-			}
-			task, _, err = h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
-			must(t, err)
 			if task.Lifecycle != domain.TaskOpen || task.Operation != nil {
-				t.Fatalf("stale completion left owner %+v", task)
+				t.Fatal("stale completion left owner", task)
 			}
-			must(t, h.finish(h.ctx, claim, Result{Failure: "superseded"}))
-			if tc.update.Source != "revoked" {
+			v := h.view()
+			if v.State.Replies[key].Failure != op.Error {
+				t.Fatal("missing recorded failure", v.State.Replies[key], len(v.Commands))
+			}
+			for _, cmd := range v.Commands {
+				if cmd.EffectKey == key {
+					t.Fatal("failed completion held lifecycle")
+				}
+			}
+			if scenario == "new work" {
 				h.claim("ao.sendFeedback")
+				return
+			}
+			h.candidates(a, "fresh")
+			if len(h.view().Commands) != 1 || h.view().Commands[0].EffectKey == key {
+				t.Fatal("missing fresh completion command")
+			}
+			a.Sessions = completionReceiver{calls: &calls, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+			h.dispatch(a)
+			h.candidates(a, "completed")
+			if calls != 2 || h.view().State.Outcome != "success" {
+				t.Fatal("failed closure blocked later completion")
 			}
 		})
 	}
@@ -902,4 +942,21 @@ func TestRecoveryInspectionCannotAdmitCompletion(t *testing.T) {
 	if !errors.Is(err, domain.ErrTaskUnsettled) {
 		t.Fatal("inspection admitted a new completion", err)
 	}
+}
+
+func panelPlan(t *testing.T, reg flow.Registry) flow.Plan {
+	t.Helper()
+	const custom = "team.implementation@1"
+	read := func(file string) string {
+		data, err := os.ReadFile("../../workflow/testdata/" + file + ".yaml")
+		must(t, err)
+		return string(data)
+	}
+	prefix, _, _ := strings.Cut(flow.Implementation, "  - id: review")
+	_, suffix, _ := strings.Cut(flow.Implementation, "  - id: ci")
+	handler := strings.ReplaceAll(strings.TrimSpace(read("replacement")), "\n", "\n    ")
+	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
+	plan, err := flow.Compile(custom, map[string]string{custom: source, "team.review-panel@1": read("panel")}, reg)
+	must(t, err)
+	return plan
 }

@@ -23,6 +23,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 const (
@@ -773,6 +775,10 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			lifecycleCtx, cancel := ctx, context.CancelFunc(func() {})
 			if !prepared.PR.Merged && !prepared.PR.Closed {
 				lifecycleCtx, cancel = context.WithTimeout(ctx, o.lifecycleTimeout)
+			}
+			if !pr.Closed && !pr.Merged && local.URL == "" {
+				f := workflow.Opened(workflow.Revision(nil, "cycle", string(subj.session.ID)), pr.URL, pr.HeadSHA)
+				shadow.Compare(f, "opened", f.Check)
 			}
 			err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared)
 			cancel()
@@ -2521,4 +2527,12 @@ func (o *Observer) setRateLimitCooldown(now time.Time, providerKey string, d tim
 		o.rateLimitUntil = map[string]time.Time{}
 	}
 	o.rateLimitUntil[providerKey] = now.Add(d)
+}
+
+// RecordedObservation reconstructs lifecycle inputs from committed rows.
+// It cannot contact a provider or advance the observer's acknowledgement.
+func RecordedObservation(pr domain.PullRequest, checks []domain.PullRequestCheck) ports.SCMObservation {
+	o := observationFromLocal(ports.SCMRepo{}, pr, checks)
+	o.Review.Partial = pr.ReviewPartial
+	return o
 }

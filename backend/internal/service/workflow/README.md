@@ -1,8 +1,8 @@
-# Durable workflow simulation
+# Durable workflow execution
 
 Increment 03 runs the typed reducer against an isolated SQLite store. Production
-task creation and queue admission retain the legacy executor. There is no live
-registration, API, provider client or credential path here.
+task creation and queue admission retain the legacy executor. See the [Implementation adapters](implementation.md) for increment 04 comparisons,
+controlled service tests and the increment 05 dispatch inventory.
 
 ## Replay and recovery
 
@@ -23,7 +23,7 @@ for an unconfirmed external write. `TestRecoveryServe` exercises startup and
 change-log notifications. The pure golden trace remains in
 [`workflow/testdata`](../../workflow/testdata/implementation.trace).
 
-## Increment 04 integration
+## Journal integration
 
 * Compile the exact catalogue with the trusted registry. Use `Coordinator.Start`
   on the scratch store with a unique `Run`, task epoch, policy revision, inputs,
@@ -48,7 +48,7 @@ change-log notifications. The pure golden trace remains in
   ordered decisions, waits, effects and signals with legacy decisions for the
   same inputs. Use `Sweep(ctx, nil)` to advance due timers and yielded slices
   without dispatch. `Serve` subscribes to the daemon CDC broadcaster and runs
-  startup recovery and a minute sweep. Only use a fake `Adapter` in these tests.
+  startup recovery and a minute sweep. Use controlled receivers in tests.
 * `Adapter.Admit` runs under the task mutation lock. It must be a pure veto.
   `Execute` and `Inspect` run outside the lock. Check the target, policy and
   subject again at the specialist's final write boundary. Use the effect key

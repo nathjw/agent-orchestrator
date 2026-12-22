@@ -10,6 +10,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
+	"sort"
+	"strings"
 )
 
 func TestReviewParity(t *testing.T) {
@@ -68,22 +71,30 @@ func TestReviewParity(t *testing.T) {
 				t.Fatal(reason, targets)
 			}
 			// A running pass may need service reconciliation without a new request.
-			subjects := []workflow.Subject{}
-			for _, target := range targets {
-				subjects = append(subjects, workflow.Subject{Scope: target, Identity: target, Version: 1})
+			c := New(store, &fakeTrigger{}, Config{Clock: func() time.Time { return now }})
+			snap, err := c.Collect(t.Context(), "lead")
+			if err != nil || snap.Due != session.Activity.LastActivityAt.Add(time.Minute) || snap.Now != now {
+				t.Fatal("clock sample", err)
 			}
-			in := workflow.RecordedInput{Sequence: 1, Subjects: subjects}
-			if len(subjects) > 0 {
-				in.Facts = []workflow.Fact{{Name: "ao.reviewBatch", Occurrence: "pass", Subjects: subjects, Value: workflow.Ref{Kind: "ReviewBatch", ID: "batch"}, Check: workflow.Check{State: workflow.Ready, Reason: reason}}}
+			f := snap.ReviewEvidence(nil, false)[0]
+			decision := workflow.Decide(plan, state, workflow.RecordedInput{Sequence: 1, Subjects: f.Subjects, Facts: []workflow.Fact{f}})
+			if len(decision.Effects) != tc.Calls || f.Check.Reason != tc.Reason {
+				t.Fatal(f, decision.Waits)
 			}
-			decision := workflow.Decide(plan, state, in)
-			if reason == "eligible" {
-				if len(decision.Effects) != 1 || decision.Effects[0].Name != "ao.requestNativeReview" || len(decision.Effects[0].Subjects) != len(tc.Targets) {
-					t.Fatal(decision)
+			if tc.Calls > 0 {
+				e := decision.Effects[0]
+				var heads []string
+				for _, sub := range e.Subjects {
+					if url, ok := strings.CutPrefix(sub.Scope, "pr/"); ok {
+						heads = append(heads, url+"@"+sub.Identity)
+					}
 				}
-			} else if len(decision.Effects) != 0 {
-				t.Fatal(decision)
+				sort.Strings(targets)
+				if e.Name != "ao.requestNativeReview" || !slices.Equal(heads, targets) {
+					t.Fatal(e)
+				}
 			}
+			before, gaps := shadow.Counts()
 			trigger := &fakeTrigger{}
 			want := tc.Reason
 			if tc.Status == domain.ReviewRunRunning {
@@ -92,6 +103,10 @@ func TestReviewParity(t *testing.T) {
 				want = "triggered"
 			}
 			got, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(t.Context(), "lead")
+			after, nextGaps := shadow.Counts()
+			if after <= before || gaps != nextGaps {
+				t.Fatal("shadow mismatch", tc.Name)
+			}
 			if err != nil || got.Reason != want || got.Triggered != (want == "triggered") || trigger.calls != tc.Calls {
 				t.Fatal(got, err, trigger.calls)
 			}

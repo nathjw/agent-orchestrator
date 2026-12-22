@@ -81,6 +81,7 @@ func PlanObservation(rec domain.SessionRecord, o ports.PRObservation) ReactionGa
 }
 
 type ReactionFacts struct {
+	HeadSHA                                     string
 	Observation                                 ports.PRObservation
 	Reviews                                     []domain.PullRequestReview
 	FeedbackReady, InjectCI, ConflictActionable bool
@@ -142,15 +143,49 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	if !gate.Deliver {
 		return rearmErr
 	}
-	var ciPolicyErr, feedbackErr error
-	var facts ReactionFacts
+	facts, err, ciPolicyErr, feedbackErr, blockedCheckErr := m.collectReactions(ctx, id, o, gate, m.reviewFeedbackReady)
+	if err != nil {
+		return err
+	}
+	for _, n := range PlanReactions(gate, facts) {
+		mirrorReaction(facts, n)
+		outcome, err := m.sendOnce(ctx, id, o.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
+		if err != nil {
+			if strings.HasPrefix(n.Key, "feedback:") {
+				feedbackErr = err
+				continue
+			}
+			return err
+		}
+		if outcome != sendOnceAccounted && strings.HasPrefix(n.Key, "feedback:") {
+			feedbackErr = fmt.Errorf("review feedback delivery is pending session readiness or receipt reconciliation")
+		}
+	}
+	// Surface deferred policy/parent-stack read errors only after independent
+	// nudges have been sent, so one failed lookup cannot hide another reaction.
+	if ciPolicyErr != nil {
+		return ciPolicyErr
+	}
+	if blockedCheckErr != nil {
+		return blockedCheckErr
+	}
+	if feedbackErr != nil {
+		return feedbackErr
+	}
+	return rearmErr
+}
+
+// collectReactions has no delivery, teardown or acknowledgement path. Keep
+// policy errors separate so one missing input cannot hide another.
+func (m *Manager) collectReactions(ctx context.Context, id domain.SessionID, o ports.PRObservation, gate ReactionGate, barrier func(context.Context, domain.SessionID, string) (bool, error)) (facts ReactionFacts, fatal, ciPolicyErr, feedbackErr, blockedCheckErr error) {
+
 	reviews, err := m.store.ListPRReviews(ctx, o.URL)
 	if err != nil {
-		return fmt.Errorf("list persisted reviews for %s: %w", o.URL, err)
+		return facts, fmt.Errorf("list persisted reviews for %s: %w", o.URL, err), nil, nil, nil
 	}
 	comments, err := m.store.ListPRComments(ctx, o.URL)
 	if err != nil {
-		return fmt.Errorf("list persisted comments for %s: %w", o.URL, err)
+		return facts, fmt.Errorf("list persisted comments for %s: %w", o.URL, err), nil, nil, nil
 	}
 	// The worker posts with the PR author's account, so its own replies
 	// ("Fixed in abc123") come back as review comments; never inject them.
@@ -158,6 +193,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	var prAuthor string
 	if pr, ok, err := m.store.GetPR(ctx, o.URL); err == nil && ok {
 		prAuthor = pr.Author
+		facts.HeadSHA = pr.HeadSHA
 	}
 	o.Comments = prCommentObservations(domain.WithoutPRAuthorReviewReplies(comments, prAuthor))
 
@@ -175,7 +211,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 
 	// One complete snapshot is one provider input. Never wake the lead on
 	// the first inline comment while the rest of the review is still queued.
-	ready, err := m.reviewFeedbackReady(ctx, id, o.URL)
+	ready, err := barrier(ctx, id, o.URL)
 	if err != nil {
 		feedbackErr = err
 	} else if !ready {
@@ -192,7 +228,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// we skip only the merge-conflict nudge (it self-heals on the next poll) and
 	// defer the error past the send loop, still surfacing it so the observer logs
 	// and re-polls.
-	var blockedCheckErr error
+
 	if o.Mergeability == domain.MergeConflicting {
 		// The session's "Automatically fix CI failures" switch also covers merge
 		// conflicts, so a session reviewing someone else's PR with the switch off
@@ -226,36 +262,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			facts.ConflictActionable = true
 		}
 	}
-	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
-	// not here, so an exited/restored session still drops its stale "conflicting"
-	// signature; rearmErr is surfaced at the end of this function alongside the
-	// other deferred read errors.
-
-	for _, n := range PlanReactions(gate, facts) {
-		outcome, err := m.sendOnce(ctx, id, o.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
-		if err != nil {
-			if strings.HasPrefix(n.Key, "feedback:") {
-				feedbackErr = err
-				continue
-			}
-			return err
-		}
-		if outcome == sendOnceSuppressed && strings.HasPrefix(n.Key, "feedback:") {
-			feedbackErr = fmt.Errorf("review feedback delivery is pending session readiness or receipt reconciliation")
-		}
-	}
-	// Surface deferred policy/parent-stack read errors only after independent
-	// nudges have been sent, so one failed lookup cannot hide another reaction.
-	if ciPolicyErr != nil {
-		return ciPolicyErr
-	}
-	if blockedCheckErr != nil {
-		return blockedCheckErr
-	}
-	if feedbackErr != nil {
-		return feedbackErr
-	}
-	return rearmErr
+	return facts, nil, ciPolicyErr, feedbackErr, blockedCheckErr
 }
 
 // PlanReactions keeps CI, complete feedback and urgent conflict independent,
@@ -339,7 +346,9 @@ func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (boo
 	if err != nil {
 		return false, err
 	}
-	return SessionComplete(prs), nil
+	done := SessionComplete(prs)
+	mirrorCompletion(id, prs, done)
+	return done, nil
 }
 
 func SessionComplete(prs []domain.PullRequest) bool {
@@ -893,6 +902,9 @@ const (
 	// message did NOT reach the worker; the caller must not mark it delivered so
 	// it re-fires on the next observation once the session is workable again.
 	sendOnceSuppressed
+	// A prior overlapping batch was delivered. The current selection
+	// still needs receipt reconciliation.
+	sendOnceReconciled
 )
 
 // ReactionReceipt selects the existing handle before checking signatures.
@@ -952,7 +964,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 
 	if prURL != "" && !m.react.loaded[prURL] {
 		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
-			return sendOnceAccounted, err
+			return sendOnceSuppressed, err
 		}
 		m.react.loaded[prURL] = true
 	}
@@ -1064,7 +1076,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		}
 	}
 	if receipt.ReconcileSelection {
-		return sendOnceSuppressed, nil
+		return sendOnceReconciled, nil
 	}
 	return sendOnceAccounted, nil
 }

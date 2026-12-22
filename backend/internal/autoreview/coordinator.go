@@ -3,9 +3,13 @@
 package autoreview
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -81,39 +85,139 @@ func New(store Store, reviews Trigger, cfg Config) *Coordinator {
 	return c
 }
 
-// EvaluateSession evaluates one worker against the current project, activity,
-// PR, and review-run facts.
-func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
+// Snapshot contains the actual clock sample and the exact reads used by legacy.
+type Snapshot struct {
+	Worker   domain.SessionID
+	Harness  domain.ReviewerHarness
+	PRs      []domain.PullRequest
+	Runs     []domain.ReviewRun
+	Decision ReviewDecision
+	Now, Due time.Time
+}
+
+func (c *Coordinator) Collect(ctx context.Context, id domain.SessionID) (s Snapshot, err error) {
+	s.Worker = id
+	skip := func(reason string) (Snapshot, error) { s.Decision.Reason = reason; return s, nil }
 	session, ok, err := c.store.GetSession(ctx, id)
 	if err != nil || !ok {
 		if err == nil {
-			return Result{Reason: "session_not_found"}, nil
+			return skip("session_not_found")
 		}
-		return Result{}, err
+		return s, err
 	}
-	if reason := SessionGate(session, c.clock(), c.idleThreshold); reason != "" {
-		return Result{Reason: reason}, nil
+	s.Now = c.clock()
+	if !session.Activity.LastActivityAt.IsZero() {
+		s.Due = session.Activity.LastActivityAt.Add(c.idleThreshold)
+	}
+	if reason := SessionGate(session, s.Now, c.idleThreshold); reason != "" {
+		return skip(reason)
 	}
 	project, ok, err := c.store.GetProject(ctx, string(session.ProjectID))
 	if err != nil || !ok {
 		if err == nil {
-			return Result{Reason: "missing_reviewer_harness"}, nil
+			return skip("missing_reviewer_harness")
 		}
-		return Result{}, err
+		return s, err
 	}
 	harness := EffectiveReviewerHarness(session, project.Config)
 	if harness == "" {
-		return Result{Reason: "missing_reviewer_harness"}, nil
+		return skip("missing_reviewer_harness")
 	}
 	prs, err := c.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return Result{}, err
+		return s, err
 	}
 	runs, err := c.store.ListReviewRunsBySession(ctx, id)
 	if err != nil {
+		return s, err
+	}
+	s.PRs, s.Runs, s.Harness = prs, runs, harness
+	s.Decision = PlanReview(prs, runs, harness)
+	return s, nil
+}
+
+// ReviewEvidence uses a per-head pass ordinal. A running panel remains a
+// native reconciliation candidate even without another eligible head.
+func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) []workflow.Fact {
+	d := s.Decision
+	check := workflow.Check{State: workflow.Blocked, Reason: d.Reason}
+	if d.ShouldTrigger() {
+		check.State = workflow.Ready
+	}
+	targets := slices.Clone(d.Targets)
+	slices.SortFunc(targets, func(a, b ReviewHead) int { return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.SHA, b.SHA)) })
+	var heads []workflow.Subject
+	var passes []string
+	var out []workflow.Fact
+	for _, t := range targets {
+		count := 0
+		for _, run := range s.Runs {
+			if run.ParentRunID == "" && run.PRURL == t.URL && run.TargetSHA == t.SHA && (run.Harness == "" || run.Harness == s.Harness) {
+				count++
+			}
+		}
+		head := workflow.HeadSubject(prev, t.URL, t.SHA)
+		heads = append(heads, head)
+		pass := workflow.Identity(s.Harness, t.URL, t.SHA, count+1)
+		passes = append(passes, pass)
+		if custom {
+			target := check
+			target.PRURL, target.HeadSHA = t.URL, t.SHA
+			if !slices.ContainsFunc(s.PRs, func(pr domain.PullRequest) bool {
+				return reviewcore.WorkflowTargetReady(pr, t.URL, t.SHA)
+			}) {
+				target.State, target.Reason = workflow.Blocked, "review_target_unavailable"
+			}
+			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, string(target.State))
+			out = append(out, workflow.Evidence("ao.reviewTarget", target, pass, head, eligibility))
+		}
+	}
+	if custom {
+		return out
+	}
+	// A report can arrive while the target set remains empty. Identify the
+	// next reconciliation by panel progress, never by generated row IDs.
+	var progress []string
+	if d.Running {
+		active := map[string]bool{}
+		parents := map[string]bool{}
+		for _, run := range s.Runs {
+			if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning && (run.Harness == s.Harness || run.Harness == "") {
+				active[run.BatchID] = true
+				parents[run.ID] = true
+				if len(targets) == 0 && run.PanelSnapshot != "" && run.Harness == s.Harness && check.Evidence == "" {
+					check.Evidence = run.BatchID
+				}
+			}
+		}
+		for _, run := range s.Runs {
+			// Each supporting reader has a separate batch.
+			if active[run.BatchID] || parents[run.ParentRunID] {
+				progress = append(progress, workflow.Identity(run.PRURL, run.TargetSHA, run.ParentRunID != "", run.Harness, run.Status, run.Verdict, run.PanelDispatched))
+			}
+		}
+		slices.Sort(progress)
+	}
+	worker := workflow.Revision(prev, "review/"+string(s.Worker), workflow.Identity(s.Harness, passes, d.Running, d.Reason, progress))
+	return []workflow.Fact{workflow.Evidence("ao.reviewBatch", check, worker.Identity, append(heads, worker)...)}
+}
+
+func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
+	s, err := c.Collect(ctx, id)
+	if err != nil {
 		return Result{}, err
 	}
-	decision := PlanReview(prs, runs, harness)
+	decision, prs, harness := s.Decision, s.PRs, s.Harness
+	f := s.ReviewEvidence(nil, false)[0]
+	legacy := workflow.Check{State: workflow.Blocked, Reason: decision.Reason}
+	if decision.ShouldTrigger() {
+		legacy.State = workflow.Ready
+	}
+	heads := map[string]string{}
+	for _, target := range decision.Targets {
+		heads[target.URL] = target.SHA
+	}
+	shadow.Review(f, legacy, heads, s.Now, s.Due)
 	if !decision.ShouldTrigger() {
 		return Result{Reason: decision.Reason}, nil
 	}

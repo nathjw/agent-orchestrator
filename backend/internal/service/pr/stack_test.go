@@ -509,3 +509,25 @@ func TestGuardStackedMerge_NotKnowingDoesNotBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestImplementationStackEvidence(t *testing.T) {
+	f := newStackFixture(2)
+	ref := ports.SCMPRRef{Number: 2}
+	check := func(want error) {
+		t.Helper()
+		if err := f.svc.checkStack(t.Context(), ref, true); !errors.Is(err, want) {
+			t.Fatal("stack guard", err, want)
+		}
+	}
+	f.stacker.stackErr = ports.ErrSCMUnsupported
+	check(ports.ErrSCMUnsupported)
+	f.stacker.stackErr = nil
+	stack := threeLayers()
+	f.stacker.stacks[2] = stack
+	check(ErrPRStacked)
+	stack.Layers[0].Merged = true
+	check(nil)
+	stack.Layers = stack.Layers[:1]
+	f.stacker.stacks[2] = stack
+	check(ErrPRPreconditions)
+}

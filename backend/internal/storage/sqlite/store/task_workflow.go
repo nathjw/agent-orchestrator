@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -525,6 +526,17 @@ func taskDeliveryPRsSettled(ctx context.Context, q *gen.Queries, id domain.Sessi
 		evidence[n] = workflow.CompletionPR{Merged: pr.IsMerged != 0, Closed: pr.IsClosed != 0, MergedAt: mergedAt.Time, TimeKnown: mergedAt.Valid}
 	}
 	return workflow.PRsSettled(evidence, task.DeliveryAfter.Time, task.DeliveryAfter.Valid).OK(), nil
+}
+
+// WorkflowCompletionEligible tests only activity, PR state and epoch cutoff.
+// The reducer must be able to refresh its own pending final command. Its
+// obligations are checked at claim and again by lifecycle admission/commit.
+func (s *Store) WorkflowCompletionEligible(ctx context.Context, id domain.SessionID) (bool, error) {
+	ids, err := s.qr.ListTaskCompletionCandidates(ctx)
+	if err != nil || !slices.Contains(ids, string(id)) {
+		return false, err
+	}
+	return taskDeliveryPRsSettled(ctx, s.qr, id)
 }
 
 // ListTaskCompletionCandidates filters the SQL preselection with the same

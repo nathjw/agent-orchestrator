@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 // Each record has independent state/reason expectations and the entire
@@ -38,6 +39,13 @@ func TestDeliveryParity(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			f, p := tc.Facts, tc.Policy
 			got := workflow.EvaluateDelivery(f, p)
+			before, gaps := shadow.Counts()
+			shadow.Delivery(f, p, got, false)
+			shadow.Delivery(f, p, got, true)
+			after, newGaps := shadow.Counts()
+			if newGaps != gaps || after-before < uint64(len(got.Targets)) {
+				t.Fatal("shadow mismatch", tc.Name)
+			}
 			var targets []string
 			for _, target := range got.Targets {
 				targets = append(targets, strings.TrimSpace(target.URL+"@"+target.HeadSHA+" "+code(target.Eligibility)+" "+target.ApprovalID))

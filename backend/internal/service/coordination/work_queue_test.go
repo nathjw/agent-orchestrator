@@ -134,3 +134,48 @@ func TestQueueStartupWaitsForAsynchronousOrchestratorProvisioning(t *testing.T) 
 		t.Fatal("ready orchestrator was not given its saved startup")
 	}
 }
+
+func TestImplementationProvisionBeforeAssignment(t *testing.T) {
+	svc, _, msg, caller, _ := coordinationFixture(t)
+	item := domain.WorkQueueItem{ID: "work", OrchestratorID: caller}
+	id := domain.WorkQueueLeadRequestID(item.ID)
+	input := Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, QueueGroupID: "group"}}
+	w, err := svc.Provision(t.Context(), input)
+	if err != nil || w.TargetSessionID == "" || w.AcceptedAt != nil || w.Phase != "pending" {
+		t.Fatal(w, err)
+	}
+	item.LeadSessionID = w.TargetSessionID
+	if err := svc.Process(t.Context(), id); err != nil || len(msg.deliveries) != 0 {
+		t.Fatal("background dispatcher assigned the lead", err)
+	}
+	if err := svc.AssignProvisioned(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	w, err = svc.Get(t.Context(), id)
+	if err != nil || w.AcceptedAt == nil || len(msg.deliveries) != 1 || msg.deliveries[0].text != "saved brief" || svc.d.Spawner.(*testSpawner).calls != 1 {
+		t.Fatal(w, err, msg.deliveries)
+	}
+}
+
+func TestImplementationDeferredChatReceipt(t *testing.T) {
+	svc, st, msg, caller, _ := coordinationFixture(t)
+	id := domain.WorkQueueLeadRequestID("work")
+	w, err := svc.Provision(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "brief", DeferInitialPrompt: true, QueueGroupID: "group"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.BeginCoordinationDispatch(t.Context(), id, domain.SessionModeChat, "", svc.d.Now()); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := svc.Process(t.Context(), id); err != nil || len(msg.deliveries) != 0 {
+		t.Fatal("replayed with no receipt", err)
+	}
+	st.turns[string(w.TargetSessionID)+":"+domain.CoordinationWorkDeliveryID(id)] = domain.ConversationTurn{ID: "saved", State: domain.TurnStateRunning}
+	if err := svc.Process(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.Get(t.Context(), id)
+	if err != nil || saved.AcceptedAt == nil || saved.TargetTurnID != "saved" || len(msg.deliveries) != 0 {
+		t.Fatal(err, saved.Phase, saved.TargetTurnID, msg.deliveries)
+	}
+}

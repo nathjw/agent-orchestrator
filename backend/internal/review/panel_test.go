@@ -1071,3 +1071,28 @@ func TestFailedPanelRerunSuppliesFreshSynthesisQueue(t *testing.T) {
 		t.Fatalf("rerun reopened old panel: %+v, %v", old, err)
 	}
 }
+
+func TestImplementationNativePanelWithoutNewTargets(t *testing.T) {
+	e, st, launcher, root := panelFixture(t, 1)
+	runs, err := st.ListReviewRunsBySession(t.Context(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range runs {
+		if run.ParentRunID != "" {
+			if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "clean", "", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	before := len(launcher.specs)
+	for range 2 {
+		out, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: root.Run.Harness, Expected: &AutoBatch{ReconcileOnly: true}})
+		if err != nil || out.Created || out.SkipReason != "panel_reconciled" {
+			t.Fatal(err, out.SkipReason)
+		}
+	}
+	if len(launcher.specs) != before+1 || launcher.specs[before].RunID != root.Run.ID {
+		t.Fatal("expected one primary synthesis")
+	}
+}

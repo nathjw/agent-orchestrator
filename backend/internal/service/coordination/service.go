@@ -19,6 +19,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 var (
@@ -198,6 +200,24 @@ func New(d Deps) *Service {
 // Submit reserves the callback first. A fast child can finish while this call
 // is still returning and its durable outcome remains observable.
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	return s.submit(ctx, input, false)
+}
+
+// Keep the assignment fence private to the durable envelope. Public callers
+// cannot request it and the legacy fingerprint is unchanged.
+type launchEnvelope struct {
+	Input
+	Deferred bool `json:"workflowAssignment,omitempty"`
+}
+
+func (s *Service) Provision(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if input.Operation != "spawn" || input.Spawn == nil || input.Spawn.QueueGroupID == "" || !input.Spawn.DeferInitialPrompt || input.Spawn.TaskType.WithDefault() != domain.TaskImplementation {
+		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+	}
+	return s.submit(ctx, input, true)
+}
+
+func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domain.CoordinationWork, error) {
 	if err := input.Purpose.Validate(); err != nil {
 		return domain.CoordinationWork{}, apierr.Invalid("INVALID_MESSAGE_PURPOSE", err.Error(), nil)
 	}
@@ -264,7 +284,7 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		}
 		sort.Strings(input.AfterRequests)
 	}
-	payload, err := json.Marshal(input)
+	payload, err := json.Marshal(launchEnvelope{input, deferred})
 	if err != nil {
 		return domain.CoordinationWork{}, err
 	}
@@ -350,6 +370,12 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 			return domain.CoordinationWork{}, apierr.Conflict("WORK_REQUEST_ID_CONFLICT", "A join/member ID is already bound to different work", nil)
 		}
 		return domain.CoordinationWork{}, err
+	}
+	if deferred {
+		if err := s.process(ctx, w.ID, nil, true); err != nil {
+			return w, err
+		}
+		return s.Get(ctx, w.ID)
 	}
 	defer s.Wake()
 	if err := s.Process(ctx, w.ID); err != nil && ctx.Err() == nil {
@@ -493,6 +519,9 @@ func (s *Service) RunOnce(ctx context.Context) error {
 
 // Process advances one request through existing session and delivery boundaries.
 func (s *Service) Process(ctx context.Context, id string) error {
+	return s.process(ctx, id, nil, false)
+}
+func (s *Service) process(ctx context.Context, id string, assignment *domain.CoordinationWork, provisionOnly bool) error {
 	if !s.DispatchGate.Enter() {
 		return dispatch.ErrPaused
 	}
@@ -504,6 +533,9 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	w, err := s.Get(ctx, id)
 	if err != nil {
 		return err
+	}
+	if assignment != nil && (w.Phase != "pending" || w.RequestHash != assignment.RequestHash || w.TargetSessionID != assignment.TargetSessionID) {
+		return domain.ErrCoordinationRequestConflict
 	}
 	if s.d.QueueNoticeGate != nil {
 		release, current, err := s.d.QueueNoticeGate(ctx, w)
@@ -543,6 +575,21 @@ func (s *Service) Process(ctx context.Context, id string) error {
 		} else if linked {
 			return st.ForwardWorkQueueContinuation(ctx, w.ID)
 		}
+	}
+	if w.Operation == "spawn" && (w.Phase == "pending" || w.Phase == "dispatching") {
+		var envelope launchEnvelope
+		if err := json.Unmarshal([]byte(w.PayloadJSON), &envelope); err != nil {
+			return err
+		}
+		if envelope.Deferred && assignment == nil && !provisionOnly {
+			return s.observeDeferred(ctx, w)
+		}
+		if !envelope.Deferred && (assignment != nil || provisionOnly) {
+			return domain.ErrCoordinationRequestConflict
+		}
+	}
+	if provisionOnly && (w.Operation != "spawn" || w.Phase != "pending" || w.TargetSessionID != "") {
+		return domain.ErrCoordinationRequestConflict
 	}
 	if w.Phase == "finished" {
 		return s.deliverWake(ctx, w)
@@ -610,6 +657,9 @@ func (s *Service) Process(ctx context.Context, id string) error {
 		if input.Spawn == nil {
 			return s.finish(ctx, w, "failed", "", "Missing spawn request")
 		}
+		if provisionOnly && (!input.Spawn.DeferInitialPrompt || input.Spawn.TaskType.WithDefault() != domain.TaskImplementation || input.Spawn.QueueGroupID == "") {
+			return domain.ErrCoordinationRequestConflict
+		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
 		if s.d.HoldWork != nil {
 			held, err := s.d.HoldWork(ctx, w)
@@ -656,6 +706,9 @@ func (s *Service) Process(ctx context.Context, id string) error {
 			// may already have accepted or finished it while Spawn returned.
 			return nil
 		}
+	}
+	if provisionOnly {
+		return nil
 	}
 	if _, busy := s.targetFlight.LoadOrStore(w.TargetSessionID, struct{}{}); busy {
 		return nil
@@ -762,6 +815,9 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 			return s.dispatchError(ctx, w, mode, err)
 		}
 		return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turnID, s.d.Now().UTC())
+	}
+	if w.Operation == "spawn" && target.TaskType.WithDefault() == domain.TaskImplementation && !recovering {
+		shadow.Compare(workflow.Fact{}, "task.lead", workflow.Check{State: workflow.Ready})
 	}
 	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, sender, w.MessageMetadata)
 	if err != nil {
@@ -964,4 +1020,49 @@ func completionMessage(w domain.CoordinationWork) string {
 	}
 	message += "\nNo acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work."
 	return message
+}
+
+// AssignProvisioned only dispatches a bound launch. It may neither provision
+// another worker nor process a completion callback on behalf of this command.
+func (s *Service) AssignProvisioned(ctx context.Context, item domain.WorkQueueItem) error {
+	key := domain.WorkQueueLeadRequestID(item.ID)
+	work, err := s.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	if work.Operation != "spawn" || work.CallerSessionID != item.OrchestratorID || work.TargetSessionID == "" || work.TargetSessionID != item.LeadSessionID || work.Phase != "pending" {
+		return domain.ErrCoordinationRequestConflict
+	}
+	return s.process(ctx, key, &work, false)
+}
+
+// ProvisionLead stops at the durable target binding. It never acknowledges
+// delivery. The request retains its original queue ID and composed prompt.
+func (s *Service) ProvisionLead(ctx context.Context, item string) error {
+	return s.process(ctx, domain.WorkQueueLeadRequestID(item), nil, true)
+}
+
+// ReconcileProvisioned looks up the original Chat receipt only. It cannot
+// provision, submit, complete a callback or replay a Terminal input.
+func (s *Service) ReconcileProvisioned(ctx context.Context, item string, lead domain.SessionID) error {
+	w, err := s.Get(ctx, domain.WorkQueueLeadRequestID(item))
+	if err != nil {
+		return err
+	}
+	var envelope launchEnvelope
+	if w.Operation != "spawn" || w.TargetSessionID != lead || json.Unmarshal([]byte(w.PayloadJSON), &envelope) != nil || !envelope.Deferred {
+		return domain.ErrCoordinationRequestConflict
+	}
+	return s.observeDeferred(ctx, w)
+}
+
+func (s *Service) observeDeferred(ctx context.Context, w domain.CoordinationWork) error {
+	if w.Phase != "dispatching" || w.TargetMode != domain.SessionModeChat || w.TargetSessionID == "" {
+		return nil
+	}
+	turn, _, found, err := s.d.Store.CoordinationChatTurn(ctx, w.TargetSessionID, domain.CoordinationWorkDeliveryID(w.ID))
+	if err != nil || !found {
+		return err
+	}
+	return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turn.ID, s.d.Now().UTC())
 }

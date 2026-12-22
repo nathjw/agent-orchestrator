@@ -36,7 +36,8 @@ type MergeRequest struct {
 	AllowNoChecks bool
 	// BeforeMerge fences daemon-owned automation after fresh SCM checks and
 	// immediately before the remote mutation. HTTP clients cannot supply it.
-	BeforeMerge func(context.Context) error `json:"-"`
+	RequireStackCheck bool                        `json:"-"`
+	BeforeMerge       func(context.Context) error `json:"-"`
 }
 
 // MergeResult is the successful outcome of a PR merge.

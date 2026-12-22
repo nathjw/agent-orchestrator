@@ -263,24 +263,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 			continue
 		}
 		guard := func(ctx context.Context) error {
-			if _, err := s.permitted(ctx, p); err != nil {
-				return err
-			}
-			tracked, found, err := s.Runtime.Store.GetPR(ctx, pr.URL)
-			if err != nil {
-				return err
-			}
-			if !found || tracked.SessionID != p.TaskID || tracked.HeadSHA != pr.HeadSHA {
-				return prsvc.ErrPRHeadChanged
-			}
-			rec, found, err := s.Store.GetSession(ctx, p.TaskID)
-			if err != nil {
-				return err
-			}
-			if !found || rec.ExecutionBlocked() {
-				return errTaskMergeHeld
-			}
-			return ctx.Err()
+			return s.directGuard(ctx, p, pr)
 		}
 		if err := guard(ctx); err != nil {
 			return "", "", taskMergePendingError{err}
@@ -301,4 +284,25 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
 	}
 	return "pending", reason, nil
+}
+
+func (s *TaskMergeService) directGuard(ctx context.Context, p domain.TaskAutoMerge, pr domain.PRFacts) error {
+	if _, err := s.permitted(ctx, p); err != nil {
+		return err
+	}
+	tracked, found, err := s.Runtime.Store.GetPR(ctx, pr.URL)
+	if err != nil {
+		return err
+	}
+	if !found || tracked.SessionID != p.TaskID || tracked.HeadSHA != pr.HeadSHA {
+		return prsvc.ErrPRHeadChanged
+	}
+	rec, found, err := s.Store.GetSession(ctx, p.TaskID)
+	if err != nil {
+		return err
+	}
+	if !found || rec.ExecutionBlocked() {
+		return errTaskMergeHeld
+	}
+	return ctx.Err()
 }

@@ -54,6 +54,8 @@ type DeliveryFacts struct {
 
 type Target struct {
 	URL, HeadSHA string
+	Terminal     bool
+	Order        int
 	Number       int
 	Eligibility  Check
 	ApprovalID   string
@@ -212,11 +214,13 @@ func EvaluateDelivery(f DeliveryFacts, p DeliveryPolicy) Delivery {
 	for n, pr := range f.PRs {
 		t := &d.Targets[n]
 		t.URL, t.Number, t.HeadSHA = pr.URL, pr.Number, pr.HeadSHA
+		t.Terminal = pr.Closed || pr.Merged
 		t.Eligibility = MergeEligibility(pr, p.AutoMerge)
 		if t.Eligibility.OK() {
 			t.Eligibility = d.Readiness
 		}
 	}
+	rankTargets(f.PRs, d.Targets)
 	return d
 }
 

@@ -76,10 +76,11 @@ func (s *directMergeStore) ListPRReviews(context.Context, string) ([]domain.Pull
 }
 
 type directMerger struct {
-	before func()
-	calls  int
-	task   *readySessions
-	reject error
+	before         func()
+	calls          int
+	task           *readySessions
+	reject         error
+	afterAdmission error
 }
 
 func (m *directMerger) Merge(ctx context.Context, r prsvc.MergeRequest) (prsvc.MergeResult, error) {
@@ -96,6 +97,9 @@ func (m *directMerger) Merge(ctx context.Context, r prsvc.MergeRequest) (prsvc.M
 		panic("missing guarded request")
 	}
 	m.calls++
+	if m.afterAdmission != nil {
+		return prsvc.MergeResult{}, m.afterAdmission
+	}
 	for n := range m.task.task.PRs {
 		if m.task.task.PRs[n].URL == r.PRURL {
 			m.task.task.PRs[n].Merged = true
@@ -507,5 +511,130 @@ func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
 	}
 	if st.state != "merged" || merger.calls != 1 {
 		t.Fatalf("retry: state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
+	}
+}
+
+func TestImplementationMergeOne(t *testing.T) {
+	for _, name := range []string{"ok", "revoke", "replace", "QA withdrawn", "stale approval", "closed sibling", "feedback partial", "runtime unknown", "budget"} {
+		t.Run(name, func(t *testing.T) {
+			svc, st, sessions, m := directFixture()
+			st.pr.Number = 1
+			item := domain.WorkQueueItem{LeadSessionID: "lead", Revision: st.policy.Revision, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+			d, err := svc.Runtime.Delivery(t.Context(), item)
+			if err != nil || len(d.Targets) != 1 {
+				t.Fatal(d, err)
+			}
+			allowed := true
+			m.before = func() {
+				switch name {
+				case "revoke":
+					st.policy.Enabled = false
+				case "replace":
+					st.pr.HeadSHA = "B"
+				case "QA withdrawn":
+					allowed = false
+				case "stale approval":
+					st.reviews[0].TargetSHA = "stale"
+				case "closed sibling":
+					sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "other", Closed: true})
+				case "feedback partial":
+					st.pr.ReviewPartial = true
+				case "runtime unknown":
+					sessions.task.StatusReadiness = "checking"
+				case "budget":
+					sessions.task.TaskCostLimitReached = true
+				}
+			}
+			target := d.Targets[0].Eligibility
+			target.PRURL, target.HeadSHA = "pr", "head"
+			err = svc.MergeOne(t.Context(), item, 0, target, func(context.Context) error {
+				if !allowed {
+					return domain.ErrTaskChanged
+				}
+				return nil
+			})
+			if (err == nil) != (name == "ok") || (m.calls == 1) != (name == "ok") {
+				t.Fatal(m.calls, err)
+			}
+		})
+	}
+}
+
+type guardedQueue struct {
+	*directMergeStore
+	q       domain.ProjectWorkQueue
+	item    domain.WorkQueueItem
+	blocked bool
+}
+
+func (q *guardedQueue) GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error) {
+	return q.q, true, nil
+}
+func (q *guardedQueue) GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error) {
+	return q.item, true, nil
+}
+func (q *guardedQueue) QueueBudgetBlocked(context.Context, string) (bool, error) {
+	return q.blocked, nil
+}
+
+func TestImplementationQueueMergeOne(t *testing.T) {
+	for _, name := range []string{"ok", "generation", "revision", "budget", "cancel", "disable", "cycle"} {
+		t.Run(name, func(t *testing.T) {
+			svc, st, _, m := directFixture()
+			st.pr.Number = 1
+			item := domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", Revision: 1, State: "in_progress", Phase: "running", Settings: domain.WorkQueueSettings{AutoMerge: true}}
+			store := &guardedQueue{directMergeStore: st, item: item, q: domain.ProjectWorkQueue{Running: true, Generation: 1}}
+			svc.Runtime.Store = store
+			d, err := svc.Runtime.Delivery(t.Context(), item)
+			if err != nil || len(d.Targets) != 1 {
+				t.Fatal(d, err)
+			}
+			target := d.Targets[0].Eligibility
+			target.PRURL, target.HeadSHA = "pr", "head"
+			m.before = func() {
+				switch name {
+				case "generation":
+					store.q.Generation++
+				case "revision":
+					store.item.Revision++
+				case "budget":
+					store.blocked = true
+				case "cancel":
+					store.item.CancelRequested = true
+				case "disable":
+					store.item.Settings.AutoMerge = false
+				case "cycle":
+					store.item.PRCycle++
+				}
+			}
+			err = svc.MergeOne(t.Context(), item, 1, target, func(context.Context) error { return nil })
+			if (err == nil) != (name == "ok") || (m.calls == 1) != (name == "ok") {
+				t.Fatal(err, m.calls, d)
+			}
+		})
+	}
+}
+
+func TestImplementationMergeRefusalOrLostResponse(t *testing.T) {
+	svc, st, _, merger := directFixture()
+	st.pr.Number = 1
+	item := domain.WorkQueueItem{LeadSessionID: "lead", Revision: st.policy.Revision, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	d, err := svc.Runtime.Delivery(t.Context(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := d.Targets[0].Eligibility
+	target.PRURL, target.HeadSHA = "pr", "head"
+	merge := func() error {
+		return svc.MergeOne(t.Context(), item, 0, target, func(context.Context) error { return nil })
+	}
+	merger.reject = prsvc.ErrPRStacked
+	if err := merge(); !errors.Is(err, ErrMergeNotSubmitted) || !errors.Is(err, prsvc.ErrPRStacked) || merger.calls != 0 {
+		t.Fatal(err, merger.calls)
+	}
+	merger.reject = nil
+	merger.afterAdmission = errors.New("response lost")
+	if err := merge(); !errors.Is(err, merger.afterAdmission) || errors.Is(err, ErrMergeNotSubmitted) || merger.calls != 1 {
+		t.Fatal(err, merger.calls)
 	}
 }

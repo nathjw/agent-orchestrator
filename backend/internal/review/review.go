@@ -26,15 +26,18 @@ import (
 
 // ErrInvalid and ErrNotFound let the transport layer map failures to 422/404.
 // ErrConflict marks a trigger the caller asked to reject rather than reuse; the
-// two specific conflicts wrap it so the transport can name which one occurred.
+// specific conflicts wrap it so the transport can name which one occurred.
 var (
 	ErrInvalid  = errors.New("review: invalid input")
 	ErrNotFound = errors.New("review: not found")
 	ErrConflict = errors.New("review: conflict")
 
 	ErrReviewAlreadyRunning = fmt.Errorf("%w: review already running", ErrConflict)
-	ErrFeedbackOutstanding  = fmt.Errorf("%w: outstanding review feedback", ErrConflict)
-	ErrHeadAlreadyReviewed  = fmt.Errorf("%w: head already reviewed", ErrConflict)
+	// ErrAutoBatchChanged proves that the locked target set no longer
+	// matched the selection and no review runs were inserted.
+	ErrAutoBatchChanged    = fmt.Errorf("%w: automatic review targets changed", ErrConflict)
+	ErrFeedbackOutstanding = fmt.Errorf("%w: outstanding review feedback", ErrConflict)
+	ErrHeadAlreadyReviewed = fmt.Errorf("%w: head already reviewed", ErrConflict)
 	// ErrPROwnedElsewhere means a named PR belongs to another active session,
 	// which a review trigger never takes over.
 	ErrPROwnedElsewhere = fmt.Errorf("%w: pull request owned by another session", ErrConflict)
@@ -210,6 +213,9 @@ func (e *Engine) waitForChatRecovery(ctx stdctx.Context) error {
 // reviewer pane's handle so the UI can attach its terminal, and whether a new
 // pass was started (false when an existing run for the same commit was reused).
 type TriggerResult struct {
+	// NotAccepted is proof that a workflow batch failed before run
+	// creation or panel dispatch. A missing run ID alone is inconclusive.
+	NotAccepted      bool `json:"-"`
 	Run              domain.ReviewRun
 	ReviewerHandleID string
 	Created          bool
@@ -258,9 +264,22 @@ type RestoreReviewerResult struct {
 	Restored         bool
 }
 
+// AutoBatch pins the eligible heads for a workflow-selected native pass.
+type AutoBatch struct {
+	EffectKey     string
+	PanelBatchID  string
+	Heads         map[string]string
+	ReconcileOnly bool
+}
+
+// WorkflowBatchID correlates the persisted primary runs with one native
+// launch, including when the workflow loses its response.
+func WorkflowBatchID(effectKey string) string { return "native-" + effectKey }
+
 // TriggerOptions selects the reviewer, its surface, and the same-commit policy
 // for one trigger.
 type TriggerOptions struct {
+	Expected        *AutoBatch
 	RequestedReview *domain.ReviewRequest
 	// Harness and Config override the resolved reviewer for this pass only.
 	Harness domain.ReviewerHarness
@@ -296,7 +315,17 @@ type TriggerOptions struct {
 // this pass under it without editing project config, so picking a reviewer for
 // one session cannot change what any other session in the project runs. The
 // harness-change path below already handles the swap by respawning the pane.
-func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (TriggerResult, error) {
+func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (out TriggerResult, triggerErr error) {
+	// Classify admission failures at their source. The same errors can
+	// also surface after a run insert or a synthesis launch.
+	started := false
+	if opts.Expected != nil {
+		defer func() {
+			if triggerErr != nil && !started {
+				out.NotAccepted = true
+			}
+		}()
+	}
 	if opts.RequestedReview != nil && !domain.PRReviewWorkflowEnabled {
 		return TriggerResult{}, fmt.Errorf("%w: PR Review is temporarily disabled", ErrInvalid)
 	}
@@ -405,6 +434,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
+	for _, run := range runs {
+		if strings.HasPrefix(run.ID, WorkflowPrefix) && run.Status == domain.ReviewRunRunning {
+			return TriggerResult{}, ErrReviewAlreadyRunning
+		}
+	}
 	if err := overrideConfig.Validate(); err != nil {
 		return TriggerResult{}, fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)
 	}
@@ -412,6 +446,36 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	harness, config, err := e.reviewerSelection(ctx, worker)
 	if err != nil {
 		return TriggerResult{}, err
+	}
+	if opts.Expected != nil && (source != domain.ReviewTriggerAuto || opts.Rerun || override != harness) {
+		return TriggerResult{}, ErrInvalid
+	}
+	// Reconcile only this worker under its existing lock and account gate.
+	// A global panel sweep here could launch unrelated reviewers.
+	if opts.Expected != nil && opts.Expected.ReconcileOnly {
+		if len(opts.Expected.Heads) != 0 {
+			return TriggerResult{}, ErrInvalid
+		}
+		for _, root := range runs {
+			if root.Status != domain.ReviewRunRunning || root.ParentRunID != "" || root.PanelSnapshot == "" || root.Harness != harness {
+				continue
+			}
+			if opts.Expected.EffectKey != "" && root.BatchID != opts.Expected.PanelBatchID {
+				continue
+			}
+			store, ok := e.store.(panelStore)
+			if !ok || root.SessionID != workerID {
+				return TriggerResult{}, ErrInvalid
+			}
+			started = true
+			if err := e.advanceReviewPanel(ctx, store, root); err != nil {
+				return TriggerResult{}, err
+			}
+			return TriggerResult{Run: root, SkipReason: "panel_reconciled"}, nil
+		}
+		if opts.Expected.PanelBatchID != "" {
+			return TriggerResult{SkipReason: "panel_retired"}, nil
+		}
 	}
 	_, hasTaskSettings, err := e.savedTaskReviewerSettings(ctx, workerID)
 	if err != nil {
@@ -611,6 +675,24 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
+	if batch := opts.Expected; batch != nil {
+		if batch.ReconcileOnly {
+			return TriggerResult{SkipReason: "panel_reconciled"}, nil
+		}
+		count := 0
+		for _, state := range reviews {
+			if !due(state) {
+				continue
+			}
+			if batch.Heads[state.PRURL] != state.TargetSHA || state.TargetSHA == "" {
+				return TriggerResult{}, ErrAutoBatchChanged
+			}
+			count++
+		}
+		if count == 0 || count != len(batch.Heads) {
+			return TriggerResult{}, ErrAutoBatchChanged
+		}
+	}
 	now := e.clock()
 	// Planning a pass can be a no-op (including after a stop). Do not
 	// revive a saved surface until a launch or notification is actually due.
@@ -621,6 +703,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
+	// From this point creation may be partial or a prior run restarted.
+	started = true
 	var created []domain.ReviewRun
 	type staleSupersede struct {
 		prURL     string
@@ -629,6 +713,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	var pendingSupersedes []staleSupersede
 	var restarted []domain.ReviewRun
 	batchID := ""
+	if opts.Expected != nil && opts.Expected.EffectKey != "" {
+		batchID = WorkflowBatchID(opts.Expected.EffectKey)
+	}
 	for _, reviewState := range reviews {
 		if !due(reviewState) {
 			continue

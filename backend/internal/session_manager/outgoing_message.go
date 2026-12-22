@@ -7,6 +7,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 type nativeOutgoingStore interface {
@@ -134,6 +136,9 @@ func (m *Manager) initialMessageMetadata(ctx context.Context, cfg ports.SpawnCon
 }
 
 func (m *Manager) initialChatPrompt(ctx context.Context, cfg ports.SpawnConfig, target domain.SessionRecord, text string, queued bool) (string, error) {
+	if text != "" {
+		mirrorInitialAssignment(target)
+	}
 	metadata := m.initialMessageMetadata(ctx, cfg, target)
 	if launcher, ok := m.chat.(interface {
 		InitialChatPrompt(context.Context, domain.SessionID, string, *domain.MessageMetadata, bool) (string, error)
@@ -144,4 +149,10 @@ func (m *Manager) initialChatPrompt(ctx context.Context, cfg ports.SpawnConfig, 
 		return m.chat.QueueChatPrompt(ctx, target.ID, text)
 	}
 	return m.chat.StartChatTurn(ctx, target.ID, text)
+}
+
+func mirrorInitialAssignment(target domain.SessionRecord) {
+	if target.Kind == domain.KindWorker && target.TaskParentID == "" && target.TaskType.WithDefault() == domain.TaskImplementation {
+		shadow.Compare(workflow.Fact{}, "task.lead", workflow.Check{State: workflow.Ready})
+	}
 }
