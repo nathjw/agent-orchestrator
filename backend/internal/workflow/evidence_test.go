@@ -146,6 +146,22 @@ func TestGateAndHeadChange(t *testing.T) {
 	if merge.Subjects[0] != bHead || !slices.Equal(merge.Gates, []string{gate.Key}) {
 		t.Fatal(merge)
 	}
+	x = start(t, p, brief(), false)
+	gate = x.step(facts(a, "mergeEligible")).Effects[0]
+	unavailable := facts(a, "mergeEligible")
+	unavailable.Facts[0].Check = Check{State: Unknown, Reason: "unavailable"}
+	unavailable.Facts[0].Value = nil
+	x.expect(x.step(unavailable))
+	conflict := facts(a, "mergeEligible")
+	conflict.Facts[0].Value = ref("MergeTarget", "B")
+	conflict.Responses = []Response{x.gate(gate, "approve", "")}
+	d := x.step(conflict)
+	x.expect(d)
+	if len(d.Waits) != 1 || !strings.Contains(d.Waits[0].Reason, "conflicting occurrence") {
+		t.Fatal(d.Waits)
+	}
+	x.expect(x.step(facts(a, "mergeEligible")))
+
 }
 
 func TestStalePanel(t *testing.T) {

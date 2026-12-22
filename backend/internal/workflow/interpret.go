@@ -15,14 +15,34 @@ type invocation struct {
 	root, passive bool
 	forward       []string
 	event         *observation
+	waits         []Subject
 }
 type result struct {
 	value   any
 	end     string
 	pending bool
+	waits   []Subject
 }
 
 var waiting = result{pending: true}
+
+// Wait dependencies flow down a sequence and back out of calls, conditional
+// branches, rounds and joins. Never extend a slice shared with prior state.
+func unionSubjects(left, right []Subject) []Subject {
+	if len(right) == 0 {
+		return left
+	}
+	if len(left) == 0 {
+		return right
+	}
+	out := slices.Clone(left)
+	for _, s := range right {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
 
 func (f invocation) run(fn *program, inputs Record) result {
 	env := Record{"in": inputs, "ctx": f.State.Context}
@@ -38,21 +58,35 @@ func (f invocation) run(fn *program, inputs Record) result {
 			if _, done := f.State.Results[path]; done {
 				continue
 			}
+			if reason := f.State.Failures[path]; reason != "" {
+				f.wait(path, reason, obs.Key())
+				active = true
+				f.obligations = true
+				continue
+			}
 			if !obs.Check.OK() {
 				f.wait(path, obs.Check.Reason, obs.Key())
 				if obs.Check.State == Failed || obs.Check.State == Unknown {
 					active = true
 					f.obligations = true
 				}
-				continue
+				if !f.reserved[path] {
+					continue
+				}
 			}
 			local := maps.Clone(env)
 			local["event"] = obs.Value
 			handler := f
 			handler.event = obs
-			handler.passive = f.passive
 			res := handler.sequence(h.steps, path, local)
-			if res.pending || res.end != "" {
+			if res.end != "" {
+				// A rejected/exhausted child blocks this occurrence and its caller,
+				// while unrelated subscriptions remain live.
+				f.block(path, res.end)
+				active = true
+				continue
+			}
+			if res.pending {
 				active = true
 				continue
 			}
@@ -80,11 +114,12 @@ func (f invocation) sequence(steps []*node, path string, env Record) result {
 		if r.pending || r.end != "" {
 			return r
 		}
+		f.waits = r.waits
 		if n.id != "" {
 			env[n.id] = r.value
 		}
 	}
-	return result{}
+	return result{waits: f.waits}
 }
 
 func (f invocation) step(n *node, path string, env Record) (out result) {
@@ -99,20 +134,32 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	}()
 	s := &f.State
 	if v, done := s.Results[path]; done {
-		return result{value: v}
+		return result{value: v, waits: s.WaitSubjects[path]}
+	}
+	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] {
+		return waiting
 	}
 	if reason := s.Failures[path]; reason != "" {
 		f.wait(path, reason, "")
 		f.obligations = true
 		return waiting
 	}
-	if f.budget <= 0 {
+	// Independent candidates are guaranteed a dispatch slot. Bound their
+	// expansion before constructing more frames, input records and keys.
+	if f.budget <= 0 || f.budget <= f.independent && !f.reserved[path] {
 		f.Yield = true
 		return waiting
 	}
 	res := f.execute(n, path, env)
-	if res.pending || res.end != "" {
+	if res.pending {
 		return res
+	}
+	res.waits = unionSubjects(f.waits, res.waits)
+	if res.end != "" {
+		return res
+	}
+	if len(res.waits) > 0 {
+		s.WaitSubjects[path] = res.waits
 	}
 	if n.result != nil {
 		if err := checked(n.result, path, res.value); err != nil {
@@ -150,12 +197,13 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			if out.end != "" || out.pending {
 				return out
 			}
+			f.waits = out.waits
 			state = n.next.eval(local)
 			if err := checked(record(n.inputs.shape()), path+".next", state); err != nil {
 				return f.block(path, err.Error())
 			}
 		}
-		return result{}
+		return result{waits: f.waits}
 	case "transform":
 		return result{value: n.inputs.eval(env)}
 	case "call":
@@ -181,10 +229,12 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		values := []any{}
 		pending := false
 		var outcome string
+		var waits []Subject
 		for _, branch := range n.body {
 			child := f
 			child.passive = false
 			r := child.step(branch, path+"/"+branch.id, maps.Clone(env))
+			waits = unionSubjects(waits, r.waits)
 			pending = pending || r.pending
 			if outcome == "" {
 				outcome = r.end
@@ -194,15 +244,12 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		if pending {
 			return waiting
 		}
-		return result{value: values, end: outcome}
+		return result{value: values, end: outcome, waits: waits}
 	case "wait":
 		reason := "awaiting " + n.name
-		for _, obs := range f.observations {
-			if obs.Name != n.name {
-				continue
-			}
+		if obs, ok := f.waitFacts[n.name]; ok {
 			if obs.Check.OK() {
-				return result{value: obs.Value}
+				return result{value: obs.Value, waits: obs.Subjects}
 			}
 			reason = obs.Check.Reason
 		}
@@ -226,7 +273,10 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			return result{}
 		}
 		key := digest([]any{f.State.Run, path, n.name, v})
-		f.queue = append(f.queue, candidate{effect: Effect{Path: path, Key: key}, signal: &Signal{path, n.name, key, v}, gated: n.steady, sequence: f.observed()})
+		if len(f.waits) > 0 {
+			key = digest([]any{key, f.waits})
+		}
+		f.queue = append(f.queue, candidate{waits: f.waits, effect: Effect{Path: path, Key: key}, signal: &Signal{path, n.name, key, v}, gated: n.steady, sequence: f.observed()})
 		return waiting
 	default:
 		return f.external(n, path, env)
@@ -282,6 +332,9 @@ func (f invocation) external(n *node, path string, env Record) result {
 			return result{value: reply.Result}
 		}
 	}
+	if f.event != nil && !f.event.Check.OK() {
+		return waiting
+	}
 	inputs := n.inputs.eval(env)
 	if err := checked(record(n.inputs.shape()), path+".with", inputs); err != nil {
 		return f.block(path, err.Error())
@@ -298,6 +351,14 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 	}
 	e.Key = digest([]any{s.Run, path, n.kind, n.name, e.Attempt, e.Evidence})
+	if len(f.waits) > 0 {
+		e.Subjects = unionSubjects(e.Subjects, f.waits)
+		e.Key = digest([]any{e.Key, f.waits})
+		s.WaitSubjects[path] = f.waits
+	}
+	if !n.steady && e.Resource == "" {
+		f.independent++
+	}
 	f.queue = append(f.queue, candidate{effect: e, gated: n.steady, sequence: f.observed()})
 	return waiting
 }

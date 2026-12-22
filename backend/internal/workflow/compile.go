@@ -63,10 +63,11 @@ type compiler struct {
 type block struct {
 	*compiler
 	*schemas
-	fn       *program
-	event    string
-	weight   int
-	parallel bool
+	fn         *program
+	event      string
+	weight     int
+	parallel   bool
+	underWatch bool
 }
 
 // Compile takes a catalogue indexed by immutable workflow ID.
@@ -90,7 +91,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 		}
 		facts[name] = c.contracts.resolve("facts."+name, spec.Result, 0)
 	}
-	fn := c.compile(root, 1, false)
+	fn := c.compile(root, 1, false, false)
 	if r.RequiredAction != "" && !c.actions[r.RequiredAction] {
 		return plan, fmt.Errorf("steps: missing guarded action %s", r.RequiredAction)
 	}
@@ -102,7 +103,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 	return Plan{root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
 }
 
-func (c *compiler) compile(id string, weight int, parallel bool) *program {
+func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
 	d, err := Import(c.catalogue[id])
 	if err != nil {
 		panic(Diagnostic{id, "$", 0, err.Error()})
@@ -126,9 +127,14 @@ func (c *compiler) compile(id string, weight int, parallel bool) *program {
 	if v, ok := d.Fields["signals"]; ok {
 		fn.signals = s.fields("$.signals", v, 0)
 	}
-	b := block{c, s, fn, "", weight, parallel}
+	b := block{compiler: c, schemas: s, fn: fn, weight: weight, parallel: parallel, underWatch: underWatch}
 	env := scope{"in": record(fn.inputs), "ctx": record(scope{"assign": boolType, "source": c.base["Snapshot"]})}
 	if v, ok := d.Fields["watch"]; ok {
+		// Each occurrence creates a frame. A second subscription in that
+		// frame would multiply two unbounded occurrence sets.
+		if underWatch {
+			d.fail("$.watch", "nested watch expansion is unbounded")
+		}
 		seen := map[string]bool{}
 		for i, x := range d.array("$.watch", v) {
 			p := fmt.Sprintf("$.watch.%d", i)
@@ -151,6 +157,7 @@ func (c *compiler) compile(id string, weight int, parallel bool) *program {
 			local["event"] = c.contracts.resolve(p, fact.Result, 0)
 			h := b
 			h.event = event
+			h.underWatch = true
 			steps, _ := h.sequence(p+".steps", m["steps"], local)
 			fn.handlers = append(fn.handlers, handler{name, event, steps})
 		}
@@ -248,7 +255,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			}
 		case "lead":
 			b.writers++
-			if b.parallel || b.weight > 1 || b.writers > 1 || b.event != "" || n.result.kind != "Receipt" {
+			if b.parallel || b.weight > 1 || b.writers > 1 || b.underWatch || n.result.kind != "Receipt" {
 				b.fail(path, "conflicting writer or invalid acknowledgement")
 			}
 			n.resource = "lead"
@@ -296,7 +303,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		if b.stack[n.name] || len(b.stack) >= maxDepth || b.catalogue[n.name] == "" {
 			b.fail(path, "recursive, missing or too deep call "+n.name)
 		}
-		n.child = b.compile(n.name, b.weight, b.parallel)
+		n.child = b.compile(n.name, b.weight, b.parallel, b.underWatch)
 		n.inputs = b.bind(p+".with", m["with"], env, n.child.inputs)
 		n.result = record(n.child.outputs)
 		if f, ok := m["forward"]; ok {

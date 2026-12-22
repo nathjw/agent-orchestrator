@@ -58,6 +58,7 @@ type RecordedInput struct {
 type observation struct {
 	Fact
 	Sequence int64
+	HasValue bool
 }
 type RunState struct {
 	Run, Plan, Hold        string
@@ -70,6 +71,7 @@ type RunState struct {
 	Replies                map[string]Response
 	Attempts               map[string]int
 	Results                Record
+	WaitSubjects           map[string][]Subject
 	Failures               map[string]string
 	Outcome                string
 	Outputs                Record
@@ -100,7 +102,12 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 	if err := checked(record(scope{"assign": boolType, "source": source}), "ctx", context); err != nil {
 		return RunState{}, err
 	}
-	return RunState{Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout, Subjects: map[string]Subject{}, Facts: map[string]observation{}, Pending: map[string]Effect{}, Replies: map[string]Response{}, Attempts: map[string]int{}, Results: Record{}, Failures: map[string]string{}}, nil
+	return RunState{
+		Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout,
+		Subjects: map[string]Subject{}, Facts: map[string]observation{},
+		Pending: map[string]Effect{}, Replies: map[string]Response{}, Attempts: map[string]int{},
+		Results: Record{}, WaitSubjects: map[string][]Subject{}, Failures: map[string]string{},
+	}, nil
 }
 
 func (s RunState) clone() RunState {
@@ -110,6 +117,7 @@ func (s RunState) clone() RunState {
 	s.Replies = maps.Clone(s.Replies)
 	s.Attempts = maps.Clone(s.Attempts)
 	s.Results = maps.Clone(s.Results)
+	s.WaitSubjects = maps.Clone(s.WaitSubjects)
 	s.Failures = maps.Clone(s.Failures)
 	return s
 }
@@ -119,12 +127,16 @@ type candidate struct {
 	gated    bool
 	sequence int64
 	signal   *Signal
+	waits    []Subject
 }
 type round struct {
 	Decision
 	plan         Plan
 	queue        []candidate
+	reserved     map[string]bool
 	observations []observation
+	waitFacts    map[string]observation
+	independent  int
 	obligations  bool
 	budget       int
 }
@@ -184,12 +196,32 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 		r.wait("$", s.Hold, "")
 		return r.Decision
 	}
+	// Keep blocked handler traversal limited to previously admitted paths.
+	r.reserved = map[string]bool{}
+	for path := range s.Pending {
+		for path != "" && !r.reserved[path] {
+			r.reserved[path] = true
+			i := strings.LastIndexByte(path, '/')
+			if i < 0 {
+				break
+			}
+			path = path[:i]
+		}
+	}
 	for _, f := range s.Facts {
 		r.observations = append(r.observations, f)
 	}
 	slices.SortFunc(r.observations, func(a, b observation) int {
 		return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(canonical(a.Subjects), canonical(b.Subjects)), cmp.Compare(a.Key(), b.Key()))
 	})
+	// A handler can call a finite workflow containing waits. Index each
+	// wait once instead of scanning all observations per invocation.
+	r.waitFacts = map[string]observation{}
+	for _, obs := range r.observations {
+		if !r.waitFacts[obs.Name].Check.OK() {
+			r.waitFacts[obs.Name] = obs
+		}
+	}
 	frame := invocation{round: &r, path: "$", root: true, passive: true}
 	out := frame.run(p.root, s.Inputs)
 	r.dispatch()
@@ -220,6 +252,17 @@ func (r *round) observe(in RecordedInput) error {
 			r.change("$", "superseded", k)
 		}
 	}
+	// Invalidate the entire cached continuation, including enclosing
+	// calls and joins, before matching any reply on this wake.
+	for _, path := range keys(s.WaitSubjects) {
+		if !r.current(s.WaitSubjects[path]) {
+			delete(s.WaitSubjects, path)
+			delete(s.Results, path)
+			delete(s.Attempts, path)
+			delete(s.Failures, path)
+			r.change(path, "wait_superseded", "")
+		}
+	}
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
 		if !r.current(e.Subjects) {
@@ -248,10 +291,16 @@ func (r *round) observe(in RecordedInput) error {
 			}
 		}
 		k := f.Key()
-		if prev, ok := s.Facts[k]; ok && prev.Check.OK() && f.Check.OK() && canonical(prev.Value) != canonical(f.Value) {
+		prev := s.Facts[k]
+		// Availability may fluctuate. An occurrence's evidence is immutable,
+		// even across an unavailable observation with no payload.
+		if !f.Check.OK() {
+			f.Value = prev.Value
+		}
+		if prev.HasValue && f.Check.OK() && canonical(prev.Value) != canonical(f.Value) {
 			return fmt.Errorf("facts.%s: conflicting occurrence", f.Name)
 		}
-		s.Facts[k] = observation{f, in.Sequence}
+		s.Facts[k] = observation{Fact: f, Sequence: in.Sequence, HasValue: prev.HasValue || f.Check.OK()}
 	}
 	for _, reply := range in.Responses {
 		if reply.Key == "" || reply.Received > in.Now || reply.Received < 0 {
@@ -301,6 +350,9 @@ func (r *round) dispatch() {
 			r.budget--
 			r.Signals = append(r.Signals, *c.signal)
 			s.Results[e.Path] = true
+			if len(c.waits) > 0 {
+				s.WaitSubjects[e.Path] = c.waits
+			}
 			r.change(e.Path, "emitted", e.Key)
 			r.Yield = true
 			continue

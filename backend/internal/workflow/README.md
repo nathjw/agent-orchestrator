@@ -43,6 +43,21 @@ copy. The fragment alone is not a workflow.
    held snapshot and `Stop` for terminal fences. The coordinator must recheck
    admission immediately before dispatch and reconcile prior accepted work.
 
+## Handler and wait boundaries
+
+A watch can call a workflow with steps, including waits and human decisions.
+The compiler rejects lead assignments and nested subscriptions anywhere in
+that call tree. Each would multiply work across unbounded event occurrences.
+A child returning a non-success records a failure at the handler path. It
+blocks successful completion while other subscriptions stay live.
+
+Persist the last ready value for each occurrence even while its check is
+unavailable. An unavailable check prevents new effects while existing
+reservations can still settle or time out. A different payload requires a new
+occurrence or subject revision. Persist `RunState.WaitSubjects` alongside
+results and attempts. A changed subject invalidates the wait, cached dependent
+steps and pending gates before any response can advance the continuation.
+
 ## Adapter boundary
 
 `SimulationRegistry()` supplies fake roles, capabilities and evidence contracts.
