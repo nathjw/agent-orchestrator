@@ -31,6 +31,8 @@ func (f Fact) Key() string {
 
 type Effect struct {
 	Key, Path, Kind, Name, Session, Prompt, Resource string
+	Final, Guarded                                   bool
+	Occurrence                                       string
 	Attempt                                          int
 	Evidence                                         string
 	Gates                                            []string
@@ -51,35 +53,54 @@ type Response struct {
 type RecordedInput struct {
 	Sequence, Now int64
 	Stop, Hold    string
-	Subjects      []Subject
-	Facts         []Fact
-	Responses     []Response
+	// A policy or admission change requires newly observed settlement evidence.
+	RefreshSettlement bool
+	// A closed invocation can only recheck a previously emitted proof.
+	RecheckOffer bool
+	Subjects     []Subject
+	Facts        []Fact
+	Responses    []Response
 }
 type observation struct {
 	Fact
 	Sequence int64
 	HasValue bool
 }
+
+// Subscription is scoped to one invocation and handler. Exit freezes
+// admission while previously observed occurrences finish.
+type Subscription struct {
+	Baseline, Cursor, Exit int64
+	ParentWaits            []Subject
+}
 type RunState struct {
+	Watches                map[string]Subscription
+	Frames                 map[string]Record
 	Run, Plan, Hold        string
 	Inputs, Context        Record
 	Timeout                int64
 	Sequence, Now, Barrier int64
-	Subjects               map[string]Subject
-	Facts                  map[string]observation
-	Pending                map[string]Effect
-	Replies                map[string]Response
-	Attempts               map[string]int
-	Results                Record
-	WaitSubjects           map[string][]Subject
-	Failures               map[string]string
-	Outcome                string
-	Outputs                Record
+	// A final receipt fences new guarded actions but does not revoke an
+	// already emitted offer whose underlying evidence remains current.
+	OfferBarrier int64
+	Subjects     map[string]Subject
+	Facts        map[string]observation
+	Pending      map[string]Effect
+	Replies      map[string]Response
+	Attempts     map[string]int
+	Results      Record
+	WaitSubjects map[string][]Subject
+	Failures     map[string]string
+	Outcome      string
+	Outputs      Record
 }
 type Transition struct{ Path, Reason, Key string }
 type Signal struct {
 	Path, Name, Key string
 	Value           any
+	Occurrence      string
+	Subjects        []Subject
+	Sequence        int64
 }
 type Decision struct {
 	State       RunState
@@ -89,6 +110,7 @@ type Decision struct {
 	Late        []Response
 	Waits       []Transition
 	Yield       bool
+	Obligations bool
 }
 
 func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState, error) {
@@ -103,7 +125,7 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 		return RunState{}, err
 	}
 	return RunState{
-		Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout,
+		Watches: map[string]Subscription{}, Frames: map[string]Record{}, Run: run, Plan: p.hash, Inputs: inputs, Context: context, Timeout: timeout,
 		Subjects: map[string]Subject{}, Facts: map[string]observation{},
 		Pending: map[string]Effect{}, Replies: map[string]Response{}, Attempts: map[string]int{},
 		Results: Record{}, WaitSubjects: map[string][]Subject{}, Failures: map[string]string{},
@@ -111,6 +133,8 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 }
 
 func (s RunState) clone() RunState {
+	s.Watches = maps.Clone(s.Watches)
+	s.Frames = maps.Clone(s.Frames)
 	s.Subjects = maps.Clone(s.Subjects)
 	s.Facts = maps.Clone(s.Facts)
 	s.Pending = maps.Clone(s.Pending)
@@ -177,7 +201,13 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 // state are immutable. A yielded continuation uses the same sequence and clock.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	r := round{Decision: Decision{State: state}, plan: p, budget: 64}
-	if state.Outcome != "" {
+	if in.RecheckOffer {
+		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
+			in.Hold != "" || in.Stop != "" || !r.current(in.Subjects) || !state.Facts[in.Facts[0].Key()].HasValue {
+			r.wait("$", "invalid_offer_recheck", "")
+			return r.Decision
+		}
+	} else if state.Outcome != "" {
 		r.Late = slices.Clone(in.Responses)
 		return r.Decision
 	}
@@ -205,9 +235,19 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 		s.Sequence = in.Sequence
 		s.Now = in.Now
 		s.Hold = in.Hold
+		if in.RefreshSettlement {
+			s.Barrier = in.Sequence - 1
+			s.OfferBarrier = s.Barrier
+		}
 		if err := r.observe(in); err != nil {
 			return Decision{State: state, Waits: []Transition{{Path: "$", Reason: err.Error()}}}
 		}
+	}
+	if in.RecheckOffer {
+		// observe checked the immutable occurrence and its typed payload.
+		// Never run steps or reopen subscriptions after the return.
+		r.change("$", "offer_rechecked", in.Facts[0].Key())
+		return r.Decision
 	}
 	if s.Hold != "" {
 		r.wait("$", s.Hold, "")
@@ -234,6 +274,7 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	frame := invocation{round: &r, path: "$", root: true, passive: true}
 	out := frame.run(p.root, s.Inputs)
 	r.dispatch()
+	r.Obligations = r.obligations || r.Yield
 	if out.end != "" && len(s.Pending) == 0 && len(r.queue) == 0 && !r.Yield {
 		s.Outcome = out.end
 		if out.end == "success" {

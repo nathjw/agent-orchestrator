@@ -504,6 +504,19 @@ func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID
 // UpdateWorkQueueItem changes workflow facts with a revision fence; late writers
 // cannot reset a completed/cancelled assignment or rewrite its saved brief.
 func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
+	return s.updateWorkQueueItem(ctx, item, "")
+}
+
+// DeliverWorkflowOffer commits a revalidated queue decision and its receipt
+// together. The queue owns selection of the current proof.
+func (s *Store) DeliverWorkflowOffer(ctx context.Context, item domain.WorkQueueItem, key string) error {
+	if key == "" || item.State != "completed" || item.Outcome != "completed" || item.CancelRequested {
+		return domain.ErrWorkQueueConflict
+	}
+	return s.updateWorkQueueItem(ctx, item, key)
+}
+
+func (s *Store) updateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem, key string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	params := gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)}
@@ -513,6 +526,23 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 	}
 	return s.inTx(ctx, "update queue workflow", func(q *gen.Queries) error {
 		if item.Outcome == "completed" {
+			owned, err := q.QueueWorkflowOwned(ctx, item.ID)
+			if err != nil {
+				return err
+			}
+			if owned || key != "" {
+				current, err := q.GetWorkQueueItem(ctx, item.ID)
+				if err != nil {
+					return err
+				}
+				if key == "" || current.LeadSessionID != string(item.LeadSessionID) || current.PRCycle != item.PRCycle {
+					return domain.ErrWorkQueueConflict
+				}
+				n, err := q.ConsumeWorkflowOffer(ctx, gen.ConsumeWorkflowOfferParams{Item: item.ID, SignalKey: key, Receipt: fmt.Sprintf("%s/%d/%d", item.ID, item.PRCycle, item.Revision)})
+				if err := queueChanged(n, err); err != nil {
+					return err
+				}
+			}
 			held, err := q.QueueBudgetBlocked(ctx, item.ID)
 			if err != nil {
 				return err

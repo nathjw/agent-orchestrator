@@ -20,7 +20,7 @@ type Registry struct {
 type FactSpec struct {
 	Version                                           int
 	Result, Subject, Occurrence, Admission, Exclusive string
-	Barrier                                           bool
+	Barrier, Passive                                  bool
 }
 type Action struct {
 	Producers                                                             map[string]string
@@ -73,7 +73,7 @@ func SimulationRegistry() Registry {
 		{"taskCompleted", "Settlement", "epoch", "shutdown", "", "", ""},
 	} {
 		event := "ao." + row.event
-		f := FactSpec{Version: 1, Result: row.result, Subject: row.subject, Occurrence: row.key, Admission: event, Barrier: row.result == "ReadyProof" || row.result == "MergeProof"}
+		f := FactSpec{Version: 1, Result: row.result, Subject: row.subject, Occurrence: row.key, Admission: event, Passive: row.result == "Settlement", Barrier: row.result == "ReadyProof" || row.result == "MergeProof"}
 		if row.resource == "review" {
 			f.Exclusive = "review"
 		}

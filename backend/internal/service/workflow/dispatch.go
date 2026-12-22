@@ -1,0 +1,373 @@
+package workflow
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+)
+
+func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
+	if r.Item == "" {
+		return nil
+	}
+	i, err := q.GetWorkQueueItem(ctx, r.Item)
+	if err != nil {
+		return err
+	}
+	if i.CancelRequested || i.LeadSessionID != r.Root || i.PRCycle != r.Cycle {
+		return ErrStale
+	}
+	if i.State == "completed" && i.Outcome == "completed" {
+		return nil
+	}
+	queue, err := q.GetProjectWorkQueue(ctx, i.ProjectID)
+	if err != nil {
+		return err
+	}
+	if i.State != "in_progress" || i.Phase != "running" || i.Revision != r.ItemRevision || !queue.Running || queue.Generation != r.Generation {
+		return ErrStale
+	}
+	return nil
+}
+
+// Use the same current guard for dispatch and the lifecycle exemption.
+func guardReady(s flow.RunState, e flow.Effect) bool {
+	if e.Occurrence == "" {
+		return true
+	}
+	obs := s.Facts[e.Occurrence]
+	return obs.Check.OK() && (!e.Guarded || obs.Sequence > s.Barrier)
+}
+
+func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
+	if !r.Active || r.Continuation || s.Hold != "" || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
+		return ErrStale
+	}
+	if !guardReady(s, e) {
+		return ErrStale
+	}
+	for _, sub := range e.Subjects {
+		if s.Subjects[sub.Scope] != sub {
+			return ErrStale
+		}
+	}
+	if err := store.AdmitWorkflow(ctx, q, domain.SessionID(r.Root)); err != nil {
+		return err
+	}
+	if err := admitQueue(ctx, q, r); err != nil {
+		return err
+	}
+	return seal(ctx, q, r, nil, e.Inputs)
+}
+
+type Claim struct {
+	Run
+	Version
+	Effect     flow.Effect
+	Generation int64
+	Reconcile  bool
+}
+type Result struct {
+	Value       any
+	Issued      *flow.Ref
+	Pins        []Pin
+	Failure     string
+	NotAccepted bool
+	Unknown     bool
+}
+
+// Adapter is a fake receiver in this increment. Admit is a pure veto under
+// the mutation gate. Inspect must query by the original key, never resubmit.
+type Adapter interface {
+	Admit(Claim) error
+	Execute(context.Context, Claim) Result
+	Inspect(context.Context, Claim) Result
+}
+
+const lease = 30 * time.Second
+
+func request(cmd gen.WorkflowCommand) (flow.Effect, error) {
+	var e flow.Effect
+	if hash(cmd.Request) != cmd.RequestHash {
+		return e, errors.New("workflow request hash mismatch")
+	}
+	if err := decode(cmd.Request, &e); err != nil {
+		return e, err
+	}
+	restore(e.Inputs)
+	if e.Key != cmd.EffectKey || e.Path != cmd.Path {
+		return e, ErrStale
+	}
+	return e, nil
+}
+
+func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim, bool, error) {
+	var claim Claim
+	err := c.Store.WorkflowWrite(ctx, id.Root, func(q *gen.Queries) error {
+		r, err := q.GetWorkflowRun(ctx, id.ID)
+		if err != nil {
+			return err
+		}
+		if r.Root != string(id.Root) {
+			return ErrStale
+		}
+		cmds, err := q.OpenWorkflowCommands(ctx, id.ID)
+		if err != nil {
+			return err
+		}
+		now := c.now()
+		for _, cmd := range cmds {
+			check := (cmd.Status == "claimed" || cmd.Status == "checking") && cmd.Expires <= now
+			if !check && cmd.Status != "pending" {
+				continue
+			}
+			e, err := request(cmd)
+			if err != nil {
+				return err
+			}
+			candidate := Claim{Run: id, Version: version(r), Effect: e, Generation: cmd.Generation + 1, Reconcile: check}
+			status := "checking"
+			if !check {
+				status = "claimed"
+				if _, err = current(ctx, q, id); err != nil {
+					return err
+				}
+				if _, err = plan(ctx, q, r.Snapshot); err != nil {
+					return err
+				}
+				s, err := checkpoint(r)
+				if err != nil {
+					return err
+				}
+				if err = allowed(ctx, q, r, s, e, now); err != nil {
+					if errors.Is(err, ErrStale) {
+						continue
+					}
+					return err
+				}
+				// An exclusive request may have been reserved just before a
+				// new obligation arrived. Require another current observation
+				// after any intervening receipt.
+				if e.Guarded && (r.Blocked || len(cmds) != 1) {
+					continue
+				}
+				if err = adapter.Admit(candidate); err != nil {
+					continue
+				}
+			}
+			_, err = q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: e.Key, Status: cmd.Status, Generation: cmd.Generation, NextStatus: status, Expires: now + lease.Milliseconds()})
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			claim = candidate
+			return nil
+		}
+		return nil
+	})
+	return claim, claim.Generation != 0 && err == nil, err
+}
+
+// DispatchOne admits exactly one operation. No physical lock spans receiver
+// I/O. Losing the receipt transaction leaves a reconciliation-only claim.
+func (c *Coordinator) DispatchOne(ctx context.Context, id Run, a Adapter) (bool, error) {
+	claim, ok, err := c.claim(ctx, id, a)
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, c.perform(ctx, claim, a)
+}
+
+func (c *Coordinator) perform(ctx context.Context, claim Claim, a Adapter) error {
+	var result Result
+	if claim.Reconcile {
+		result = a.Inspect(ctx, claim)
+	} else {
+		result = a.Execute(ctx, claim)
+	}
+	return c.finish(ctx, claim, result)
+}
+
+// Reconcile asks for new evidence for an unresolved receipt. Compare the
+// inspection generation again at commit. Never call Execute on this path.
+func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapter) error {
+	var claim Claim
+	err := c.Store.WorkflowWrite(ctx, id.Root, func(q *gen.Queries) error {
+		cmd, err := q.WorkflowCommand(ctx, key)
+		if err != nil {
+			return err
+		}
+		r, err := q.GetWorkflowRun(ctx, id.ID)
+		if err != nil {
+			return err
+		}
+		if cmd.RunID != id.ID || r.Root != string(id.Root) || cmd.Status != "inspection" {
+			return ErrStale
+		}
+		e, err := request(cmd)
+		if err != nil {
+			return err
+		}
+		claim = Claim{Run: id, Version: version(r), Effect: e, Generation: cmd.Generation, Reconcile: true}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return c.finish(ctx, claim, a.Inspect(ctx, claim))
+}
+
+func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) error {
+	return c.Store.WorkflowWrite(ctx, claim.Root, func(q *gen.Queries) error {
+		cmd, err := q.WorkflowCommand(ctx, claim.Effect.Key)
+		if err != nil {
+			return err
+		}
+		if cmd.RunID != claim.ID || cmd.Generation != claim.Generation || cmd.Status != "claimed" && cmd.Status != "checking" && cmd.Status != "inspection" {
+			return ErrStale
+		}
+		r, err := q.GetWorkflowRun(ctx, claim.ID)
+		if err != nil {
+			return err
+		}
+		if r.Root != string(claim.Root) {
+			return ErrStale
+		}
+		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted}
+		if result.Unknown || result.NotAccepted && result.Failure == "" {
+			status := "inspection"
+			if cmd.Status == "claimed" {
+				status = "claimed"
+			}
+			return settle(ctx, q, cmd, status, "", reply)
+		}
+		if err = settle(ctx, q, cmd, "settled", "", reply); err != nil {
+			return err
+		}
+		_, err = current(ctx, q, claim.Run)
+		if errors.Is(err, ErrStale) || !r.Active {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		s, err := checkpoint(r)
+		if err != nil {
+			return err
+		}
+		p, err := plan(ctx, q, r.Snapshot)
+		if err != nil {
+			return err
+		}
+		return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold, Pins: result.Pins}, "receipt/"+reply.Key, []flow.Response{reply})
+	})
+}
+
+func settle(ctx context.Context, q *gen.Queries, cmd gen.WorkflowCommand, status, decision string, reply flow.Response) error {
+	b, err := encode(reply)
+	if err != nil {
+		return err
+	}
+	n, err := q.SettleWorkflowCommand(ctx, gen.SettleWorkflowCommandParams{EffectKey: cmd.EffectKey, Status: cmd.Status, Generation: cmd.Generation, NextStatus: status, Receipt: b, DecisionID: sql.NullString{String: decision, Valid: decision != ""}})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrStale
+	}
+	return nil
+}
+
+type Decision struct {
+	Key, RequestID, Evidence, Choice, Notes string
+	Revision                                int64
+}
+
+func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
+	if c.Human == nil || d.RequestID == "" {
+		return ErrStale
+	}
+	actor, err := c.Human(ctx, id)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(actor) == "" {
+		return ErrStale
+	}
+	return c.Store.WorkflowWrite(ctx, id.Root, func(q *gen.Queries) error {
+		r, err := current(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		cmd, err := q.WorkflowCommand(ctx, d.Key)
+		if err != nil {
+			return err
+		}
+		if cmd.RunID != id.ID || cmd.Revision != d.Revision {
+			return ErrStale
+		}
+		e, err := request(cmd)
+		if err != nil {
+			return err
+		}
+		if e.Kind != "human" || d.Evidence != e.Evidence || !slices.Contains(e.Choices, d.Choice) || slices.Contains(e.RequireNotes, d.Choice) && strings.TrimSpace(d.Notes) == "" {
+			return ErrStale
+		}
+		value := flow.Ref{Kind: "Decision", ID: e.Key, Fields: flow.Record{"choice": d.Choice, "notes": d.Notes, "actor": actor, "evidence": d.Evidence}}
+		if cmd.Status == "settled" {
+			var old flow.Response
+			if err = decode(cmd.Receipt, &old); err != nil {
+				return err
+			}
+			ref, ok := old.Result.(flow.Ref)
+			if !ok || cmd.DecisionID.String != d.RequestID || ref.Fields["actor"] != actor || ref.Fields["choice"] != d.Choice || ref.Fields["notes"] != d.Notes {
+				return ErrStale
+			}
+			return nil
+		}
+		if cmd.Status != "gate" {
+			return ErrStale
+		}
+		s, err := checkpoint(r)
+		if err != nil {
+			return err
+		}
+		if err = allowed(ctx, q, r, s, e, c.now()); err != nil {
+			return err
+		}
+		p, err := plan(ctx, q, r.Snapshot)
+		if err != nil {
+			return err
+		}
+		reply := flow.Response{Key: e.Key, Received: c.now(), Result: value}
+		if err = settle(ctx, q, cmd, "settled", d.RequestID, reply); err != nil {
+			return err
+		}
+		if err = c.observe(ctx, q, r, s, p, Observation{}, "decision/"+d.RequestID, []flow.Response{reply}); err != nil {
+			return err
+		}
+		next, err := q.GetWorkflowRun(ctx, id.ID)
+		if err != nil {
+			return err
+		}
+		state, err := checkpoint(next)
+		if err != nil {
+			return err
+		}
+		if state.Pending[e.Path].Key == e.Key {
+			return fmt.Errorf("invalid decision for %s", e.Path)
+		}
+		return nil
+	})
+}

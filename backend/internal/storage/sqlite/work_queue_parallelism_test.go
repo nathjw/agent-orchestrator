@@ -28,7 +28,8 @@ func TestWorkQueueParallelismUpgradeDefaultsAndRollback(t *testing.T) {
 	forkExec(t, db, `DELETE FROM change_log`)
 	forkExec(t, db, `UPDATE work_queue_lanes SET max_concurrency=7 WHERE id='lane'`)
 	forkCount(t, db, `SELECT COUNT(*) FROM change_log WHERE project_id='p' AND json_extract(payload,'$.laneId')='lane' AND json_extract(payload,'$.workQueueChanged')=TRUE`, 1)
-	if err := goose.Down(db, "migrations"); err != nil {
+	// Roll back through queue parallelism even when newer migrations exist.
+	if err := goose.DownTo(db, "migrations", 20261222000342654); err != nil {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_table_info('work_queue_lanes') WHERE name='max_concurrency'`, 0)

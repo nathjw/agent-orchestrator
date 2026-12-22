@@ -141,6 +141,11 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		if _, err = domain.PlanTaskTransition(taskWorkflowFromRow(row), command); err != nil {
 			return err
 		}
+		if command == domain.TaskComplete || command == domain.TaskArchive {
+			if err := checkWorkflowClosure(ctx, q, row.TaskID, requestID); err != nil {
+				return err
+			}
+		}
 		if reason == "review_merged" {
 			if err := validateReviewArchive(ctx, q, domain.SessionID(row.TaskID)); err != nil {
 				return err
@@ -307,6 +312,7 @@ func (s *Store) ConfirmTaskMemberStopped(ctx context.Context, member domain.Task
 func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int64, now time.Time) (domain.TaskWorkflow, error) {
 	var result domain.TaskWorkflow
 	var blocked bool
+	var staleClosure bool
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
 		if op.Phase != string(domain.TaskOperationCommitting) {
 			return errors.New("task operation is not committing")
@@ -343,6 +349,18 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 					ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationFailed),
 					Error: domain.ErrTaskCostLimitReached.Error(), UpdatedAt: now,
 				})
+				return err
+			}
+		}
+		if op.Command == string(domain.TaskComplete) || op.Command == string(domain.TaskArchive) {
+			if err := checkWorkflowClosure(ctx, q, row.TaskID, op.RequestID); err != nil {
+				if !errors.Is(err, domain.ErrTaskUnsettled) {
+					return err
+				}
+				// Any required stops have been confirmed. Release the stale
+				// operation so the newly admitted work can actually run.
+				staleClosure = true
+				_, err = q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationFailed), Error: err.Error(), UpdatedAt: now})
 				return err
 			}
 		}
@@ -435,6 +453,9 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		}
 		return reviewWorkflow(ctx, q, &result)
 	})
+	if err == nil && staleClosure {
+		return result, domain.ErrTaskChanged
+	}
 	if err == nil && blocked {
 		return result, domain.ErrTaskCostLimitReached
 	}
@@ -523,6 +544,11 @@ func (s *Store) ListTaskCompletionCandidates(ctx context.Context) ([]domain.Sess
 			return nil, err
 		}
 		if accepted {
+			if err := checkWorkflowClosure(ctx, s.qr, id, ""); errors.Is(err, domain.ErrTaskUnsettled) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
 			result = append(result, domain.SessionID(id))
 		}
 	}

@@ -239,8 +239,18 @@ steps:
   - end: {}
 `
 	p := compileFixture(t, watcher, src)
-	for _, choice := range []string{"approve", "reject"} {
-		t.Run(choice, func(t *testing.T) {
+	for _, tc := range []struct {
+		choice           string
+		replaceAttention bool
+	}{
+		{"approve", false}, {"reject", false}, {"approve", true},
+	} {
+		choice := tc.choice
+		name := choice
+		if tc.replaceAttention {
+			name += "/new attention"
+		}
+		t.Run(name, func(t *testing.T) {
 			x := start(t, p, Record{}, false)
 			x.expect(x.step(facts(Subject{"queue", 1, "request"}, "queueAttention")))
 			first := x.expect(x.step(facts(a, "prOpened")), "Verify")[0]
@@ -249,7 +259,15 @@ steps:
 				t.Fatal(x.s.Failures)
 			}
 			x.expect(x.send())
-			next := x.expect(x.step(facts(bHead, "prOpened")), "Verify")[0]
+			in := facts(bHead, "prOpened")
+			if tc.replaceAttention {
+				// The new invocation immediately reaches end, but must still
+				// admit attention arriving alongside the replacement head.
+				attention := facts(Subject{"queue", 2, "replacement"}, "queueAttention")
+				in.Subjects = append(in.Subjects, attention.Subjects...)
+				in.Facts = append(in.Facts, attention.Facts...)
+			}
+			next := x.expect(x.step(in), "Verify")[0]
 			if first.Key == next.Key || next.Inputs["head"].(Ref).ID != "B-ao.prOpened" || len(x.s.Failures) != 0 {
 				t.Fatal(next, x.s.Failures)
 			}

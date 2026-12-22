@@ -1,6 +1,6 @@
 # Workflow simulation
 
-Increment 02 adds an in-memory interpreter. Live tasks still use the existing
+The pure interpreter runs in memory. See the [SQLite recovery harness](../service/workflow/README.md) for durable simulation. Live tasks still use the existing
 selectors. The embedded `Implementation` source and the four documents under
 `testdata` use the same compiler. `catalogue` in `simulation_test.go` replaces
 the review handler with `replacement.yaml` and makes the plan required in a

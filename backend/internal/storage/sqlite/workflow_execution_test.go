@@ -1,0 +1,34 @@
+package sqlite
+
+import (
+	"testing"
+
+	"github.com/pressly/goose/v3"
+)
+
+func TestWorkflowExecutionUpgradeAndTriggers(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "existing", "codex", 1)
+	for range 2 {
+		if err := goose.Up(db, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forkSession(t, db, "new", "codex", 2)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_owners WHERE executor='legacy' AND run_id=''`, 2)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('digest','graph')`)
+	if _, err := db.Exec("UPDATE workflow_snapshots SET graph='changed'"); err == nil {
+		t.Fatal("snapshot editable")
+	}
+	const insert = `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
+ VALUES(?,'existing',1,'simulation','digest',1,'',0,0,0,'','',X'01')`
+	forkExec(t, db, insert, "run")
+	if _, err := db.Exec(insert, "second"); err == nil {
+		t.Fatal("second owner allowed")
+	}
+	forkExec(t, db, `UPDATE workflow_runs SET revision=1`)
+	forkCount(t, db, `SELECT COUNT(*) FROM change_log WHERE session_id='existing' AND json_extract(payload,'$.workflowRun')='run'`, 1)
+	forkExec(t, db, `UPDATE task_workflows SET epoch=epoch+1 WHERE task_id='existing'`)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_runs WHERE active=1`, 0)
+}
