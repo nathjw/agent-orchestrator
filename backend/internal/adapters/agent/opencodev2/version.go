@@ -154,13 +154,15 @@ func binaryCandidates(ctx context.Context, managedBinDir string) ([]string, erro
 		names = []string{"opencode.cmd", "opencode.exe", "opencode"}
 	}
 	for _, name := range names {
-		if path, err := exec.LookPath(name); err == nil {
+		if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
 			add(path)
 			break
 		}
 	}
+	// Keep the fallback scan from reintroducing a checkout-local executable
+	// rejected by LookPath with exec.ErrDot.
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		for _, name := range names {

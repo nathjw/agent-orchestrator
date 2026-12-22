@@ -168,6 +168,28 @@ func TestResolveBinaryPicksMatchingBinaryFromSeveralOnPath(t *testing.T) {
 		t.Fatalf("resolved (%q, %v), want %q", got, err, want)
 	}
 }
+
+func TestResolveVersionSkipsRelativePathEntry(t *testing.T) {
+	installed := versionBinary(t, "echo 2.1.0\n")
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("bin", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local := "#!/bin/sh\n: > probed\necho 2.0.0\n"
+	if err := os.WriteFile(filepath.Join("bin", "opencode"), []byte(local), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "./bin"+string(os.PathListSeparator)+filepath.Dir(installed))
+
+	path, version, err := ResolveVersion(t.Context(), "")
+	if _, statErr := os.Stat("probed"); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("relative PATH candidate was probed or marker check failed: %v", statErr)
+	}
+	if err != nil || path != installed || version != "2.1.0" {
+		t.Fatalf("ResolveVersion = %q, %q, %v; want %q, 2.1.0", path, version, err, installed)
+	}
+}
+
 func TestResolveBinaryPrefersMismatchOverEarlierProbeFailure(t *testing.T) {
 	isolateVersionResolver(t)
 	if runtime.GOOS == "windows" {
