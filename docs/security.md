@@ -31,7 +31,8 @@ the saved connection through a link.
 
 Only the packaged client launched from the active managed release can update
 itself. Electron main reads the installer receipt, queries the fixed GitHub
-release API over HTTPS and verifies the feed, sidecars, archive and embedded
+release API over HTTPS, requires an immutable release and matches the feed and archive
+digests against GitHub. It verifies the sidecars and embedded
 identity. Public installs use anonymous requests. For private installs only
 the main process requests a github.com credential from GitHub CLI's OS keyring.
 It never sends the credential on redirects, stores it, or exposes it to the UI.

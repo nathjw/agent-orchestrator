@@ -24,8 +24,9 @@ const assets = new Map(["ao-client.json", stem + ".manifest.json", archive + ".s
 const encoded = (data: unknown) => Buffer.from(JSON.stringify(data));
 const release = parseFeed(encoded(feed), tag, target, assets)!;
 const api = "https://api.github.com/repos/nathjw/agent-orchestrator/releases";
-const row = (id: number, tag_name: string) => ({ id, tag_name, prerelease: false, draft: false });
-const files = [...assets].map(([name, id]) => ({ id, name, state: "uploaded" }));
+const row = (id: number, tag_name: string) => ({ id, tag_name, prerelease: false, draft: false, immutable: true });
+const feedDigest = (data: unknown) => "sha256:" + createHash("sha256").update(encoded(data)).digest("hex");
+const files = [...assets].map(([name, id]) => ({ id, name, state: "uploaded", digest: id === 1 ? feedDigest(feed) : "sha256:" + sha256 }));
 let scratch: string;
 let install: Installation;
 let routes: Record<string, unknown>;
@@ -49,6 +50,7 @@ beforeEach(async () => {
 		"/3/assets?per_page=100&page=1": files,
 		"/assets/1": feed, "/assets/2": manifest, "/assets/3": sha256 + "  " + archive + "\n", "/assets/4": content,
 	};
+	(routes["/6/assets?per_page=100&page=1"] as typeof files)[0].digest = feedDigest(routes["/assets/11"]);
 	vi.stubGlobal("fetch", get);
 	vi.spyOn(native, "githubToken").mockResolvedValue("synthetic");
 });
@@ -71,6 +73,16 @@ it("chooses the highest compatible stable release anonymously, regardless of ord
 	expect(compareStable(tag, "v2.0.0-rc.2")).toBe(-1);
 	expect(await resolveRelease("public", target, "v3.0.0")).toBeUndefined();
 	await expect(stage({ ...install, current: tag }, release, scratch, vi.fn())).rejects.toThrow();
+});
+
+it("ignores mutable releases and rejects mismatched GitHub feed and archive digests", async () => {
+	routes["?per_page=100&page=1"] = [{ ...row(3, tag), immutable: false }];
+	expect(await resolveRelease("public", target, "v1.9.0")).toBeUndefined();
+	routes["?per_page=100&page=1"] = [row(3, tag)];
+	for (const id of [1, 4]) {
+		routes["/3/assets?per_page=100&page=1"] = files.map(f => f.id === id ? { ...f, digest: null } : f);
+		await expect(resolveRelease("public", target, "v1.9.0")).rejects.toThrow();
+	}
 });
 
 it.each([401, 403, 404, 429])("classifies public GitHub access failure %i without exposing the response", async status => {

@@ -114,8 +114,12 @@ class GitHub:
 
     def download(self, assets, name, directory):
         path = directory / name
+        asset_id, digest = assets[name]
         with path.open("wb") as stream:
-            self.get(f"/assets/{assets[name]}", stream)
+            self.get(f"/assets/{asset_id}", stream)
+        if name == FEED:
+            require(digest == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "GitHub feed digest mismatch")
         return path
 
 
@@ -128,7 +132,7 @@ def resolve(github):
     releases = {}
     for row in github.pages(""):
         tag = row["tag_name"]
-        if row["draft"] is not False or not TAG.fullmatch(tag):
+        if row.get("immutable") is not True or row["draft"] is not False or not TAG.fullmatch(tag):
             continue
         if args.tag:
             if tag != args.tag:
@@ -144,7 +148,7 @@ def resolve(github):
             name = row["name"]
             if name == FEED or name.startswith("ao-daemon-"):
                 require(name not in assets and row["state"] == "uploaded", "Invalid daemon asset")
-                assets[name] = github_id(row)
+                assets[name] = (github_id(row), row["digest"])
         if FEED not in assets:
             continue
         feed = json.loads(github.download(assets, FEED, scratch).read_bytes())
@@ -204,6 +208,7 @@ def install():
         require(all(manifest[k] == v for k, v in entry.items())
                 and all(manifest[k] == feed[k] for k in ("formatVersion", "tag", "version", "sourceCommit", "schemaCompatibility")),
                 "Daemon release metadata mismatch")
+        require(assets[name][1] == "sha256:" + entry["sha256"], "GitHub daemon archive digest mismatch")
         archive = github.download(assets, name, scratch)
     require(checksum == [manifest["sha256"], name] and type(manifest["size"]) is int
             and type(manifest["formatVersion"]) is int and isinstance(manifest["sourceDate"], str)

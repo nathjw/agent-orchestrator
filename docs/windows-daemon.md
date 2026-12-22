@@ -7,14 +7,9 @@ Bash, Python or a repository checkout.
 
 ## Install and start
 
-Paste this line into PowerShell to install the latest compatible stable release.
-
-```powershell
-& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.ps1'))) public
-```
-
-To select a preview, append `-Version v1.2.3-rc.1` with the actual tag.
-For authenticated downloads, sign in with GitHub CLI and replace `public` with `gh`.
+Use the [Windows service install command](../README.md#2-install-the-background-service).
+To select a preview, add `-Version v1.2.3-rc.1` after `public` with the actual tag.
+For authenticated bundle downloads, sign in with GitHub CLI and replace `public` with `gh`.
 
 The installer starts the daemon in the background and registers
 `AgentOrchestratorDaemon` under the current user's Windows Run key.
@@ -85,11 +80,8 @@ Finish work, save changes and stop the daemon.
 ```
 
 Back up the entire `$HOME\.ao\local-host` directory privately while stopped.
-Run the installer for a newer release. For private downloads replace `public` with `gh`.
-
-```powershell
-& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.ps1'))) public -Update
-```
+Run the [Windows service install command](../README.md#2-install-the-background-service)
+with `-Update` after `public`. For authenticated bundle downloads replace `public` with `gh`.
 
 The installer keeps the original startup mode, data and pairing. Start foreground
 installs manually. Check readiness and reconnect. For startup errors check

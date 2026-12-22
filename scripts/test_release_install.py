@@ -348,11 +348,11 @@ class BootstrapTests(unittest.TestCase):
         archive = package_release(self.home, tag, **fields)
         directory = archive.parent
         number = len(self.releases) + 1
-        self.releases.append(dict(id=number, tag_name=tag, draft=False, prerelease="-" in tag))
+        self.releases.append(dict(id=number, tag_name=tag, draft=False, immutable=True, prerelease="-" in tag))
         assets = []
         for index, path in enumerate(sorted(directory.iterdir())):
             asset = number * 1000 + index
-            assets.append(dict(id=asset, name=path.name, state="uploaded"))
+            assets.append(dict(id=asset, name=path.name, state="uploaded", digest="sha256:" + release.digest(path)))
             self.routes[f"/assets/{asset}"] = str(path)
         self.routes[f"/{number}/assets?per_page=100&page=1"] = assets
         return archive
@@ -419,7 +419,7 @@ echo "ActiveState=inactive"
         self.releases[-1]["draft"] = True
         self.package("v5.0.0")
         self.releases[-1]["prerelease"] = True
-        self.releases.append(dict(id=99, tag_name="v6.0.0", draft=False, prerelease=False))
+        self.releases.append(dict(id=99, tag_name="v6.0.0", draft=False, immutable=True, prerelease=False))
         self.routes["/99/assets?per_page=100&page=1"] = [dict(name="ao-client.json")]
         result = self.bootstrap("--gh")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -448,6 +448,17 @@ echo "ActiveState=inactive"
             self.assertIn("gh auth status", result.stderr)
             self.assertNotIn("simulated private diagnostic", result.stderr)
             self.assertFalse(self.cli.exists())
+
+    def test_reject_mutable_release_and_untrusted_feed(self):
+        self.package("v1.2.3")
+        self.releases[0]["immutable"] = False
+        self.assertIn("No compatible published", self.bootstrap().stderr)
+        self.releases[0]["immutable"] = True
+        for row in self.routes["/1/assets?per_page=100&page=1"]:
+            if row["name"] == FEED:
+                row["digest"] = "sha256:" + "0" * 64
+        self.assertIn("feed digest mismatch", self.bootstrap().stderr)
+        self.assertFalse(self.cli.exists())
 
     def test_damaged_archive_rejected_before_install(self):
         archive = self.package("v1.2.3")

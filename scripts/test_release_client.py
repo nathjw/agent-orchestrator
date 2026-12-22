@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -281,11 +282,11 @@ class ClientTests(unittest.TestCase):
 
     def serve(self, tag, directory):
         number = len(self.releases) + 1
-        self.releases.append(dict(id=number, tag_name=tag, draft=False, prerelease="-" in tag))
+        self.releases.append(dict(id=number, tag_name=tag, draft=False, immutable=True, prerelease="-" in tag))
         assets = []
         for index, path in enumerate(sorted(directory.iterdir())):
             asset = number * 1000 + index
-            assets.append(dict(id=asset, name=path.name, state="uploaded"))
+            assets.append(dict(id=asset, name=path.name, state="uploaded", digest="sha256:" + release.digest(path)))
             self.routes[f"/assets/{asset}"] = str(path)
         self.routes[f"/{number}/assets?per_page=100&page=1"] = assets
 
@@ -384,21 +385,50 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, output)
         return output
 
-    def test_documented_bootstrap_propagates_download_failure(self):
+    def test_documented_bootstrap_checks_installer_before_execution(self):
         guide = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "docs/release-install.md"))
-        commands = [line for line in guide.splitlines() if "| bash" in line
-                    and ("install-client.sh" in line or "install-daemon.sh" in line)]
-        for script in ("install-client.sh", "install-daemon.sh"):
-            for transport in ("gh api", "curl"):
-                self.assertTrue(any(script in line and transport in line for line in commands),
-                                f"Missing {transport} example for {script}")
-        for program, status in (("gh", 17), ("curl", 22)):
-            (self.work / program).write_text(f"#!/bin/sh\nexit {status}\n")
+        commands = [block for block in re.findall(r"```bash\n(.*?)\n```", guide, re.S) if "releases/" in block]
+        self.assertEqual(len(commands), 3)
+        script = self.work / "fixture"
+        script.write_text('echo "$@" > ran\n')
+        ran = self.work / "ran"
         for command in commands:
-            with self.subTest(command=command):
-                result = subprocess.run(["bash", "-c", command], cwd=self.work, env=self.env,
-                                        text=True, capture_output=True)
-                self.assertEqual(result.returncode, 17 if "gh api" in command else 22, result.stderr)
+            client = "install-client.sh" in command
+            name = "install-client.sh" if client else "install-daemon.sh"
+            asset = dict(id=12, name=name, state="uploaded", digest="sha256:" + release.digest(script))
+            latest = dict(immutable=True, assets=[asset])
+            for case in ("valid", "mutable", "tampered", "interrupted"):
+                with self.subTest(name=name, case=case):
+                    latest["immutable"] = case != "mutable"
+                    actual = dict(asset, digest="sha256:bad") if case == "tampered" else asset
+                    latest["assets"] = [actual]
+                    (self.work / "routes").write_text(json.dumps({"/latest": latest, "/assets/12": str(script)}))
+                    env = dict(self.env, FAIL_DOWNLOAD="fixture" if case == "interrupted" else "never")
+                    result = subprocess.run(["bash", "-c", command], cwd=self.work, env=env, text=True, capture_output=True)
+                    if case == "valid":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        expected = "public" if client else "--public" + (" --update" if "--update" in command else "")
+                        self.assertEqual(ran.read_text().strip(), expected)
+                        ran.unlink()
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse(ran.exists())
+
+    def test_private_bootstrap_stops_on_signature_failure(self):
+        guide = (ROOT / "docs/release-install.md").read_text()
+        commands = [block for block in re.findall(r"```bash\n(.*?)\n```", guide, re.S) if "gh release download" in block]
+        self.assertEqual(len(commands), 2)
+        (self.work / "gh").write_text("""#!/bin/bash
+if [[ $2 == download ]]; then
+  echo 'touch ran' > "$8/$6"
+else
+  exit 17
+fi
+""")
+        for command in commands:
+            result = subprocess.run(["bash", "-c", command], cwd=self.work, env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 17, result.stderr)
+            self.assertFalse((self.work / "ran").exists())
 
     def test_reinstall_rejects_invalid_version_line_endings(self):
         self.package()
@@ -465,7 +495,7 @@ class ClientTests(unittest.TestCase):
 
     def test_public_pagination_and_omitted_component(self):
         self.package()
-        self.releases.insert(0, dict(id=999, tag_name="v3.0.0", draft=False, prerelease=False))
+        self.releases.insert(0, dict(id=999, tag_name="v3.0.0", draft=False, immutable=True, prerelease=False))
         self.routes["/999/assets?per_page=100&page=1"] = []
         self.routes["?per_page=100&page=1"] = [dict(tag_name="ignored", draft=False)] * 100
         self.routes["?per_page=100&page=2"] = self.releases
@@ -501,7 +531,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual((self.root / "versions").read_text(), f"{preview}\n{stable}\n")
         feed = assets / "ao-client.json"
         release.write_json(feed, {**json.loads(feed.read_bytes()), "channel": "stable"})
-        install(version=preview, error="identity")
+        install(version=preview, error="SHA-256 mismatch" if target == WINDOWS else "feed digest mismatch")
         install(version=newer)
         install(version=stable, error="downgrade")
         install()
@@ -513,6 +543,17 @@ class ClientTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
     def test_powershell_exact_versions(self):
         self.check_exact_versions(WINDOWS)
+
+    def test_requires_immutable_release_and_github_archive_digest(self):
+        self.package()
+        self.releases[0]["immutable"] = False
+        self.install(error="No matching published")
+        self.releases[0]["immutable"] = True
+        for row in self.routes["/1/assets?per_page=100&page=1"]:
+            if row["name"].endswith(".tar.gz"):
+                row["digest"] = "sha256:" + "0" * 64
+        self.install(error="archive digest mismatch")
+        self.assertFalse(self.root.exists())
 
     def test_invalid_downloads_leave_previous_install_active(self):
         self.package()
@@ -531,7 +572,7 @@ class ClientTests(unittest.TestCase):
         next(directory.glob("*.sha256")).write_text("corrupt")
         self.install(error="checksum")
         (directory / "ao-client.json").write_text("not even json")
-        self.install(error="Expecting value")
+        self.install(error="feed digest mismatch")
         self.assertEqual((self.root / "versions").read_bytes(), b"v1.2.3\n")
         self.assertFalse((self.root / "releases/v1.2.4").exists())
 
@@ -628,7 +669,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual((self.root / "launch.exe").read_text(), "v1.10.0")
         self.assertEqual((self.root / "versions").read_bytes(), (FIXTURES / "versions").read_bytes())
         (directory / "ao-client.json").write_text("{}")
-        self.install(windows=True, error="apiCompatibility")
+        self.install(windows=True, error="SHA-256 mismatch")
 
 
 if __name__ == "__main__":

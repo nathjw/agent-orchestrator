@@ -16,14 +16,26 @@ You’ll need Git and access to [a supported coding agent](docs/harnesses.md). Y
 
 The desktop app shows your projects. A background service runs your agents. It’s easiest to install both on one computer.
 
-To install the app, run the command for your system in PowerShell or Terminal.
+Paste the whole block for your system as one command in PowerShell or Terminal.
+It checks the installer against GitHub’s latest immutable release before running it.
 
 <details>
 <summary><strong>Windows x64</strong> · PowerShell 7.4+</summary>
 
 ```powershell
-$installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.ps1'
-& ([scriptblock]::Create($installer)) public
+& {
+    $ErrorActionPreference = 'Stop'
+    $api = 'https://api.github.com/repos/nathjw/agent-orchestrator/releases'
+    $r = Invoke-RestMethod "$api/latest"
+    $a = @($r.assets | Where-Object { $_.name -ceq 'install-client.ps1' -and $_.state -ceq 'uploaded' })
+    if (!$true.Equals($r.immutable) -or $a.Count -ne 1) { throw 'Expected an immutable GitHub release' }
+    $file = New-TemporaryFile
+    try {
+        Invoke-WebRequest "$api/assets/$([long]$a[0].id)" -Headers @{Accept='application/octet-stream'} -OutFile $file.FullName
+        if ("sha256:$((Get-FileHash $file.FullName).Hash)" -ne $a[0].digest) { throw 'Installer digest mismatch' }
+        & ([scriptblock]::Create([IO.File]::ReadAllText($file.FullName))) public
+    } finally { $file.Delete() }
+}
 ```
 
 </details>
@@ -32,7 +44,17 @@ $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-o
 <summary><strong>macOS (Apple Silicon or Intel) or Linux x64</strong> · Bash, curl, Python 3.12+</summary>
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.sh | bash -s -- public)
+python3 -I -c '
+import hashlib, json, os, subprocess, sys
+def get(path, accept):
+    return subprocess.check_output(["curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: "+accept, "https://api.github.com/repos/nathjw/agent-orchestrator/releases/"+path])
+r = json.loads(get("latest", "application/vnd.github+json"))
+if r.get("immutable") is not True: sys.exit("Expected an immutable GitHub release")
+a, = [a for a in r["assets"] if a["name"] == "install-client.sh" and a["state"] == "uploaded"]
+script = get("assets/"+str(int(a["id"])), "application/octet-stream")
+if a["digest"] != "sha256:"+hashlib.sha256(script).hexdigest(): sys.exit("Installer digest mismatch")
+os.execl("/bin/bash", "bash", "-c", script, "--", *sys.argv[1:])
+' public
 ```
 
 </details>
@@ -49,7 +71,19 @@ Run both commands as your regular user. Agents inherit your permissions. The fir
 Install [Git for Windows](https://gitforwindows.org/) and check that `git --version` works in PowerShell.
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.ps1'))) public
+& {
+    $ErrorActionPreference = 'Stop'
+    $api = 'https://api.github.com/repos/nathjw/agent-orchestrator/releases'
+    $r = Invoke-RestMethod "$api/latest"
+    $a = @($r.assets | Where-Object { $_.name -ceq 'install-daemon.ps1' -and $_.state -ceq 'uploaded' })
+    if (!$true.Equals($r.immutable) -or $a.Count -ne 1) { throw 'Expected an immutable GitHub release' }
+    $file = New-TemporaryFile
+    try {
+        Invoke-WebRequest "$api/assets/$([long]$a[0].id)" -Headers @{Accept='application/octet-stream'} -OutFile $file.FullName
+        if ("sha256:$((Get-FileHash $file.FullName).Hash)" -ne $a[0].digest) { throw 'Installer digest mismatch' }
+        & ([scriptblock]::Create([IO.File]::ReadAllText($file.FullName))) public
+    } finally { $file.Delete() }
+}
 ```
 
 ```powershell
@@ -65,7 +99,17 @@ Install [Git for Windows](https://gitforwindows.org/) and check that `git --vers
 - [Linux](docs/operations.md) (x64 or ARM64) requires glibc 2.36+ and a systemd user session.
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
+python3 -I -c '
+import hashlib, json, os, subprocess, sys
+def get(path, accept):
+    return subprocess.check_output(["curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: "+accept, "https://api.github.com/repos/nathjw/agent-orchestrator/releases/"+path])
+r = json.loads(get("latest", "application/vnd.github+json"))
+if r.get("immutable") is not True: sys.exit("Expected an immutable GitHub release")
+a, = [a for a in r["assets"] if a["name"] == "install-daemon.sh" and a["state"] == "uploaded"]
+script = get("assets/"+str(int(a["id"])), "application/octet-stream")
+if a["digest"] != "sha256:"+hashlib.sha256(script).hexdigest(): sys.exit("Installer digest mismatch")
+os.execl("/bin/bash", "bash", "-c", script, "--", *sys.argv[1:])
+' --public
 ```
 
 ```sh

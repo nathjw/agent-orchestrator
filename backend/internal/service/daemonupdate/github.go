@@ -3,6 +3,7 @@ package daemonupdate
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,10 +58,11 @@ type release struct {
 	ID                int64
 	Tag               string `json:"tag_name"`
 	Draft, Prerelease *bool
+	Immutable         bool
 }
 type asset struct {
-	ID          int64
-	Name, State string
+	ID                  int64
+	Name, State, Digest string
 }
 
 func pages[T any](ctx context.Context, fetch fetchFunc, path string) ([]T, error) {
@@ -96,7 +98,7 @@ func resolve(ctx context.Context, fetch fetchFunc) (selection, error) {
 	seen := map[string]bool{}
 	var candidates []release
 	for _, r := range releases {
-		if !stable(r.Tag) || r.Draft == nil || *r.Draft || r.Prerelease == nil || *r.Prerelease {
+		if !r.Immutable || !stable(r.Tag) || r.Draft == nil || *r.Draft || r.Prerelease == nil || *r.Prerelease {
 			continue
 		}
 		if seen[r.Tag] || r.ID <= 0 {
@@ -112,6 +114,7 @@ func resolve(ctx context.Context, fetch fetchFunc) (selection, error) {
 			return selection{}, err
 		}
 		ids := map[string]int64{}
+		digests := map[string]string{}
 		for _, a := range assets {
 			if a.Name != feedName && !strings.HasPrefix(a.Name, "ao-daemon-") {
 				continue
@@ -120,6 +123,7 @@ func resolve(ctx context.Context, fetch fetchFunc) (selection, error) {
 				return selection{}, ErrInvalid
 			}
 			ids[a.Name] = a.ID
+			digests[a.Name] = a.Digest
 		}
 		if ids[feedName] == 0 {
 			continue
@@ -129,14 +133,14 @@ func resolve(ctx context.Context, fetch fetchFunc) (selection, error) {
 			return selection{}, err
 		}
 		var f Feed
-		if json.Unmarshal(data.Bytes(), &f) != nil {
+		if digests[feedName] != fmt.Sprintf("sha256:%x", sha256.Sum256(data.Bytes())) || json.Unmarshal(data.Bytes(), &f) != nil {
 			return selection{}, ErrInvalid
 		}
 		o, err := f.selectTarget(r.Tag)
 		if errors.Is(err, errAPI) {
 			continue
 		}
-		if err != nil || ids[o.archive()] == 0 || ids[o.archive()+".sha256"] == 0 || ids[o.stem()+".manifest.json"] == 0 {
+		if err != nil || digests[o.archive()] != "sha256:"+o.SHA256 || ids[o.archive()] == 0 || ids[o.archive()+".sha256"] == 0 || ids[o.stem()+".manifest.json"] == 0 {
 			return selection{}, ErrInvalid
 		}
 		return selection{o, data.Bytes(), ids}, nil
