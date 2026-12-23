@@ -251,8 +251,9 @@ A restart after this save can recover without the account or endpoint.
 The reducer may request one correction for an invalid answer. Settled
 siblings remain available. Reported costs can fence the correction.
 If a new PR head retires a claim before reservation, AO settles the
-unsent reader. Once reserved, the exchange still requires evidence of
-its outcome even if the target changes.
+unsent reader. If only the Auto Merge policy changed, AO can admit the
+unsent reader again under the updated policy. Once reserved, the exchange
+still requires evidence of its outcome even if the target or policy changes.
 
 The exchange timeout is five minutes or an earlier workflow deadline.
 Cancellation stops local work. It cannot undo provider acceptance.

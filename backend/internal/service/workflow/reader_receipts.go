@@ -85,12 +85,12 @@ func (a *Implementation) reserveCheckedReader(ctx context.Context, c Claim, pass
 			return err
 		}
 		original, err := request(cmd)
-		if err != nil || cmd.Generation != c.Generation || cmd.RunID != c.ID || cmd.Status != "claimed" || row.Policy != c.Policy || row.Snapshot != a.Plan.Digest() || !reflect.DeepEqual(original, e) {
+		if err != nil || cmd.Generation != c.Generation || cmd.RunID != c.ID || cmd.Status != "claimed" || row.Snapshot != a.Plan.Digest() || !reflect.DeepEqual(original, e) {
 			return ErrStale
 		}
-		// Retirement can race the preceding check. Only an absent reservation
-		// proves another executor did not already start this same claim.
-		if cmd.Superseded {
+		// Retirement or a policy refresh can race the preceding check.
+		// Only an absent reservation proves this claim is still unsent.
+		if cmd.Superseded || row.Policy != c.Policy {
 			if _, err := q.WorkflowReader(ctx, e.Key); errors.Is(err, sql.ErrNoRows) {
 				return errors.Join(errReaderPreflight, ErrStale)
 			} else if err != nil {

@@ -96,6 +96,7 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
 		"clean", "objections", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
+		"policy before reservation", "policy after reservation",
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
@@ -381,41 +382,62 @@ func TestImplementationPanel(t *testing.T) {
 				return ""
 			}
 			retireAtReservation := scenario == "retired before reservation" || scenario == "retired after reservation"
+			refreshPolicy := scenario == "policy before reservation" || scenario == "policy after reservation"
+			reserved := scenario == "retired after reservation" || scenario == "policy after reservation"
 			for i, k := range []int{3, 1, 0, 2} {
 				if pub.writes != 0 {
 					t.Fatal("partial publication")
 				}
-				if i == 3 && (scenario == "replaced" || retireAtReservation) {
+				if i == 3 && (scenario == "replaced" || retireAtReservation || refreshPolicy) {
 					claim := pending[k]
 					var pass string
-					if retireAtReservation {
+					if retireAtReservation || refreshPolicy {
 						pass = reviewPass()
 						_, err := a.check(h.ctx, claim)
 						must(t, err)
-						if scenario == "retired after reservation" {
+						if reserved {
 							must(t, a.reserveCheckedReader(h.ctx, claim, pass))
 						}
 					}
-					pr.HeadSHA = "B"
-					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-					h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
-					if retireAtReservation {
+					if refreshPolicy {
+						h.observe(Observation{Source: "policy", NextPolicy: claim.Policy + 1})
+					} else {
+						pr.HeadSHA = "B"
+						must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+						h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
+					}
+					if retireAtReservation || refreshPolicy {
 						err := a.reserveCheckedReader(h.ctx, claim, pass)
 						if err == nil {
-							t.Fatal("reserved retired reader")
+							t.Fatal("reserved stale reader")
 						}
 						out := readerReservationFailure(err)
 						must(t, h.finish(h.ctx, claim, out))
-						if scenario == "retired after reservation" {
-							if !out.Unknown || len(h.view().Commands) != 1 {
-								t.Fatal("lost existing reservation", out)
+						if retireAtReservation && !reserved {
+							if out.Unknown || len(h.view().Commands) != 0 {
+								t.Fatal("unsent reader left unresolved", out)
+							}
+							continue
+						}
+						next, ok, err := h.Coordinator.claim(h.ctx, h.id, a)
+						must(t, err)
+						if !ok || next.Effect.Key != claim.Effect.Key || next.Generation != claim.Generation+1 {
+							t.Fatal("expected the same reader on the next claim")
+						}
+						if refreshPolicy && next.Policy != claim.Policy+1 {
+							t.Fatal("reader did not pick up the updated policy")
+						}
+						if reserved {
+							if !out.Unknown || !next.Reconcile {
+								t.Fatal("reserved exchange must remain lookup-only", out)
 							}
 							return
 						}
-						if out.Unknown || len(h.view().Commands) != 0 {
-							t.Fatal("unsent reader left unresolved", out)
+						if out.Unknown || next.Reconcile {
+							t.Fatal("unsent reader not readmitted under new policy", out)
 						}
-						continue
+						must(t, a.reserveReader(h.ctx, next, pass))
+						return
 					}
 				}
 				if (scenario == "reader restart" || scenario == "durable reader restart") && i == 3 {
