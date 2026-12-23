@@ -61,7 +61,7 @@ For reinstalls, match `access` in `~/.ao/client/install.json`. Use these command
 }
 ```
 
-**Linux x64 or macOS · Bash**
+**Linux x64 or macOS (Apple Silicon) · Bash**
 
 ```bash
 (set -e
@@ -83,7 +83,7 @@ Replace `FILE` with the archive’s base name. Verify before extracting the whol
 | --- | --- | --- |
 | Windows x64 | Compare `Get-FileHash FILE.zip` with the `.sha256` file | `run-thin-client.cmd` |
 | Linux x64 | `sha256sum -c FILE.tar.gz.sha256` | `./run-thin-client.sh` |
-| macOS Intel or Apple Silicon | `shasum -a 256 -c FILE.zip.sha256` | `./run-thin-client.sh` |
+| macOS (Apple Silicon) | `shasum -a 256 -c FILE.zip.sha256` | `./run-thin-client.sh` |
 
 Linux needs Electron libraries and user namespaces or a configured Chromium sandbox helper.
 Windows and macOS may show publisher warnings.
@@ -100,7 +100,7 @@ Foreground and local bundle installs stay pinned.
 
 Published LaunchAgent releases support updates from **Remote hosts**. Older
 pinned Mac installations need [one manual upgrade](macos-daemon.md#stop-update-or-remove)
-to a newer managed release. Foreground and CI installs stay pinned.
+to a newer managed release. Foreground and local bundle installs stay pinned.
 
 ## Linux daemon
 

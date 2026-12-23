@@ -85,7 +85,6 @@ jobs:
       matrix:
         include:
           # Keep Apple Silicon builds in release CI due to hosted runner shortages.
-          - {os: macos-15-intel, target: daemon-macos-x64}
           - {os: windows-2025, target: daemon-windows-x64}
     env:
       TARGET: ${{ matrix.target }}

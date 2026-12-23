@@ -41,7 +41,7 @@ It checks the installer against GitHub’s latest immutable release before runni
 </details>
 
 <details>
-<summary><strong>macOS (Apple Silicon or Intel) or Linux x64</strong> · Bash, curl, Python 3.12+</summary>
+<summary><strong>macOS (Apple Silicon) or Linux x64</strong> · Bash, curl, Python 3.12+</summary>
 
 ```bash
 python3 -I -c '
@@ -95,7 +95,7 @@ Install [Git for Windows](https://gitforwindows.org/) and check that `git --vers
 <details>
 <summary><strong>macOS or Linux</strong> · Git, Bash, curl, Python 3.12+</summary>
 
-- [macOS](docs/macos-daemon.md) (Apple Silicon or Intel) requires a logged-in desktop session.
+- [macOS](docs/macos-daemon.md) (Apple Silicon) requires a logged-in desktop session.
 - [Linux](docs/operations.md) (x64 or ARM64) requires glibc 2.36+ and a systemd user session.
 
 ```bash

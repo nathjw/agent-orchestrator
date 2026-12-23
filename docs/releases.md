@@ -26,14 +26,14 @@ git push origin refs/tags/v1.0.0
 ```
 
 A `v*` tag push starts the same workflow. It validates the version and builds
-clients and daemons for Windows x64, Linux x64, macOS Intel and Apple Silicon.
+clients and daemons for Windows x64, Linux x64 and macOS on Apple Silicon.
 Linux ARM64 daemons are also available. Both Linux architectures support bare hosts and ASB. The tag sets the version in the build export.
-Pull requests build temporary [Windows](windows-daemon.md) and [Intel Mac](macos-daemon.md) daemon installers without publishing a release.
+Pull requests build temporary [Windows](windows-daemon.md) and Linux daemon installers. macOS builds run only for releases.
 
 ## What gets published
 
 Each read-only build passes its tested files to the publisher via a one-day Actions artifact.
-Once all nine jobs pass, the publisher verifies the archives against the tag and adds
+Once all seven builds pass, the publisher verifies the archives against the tag and adds
 the installer feeds and the tagged client and daemon scripts for Bash and PowerShell.
 Only this job can attest the complete set. It verifies the signed provenance of each file
 against the workflow, ref and source commit, checks GitHub draft digests and publishes the
@@ -88,9 +88,8 @@ python scripts/release.py build --tag v1.0.0 --target daemon-windows-x64 --direc
 python scripts/releases/smoke-native.py ./out/ao-daemon-v1.0.0-windows-x64.tar.gz
 ```
 
-On a Mac with Go from `backend/go.mod`, Node 24, npm, Python 3.12+ and
-Xcode Command Line Tools, use the native target. For Intel substitute
-`daemon-macos-x64`. Use an empty output directory.
+On an Apple Silicon Mac with Go from `backend/go.mod`, Node 24, npm, Python 3.12+
+and Xcode Command Line Tools, use an empty output directory.
 
 ```sh
 python3 scripts/release.py build --tag v1.0.0 --target daemon-macos-arm64 --directory ./out
