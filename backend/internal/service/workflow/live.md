@@ -48,13 +48,17 @@ guards against dropping live ownership during a downgrade.
    in the same transaction that makes the launch replayable.
    Chat validates the composed prompt and reserves the first queue and
    transcript positions. Inserting the keyed turn consumes the reservation
-   atomically. A surviving reservation for the same epoch proves a direct
-   Chat claim can retry after restart. Direct input retains human origin
+   atomically. Inspect the original claim epoch even after restore. A
+   surviving reservation proves non-admission. Only a live owner can retry.
+   For tracked Chat, inspection returns a matching unadmitted dispatch to
+   pending in a single guarded update. Direct input retains human origin
    for Retry and usage-limit recovery. Tracked input retains the caller
    and coordination request ID. Interface switches wait for admission.
-   A missing controller, a stopped Terminal awaiting explicit resume or a
-   bridge awaiting its launch protocol defers the command before writing.
+   A missing controller or a bridge awaiting its launch protocol defers
+   the command before writing.
+   A stopped direct Terminal keeps its opening unclaimed until resume.
    A tracked cancellation or hold before dispatch withdraws the opening.
+   The host wakes Chat to drain waiting corrections when the child can run.
    If the tracked Terminal protocol times out before dispatch, inspect
    the failed request, relaunch and send the brief manually. The engine
    never replays that request. Queue provisioning

@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,7 @@ func (*openingChat) Capabilities() ports.ChatCapabilities {
 	return ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}
 }
 func (p *openingChat) Events() <-chan ports.ChatEvent { return p.events }
+func (*openingChat) PreservesProviderOnClose() bool   { return true }
 func (p *openingChat) Close() error                   { close(p.events); return nil }
 func (p *openingChat) SendTurn(_ context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
 	p.sends <- msg.Text
@@ -47,44 +49,186 @@ func (p *openingChat) SendWorkflowBrief(ctx context.Context, id domain.SessionID
 	return err
 }
 
-func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
+func openingRoot(t *testing.T, tracked bool) (*harness, domain.SessionRecord) {
+	t.Helper()
 	h := fixture(t, implementation, false)
 	l, err := flow.ResolveImplementation(implementation, "codex", "test", "default", "auto", false, false)
 	must(t, err)
 	l.ReserveChatOpening = true
-	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now, WorkflowRef: implementation, WorkflowLaunch: l})
+	client := "direct"
+	if tracked {
+		l.RequestID, l.Sender = "launch", h.id.Root
+		client = domain.CoordinationWorkDeliveryID(l.RequestID)
+		meta := domain.NewMessageMetadata(domain.MessageSourceQueue, client, domain.MessagePurpose{Intent: domain.MessageIntentTaskStartRequest}, domain.DaemonMessageIdentity())
+		meta.RequestID = l.RequestID
+		_, _, err = h.Store.ReserveCoordinationWork(h.ctx, domain.CoordinationWork{ID: l.RequestID, CallerSessionID: l.Sender, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"workflowAssignment":true,"message":"brief","spawn":{"workflowRef":"ao.implementation@1","prompt":"brief"}}`, WakeState: "unavailable", MessageMetadata: meta, CreatedAt: h.now})
+		must(t, err)
+	}
+	rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{ClientRequestID: client, ClientRequestHash: "hash", ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now, WorkflowRef: implementation, WorkflowLaunch: l})
 	must(t, err)
 	h.id.Root = rec.ID
 	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "brief", true))
-	conv, err := h.Store.CreateConversation(h.ctx, "chat", domain.ConversationScopeSession, rec.ProjectID, rec.ID, h.now)
-	must(t, err)
-	_, err = h.Store.AppendUserMessage(h.ctx, conv.ID, rec.ID, "setup", domain.ConversationMessage{ID: "correction", Text: "correction", Origin: domain.MessageOriginHuman}, "second", h.now.Add(time.Second))
+	if tracked {
+		_, err = h.Store.SetCoordinationTarget(h.ctx, l.RequestID, rec.ID, rec.Mode, h.now)
+		must(t, err)
+	}
+	_, err = h.Store.CreateConversation(h.ctx, "chat", domain.ConversationScopeSession, rec.ProjectID, rec.ID, h.now)
 	must(t, err)
 	plan, err := flow.PinnedImplementation(l.Graph, l.Snapshot, implementation, false, false)
 	must(t, err)
 	must(t, h.Start(h.ctx, Launch{Run: h.id, Live: true, Epoch: 1, Policy: 1, Plan: plan, Inputs: flow.Record{"prompt": "brief", "files": []any{}}, Context: flow.Record{"assign": true}}))
-	h.claim("task.lead")
-	h.restart()
+	return h, rec
+}
+
+type chatDelivery struct {
+	*queueLead
+	chat *chatsvc.Service
+}
+
+func (d chatDelivery) Submit(ctx context.Context, id domain.SessionID, brief, key string, caller domain.SessionID, meta *domain.MessageMetadata) error {
+	_, err := d.chat.RelaySessionChatTurn(ctx, id, brief, key, ports.MessageDeliveryOptions{SenderSessionID: string(caller), MessageMetadata: meta})
+	return err
+}
+
+func openingController(t *testing.T, h *harness, rec domain.SessionRecord) (*Host, *openingChat) {
+	t.Helper()
 	p := &openingChat{events: make(chan ports.ChatEvent, 1), sends: make(chan string, 4)}
 	p.chat = chatsvc.New(chatsvc.Options{Store: h.Store, Sessions: h.Store, Drivers: p, NewID: uuid.NewString})
-	defer p.chat.StopAll(context.Background())
-	_, err = p.chat.Start(h.ctx, chatsvc.StartConfig{SessionID: rec.ID, ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness, WorkspacePath: h.dir})
+	t.Cleanup(func() { p.chat.StopAll(context.Background()) })
+	_, err := p.chat.Start(h.ctx, chatsvc.StartConfig{SessionID: rec.ID, ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness, WorkspacePath: h.dir})
 	must(t, err)
 	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
 	host.Sessions = p
-	advanceLive(h, host)
-	require.Empty(t, p.sends)
+	host.DrainChatQueue = p.chat.DrainQueued
+	d := chatDelivery{&queueLead{Store: h.Store, target: rec.ID}, p.chat}
+	host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store, Messenger: d, InputGate: d, Now: func() time.Time { return h.now }})
+	return host, p
+}
+
+func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
+	for _, tracked := range []bool{false, true} {
+		t.Run(map[bool]string{true: "tracked", false: "direct"}[tracked], func(t *testing.T) {
+			h, rec := openingRoot(t, tracked)
+			conv, err := h.Store.ConversationForSession(h.ctx, rec.ID)
+			must(t, err)
+			_, err = h.Store.AppendUserMessage(h.ctx, conv.ID, rec.ID, "setup", domain.ConversationMessage{ID: "correction", Text: "correction", Origin: domain.MessageOriginHuman}, "second", h.now.Add(time.Second))
+			must(t, err)
+			h.claim("task.lead")
+			if tracked {
+				ok, err := h.Store.BeginCoordinationDispatch(h.ctx, "launch", rec.Mode, "", h.now)
+				must(t, err)
+				require.True(t, ok)
+			}
+			h.restart()
+			host, p := openingController(t, h, rec)
+			advanceLive(h, host)
+			require.Empty(t, p.sends)
+			h.now = h.now.Add(lease + time.Second)
+			advanceLive(h, host)
+			require.Empty(t, p.sends)
+			if tracked {
+				w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+				must(t, err)
+				require.Equal(t, "pending", w.Phase)
+				require.Nil(t, w.DispatchStartedAt)
+			}
+			for range 2 {
+				advanceLive(h, host)
+			}
+			require.Zero(t, len(h.view().Commands))
+			require.Len(t, p.sends, 1)
+			require.Equal(t, "brief", <-p.sends)
+			p.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "brief", TurnState: domain.TurnStateCompleted}
+
+			require.Eventually(t, func() bool { return len(p.sends) > 0 }, 3*time.Second, time.Millisecond)
+			require.Equal(t, "correction", <-p.sends)
+			advanceLive(h, host)
+			require.Empty(t, p.sends)
+			if tracked {
+				w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+				must(t, err)
+				require.NotNil(t, w.AcceptedAt)
+			}
+		})
+	}
+}
+
+func TestLiveImplementationChatClaimRestored(t *testing.T) {
+	h, rec := openingRoot(t, false)
+	h.claim("task.lead")
+	h.restart()
+	runLiveTaskCommand(t, h, domain.TaskStopAndArchive, "")
+	runLiveTaskCommand(t, h, domain.TaskRestore, "")
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+	lead := &leadReceiver{onInput: func() {}}
+	host.Sessions = lead
 	h.now = h.now.Add(lease + time.Second)
 	for range 3 {
-		advanceLive(h, host)
+		o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+		must(t, err)
+		must(t, host.advance(h.ctx, o))
 	}
 	require.Zero(t, len(h.view().Commands))
-	require.Len(t, p.sends, 1)
-	require.Equal(t, "brief", <-p.sends)
-	p.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "brief", TurnState: domain.TurnStateCompleted}
+	o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+	must(t, err)
+	require.NotEmpty(t, o.RunID)
+	require.NotEqual(t, h.id.ID, o.RunID)
+	require.Zero(t, lead.calls)
+	runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+}
 
-	require.Eventually(t, func() bool { return len(p.sends) > 0 }, 3*time.Second, time.Millisecond)
-	require.Equal(t, "correction", <-p.sends)
-	advanceLive(h, host)
-	require.Empty(t, p.sends)
+func TestLiveImplementationChatWithdrawal(t *testing.T) {
+	for _, scenario := range []string{"idle", "held", "restart"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, rec := openingRoot(t, true)
+			host, p := openingController(t, h, rec)
+			turn, err := p.chat.Send(h.ctx, rec.ID, ports.ChatUserMessage{Text: "correction", Origin: domain.MessageOriginHuman, ClientMessageID: "second"})
+			must(t, err)
+			require.Equal(t, domain.TurnStateQueued, turn.State)
+			w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+			must(t, err)
+			_, err = h.Store.MutateSessionRecord(h.ctx, w.CallerSessionID, func(r *domain.SessionRecord) (bool, error) {
+				r.Activity.State = domain.ActivityExited
+				return true, nil
+			})
+			must(t, err)
+			// Coordination uses the fixture clock, behind the controller's
+			// wall clock. Queue recovery must follow committed state.
+			advanceLive(h, host)
+			w, _, err = h.Store.GetCoordinationWork(h.ctx, "launch")
+			must(t, err)
+			require.Equal(t, "cancelled", w.Outcome)
+			require.Empty(t, p.sends)
+			switch scenario {
+			case "held":
+				task, _, err := h.Store.GetTaskWorkflow(h.ctx, rec.ID)
+				must(t, err)
+				_, _, err = h.Store.BeginTaskOperation(h.ctx, rec.ID, "hold", domain.TaskHold, "", task.Revision, h.now)
+				must(t, err)
+				advanceLive(h, host)
+				require.Empty(t, p.sends)
+				return
+			case "restart":
+				p.chat.StopAll(context.Background())
+				h.restart()
+				host, p = openingController(t, h, rec)
+				pending, err := h.Store.WorkflowChatDrainPending(h.ctx, rec.ID)
+				must(t, err)
+				require.True(t, pending)
+			}
+			for range 2 {
+				advanceLive(h, host)
+			}
+			require.Len(t, p.sends, 1)
+			require.Equal(t, "correction", <-p.sends)
+			p.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "correction", TurnState: domain.TurnStateCompleted}
+			require.Eventually(t, func() bool {
+				r, err := h.Store.TurnByID(h.ctx, turn.ID)
+				return err == nil && r.State == domain.TurnStateCompleted
+			}, 3*time.Second, time.Millisecond)
+			advanceLive(h, host)
+			require.Empty(t, p.sends)
+			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+		})
+	}
 }

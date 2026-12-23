@@ -742,6 +742,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	pendingOpening := false
 	if sessionFound && sessionRecord.WorkflowRef != "" && owner.Kind == domain.ConversationOwnerSession {
 		pendingOpening, err = workflowOpeningPending(ctx, s.store, cfg.SessionID)
+		if wake, ok := s.store.(interface {
+			WorkflowChatDrainPending(context.Context, domain.SessionID) (bool, error)
+		}); ok && err == nil && !pendingOpening {
+			pendingOpening, err = wake.WorkflowChatDrainPending(ctx, cfg.SessionID)
+		}
 		if err != nil {
 			return nil, err
 		}

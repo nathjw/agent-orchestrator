@@ -627,6 +627,48 @@ func (q *Queries) ReleasedWorkflowCycle(ctx context.Context, arg ReleasedWorkflo
 	return exists, err
 }
 
+const requeueWorkflowChatOpening = `-- name: RequeueWorkflowChatOpening :execrows
+UPDATE coordination_work_requests SET phase='pending', dispatch_started_at=NULL, updated_at=?1
+WHERE coordination_work_requests.id=?2 AND operation='spawn' AND phase='dispatching'
+ AND target_session_id=?3 AND target_mode='chat' AND accepted_at IS NULL
+ AND target_turn_id='' AND dispatch_started_at IS NOT NULL
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN workflow_chat_openings p ON p.root=o.root AND p.sender=coordination_work_requests.caller_session_id
+  JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch AND t.lifecycle='open'
+  JOIN workflow_runs r ON r.id=o.run_id AND r.root=p.root AND r.epoch=p.epoch AND r.active=1
+  JOIN workflow_commands c ON c.run_id=r.id AND c.superseded=0
+  JOIN sessions s ON s.id=p.root AND s.session_mode='chat' AND s.is_terminated=0
+  WHERE o.root=?3 AND o.request_id=?2 AND o.executor='engine'
+   AND c.effect_key=?4 AND c.generation=?5
+   AND c.status IN ('checking','inspection')
+ )
+`
+
+type RequeueWorkflowChatOpeningParams struct {
+	Now        time.Time
+	RequestID  string
+	Root       string
+	EffectKey  string
+	Generation int64
+}
+
+// The keyed turn consumes the reservation under the same writer lock.
+// Requeue only the live inspection's own dispatch, never an older epoch.
+func (q *Queries) RequeueWorkflowChatOpening(ctx context.Context, arg RequeueWorkflowChatOpeningParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueWorkflowChatOpening,
+		arg.Now,
+		arg.RequestID,
+		arg.Root,
+		arg.EffectKey,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const reserveWorkflowChatOpening = `-- name: ReserveWorkflowChatOpening :execrows
 INSERT INTO workflow_chat_openings(root,epoch,sender,reserved_at)
 SELECT task_id,epoch,?1,?2 FROM task_workflows WHERE task_id=?3
@@ -838,6 +880,32 @@ func (q *Queries) TakeWorkflowChatOpening(ctx context.Context, root string) (tim
 	return reserved_at, err
 }
 
+const workflowChatDrainPending = `-- name: WorkflowChatDrainPending :one
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN task_workflows t ON t.task_id=o.root AND t.epoch=1
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
+ JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
+ WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
+  AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
+  AND w.dispatch_started_at IS NULL AND w.accepted_at IS NULL
+  AND u.state='queued' AND u.promotion_started_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM conversation_turns started
+                  WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
+)
+`
+
+// A withdrawn opening has no provider turn whose completion can drain the
+// setup queue. Wake it only until the first turn starts. Different writers
+// can timestamp queued input and withdrawal in the opposite order.
+func (q *Queries) WorkflowChatDrainPending(ctx context.Context, root string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatDrainPending, root)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const workflowChatOpening = `-- name: WorkflowChatOpening :one
 SELECT p.root, p.epoch, p.sender, p.reserved_at FROM workflow_chat_openings p
 JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
@@ -1030,6 +1098,23 @@ type WorkflowObligationsParams struct {
 
 func (q *Queries) WorkflowObligations(ctx context.Context, arg WorkflowObligationsParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, workflowObligations, arg.Root, arg.RequestID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const workflowOpeningUnadmitted = `-- name: WorkflowOpeningUnadmitted :one
+SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=?)
+`
+
+type WorkflowOpeningUnadmittedParams struct {
+	Root  string
+	Epoch int64
+}
+
+// Receipt inspection may outlive the task epoch. This grants no admission.
+func (q *Queries) WorkflowOpeningUnadmitted(ctx context.Context, arg WorkflowOpeningUnadmittedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowOpeningUnadmitted, arg.Root, arg.Epoch)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -45,6 +46,7 @@ type Implementation struct {
 	// Mandatory host authority, including the policy revision and capabilities.
 	Authorize    func(context.Context, Claim) error
 	blockGuarded bool
+	parkLead     bool
 }
 
 func (a *Implementation) Admit(c Claim) error {
@@ -59,7 +61,12 @@ func (a *Implementation) Admit(c Claim) error {
 		return ErrStale
 	}
 	switch c.Effect.Name {
-	case "task.lead", "ao.sendCI", "ao.sendConflict", "ao.sendFeedback", "ao.merge", "ao.notifySupervisor", "ao.requestCompletion":
+	case "task.lead":
+		if a.parkLead {
+			return ErrStale
+		}
+		return nil
+	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback", "ao.merge", "ao.notifySupervisor", "ao.requestCompletion":
 		return nil
 	case "ao.requestNativeReview":
 		if a.Panel == nil {
@@ -340,6 +347,22 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 			if w.AcceptedAt != nil {
 				return result(w.ID, nil)
 			}
+			if c.Reconcile && w.Phase == "dispatching" && w.TargetMode == domain.SessionModeChat {
+				// An expired claim alone says nothing about acceptance. The
+				// original reservation must still exist in the writer transaction.
+				var n int64
+				err := db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
+					var err error
+					n, err = q.RequeueWorkflowChatOpening(ctx, gen.RequeueWorkflowChatOpeningParams{
+						Root: string(c.Root), RequestID: request, EffectKey: key, Generation: c.Generation, Now: time.UnixMilli(a.Coordinator.now()).UTC(),
+					})
+					return err
+				})
+				if err == nil && n == 1 {
+					return refused(ports.ErrWorkflowOpeningDeferred)
+				}
+				return Result{Unknown: true}
+			}
 			if item != "" && w.Outcome == "interrupted" {
 				saved, found, err := db.GetWorkQueueItem(ctx, item)
 				if err == nil && found && heldBeforeDispatch(saved, w) {
@@ -368,15 +391,16 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 				return Result{NotAccepted: true, Failure: "lead assignment deferred"}
 			}
 		}
+	} else if pending, err := db.WorkflowOpeningUnadmitted(ctx, c.Root, c.Epoch); err == nil && pending {
+		// Inspect by claim epoch even if restore changed the current runtime.
+		// The coordinator records retired receipts without scheduling a retry.
+		return refused(ports.ErrWorkflowOpeningDeferred)
 	} else if rec, ok, err := db.GetSession(ctx, c.Root); err == nil && ok {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			if conv, err := db.ConversationForSession(ctx, c.Root); err == nil {
 				if _, ok, err := db.ConversationMessageByClientID(ctx, conv.ID, key); ok && err == nil {
 					return result(key, nil)
 				}
-			}
-			if pending, err := db.WorkflowOpeningUnadmitted(ctx, c.Root, c.Epoch); err == nil && pending {
-				return refused(ports.ErrWorkflowOpeningDeferred)
 			}
 		} else if ok, err := db.SemanticDeliveryAccepted(ctx, c.Root, rec.Metadata.RuntimeLaunchID, key); ok && err == nil {
 			return result(key, nil)

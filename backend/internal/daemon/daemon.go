@@ -1010,7 +1010,7 @@ func Run(version, commit string) (retErr error) {
 	if !ok {
 		return errors.New("workflow review receiver unavailable")
 	}
-	live := workflowsvc.Host{Coordinator: &workflowsvc.Coordinator{Store: store}, Sessions: workflowSessions, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
+	live := workflowsvc.Host{Coordinator: &workflowsvc.Coordinator{Store: store}, Sessions: workflowSessions, DrainChatQueue: chatSvc.DrainQueued, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
 	workflowDone := live.Start(ctx, log)
 	defer func() { stop(); <-workflowDone }()
 	bs.HostID = hostIdentity.HostID

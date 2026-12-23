@@ -24,11 +24,12 @@ import (
 // on simulation runs. A late wake always resolves the current epoch and cycle.
 type Host struct {
 	*Coordinator
-	Sessions  Sessions
-	Auto      *autoreview.Coordinator
-	Review    *reviews.Service
-	Lifecycle *lifecycle.Manager
-	Merge     *workqueue.TaskMergeService
+	Sessions       Sessions
+	DrainChatQueue func(context.Context, domain.SessionID) error
+	Auto           *autoreview.Coordinator
+	Review         *reviews.Service
+	Lifecycle      *lifecycle.Manager
+	Merge          *workqueue.TaskMergeService
 }
 
 func (h *Host) Start(ctx context.Context, log *slog.Logger) <-chan struct{} {
@@ -242,6 +243,9 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if err != nil || !found || rec.WorkflowRef != o.WorkflowRef || rec.TaskParentID != "" || rec.Kind != domain.KindWorker || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
 		return err
 	}
+	// Release leaves a direct Terminal stopped until explicit resume. Keep
+	// the original command pending while observation and inspection continue.
+	a.parkLead = o.RequestID == "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && rec.Activity.State == domain.ActivityExited
 	task, found, err := h.Store.GetTaskWorkflow(ctx, id)
 	if err != nil || !found || task.WorkflowRun != o.RunID {
 		return err
@@ -408,6 +412,17 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		}
 		if stopped, err := h.interrupted(ctx, id); err != nil || stopped {
 			return err
+		}
+		// Withdrawing an opening produces no turn completion. Wake only
+		// the setup queue and use the same serialized drain as Chat startup.
+		if o.RequestID != "" && rec.Mode == domain.SessionModeChat && rec.Activity.State == domain.ActivityIdle && rec.HibernatedAt == nil && h.DrainChatQueue != nil {
+			drain, err := h.Store.WorkflowChatDrainPending(ctx, id)
+			if err != nil {
+				return err
+			}
+			if drain {
+				return h.DrainChatQueue(ctx, id)
+			}
 		}
 		// Re-read persisted inputs after recovery and after a deferred receipt.
 		// Receiver reconciliation owns publication, never the reducer.

@@ -447,6 +447,14 @@ func TestLiveImplementationReleasedTerminalWaitsForResume(t *testing.T) {
 	runLiveTaskCommand(t, h, domain.TaskHold, "")
 	runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
 	advanceLive(h, host)
+	parked := h.view()
+	for range 8 {
+		h.now = h.now.Add(2 * time.Second)
+		advanceLive(h, host)
+	}
+	if v := h.view(); v.Revision != parked.Revision || len(v.Commands) != 1 || v.Commands[0].Generation != 0 || v.Commands[0].Status != "pending" {
+		t.Fatalf("expected one unclaimed opening, revisions %d -> %d, open commands %d", parked.Revision, v.Revision, len(v.Commands))
+	}
 	if lead.calls != 0 {
 		t.Fatal("sent before explicit resume")
 	}

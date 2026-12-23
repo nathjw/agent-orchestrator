@@ -97,11 +97,11 @@ func (s *Store) WorkflowChatOpening(ctx context.Context, id domain.SessionID) (d
 // WorkflowOpeningUnadmitted is conclusive only for the original epoch.
 // AppendUserMessage takes the reservation and writes the keyed turn atomically.
 func (s *Store) WorkflowOpeningUnadmitted(ctx context.Context, id domain.SessionID, epoch int64) (bool, error) {
-	opening, err := s.qr.WorkflowChatOpening(ctx, string(id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil && opening.Epoch == epoch, err
+	return s.qr.WorkflowOpeningUnadmitted(ctx, gen.WorkflowOpeningUnadmittedParams{Root: string(id), Epoch: epoch})
+}
+
+func (s *Store) WorkflowChatDrainPending(ctx context.Context, id domain.SessionID) (bool, error) {
+	return s.qr.WorkflowChatDrainPending(ctx, string(id))
 }
 
 func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
