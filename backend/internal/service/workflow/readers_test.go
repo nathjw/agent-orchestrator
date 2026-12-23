@@ -49,6 +49,14 @@ func TestWorkflowResearchReaders(t *testing.T) {
 	h := fixture(t, implementation, false)
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	var support, challenge, writer atomic.Int32
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+		for ref, file := range data.Files {
+			got, err := h.AgentArtifact(ctx, id, ref, 0)
+			if err != nil || string(got) != map[string]string{"summary": "p1: adoption rose", "interviews": "p1: adoption fell"}[file.Name] {
+				t.Errorf("wrong research source %v: %v", file, err)
+			}
+		}
+	}
 	testReaders(t, func(prompt string, data assignment) string {
 		if len(data.Files) != 2 {
 			t.Error("unexpected reader context", prompt)
@@ -64,7 +72,7 @@ func TestWorkflowResearchReaders(t *testing.T) {
 			}
 			if json.Unmarshal(b, &evidence) != nil || len(evidence.Claims) != 2 ||
 				evidence.Claims[0].Stance != "supports" || evidence.Claims[1].Stance != "challenges" ||
-				data.Files[evidence.Claims[0].Source.ID] != "p1: adoption rose" || data.Files[evidence.Claims[1].Source.ID] != "p1: adoption fell" ||
+				data.Files[evidence.Claims[0].Source.ID].Name != "summary" || data.Files[evidence.Claims[1].Source.ID].Name != "interviews" ||
 				evidence.Claims[0].Locator != "p1" || evidence.Claims[1].Locator != "p1" {
 				t.Error("lost disagreement or citation", string(b))
 			}
@@ -78,7 +86,7 @@ func TestWorkflowResearchReaders(t *testing.T) {
 		}
 		statement := map[string]string{"supports": "adoption rose", "challenges": "adoption fell"}[stance]
 		for k, doc := range data.Files {
-			if doc == "p1: "+statement {
+			if doc.Name == map[string]string{"supports": "summary", "challenges": "interviews"}[stance] {
 				id = k
 			}
 		}
@@ -190,6 +198,14 @@ func (l *designLead) SendWorkflowBrief(_ context.Context, _ domain.SessionID, br
 func TestWorkflowNestedDesign(t *testing.T) {
 	var drafts atomic.Int32
 	h := fixture(t, implementation, false)
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+		if previous, ok := data.Inputs["previous"].(flow.Record); ok {
+			got, err := h.AgentArtifact(ctx, id, previous["ID"].(string), 0)
+			if err != nil || string(got) != "first version" {
+				t.Errorf("wrong previous version: %v", err)
+			}
+		}
+	}
 	testReaders(t, func(prompt string, data assignment) string {
 		if strings.HasPrefix(prompt, "specification-writer") {
 			if drafts.Add(1) == 1 {
@@ -200,7 +216,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 			}
 			previous, _ := data.Inputs["previous"].(flow.Record)
 			previousID, _ := previous["ID"].(string)
-			if len(data.Files) != 3 || data.Inputs["changes"] != "add a boundary test" || data.Files[previousID] != "first version" {
+			if len(data.Files) != 3 || data.Inputs["changes"] != "add a boundary test" || data.Files[previousID].Size != int64(len("first version")) {
 				t.Error("lost revision context", data)
 			}
 			return `{"content":"approved version"}`

@@ -1,18 +1,28 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/png"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
 func TestWorkflowAgentArtifact(t *testing.T) {
-	for _, scenario := range []string{"authority", "wrong turn", "cancelled", "locked", "archived", "stop", "missing", "damaged"} {
+	for _, scenario := range []string{"authority", "wrong turn", "cancelled", "locked", "archived", "stop", "missing", "damaged", "invalid version"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, a, claim := claimedReader(t)
 			h.Agents.(*controlledAgents).pauseAfterDelivery = true
@@ -69,7 +79,7 @@ func TestWorkflowAgentArtifact(t *testing.T) {
 				must(t, h.Store.SetTaskAgentState(h.ctx, id, scenario == "locked", scenario == "archived", h.now))
 			case "stop":
 				must(t, h.Store.SetTaskAgentStopPending(h.ctx, id, true))
-			case "missing", "damaged":
+			case "missing", "damaged", "invalid version":
 				db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
 				must(t, err)
 				defer func() { must(t, db.Close()) }()
@@ -77,10 +87,130 @@ func TestWorkflowAgentArtifact(t *testing.T) {
 				if scenario == "damaged" {
 					query = "UPDATE workflow_pins SET content=x'00' WHERE run_id=? AND ref=?"
 				}
+				if scenario == "invalid version" {
+					query = "UPDATE workflow_pins SET version=0 WHERE run_id=? AND ref=?"
+				}
 				_, err = db.ExecContext(h.ctx, query, h.id.ID, ref)
 				must(t, err)
+				if scenario != "damaged" {
+					data, err := h.AgentIO(ctx, id, nil)
+					require.Empty(t, data)
+					require.ErrorContains(t, err, "pinned artifact")
+					require.ErrorContains(t, err, ref)
+				}
+				payload := `{"content":"draft"}`
+				_, err = h.AgentIO(ctx, id, &payload)
+				require.ErrorContains(t, err, "artifact")
 			}
 			deny(ctx, ref, 1)
 		})
 	}
+}
+
+func TestWorkflowFileAssignment(t *testing.T) {
+	var img bytes.Buffer
+	must(t, png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	files := []domain.WorkflowInput{
+		{Path: "notes.md", Content: []byte("# original-markdown")},
+		{Path: "chart.png", Content: img.Bytes()},
+		{Path: "notes.md", Content: bytes.Repeat([]byte("long-private-document\n"), 200000)},
+	}
+	require.Greater(t, len(files[2].Content), maxContext)
+	files = append(files, files[0])
+	for _, mode := range []string{"inline", "lookup"} {
+		t.Run(mode, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			brief := "Read the files"
+			if mode == "lookup" {
+				brief = strings.Repeat("q", coordination.MaxSpawnPromptBytes)
+			}
+			dir := filepath.Join(h.dir, ".ao", "attachments")
+			must(t, os.MkdirAll(dir, 0700))
+			opening := brief + "\n\nAttached files (read these files in the workspace for context):"
+			for _, f := range files {
+				opening += "\n- .ao/attachments/" + f.Path
+				must(t, os.WriteFile(filepath.Join(dir, f.Path), f.Content, 0600))
+			}
+			host := provisionPlanning(h, "team.specification@1", opening, true, files...)
+			h.Agents.(*controlledAgents).pauseAfterDelivery = true
+			advanceLive(h, host)
+			cmds := h.view().Commands
+			require.Len(t, cmds, 1)
+			w, found, err := h.Store.GetCoordinationWork(h.ctx, cmds[0].AgentRequest)
+			must(t, err)
+			require.True(t, found)
+			key := domain.CoordinationWorkDeliveryID(w.ID)
+			msg, found, err := h.Store.ConversationMessageByClientID(h.ctx, key, key)
+			must(t, err)
+			require.True(t, found)
+			require.Contains(t, msg.Text, "ao workflows save --ref")
+			require.LessOrEqual(t, len(msg.Text), coordination.MaxSpawnPromptBytes)
+			ctx := caller.WithAgentScope(h.ctx, string(w.TargetSessionID), "project")
+			raw, err := h.AgentIO(ctx, w.TargetSessionID, nil)
+			must(t, err)
+			require.Less(t, len(raw), len(brief)+2048)
+			if mode == "inline" {
+				require.True(t, strings.HasSuffix(msg.Text, "\nAssignment data (JSON):\n"+raw))
+			} else {
+				require.Contains(t, msg.Text, "ao workflows inputs")
+				require.NotContains(t, msg.Text, "Assignment data (JSON)")
+			}
+			view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+			must(t, err)
+			diagnostics, err := json.Marshal(view)
+			must(t, err)
+			for _, s := range []string{msg.Text, raw, w.PayloadJSON, string(diagnostics)} {
+				for _, marker := range []string{".ao/attachments", h.dir, "original-markdown", "long-private-document", "PNG", base64.StdEncoding.EncodeToString(img.Bytes()[:12])} {
+					require.False(t, strings.Contains(s, marker), "leaked %q", marker)
+				}
+			}
+			var data assignment
+			must(t, json.Unmarshal([]byte(raw), &data))
+			require.Equal(t, brief, data.Inputs["brief"])
+			require.Len(t, data.Files, 3)
+			bound := data.Inputs["files"].([]any)
+			require.Len(t, bound, len(files))
+			for i, f := range files {
+				ref := "input/" + f.Path + "/" + hash(f.Content)
+				require.Equal(t, ref, bound[i].(flow.Record)["ID"])
+				require.Equal(t, fileMetadata{Name: f.Path, Version: 1, Size: int64(len(f.Content))}, data.Files[ref])
+				must(t, os.WriteFile(filepath.Join(dir, f.Path), []byte("replacement"), 0600))
+			}
+			for attempt := range 2 {
+				if attempt == 1 {
+					h.restart()
+				}
+				again, err := h.AgentIO(ctx, w.TargetSessionID, nil)
+				must(t, err)
+				require.Equal(t, raw, again)
+				for i := range 3 {
+					got, err := h.AgentArtifact(ctx, w.TargetSessionID, bound[i].(flow.Record)["ID"].(string), 0)
+					must(t, err)
+					require.True(t, bytes.Equal(files[i].Content, got))
+				}
+			}
+
+			must(t, h.Store.FinishCoordinationWork(h.ctx, w.ID, "delivery_unknown", "", "lost confirmation", h.now))
+			h.now = h.now.Add(lease + time.Second)
+			owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+			must(t, err)
+			host.Coordinator = h.Coordinator
+			a, err := host.receiver(h.ctx, owner)
+			must(t, err)
+			must(t, h.Reconcile(h.ctx, h.id, cmds[0].EffectKey, a))
+			view, err = h.InspectRun(h.ctx, h.id.Root, nil)
+			must(t, err)
+			require.NotEmpty(t, view.Steps[0].Request)
+			require.NotContains(t, view.Steps[0].Request, "original-markdown")
+			require.NotContains(t, view.Steps[0].Request, "long-private-document")
+		})
+	}
+}
+
+func TestWorkflowFileAssignmentLimit(t *testing.T) {
+	h, a, c := claimedReader(t)
+	c.Effect.Inputs["brief"] = strings.Repeat("a", maxContext)
+	out := a.launchAgent(h.ctx, c, "")
+	require.Contains(t, out.Failure, "4 MiB")
+	require.Empty(t, h.view().Commands[0].AgentRequest)
 }

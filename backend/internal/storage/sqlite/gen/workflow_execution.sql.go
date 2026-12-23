@@ -657,6 +657,7 @@ const pinWorkflowInputs = `-- name: PinWorkflowInputs :exec
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT ?1,'input/'||path||'/'||sha,path,root,path,1,sha,content
 FROM workflow_inputs WHERE root=?2
+ON CONFLICT(run_id,ref) DO NOTHING
 `
 
 type PinWorkflowInputsParams struct {
@@ -1627,6 +1628,39 @@ func (q *Queries) WorkflowPin(ctx context.Context, arg WorkflowPinParams) (Workf
 		&i.Version,
 		&i.Sha,
 		&i.Content,
+	)
+	return i, err
+}
+
+const workflowPinMetadata = `-- name: WorkflowPinMetadata :one
+SELECT artifact,session,path,version,sha,CAST(length(content) AS INTEGER) AS size
+FROM workflow_pins WHERE run_id=? AND ref=?
+`
+
+type WorkflowPinMetadataParams struct {
+	RunID string
+	Ref   string
+}
+
+type WorkflowPinMetadataRow struct {
+	Artifact string
+	Session  string
+	Path     string
+	Version  int64
+	Sha      string
+	Size     int64
+}
+
+func (q *Queries) WorkflowPinMetadata(ctx context.Context, arg WorkflowPinMetadataParams) (WorkflowPinMetadataRow, error) {
+	row := q.db.QueryRowContext(ctx, workflowPinMetadata, arg.RunID, arg.Ref)
+	var i WorkflowPinMetadataRow
+	err := row.Scan(
+		&i.Artifact,
+		&i.Session,
+		&i.Path,
+		&i.Version,
+		&i.Sha,
+		&i.Size,
 	)
 	return i, err
 }

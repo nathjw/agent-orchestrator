@@ -181,8 +181,17 @@ func TestSharedWorkspaceReview(t *testing.T) {
 		calls.Add(1)
 		raw, _ := json.Marshal(data)
 		role, _, _ := strings.Cut(prompt, "\n")
-		for marker, allowed := range map[string]string{"original brief": "context-reviewer", "authorised attachment": "context-reviewer", "approved spec": "spec-reviewer"} {
-			assert.Equal(t, allowed == role, strings.Contains(string(raw), marker), "%s received wrong evidence for %s", role, marker)
+		assert.Equal(t, role == "context-reviewer", strings.Contains(string(raw), "original brief"))
+		assert.NotContains(t, string(raw), "authorised attachment")
+		assert.NotContains(t, string(raw), "approved spec")
+		if role == "context-reviewer" || role == "spec-reviewer" {
+			assert.Len(t, data.Files, 1)
+			for _, file := range data.Files {
+				assert.Equal(t, "plan.md", file.Name)
+				assert.Equal(t, map[string]int64{"spec-reviewer": 1, "context-reviewer": 2}[role], file.Version)
+			}
+		} else {
+			assert.Empty(t, data.Files)
 		}
 		assert.NotContains(t, string(raw), "+new-alpha")
 		assert.NotContains(t, string(raw), "-old-alpha")
@@ -526,7 +535,7 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	}
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: caller, Harness: "codex", Review: review})
 	must(t, err)
-	launch.Files = []domain.WorkflowInput{{Path: "request", Content: []byte("attachment")}}
+	launch.Files = []domain.WorkflowInput{{Path: ".ao/attachments/request.md", Content: []byte("attachment")}}
 	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: caller, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, ReviewerHarness: harnesses[0], Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(t, err)
 	h.id.Root = rec.ID
@@ -549,9 +558,13 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	}
 	_, err = host.Review.SaveTaskReviewerSettings(h.ctx, rec.ID, roster)
 	must(t, err)
-	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "original brief", true))
+	const footer = "Attached files (read these files in the workspace for context):\n- .ao/attachments/request.md"
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "original brief\n\n"+footer, true))
 	pr := domain.PullRequest{SessionID: rec.ID, Number: 1, URL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"], BaseSHA: w.base["alpha"]}
 	testReaders(t, func(prompt string, data assignment) string {
+		raw, _ := json.Marshal(data)
+		assert.NotContains(t, string(raw), ".ao/attachments")
+		assert.NotContains(t, string(raw), "Attached files")
 		if data.Inputs["pr"] == nil {
 			if strings.Contains(prompt, "specification") {
 				return `{"content":"approved spec"}`
@@ -559,10 +572,11 @@ func TestWorkflowDesignPanel(t *testing.T) {
 			return `{"content":"analysis"}`
 		}
 		assert.Equal(t, flow.Record{"url": pr.URL, "repository": "org/alpha", "head": pr.HeadSHA, "base": pr.BaseSHA}, data.Inputs["pr"])
-		b, _ := json.Marshal(data)
-		for marker, role := range map[string]string{"original brief": roles[1], "attachment": roles[1], "approved spec": roles[2]} {
-			assert.Equal(t, strings.HasPrefix(prompt, role), strings.Contains(string(b), marker), role)
-		}
+		assert.NotContains(t, string(raw), "approved spec")
+		assert.NotContains(t, string(raw), "attachment")
+		assert.Equal(t, strings.HasPrefix(prompt, roles[1]), strings.Contains(string(raw), "original brief"))
+		assert.Equal(t, strings.HasPrefix(prompt, roles[1]), data.Inputs["files"] != nil)
+		assert.Equal(t, strings.HasPrefix(prompt, roles[2]), data.Inputs["spec"] != nil)
 		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
 	})
 	for range 3 {
@@ -574,7 +588,7 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	v := h.view()
 	spec, ok := v.State.Pending[v.Commands[0].Path].Inputs["candidate"].(flow.Ref)
 	require.True(t, ok)
-	inputs, err := h.Store.WorkflowInputs(h.ctx, rec.ID)
+	inputs, _, err := h.Store.WorkflowInputs(h.ctx, rec.ID)
 	must(t, err)
 	attachment, ok := inputs[0].(flow.Ref)
 	require.True(t, ok)
@@ -582,9 +596,12 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
 		for _, ref := range []string{attachment.ID, spec.ID} {
 			got, err := h.AgentArtifact(ctx, id, ref, 0)
-			if value, assigned := data.Files[ref]; assigned {
+			assigned := ref == attachment.ID && data.Inputs["files"] != nil || ref == spec.ID && data.Inputs["spec"] != nil
+			_, listed := data.Files[ref]
+			assert.Equal(t, assigned, listed)
+			if assigned {
 				assert.NoError(t, err)
-				assert.Equal(t, value, string(got))
+				assert.Equal(t, map[string]string{attachment.ID: "attachment", spec.ID: "approved spec"}[ref], string(got))
 			} else {
 				assert.ErrorContains(t, err, "not assigned")
 				assert.Nil(t, got)
@@ -596,6 +613,7 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	advanceLive(h, host)
 	require.Len(t, lead.inputs, 1)
 	require.Contains(t, lead.inputs[0], "approved spec")
+	require.Contains(t, lead.inputs[0], footer)
 	h.now = h.now.Add(2 * time.Minute)
 	pr.UpdatedAt, pr.ReviewObservedAt = h.now, h.now
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))

@@ -36,6 +36,7 @@ type Sessions interface {
 type Implementation struct {
 	Versions          *artifactversions.Capturer
 	AssignmentRequest string
+	leadBrief         string
 	Coordinator       *Coordinator
 	Run               Run
 	Plan              flow.Plan
@@ -236,7 +237,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	case "ao.present":
 		return a.present(ctx, c)
 	case "task.lead":
-		return a.assign(ctx, c, b.item, b.approved)
+		return a.assign(ctx, c, b)
 	case "ao.requestNativeReview":
 		if a.Auto == nil || a.Review == nil {
 			return result(e.Key, ErrStale)
@@ -327,7 +328,8 @@ func openingAwaitsResume(rec domain.SessionRecord) bool {
 	return rec.Activity.State == domain.ActivityExited && (rec.Mode != domain.SessionModeChat || rec.HibernatedAt == nil)
 }
 
-func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQueueItem, approved bool) Result {
+func (a *Implementation) assign(ctx context.Context, c Claim, b admission) Result {
+	item, approved := b.item, b.approved
 	key := c.Effect.Key
 	rec, found, err := a.Coordinator.Store.GetSession(ctx, c.Root)
 	if err != nil || !found || rec.Kind != domain.KindWorker || rec.IsTerminated || rec.ExecutionBlocked() || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed || rec.TaskParentID != "" {
@@ -368,6 +370,11 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		return refused(sessionmanager.ErrAgentExited)
 	}
 	brief, _ := c.Effect.Inputs["brief"].(string)
+	// Direct owners retain the original composer footer, including for
+	// attachment-only openings. Queued leads use their saved request above.
+	if brief == b.state.Inputs["prompt"] && a.leadBrief != "" {
+		brief = a.leadBrief
+	}
 	if a.Sessions == nil || strings.TrimSpace(brief) == "" {
 		return result(key, ErrStale)
 	}

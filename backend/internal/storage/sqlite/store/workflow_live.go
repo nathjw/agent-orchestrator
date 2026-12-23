@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -63,7 +65,13 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 		return err
 	}
 	for i, file := range l.Files {
-		err := q.SaveWorkflowInput(ctx, gen.SaveWorkflowInputParams{Root: string(rec.ID), Position: int64(i), Path: file.Path, Sha: fmt.Sprintf("%x", sha256.Sum256(file.Content)), Content: file.Content})
+		// Only a display name belongs in a new input ID. Existing IDs are
+		// read verbatim from their immutable workflow_inputs rows.
+		name := path.Base(strings.ReplaceAll(file.Path, "\\", "/"))
+		if name == "." || name == ".." || name == "/" || strings.TrimSpace(name) == "" || len(file.Content) > attachmentstore.MaxFileBytes {
+			return fmt.Errorf("invalid workflow attachment %d", i+1)
+		}
+		err := q.SaveWorkflowInput(ctx, gen.SaveWorkflowInputParams{Root: string(rec.ID), Position: int64(i), Path: name, Sha: fmt.Sprintf("%x", sha256.Sum256(file.Content)), Content: file.Content})
 		if err != nil {
 			return err
 		}
@@ -257,16 +265,18 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	return nil
 }
 
-func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, error) {
+func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, []string, error) {
 	rows, err := s.qr.WorkflowInputs(ctx, string(id))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	refs := make([]any, 0, len(rows))
+	paths := make([]string, 0, len(rows))
 	for _, row := range rows {
+		paths = append(paths, attachmentstore.WorkspaceDir+"/"+path.Base(row.Path))
 		refs = append(refs, workflow.Ref{Kind: "Artifact", ID: "input/" + row.Path + "/" + row.Sha})
 	}
-	return refs, nil
+	return refs, paths, nil
 }
 
 // Recheck the approved snapshot before occupying a lane. Never replace
