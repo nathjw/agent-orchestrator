@@ -13,8 +13,14 @@ Publish a new stable version with the installers before using the README command
 1. Open [Tag and release client and daemon](https://github.com/nathjw/agent-orchestrator/actions/workflows/releases.yml) and click **Run workflow**.
 2. Select protected `main` and enter an unused version tag.
    Use `v1.0.0` for a stable release or `v1.0.0-rc.1` for a preview.
-3. Click **Run workflow**. It creates the tag at the selected commit and continues
-   automatically to **Build and test** for each platform, then **Publish GitHub release**.
+3. To release Windows and Linux without waiting for Apple Silicon runners,
+   check **Skip macOS ARM64 client and daemon builds**. Leave it unchecked to build all platforms.
+4. Click **Run workflow**. It creates the tag at the selected commit and continues
+   automatically to **Build and test** for each selected platform, then **Publish GitHub release**.
+
+Skipping macOS omits both Mac archives, the Mac entry in `ao-client.json` and
+`ao-daemon-macos.json`. Mac users can still install the latest compatible release.
+Use a new tag to ship macOS later. Direct tag pushes always build all platforms.
 
 ## From Git
 
@@ -33,7 +39,7 @@ Pull requests build temporary [Windows](windows-daemon.md) and Linux daemon inst
 ## What gets published
 
 Each read-only build passes its tested files to the publisher via a one-day Actions artifact.
-Once all seven builds pass, the publisher verifies the archives against the tag and adds
+Once all selected builds pass, the publisher verifies the archives against the tag and adds
 the installer feeds and the tagged client and daemon scripts for Bash and PowerShell.
 Only this job can attest the complete set. It verifies the signed provenance of each file
 against the workflow, ref and source commit, checks GitHub draft digests and publishes the

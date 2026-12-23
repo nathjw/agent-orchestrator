@@ -430,6 +430,35 @@ class FeedGenerationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Installer differs"):
             release.publish(self.args)
 
+    @patch.object(release, "tagged_installer", side_effect=lambda commit, name: (commit + name).encode())
+    def test_release_without_macos(self, _installer):
+        selection = ["--tag", INFO["tag"], "--targets", "no-macos"]
+        with patch("sys.stdout", io.StringIO()) as stdout:
+            release.main(["matrix", *selection])
+        rows = json.loads(stdout.getvalue())["include"]
+        expected = {"client-linux-x64", "client-windows-x64", "daemon-linux-x64",
+                    "daemon-linux-arm64", "daemon-windows-x64"}
+        self.assertEqual({row["target"] for row in rows}, expected)
+        for row in rows:
+            artifact(self.directory, row["target"])
+
+        args = [*selection, "--repo", release.PUBLISHER, "--directory", str(self.directory)]
+        release.main(["upload", *args])
+        release.verify(self.directory, INFO["tag"], expected)
+        with self.assertRaisesRegex(ValueError, "Target set mismatch"):
+            release.verify(self.directory, INFO["tag"], release.TARGETS)
+        self.assertFalse(any("macos" in p.name for p in self.directory.iterdir()))
+        client = json.loads((self.directory / "ao-client.json").read_bytes())
+        self.assertEqual({e["target"] for e in client["targets"]}, {"client-linux-x64", "client-windows-x64"})
+        for name in release.INSTALLERS:
+            self.assertTrue((self.directory / name).is_file())
+
+        assets = [{"name": p.name, "digest": "sha256:" + release.digest(p), "state": "uploaded"}
+                  for p in self.directory.iterdir()]
+        release.gh_json.side_effect = [{"sha": INFO["sourceCommit"]}, [assets]]
+        release.main(["publish", *args])
+        self.assertIn("--draft=false", release.run.call_args.args[0])
+
     def test_upload_requires_correct_source_and_target_set(self):
         artifact(self.directory)
         self.source.return_value = {**INFO, "schemaCompatibility": "ao-sqlite-" + "f"*40}

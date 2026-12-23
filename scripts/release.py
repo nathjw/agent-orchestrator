@@ -21,6 +21,10 @@ from release_feed import (COMPONENTS, LINUX_TARGETS, PUBLISHER, RUNNERS, TAG, TA
                           feed_name, feeds, verify_daemon_layout, verify_daemon_runtime, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE_TARGETS = {
+    "all": TARGETS,
+    "no-macos": tuple(t for t in TARGETS if "-macos-" not in t),
+}
 INSTALLERS = ("install-client.sh", "install-client.ps1", "install-daemon.sh", "install-daemon.ps1")
 
 
@@ -410,7 +414,7 @@ def publish(args):
     directory = args.directory.expanduser().resolve()
     manifests = verify(directory, args.tag, args.target)
     info = check_source(manifests, args.tag)
-    if set(args.target) == set(TARGETS):
+    if any(set(args.target) == set(targets) for targets in RELEASE_TARGETS.values()):
         for name in INSTALLERS:
             path = directory / name
             if args.command == "upload" and not path.exists():
@@ -475,7 +479,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     matrix = sub.add_parser("matrix", help="select native Actions runners")
-    matrix.add_argument("--targets", required=True)
+    targets_help = "all, no-macos or comma-separated targets"
+    matrix.add_argument("--targets", required=True, help=targets_help)
     matrix.add_argument("--tag", required=True)
     for name in ("build", "verify", "upload", "publish"):
         command = sub.add_parser(name)
@@ -483,7 +488,7 @@ def main(argv=None):
         command.add_argument("--directory", type=Path, required=True, help="dedicated artifact directory")
         selection = command.add_mutually_exclusive_group(required=name in ("upload", "publish"))
         selection.add_argument("--target", action="append", choices=TARGETS)
-        selection.add_argument("--targets", help="all or comma-separated targets")
+        selection.add_argument("--targets", help=targets_help)
         if name == "build":
             command.add_argument("--snapshot", action="store_true",
                                  help="build an unpublished CI version from HEAD without creating a tag")
@@ -498,9 +503,12 @@ def main(argv=None):
         parser.error("Python 3.12 or later is required")
     if args.command != "_client":
         if args.targets is not None:
-            args.target = list(TARGETS) if args.targets == "all" else [t.strip() for t in args.targets.split(",")]
+            if args.targets in RELEASE_TARGETS:
+                args.target = list(RELEASE_TARGETS[args.targets])
+            else:
+                args.target = [t.strip() for t in args.targets.split(",")]
             if any(t not in TARGETS for t in args.target):
-                parser.error("Expected all or comma-separated release targets")
+                parser.error("Expected " + targets_help)
         if args.target and len(args.target) != len(set(args.target)):
             parser.error("Specify each target only once")
         if not TAG.fullmatch(args.tag):
