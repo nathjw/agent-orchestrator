@@ -52,12 +52,20 @@ func (a *Implementation) render(ctx context.Context, e flow.Effect) (assignment,
 				}
 				out.Files[x.ID] = string(b)
 			case "Snapshot":
+				if out.Source != nil {
+					return errors.New("ambiguous source snapshot")
+				}
+				if commit.MatchString(x.ID) {
+					var err error
+					out.Source, err = a.legacyDesignFiles(ctx, x.ID)
+					return err
+				}
 				b, err := a.Coordinator.Artifact(ctx, a.Run, x.ID)
 				if err != nil {
 					return fmt.Errorf("pinned source unavailable: %w", err)
 				}
 				var bundle sourceBundle
-				if !strings.HasSuffix(x.ID, "/"+hash(b)) || json.Unmarshal(b, &bundle) != nil || !commit.MatchString(bundle.Commit) || len(bundle.Files) == 0 || out.Evidence != nil {
+				if !strings.HasSuffix(x.ID, "/"+hash(b)) || json.Unmarshal(b, &bundle) != nil || !commit.MatchString(bundle.Commit) || len(bundle.Files) == 0 {
 					return errors.New("invalid or ambiguous source snapshot")
 				}
 				if bundle.Diff != "" {

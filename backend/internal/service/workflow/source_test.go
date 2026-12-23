@@ -276,7 +276,7 @@ func TestWorkspaceSourceBoundaries(t *testing.T) {
 	_, err = root.file(h.ctx, w.head["__root__"], "alpha/file")
 	require.ErrorContains(t, err, "boundary")
 	pub := publicationTarget{w.provider, "owner", a}
-	_, _, _, err = pub.comparison(h.ctx, "missing", ports.SCMPRRef{Repo: ports.SCMRepo{Repo: "org/alpha"}, ReviewTargetSHA: w.head["beta"]}, w.base["alpha"])
+	_, _, _, err = pub.comparison(h.ctx, "missing", ports.SCMPRRef{Repo: ports.SCMRepo{Repo: "org/alpha"}, ReviewTargetSHA: w.head["beta"]}, w.base["alpha"], false)
 	require.ErrorContains(t, err, "requires local commits")
 	a.Plan = scopedPlan(t, "  review: {required: [untracked]}")
 	_, err = pub.materials(h.ctx, "missing", flow.Check{PRURL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"]})

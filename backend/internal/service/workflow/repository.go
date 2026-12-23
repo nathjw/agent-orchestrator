@@ -72,7 +72,10 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 				return repository{}, err
 			}
 		}
-		if match == "" || name != "" && name != match {
+		if match != "" && name != "" && name != match {
+			return repository{}, selectionError(fmt.Sprintf("PR repository %s does not match sourceScope.review.repository %q", providerRepo, name))
+		}
+		if match == "" {
 			return repository{}, fmt.Errorf("PR repository %s does not match the authorised session repository", providerRepo)
 		}
 		name = match
@@ -195,7 +198,7 @@ func gitOutput(ctx context.Context, dir string, limit int, args ...string) ([]by
 	}
 	wait := cmd.Wait()
 	if len(b) > limit {
-		return nil, fmt.Errorf("exceeds %d byte limit", limit)
+		return nil, fmt.Errorf("%w: exceeds %d byte limit", errSelection, limit)
 	}
 	if err != nil || wait != nil {
 		return nil, fmt.Errorf("Git evidence unavailable: %w", errors.Join(err, wait))

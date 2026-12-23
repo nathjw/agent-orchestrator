@@ -273,7 +273,18 @@ a registered repository name. Review resolves the PR through the registry
 and session worktrees. The daemon verifies the Git object database, pins
 selected blobs, and requires local base and head commits with one merge
 base for the full review diff. Pending readers use the saved evidence,
-even after local edits or restart. Missing required material blocks the run. Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
+even after local edits or restart. A deterministic selection failure
+blocks that review occurrence until fresh evidence such as a new head
+supersedes it. Provider or Git I/O failures can recover on a new observation.
+
+For runs saved before source selection, keep the original design commit
+available in the registered session root. The first pending read recovers
+the original bounded archive and pins its text files for corrections and
+later cycles. Older review receipts use the saved comparison format. If
+the daemon cannot verify that comparison, keep an uncertain publication
+under inspection to avoid a duplicate review.
+
+Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
 authorised provider account. Enable automatic review and match the enabled
 primary and three supporting reviewers to the ordered panel presets.
 The general reviewer sees head and diff. Intent also gets brief and files,

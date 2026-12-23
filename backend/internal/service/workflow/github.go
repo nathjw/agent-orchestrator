@@ -29,7 +29,7 @@ func (p publicationTarget) materials(ctx context.Context, key string, target flo
 	if err != nil {
 		return Materials{}, err
 	}
-	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base)
+	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base, false)
 	if err != nil {
 		return Materials{}, err
 	}
@@ -44,7 +44,7 @@ func diffHeader(ref ports.SCMPRRef, base string) string {
 	return fmt.Sprintf("%s\nhead %s\nbase %s\n", ref.URL, ref.ReviewTargetSHA, base)
 }
 
-func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (repository, Pin, string, error) {
+func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string, legacy bool) (repository, Pin, string, error) {
 	head := ref.ReviewTargetSHA
 	if !commit.MatchString(base) || !commit.MatchString(head) || ref.Repo.Repo == "" {
 		return repository{}, Pin{}, "", errors.New("missing PR repository or full base and head commits")
@@ -65,12 +65,21 @@ func (p publicationTarget) comparison(ctx context.Context, key string, ref ports
 		return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s with one merge base", ref.Repo.Repo, base, head)
 	}
 	header := diffHeader(ref, base) + "merge base " + mergeBase + "\n"
-	diff, err := repo.objects(ctx, maxContext-len(header), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", mergeBase, head, "--")
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3"}
+	if legacy {
+		// Old passes used Git's rename and submodule defaults. Even an
+		// unchanged comparison can differ if we apply the new flags.
+		header = ref.URL + "\n" + head + "\n"
+		args = append(args, base+"..."+head, "--")
+	} else {
+		args = append(args, "--no-renames", "--ignore-submodules=none", "--submodule=short", mergeBase, head, "--")
+	}
+	diff, err := repo.objects(ctx, maxContext-len(header), args...)
 	if err != nil {
 		return repository{}, Pin{}, "", fmt.Errorf("review diff for %s: %w", ref.Repo.Repo, err)
 	}
 	if len(diff) == 0 || !utf8.Valid(diff) || bytes.IndexByte(diff, 0) >= 0 {
-		return repository{}, Pin{}, "", errors.New("review requires a nonempty UTF-8 diff")
+		return repository{}, Pin{}, "", selectionError("review requires a nonempty UTF-8 diff")
 	}
 	return repo, Pin{Session: p.owner.Run.Root, Artifact: key, Version: 1, Content: append([]byte(header), diff...), internal: true}, mergeBase, nil
 }
@@ -103,11 +112,21 @@ func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewR
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	_, diff, _, err := p.comparison(ctx, run.ID, ref, base)
+	pinned, err := p.owner.Coordinator.Artifact(ctx, p.owner.Run, s.DiffID)
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	if len(diff.Content) == 0 || diff.Ref().ID != s.DiffID {
+	legacy := bytes.HasPrefix(pinned, []byte(ref.URL+"\n"+ref.ReviewTargetSHA+"\n"))
+	_, diff, _, err := p.comparison(ctx, run.ID, ref, base, legacy)
+	if err != nil {
+		return ports.SCMPRRef{}, nil, err
+	}
+	if !bytes.Equal(pinned, diff.Content) || diff.Ref().ID != s.DiffID {
+		if legacy {
+			// A pre-upgrade POST may already have succeeded. A mismatch
+			// cannot release its publication barrier for a replacement.
+			return ports.SCMPRRef{}, nil, errors.New("cannot verify the original legacy review comparison")
+		}
 		return ports.SCMPRRef{}, nil, errComparisonChanged
 	}
 	return ref, diff.Content, nil

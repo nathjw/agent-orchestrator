@@ -136,8 +136,8 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 	key := core.WorkflowPrefix + c.Effect.Key
 	m, err := a.Panel.Materials(ctx, key, target)
 	if err != nil {
-		if c.Reconcile {
-			return Result{Unknown: true}
+		if c.Reconcile || errors.Is(err, errSelection) {
+			return rejectPanelInput(c, err)
 		}
 		return refused(err)
 	}

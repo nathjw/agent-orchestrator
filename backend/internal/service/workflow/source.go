@@ -14,6 +14,12 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+// A new observation cannot repair an invalid selection at the same
+// immutable head. Git I/O and provider failures remain retryable.
+var errSelection = errors.New("workflow input blocked")
+
+func selectionError(reason string) error { return fmt.Errorf("%w: %s", errSelection, reason) }
+
 const (
 	maxSourceFile  = 256 << 10
 	maxSourceBytes = 1 << 20
@@ -101,11 +107,11 @@ func (a *Implementation) selectSource(ctx context.Context, repo repository, scop
 			return Pin{}, fmt.Errorf("cannot enumerate %s at %s, set sourceScope to select files: %w", repo.name, sha, err)
 		}
 		if len(b) == 0 {
-			return Pin{}, errors.New("no source paths at selected commit; set sourceScope to select required files")
+			return Pin{}, selectionError("no source paths at selected commit; set sourceScope to select required files")
 		}
 		scope.Required = strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
 		if len(scope.Required) > flow.MaxSourcePaths {
-			return Pin{}, errors.New("more than 64 source paths; set sourceScope to select required files")
+			return Pin{}, selectionError("more than 64 source paths; set sourceScope to select required files")
 		}
 	}
 	out := sourceBundle{sourceEvidence: sourceEvidence{Repository: repo.name, Commit: sha, Omitted: map[string]string{}}, Files: map[string]string{}}
@@ -117,7 +123,7 @@ func (a *Implementation) selectSource(ctx context.Context, repo repository, scop
 		encoded, _ := json.Marshal(string(diff.Content))
 		remaining = min(remaining, maxContext-len(encoded)-(64<<10))
 		if remaining <= 0 {
-			return Pin{}, errors.New("encoded review diff leaves no reader context for source; reduce the PR size")
+			return Pin{}, selectionError("encoded review diff leaves no reader context for source; reduce the PR size")
 		}
 	}
 	for group, paths := range [][]string{scope.Required, scope.Optional} {
@@ -127,7 +133,7 @@ func (a *Implementation) selectSource(ctx context.Context, repo repository, scop
 				// Include JSON quoting in the source budget.
 				encoded, _ := json.Marshal(map[string]string{name: string(raw)})
 				if len(encoded) > remaining {
-					err = errors.New("exceeds source budget (1 MiB or remaining review context)")
+					err = selectionError("exceeds source budget (1 MiB or remaining review context)")
 				} else {
 					remaining -= len(encoded)
 					out.Files[name] = string(raw)
@@ -145,14 +151,21 @@ func (a *Implementation) selectSource(ctx context.Context, repo repository, scop
 	return Pin{Session: a.Run.Root, Artifact: "source-" + key, Version: 1, Content: b, internal: true}, err
 }
 
-func (r repository) file(ctx context.Context, sha, name string) ([]byte, error) {
-	if !flow.ValidSourcePath(name) {
-		return nil, errors.New("invalid repository-relative path")
-	}
+func (r repository) checkBoundary(name string) error {
 	for _, child := range r.children {
 		if name == child || strings.HasPrefix(name, child+"/") {
-			return nil, errors.New("path crosses a registered repository boundary")
+			return selectionError("path crosses a registered repository boundary")
 		}
+	}
+	return nil
+}
+
+func (r repository) file(ctx context.Context, sha, name string) ([]byte, error) {
+	if !flow.ValidSourcePath(name) {
+		return nil, selectionError("invalid repository-relative path")
+	}
+	if err := r.checkBoundary(name); err != nil {
+		return nil, err
 	}
 	// Literal, NUL-delimited tree lookup. Never resolve a symlink or
 	// submodule, run a checkout filter or read an untracked path.
@@ -162,18 +175,18 @@ func (r repository) file(ctx context.Context, sha, name string) ([]byte, error) 
 	}
 	meta, path, ok := strings.Cut(string(entry), "\t")
 	if !ok || path != name+"\x00" {
-		return nil, errors.New("missing committed file")
+		return nil, selectionError("missing committed file")
 	}
 	fields := strings.Fields(meta)
 	if len(fields) != 3 || (fields[0] != "100644" && fields[0] != "100755") || fields[1] != "blob" || !commit.MatchString(fields[2]) {
-		return nil, errors.New("expected regular file, not directory, symlink or submodule")
+		return nil, selectionError("expected regular file, not directory, symlink or submodule")
 	}
 	b, err := r.objects(ctx, maxSourceFile, "cat-file", "blob", fields[2])
 	if err != nil {
 		return nil, err
 	}
 	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
-		return nil, errors.New("binary or non-UTF-8 file")
+		return nil, selectionError("binary or non-UTF-8 file")
 	}
 	return b, nil
 }
