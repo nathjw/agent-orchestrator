@@ -42,6 +42,9 @@ func (s WorkQueueSettings) PrimaryReviewer(lead SessionRecord) ReviewerHarness {
 	if s.AutoReview && (!lead.WorkQueueOwned || lead.ReviewerHarness == "") {
 		return s.Reviewer.Harness
 	}
+	if lead.ReviewerHarness == "" {
+		return lead.WorkQueueInheritedReviewer
+	}
 	return lead.ReviewerHarness
 }
 

@@ -183,3 +183,45 @@ func TestTaskReviewerSettingsFailedTerminalReplacementKeepsLaunchConfig(t *testi
 		t.Fatalf("failed replacement overwrote previous launch: %+v error=%v", row, err)
 	}
 }
+
+func TestSwitchReviewerClearKeepsLiveQueuePrimary(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	worker.ClientRequestID = "work:queue-lead-item"
+	worker.ReviewerHarness = domain.ReviewerDeepSeek
+	worker.ReviewerConfig = domain.AgentConfig{Model: "queue-model"}
+	seedReviewWorker(t, st, worker)
+	now := time.Now()
+	if err := st.EnsureWorkQueue(ctx, worker.ProjectID, "lane", now); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
+		ID: "item", ProjectID: worker.ProjectID, LaneID: "lane", Prompt: "Implement", CreationHash: "item", CreatedAt: now,
+		Settings: domain.WorkQueueSettings{
+			Lead: domain.RoleOverride{Harness: worker.Harness, AgentConfig: domain.AgentConfig{Model: "lead-model", Permissions: domain.PermissionModeAuto}},
+			Mode: domain.SessionModeChat, AutoReview: true, AutoMerge: true,
+			Reviewer: domain.ReviewerConfig{Harness: worker.ReviewerHarness, AgentConfig: worker.ReviewerConfig},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}}
+	launcher := &fakeLauncher{handle: "deepseek-pane", alive: true}
+	e := New(Deps{Store: st, Sessions: st, Projects: projects, PRs: prAt("sha1"), Launcher: launcher})
+	started, err := e.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+	if err != nil || !started.Created || started.Run.Harness != domain.ReviewerDeepSeek {
+		t.Fatal(started, err)
+	}
+	got, err := e.SwitchReviewer(ctx, worker.ID, "", domain.AgentConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launcher.destroyed || got.ReviewerHandleID != launcher.handle || got.ReviewerHarness != domain.ReviewerDeepSeek {
+		t.Fatalf("destroyed=%t handle=%s reviewer=%s", launcher.destroyed, got.ReviewerHandleID, got.ReviewerHarness)
+	}
+	if len(got.Runs) != 1 || got.Runs[0].Status != domain.ReviewRunRunning || got.Runs[0].ID != started.Run.ID {
+		t.Fatalf("running review was replaced or cancelled: %+v", got.Runs)
+	}
+}

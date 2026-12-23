@@ -1225,8 +1225,20 @@ func (e *Engine) SwitchReviewer(
 	} else if !ok {
 		return SessionReviews{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
-	worker.ReviewerHarness = harness
-	worker.ReviewerConfig = config
+	if worker.WorkQueueOwned {
+		// A cleared queue preference may still select the running reviewer.
+		// Resolve the saved choice before releasing any reviewer handles.
+		worker, ok, err = e.sessions.GetSession(ctx, workerID)
+		if err != nil {
+			return SessionReviews{}, err
+		}
+		if !ok {
+			return SessionReviews{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
+		}
+	} else {
+		worker.ReviewerHarness = harness
+		worker.ReviewerConfig = config
+	}
 	selected, selectedConfig, err := e.reviewerSelection(ctx, worker)
 	if err != nil {
 		return SessionReviews{}, err
