@@ -1370,6 +1370,7 @@ type WorkflowChatOpening struct {
 	Epoch      int64
 	Sender     string
 	ReservedAt time.Time
+	Withdrawn  bool
 }
 
 type WorkflowCommand struct {

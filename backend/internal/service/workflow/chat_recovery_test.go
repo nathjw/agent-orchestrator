@@ -111,6 +111,43 @@ func openingController(t *testing.T, h *harness, rec domain.SessionRecord) (*Hos
 	return host, p
 }
 
+// The interruption must survive a restart regardless of which side of
+// provider admission the controller reached.
+func checkTrackedInterruption(t *testing.T, h *harness, rec domain.SessionRecord, stop domain.TaskCommand) {
+	t.Helper()
+	runLiveTaskCommand(t, h, stop, "")
+	if stop == domain.TaskHold {
+		runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+	} else {
+		runLiveTaskCommand(t, h, domain.TaskRestore, "")
+	}
+	w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+	must(t, err)
+	require.Equal(t, "interrupted", w.Outcome)
+	require.NotNil(t, w.DispatchStartedAt)
+	require.Nil(t, w.AcceptedAt)
+	lead := &queueLead{Store: h.Store, target: rec.ID}
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+	host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store, Messenger: lead, InputGate: lead, Now: func() time.Time { return h.now }})
+	scan := func() {
+		o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+		must(t, err)
+		must(t, host.advance(h.ctx, o))
+	}
+	scan()
+	require.Len(t, h.view().Commands, 1)
+	h.now = h.now.Add(lease + time.Second)
+	for range 3 {
+		scan()
+	}
+	require.Zero(t, len(h.view().Commands))
+	require.Zero(t, lead.sends)
+	w, _, err = h.Store.GetCoordinationWork(h.ctx, w.ID)
+	must(t, err)
+	require.Equal(t, "interrupted", w.Outcome)
+	require.Nil(t, w.AcceptedAt)
+}
+
 func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
 	for _, stop := range []domain.TaskCommand{domain.TaskHold, domain.TaskStopAndArchive} {
 		t.Run("tracked/"+string(stop), func(t *testing.T) {
@@ -120,32 +157,7 @@ func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
 			must(t, err)
 			require.True(t, ok)
 			h.restart()
-			runLiveTaskCommand(t, h, stop, "")
-			if stop == domain.TaskHold {
-				runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
-			} else {
-				runLiveTaskCommand(t, h, domain.TaskRestore, "")
-			}
-			w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
-			must(t, err)
-			require.Equal(t, "interrupted", w.Outcome)
-			require.NotNil(t, w.DispatchStartedAt)
-			require.Nil(t, w.AcceptedAt)
-			lead := &queueLead{Store: h.Store, target: rec.ID}
-			host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
-			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store, Messenger: lead, InputGate: lead, Now: func() time.Time { return h.now }})
-			scan := func() {
-				o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
-				must(t, err)
-				must(t, host.advance(h.ctx, o))
-			}
-			scan()
-			require.Len(t, h.view().Commands, 1)
-			h.now = h.now.Add(lease + time.Second)
-			for range 3 {
-				scan()
-			}
-			require.Zero(t, len(h.view().Commands))
+			checkTrackedInterruption(t, h, rec, stop)
 			reserved, err := h.Store.WorkflowOpeningUnadmitted(h.ctx, rec.ID, claim.Epoch)
 			must(t, err)
 			require.False(t, reserved)
@@ -155,7 +167,6 @@ func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
 			if stop == domain.TaskStopAndArchive {
 				require.NotEqual(t, claim.ID, o.RunID)
 			}
-			require.Zero(t, lead.sends)
 			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
 		})
 	}
@@ -207,6 +218,31 @@ func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
 }
 
 func TestLiveImplementationInterruptedChatWithoutReservation(t *testing.T) {
+	for _, stop := range []domain.TaskCommand{domain.TaskHold, domain.TaskStopAndArchive} {
+		t.Run("receipted/"+string(stop), func(t *testing.T) {
+			h, rec := openingRoot(t, true)
+			h.claim("task.lead")
+			ok, err := h.Store.BeginCoordinationDispatch(h.ctx, "launch", rec.Mode, "", h.now)
+			must(t, err)
+			require.True(t, ok)
+			w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+			must(t, err)
+			_, p := openingController(t, h, rec)
+			// Stop after Chat commits provider acceptance, before coordination
+			// can bind the turn to the tracked request.
+			turn, err := p.chat.RelaySessionChatTurn(h.ctx, rec.ID, "brief", domain.CoordinationWorkDeliveryID(w.ID), ports.MessageDeliveryOptions{
+				SenderSessionID: string(w.CallerSessionID), MessageMetadata: w.MessageMetadata,
+			})
+			must(t, err)
+			require.Len(t, p.sends, 1)
+			require.Equal(t, "brief", <-p.sends)
+			p.chat.StopAll(h.ctx)
+			h.restart()
+			must(t, h.Store.SettleTurnByID(h.ctx, turn, domain.TurnStateInterrupted, "Task stopped", h.now))
+			checkTrackedInterruption(t, h, rec, stop)
+			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+		})
+	}
 	h, rec := openingRoot(t, true)
 	h.claim("task.lead")
 	ok, err := h.Store.BeginCoordinationDispatch(h.ctx, "launch", rec.Mode, "", h.now)
@@ -223,6 +259,16 @@ func TestLiveImplementationInterruptedChatWithoutReservation(t *testing.T) {
 	must(t, err)
 	require.True(t, created)
 	must(t, h.Store.CancelAllQueuedTurns(h.ctx, "chat", h.now))
+	// A different input from the same sender and target is not the opening.
+	created, err = h.Store.AppendUserMessage(h.ctx, "chat", rec.ID, "setup", domain.ConversationMessage{
+		ID: "other", Text: "other", Origin: domain.MessageOriginAutomation,
+		ClientMessageID: domain.CoordinationWorkDeliveryID("other"), SenderSessionID: string(w.CallerSessionID),
+	}, "second", h.now)
+	must(t, err)
+	require.True(t, created)
+	must(t, h.Store.BindTurnToProvider(h.ctx, "second", "provider-other", h.now))
+	must(t, h.Store.RecordConversationInputReceipt(h.ctx, "second", "provider-other", h.now))
+	must(t, h.Store.SettleTurnByID(h.ctx, "second", domain.TurnStateCompleted, "", h.now))
 	runLiveTaskCommand(t, h, domain.TaskHold, "")
 	runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
 	h.now = h.now.Add(lease + time.Second)
@@ -259,26 +305,50 @@ func TestLiveImplementationChatClaimRestored(t *testing.T) {
 }
 
 func TestLiveImplementationChatWithdrawal(t *testing.T) {
-	for _, scenario := range []string{"idle", "held", "restart"} {
+	for _, scenario := range []string{"idle", "held", "restart", "interrupted", "interrupted-restart"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, rec := openingRoot(t, true)
+			interrupted := scenario == "interrupted" || scenario == "interrupted-restart"
+			if interrupted {
+				h.claim("task.lead")
+				ok, err := h.Store.BeginCoordinationDispatch(h.ctx, "launch", rec.Mode, "", h.now)
+				must(t, err)
+				require.True(t, ok)
+				h.restart()
+				runLiveTaskCommand(t, h, domain.TaskHold, "")
+				runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+				resumeOpening(t, h)
+			}
 			host, p := openingController(t, h, rec)
 			turn, err := p.chat.Send(h.ctx, rec.ID, ports.ChatUserMessage{Text: "correction", Origin: domain.MessageOriginHuman, ClientMessageID: "second"})
 			must(t, err)
 			require.Equal(t, domain.TurnStateQueued, turn.State)
 			w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
 			must(t, err)
-			_, err = h.Store.MutateSessionRecord(h.ctx, w.CallerSessionID, func(r *domain.SessionRecord) (bool, error) {
-				r.Activity.State = domain.ActivityExited
-				return true, nil
-			})
-			must(t, err)
-			// Coordination uses the fixture clock, behind the controller's
-			// wall clock. Queue recovery must follow committed state.
-			advanceLive(h, host)
-			w, _, err = h.Store.GetCoordinationWork(h.ctx, "launch")
-			must(t, err)
-			require.Equal(t, "cancelled", w.Outcome)
+			if interrupted {
+				require.Equal(t, "interrupted", w.Outcome)
+				require.NotNil(t, w.DispatchStartedAt)
+				advanceLive(h, host)
+				pending, err := h.Store.WorkflowChatDrainPending(h.ctx, rec.ID)
+				must(t, err)
+				require.False(t, pending)
+				require.Empty(t, p.sends)
+				h.now = h.now.Add(lease + time.Second)
+				advanceLive(h, host)
+				require.Zero(t, len(h.view().Commands))
+			} else {
+				_, err = h.Store.MutateSessionRecord(h.ctx, w.CallerSessionID, func(r *domain.SessionRecord) (bool, error) {
+					r.Activity.State = domain.ActivityExited
+					return true, nil
+				})
+				must(t, err)
+				// Coordination uses the fixture clock, behind the controller's
+				// wall clock. Queue recovery must follow committed state.
+				advanceLive(h, host)
+				w, _, err = h.Store.GetCoordinationWork(h.ctx, "launch")
+				must(t, err)
+				require.Equal(t, "cancelled", w.Outcome)
+			}
 			require.Empty(t, p.sends)
 			switch scenario {
 			case "held":
@@ -289,7 +359,7 @@ func TestLiveImplementationChatWithdrawal(t *testing.T) {
 				advanceLive(h, host)
 				require.Empty(t, p.sends)
 				return
-			case "restart":
+			case "restart", "interrupted-restart":
 				p.chat.StopAll(context.Background())
 				h.restart()
 				host, p = openingController(t, h, rec)

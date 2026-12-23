@@ -100,6 +100,12 @@ func (s *Store) WorkflowOpeningUnadmitted(ctx context.Context, id domain.Session
 	return s.qr.WorkflowOpeningUnadmitted(ctx, gen.WorkflowOpeningUnadmittedParams{Root: string(id), Epoch: epoch})
 }
 
+func (s *Store) WorkflowChatInputAccepted(ctx context.Context, id domain.SessionID, request string) (bool, error) {
+	return s.qr.WorkflowChatInputAccepted(ctx, gen.WorkflowChatInputAcceptedParams{
+		Root: string(id), RequestID: request, DeliveryID: domain.CoordinationWorkDeliveryID(request),
+	})
+}
+
 func (s *Store) WorkflowChatDrainPending(ctx context.Context, id domain.SessionID) (bool, error) {
 	return s.qr.WorkflowChatDrainPending(ctx, string(id))
 }

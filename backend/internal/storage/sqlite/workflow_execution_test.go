@@ -76,6 +76,7 @@ func TestWorkflowOpeningWithdrawalUpgrade(t *testing.T) {
 	}
 	forkExec(t, db, `UPDATE coordination_work_requests SET phase='finished',completed_at=CURRENT_TIMESTAMP,outcome='cancelled' WHERE id='other'`)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings WHERE withdrawn=0 AND sender='caller' AND epoch=1`, 1)
 	forkExec(t, db, `UPDATE coordination_work_requests SET phase='finished',completed_at=CURRENT_TIMESTAMP,outcome='interrupted' WHERE id='bound'`)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 0)
 }

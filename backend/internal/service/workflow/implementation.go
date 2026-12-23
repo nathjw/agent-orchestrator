@@ -353,8 +353,14 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 				return result(w.ID, nil)
 			}
 			if w.Phase == "finished" && w.Outcome == "interrupted" && w.DispatchStartedAt != nil && w.TargetMode == domain.SessionModeChat {
-				// The dispatch timestamp survives a stop. Only the original
-				// unconsumed opening proves no keyed Chat turn was admitted.
+				// Chat can commit the provider receipt before coordination
+				// acknowledges it. Leave the interrupted request unchanged.
+				if accepted, err := db.WorkflowChatInputAccepted(ctx, c.Root, w.ID); err != nil {
+					return Result{Unknown: true}
+				} else if accepted {
+					return result(w.ID, nil)
+				}
+				// Only the original unconsumed reservation can prove withdrawal.
 				out := result("interrupted/"+w.ID, nil)
 				out.confirm = func(ctx context.Context, q *gen.Queries) (bool, error) {
 					n, err := q.WithdrawInterruptedWorkflowOpening(ctx, gen.WithdrawInterruptedWorkflowOpeningParams{

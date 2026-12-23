@@ -634,7 +634,7 @@ WHERE coordination_work_requests.id=?2 AND operation='spawn' AND phase='dispatch
  AND target_turn_id='' AND dispatch_started_at IS NOT NULL
  AND EXISTS (
   SELECT 1 FROM workflow_owners o
-  JOIN workflow_chat_openings p ON p.root=o.root AND p.sender=coordination_work_requests.caller_session_id
+  JOIN workflow_chat_openings p ON p.root=o.root AND p.withdrawn=0 AND p.sender=coordination_work_requests.caller_session_id
   JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch AND t.lifecycle='open'
   JOIN workflow_runs r ON r.id=o.run_id AND r.root=p.root AND r.epoch=p.epoch AND r.active=1
   JOIN workflow_commands c ON c.run_id=r.id AND c.superseded=0
@@ -869,7 +869,7 @@ func (q *Queries) SettleWorkflowCommand(ctx context.Context, arg SettleWorkflowC
 
 const takeWorkflowChatOpening = `-- name: TakeWorkflowChatOpening :one
 DELETE FROM workflow_chat_openings
-WHERE root=? AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
+WHERE root=? AND withdrawn=0 AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
 RETURNING reserved_at
 `
 
@@ -881,8 +881,8 @@ func (q *Queries) TakeWorkflowChatOpening(ctx context.Context, root string) (tim
 }
 
 const withdrawInterruptedWorkflowOpening = `-- name: WithdrawInterruptedWorkflowOpening :execrows
-DELETE FROM workflow_chat_openings
-WHERE workflow_chat_openings.root=?1 AND epoch=?2
+UPDATE workflow_chat_openings SET withdrawn=1
+WHERE workflow_chat_openings.root=?1 AND epoch=?2 AND withdrawn=0
  AND EXISTS (
   SELECT 1 FROM workflow_owners o
   JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
@@ -919,7 +919,10 @@ SELECT EXISTS(
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
  WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
-  AND w.dispatch_started_at IS NULL AND w.accepted_at IS NULL
+  AND w.accepted_at IS NULL
+  AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
+    SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
   AND u.state='queued' AND u.promotion_started_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
@@ -936,10 +939,39 @@ func (q *Queries) WorkflowChatDrainPending(ctx context.Context, root string) (bo
 	return exists, err
 }
 
+const workflowChatInputAccepted = `-- name: WorkflowChatInputAccepted :one
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversation_messages m ON m.client_message_id=?1
+  AND m.client_message_id<>'' AND m.role='user' AND m.sender_session_id=w.caller_session_id
+ JOIN conversation_turns t ON t.id=m.turn_id AND t.conversation_id=m.conversation_id
+  AND t.handled_by_session_id=o.root AND t.handled_by_review_id IS NULL
+ JOIN conversation_input_receipts r ON r.turn_id=t.id AND r.provider_turn_id=t.provider_turn_id
+ WHERE o.root=?2 AND o.executor='engine' AND w.id=?3
+  AND w.operation='spawn' AND w.target_mode='chat' AND w.phase='finished' AND w.outcome='interrupted'
+)
+`
+
+type WorkflowChatInputAcceptedParams struct {
+	DeliveryID string
+	Root       string
+	RequestID  string
+}
+
+// Inspect the original target even if restore has changed its current run.
+// A keyed message or a provider binding alone does not prove acceptance.
+func (q *Queries) WorkflowChatInputAccepted(ctx context.Context, arg WorkflowChatInputAcceptedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatInputAccepted, arg.DeliveryID, arg.Root, arg.RequestID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const workflowChatOpening = `-- name: WorkflowChatOpening :one
-SELECT p.root, p.epoch, p.sender, p.reserved_at FROM workflow_chat_openings p
+SELECT p.root, p.epoch, p.sender, p.reserved_at, p.withdrawn FROM workflow_chat_openings p
 JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
-WHERE p.root=?
+WHERE p.root=? AND p.withdrawn=0
 `
 
 func (q *Queries) WorkflowChatOpening(ctx context.Context, root string) (WorkflowChatOpening, error) {
@@ -950,6 +982,7 @@ func (q *Queries) WorkflowChatOpening(ctx context.Context, root string) (Workflo
 		&i.Epoch,
 		&i.Sender,
 		&i.ReservedAt,
+		&i.Withdrawn,
 	)
 	return i, err
 }
@@ -1134,7 +1167,7 @@ func (q *Queries) WorkflowObligations(ctx context.Context, arg WorkflowObligatio
 }
 
 const workflowOpeningUnadmitted = `-- name: WorkflowOpeningUnadmitted :one
-SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=?)
+SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=? AND withdrawn=0)
 `
 
 type WorkflowOpeningUnadmittedParams struct {

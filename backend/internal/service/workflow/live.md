@@ -57,10 +57,13 @@ guards against dropping live ownership during a downgrade.
    A missing controller or a bridge awaiting its launch protocol defers
    the command before writing.
    Stopped direct sessions keep the opening unclaimed until explicit
-   resume. Hibernated Chat can still wake on input. If a stop interrupted
-   tracked Chat dispatch, the receipt transaction withdraws the original
-   reservation by request and claim epoch. Without that proof or a durable
-   acceptance, the command stays under inspection.
+   resume. Hibernated Chat can still wake on input. After a stop interrupts
+   tracked Chat dispatch, a provider input receipt matching the delivery
+   key, sender and target settles the claim without changing the interrupted
+   request. Otherwise the receipt transaction marks an intact reservation
+   withdrawn by request and claim epoch. That marker lets an idle or
+   restarted controller drain queued corrections. With neither proof,
+   the command stays under inspection.
    A tracked cancellation or hold before dispatch withdraws the opening.
    The host wakes Chat to drain waiting corrections when the child can run.
    If the tracked Terminal protocol times out before dispatch, inspect

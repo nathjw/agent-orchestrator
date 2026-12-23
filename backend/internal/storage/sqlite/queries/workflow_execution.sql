@@ -227,16 +227,16 @@ SELECT task_id,epoch,sqlc.arg(sender),sqlc.arg(reserved_at) FROM task_workflows 
 -- name: WorkflowChatOpening :one
 SELECT p.* FROM workflow_chat_openings p
 JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
-WHERE p.root=?;
+WHERE p.root=? AND p.withdrawn=0;
 
 -- name: TakeWorkflowChatOpening :one
 DELETE FROM workflow_chat_openings
-WHERE root=? AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
+WHERE root=? AND withdrawn=0 AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
 RETURNING reserved_at;
 
 -- name: WorkflowOpeningUnadmitted :one
 -- Receipt inspection may outlive the task epoch. This grants no admission.
-SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=?);
+SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=? AND withdrawn=0);
 
 -- name: RequeueWorkflowChatOpening :execrows
 -- The keyed turn consumes the reservation under the same writer lock.
@@ -247,7 +247,7 @@ WHERE coordination_work_requests.id=sqlc.arg(request_id) AND operation='spawn' A
  AND target_turn_id='' AND dispatch_started_at IS NOT NULL
  AND EXISTS (
   SELECT 1 FROM workflow_owners o
-  JOIN workflow_chat_openings p ON p.root=o.root AND p.sender=coordination_work_requests.caller_session_id
+  JOIN workflow_chat_openings p ON p.root=o.root AND p.withdrawn=0 AND p.sender=coordination_work_requests.caller_session_id
   JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch AND t.lifecycle='open'
   JOIN workflow_runs r ON r.id=o.run_id AND r.root=p.root AND r.epoch=p.epoch AND r.active=1
   JOIN workflow_commands c ON c.run_id=r.id AND c.superseded=0
@@ -269,7 +269,10 @@ SELECT EXISTS(
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
  WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
-  AND w.dispatch_started_at IS NULL AND w.accepted_at IS NULL
+  AND w.accepted_at IS NULL
+  AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
+    SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
   AND u.state='queued' AND u.promotion_started_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
@@ -278,8 +281,8 @@ SELECT EXISTS(
 -- name: WithdrawInterruptedWorkflowOpening :execrows
 -- The opening is consumed atomically with the keyed Chat turn. A hold can
 -- finish dispatch first, even when the original run has since been detached.
-DELETE FROM workflow_chat_openings
-WHERE workflow_chat_openings.root=sqlc.arg(root) AND epoch=sqlc.arg(epoch)
+UPDATE workflow_chat_openings SET withdrawn=1
+WHERE workflow_chat_openings.root=sqlc.arg(root) AND epoch=sqlc.arg(epoch) AND withdrawn=0
  AND EXISTS (
   SELECT 1 FROM workflow_owners o
   JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
@@ -289,3 +292,18 @@ WHERE workflow_chat_openings.root=sqlc.arg(root) AND epoch=sqlc.arg(epoch)
    AND w.phase='finished' AND w.outcome='interrupted'
    AND w.dispatch_started_at IS NOT NULL AND w.accepted_at IS NULL AND w.target_turn_id=''
  );
+
+-- name: WorkflowChatInputAccepted :one
+-- Inspect the original target even if restore has changed its current run.
+-- A keyed message or a provider binding alone does not prove acceptance.
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversation_messages m ON m.client_message_id=sqlc.arg(delivery_id)
+  AND m.client_message_id<>'' AND m.role='user' AND m.sender_session_id=w.caller_session_id
+ JOIN conversation_turns t ON t.id=m.turn_id AND t.conversation_id=m.conversation_id
+  AND t.handled_by_session_id=o.root AND t.handled_by_review_id IS NULL
+ JOIN conversation_input_receipts r ON r.turn_id=t.id AND r.provider_turn_id=t.provider_turn_id
+ WHERE o.root=sqlc.arg(root) AND o.executor='engine' AND w.id=sqlc.arg(request_id)
+  AND w.operation='spawn' AND w.target_mode='chat' AND w.phase='finished' AND w.outcome='interrupted'
+);
