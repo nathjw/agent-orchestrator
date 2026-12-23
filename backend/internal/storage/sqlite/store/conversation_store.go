@@ -1476,6 +1476,19 @@ func (s *Store) appendUserMessage(
 		var sequence int64
 		if msg.WorkflowOpening {
 			// Consume both reserved positions with the keyed user row.
+			owner, err := q.WorkflowOwner(ctx, session)
+			if err != nil {
+				return err
+			}
+			if owner.RequestID != "" {
+				w, err := q.GetCoordinationWork(ctx, owner.RequestID)
+				if err != nil {
+					return err
+				}
+				if msg.ClientMessageID != domain.CoordinationWorkDeliveryID(w.ID) || w.Operation != "spawn" || w.TargetSessionID != string(session) || w.CallerSessionID != msg.SenderSessionID || w.Phase != "dispatching" {
+					return domain.ErrCoordinationRequestConflict
+				}
+			}
 			sequence = 1
 			requestedAt, err = q.TakeWorkflowChatOpening(ctx, string(session))
 			if err != nil {

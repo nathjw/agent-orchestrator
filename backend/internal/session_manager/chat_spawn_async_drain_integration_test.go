@@ -15,8 +15,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/stretchr/testify/require"
 )
 
 type rejectingQueuedConversation struct{ *integrationChatConversation }
@@ -305,6 +307,66 @@ func TestWorkflowChatInterfaceRoundTrip(t *testing.T) {
 	if err != nil || next.ProviderTurnID != "provider-turn-2" {
 		t.Fatal("follow-up did not reach provider", next.ProviderTurnID, err)
 	}
+}
+
+type trackedOpening struct {
+	coordination.Messenger
+	m *Manager
+}
+
+func (a trackedOpening) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	rec, n, s, err := a.m.Spawn(ctx, cfg)
+	return domain.Session{SessionRecord: rec}, n, s, err
+}
+
+func (a trackedOpening) Submit(ctx context.Context, id domain.SessionID, text, key string, caller domain.SessionID, metadata *domain.MessageMetadata) error {
+	return a.m.SendSemanticWithOptions(ctx, id, text, key, ports.MessageDeliveryOptions{SenderSessionID: string(caller), MessageMetadata: metadata})
+}
+
+func TestWorkflowTrackedChatOpening(t *testing.T) {
+	ctx := t.Context()
+	var provider *archiveChatConversation
+	m, st, chat, ids, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
+		if i == 2 {
+			provider = c
+		}
+		return c
+	})
+	close(st.proceed)
+	adapter := trackedOpening{m: m}
+	svc := coordination.New(coordination.Deps{Store: st.Store, Spawner: adapter, Messenger: adapter, InputGate: m})
+	work, err := svc.Submit(ctx, coordination.Input{RequestID: "tracked-chat", CallerSessionID: ids[0], Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{WorkflowRef: domain.ImplementationWorkflow, ProjectID: "mer", Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "tracked brief"}})
+	require.NoError(t, err)
+	require.Equal(t, "pending", work.Phase, work.ErrorMessage)
+	id := work.TargetSessionID
+	require.NotEmpty(t, id)
+	correction, err := chat.Send(ctx, id, ports.ChatUserMessage{Text: "correction", Origin: domain.MessageOriginHuman, ClientMessageID: "correction"})
+	require.NoError(t, err)
+	require.Equal(t, domain.TurnStateQueued, correction.State)
+	require.NoError(t, svc.AssignBound(ctx, work.ID, ids[0], id))
+	work, err = svc.Get(ctx, work.ID)
+	require.NoError(t, err)
+	require.NotNil(t, work.AcceptedAt)
+	turn, err := st.TurnByID(ctx, work.TargetTurnID)
+	require.NoError(t, err)
+	require.Equal(t, "provider-turn-1", turn.ProviderTurnID)
+	provider.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted}
+	awaitArchiveChat(t, func() bool {
+		next, err := st.TurnByID(ctx, correction.ID)
+		return err == nil && next.ProviderTurnID == "provider-turn-2"
+	})
+	messages, err := st.ConversationMessages(ctx, turn.ConversationID)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Equal(t, domain.CoordinationWorkDeliveryID(work.ID), messages[0].ClientMessageID)
+	require.Equal(t, string(ids[0]), messages[0].SenderSessionID)
+	require.Equal(t, domain.MessageOriginAutomation, messages[0].Origin)
+	require.Equal(t, correction.ID, messages[1].TurnID)
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	require.Len(t, provider.sent, 2)
+	require.Equal(t, "tracked brief", provider.sent[0].Text)
+	require.Equal(t, "correction", provider.sent[1].Text)
 }
 
 func TestWorkflowChatOpening(t *testing.T) {

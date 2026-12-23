@@ -94,6 +94,16 @@ func (s *Store) WorkflowChatOpening(ctx context.Context, id domain.SessionID) (d
 	return domain.SessionID(opening.Sender), err == nil, err
 }
 
+// WorkflowOpeningUnadmitted is conclusive only for the original epoch.
+// AppendUserMessage takes the reservation and writes the keyed turn atomically.
+func (s *Store) WorkflowOpeningUnadmitted(ctx context.Context, id domain.SessionID, epoch int64) (bool, error) {
+	opening, err := s.qr.WorkflowChatOpening(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && opening.Epoch == epoch, err
+}
+
 func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
 	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		assign = assign && strings.TrimSpace(brief) != ""
@@ -194,6 +204,28 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	}
 	if len(cmds) > 0 {
 		return nil
+	}
+	// A failed tracked launch is a resolved receipt. Keep the failure
+	// actionable until the lead receives new input or its lifecycle changes.
+	if owner.RequestID != "" && owner.Item == "" && t.Lifecycle == domain.TaskOpen && t.Epoch == 1 {
+		w, err := q.GetCoordinationWork(ctx, owner.RequestID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if w.TargetSessionID == owner.Root && w.Operation == "spawn" && w.Phase == "finished" && w.Outcome == "failed" && !w.DispatchStartedAt.Valid && !w.AcceptedAt.Valid {
+			session, err := q.GetSession(ctx, t.TaskID)
+			if err != nil {
+				return err
+			}
+			if !session.LatestUserPromptAt.Valid || !session.LatestUserPromptAt.Time.After(w.CompletedAt.Time) {
+				t.WaitReason = "Lead assignment failed before dispatch"
+				t.NextAction = "Check the tracked request and send the brief manually"
+				if w.TargetMode == string(domain.SessionModeTUI) {
+					t.NextAction = "Relaunch the Terminal and send the brief manually"
+				}
+				return nil
+			}
+		}
 	}
 	raw, err := q.WorkflowStatus(ctx, owner.RunID)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -350,25 +351,41 @@ func (l *refusingLead) SendWorkflowBrief(context.Context, domain.SessionID, stri
 }
 
 func TestLiveImplementationCallerExitBeforeAssignment(t *testing.T) {
-	for _, uncertain := range []bool{false, true} {
-		t.Run(map[bool]string{false: "undispatched", true: "dispatch started"}[uncertain], func(t *testing.T) {
+	for _, scenario := range []string{"undispatched", "dispatch started", "hold", "missing protocol"} {
+		t.Run(scenario, func(t *testing.T) {
+			uncertain := scenario == "dispatch started"
+			mode := domain.SessionModeChat
+			if scenario == "missing protocol" {
+				mode = domain.SessionModeTUI
+			}
 			h := fixture(t, implementation, false)
 			caller := h.id.Root
 			launch, err := flow.ResolveImplementation(implementation, "codex", "test", "default", "auto", false, false)
 			must(t, err)
 			launch.RequestID = "direct-spawn"
+			launch.ReserveChatOpening = mode == domain.SessionModeChat
+			launch.Sender = caller
 			_, _, err = h.Store.ReserveCoordinationWork(h.ctx, domain.CoordinationWork{ID: launch.RequestID, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"workflowAssignment":true,"spawn":{"workflowRef":"ao.implementation@1","prompt":"brief"}}`, WakeState: "unavailable", CreatedAt: h.now})
 			must(t, err)
-			rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{ClientRequestID: domain.CoordinationWorkDeliveryID(launch.RequestID), ClientRequestHash: "hash", WorkflowRef: implementation, WorkflowLaunch: launch, Kind: domain.KindWorker, ProjectID: "project", Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+			rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{ClientRequestID: domain.CoordinationWorkDeliveryID(launch.RequestID), ClientRequestHash: "hash", WorkflowRef: implementation, WorkflowLaunch: launch, Kind: domain.KindWorker, ProjectID: "project", Mode: mode, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{RuntimeLaunchID: "initial"}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 			must(t, err)
 			must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "brief", true))
 			_, err = h.Store.SetCoordinationTarget(h.ctx, launch.RequestID, rec.ID, rec.Mode, h.now)
 			must(t, err)
-			_, err = h.Store.MutateSessionRecord(h.ctx, caller, func(r *domain.SessionRecord) (bool, error) {
-				r.Activity.State = domain.ActivityExited
-				return true, nil
-			})
-			must(t, err)
+			h.id.Root = rec.ID
+			switch scenario {
+			case "hold":
+				runLiveTaskCommand(t, h, domain.TaskHold, "")
+				runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+			case "missing protocol":
+				h.now = h.now.Add(31 * time.Second)
+			default:
+				_, err = h.Store.MutateSessionRecord(h.ctx, caller, func(r *domain.SessionRecord) (bool, error) {
+					r.Activity.State = domain.ActivityExited
+					return true, nil
+				})
+				must(t, err)
+			}
 			if uncertain {
 				started, err := h.Store.BeginCoordinationDispatch(h.ctx, launch.RequestID, rec.Mode, "", h.now)
 				must(t, err)
@@ -379,8 +396,7 @@ func TestLiveImplementationCallerExitBeforeAssignment(t *testing.T) {
 			}
 			lead := &queueLead{Store: h.Store, target: rec.ID}
 			host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
-			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: lead, Messenger: lead, InputGate: lead})
-			h.id.Root = rec.ID
+			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store, Messenger: lead, InputGate: lead, Now: func() time.Time { return h.now }, NativeSupported: func(domain.AgentHarness) bool { return true }})
 			advanceLive(h, host)
 			h.now = h.now.Add(lease + time.Second)
 			for range 3 {
@@ -394,16 +410,63 @@ func TestLiveImplementationCallerExitBeforeAssignment(t *testing.T) {
 				}
 				return
 			}
-			if w.Outcome != "cancelled" || w.DispatchStartedAt != nil || w.AcceptedAt != nil || lead.sends != 0 || len(h.view().Commands) != 0 {
-				t.Fatal("caller exit", w.Outcome, lead.sends, len(h.view().Commands))
+			want := "cancelled"
+			if scenario == "hold" {
+				want = "interrupted"
+			}
+			if scenario == "missing protocol" {
+				want = "failed"
+				task, _, err := h.Store.GetTaskWorkflow(h.ctx, rec.ID)
+				must(t, err)
+				if !strings.Contains(task.WaitReason, "failed before dispatch") || !strings.Contains(task.NextAction, "Relaunch") {
+					t.Error("missing recovery guidance", task.WaitReason, task.NextAction, w.ErrorMessage)
+				}
+				_, err = h.Store.MutateSessionRecord(h.ctx, rec.ID, func(r *domain.SessionRecord) (bool, error) {
+					r.Metadata.RuntimeLaunchID = "replacement"
+					return true, nil
+				})
+				must(t, err)
+				advanceLive(h, host)
+			}
+			if w.Outcome != want || w.DispatchStartedAt != nil || w.AcceptedAt != nil || lead.sends != 0 || len(h.view().Commands) != 0 {
+				t.Fatal("tracked dispatch", w.Outcome, lead.sends, len(h.view().Commands))
+			}
+			if _, pending, err := h.Store.WorkflowChatOpening(h.ctx, rec.ID); pending || err != nil {
+				t.Fatal("orphaned reservation", err)
 			}
 			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
 		})
 	}
 }
 
+func TestLiveImplementationReleasedTerminalWaitsForResume(t *testing.T) {
+	h, s := previewRoot(t, true)
+	host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
+	lead := &leadReceiver{onInput: func() {}}
+	host.Sessions = lead
+	runLiveTaskCommand(t, h, domain.TaskHold, "")
+	runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+	advanceLive(h, host)
+	if lead.calls != 0 {
+		t.Fatal("sent before explicit resume")
+	}
+	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
+		r.Activity.State = domain.ActivityIdle
+		r.Metadata.RuntimeLaunchID = "resumed"
+		return true, nil
+	})
+	must(t, err)
+	for range 3 {
+		advanceLive(h, host)
+	}
+	if lead.calls != 1 || len(h.view().Commands) != 0 {
+		t.Fatal("resumed lead", lead.calls, len(h.view().Commands))
+	}
+}
+
 func TestLiveImplementationOpeningRefusal(t *testing.T) {
-	for _, refusal := range []error{errors.Join(chatsvc.ErrNoController, ports.ErrWorkflowOpeningDeferred), sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision, context.DeadlineExceeded} {
+	for _, refusal := range []error{errors.Join(chatsvc.ErrNoController, ports.ErrWorkflowOpeningDeferred), sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision,
+		errors.Join(ports.ErrWorkflowOpeningDeferred, sessionmanager.ErrTerminated), sessionmanager.ErrTerminated, context.DeadlineExceeded} {
 		t.Run(refusal.Error(), func(t *testing.T) {
 			h, s := previewRoot(t, true)
 			h.restart()
@@ -415,7 +478,7 @@ func TestLiveImplementationOpeningRefusal(t *testing.T) {
 			for range 3 {
 				advanceLive(h, host)
 			}
-			if refusal == context.DeadlineExceeded {
+			if refusal == context.DeadlineExceeded || refusal == sessionmanager.ErrTerminated {
 				if lead.attempts != 1 || len(h.view().Commands) != 1 {
 					t.Fatal("uncertain send retried or lost")
 				}

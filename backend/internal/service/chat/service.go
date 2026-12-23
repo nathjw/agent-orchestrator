@@ -737,15 +737,24 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if sessionFound && s.accountMoveAwaitingTarget(ctx, cfg.SessionID) {
 		waking = true
 	}
+	// A pending workflow opening fences the entire setup queue, including
+	// after provisioning committed but before the first provider turn.
+	pendingOpening := false
+	if sessionFound && sessionRecord.WorkflowRef != "" && owner.Kind == domain.ConversationOwnerSession {
+		pendingOpening, err = workflowOpeningPending(ctx, s.store, cfg.SessionID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	hadProviderHistory := false
-	if sessionFound && (sessionRecord.ProvisionState.IsProvisioning() || waking) {
+	if sessionFound && (sessionRecord.ProvisionState.IsProvisioning() || waking || pendingOpening) {
 		hadProviderHistory = sessionRecord.Metadata.ProviderConversationID != ""
 		running, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
 		if listErr != nil {
 			return nil, fmt.Errorf("read running chat turns before start: %w", listErr)
 		}
 		queuedBeforeFirstController = firstController && len(running) == 0
-		preserveUndispatchedQueue = len(running) == 0 && (sessionRecord.ProvisionState.IsProvisioning() || waking)
+		preserveUndispatchedQueue = len(running) == 0
 	}
 	providerBoundaryID := ""
 	if cfg.ProviderSwitch != nil {
@@ -3272,6 +3281,11 @@ func (s *Service) relayChatTurn(
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			return "", err
+		}
+		// Coordination owns tracked launches. Keep the automation origin,
+		// caller metadata and original work key on the reserved first turn.
+		if request, ok := domain.CoordinationWorkID(clientMessageID); ok && record.WorkflowRef != "" && record.ClientRequestID == clientMessageID && options.MessageMetadata != nil && options.MessageMetadata.RequestID == request {
+			msg.WorkflowOpening = true
 		}
 		if record.HibernatedAt != nil {
 			turn, err := s.queueWithoutController(ctx, record, msg, false)

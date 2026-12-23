@@ -1578,13 +1578,17 @@ func (c *Controller) workflowOpeningPending(ctx context.Context) (bool, error) {
 	if c.reviewID != "" {
 		return false, nil
 	}
-	openings, ok := c.store.(interface {
+	return workflowOpeningPending(ctx, c.store, c.sessionID)
+}
+
+func workflowOpeningPending(ctx context.Context, store Store, id domain.SessionID) (bool, error) {
+	openings, ok := store.(interface {
 		WorkflowChatOpening(context.Context, domain.SessionID) (domain.SessionID, bool, error)
 	})
 	if !ok {
 		return false, nil
 	}
-	_, pending, err := openings.WorkflowChatOpening(ctx, c.sessionID)
+	_, pending, err := openings.WorkflowChatOpening(ctx, id)
 	return pending, err
 }
 

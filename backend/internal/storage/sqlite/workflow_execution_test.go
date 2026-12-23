@@ -58,3 +58,24 @@ func TestLiveWorkflowUpgradeKeepsSimulationReceipts(t *testing.T) {
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_queue_blocks`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
 }
+
+func TestWorkflowOpeningWithdrawalUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "lead", "codex", 1)
+	if err := goose.UpTo(db, "migrations", 20261223011714076); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',request_id='bound' WHERE root='lead'`)
+	forkExec(t, db, `INSERT INTO workflow_chat_openings VALUES('lead',1,'caller',CURRENT_TIMESTAMP)`)
+	for _, id := range []string{"other", "bound"} {
+		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,target_session_id,created_at,updated_at) VALUES(?,'hash','caller','spawn','{}','lead',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id)
+	}
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `UPDATE coordination_work_requests SET phase='finished',completed_at=CURRENT_TIMESTAMP,outcome='cancelled' WHERE id='other'`)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 1)
+	forkExec(t, db, `UPDATE coordination_work_requests SET phase='finished',completed_at=CURRENT_TIMESTAMP,outcome='interrupted' WHERE id='bound'`)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 0)
+}

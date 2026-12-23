@@ -96,6 +96,9 @@ func (s *Store) ParkQueuedLead(ctx context.Context, id domain.SessionID, request
 		// A group stop consumes the never-started assignment. Keep its
 		// workspace and monitor future work only after explicit resume.
 		if rec.WorkflowRef != "" {
+			if _, err := q.TakeWorkflowChatOpening(ctx, string(id)); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 			n, err := q.ParkQueuedWorkflow(ctx, string(id))
 			if err != nil {
 				return err

@@ -46,14 +46,18 @@ guards against dropping live ownership during a downgrade.
    prepared task promotion. `Manager.spawn` defers the composed input.
    `Store.ProvisionWorkflow` commits the brief and trusted assignment choice
    in the same transaction that makes the launch replayable.
-   Direct Chat validates the composed prompt before reserving the first
-   queue and transcript positions. The admitted brief consumes them with
-   the effect key, original timestamp and human origin. This preserves
-   edit context, Retry and usage-limit recovery. Interface switches wait
-   for admission. A missing controller during startup or a Terminal bridge
-   awaiting its launch protocol defers the command before writing.
-   A tracked caller exiting before dispatch leaves a cancellation receipt
-   and the child available for local acceptance. Queue provisioning
+   Chat validates the composed prompt and reserves the first queue and
+   transcript positions. Inserting the keyed turn consumes the reservation
+   atomically. A surviving reservation for the same epoch proves a direct
+   Chat claim can retry after restart. Direct input retains human origin
+   for Retry and usage-limit recovery. Tracked input retains the caller
+   and coordination request ID. Interface switches wait for admission.
+   A missing controller, a stopped Terminal awaiting explicit resume or a
+   bridge awaiting its launch protocol defers the command before writing.
+   A tracked cancellation or hold before dispatch withdraws the opening.
+   If the tracked Terminal protocol times out before dispatch, inspect
+   the failed request, relaunch and send the brief manually. The engine
+   never replays that request. Queue provisioning
    binds the original `WorkQueueLeadRequestID`. Coordination keeps the saved
    brief and the separate acceptance time. Only the selected lead command
    may dispatch it. Recovery inspects the original acceptance even after a

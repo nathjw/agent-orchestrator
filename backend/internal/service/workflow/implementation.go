@@ -292,10 +292,15 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		return a.inspectAssignment(ctx, c, item.ID)
 	}
 	if a.AssignmentRequest != "" {
-		if err := a.Merge.Runtime.Coordination.AssignBound(ctx, a.AssignmentRequest, "", c.Root); err != nil {
+		if err := a.Merge.Runtime.Coordination.AssignBound(ctx, a.AssignmentRequest, "", c.Root); err != nil && !errors.Is(err, domain.ErrCoordinationRequestConflict) {
 			return result(key, err)
 		}
 		return a.inspectAssignment(ctx, c, "")
+	}
+	// Release of a hold does not restart the Terminal. This check precedes
+	// any write; an exit observed after the write is still uncertain.
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && rec.Activity.State == domain.ActivityExited {
+		return refused(sessionmanager.ErrAgentExited)
 	}
 	brief, _ := c.Effect.Inputs["brief"].(string)
 	if a.Sessions == nil || strings.TrimSpace(brief) == "" {
@@ -341,14 +346,22 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 					return result(saved.RootHoldOperationID, nil)
 				}
 			}
-			// A cancelled request can be conclusive only before dispatch.
-			if w.Phase == "finished" && w.Outcome == "cancelled" && w.DispatchStartedAt == nil {
-				if item == "" {
-					// The caller withdrew the assignment. The child can still
-					// monitor later work or be accepted locally.
+			// A terminal outcome before dispatch can settle the assignment
+			// while the child continues monitoring later work.
+			if w.Phase == "finished" && w.DispatchStartedAt == nil {
+				switch w.Outcome {
+				case "cancelled":
+					if item != "" {
+						return Result{Failure: "lead assignment cancelled before dispatch"}
+					}
 					return result("cancelled/"+w.ID, nil)
+				case "interrupted":
+					if item == "" {
+						return result("interrupted/"+w.ID, nil)
+					}
+				case "failed":
+					return result("failed/"+w.ID, nil)
 				}
-				return Result{Failure: "lead assignment cancelled before dispatch"}
 			}
 			// A pending request never entered dispatch or was explicitly deferred.
 			if w.Phase == "pending" {
@@ -361,6 +374,9 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 				if _, ok, err := db.ConversationMessageByClientID(ctx, conv.ID, key); ok && err == nil {
 					return result(key, nil)
 				}
+			}
+			if pending, err := db.WorkflowOpeningUnadmitted(ctx, c.Root, c.Epoch); err == nil && pending {
+				return refused(ports.ErrWorkflowOpeningDeferred)
 			}
 		} else if ok, err := db.SemanticDeliveryAccepted(ctx, c.Root, rec.Metadata.RuntimeLaunchID, key); ok && err == nil {
 			return result(key, nil)

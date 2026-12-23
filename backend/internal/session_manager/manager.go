@@ -1349,9 +1349,11 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		if mode == domain.SessionModeChat {
 			opening := cfg.WorkflowLaunch.Brief
 			if assign && cfg.WorkflowLaunch.RequestID == "" {
+				opening = appendAttachmentReferences(buildPrompt(cfg), initialAttachmentRefs)
+			}
+			if strings.TrimSpace(opening) != "" {
 				cfg.WorkflowLaunch.ReserveChatOpening = true
 				cfg.WorkflowLaunch.Sender = cfg.ParentSessionID
-				opening = appendAttachmentReferences(buildPrompt(cfg), initialAttachmentRefs)
 			}
 			if err := chatsvc.ValidateOpeningPrompt(opening); err != nil {
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnPrompt, err)
@@ -5665,6 +5667,9 @@ func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.Session
 		return nil
 	}
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		if options.WorkflowOpening {
+			return errors.Join(ports.ErrWorkflowOpeningDeferred, ErrTerminated)
+		}
 		return ErrTerminated
 	}
 	if launchID == "" {
