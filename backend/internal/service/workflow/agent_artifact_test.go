@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
@@ -201,6 +202,7 @@ func TestWorkflowFileAssignment(t *testing.T) {
 			view, err = h.InspectRun(h.ctx, h.id.Root, nil)
 			must(t, err)
 			require.NotEmpty(t, view.Steps[0].Request)
+			require.NotContains(t, view.Steps[0].Request, "Attached files")
 			require.NotContains(t, view.Steps[0].Request, "original-markdown")
 			require.NotContains(t, view.Steps[0].Request, "long-private-document")
 		})
@@ -213,4 +215,67 @@ func TestWorkflowFileAssignmentLimit(t *testing.T) {
 	out := a.launchAgent(h.ctx, c, "")
 	require.Contains(t, out.Failure, "4 MiB")
 	require.Empty(t, h.view().Commands[0].AgentRequest)
+}
+
+// Before reference-only assignments the checkpoint held the entire lead
+// opening, and input IDs included the workspace-relative attachment path.
+func TestWorkflowFileAssignmentUpgradeAtDecision(t *testing.T) {
+	h := fixture(t, implementation, false)
+	const path = ".ao/attachments/attachment-1.md"
+	const footer = "Attached files (read these files in the workspace for context):\n- " + path
+	const brief = "Draft a specification."
+	const opening = brief + "\n\n" + footer
+	host := provisionPlanning(h, "team.specification@1", opening, true, []domain.WorkflowInput{}...)
+	content := []byte("original notes")
+	must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+		return q.SaveWorkflowInput(h.ctx, gen.SaveWorkflowInputParams{Root: string(h.id.Root), Path: path, Sha: hash(content), Content: content})
+	}))
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	ref := "input/" + path + "/" + hash(content)
+	h.id.ID = "before-upgrade"
+	must(t, h.Start(h.ctx, Launch{Run: h.id, Live: true, Epoch: 1, Policy: 1, Plan: a.Plan,
+		Inputs: flow.Record{"prompt": opening, "files": []any{flow.Ref{Kind: "Artifact", ID: ref}}}, Context: flow.Record{"assign": true}}))
+	testReaders(t, func(string, assignment) string { return `{"content":"first draft"}` })
+	advanceLive(h, host)
+	revise := h.gate("revise")
+	// A separate text binding can quote the same footer and must survive.
+	revise.Notes = "Keep this literal example: " + footer
+	require.Equal(t, opening, h.view().State.Inputs["prompt"])
+	h.restart()
+	must(t, os.MkdirAll(filepath.Dir(filepath.Join(h.dir, path)), 0700))
+	must(t, os.WriteFile(filepath.Join(h.dir, path), []byte("replacement"), 0600))
+	must(t, h.Decide(h.ctx, h.id, revise))
+	h.Agents.(*controlledAgents).pauseAfterDelivery = true
+	host = liveHost(h, &observedSessions{}, &feedbackSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	cmd := h.view().Commands[0]
+	w, found, err := h.Store.GetCoordinationWork(h.ctx, cmd.AgentRequest)
+	must(t, err)
+	require.True(t, found)
+	key := domain.CoordinationWorkDeliveryID(w.ID)
+	msg, found, err := h.Store.ConversationMessageByClientID(h.ctx, key, key)
+	must(t, err)
+	require.True(t, found)
+	ctx := caller.WithAgentScope(h.ctx, string(w.TargetSessionID), "project")
+	raw, err := h.AgentIO(ctx, w.TargetSessionID, nil)
+	must(t, err)
+	require.True(t, strings.HasSuffix(msg.Text, "\nAssignment data (JSON):\n"+raw))
+	var data assignment
+	must(t, json.Unmarshal([]byte(raw), &data))
+	require.Equal(t, brief, data.Inputs["brief"])
+	require.Equal(t, revise.Notes, data.Inputs["changes"])
+	require.Contains(t, data.Files, ref)
+	got, err := h.AgentArtifact(ctx, w.TargetSessionID, ref, 0)
+	must(t, err)
+	require.Equal(t, content, got)
+	owner, err = h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	require.Equal(t, opening, owner.Brief)
+	require.Equal(t, opening, h.view().State.Inputs["prompt"])
+	require.Equal(t, opening, h.view().State.Pending[cmd.Path].Inputs["brief"])
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
 }

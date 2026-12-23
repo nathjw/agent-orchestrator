@@ -18,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
-	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/google/uuid"
@@ -105,7 +104,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 		return nil, err
 	}
 	p, err := flow.PinnedImplementation(raw, o.Snapshot, o.WorkflowRef, false, false)
-	a := &Implementation{Versions: h.Versions, AssignmentRequest: o.RequestID, leadBrief: o.Brief, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
+	a := &Implementation{Versions: h.Versions, AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
 	problem := ""
 	automatic := true
 	if err != nil {
@@ -408,7 +407,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		if err != nil {
 			return err
 		}
-		files, paths, err := h.Store.WorkflowInputs(ctx, id)
+		files, err := h.Store.WorkflowInputs(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -423,7 +422,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 			}
 		}
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
-			Inputs: flow.Record{"prompt": sessionmanager.WorkflowPrompt(o.Brief, paths), "files": files}, Context: flow.Record{"assign": assign}}
+			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": assign}}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err
 		}

@@ -265,18 +265,16 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	return nil
 }
 
-func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, []string, error) {
+func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, error) {
 	rows, err := s.qr.WorkflowInputs(ctx, string(id))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	refs := make([]any, 0, len(rows))
-	paths := make([]string, 0, len(rows))
 	for _, row := range rows {
-		paths = append(paths, attachmentstore.WorkspaceDir+"/"+path.Base(row.Path))
 		refs = append(refs, workflow.Ref{Kind: "Artifact", ID: "input/" + row.Path + "/" + row.Sha})
 	}
-	return refs, paths, nil
+	return refs, nil
 }
 
 // Recheck the approved snapshot before occupying a lane. Never replace

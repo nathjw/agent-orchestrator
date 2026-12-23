@@ -588,7 +588,7 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	v := h.view()
 	spec, ok := v.State.Pending[v.Commands[0].Path].Inputs["candidate"].(flow.Ref)
 	require.True(t, ok)
-	inputs, _, err := h.Store.WorkflowInputs(h.ctx, rec.ID)
+	inputs, err := h.Store.WorkflowInputs(h.ctx, rec.ID)
 	must(t, err)
 	attachment, ok := inputs[0].(flow.Ref)
 	require.True(t, ok)

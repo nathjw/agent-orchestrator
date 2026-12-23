@@ -217,6 +217,12 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			}
 			if step.Status == "inspection" {
 				step.Key, step.Evidence = e.Key, inspectionEvidence(cmd)
+				if e.Session == "fresh" {
+					e.Inputs, err = agentInputs(ctx, q, root, e.Inputs)
+					if err != nil {
+						return err
+					}
+				}
 				b, _ := json.MarshalIndent(e, "", "  ")
 				step.Request = string(b)
 				step.Detail = "Acceptance is unknown. Inspect the original request before taking action."

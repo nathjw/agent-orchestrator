@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -50,12 +52,61 @@ func assignmentFiles(ctx context.Context, q *gen.Queries, run string, e flow.Eff
 	return files, nil
 }
 
-func render(ctx context.Context, q *gen.Queries, run string, e flow.Effect) (string, error) {
-	files, err := assignmentFiles(ctx, q, run, e)
+// Keep the original opening in the journal and for the lead. A saved brief
+// can reach any fresh port through nested bindings, including after restart.
+// Only replace an exact copy, never trim unrelated text or rewrite file IDs.
+func agentInputs(ctx context.Context, q *gen.Queries, root domain.SessionID, inputs flow.Record) (flow.Record, error) {
+	rows, err := q.WorkflowInputs(ctx, string(root))
+	if err != nil || len(rows) == 0 {
+		return inputs, err
+	}
+	owner, err := q.WorkflowOwner(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(rows))
+	for i, row := range rows {
+		paths[i] = attachmentstore.WorkspaceDir + "/" + path.Base(row.Path)
+	}
+	brief := sessionmanager.WorkflowPrompt(owner.Brief, paths)
+	if brief == owner.Brief {
+		return inputs, nil
+	}
+	var copyInput func(any) any
+	copyInput = func(value any) any {
+		switch x := value.(type) {
+		case string:
+			if x == owner.Brief {
+				return brief
+			}
+		case flow.Record:
+			out := make(flow.Record, len(x))
+			for k, v := range x {
+				out[k] = copyInput(v)
+			}
+			return out
+		case []any:
+			out := make([]any, len(x))
+			for i, v := range x {
+				out[i] = copyInput(v)
+			}
+			return out
+		}
+		return value
+	}
+	return copyInput(inputs).(flow.Record), nil
+}
+
+func render(ctx context.Context, q *gen.Queries, run Run, e flow.Effect) (string, error) {
+	files, err := assignmentFiles(ctx, q, run.ID, e)
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(assignment{Inputs: e.Inputs, Files: files})
+	inputs, err := agentInputs(ctx, q, run.Root, e.Inputs)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(assignment{Inputs: inputs, Files: files})
 	if err != nil {
 		return "", err
 	}
@@ -211,7 +262,7 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 	var raw string
 	err := a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
 		var err error
-		raw, err = render(ctx, q, c.ID, e)
+		raw, err = render(ctx, q, c.Run, e)
 		return err
 	})
 	if err != nil {
@@ -345,14 +396,14 @@ func (c *Coordinator) AgentIO(ctx context.Context, id domain.SessionID, payload 
 		if err != nil {
 			return err
 		}
+		run := Run{Root: root, ID: cmd.RunID}
 		if payload == nil {
-			data, err = render(ctx, q, cmd.RunID, e)
+			data, err = render(ctx, q, run, e)
 			return err
 		}
 		if err := verifyPins(ctx, q, cmd.RunID, e.Inputs); err != nil {
 			return err
 		}
-		run := Run{Root: root, ID: cmd.RunID}
 		r, err := current(ctx, q, run)
 		if err != nil {
 			return err
