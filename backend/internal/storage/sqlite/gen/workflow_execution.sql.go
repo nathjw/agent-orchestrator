@@ -853,25 +853,6 @@ func (q *Queries) ReleasedWorkflowCycle(ctx context.Context, arg ReleasedWorkflo
 	return exists, err
 }
 
-const requeueUnreservedAgent = `-- name: RequeueUnreservedAgent :execrows
-UPDATE workflow_commands SET status='pending',expires=0,agent_request='',review_pass=''
- WHERE effect_key=? AND generation=? AND status='claimed' AND superseded=0 AND result_turn=''
- AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request)
-`
-
-type RequeueUnreservedAgentParams struct {
-	EffectKey  string
-	Generation int64
-}
-
-func (q *Queries) RequeueUnreservedAgent(ctx context.Context, arg RequeueUnreservedAgentParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, requeueUnreservedAgent, arg.EffectKey, arg.Generation)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const requeueWorkflowChatOpening = `-- name: RequeueWorkflowChatOpening :execrows
 UPDATE coordination_work_requests SET phase='pending', dispatch_started_at=NULL, updated_at=?1
 WHERE coordination_work_requests.id=?2 AND operation='spawn' AND phase='dispatching'
@@ -973,6 +954,26 @@ WHERE root=? AND run_id='' AND item=''
 func (q *Queries) ResetPlanningOwner(ctx context.Context, root string) error {
 	_, err := q.db.ExecContext(ctx, resetPlanningOwner, root)
 	return err
+}
+
+const resolveUnreservedAgent = `-- name: ResolveUnreservedAgent :execrows
+UPDATE workflow_commands SET status=?1,expires=0,agent_request='',review_pass=''
+ WHERE effect_key=?2 AND generation=?3 AND status='claimed' AND result_turn=''
+ AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request)
+`
+
+type ResolveUnreservedAgentParams struct {
+	NextStatus string
+	EffectKey  string
+	Generation int64
+}
+
+func (q *Queries) ResolveUnreservedAgent(ctx context.Context, arg ResolveUnreservedAgentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resolveUnreservedAgent, arg.NextStatus, arg.EffectKey, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const retireWorkflowCommand = `-- name: RetireWorkflowCommand :exec

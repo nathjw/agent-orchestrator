@@ -507,6 +507,13 @@ func startSession(ctx context.Context, gate *dispatch.Gate, cfg config.Config, r
 	reviewSvc := reviewsvc.New(reviewEngine, store, reviewOpts...)
 	mgr.DispatchGate = gate
 	reviewSvc.DispatchGate = gate
+	// No listener, recovery loop or scheduler is running yet. Stop fenced
+	// owners using persisted reviewer identities before opening those paths.
+	if err := store.DeleteObsoleteWorkflows(ctx, func(ctx context.Context, id domain.SessionID) error {
+		return mgr.StopObsoleteWorkflowSession(ctx, id, reviewEngine.StopReviewerBeforeRecovery)
+	}); err != nil {
+		return nil, nil, nil, err
+	}
 	mgr.SetReviewerTerminator(reviewSvc)
 	return sessionSvc, reviewSvc, mgr, nil
 }

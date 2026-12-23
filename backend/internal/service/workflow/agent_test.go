@@ -59,17 +59,23 @@ func testReaders(t *testing.T, fn func(string, assignment) string) {
 // conversation tables, caller scope, validation and turn-end observation.
 type controlledAgents struct {
 	pauseAfterDelivery bool
+	pauseBeforeSpawn   bool
+	beforeAcceptance   context.CancelFunc
 	*harness
 	coordination.Messenger
 }
 
 func (a *controlledAgents) SubmitWorkflowAgent(ctx context.Context, in coordination.Input) (domain.CoordinationWork, error) {
-	svc := coordination.New(coordination.Deps{Store: a.Store, Spawner: a, Messenger: a, AdmitWorkflowAgent: a.AdmitAgent})
+	admit := a.AdmitAgent
+	if a.pauseBeforeSpawn {
+		admit = func(context.Context, domain.CoordinationWork) error { return coordination.ErrDeliveryDeferred }
+	}
+	svc := coordination.New(coordination.Deps{Store: a.Store, Spawner: a, Messenger: a, AdmitWorkflowAgent: admit})
 	return svc.SubmitWorkflowAgent(ctx, in)
 }
 func (a *controlledAgents) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	root, ok, err := a.Store.GetSession(ctx, cfg.TaskParentID)
-	if err != nil || !ok || root.ID != cfg.ParentSessionID {
+	if err != nil || !ok || root.ID != cfg.ParentSessionID || !cfg.PinNewSessionAccount {
 		return domain.Session{}, 0, 0, ErrStale
 	}
 	rec, _, err := a.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: root.ProjectID, TaskParentID: root.ID, Mode: cfg.RequestedMode, Kind: domain.KindTaskAgent, Harness: cfg.Harness, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, Metadata: domain.SessionMetadata{WorkspacePath: root.Metadata.WorkspacePath}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: a.now}, CreatedAt: a.now, UpdatedAt: a.now})
@@ -96,6 +102,10 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 	}
 	if err = a.Store.BindTurnToProvider(ctx, turn, turn, a.now); err != nil {
 		return err
+	}
+	if a.beforeAcceptance != nil {
+		a.beforeAcceptance()
+		return ctx.Err()
 	}
 	request, _ := domain.CoordinationWorkID(key)
 	if err = a.Store.AcceptCoordinationChatTurn(ctx, request, turn, a.now); err != nil {
@@ -265,5 +275,111 @@ func TestWorkflowAgentQueueSettings(t *testing.T) {
 	must(t, err)
 	if ok || got.State != "pending" || !strings.Contains(got.Error, "restore the approved") || got.Settings.WorkflowSnapshot != item.Settings.WorkflowSnapshot {
 		t.Fatalf("selection changed or admitted %+v", got)
+	}
+}
+
+func TestWorkflowAgentBeforeReservationStopped(t *testing.T) {
+	h, a, c := claimedReader(t)
+	must(t, h.Observe(h.ctx, h.id, h.view().Version, Observation{Source: "cancel", Stop: "cancelled"}))
+	h.restart()
+	h.now = h.now.Add(2 * lease)
+	a.Coordinator = h.Coordinator
+	must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, a))
+	if cmds := h.view().Commands; len(cmds) != 0 {
+		t.Fatal("unreserved command still blocking recovery", cmds[0].Status)
+	}
+}
+
+func TestWorkflowAgentClosureAfterReservation(t *testing.T) {
+	for _, phase := range []string{"pending", "dispatching"} {
+		t.Run(phase, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			host, pr := publishedHandlerReader(h)
+			owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+			must(t, err)
+			a, err := host.receiver(h.ctx, owner)
+			must(t, err)
+			claims, err := a.Claims(h.ctx, h.view().State, "open")
+			must(t, err)
+			h.observe(claims)
+			c := h.claim("specification-writer")
+			agents := h.Agents.(*controlledAgents)
+			ctx, cancel := context.WithCancel(h.ctx)
+			defer cancel()
+			if phase == "dispatching" {
+				agents.beforeAcceptance = cancel
+			} else {
+				agents.pauseBeforeSpawn = true
+			}
+			if out := a.launchAgent(ctx, c, ""); !out.Unknown {
+				t.Fatal(out)
+			}
+			id := h.view().Commands[0].AgentRequest
+			work := func() domain.CoordinationWork {
+				w, found, err := h.Store.GetCoordinationWork(h.ctx, id)
+				must(t, err)
+				if !found {
+					t.Fatal("missing request")
+				}
+				return w
+			}
+			if got := work(); got.Phase != phase {
+				t.Fatal(got.Phase, got.Outcome)
+			}
+			pr.Closed = true
+			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			h.restart()
+			h.now = h.now.Add(2 * lease)
+			svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent})
+			must(t, svc.Process(h.ctx, id))
+			w := work()
+			if phase == "dispatching" {
+				if w.Phase != "running" || w.TargetTurnID == "" {
+					t.Fatal("missed accepted turn", w.Phase)
+				}
+				must(t, h.Store.SettleTurn(h.ctx, domain.CoordinationWorkDeliveryID(id), w.TargetTurnID, domain.TurnStateCompleted, "", h.now))
+				must(t, svc.Process(h.ctx, id))
+				if work().Outcome != "completed" {
+					t.Fatal(work().Outcome)
+				}
+			} else if w.Phase != "finished" || w.Outcome != "cancelled" || w.TargetSessionID != "" {
+				t.Fatal(w.Phase, w.Outcome)
+			}
+			rec, _, err := h.Store.GetSession(h.ctx, h.id.Root)
+			must(t, err)
+			host = liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+			for range 3 {
+				advanceLive(h, host)
+			}
+			if len(h.view().Commands) > 0 {
+				t.Fatal("stale work still pending", h.view().Commands[0].Status)
+			}
+		})
+	}
+}
+
+func TestWorkflowAgentHeldReservation(t *testing.T) {
+	h, a, c := claimedReader(t)
+	agents := h.Agents.(*controlledAgents)
+	agents.pauseBeforeSpawn = true
+	if out := a.launchAgent(h.ctx, c, ""); !out.Unknown {
+		t.Fatal(out)
+	}
+	id := h.view().Commands[0].AgentRequest
+	h.observe(Observation{Source: "hold", Hold: "locked"})
+	svc := coordination.New(coordination.Deps{Store: h.Store, Spawner: agents, Messenger: agents, AdmitWorkflowAgent: h.AdmitAgent})
+	must(t, svc.Process(h.ctx, id))
+	w, _, err := h.Store.GetCoordinationWork(h.ctx, id)
+	must(t, err)
+	if w.Phase != "pending" || w.TargetSessionID != "" {
+		t.Fatal("hold dropped or launched work", w.Phase)
+	}
+	h.observe(Observation{Source: "resume"})
+	agents.pauseAfterDelivery = true
+	must(t, svc.Process(h.ctx, id))
+	w, _, err = h.Store.GetCoordinationWork(h.ctx, id)
+	must(t, err)
+	if w.Phase != "running" || w.TargetTurnID == "" {
+		t.Fatal("held work did not resume", w.Phase)
 	}
 }

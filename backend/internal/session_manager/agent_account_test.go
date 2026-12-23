@@ -59,6 +59,9 @@ func (a *transitionAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.Se
 	return env, nil
 }
 
+func (a *transitionAccounts) BindNewSession(ctx context.Context, id domain.SessionID, h domain.AgentHarness, expected string) error {
+	return a.BindSession(ctx, id, h, expected)
+}
 func (a *transitionAccounts) BindSession(_ context.Context, id domain.SessionID, _ domain.AgentHarness, accountID string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -24,6 +24,9 @@ import (
 )
 
 var (
+	// ErrAssignmentRevoked is definitive loss of ownership or evidence.
+	// A pause, hold or inconclusive read is never a revocation.
+	ErrAssignmentRevoked = errors.New("workflow assignment revoked")
 	// ErrDeliveryDeferred leaves work queued while a recipient cannot take input.
 	ErrDeliveryDeferred = errors.New("recipient cannot safely accept input yet")
 	// ErrDeliveryUncertain preserves an unproven provider acceptance boundary.
@@ -566,6 +569,39 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+func workflowAgent(w domain.CoordinationWork) bool {
+	return w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-")
+}
+
+// Admission gates new delivery, never receipt recovery. Chat commits the
+// client message with the turn, so a missing message after restart proves
+// that a revoked Chat dispatch did not reach the provider.
+func (s *Service) admitAgent(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+	if !workflowAgent(w) || (w.Phase != "pending" && w.Phase != "dispatching") {
+		return true, nil
+	}
+	if w.Phase == "dispatching" {
+		if found, err := s.observeChat(ctx, w); err != nil || found {
+			return false, err
+		}
+	}
+	if s.d.AdmitWorkflowAgent == nil {
+		return false, nil
+	}
+	err := s.d.AdmitWorkflowAgent(ctx, w)
+	switch {
+	case errors.Is(err, ErrAssignmentRevoked):
+		if w.Phase == "dispatching" && w.TargetMode != domain.SessionModeChat {
+			return false, s.finish(ctx, w, "delivery_unknown", "", "Assignment revoked after an uncertain delivery")
+		}
+		return false, s.finish(ctx, w, "cancelled", "", "Workflow assignment revoked before delivery")
+	case errors.Is(err, ErrDeliveryDeferred):
+		return false, nil
+	default:
+		return err == nil, err
+	}
+}
+
 // Process advances one request through existing session and delivery boundaries.
 func (s *Service) Process(ctx context.Context, id string) error {
 	return s.process(ctx, id, nil, false)
@@ -607,13 +643,8 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, "", "Queue state notice superseded before delivery", s.d.Now().UTC())
 		}
 	}
-	if w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-") && (w.Phase == "pending" || w.Phase == "dispatching") {
-		if s.d.AdmitWorkflowAgent == nil {
-			return nil
-		}
-		if err := s.d.AdmitWorkflowAgent(ctx, w); err != nil {
-			return err
-		}
+	if admitted, err := s.admitAgent(ctx, w); err != nil || !admitted {
+		return err
 	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
@@ -722,6 +753,7 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return domain.ErrCoordinationRequestConflict
 		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
+		cfg.PinNewSessionAccount = workflowAgent(w)
 		if s.d.HoldWork != nil {
 			held, err := s.d.HoldWork(ctx, w)
 			if err != nil || held {
@@ -775,13 +807,8 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		return nil
 	}
 	defer s.targetFlight.Delete(w.TargetSessionID)
-	if w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-") && (w.Phase == "pending" || w.Phase == "dispatching") {
-		if s.d.AdmitWorkflowAgent == nil {
-			return nil
-		}
-		if err := s.d.AdmitWorkflowAgent(ctx, w); err != nil {
-			return err
-		}
+	if admitted, err := s.admitAgent(ctx, w); err != nil || !admitted {
+		return err
 	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)

@@ -170,7 +170,11 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	return release, nil
 }
 
-func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOperation, member domain.TaskStoppedMember) error {
+func (e taskWorkflowEffects) StopMember(ctx context.Context, _ domain.TaskOperation, member domain.TaskStoppedMember) error {
+	return e.stopMember(ctx, member, e.m.terminateReviewer)
+}
+
+func (e taskWorkflowEffects) stopMember(ctx context.Context, member domain.TaskStoppedMember, stopReviewer func(context.Context, domain.SessionID, string) error) error {
 	m := e.m
 	rec, err := m.getRecord(ctx, member.SessionID)
 	if err != nil {
@@ -192,7 +196,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 	if endShells != nil {
 		defer endShells()
 	}
-	if err := m.terminateReviewer(ctx, rec.ID, "task lifecycle stopped execution"); err != nil {
+	if err := stopReviewer(ctx, rec.ID, "task lifecycle stopped execution"); err != nil {
 		return err
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -594,10 +598,10 @@ func (m *Manager) ArchiveReviewedTarget(ctx context.Context, id domain.SessionID
 
 // StopObsoleteWorkflowSession uses the normal confirmed shutdown boundary
 // without archiving the checkout or invoking cleanup or delivery.
-func (m *Manager) StopObsoleteWorkflowSession(ctx context.Context, id domain.SessionID) error {
+func (m *Manager) StopObsoleteWorkflowSession(ctx context.Context, id domain.SessionID, stopReviewer func(context.Context, domain.SessionID, string) error) error {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return err
 	}
-	return (taskWorkflowEffects{m}).StopMember(ctx, domain.TaskOperation{}, domain.TaskStoppedMember{SessionID: id, RuntimeLaunchID: rec.Metadata.RuntimeLaunchID, ControllerGeneration: rec.Metadata.ControllerGeneration})
+	return (taskWorkflowEffects{m}).stopMember(ctx, domain.TaskStoppedMember{SessionID: id, RuntimeLaunchID: rec.Metadata.RuntimeLaunchID, ControllerGeneration: rec.Metadata.ControllerGeneration}, stopReviewer)
 }

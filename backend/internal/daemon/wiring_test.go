@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -1114,3 +1115,46 @@ func writeFakeExecutable(t *testing.T, path string) {
 }
 
 func (*fakeSessionLifecycle) CompleteSettledTasks(context.Context) error { return nil }
+
+// The listener can release reviewer recovery only after startSession
+// returns. Exercise the actual session-manager stop path with that gate shut.
+func TestWiringObsoleteOwnerBeforeReviewerRecovery(t *testing.T) {
+	dir := t.TempDir()
+	store, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	rec, err := store.CreateSession(ctx, domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.ExecContext(ctx, "UPDATE workflow_owners SET executor='engine' WHERE root=?", rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO obsolete_workflow_roots VALUES(?)", rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	rt := runtimeselect.New(nil, "")
+	agents, err := buildAgentResolver(config.DefaultAgent, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered := make(chan struct{})
+	_, _, _, err = startSession(ctx, nil, config.Config{DataDir: dir}, rt, store, lifecycle.New(store, nil), nil, newSessionMessenger(store, rt, log), nil, agents, nil, nil, nil, recovered, nil, nil, nil, nil, nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.GetSession(ctx, rec.ID); err != nil || ok {
+		t.Fatalf("obsolete owner retained: %v, %v", ok, err)
+	}
+}

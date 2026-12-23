@@ -1037,20 +1037,37 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		return nil
 	}
 	if accountID == "" {
-		// A default known to be signed out would start the task signed out, or as
-		// someone else: it starts on another signed-in account instead, and is
-		// refused only when there is none.
-		account, err := s.newSessionAccount(ctx, p)
-		if err != nil {
-			return err
-		}
-		if err := s.prepare(s.providers[p], account.Home); err != nil {
-			return err
-		}
-		return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
+		return s.bindDefault(ctx, id, p, nil)
 	}
 	account, err := s.pick(ctx, harness, accountID)
 	if err != nil {
+		return err
+	}
+	return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
+}
+
+// BindNewSession checks a pinned new-session selection at the binding
+// boundary. An ordinary CLI login need not support subscription switching.
+func (s *Service) BindNewSession(ctx context.Context, id domain.SessionID, h domain.AgentHarness, expected string) error {
+	p, ok := domain.AgentAccountProviderFor(h)
+	if !ok || s.providers[p] == nil {
+		if expected != "" {
+			return ports.ErrAgentAccountProviderMismatch
+		}
+		return nil
+	}
+	return s.bindDefault(ctx, id, p, &expected)
+}
+
+func (s *Service) bindDefault(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider, expected *string) error {
+	account, err := s.newSessionAccount(ctx, p)
+	if err != nil {
+		return err
+	}
+	if expected != nil && account.ID != *expected {
+		return errors.New("the selected new-session account changed; restore the approved account")
+	}
+	if err := s.prepare(s.providers[p], account.Home); err != nil {
 		return err
 	}
 	return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())

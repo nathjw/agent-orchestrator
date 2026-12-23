@@ -10,10 +10,15 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
+
+// Keep revocation distinguishable from a temporary admission fence while
+// retaining ErrStale for callers that only need the current-state check.
+var errRevoked = errors.Join(ErrStale, coordination.ErrAssignmentRevoked)
 
 func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
 	if r.Item == "" {
@@ -24,7 +29,7 @@ func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
 		return err
 	}
 	if i.CancelRequested || i.LeadSessionID != r.Root || i.PRCycle != r.Cycle {
-		return ErrStale
+		return errRevoked
 	}
 	if i.State == "completed" && i.Outcome == "completed" {
 		return nil
@@ -52,6 +57,9 @@ func guardReady(s flow.RunState, e flow.Effect) bool {
 }
 
 func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
+	if !s.ReaderCurrent(e) {
+		return errRevoked
+	}
 	if r.Continuation || !guardReady(s, e) {
 		return ErrStale
 	}
@@ -70,6 +78,9 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 			heads = append(slices.Clone(heads), binding.WatchHead)
 		}
 		if err := checkPRHeads(ctx, q, domain.SessionID(r.Root), heads); err != nil {
+			if errors.Is(err, ErrStale) {
+				return errRevoked
+			}
 			return err
 		}
 	}
@@ -77,13 +88,16 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 }
 
 func stillCurrent(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
-	if !r.Active || s.Hold != "" || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
-		return ErrStale
+	if !r.Active || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
+		return errRevoked
 	}
 	for _, sub := range e.Subjects {
 		if s.Subjects[sub.Scope] != sub {
-			return ErrStale
+			return errRevoked
 		}
+	}
+	if s.Hold != "" {
+		return ErrStale
 	}
 	if err := store.AdmitWorkflow(ctx, q, domain.SessionID(r.Root)); err != nil {
 		return err
@@ -267,8 +281,16 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 			if err != nil {
 				return err
 			}
-			if r.Executor == "engine" && r.Active && e.Session == "fresh" && cmd.Status == "claimed" && !cmd.Superseded {
-				n, err := q.RequeueUnreservedAgent(ctx, gen.RequeueUnreservedAgentParams{EffectKey: key, Generation: cmd.Generation})
+			if r.Executor == "engine" && e.Session == "fresh" && cmd.Status == "claimed" {
+				status := "retired"
+				if r.Active && !cmd.Superseded {
+					if _, err := current(ctx, q, id); err == nil {
+						status = "pending"
+					} else if !errors.Is(err, ErrStale) {
+						return err
+					}
+				}
+				n, err := q.ResolveUnreservedAgent(ctx, gen.ResolveUnreservedAgentParams{EffectKey: key, Generation: cmd.Generation, NextStatus: status})
 				if err != nil || n == 1 {
 					return err
 				}

@@ -541,11 +541,6 @@ func Run(version, commit string) (retErr error) {
 		}
 		return fmt.Errorf("wire session service: %w", err)
 	}
-	if err := store.DeleteObsoleteWorkflows(ctx, func(ctx context.Context, id domain.SessionID) error {
-		return wiredSessMgr.(*sessionmanager.Manager).StopObsoleteWorkflowSession(ctx, id)
-	}); err != nil {
-		return err
-	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
@@ -620,10 +615,6 @@ func Run(version, commit string) (retErr error) {
 		}
 		if !found && models.CustomModelEntry == "none" && out.Model != "" {
 			return out, fmt.Errorf("model %s unavailable for %s", out.Model, h)
-		}
-		if r.Agent != nil && r.Agent.AccountID != "" {
-			out.AccountID = r.Agent.AccountID
-			return out, agentAccountSvc.ValidateAccount(ctx, h, out.AccountID)
 		}
 		out.AccountID, err = agentAccountSvc.NewSessionAccountID(ctx, h)
 		return out, err

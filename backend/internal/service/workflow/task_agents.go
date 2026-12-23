@@ -134,6 +134,9 @@ type AgentLauncher interface {
 func (c *Coordinator) AdmitAgent(ctx context.Context, w domain.CoordinationWork) error {
 	return c.Store.WorkflowWrite(ctx, w.CallerSessionID, func(q *gen.Queries) error {
 		_, _, err := c.assignment(ctx, q, w.CallerSessionID, w.ID)
+		if errors.Is(err, ErrStale) && !errors.Is(err, coordination.ErrAssignmentRevoked) {
+			return coordination.ErrDeliveryDeferred
+		}
 		return err
 	})
 }
@@ -144,10 +147,16 @@ func (c *Coordinator) assignment(ctx context.Context, q *gen.Queries, root domai
 		return cmd, flow.Effect{}, err
 	}
 	e, err := request(cmd)
-	if err != nil || e.Session != "fresh" || cmd.Superseded || cmd.Status != "claimed" {
+	if cmd.Superseded {
+		return cmd, e, errRevoked
+	}
+	if err != nil || e.Session != "fresh" || cmd.Status != "claimed" {
 		return cmd, e, ErrStale
 	}
 	r, err := current(ctx, q, Run{Root: root, ID: cmd.RunID})
+	if errors.Is(err, ErrStale) || err == nil && !r.Active {
+		return cmd, e, errRevoked
+	}
 	if err != nil {
 		return cmd, e, err
 	}

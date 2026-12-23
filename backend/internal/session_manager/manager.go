@@ -1427,7 +1427,11 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if m.agentAccounts != nil || cfg.AgentAccountID != "" {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
-			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
+			bind := m.agentAccounts.BindSession
+			if cfg.PinNewSessionAccount {
+				bind = m.agentAccounts.BindNewSession
+			}
+			err = bind(ctx, id, cfg.Harness, cfg.AgentAccountID)
 		}
 		if err != nil {
 			if prep != nil {

@@ -397,7 +397,7 @@ DELETE FROM workflow_snapshots WHERE digest IN (SELECT digest FROM obsolete_work
 -- name: ClearObsoleteGraphs :exec
 DELETE FROM obsolete_workflow_graphs;
 
--- name: RequeueUnreservedAgent :execrows
-UPDATE workflow_commands SET status='pending',expires=0,agent_request='',review_pass=''
- WHERE effect_key=? AND generation=? AND status='claimed' AND superseded=0 AND result_turn=''
+-- name: ResolveUnreservedAgent :execrows
+UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',review_pass=''
+ WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request);

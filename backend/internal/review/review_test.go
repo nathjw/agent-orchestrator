@@ -3557,3 +3557,20 @@ func TestWorkflowAutoBatch(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupReviewerTeardown(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		store := &fakeStore{}
+		if live {
+			store.review = &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, InterfaceMode: domain.ReviewerInterfaceChat, ReviewerHandleID: "chat-review:rev-1", ReviewerActivityState: domain.ActivityActive}
+		}
+		launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat}
+		engine := New(Deps{Store: store, Launcher: launcher, ChatRecoveryDone: make(chan struct{})})
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		err := engine.StopReviewerBeforeRecovery(ctx, "mer-1", "obsolete")
+		if err != nil || launcher.destroyed != live {
+			t.Fatalf("live=%v destroyed=%v err=%v", live, launcher.destroyed, err)
+		}
+	}
+}
