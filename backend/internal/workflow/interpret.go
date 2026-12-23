@@ -111,7 +111,7 @@ func (f invocation) run(fn *program, inputs Record) result {
 			if res.end != "" {
 				// A rejected/exhausted child blocks this occurrence and its caller,
 				// while unrelated subscriptions remain live.
-				f.block(path, res.end)
+				handler.block(path, res.end)
 				active = true
 				continue
 			}

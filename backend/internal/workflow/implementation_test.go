@@ -111,3 +111,65 @@ steps:
 		t.Fatal("unexpected validation for effect hidden in aggregate", err)
 	}
 }
+
+func TestRestorePanelWithRenamedPlanInput(t *testing.T) {
+	src := catalogue(t)
+	src[custom] = strings.NewReplacer("  plan: \"Artifact\"", "  approvedSpec: \"Artifact\"", "$in.plan", "$in.approvedSpec").Replace(src[custom])
+	src[design] = strings.Replace(src[design], implementation, custom, 1)
+	src[design] = strings.Replace(src[design], "plan: $design.spec", "approvedSpec: $design.spec", 1)
+	r := projectRegistry()
+	r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
+	r.Primary = "operator"
+	lead := r.Roles["task.lead"]
+	lead.Bindings = map[string]string{"brief": "in.prompt", "files": "in.files"}
+	r.BindLead(lead)
+	for _, name := range append([]string{"impact-reader", "test-reader", "specification-writer"}, readers...) {
+		role := r.Roles[name]
+		role.Profile = Identity(role.Harness, "8765")
+		r.Roles[name] = role
+	}
+	snap := Snapshot{Version: 1, Root: design, Sources: map[string]string{}, Registry: r}
+	for _, id := range []string{design, spec, custom, panel} {
+		d, err := Import(src[id])
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Sources[id] = d.Canonical()
+	}
+	// Verified by compiling and running this snapshot on 416474185a.
+	const original = "2d3c5ea1af62dc2a7c4b5744fe5be810d65d9b85e323bfc5f9ebe2df14b01c14"
+	if digest(snap) != original {
+		t.Fatal("fixture drift", digest(snap))
+	}
+	p, err := PinnedImplementation(canonical(snap), original, design, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.ReviewRoute(readers); err != nil {
+		t.Fatal(err)
+	}
+	x := start(t, p, brief(), true)
+	es := x.expect(x.send(), "impact-reader", "test-reader")
+	writer := x.expect(x.send(reply(es[0], ref("Artifact", "impact")), reply(es[1], ref("Artifact", "tests"))), "specification-writer")[0]
+	approved := ref("Artifact", "approved")
+	gate := x.send(reply(writer, approved)).Effects[0]
+	work := x.expect(x.send(x.gate(gate, "approve", "")), "task.lead")[0]
+	x.expect(x.send(ack(work)))
+	reserve := x.expect(x.step(facts(bHead, "reviewTarget")), "ao.reserveReview")[0]
+	in := panelInputs()
+	pass := Ref{"ReviewPass", "pass", Record{"head": in["head"], "diff": in["diff"], "source": source}}
+	agents := x.expect(x.send(reply(reserve, pass)), readers...)
+	if work.Inputs["plan"].(Ref).ID != approved.ID || agents[2].Inputs["spec"].(Ref).ID != approved.ID {
+		t.Fatal("approved artifact changed")
+	}
+}
+
+// Matching the port type alone cannot justify replacing the lead's plan.
+func TestPanelRejectsDifferentSpecInput(t *testing.T) {
+	src := catalogue(t)
+	src[custom] = strings.Replace(src[custom], "  plan:", "  other: Artifact\n  plan:", 1)
+	src[custom] = strings.Replace(src[custom], "spec: $in.plan", "spec: $in.other", 1)
+	if _, err := Compile(custom, src, projectRegistry()); err == nil || !strings.Contains(err.Error(), "with.spec: expected $in.plan") {
+		t.Fatal(err)
+	}
+}

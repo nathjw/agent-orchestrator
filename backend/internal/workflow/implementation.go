@@ -330,14 +330,26 @@ func (b block) checkPanel(path string, call *node, m Record) {
 			b.fail(path+".roster", "list the reviewers in declared order: "+strings.Join(readers, ", "))
 		}
 	}
-	for _, key := range []string{"prompt", "files", "spec"} {
-		source := key
-		if key == "spec" {
-			source = "plan"
+	b.panel = readers
+}
+
+// A local input may have a different name in a pinned caller. Follow only
+// direct references to the same input as the lead, never an arbitrary
+// expression of the same type or a reference from a different invocation.
+func (b block) checkPanelInputs(path string, call *node) {
+	for _, port := range []struct{ panel, lead, defaultInput string }{
+		{"prompt", "brief", "prompt"}, {"files", "files", "files"}, {"spec", "plan", "plan"},
+	} {
+		e := call.inputs[port.panel]
+		if e == nil {
+			continue
 		}
-		if e := call.inputs[key]; e != nil && !slices.Equal(e.path, []string{"in", source}) {
-			b.fail(path+".with."+key, "expected $in."+source)
+		source := port.defaultInput
+		if lead := b.fn.leadInputs[port.lead]; lead != nil && len(lead.path) == 2 && lead.path[0] == "in" {
+			source = lead.path[1]
+		}
+		if !slices.Equal(e.path, []string{"in", source}) {
+			b.fail(path+".with."+port.panel, "expected $in."+source)
 		}
 	}
-	b.panel = readers
 }

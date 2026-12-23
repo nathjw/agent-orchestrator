@@ -95,7 +95,9 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
-		"clean", "objections", "performance", "performance altered", "performance stale", "performance overflow", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
+		"clean", "objections", "performance", "performance altered", "performance stale", "performance overflow",
+		"performance end rejected", "performance end insufficient", "performance end exhausted",
+		"replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
 		"policy before reservation", "policy after reservation",
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
@@ -107,8 +109,9 @@ func TestImplementationPanel(t *testing.T) {
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			performance := strings.HasPrefix(scenario, "performance")
+			outcome, terminal := strings.CutPrefix(scenario, "performance end ")
 			replaced := scenario == "performance stale" || scenario == "replaced"
-			queued := scenario == "retarget" || strings.HasSuffix(scenario, " exhausted")
+			queued := scenario == "retarget" || !terminal && strings.HasSuffix(scenario, " exhausted")
 			h := fixture(t, implementation, queued)
 			h.now = h.now.Add(2 * time.Minute)
 			_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
@@ -207,6 +210,10 @@ func TestImplementationPanel(t *testing.T) {
 			h.launch.Plan = panelPlan(t, reg)
 			if performance {
 				src := performancePanel(t)
+				if terminal {
+					const id = "team.review-panel@1"
+					src[id] = strings.Replace(src[id], "end: {report: $combined}", "end: "+outcome, 1)
+				}
 				if scenario == "performance overflow" {
 					const caller = "team.implementation@1"
 					src[caller] = strings.Replace(src[caller], "      - action: ao.submitReview", `      - id: oversized
@@ -508,11 +515,16 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				must(t, h.perform(h.ctx, pending[k], a))
 			}
-			if scenario == "performance overflow" {
+			if terminal || scenario == "performance overflow" {
 				h.restart()
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				state := h.view().State
+				for _, reason := range state.Failures {
+					if terminal && reason != outcome {
+						t.Fatalf("expected %s, got %s", outcome, reason)
+					}
+				}
 				if len(state.Failures) != 1 || len(runs) != 1 || runs[0].Status != domain.ReviewRunFailed || pub.writes != 0 || len(state.Pending) != 0 {
 					t.Fatalf("failures %v, passes %+v, writes %d", state.Failures, runs, pub.writes)
 				}

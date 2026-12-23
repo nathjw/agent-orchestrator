@@ -43,6 +43,7 @@ func (p Plan) GuardedSignal() (name, result string) {
 }
 
 type program struct {
+	leadInputs               bindings
 	inputs, outputs, signals scope
 	handlers                 []handler
 	steps                    []*node
@@ -184,6 +185,17 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	}
 	var terminal bool
 	fn.steps, terminal = b.sequence("$.steps", d.Fields["steps"], env)
+	// The handler and lead can now be compared within the same invocation.
+	for i, h := range fn.handlers {
+		if h.event != "ao.reviewTarget" {
+			continue
+		}
+		for j, n := range h.steps {
+			if n.kind == "call" {
+				b.checkPanelInputs(fmt.Sprintf("$.watch.%d.steps.%d", i, j), n)
+			}
+		}
+	}
 	if !terminal {
 		d.fail("$.steps", "missing terminal path")
 	}
@@ -296,6 +308,9 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			b.fail(path, "unsupported session")
 		}
 		n.inputs = b.bind(p+".with", m["with"], env, contract.fields(path, role.Inputs, 0))
+		if n.session == "lead" {
+			b.fn.leadInputs = n.inputs
+		}
 		for _, k := range keys(role.Bindings) {
 			if e := n.inputs[k]; e == nil || strings.Join(e.path, ".") != role.Bindings[k] {
 				b.fail(p+".with."+k, "outside role context")
