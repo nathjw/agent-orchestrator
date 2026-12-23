@@ -1,6 +1,6 @@
 # Project workflows and opt-in verification
 
-See [Pilot 01](pilot.md) for the built-in Implementation scenario, isolated
+See [Implementation acceptance](pilot.md) for the built-in Implementation scenario, isolated
 daemon restart and provider checklist. The default switch remains deferred.
 
 ## Launch and inspect
