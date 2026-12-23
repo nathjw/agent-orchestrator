@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +20,7 @@ func decodeDraftBody(body io.Reader, in any) error {
 
 func (in *WorkQueueAgentDraftRequest) UnmarshalJSON(data []byte) error {
 	type plain WorkQueueAgentDraftRequest
-	return decodeAgentDraft(data, (*plain)(in))
+	return decodeAgentDraft(data, (*plain)(in), "attachments", "category")
 }
 
 func (in *WorkQueueDraftEditRequest) UnmarshalJSON(data []byte) error {
@@ -27,8 +28,8 @@ func (in *WorkQueueDraftEditRequest) UnmarshalJSON(data []byte) error {
 	return decodeAgentDraft(data, (*plain)(in))
 }
 
-// Reject null so it cannot silently mean clear or preserve.
-func decodeAgentDraft(data []byte, in any) error {
+// Raise historically treats nullable fields as omitted. Edits reject all nulls.
+func decodeAgentDraft(data []byte, in any, nullable ...string) error {
 	fields := json.NewDecoder(bytes.NewReader(data))
 	if tok, err := fields.Token(); err != nil || tok != json.Delim('{') {
 		return fmt.Errorf("expected a draft object")
@@ -48,7 +49,7 @@ func decodeAgentDraft(data []byte, in any) error {
 		if err := fields.Decode(&value); err != nil {
 			return err
 		}
-		if bytes.Equal(value, []byte("null")) {
+		if bytes.Equal(value, []byte("null")) && !slices.Contains(nullable, name) {
 			return fmt.Errorf("%s must not be null", name)
 		}
 	}

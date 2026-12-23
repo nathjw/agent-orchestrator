@@ -132,6 +132,12 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 	return v, err
 }
 
+// Only deterministic selection and compatibility failures are safe to show as
+// queue validation errors. Preserve the normal handling of host and store errors.
+type workflowSelectionError struct{ error }
+
+func (e workflowSelectionError) Unwrap() error { return e.error }
+
 func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
 	docs, err := s.WorkflowDefinitions(ctx, id)
 	if err != nil {
@@ -139,7 +145,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	}
 	launch, err := selection.Resolve(docs)
 	if err != nil {
-		return launch, err
+		return launch, workflowSelectionError{err}
 	}
 	plan, err := flow.Recompile(launch.Graph, launch.Snapshot)
 	if err != nil {
@@ -180,7 +186,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if len(plan.PanelRoles()) > 0 {
 		primary = os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY")
 		if automatic && primary == "" {
-			return domain.WorkflowLaunch{}, errors.New("configure the GitHub publication identity")
+			return domain.WorkflowLaunch{}, workflowSelectionError{errors.New("configure the GitHub publication identity")}
 		}
 	}
 	bound, err := plan.WithAgents(agents, primary)
@@ -201,8 +207,11 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 	if err != nil {
 		return err
 	}
-	if !ok || project.Kind == domain.ProjectKindScratch {
-		return errors.New("reviewers: choose a registered Git project")
+	if !ok {
+		return errors.New("review project unavailable")
+	}
+	if project.Kind == domain.ProjectKindScratch {
+		return workflowSelectionError{errors.New("reviewers: choose a registered Git project")}
 	}
 	var repos []domain.WorkspaceRepoRecord
 	if project.Kind == domain.ProjectKindWorkspace {
@@ -219,7 +228,7 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 	if !root && !slices.ContainsFunc(repos, func(r domain.WorkspaceRepoRecord) bool {
 		return r.GitStatus.WithDefault() == domain.GitStatusReady && github(r.RepoOriginURL)
 	}) {
-		return errors.New("reviewers: select a registered GitHub repository for panel comparisons")
+		return workflowSelectionError{errors.New("reviewers: select a registered GitHub repository for panel comparisons")}
 	}
 	if selection == nil {
 		selection = &flow.ReviewerSelection{}
@@ -284,7 +293,7 @@ func (s *Store) CheckPanel(ctx context.Context, id domain.ProjectID, p flow.Plan
 
 func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan, members []domain.TaskReviewer, agents map[string]flow.TaskAgentSettings) error {
 	if err := p.CheckReviewers(members); err != nil {
-		return err
+		return workflowSelectionError{err}
 	}
 	roles := p.PanelRoles()
 	if len(roles) == 0 {
@@ -319,7 +328,7 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 			}
 		}
 		if actual != saved || role.Agent != nil && *role.Agent != actual {
-			return fmt.Errorf("reviewers[%d]: match %s to %s · %s · %s and the approved host account", i-1, name, want.Harness, saved.Model, saved.Effort)
+			return workflowSelectionError{fmt.Errorf("reviewers[%d]: match %s to %s · %s · %s and the approved host account", i-1, name, want.Harness, saved.Model, saved.Effort)}
 		}
 		if agents != nil {
 			agents[name] = actual

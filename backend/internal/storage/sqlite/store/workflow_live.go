@@ -28,8 +28,9 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	cfg := lead.AgentConfig
 	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Review: &workflow.ReviewerSelection{AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	if err != nil {
-		if ctx.Err() != nil {
-			return domain.WorkflowLaunch{}, ctx.Err()
+		var invalid workflowSelectionError
+		if !errors.As(err, &invalid) {
+			return domain.WorkflowLaunch{}, err
 		}
 		return domain.WorkflowLaunch{}, fmt.Errorf("%w: %s (%s): %w", domain.ErrWorkQueueWorkflow, settings.WorkflowRef, settings.TaskType.WithDefault(), err)
 	}

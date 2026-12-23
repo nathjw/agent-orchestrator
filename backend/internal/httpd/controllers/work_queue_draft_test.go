@@ -2,16 +2,21 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type draftHTTPFake struct {
@@ -59,7 +64,7 @@ func TestDraftHTTPStrictScopeAndDTO(t *testing.T) {
 	}
 	path := "/projects/p/work-queue/drafts/item"
 	for _, field := range []string{
-		`"workflowRef":null`, `"workflowRef":{}`, `"workflowRef":null,"workflowRef":"ao.implementation@1"`,
+		`"workflowRef":null`, `"workflowRef":{}`, `"workflowRef":"team.build@1","workflowRef":"ao.implementation@1"`,
 		`"workflowSnapshot":"digest"`, `"graph":{}`, `"workflowGraph":{}`, `"digest":"fake"`,
 		`"settings":{}`, `"lead":{}`, `"autoReview":true`, `"autoMerge":true`, `"taskType":"planning"`,
 		`"draft":false`, `"approved":true`, `"launch":{}`, `"workflowRef":"ao.implementation@1"} {"draft":false`,
@@ -111,5 +116,66 @@ func TestDraftHTTPStrictScopeAndDTO(t *testing.T) {
 	f.err = apierr.Conflict("WORK_QUEUE_CHANGED", "The queue changed", nil)
 	if w := call("PUT", path, `{"revision":7,"title":"Changed"}`, true); w.Code != 409 || !strings.Contains(w.Body.String(), "WORK_QUEUE_CHANGED") {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+type draftResolverBusy struct{ error }
+
+func (draftResolverBusy) Code() int { return 5 } // SQLITE_BUSY
+
+func TestDraftHTTPRaiseCompatibility(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now()
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
+	actor, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	settings := domain.WorkQueueSettings{TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}}
+	svc := workqueuesvc.New(workqueuesvc.Deps{Store: st, Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) { return settings, nil }})
+	router := chi.NewRouter()
+	router.Use(caller.Middleware)
+	(&WorkQueueController{Svc: svc}).Register(router)
+	raise := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/projects/p/work-queue/raise", strings.NewReader(body))
+		req.Header.Set(caller.Header, string(actor.ID))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req.WithContext(caller.WithAgentScope(ctx, string(actor.ID), "p")))
+		return w
+	}
+	t.Run("legacy nullable retry", func(t *testing.T) {
+		original := raise(`{"clientRequestId":"old","title":"Trial","description":"Brief"}`)
+		require.Equal(t, 201, original.Code, original.Body.String())
+		retry := raise(`{"clientRequestId":"old","title":"Trial","description":"Brief","attachments":null,"category":null}`)
+		require.Equal(t, 201, retry.Code, retry.Body.String())
+		require.JSONEq(t, original.Body.String(), retry.Body.String())
+	})
+	for _, example := range workflow.ExampleDefinitions() {
+		if example.Ref == "team.research@1" {
+			_, err := st.EditWorkflow(ctx, "p", "publish", "", example)
+			require.NoError(t, err)
+		}
+	}
+	for _, tc := range []struct {
+		name, ref string
+		failure   error
+		status    int
+		code      string
+	}{
+		{"unknown revision", "missing@1", nil, 400, "INVALID_WORK_QUEUE"},
+		{"busy", "team.research@1", draftResolverBusy{errors.New("private busy details")}, 503, "SERVICE_UNAVAILABLE"},
+		{"resolver failure", "team.research@1", errors.New("private resolver details"), 500, "WORK_QUEUE_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, workflow.Role) (workflow.TaskAgentSettings, error) {
+				return workflow.TaskAgentSettings{}, tc.failure
+			})
+			w := raise(`{"clientRequestId":"new","title":"Trial","description":"Brief","workflowRef":"` + tc.ref + `"}`)
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), tc.code)
+			require.NotContains(t, w.Body.String(), "private")
+			_, found, err := st.GetWorkQueueItem(ctx, "wq-new")
+			require.NoError(t, err)
+			require.False(t, found)
+		})
 	}
 }
