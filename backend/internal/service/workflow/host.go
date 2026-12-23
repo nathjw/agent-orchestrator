@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -107,14 +106,28 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 	p, err := flow.PinnedImplementation(raw, o.Snapshot, o.WorkflowRef, false, false)
 	a := &Implementation{Versions: h.Versions, AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
 	problem := ""
+	automatic := true
 	if err != nil {
 		problem = "Unsupported or damaged workflow snapshot"
 	} else {
 		if route, _ := p.ImplementationRoute(); route == "ao.reviewTarget" {
-			err = h.bindReview(ctx, a)
+			rec, found, lookup := h.Store.GetSession(ctx, a.Run.Root)
+			if lookup != nil || !found {
+				return nil, errors.Join(ErrStale, lookup)
+			}
+			automatic = rec.AutoReviewEnabled
+			if automatic {
+				err = h.bindReview(ctx, a)
+				if err == nil {
+					err = h.Store.CheckPanel(ctx, rec.ProjectID, p, a.Panel.Roster.Reviewers)
+				}
+			} else {
+				// Retain exclusive route ownership while automatic dispatch is disabled.
+				a.Panel = &Panel{}
+			}
 		}
 		if err == nil {
-			err = h.Store.CheckWorkflowAgents(ctx, p)
+			err = h.Store.CheckWorkflowAgents(ctx, p, automatic)
 		}
 		if err != nil {
 			problem = err.Error()
@@ -127,7 +140,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 			}
 		}
 	}
-	if problem != o.Problem && !(problem == "" && o.RunID == "" && strings.HasPrefix(o.Problem, sourceProblem)) {
+	if problem != o.Problem {
 		if update := h.Store.WorkflowWrite(ctx, domain.SessionID(o.Root), func(q *gen.Queries) error {
 			return q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: o.Root, RunID: o.RunID, Problem: problem})
 		}); update != nil {
@@ -145,12 +158,20 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 		if current.Executor != "engine" || current.RunID != c.ID || current.Snapshot != p.Digest() || current.Item != o.Item {
 			return ErrStale
 		}
-		if a.Panel != nil && !c.Reconcile && !a.reactionsOnly {
+		if a.Panel != nil && automatic && !c.Reconcile && !a.reactionsOnly {
 			roster, err := h.Review.TaskReviewerSettings(ctx, c.Root)
 			if err != nil {
 				return err
 			}
-			if err = p.CheckReviewers(roster.Reviewers); err != nil {
+			if c.Effect.Name == "ao.submitReview" {
+				rec, ok, err := h.Store.GetSession(ctx, c.Root)
+				if err != nil || !ok || !rec.AutoReviewEnabled {
+					return errors.Join(ErrStale, err)
+				}
+				if err = h.Store.CheckPanel(ctx, rec.ProjectID, p, roster.Reviewers); err != nil {
+					return err
+				}
+			} else if err = p.CheckReviewers(roster.Reviewers); err != nil {
 				return err
 			}
 			if os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary() {
@@ -276,8 +297,6 @@ func (h *Host) settledView(ctx context.Context, id Run) (View, error) {
 	return View{}, ErrStale
 }
 
-const sourceProblem = "Design source unavailable: "
-
 func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if !h.Merge.DispatchGate.Enter() {
 		return nil
@@ -400,14 +419,6 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		}
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
 			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": assign}}
-		if a.Plan.NeedsSource() {
-			if err := a.bindDesignSource(ctx, &launch); err != nil {
-				update := h.Store.WorkflowWrite(ctx, id, func(q *gen.Queries) error {
-					return q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: o.Root, RunID: o.RunID, Problem: sourceProblem + err.Error()})
-				})
-				return errors.Join(err, update)
-			}
-		}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err
 		}
@@ -532,7 +543,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if policy > v.Policy {
 		obs.NextPolicy = policy
 	}
-	if changed(v, obs) || v.State.NeedsGateRefresh() || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
+	if changed(v, obs) || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
 		if err = h.Observe(ctx, a.Run, v.Version, obs); err != nil {
 			return err
 		}

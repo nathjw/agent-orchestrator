@@ -75,7 +75,7 @@ func TestMalformed(t *testing.T) {
 		{design, "[opened, ready, merged]", "[missing]"},
 		{design, "join: all", "join: any"},
 		{design, "files: $context.files", "other: $context.files"},
-		{panel, "diff: $in.diff", "diff: $security"},
+		{panel, "pr: $in.pr", "pr: $security"},
 		{panel, "$value.approved", "true"},
 		{panel, "session: fresh", "session: lead"},
 		{panel, "$reviews[].approved", "$reviews[].summary"},
@@ -112,12 +112,15 @@ func TestMalformed(t *testing.T) {
 
 func ref(kind, id string) Ref { return Ref{Kind: kind, ID: id} }
 
-var source = ref("Snapshot", "source-B")
+func testPR(head string) Record {
+	return Record{"head": head, "base": "base", "repository": "org/repo", "url": "url"}
+}
+
 var file = ref("Artifact", "file-1")
 
 func brief() Record { return Record{"prompt": "test", "files": []any{file}} }
 func panelInputs() Record {
-	return Record{"head": ref("Head", "B"), "diff": ref("Artifact", "diff-B"), "source": source, "prompt": "test", "files": []any{file}, "spec": ref("Artifact", "plan")}
+	return Record{"pr": testPR("B"), "prompt": "test", "files": []any{file}, "spec": ref("Artifact", "plan")}
 }
 
 type simulation struct {
@@ -129,7 +132,7 @@ type simulation struct {
 
 func start(t *testing.T, p Plan, in Record, assign bool) *simulation {
 	t.Helper()
-	s, err := Start(p, "run", in, Record{"assign": assign, "source": source}, 10)
+	s, err := Start(p, "run", in, Record{"assign": assign}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +203,7 @@ func TestPanelPermutations(t *testing.T) {
 		for mask := range 16 {
 			x := start(t, p, panelInputs(), false)
 			effects := x.expect(x.send(), readers...)
-			for i, want := range []string{"diff head", "brief diff files head", "diff head spec", "diff head source"} {
+			for i, want := range []string{"pr", "brief files pr", "pr spec", "pr"} {
 				if strings.Join(keys(effects[i].Inputs), " ") != want {
 					t.Fatal(effects[i])
 				}

@@ -251,3 +251,18 @@ it("keeps settled reports on a superseded pass and only waits for the new head",
 	await userEvent.setup().click(screen.getAllByText("intent report · Attempt 1")[0]);
 	expect(screen.getByText("A intent")).toBeVisible();
 });
+
+it("refreshes saved reviewer and merge policy after reconnect", async () => {
+	const client = new QueryClient();
+	const run = { run: "r", workflowRef: "team.build@1", revision: 3, steps: [] };
+	host.GET.mockResolvedValueOnce({ data: { ...run, selection: ["Auto Review off · Auto Merge on"] } });
+	render(<QueryClientProvider client={client}><WorkflowRun hostId="host" id="task" /></QueryClientProvider>);
+	await screen.findByText("Auto Review off · Auto Merge on");
+	host.GET.mockResolvedValueOnce({ data: { ...run, revision: 4, selection: [
+		"Auto Review on · Auto Merge off", "Primary reviewer · codex", "Additional reviewer · claude-code · saved",
+	] } });
+	await client.invalidateQueries({ queryKey: ["workflow-run", "host", "task"] });
+	await screen.findByText("Additional reviewer · claude-code · saved");
+	expect(screen.getByText("Auto Review on · Auto Merge off")).toBeInTheDocument();
+	expect(screen.queryByText("Auto Review off · Auto Merge on")).toBeNull();
+});

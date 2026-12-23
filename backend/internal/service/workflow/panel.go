@@ -18,11 +18,13 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-// Materials are returned by a trusted snapshot service. Reopening a pass
-// must return the same immutable source and diff.
-type Materials struct {
-	URL, SHA     string
-	Diff, Source Pin
+type reservation struct {
+	ID string
+	PR flow.Record
+}
+
+func (r reservation) batch(roster domain.TaskReviewerSettings) string {
+	return core.WorkflowPrefix + flow.Identity(r.ID, r.PR, roster.Reviewers)
 }
 
 // RequiredComment is a finding that must appear in its own actionable
@@ -38,7 +40,7 @@ var errPublicationRefused = errors.New("review publication rejected")
 var errComparisonChanged = errors.New("review comparison changed since the panel read it")
 
 type PanelSubmission struct {
-	DiffID string
+	PR flow.Record
 	reviews.SubmittedReview
 	Required []RequiredComment
 }
@@ -93,27 +95,16 @@ func (r PublicationReceipt) matches(run domain.ReviewRun, s PanelSubmission) boo
 	return true
 }
 
-// ReaderReceipt metadata comes from the authenticated runtime, never the
-// model's output. The reducer validates the closed result schema.
-type ReaderReceipt struct {
-	Key, Pass, Role string
-	Attempt         int
-	Report          flow.Record
-}
-
 type Panel struct {
-	checkReader func(context.Context, domain.ReviewRun, flow.Effect) error
-	Roster      domain.TaskReviewerSettings
-	Roles       []string // approved primary first, then enabled supporting members
-	Materials   func(context.Context, string, flow.Check) (Materials, error)
-	Read        func(context.Context, string, Claim) (ReaderReceipt, error)
-	// LookupReader queries an authenticated durable result without starting work.
-	LookupReader func(context.Context, string, flow.Effect) (ReaderReceipt, error)
-	Publisher    Publisher
+	checkAgent func(context.Context, domain.ReviewRun, flow.Effect) error
+	Roster     domain.TaskReviewerSettings
+	Roles      []string // approved primary first, then enabled supporting members
+	Comparison func(context.Context, flow.Check) (flow.Record, error)
+	Publisher  Publisher
 }
 
 func (p *Panel) valid(plan flow.Plan) bool {
-	if p == nil || p.Read == nil || p.LookupReader == nil || p.Materials == nil || p.Publisher == nil || len(p.Roles) == 0 {
+	if p == nil || p.Comparison == nil || p.Publisher == nil || len(p.Roles) == 0 {
 		return false
 	}
 	if route, err := plan.ReviewRoute(p.Roles); err != nil || route != "ao.reviewTarget" {
@@ -125,21 +116,22 @@ func (p *Panel) valid(plan flow.Plan) bool {
 func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Result {
 	target := b.fact.Check
 	key := core.WorkflowPrefix + c.Effect.Key
-	m, err := a.Panel.Materials(ctx, key, target)
+	pr, err := a.Panel.Comparison(ctx, target)
 	if err != nil {
-		if c.Reconcile || errors.Is(err, errSelection) {
+		if c.Reconcile {
 			return rejectPanelInput(c, err)
 		}
 		return refused(err)
 	}
-	var source sourceBundle
-	if m.URL != target.PRURL || m.SHA != target.HeadSHA || m.Source.Session != c.Root || m.Diff.Session != c.Root || len(m.Diff.Content) == 0 ||
-		json.Unmarshal(m.Source.Content, &source) != nil || source.Commit != m.SHA || source.Diff != m.Diff.Ref().ID || source.Repository == "" || len(source.Files) == 0 {
-		return rejectPanelInput(c, errors.New("review source, diff and target must match the same session and commit"))
+	base, _ := pr["base"].(string)
+	repo, _ := pr["repository"].(string)
+	if pr["url"] != target.PRURL || pr["head"] != target.HeadSHA || repo == "" || base == "" {
+		return rejectPanelInput(c, ErrStale)
 	}
+	batch := reservation{key, pr}.batch(a.Panel.Roster)
 	if c.Reconcile {
-		run, err := a.Review.WorkflowPass(ctx, c.Root, key, m.URL, m.SHA, a.Panel.Roster)
-		if err != nil || run.Status != domain.ReviewRunRunning {
+		run, err := a.Review.WorkflowPass(ctx, c.Root, key, target.PRURL, target.HeadSHA, a.Panel.Roster)
+		if err != nil || run.Status != domain.ReviewRunRunning || run.BatchID != batch {
 			return Result{Unknown: true}
 		}
 	} else {
@@ -156,7 +148,7 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 		if _, err := a.check(ctx, c); err != nil {
 			return result(key, ErrStale)
 		}
-		out, err := a.Review.ReserveWorkflowPass(ctx, c.Root, c.Effect.Key, m.URL, m.SHA, a.Panel.Roster)
+		out, err := a.Review.ReserveWorkflowPass(ctx, c.Root, c.Effect.Key, batch, target.PRURL, target.HeadSHA, base, a.Panel.Roster)
 		if err != nil {
 			if out.NotAccepted {
 				return refused(err)
@@ -164,17 +156,14 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 			return Result{Unknown: true, Failure: err.Error()}
 		}
 	}
-	pass := flow.Ref{Kind: "ReviewPass", ID: key, Fields: flow.Record{
-		"head":   flow.Ref{Kind: "Head", ID: flow.Identity(key, m.URL, m.SHA)},
-		"source": flow.Ref{Kind: "Snapshot", ID: m.Source.Ref().ID}, "diff": m.Diff.Ref(),
-	}}
-	return Result{Value: pass, Pins: []Pin{m.Diff, m.Source}}
+	return Result{Value: pr}
 }
 
 // Load only accepted results from this invocation's exact occurrence. An
 // attempt that timed out, was retried or belongs to another run cannot vote.
-func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pass flow.Ref, rows map[string]any, err error) {
+func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pass reservation, rows map[string]any, err error) {
 	rows = map[string]any{}
+	agentPass := ""
 	err = a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
 		for key, r := range b.state.Replies {
 			if r.Failure != "" {
@@ -196,23 +185,59 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 			}
 			switch {
 			case e.Name == "ao.reserveReview":
-				pass, _ = r.Result.(flow.Ref)
-				if pass.ID != core.WorkflowPrefix+key {
+				pr, ok := r.Result.(flow.Record)
+				if !ok || pass.ID != "" || !reflect.DeepEqual(pr, c.Effect.Inputs["pr"]) {
 					return ErrStale
 				}
+				pass = reservation{core.WorkflowPrefix + key, pr}
 			case e.Session == "fresh":
-				if rows[e.Name] != nil || !slices.Contains(a.Panel.Roles, e.Name) {
+				if rows[e.Name] != nil || !slices.Contains(a.Plan.PanelRoles(), e.Name) {
 					return ErrStale
+				}
+				if !reflect.DeepEqual(e.Inputs["pr"], c.Effect.Inputs["pr"]) {
+					return ErrStale
+				}
+				if cmd.ReviewPass == "" || agentPass != "" && agentPass != cmd.ReviewPass {
+					return ErrStale
+				}
+				agentPass = cmd.ReviewPass
+				if err := a.verifyAgentVote(ctx, q, c, e, cmd, r.Result); err != nil {
+					return err
 				}
 				rows[e.Name] = r.Result
 			}
 		}
-		if pass.ID == "" {
+		if pass.ID == "" || agentPass != "" && agentPass != pass.ID {
 			return ErrStale
 		}
 		return nil
 	})
 	return
+}
+
+// Verify the durable AO delivery and rebind the submitted JSON. A settled
+// graph projection alone cannot establish who produced a vote.
+func (a *Implementation) verifyAgentVote(ctx context.Context, q *gen.Queries, c Claim, e flow.Effect, cmd gen.WorkflowCommand, v any) error {
+	if cmd.AgentRequest != "wf-agent-"+flow.Identity(c.Run, e.Key) || cmd.ResultTurn == "" {
+		return ErrStale
+	}
+	w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
+	if err != nil || !w.WakeSuppressed || w.CallerSessionID != string(c.Root) || w.TargetTurnID != cmd.ResultTurn || w.Phase != "finished" || w.Outcome != "completed" {
+		return ErrStale
+	}
+	agent, err := q.GetSession(ctx, domain.SessionID(w.TargetSessionID))
+	if err != nil || agent.TaskParentID.String != string(c.Root) {
+		return ErrStale
+	}
+	key, ok := domain.CoordinationWorkID(agent.ClientRequestID)
+	if !ok || key != cmd.AgentRequest {
+		return ErrStale
+	}
+	result := submission(c.Run, e, a.Plan.Role(e.Name), cmd.ResultJson)
+	if result.Failure != "" || !reflect.DeepEqual(result.Value, v) {
+		return ErrStale
+	}
+	return nil
 }
 
 // Settle the reservation in the same transaction that records a terminal
@@ -230,8 +255,7 @@ func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRu
 			continue
 		}
 		for key, reply := range d.State.Replies {
-			pass, ok := reply.Result.(flow.Ref)
-			if !ok || pass.Kind != "ReviewPass" || pass.ID != core.WorkflowPrefix+key {
+			if _, ok := reply.Result.(flow.Record); !ok {
 				continue
 			}
 			cmd, err := q.WorkflowCommand(ctx, key)
@@ -245,7 +269,7 @@ func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRu
 			if cmd.RunID != r.ID || cmd.Status != "settled" || cmd.Superseded || reserve.Name != "ao.reserveReview" || reserve.Occurrence != failure.Occurrence {
 				continue
 			}
-			run, err := q.GetReviewRun(ctx, pass.ID)
+			run, err := q.GetReviewRun(ctx, core.WorkflowPrefix+key)
 			if err != nil {
 				return err
 			}
@@ -295,10 +319,10 @@ func checkPanelAssignment(ctx context.Context, q *gen.Queries, root domain.Sessi
 	if err != nil {
 		return err
 	}
-	head, ok := e.Inputs["head"].(flow.Ref)
+	pr, ok := e.Inputs["pr"].(flow.Record)
 	if run.SessionID != root || run.ParentRunID != "" || run.Status != domain.ReviewRunRunning ||
 		run.PRURL != fact.Check.PRURL || run.TargetSha != fact.Check.HeadSHA ||
-		!ok || head.Kind != "Head" || head.ID != flow.Identity(pass, run.PRURL, run.TargetSha) {
+		!ok || pr["base"] != run.WorkflowBaseSha || pr["url"] != run.PRURL || pr["head"] != run.TargetSha {
 		return errRevoked
 	}
 	worker, err := q.GetSession(ctx, root)
@@ -312,8 +336,8 @@ func checkPanelAssignment(ctx context.Context, q *gen.Queries, root domain.Sessi
 	if err != nil {
 		return err
 	}
-	for _, pr := range prs {
-		if pr.URL == run.PRURL && pr.HeadSha == run.TargetSha && pr.IsDraft == 0 && pr.IsClosed == 0 && pr.IsMerged == 0 {
+	for _, row := range prs {
+		if row.URL == run.PRURL && row.HeadSha == run.TargetSha && (row.BaseSha == "" || row.BaseSha == pr["base"]) && row.IsDraft == 0 && row.IsClosed == 0 && row.IsMerged == 0 {
 			return nil
 		}
 	}
@@ -337,41 +361,29 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if err != nil {
 		return panelPreflightFailure(c, err)
 	}
+	if run.WorkflowBaseSHA != pass.PR["base"] || run.BatchID != pass.batch(p.Roster) {
+		return rejectPanelInput(c, ErrStale)
+	}
 	if e.Session == "fresh" {
 		// A sibling may already have ended this pass. Its failure cannot
 		// settle the reader's own request or authorize another turn.
 		if run.Status != domain.ReviewRunRunning && !(c.Reconcile && run.Status == domain.ReviewRunFailed) {
 			return rejectPanelInput(c, ErrStale)
 		}
-		if !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
+		if !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil {
 			return rejectPanelInput(c, ErrStale)
 		}
-		var r ReaderReceipt
 		if c.Reconcile {
-			r, err = p.LookupReader(ctx, pass.ID, e)
-		} else {
-			if p.checkReader != nil {
-				if err := p.checkReader(ctx, run, e); err != nil {
-					return rejectPanelInput(c, err)
-				}
+			return a.agentResult(ctx, e, pass.ID)
+		}
+		if p.checkAgent != nil {
+			if err := p.checkAgent(ctx, run, e); err != nil {
+				return rejectPanelInput(c, err)
 			}
-			r, err = p.Read(ctx, pass.ID, c)
 		}
-		if c.Reconcile && err != nil {
-			return rejectPanelInput(c, err)
-		}
-		if problem, ok := err.(*readerFailure); ok {
-			return problem.result
-		}
-		if err != nil {
-			return result(e.Key, err)
-		}
-		if r.Key != e.Key || r.Role != e.Name || r.Pass != pass.ID || r.Attempt != e.Attempt {
-			return rejectPanelInput(c, ErrStale)
-		}
-		return Result{Value: r.Report}
+		return a.launchAgent(ctx, c, pass.ID)
 	}
-	if !reflect.DeepEqual(pass, e.Inputs["pass"]) || len(rows) != len(p.Roles) {
+	if !reflect.DeepEqual(pass.PR, e.Inputs["pr"]) || len(rows) != len(p.Roles) {
 		return rejectPanelInput(c, ErrStale)
 	}
 	reports := make([]any, len(p.Roles))
@@ -430,7 +442,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	return result(submission.GithubReviewID, nil)
 }
 
-func panelSubmission(pass flow.Ref, aggregate flow.Record, reports []any) (PanelSubmission, error) {
+func panelSubmission(pass reservation, aggregate flow.Record, reports []any) (PanelSubmission, error) {
 	if err := flow.VerifyPanel(reports, aggregate); err != nil {
 		return PanelSubmission{}, err
 	}
@@ -444,11 +456,7 @@ func panelSubmission(pass flow.Ref, aggregate flow.Record, reports []any) (Panel
 	if aggregate["approved"] == true {
 		submission.Verdict = domain.VerdictApproved
 	}
-	diff, ok := pass.Fields["diff"].(flow.Ref)
-	if !ok || diff.Kind != "Artifact" || diff.ID == "" {
-		return PanelSubmission{}, ErrStale
-	}
-	request := PanelSubmission{SubmittedReview: submission, DiffID: diff.ID}
+	request := PanelSubmission{SubmittedReview: submission, PR: pass.PR}
 	for _, raw := range aggregate["requiredChanges"].([]any) {
 		finding := raw.(flow.Record)
 		line, _ := finding["line"].(int)
@@ -475,8 +483,16 @@ func (s PanelSubmission) matchesStored(run domain.ReviewRun) bool {
 // publication into current review acceptance.
 func (a *Implementation) inspectFinishedPublication(ctx context.Context, c Claim) (Result, bool) {
 	unknown := Result{Unknown: true}
-	pass, ok := c.Effect.Inputs["pass"].(flow.Ref)
-	if !ok || pass.Kind != "ReviewPass" || !strings.HasPrefix(pass.ID, core.WorkflowPrefix) {
+	row, err := a.inspectionRun(ctx, c)
+	if err != nil {
+		return unknown, true
+	}
+	state, err := checkpoint(row)
+	if err != nil {
+		return unknown, true
+	}
+	pass, rows, err := a.reports(ctx, c, admission{state: state, row: row})
+	if err != nil {
 		return unknown, true
 	}
 	run, found, err := a.Coordinator.Store.GetReviewRun(ctx, pass.ID)
@@ -486,15 +502,18 @@ func (a *Implementation) inspectFinishedPublication(ctx context.Context, c Claim
 	if run.Status == domain.ReviewRunRunning {
 		return Result{}, false
 	}
-	if _, err := a.inspectionRun(ctx, c); err != nil {
-		return unknown, true
-	}
-	head, _ := pass.Fields["head"].(flow.Ref)
-	if run.SessionID != c.Root || run.ParentRunID != "" || head.Kind != "Head" || head.ID != flow.Identity(run.ID, run.PRURL, run.TargetSHA) {
+	if run.SessionID != c.Root || run.ParentRunID != "" || run.PRURL != pass.PR["url"] || run.TargetSHA != pass.PR["head"] {
 		return unknown, true
 	}
 	aggregate, _ := c.Effect.Inputs["report"].(flow.Record)
-	reports, _ := aggregate["reports"].([]any)
+	roles := a.Plan.PanelRoles()
+	if len(rows) != len(roles) || run.WorkflowBaseSHA != pass.PR["base"] {
+		return unknown, true
+	}
+	reports := make([]any, len(roles))
+	for i, role := range roles {
+		reports[i] = rows[role]
+	}
 	request, err := panelSubmission(pass, aggregate, reports)
 	if err != nil {
 		return unknown, true

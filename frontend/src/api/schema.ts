@@ -7151,6 +7151,11 @@ export interface components {
             definitions: components["schemas"]["WorkflowDefinition"][];
             examples: components["schemas"]["WorkflowDefinition"][];
             presets: components["schemas"]["WorkflowPreset"][];
+            records?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
             replacement: string;
         };
         ControllersWorkflowEdit: {
@@ -11059,6 +11064,7 @@ export interface components {
             role: string;
         };
         WorkflowReviewerSelection: {
+            autoReview?: null | boolean;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             worker?: string;
         };

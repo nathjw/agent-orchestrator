@@ -112,6 +112,10 @@ func facts(sub Subject, names ...string) RecordedInput {
 	registry := SimulationRegistry()
 	for _, name := range names {
 		name = "ao." + name
+		if name == "ao.prOpened" {
+			in.Facts = append(in.Facts, Fact{Name: name, Occurrence: "1", Subjects: in.Subjects, Value: testPR(sub.Identity), Check: Check{State: Ready, Reason: "eligible"}})
+			continue
+		}
 		in.Facts = append(in.Facts, Fact{Name: name, Occurrence: "1", Subjects: in.Subjects, Value: ref(registry.Facts[name].Result, sub.Identity+"-"+name), Check: Check{State: Ready, Reason: "eligible"}})
 	}
 	return in
@@ -167,7 +171,7 @@ func TestDesignFirst(t *testing.T) {
 			} else {
 				reserve := x.expect(x.step(facts(bHead, "reviewTarget")), "ao.reserveReview")[0]
 				inputs := panelInputs()
-				pass := Ref{"ReviewPass", "pass", Record{"head": inputs["head"], "diff": inputs["diff"], "source": source}}
+				pass := inputs["pr"]
 				agents := x.expect(x.send(reply(reserve, pass)), readers...)
 				if agents[2].Inputs["spec"].(Ref).ID != plan.ID {
 					t.Fatal(agents)
@@ -239,7 +243,7 @@ func TestImplementationReplay(t *testing.T) {
 		golden = trace
 	}
 	want, err := os.ReadFile("testdata/implementation.trace")
-	if err != nil || string(want) != golden {
+	if err != nil || golden != string(want) {
 		t.Fatalf("unexpected trace:\n%s", golden)
 	}
 }

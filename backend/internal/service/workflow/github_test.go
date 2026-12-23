@@ -47,19 +47,9 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", text)
 		return git("rev-parse", "HEAD")
 	}
-	if scenario == "legacy readers" {
-		must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("unchanged"), 0600))
-		git("add", "policy")
-	}
 	original := commitFile("original")
-	if scenario == "stacked" {
-		for i := range flow.MaxSourcePaths {
-			must(t, os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("parent"), 0600))
-		}
-		git("add", ".")
-		pr.BaseSHA = original
-	}
 	other := commitFile("other")
+	pr.BaseSHA = original
 	pr.HeadSHA = commitFile("head")
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(rec *domain.SessionRecord) (bool, error) {
 		rec.Metadata.WorkspacePath = dir
@@ -79,7 +69,8 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		case "/repos/org/repo/pulls/1":
 			base := original
 			if f.missing.Load() {
-				base = strings.Repeat("f", 40)
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
 			} else if f.changed.Load() {
 				base = other
 			}
@@ -281,6 +272,10 @@ func (target *comparisonFixture) assertApproval(h *harness, head string, count i
 func (target *comparisonFixture) checkReplacement(h *harness, a *Implementation, pr domain.PullRequest) {
 	t := h.T
 	target.missing.Store(false)
+	if target.changed.Load() {
+		pr.BaseSHA = target.parentBase
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	}
 	next, err := a.Candidates(h.ctx, h.view(), "replacement")
 	must(t, err)
 	h.observe(next)
@@ -331,7 +326,7 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 		h.restart()
 		a = bindPanel(h, a.Panel)
 		pub := publicationTarget{target.provider, "owner", a}
-		a.Panel.Materials, a.Panel.Publisher = pub.materials, pub
+		a.Panel.Comparison, a.Panel.Publisher = pub.comparison, pub
 	}
 	host := &Host{Coordinator: h.Coordinator}
 	must(t, a.retireObsolete(h.ctx))

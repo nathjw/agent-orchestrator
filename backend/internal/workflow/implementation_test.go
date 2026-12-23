@@ -60,8 +60,26 @@ func TestImplementationStackOrderAndPartialMerge(t *testing.T) {
 	}
 }
 
-// Construct the version-1 graph from canonical sources and the original
-// registry, without going through today's compiler or catalogue builder.
+func TestPanelComparisonRecord(t *testing.T) {
+	src := catalogue(t)
+	src[panel] = strings.ReplaceAll(src[panel], "PullRequest", "Comparison")
+	if _, err := Compile(custom, src, projectRegistry()); err != nil {
+		t.Fatal(err)
+	}
+	original := src[panel]
+	for _, bad := range []string{
+		strings.Replace(original, "base: Text", "base: Int", 1),
+		strings.Replace(original, "pr: $in.pr", "pr: $ctx.source", 1),
+		strings.Replace(original, "pr: Comparison", "pr: Head", 1),
+		original + "\nsourceScope: {}\n",
+	} {
+		src[panel] = bad
+		if _, err := Compile(custom, src, projectRegistry()); err == nil {
+			t.Fatal("accepted obsolete or incompatible inputs")
+		}
+	}
+}
+
 func TestRestorePanelWithPureAggregation(t *testing.T) {
 	src := catalogue(t)
 	const aggregate = "team.aggregate@1"
@@ -151,7 +169,7 @@ func TestRestorePanelWithRenamedPlanInput(t *testing.T) {
 	x.expect(x.send(ack(work)))
 	reserve := x.expect(x.step(facts(bHead, "reviewTarget")), "ao.reserveReview")[0]
 	in := panelInputs()
-	pass := Ref{"ReviewPass", "pass", Record{"head": in["head"], "diff": in["diff"], "source": source}}
+	pass := in["pr"]
 	agents := x.expect(x.send(reply(reserve, pass)), readers...)
 	if work.Inputs["plan"].(Ref).ID != approved.ID || agents[2].Inputs["spec"].(Ref).ID != approved.ID {
 		t.Fatal("approved artifact changed")
@@ -215,14 +233,14 @@ func TestPanelTransformedEvidence(t *testing.T) {
 	}
 }
 
-func TestPresetPanelRejectionReplayV1(t *testing.T) {
+func TestPresetPanelRejectionReplay(t *testing.T) {
 	src := catalogue(t)
 	src[panel] = strings.Replace(src[panel], "end: {report: $combined}", "end: rejected", 1)
 	in := brief()
 	in["plan"] = ref("Artifact", "plan")
 	x := start(t, compileFixture(t, custom, src), in, false)
 	reserve := x.expect(x.step(facts(a, "reviewTarget")), "ao.reserveReview")[0]
-	pass := Ref{"ReviewPass", "pass", Record{"head": ref("Head", "A"), "diff": ref("Artifact", "diff-A"), "source": ref("Snapshot", "source-A")}}
+	pass := testPR("A")
 	agents := x.expect(x.send(reply(reserve, pass)), readers...)
 	replies := make([]Response, len(agents))
 	for i, e := range agents {
@@ -231,14 +249,12 @@ func TestPresetPanelRejectionReplayV1(t *testing.T) {
 	rejected := x.send(replies...)
 	replaced := x.step(facts(bHead, "reviewTarget"))
 	x.expect(replaced, "ao.reserveReview")
-	// Original transitions and waits recorded with 416474185a, in the
-	// same JSON representation compared by Coordinator.Replay.
-	want, err := os.ReadFile("testdata/panel-rejection-v1.trace")
+	want, err := os.ReadFile("testdata/panel-rejection.trace")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join([]string{canonical(rejected.Transitions), canonical(rejected.Waits), canonical(replaced.Transitions), canonical(replaced.Waits), ""}, "\n")
-	if got != string(want) {
-		t.Fatalf("version-1 panel replay diverged on rejection or replacement: %v / %v", rejected.Transitions, replaced.Transitions)
+	if err != nil || got != string(want) {
+		t.Fatalf("panel replay diverged on rejection or replacement: %v / %v", rejected.Transitions, replaced.Transitions)
 	}
 }

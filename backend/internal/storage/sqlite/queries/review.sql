@@ -77,8 +77,8 @@ WHERE id = ? AND NOT is_archived
     OR (? = '' AND reviewer_launch_id = ''));
 
 -- name: InsertReviewRun :exec
-INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, parent_run_id, panel_snapshot, panel_dispatched)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateReviewRunResult :execrows
 UPDATE review_run SET status = ?, verdict = ?, body = ?, github_review_id = ?, auto_inject_review = ? WHERE id = ? AND status = 'running';
@@ -93,27 +93,27 @@ UPDATE review_run SET status = 'cancelled', body = ? WHERE session_id = ? AND st
 UPDATE review_run SET status = 'cancelled', body = ? WHERE session_id = ? AND harness = ? AND status = 'running' AND verdict = '';
 
 -- name: GetReviewRun :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE id = ?;
 
 -- name: GetReviewRunBySessionPRAndSHA :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE parent_run_id = '' AND session_id = ? AND pr_url = ? AND target_sha = ? ORDER BY created_at DESC LIMIT 1;
 
 -- name: GetReviewRunBySessionPRSHAAndHarness :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE parent_run_id = '' AND session_id = ? AND pr_url = ? AND target_sha = ? AND harness = ? ORDER BY created_at DESC LIMIT 1;
 
 -- name: ListReviewRunsBySession :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE session_id = ? ORDER BY created_at DESC;
 
 -- name: ListRunningReviewRunsBySession :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE session_id = ? AND status = 'running' AND verdict = '' ORDER BY created_at DESC;
 
 -- name: ListReviewRunsByBatch :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE session_id = ? AND batch_id = ? ORDER BY created_at ASC, id ASC;
 
 -- name: ListCurrentHeadReviewRunsBySession :many
@@ -132,6 +132,7 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.target_s
            WHERE failed.parent_run_id = '' AND failed.session_id = review_run.session_id
              AND failed.pr_url = review_run.pr_url
              AND failed.target_sha = review_run.target_sha
+             AND (failed.workflow_base_sha = '' OR failed.workflow_base_sha = pr.base_sha)
              AND failed.harness IN (review_run.harness, '')
              AND failed.status = 'failed'
              AND failed.trigger_source = 'auto'
@@ -142,6 +143,7 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.target_s
            WHERE settled.parent_run_id = '' AND settled.session_id = review_run.session_id
              AND settled.pr_url = review_run.pr_url
              AND settled.target_sha = review_run.target_sha
+             AND (settled.workflow_base_sha = '' OR settled.workflow_base_sha = pr.base_sha)
              AND settled.harness = review_run.harness
              AND (settled.status = 'cancelled' OR settled.verdict IN ('approved', 'changes_requested'))
        ) AS INTEGER) AS auto_retry_blocked
@@ -150,12 +152,14 @@ JOIN pr ON pr.url = review_run.pr_url
 WHERE review_run.parent_run_id = '' AND review_run.session_id = ?
   AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
+  AND (review_run.workflow_base_sha = '' OR review_run.workflow_base_sha = pr.base_sha)
   AND NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.parent_run_id = '' AND newer.session_id = review_run.session_id
         AND newer.pr_url = review_run.pr_url
         AND newer.target_sha = review_run.target_sha
+             AND (newer.workflow_base_sha = '' OR newer.workflow_base_sha = pr.base_sha)
         AND newer.harness = review_run.harness
         AND (
             newer.created_at > review_run.created_at
@@ -178,6 +182,7 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
            WHERE failed.parent_run_id = '' AND failed.session_id = review_run.session_id
              AND failed.pr_url = review_run.pr_url
              AND failed.target_sha = review_run.target_sha
+             AND (failed.workflow_base_sha = '' OR failed.workflow_base_sha = pr.base_sha)
              AND failed.harness IN (review_run.harness, '')
              AND failed.status = 'failed'
              AND failed.trigger_source = 'auto'
@@ -188,6 +193,7 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
            WHERE settled.parent_run_id = '' AND settled.session_id = review_run.session_id
              AND settled.pr_url = review_run.pr_url
              AND settled.target_sha = review_run.target_sha
+             AND (settled.workflow_base_sha = '' OR settled.workflow_base_sha = pr.base_sha)
              AND settled.harness = review_run.harness
              AND (settled.status = 'cancelled' OR settled.verdict IN ('approved', 'changes_requested'))
        ) AS INTEGER) AS auto_retry_blocked
@@ -196,12 +202,14 @@ JOIN pr ON pr.url = review_run.pr_url
 JOIN wanted_session ON wanted_session.session_id = review_run.session_id
 WHERE review_run.parent_run_id = '' AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
+  AND (review_run.workflow_base_sha = '' OR review_run.workflow_base_sha = pr.base_sha)
   AND NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.parent_run_id = '' AND newer.session_id = review_run.session_id
         AND newer.pr_url = review_run.pr_url
         AND newer.target_sha = review_run.target_sha
+             AND (newer.workflow_base_sha = '' OR newer.workflow_base_sha = pr.base_sha)
         AND newer.harness = review_run.harness
         AND (
             newer.created_at > review_run.created_at

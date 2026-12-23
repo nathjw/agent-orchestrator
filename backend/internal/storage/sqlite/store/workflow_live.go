@@ -26,7 +26,7 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Review: &workflow.ReviewerSelection{Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Review: &workflow.ReviewerSelection{AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	settings.WorkflowSnapshot = l.Snapshot
 	return l, err
 }
@@ -284,7 +284,7 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 	if err != nil {
 		return err
 	}
-	if err = s.workflowAccess(ctx, i.ProjectID, p, &workflow.ReviewerSelection{Reviewers: append([]domain.ReviewerConfig{cfg.Reviewer}, cfg.AdditionalReviewers...)}); err != nil {
+	if err = s.workflowAccess(ctx, i.ProjectID, p, &workflow.ReviewerSelection{AutoReview: &cfg.AutoReview, Reviewers: append([]domain.ReviewerConfig{cfg.Reviewer}, cfg.AdditionalReviewers...)}, nil); err != nil {
 		return err
 	}
 	for _, agent := range p.Readers() {
@@ -292,5 +292,5 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 			return fmt.Errorf("%s: %w", agent.Role, err)
 		}
 	}
-	return s.CheckWorkflowAgents(ctx, p)
+	return s.CheckWorkflowAgents(ctx, p, cfg.AutoReview)
 }

@@ -54,20 +54,10 @@ type Response struct {
 	Failure   string
 }
 
-// Journals with BindOpenedReaders alone tracked readers in watches.
-// Version 2 also covers opened waits and records dispatch evidence.
-const readerWaitVersion = 2
-
 type RecordedInput struct {
-	// Absent in the original v1 journal. Replay must preserve cycle-only
-	// opened waits and decision keys until the first upgraded observation.
-	PinOpenedHeads      bool
-	BindOpenedDecisions bool
-	BindOpenedReaders   bool
-	ReaderVersion       int
-	UnsentReaders       map[string]bool
-	Sequence, Now       int64
-	Stop, Hold          string
+	UnsentReaders map[string]bool
+	Sequence, Now int64
+	Stop, Hold    string
 	// A policy or admission change requires newly observed settlement evidence.
 	RefreshSettlement bool
 	// A closed invocation can only recheck a previously emitted proof.
@@ -158,8 +148,7 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 	if err := checked(record(p.root.inputs), "inputs", inputs); err != nil {
 		return RunState{}, err
 	}
-	source := &schema{kind: "Snapshot", optional: !p.needsSource}
-	if err := checked(record(scope{"assign": boolType, "source": source}), "ctx", context); err != nil {
+	if err := checked(record(scope{"assign": boolType}), "ctx", context); err != nil {
 		return RunState{}, err
 	}
 	return RunState{
@@ -196,20 +185,16 @@ type candidate struct {
 }
 type round struct {
 	Decision
-	pinOpenedHeads      bool
-	bindOpenedDecisions bool
-	bindOpenedReaders   bool
-	readerVersion       int
-	plan                Plan
-	queue               []candidate
-	reserved            map[string]bool
-	failed              map[string]bool
-	guardedSequence     int64
-	observations        []observation
-	waitFacts           map[string]observation
-	independent         int
-	obligations         bool
-	budget              int
+	plan            Plan
+	queue           []candidate
+	reserved        map[string]bool
+	failed          map[string]bool
+	guardedSequence int64
+	observations    []observation
+	waitFacts       map[string]observation
+	independent     int
+	obligations     bool
+	budget          int
 }
 
 func (r *round) change(path, reason, key string) {
@@ -242,28 +227,10 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 	return index
 }
 
-// WithCurrentSemantics marks new observations and continuations before
-// journaling. Replay must retain the flags stored with each input.
-func (in RecordedInput) WithCurrentSemantics() RecordedInput {
-	in.PinOpenedHeads = true
-	in.BindOpenedDecisions = true
-	in.BindOpenedReaders = true
-	in.ReaderVersion = readerWaitVersion
-	return in
-}
-
-// Decide consumes recorded evidence only. Values reachable through input and
-// state are immutable. A yielded continuation uses the same sequence and clock.
+// Decide consumes recorded evidence only, including during replay.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
-	return DecideRecorded(p, state, in.WithCurrentSemantics())
-}
-
-// DecideRecorded applies the semantics recorded for this journal entry.
-func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 	r := round{
 		Decision: Decision{State: state}, plan: p, budget: 64,
-		pinOpenedHeads: in.PinOpenedHeads, bindOpenedDecisions: in.BindOpenedDecisions,
-		bindOpenedReaders: in.BindOpenedReaders, readerVersion: in.ReaderVersion,
 	}
 	if in.RecheckOffer {
 		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
@@ -317,9 +284,7 @@ func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 		r.wait("$", s.Hold, "")
 		return r.Decision
 	}
-	if r.bindOpenedReaders {
-		r.drainOpenedReaders(in.UnsentReaders)
-	}
+	r.drainOpenedReaders(in.UnsentReaders)
 	// A failure can outlive its reservation. Index both after invalidation
 	// so only the current occurrence can block its enclosing invocation.
 	r.reserved = pathAncestors(s.Pending)
@@ -367,18 +332,11 @@ func (r *round) drainOpenedReaders(unsent map[string]bool) {
 		if e.Session != "fresh" {
 			continue
 		}
-		if r.readerVersion >= readerWaitVersion {
-			if s.ReaderCurrent(e) {
-				continue
-			}
-		} else {
-			head, current := r.openedHead(s.Facts[e.Occurrence])
-			if head.Version == 0 || current && s.OpenedBindings[path].WatchHead == head {
-				continue
-			}
+		if s.ReaderCurrent(e) {
+			continue
 		}
 		reply, received := s.Replies[e.Key]
-		if r.readerVersion >= readerWaitVersion && !received && unsent[e.Key] {
+		if !received && unsent[e.Key] {
 			if s.RetiredReaders == nil {
 				s.RetiredReaders = map[string]bool{}
 			}
@@ -397,11 +355,9 @@ func (r *round) drainOpenedReaders(unsent map[string]bool) {
 				s.OfferBarrier = s.Barrier
 			}
 		} else {
-			if r.readerVersion >= readerWaitVersion {
-				binding := s.OpenedBindings[path]
-				binding.Draining = true
-				s.bindOpened(path, binding)
-			}
+			binding := s.OpenedBindings[path]
+			binding.Draining = true
+			s.bindOpened(path, binding)
 			continue
 		}
 		delete(s.Pending, path)
@@ -440,7 +396,7 @@ func (e Effect) timedOut(now int64, reply Response, received bool) bool {
 // Cycle signals do not need a head. Waits and decisions do, and an
 // explicitly retired head must never start another handler.
 func (r *round) openedHead(obs observation) (Subject, bool) {
-	if !r.pinOpenedHeads || obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
+	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
 		return Subject{}, true
 	}
 	head := r.State.Subjects["pr/"+obs.Check.PRURL]
@@ -451,42 +407,14 @@ func hasCycle(subjects []Subject) bool {
 	return slices.ContainsFunc(subjects, func(s Subject) bool { return s.Scope == "cycle" })
 }
 
-// Original pinned journals inferred the binding from any PR subject.
-// Preserve that rule only for replay of those entries.
-func unpinnedCycle(subjects []Subject) bool {
-	return hasCycle(subjects) && !slices.ContainsFunc(subjects, func(s Subject) bool {
-		return strings.HasPrefix(s.Scope, "pr/")
-	})
-}
-
-func (s RunState) hasOpenedHead(e Effect, bound bool) bool {
-	if bound {
-		if (hasCycle(s.WaitSubjects[e.Path]) || e.Occurrence == "" && hasCycle(e.Subjects)) && !s.OpenedBindings[e.Path].BoundWait {
-			return false
-		}
-	} else if unpinnedCycle(e.Subjects) || unpinnedCycle(s.WaitSubjects[e.Path]) {
-		return false
-	}
+func (s RunState) hasOpenedHead(e Effect) bool {
 	obs := s.Facts[e.Occurrence]
 	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
 		return true
 	}
 	head := s.Subjects["pr/"+obs.Check.PRURL]
 	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && slices.Contains(e.Subjects, head) &&
-		(!bound || s.OpenedBindings[e.Path].WatchHead == head)
-}
-
-// NeedsGateRefresh wakes an otherwise idle run once after upgrade.
-func (s RunState) NeedsGateRefresh() bool {
-	for _, e := range s.Pending {
-		if e.Kind == "human" && !s.hasOpenedHead(e, true) {
-			return true
-		}
-		if !s.OpenedBindings[e.Path].Draining && !s.ReaderCurrent(e) {
-			return true
-		}
-	}
-	return false
+		s.OpenedBindings[e.Path].WatchHead == head
 }
 
 func (s RunState) GateSourceCurrent(e Effect) bool {
@@ -496,7 +424,7 @@ func (s RunState) GateSourceCurrent(e Effect) bool {
 			return false
 		}
 	}
-	return s.hasOpenedHead(e, true)
+	return s.hasOpenedHead(e)
 }
 
 func (r *round) observe(in RecordedInput) error {
@@ -530,9 +458,9 @@ func (r *round) observe(in RecordedInput) error {
 	}
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
-		if !r.current(e.Subjects) || r.pinOpenedHeads && e.Kind == "human" && !s.hasOpenedHead(e, r.bindOpenedDecisions) {
+		if !r.current(e.Subjects) || e.Kind == "human" && !s.hasOpenedHead(e) {
 			delete(s.Pending, path)
-			if r.pinOpenedHeads && e.Kind == "human" {
+			if e.Kind == "human" {
 				delete(s.WaitSubjects, path)
 				delete(s.OpenedBindings, path)
 			}
@@ -566,7 +494,9 @@ func (r *round) observe(in RecordedInput) error {
 		if !f.Check.OK() {
 			f.Value = prev.Value
 		}
-		if prev.HasValue && f.Check.OK() && canonical(prev.Value) != canonical(f.Value) {
+		// An opened handler is keyed by URL for its entire cycle. Its
+		// comparison advances with the tracked subject until the handler settles.
+		if prev.HasValue && f.Check.OK() && canonical(prev.Value) != canonical(f.Value) && f.Name != "ao.prOpened" {
 			return fmt.Errorf("facts.%s: conflicting occurrence", f.Name)
 		}
 		s.Facts[k] = observation{Fact: f, Sequence: in.Sequence, HasValue: prev.HasValue || f.Check.OK()}

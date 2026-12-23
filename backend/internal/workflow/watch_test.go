@@ -12,6 +12,7 @@ const watcher = "watcher@1"
 func watching(step string) string {
 	return `apiVersion: ao/v1
 id: watcher@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {prompt: Text, files: "Artifact[]"}
 outputs: {result: Settlement}
 watch:
@@ -32,6 +33,7 @@ func TestWatchCompileBoundaries(t *testing.T) {
 	src[watcher] = watching(call)
 	src["middle@1"] = `apiVersion: ao/v1
 id: middle@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {prompt: Text, files: "Artifact[]"}
 outputs: {}
 steps:
@@ -41,6 +43,7 @@ steps:
 	for _, tc := range []struct{ reason, definition string }{
 		{"writer", `apiVersion: ao/v1
 id: inner@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {prompt: Text, files: "Artifact[]"}
 outputs: {}
 steps:
@@ -145,16 +148,18 @@ func TestWaitContinuation(t *testing.T) {
 	src := catalogue(t)
 	src["head@1"] = `apiVersion: ao/v1
 id: head@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {}
-outputs: {target: Head}
+outputs: {target: Change}
 steps:
   - {id: opened, wait: ao.prOpened}
   - end: {target: $opened}
 `
 	src[watcher] = `apiVersion: ao/v1
 id: watcher@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {}
-outputs: {target: Head}
+outputs: {target: Change}
 steps:
   - {id: opened, call: head@1, with: {}}
   - {id: selected, transform: {head: $opened.target}}
@@ -173,7 +178,7 @@ steps:
 		t.Fatal("stale approval advanced", x.s.Outcome, d.Late)
 	}
 	next := x.expect(d, "Approve")[0]
-	if next.Key == gate.Key || !slices.Equal(next.Subjects, []Subject{bHead}) || next.Inputs["target"].(Ref).ID != "B-ao.prOpened" {
+	if next.Key == gate.Key || !slices.Equal(next.Subjects, []Subject{bHead}) || next.Inputs["target"].(Record)["head"] != "B" {
 		t.Fatal(next)
 	}
 	x.expect(x.send(x.gate(gate, "approve", "")))
@@ -210,6 +215,7 @@ func TestWatchMarkerDependsOnParentWait(t *testing.T) {
 	src := catalogue(t)
 	src[watcher] = `apiVersion: ao/v1
 id: watcher@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {}
 outputs: {}
 steps:
@@ -220,7 +226,8 @@ steps:
 `
 	src["check@1"] = `apiVersion: ao/v1
 id: check@1
-inputs: {head: Head}
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
+inputs: {head: Change}
 outputs: {}
 watch:
   - id: verify
@@ -232,7 +239,8 @@ steps:
 `
 	src["approval@1"] = `apiVersion: ao/v1
 id: approval@1
-inputs: {head: Head}
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
+inputs: {head: Change}
 outputs: {}
 steps:
   - {id: gate, human: Verify, with: {head: $in.head}, choices: [approve, reject]}
@@ -271,7 +279,7 @@ steps:
 				in.Facts = append(in.Facts, attention.Facts...)
 			}
 			next := x.expect(x.step(in), "Verify")[0]
-			if first.Key == next.Key || next.Inputs["head"].(Ref).ID != "B-ao.prOpened" || len(x.s.Failures) != 0 {
+			if first.Key == next.Key || next.Inputs["head"].(Record)["head"] != "B" || len(x.s.Failures) != 0 {
 				t.Fatal(next, x.s.Failures)
 			}
 			x.expect(x.step(facts(bHead, "taskCompleted")))
@@ -289,6 +297,7 @@ steps:
 func TestWatchSignalBatch(t *testing.T) {
 	src := map[string]string{watcher: `apiVersion: ao/v1
 id: watcher@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {items: "Text[]"}
 outputs: {}
 signals: {report: "Text[]"}
@@ -429,7 +438,7 @@ func TestOpenedGateWithoutHeadIsReissued(t *testing.T) {
 	x := start(t, compileFixture(t, watcher, src), brief(), false)
 	head := HeadSubject(nil, "url", "A")
 	cycle := Revision(nil, "cycle", "run")
-	in := RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", "A")}}
+	in := RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", "A", "base")}}
 	old := x.expect(x.step(in), "Check")[0]
 	old.Subjects, old.Key = []Subject{cycle}, "old-cycle-only-key"
 	x.s.Pending[old.Path] = old
@@ -448,8 +457,9 @@ func openedWait(t *testing.T) *simulation {
 	src := catalogue(t)
 	src[watcher] = `apiVersion: ao/v1
 id: watcher@1
+types: {Change: {url: Text, repository: Text, head: Text, base: Text}}
 inputs: {}
-outputs: {target: Head}
+outputs: {target: Change}
 steps:
   - {id: opened, wait: ao.prOpened}
   - {id: gate, human: Check, with: {target: $opened}, choices: [accept]}
@@ -463,7 +473,7 @@ func TestOpenedWaitRefreshesDecisionWithinCycle(t *testing.T) {
 	cycle := Revision(nil, "cycle", "run")
 	opened := func(sha string) RecordedInput {
 		head := HeadSubject(x.s.Subjects, "url", sha)
-		return RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", sha)}}
+		return RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", sha, "base")}}
 	}
 	first := x.expect(x.step(opened("A")), "Check")[0]
 	in := opened("B")
@@ -479,7 +489,7 @@ func TestOpenedWaitSwitchesToOpenSibling(t *testing.T) {
 	x := openedWait(t)
 	cycle := Revision(nil, "cycle", "run")
 	heads := []Subject{HeadSubject(nil, "first", "A"), HeadSubject(nil, "second", "B")}
-	in := RecordedInput{Subjects: []Subject{cycle, heads[0], heads[1]}, Facts: []Fact{Opened(cycle, "first", "A"), Opened(cycle, "second", "B")}}
+	in := RecordedInput{Subjects: []Subject{cycle, heads[0], heads[1]}, Facts: []Fact{Opened(cycle, "first", "A", "base"), Opened(cycle, "second", "B", "base")}}
 	gate := x.expect(x.step(in), "Check")[0]
 	if slices.Contains(gate.Subjects, heads[1]) {
 		heads[0], heads[1] = heads[1], heads[0]
@@ -510,7 +520,7 @@ func openDraft(t *testing.T) (*simulation, Effect) {
 
 func draftHead(x *simulation, sha string) RecordedInput {
 	cycle := Revision(nil, "cycle", "run")
-	return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha)}}
+	return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha, "base")}}
 }
 
 func reviseDraft(t *testing.T) (*simulation, Effect) {
@@ -654,11 +664,11 @@ func TestOpenedWatchJoinsOnlyMatchingApprovals(t *testing.T) {
         parallel:
           - {id: first, human: First, with: {target: $event}, choices: [approve]}
           - {id: second, human: Second, with: {target: $event}, choices: [approve]}
-      - {emit: opened, value: $event}`), "watch:", "signals: {opened: Head}\nwatch:", 1)
+      - {emit: opened, value: $event}`), "watch:", "signals: {opened: Change}\nwatch:", 1)
 	x := start(t, compileFixture(t, watcher, src), brief(), false)
 	cycle := Revision(nil, "cycle", "run")
 	change := func(sha string) RecordedInput {
-		return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha)}}
+		return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha, "base")}}
 	}
 	a := x.expect(x.step(change("A")), "First", "Second")
 	x.expect(x.send(x.gate(a[0], "approve", "")))

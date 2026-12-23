@@ -15,7 +15,6 @@ import (
 
 type repository struct {
 	name, dir, common string
-	children          []string
 }
 
 // Only the project registry authorises a provider identity. A remote in
@@ -28,7 +27,7 @@ func githubRepository(origin string) string {
 	return id.Namespace + "/" + id.Name
 }
 
-func (a *Implementation) repository(ctx context.Context, name, providerRepo string) (repository, error) {
+func (a *Implementation) repository(ctx context.Context, providerRepo string) (repository, error) {
 	db := a.Coordinator.Store
 	rec, ok, err := db.GetSession(ctx, a.Run.Root)
 	if err != nil || !ok || !filepath.IsAbs(rec.Metadata.WorkspacePath) {
@@ -36,7 +35,7 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 	}
 	project, ok, err := db.GetProject(ctx, string(rec.ProjectID))
 	if err != nil || !ok || project.Kind == domain.ProjectKindScratch {
-		return repository{}, errors.Join(errors.New("source requires a registered Git project"), err)
+		return repository{}, errors.Join(errors.New("review requires a registered Git project"), err)
 	}
 	rows, err := db.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
@@ -50,9 +49,8 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 			return repository{}, err
 		}
 		repos = append(repos, children...)
-	} else if name == "" && providerRepo == "" {
-		name = domain.RootWorkspaceRepoName
 	}
+	name := ""
 	if providerRepo != "" {
 		match := ""
 		for _, r := range repos {
@@ -72,16 +70,13 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 				return repository{}, err
 			}
 		}
-		if match != "" && name != "" && name != match {
-			return repository{}, selectionError(fmt.Sprintf("PR repository %s does not match sourceScope.review.repository %q", providerRepo, name))
-		}
 		if match == "" {
 			return repository{}, fmt.Errorf("PR repository %s does not match the authorised session repository", providerRepo)
 		}
 		name = match
 	}
 	if name == "" {
-		return repository{}, errors.New("workspace design source is ambiguous: set sourceScope.design.repository")
+		return repository{}, errors.New("missing PR repository")
 	}
 	var selected *domain.WorkspaceRepoRecord
 	for i := range repos {
@@ -129,12 +124,6 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 		return repository{}, fmt.Errorf("session repository %q does not belong to the registered Git checkout", name)
 	}
 	out := repository{name: name, dir: dir, common: common}
-	for _, r := range repos {
-		child, err := filepath.Rel(dir, filepath.Join(root, filepath.FromSlash(r.RelativePath)))
-		if err == nil && child != "." && filepath.IsLocal(child) {
-			out.children = append(out.children, filepath.ToSlash(child))
-		}
-	}
 	return out, nil
 }
 
@@ -198,7 +187,7 @@ func gitOutput(ctx context.Context, dir string, limit int, args ...string) ([]by
 	}
 	wait := cmd.Wait()
 	if len(b) > limit {
-		return nil, fmt.Errorf("%w: exceeds %d byte limit", errSelection, limit)
+		return nil, fmt.Errorf("Git output exceeds %d byte limit", limit)
 	}
 	if err != nil || wait != nil {
 		return nil, fmt.Errorf("Git evidence unavailable: %w", errors.Join(err, wait))

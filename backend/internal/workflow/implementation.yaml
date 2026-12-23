@@ -1,11 +1,13 @@
 apiVersion: ao/v1
 id: ao.implementation@1
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
 inputs:
   prompt: Text
   files: "Artifact[]"
   plan: "Artifact?"
 outputs: {result: Settlement}
-signals: {opened: Head, ready: ReadyProof, merged: MergeProof}
+signals: {opened: PullRequest, ready: ReadyProof, merged: MergeProof}
 
 watch:
   - id: review

@@ -19,13 +19,11 @@ type Snapshot struct {
 	Registry Registry
 }
 type Plan struct {
-	source      sourceScope
-	panel       []string
-	root        *program
-	facts       scope
-	snapshot    Snapshot
-	hash        string
-	needsSource bool
+	panel    []string
+	root     *program
+	facts    scope
+	snapshot Snapshot
+	hash     string
 }
 
 func (p Plan) Digest() string   { return p.hash }
@@ -67,10 +65,8 @@ type node struct {
 }
 
 type compiler struct {
-	source      sourceScope
-	panel       []string
-	catalogue   map[string]string
-	needsSource bool
+	panel     []string
+	catalogue map[string]string
 	Snapshot
 	base                   scope
 	contracts              *schemas
@@ -117,7 +113,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 			return plan, fmt.Errorf("signals.%s: missing or incompatible offer", k)
 		}
 	}
-	return Plan{source: c.source, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
+	return Plan{panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
 }
 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
@@ -125,13 +121,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	if err != nil {
 		panic(Diagnostic{id, "$", 0, err.Error()})
 	}
-	d.closed("$", d.Fields, "apiVersion id types validate roles sourceScope inputs outputs signals watch steps")
-	if v, ok := d.Fields["sourceScope"]; ok {
-		if id != c.Root {
-			d.fail("$.sourceScope", "select source on the root workflow only")
-		}
-		c.source = d.sourceScope(v)
-	}
+	d.closed("$", d.Fields, "apiVersion id types validate roles inputs outputs signals watch steps")
 	if d.Fields["apiVersion"] != "ao/v1" {
 		d.fail("$.apiVersion", "expected ao/v1")
 	}
@@ -141,7 +131,6 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	c.stack[id] = true
 	defer delete(c.stack, id)
 	c.Sources[id] = d.Canonical()
-	d.needsSource = &c.needsSource
 	if len(c.Sources[id]) > maxBytes {
 		d.fail("$", "canonical source too large")
 	}
@@ -152,7 +141,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		fn.signals = s.fields("$.signals", v, 0)
 	}
 	b := block{compiler: c, schemas: s, fn: fn, weight: weight, parallel: parallel, underWatch: underWatch}
-	env := scope{"in": record(fn.inputs), "ctx": record(scope{"assign": boolType, "source": c.base["Snapshot"]})}
+	env := scope{"in": record(fn.inputs), "ctx": record(scope{"assign": boolType})}
 	if v, ok := d.Fields["watch"]; ok {
 		// Each occurrence creates a frame. A second subscription in that
 		// frame would multiply two unbounded occurrence sets.

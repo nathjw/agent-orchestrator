@@ -326,3 +326,60 @@ func TestWorkflowAgentCutoverPauses(t *testing.T) {
 		forkCount(t, db, `SELECT COUNT(*) FROM conversation_turns WHERE id='keep' AND state='queued'`, 1)
 	}
 }
+
+func TestWorkflowComparisonCutover(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261223141310757); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES
+	('p','old@1',1,1,'sourceScope: {}','[]'),
+	('p','parent@1',1,1,'steps: [{call: old@1}]','[]'),
+	('p','outer@1',1,0,'steps: [{call: parent@1}]','[]'),
+	('p','panel@1',1,1,'inputs: {head: Head}','[]'),
+	('p','compatible@1',1,1,'prompt: "sourceScope: {}"','[]')`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES
+	('old','{"Version":2,"Sources":{"old@1":"steps: [{with: {source: $ctx.source}}]"}}'),
+	('compatible','{"Version":2,"Sources":{"compatible@1":"prompt: Head"}}')`)
+	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"ordinary", "old", "compatible"} {
+		forkSession(t, db, id, "codex", i+1)
+		if i == 0 {
+			continue
+		}
+		forkExec(t, db, `UPDATE workflow_owners SET executor='engine',workflow_ref=?||'@1',snapshot=?,run_id=? WHERE root=?`, id, id, id, id)
+		forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint,active)
+ VALUES(?,?,1,'engine',?,1,'',0,0,0,'','',X'01',1)`, id, id, id)
+		forkExec(t, db, `INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status) VALUES(?,?,1,'step',X'01','hash','',0,'claimed')`, id, id)
+		forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,created_at,updated_at) VALUES(?,'p','lane',?,'brief',json_object('workflowSnapshot',?),'hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id, i, id)
+		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,created_at,updated_at) VALUES(?,'hash','ordinary','spawn',json_object('spawn',json_object('workflowRef',?||'@1')),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id, id)
+	}
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',4,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'old')`)
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	s := store.NewStore(db, db)
+	interrupted := errors.New("stop interrupted")
+	if err := s.DeleteObsoleteWorkflows(t.Context(), func(context.Context, domain.SessionID) error { return interrupted }); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	forkCount(t, db, "SELECT count(*) FROM obsolete_workflow_roots", 1)
+	stopped := map[domain.SessionID]int{}
+	for range 2 {
+		if err := s.DeleteObsoleteWorkflows(t.Context(), func(_ context.Context, id domain.SessionID) error { stopped[id]++; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(stopped) != 2 || stopped["old"] != 1 || stopped["child"] != 1 {
+		t.Fatal(stopped)
+	}
+	for _, table := range []string{"workflow_runs", "workflow_commands", "work_queue_items", "workflow_snapshots", "workflow_catalogue"} {
+		forkCount(t, db, "SELECT count(*) FROM "+table, 1)
+	}
+	forkCount(t, db, "SELECT count(*) FROM sessions WHERE id IN ('ordinary','compatible')", 2)
+	forkCount(t, db, "SELECT count(*) FROM workflow_commands WHERE run_id='compatible' AND status='claimed'", 1)
+	forkCount(t, db, "SELECT count(*) FROM coordination_work_requests WHERE id='old' AND outcome='cancelled' AND wake_suppressed", 1)
+	forkCount(t, db, "SELECT count(*) FROM coordination_work_requests WHERE id='compatible' AND phase='pending'", 1)
+}

@@ -85,8 +85,9 @@ type ReviewRun struct {
 	Harness         ReviewerHarness `json:"harness"`
 	// TriggerSource records whether this pass was requested by a user, by an
 	// AO agent session through the CLI, or by the daemon auto-review coordinator.
-	TriggerSource ReviewTriggerSource `json:"triggerSource" enum:"manual,agent,auto"`
-	PRURL         string              `json:"prUrl"`
+	TriggerSource   ReviewTriggerSource `json:"triggerSource" enum:"manual,agent,auto"`
+	PRURL           string              `json:"prUrl"`
+	WorkflowBaseSHA string              `json:"-"`
 	// TargetSHA is the PR head commit this pass reviewed.
 	TargetSHA string          `json:"targetSha"`
 	Status    ReviewRunStatus `json:"status"`

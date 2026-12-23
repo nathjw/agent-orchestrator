@@ -8,9 +8,7 @@ daemon restart and provider checklist. The default switch remains deferred.
 Use a scratch daemon with its own data directory, run file, home, port and
 disposable project. Check the host identity before submitting work. Use
 [the composer or CLI](../../../../docs/workflows.md#try-the-implementation-workflow-engine).
-The normal opt-out is to omit the reference on the next creation. Keep a
-daemon capable of serving existing snapshots while they finish. The migration
-guards against dropping live ownership during a downgrade.
+The normal opt-out is to omit the reference on the next creation. The update removes incompatible workflow state before recovery.
 
 * Read `GET /api/v1/task-types` on the selected host. The Implementation
   entry advertises `workflowRefs`. Send `workflowRef: "ao.implementation@1"`
@@ -204,31 +202,24 @@ Default and omitted selections continue to use the existing executor.
 
 ### Inputs and review permissions
 
-Allow up to 4 MiB for the encoded reader input including supplied file
-bytes and source. Result submissions are limited to 256 KiB. The document decoder
-also applies its own smaller limit. [Select committed source](../../../../docs/workflow-roles.md#select-committed-source)
-with literal paths on the root workflow. Workspace design inputs require
-a registered repository name. Review resolves the PR through the registry
-and session worktrees. The daemon verifies the Git object database, pins
-selected blobs, and requires local base and head commits with one merge
-base for the full review diff. Pending readers use the saved evidence,
-even after local edits or restart. A deterministic selection failure
-blocks that review occurrence. Unchanged scans stay quiet. A new head or
-a change to the recorded base commit allows a fresh comparison, even if
-the previous selection failed before reservation. Provider or Git I/O
-failures can recover on a new observation.
+The encoded assignment including supplied files is limited to 4 MiB.
+Typed submissions are limited to 256 KiB. The document decoder also
+applies its own smaller limit. [Task agents](../../../../docs/workflow-roles.md#work-in-the-shared-checkout)
+inspect the shared branch and worktree with normal AO permissions.
+Review resolves the registered repository and verifies the provider's
+base and head commits before dispatch and publication.
 
 Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
 authorised provider account. Enable automatic review and match the enabled
 primary and three supporting reviewers to the ordered panel presets.
-The general reviewer sees head and diff. Intent also gets brief and files,
-compliance gets the approved spec, and security gets the committed source.
+Every reviewer receives the PR record. Intent also gets the brief and files,
+compliance gets the approved spec, and security inspects related source.
 After all four reports validate, the caller submits one COMMENT review
 on the current head. Required findings use provider threads. AO verifies
 the account, head, roster, review and complete feedback before accepting
 a receipt. Provider-required approvals remain separate.
 
-Inline comments use the right side of the pinned diff. For an unavailable
+Inline comments use the right side of the verified comparison. For an unavailable
 line the publisher requests a file-level thread on the same path and keeps
 the requested location in the text. A confirmed GitHub refusal such as
 HTTP 403 or 422 fails the pass and releases its reservation. Check access,

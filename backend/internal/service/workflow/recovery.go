@@ -58,7 +58,7 @@ func (c *Coordinator) tick(ctx context.Context, id Run) error {
 		if err != nil {
 			return err
 		}
-		in := flow.RecordedInput{Sequence: s.Sequence, Now: s.Now}.WithCurrentSemantics()
+		in := flow.RecordedInput{Sequence: s.Sequence, Now: s.Now}
 		if !r.Continuation {
 			in.Sequence++
 			in.Now = max(now, s.Now)
@@ -218,7 +218,7 @@ func (c *Coordinator) Replay(ctx context.Context, id Run) ([]flow.Decision, erro
 			return nil, err
 		}
 		restoreInput(&in)
-		d := flow.DecideRecorded(p, s, in)
+		d := flow.Decide(p, s, in)
 		changes, err := json.Marshal(d.Transitions)
 		if err != nil {
 			return nil, err

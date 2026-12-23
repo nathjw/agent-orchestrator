@@ -484,7 +484,7 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	// Receipt recovery is read-only, including behind stop and spend fences.
-	if c.Effect.Session == "fresh" && a.Plan.Role(c.Effect.Name).Agent != nil {
+	if c.Effect.Session == "fresh" {
 		if _, err := a.inspectionRun(ctx, c); err != nil {
 			return Result{Unknown: true}
 		}
@@ -525,12 +525,6 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	}
 	if c.Effect.Name == "ao.present" {
 		return a.present(ctx, c)
-	}
-	if c.Effect.Session == "fresh" {
-		if b.fact.Name != "ao.reviewTarget" {
-			return Result{Unknown: true}
-		}
-		return a.panel(ctx, c, b)
 	}
 	switch c.Effect.Name {
 	case "ao.submitReview", "ao.reserveReview":

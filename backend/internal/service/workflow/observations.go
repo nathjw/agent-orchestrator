@@ -36,8 +36,8 @@ func (a *Implementation) Claims(ctx context.Context, prev flow.RunState, source 
 			return Observation{}, ErrStale
 		}
 		target := flow.Target{URL: pr.URL, HeadSHA: pr.HeadSHA, Terminal: pr.Merged || pr.Closed}
-		if !target.Terminal && pr.HeadSHA != "" {
-			o.add(flow.Opened(cycle, pr.URL, pr.HeadSHA))
+		if !target.Terminal && pr.HeadSHA != "" && pr.BaseSHA != "" {
+			o.add(flow.Opened(cycle, pr.URL, pr.HeadSHA, pr.BaseSHA))
 		}
 		head := target.Subject(prev.Subjects)
 		present[head.Scope] = true
@@ -64,8 +64,8 @@ func (a *Implementation) CaptureSCM(ctx context.Context, source string, sample p
 		return pending
 	}
 	o := Observation{Source: source, Hold: v.State.Hold, Subjects: subs, Facts: facts}
-	if !sample.PR.Merged && !sample.PR.Closed {
-		o.add(flow.Opened(flow.Revision(v.State.Subjects, "cycle", a.Run.ID), sample.PR.URL, sample.PR.HeadSHA))
+	if !sample.PR.Merged && !sample.PR.Closed && sample.PR.BaseSHA != "" && sample.PR.HeadSHA != "" {
+		o.add(flow.Opened(flow.Revision(v.State.Subjects, "cycle", a.Run.ID), sample.PR.URL, sample.PR.HeadSHA, sample.PR.BaseSHA))
 	}
 	if err := a.Coordinator.Observe(ctx, a.Run, v.Version, o); err != nil {
 		return err

@@ -144,6 +144,11 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 	var graph flow.Plan
 	if raw, e := c.Store.WorkflowGraph(ctx, owner.Snapshot); e == nil {
 		graph, _ = flow.Recompile(raw, owner.Snapshot)
+		if roles := graph.PanelRoles(); len(roles) > 0 {
+			selection = append(selection, "Shared worktree · Separate conversations · "+strings.Join(roles, " → "))
+		} else if route, _ := graph.ImplementationRoute(); route == "ao.reviewBatch" {
+			selection = append(selection, "Native review")
+		}
 	}
 	err = c.Store.WorkflowWrite(ctx, root, func(q *gen.Queries) error {
 		row, err := q.GetWorkflowRun(ctx, id.ID)

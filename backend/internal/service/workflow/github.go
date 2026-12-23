@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,12 +8,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
@@ -24,118 +24,70 @@ type publicationTarget struct {
 	owner    *Implementation
 }
 
-func (p publicationTarget) materials(ctx context.Context, key string, target flow.Check) (Materials, error) {
+// Resolve the provider identity against AO's registered task worktrees.
+// No source or patch is read to reserve a pass or dispatch an agent.
+func (p publicationTarget) comparison(ctx context.Context, target flow.Check) (flow.Record, error) {
 	ref, base, err := p.provider.WorkflowTarget(ctx, target.PRURL, target.HeadSHA, p.login)
 	if err != nil {
-		return Materials{}, err
+		return nil, err
 	}
-	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base)
-	if err != nil {
-		return Materials{}, err
+	if !commit.MatchString(base) || !commit.MatchString(target.HeadSHA) || ref.Repo.Repo == "" {
+		return nil, errors.New("missing PR repository or full comparison commits")
 	}
-	source, err := p.owner.selectSource(ctx, repo, p.owner.Plan.ReviewSource(), key, target.HeadSHA, mergeBase, diff)
-	if err != nil {
-		return Materials{}, err
+	if _, err = p.owner.repository(ctx, ref.Repo.Repo); err != nil {
+		return nil, err
 	}
-	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: source, Diff: diff}, nil
+	return flow.Record{"url": ref.URL, "head": target.HeadSHA, "base": base, "repository": ref.Repo.Repo}, nil
 }
 
-func diffHeader(ref ports.SCMPRRef, base string) string {
-	return fmt.Sprintf("%s\nhead %s\nbase %s\n", ref.URL, ref.ReviewTargetSHA, base)
-}
-
-func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (repository, Pin, string, error) {
-	head := ref.ReviewTargetSHA
-	if !commit.MatchString(base) || !commit.MatchString(head) || ref.Repo.Repo == "" {
-		return repository{}, Pin{}, "", errors.New("missing PR repository or full base and head commits")
-	}
-	repo, err := p.owner.repository(ctx, p.owner.Plan.ReviewSource().Repository, ref.Repo.Repo)
-	if err != nil {
-		return repository{}, Pin{}, "", err
-	}
-	for _, sha := range []string{base, head} {
-		b, err := repo.objects(ctx, 128, "rev-parse", "--verify", sha+"^{commit}")
-		if err != nil || strings.TrimSpace(string(b)) != sha {
-			return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s", ref.Repo.Repo, base, head)
-		}
-	}
-	b, err := repo.objects(ctx, 128, "merge-base", "--all", base, head)
-	mergeBase := strings.TrimSpace(string(b))
-	if err != nil || !commit.MatchString(mergeBase) {
-		return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s with one merge base", ref.Repo.Repo, base, head)
-	}
-	header := diffHeader(ref, base) + "merge base " + mergeBase + "\n"
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3"}
-	args = append(args, "--no-renames", "--ignore-submodules=none", "--submodule=short", mergeBase, head, "--")
-	diff, err := repo.objects(ctx, maxContext-len(header), args...)
-	if err != nil {
-		return repository{}, Pin{}, "", fmt.Errorf("review diff for %s: %w", ref.Repo.Repo, err)
-	}
-	if len(diff) == 0 || !utf8.Valid(diff) || bytes.IndexByte(diff, 0) >= 0 {
-		return repository{}, Pin{}, "", selectionError("review requires a nonempty UTF-8 diff")
-	}
-	return repo, Pin{Session: p.owner.Run.Root, Artifact: key, Version: 1, Content: append([]byte(header), diff...), internal: true}, mergeBase, nil
-}
-
-// Check the provider immediately before a new assignment. Recovery of an
-// already dispatched reader remains lookup-only, even on a retired head.
-func (p publicationTarget) checkReader(ctx context.Context, run domain.ReviewRun, e flow.Effect) error {
-	ref, ok := e.Inputs["diff"].(flow.Ref)
-	if !ok || ref.Kind != "Artifact" {
-		return ErrStale
-	}
-	b, err := p.owner.Coordinator.Artifact(ctx, p.owner.Run, ref.ID)
-	if err != nil {
-		return err
-	}
-	target, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
-	if err != nil {
-		return err
-	}
-	if bytes.HasPrefix(b, []byte(diffHeader(target, base))) {
-		return nil
-	}
-	return errComparisonChanged
-}
-
-// Retargeting can change the three-dot diff without changing the head.
-// Compare the exact bytes shown to readers, including on receipt recovery.
-func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (ports.SCMPRRef, []byte, error) {
+func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewRun, pr flow.Record) (ports.SCMPRRef, error) {
 	ref, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
 	if err != nil {
-		return ports.SCMPRRef{}, nil, err
+		return ref, err
 	}
-	pinned, err := p.owner.Coordinator.Artifact(ctx, p.owner.Run, s.DiffID)
-	if err != nil {
-		return ports.SCMPRRef{}, nil, err
+	if pr["base"] != base || pr["head"] != run.TargetSHA || pr["url"] != ref.URL || pr["repository"] != ref.Repo.Repo {
+		return ref, errComparisonChanged
 	}
-	if _, err = p.verifyComparison(ctx, run.ID, ref, base, s.DiffID, pinned); err != nil {
-		return ports.SCMPRRef{}, nil, err
-	}
-	return ref, pinned, nil
+	_, err = p.owner.repository(ctx, ref.Repo.Repo)
+	return ref, err
 }
 
-func (p publicationTarget) verifyComparison(ctx context.Context, pass string, ref ports.SCMPRRef, base, diffID string, pinned []byte) (repository, error) {
+func (p publicationTarget) checkAgent(ctx context.Context, run domain.ReviewRun, e flow.Effect) error {
+	pr, _ := e.Inputs["pr"].(flow.Record)
+	_, err := p.checkedTarget(ctx, run, pr)
+	return err
+}
 
-	repo, diff, _, err := p.comparison(ctx, pass, ref, base)
+// Hunk data is optional. Preserve findings as file threads if local
+// objects or line anchors are unavailable, including very large diffs.
+func (p publicationTarget) anchors(ctx context.Context, s PanelSubmission) []byte {
+	if len(s.Required) == 0 {
+		return nil
+	}
+	repo, err := p.owner.repository(ctx, s.PR["repository"].(string))
 	if err != nil {
-		return repository{}, err
+		return nil
 	}
-	if !bytes.Equal(pinned, diff.Content) || diff.Ref().ID != diffID {
-		return repository{}, errComparisonChanged
+	base, head := s.PR["base"].(string), s.PR["head"].(string)
+	if !commit.MatchString(base) || !commit.MatchString(head) {
+		return nil
 	}
-	return repo, nil
+	diff, err := repo.objects(ctx, 8<<20, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--no-renames", base+"..."+head, "--")
+	if err != nil {
+		return nil
+	}
+	return diff
 }
 
 func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
 	return ":robot: " + s.Body + "\n\n<!-- " + run.ID + " -->"
 }
 func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s PanelSubmission, recheck func() error) (PublicationReceipt, error) {
-	ref, diff, err := p.checkedTarget(ctx, run, s)
+	ref, err := p.checkedTarget(ctx, run, s.PR)
 	if err != nil {
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
-	comments := reviewComments(diff, s.Required)
+	comments := reviewComments(p.anchors(ctx, s), s.Required)
 	if current, err := p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster); err != nil {
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	} else if current.Status != domain.ReviewRunRunning {
@@ -160,7 +112,7 @@ func (p publicationTarget) Lookup(ctx context.Context, run domain.ReviewRun, s P
 		}
 		return p.receipt(ctx, ref, run, s)
 	}
-	ref, _, err := p.checkedTarget(ctx, run, s)
+	ref, err := p.checkedTarget(ctx, run, s.PR)
 	if err != nil {
 		return PublicationReceipt{}, err
 	}
@@ -212,20 +164,11 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 	}
 	a.repositories = github.NewRepoResolver(h.GitHub)
 	pub := publicationTarget{h.GitHub, login, a}
-	panel := &Panel{Roster: roster, Materials: pub.materials, Publisher: pub}
+	panel := &Panel{Roster: roster, Comparison: pub.comparison, Publisher: pub}
 	panel.Roles = a.Plan.PanelRoles()
-	panel.checkReader = pub.checkReader
-	receipt := func(pass string, e flow.Effect, out Result) (ReaderReceipt, error) {
-		if out.Failure != "" {
-			return ReaderReceipt{}, &readerFailure{out}
-		}
-		return ReaderReceipt{Key: e.Key, Pass: pass, Role: e.Name, Attempt: e.Attempt, Report: out.Value.(flow.Record)}, nil
-	}
-	panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
-		return receipt(pass, c.Effect, a.launchAgent(ctx, c, pass))
-	}
-	panel.LookupReader = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
-		return receipt(pass, e, a.agentResult(ctx, e, pass))
+	panel.checkAgent = pub.checkAgent
+	if err := a.Plan.CheckReviewers(roster.Reviewers); err != nil {
+		return err
 	}
 	if !panel.valid(a.Plan) {
 		return errors.New("match the enabled primary and supporting reviewer settings to the pinned panel order")
@@ -234,9 +177,51 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 	return nil
 }
 
-type readerFailure struct{ result Result }
-
-func (e *readerFailure) Error() string { return e.result.Failure }
+func (c *Coordinator) recheckPanelDelivery(ctx context.Context, root domain.SessionID, r gen.WorkflowRun, cmd gen.WorkflowCommand, e flow.Effect) error {
+	if c.Reviewers == nil || c.ReviewProvider == nil {
+		return coordination.ErrDeliveryDeferred
+	}
+	run, ok, err := c.Store.GetReviewRun(ctx, cmd.ReviewPass)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errRevoked
+	}
+	roster, err := c.Reviewers(ctx, root)
+	if err != nil {
+		return err
+	}
+	pr, _ := e.Inputs["pr"].(flow.Record)
+	pass := reservation{cmd.ReviewPass, pr}
+	if pass.batch(roster) != run.BatchID {
+		return errRevoked
+	}
+	raw, err := c.Store.WorkflowGraph(ctx, r.Snapshot)
+	if err != nil {
+		return err
+	}
+	p, err := flow.Recompile(raw, r.Snapshot)
+	if err != nil {
+		return err
+	}
+	rec, ok, err := c.Store.GetSession(ctx, root)
+	if err != nil {
+		return err
+	}
+	if !ok || c.Store.CheckWorkflowAgents(ctx, p, true) != nil || c.Store.CheckPanel(ctx, rec.ProjectID, p, roster.Reviewers) != nil {
+		return errRevoked
+	}
+	a := &Implementation{Run: Run{Root: root, ID: r.ID}, Coordinator: c, repositories: github.NewRepoResolver(c.ReviewProvider)}
+	pub := publicationTarget{c.ReviewProvider, p.Primary(), a}
+	if err := pub.checkAgent(ctx, run, e); err != nil {
+		if errors.Is(err, errComparisonChanged) {
+			return errRevoked
+		}
+		return errors.Join(coordination.ErrDeliveryDeferred, err)
+	}
+	return nil
+}
 
 func (a *Implementation) retireObsolete(ctx context.Context) error {
 	runs, err := a.Coordinator.Store.ListReviewRunsBySession(ctx, a.Run.Root)
@@ -252,7 +237,7 @@ func (a *Implementation) retireObsolete(ctx context.Context) error {
 			continue
 		}
 		for _, pr := range prs {
-			if pr.URL == run.PRURL && (pr.Closed || pr.Merged || pr.HeadSHA != "" && pr.HeadSHA != run.TargetSHA) {
+			if pr.URL == run.PRURL && (pr.Closed || pr.Merged || pr.HeadSHA != "" && pr.HeadSHA != run.TargetSHA || pr.BaseSHA != "" && pr.BaseSHA != run.WorkflowBaseSHA) {
 				if err = a.Review.RetireWorkflowPass(ctx, a.Run.Root, run.ID); err != nil {
 					return err
 				}

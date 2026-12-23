@@ -9,12 +9,12 @@ import (
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 )
 
-func (s *Service) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (core.TriggerResult, error) {
+func (s *Service) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, key, batch, url, sha, base string, approved domain.TaskReviewerSettings) (core.TriggerResult, error) {
 	if !s.DispatchGate.Enter() {
 		return core.TriggerResult{NotAccepted: true}, ErrConflict
 	}
 	defer s.DispatchGate.Leave()
-	return s.engine.ReserveWorkflowPass(ctx, id, key, url, sha, approved)
+	return s.engine.ReserveWorkflowPass(ctx, id, key, batch, url, sha, base, approved)
 }
 
 // WorkflowPass checks authority again before publication and before accepting
@@ -47,7 +47,7 @@ func (s *Service) WorkflowPass(ctx context.Context, id domain.SessionID, key, ur
 		return zero, err
 	}
 	for _, pr := range prs {
-		if pr.URL == url && pr.SessionID == id && pr.HeadSHA == sha && !pr.Draft && !pr.Closed && !pr.Merged {
+		if pr.URL == url && pr.SessionID == id && pr.HeadSHA == sha && (pr.BaseSHA == "" || pr.BaseSHA == run.WorkflowBaseSHA) && !pr.Draft && !pr.Closed && !pr.Merged {
 			return run, nil
 		}
 	}
@@ -104,7 +104,7 @@ func (s *Service) RetireWorkflowPass(ctx context.Context, id domain.SessionID, k
 		return err
 	}
 	for _, pr := range prs {
-		if pr.URL == run.PRURL && pr.HeadSHA == run.TargetSHA && !pr.Closed && !pr.Merged {
+		if pr.URL == run.PRURL && pr.HeadSHA == run.TargetSHA && (pr.BaseSHA == "" || pr.BaseSHA == run.WorkflowBaseSHA) && !pr.Closed && !pr.Merged {
 			return ErrConflict
 		}
 	}
@@ -113,7 +113,7 @@ func (s *Service) RetireWorkflowPass(ctx context.Context, id domain.SessionID, k
 }
 
 // InvalidateWorkflowComparison releases a running panel after the publisher
-// proved that its pinned diff no longer matches the same PR and head.
+// proved that its reserved comparison no longer matches the same PR and head.
 func (s *Service) InvalidateWorkflowComparison(ctx context.Context, run domain.ReviewRun) error {
 	if !strings.HasPrefix(run.ID, core.WorkflowPrefix) || run.Status != domain.ReviewRunRunning || run.ParentRunID != "" {
 		return ErrConflict

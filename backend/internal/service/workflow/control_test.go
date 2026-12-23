@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"strings"
 	"testing"
 	"time"
@@ -176,7 +177,7 @@ func liveGateSource(t *testing.T, src string) (*harness, *Host, domain.PullReque
 	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "test", false))
 	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
 	advanceLive(h, host)
-	return h, host, domain.PullRequest{URL: "https://github.com/org/repo/pull/42", Number: 42, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now}
+	return h, host, domain.PullRequest{URL: "https://github.com/org/repo/pull/42", Number: 42, SessionID: h.id.Root, HeadSHA: "A", BaseSHA: "base", UpdatedAt: h.now}
 }
 
 func gateChoice(h *harness, target string) GateInput {
@@ -190,6 +191,33 @@ func gateChoice(h *harness, target string) GateInput {
 	}
 	h.Fatalf("missing gate for %s: %+v", target, view)
 	return GateInput{}
+}
+
+func TestOpenedGateClosesWithoutEmission(t *testing.T) {
+	for _, state := range []string{"closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			h, host, pr := livePRGate(t, "opened")
+			write := func() { must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve)) }
+			write()
+			advanceLive(h, host)
+			gateChoice(h, pr.URL+" A")
+			var calls int
+			host.Sessions = completionReceiver{calls: &calls, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+			pr.Closed, pr.Merged = state == "closed", state == "merged"
+			write()
+			advanceLive(h, host)
+			if pr.Closed {
+				runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+			} else if calls != 1 {
+				t.Fatal("expected one automatic completion", calls)
+			}
+			advanceLive(h, host)
+			v := h.view()
+			if v.State.Outcome != "success" || len(v.Signals) != 0 || len(v.Commands) != 0 {
+				t.Fatalf("outcome %q, signals %d, commands %d", v.State.Outcome, len(v.Signals), len(v.Commands))
+			}
+		})
+	}
 }
 
 func TestWorkflowGateHeadChangesBeforeHostWake(t *testing.T) {

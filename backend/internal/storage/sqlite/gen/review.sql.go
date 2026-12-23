@@ -300,7 +300,7 @@ func (q *Queries) GetReviewBySessionAndHarness(ctx context.Context, arg GetRevie
 }
 
 const getReviewRun = `-- name: GetReviewRun :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE id = ?
 `
 
@@ -326,12 +326,13 @@ func (q *Queries) GetReviewRun(ctx context.Context, id string) (ReviewRun, error
 		&i.ParentRunID,
 		&i.PanelSnapshot,
 		&i.PanelDispatched,
+		&i.WorkflowBaseSha,
 	)
 	return i, err
 }
 
 const getReviewRunBySessionPRAndSHA = `-- name: GetReviewRunBySessionPRAndSHA :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE parent_run_id = '' AND session_id = ? AND pr_url = ? AND target_sha = ? ORDER BY created_at DESC LIMIT 1
 `
 
@@ -363,12 +364,13 @@ func (q *Queries) GetReviewRunBySessionPRAndSHA(ctx context.Context, arg GetRevi
 		&i.ParentRunID,
 		&i.PanelSnapshot,
 		&i.PanelDispatched,
+		&i.WorkflowBaseSha,
 	)
 	return i, err
 }
 
 const getReviewRunBySessionPRSHAAndHarness = `-- name: GetReviewRunBySessionPRSHAAndHarness :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE parent_run_id = '' AND session_id = ? AND pr_url = ? AND target_sha = ? AND harness = ? ORDER BY created_at DESC LIMIT 1
 `
 
@@ -406,6 +408,7 @@ func (q *Queries) GetReviewRunBySessionPRSHAAndHarness(ctx context.Context, arg 
 		&i.ParentRunID,
 		&i.PanelSnapshot,
 		&i.PanelDispatched,
+		&i.WorkflowBaseSha,
 	)
 	return i, err
 }
@@ -422,8 +425,8 @@ func (q *Queries) GetTaskReviewerSettings(ctx context.Context, sessionID string)
 }
 
 const insertReviewRun = `-- name: InsertReviewRun :exec
-INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, parent_run_id, panel_snapshot, panel_dispatched)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertReviewRunParams struct {
@@ -444,6 +447,7 @@ type InsertReviewRunParams struct {
 	ParentRunID      string
 	PanelSnapshot    string
 	PanelDispatched  bool
+	WorkflowBaseSha  string
 }
 
 func (q *Queries) InsertReviewRun(ctx context.Context, arg InsertReviewRunParams) error {
@@ -465,12 +469,13 @@ func (q *Queries) InsertReviewRun(ctx context.Context, arg InsertReviewRunParams
 		arg.ParentRunID,
 		arg.PanelSnapshot,
 		arg.PanelDispatched,
+		arg.WorkflowBaseSha,
 	)
 	return err
 }
 
 const listActiveReviewPanels = `-- name: ListActiveReviewPanels :many
-SELECT main_run.id, main_run.review_id, main_run.session_id, main_run.harness, main_run.pr_url, main_run.target_sha, main_run.status, main_run.verdict, main_run.body, main_run.created_at, main_run.github_review_id, main_run.delivered_at, main_run.batch_id, main_run.auto_inject_review, main_run.trigger_source, main_run.parent_run_id, main_run.panel_snapshot, main_run.panel_dispatched FROM review_run AS main_run
+SELECT main_run.id, main_run.review_id, main_run.session_id, main_run.harness, main_run.pr_url, main_run.target_sha, main_run.status, main_run.verdict, main_run.body, main_run.created_at, main_run.github_review_id, main_run.delivered_at, main_run.batch_id, main_run.auto_inject_review, main_run.trigger_source, main_run.parent_run_id, main_run.panel_snapshot, main_run.panel_dispatched, main_run.workflow_base_sha FROM review_run AS main_run
 WHERE main_run.parent_run_id = '' AND main_run.panel_snapshot != ''
  AND (main_run.status = 'running' OR EXISTS (
   SELECT 1 FROM review_run report JOIN review member ON member.id = report.review_id
@@ -507,6 +512,7 @@ func (q *Queries) ListActiveReviewPanels(ctx context.Context) ([]ReviewRun, erro
 			&i.ParentRunID,
 			&i.PanelSnapshot,
 			&i.PanelDispatched,
+			&i.WorkflowBaseSha,
 		); err != nil {
 			return nil, err
 		}
@@ -529,6 +535,7 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.target_s
            WHERE failed.parent_run_id = '' AND failed.session_id = review_run.session_id
              AND failed.pr_url = review_run.pr_url
              AND failed.target_sha = review_run.target_sha
+             AND (failed.workflow_base_sha = '' OR failed.workflow_base_sha = pr.base_sha)
              AND failed.harness IN (review_run.harness, '')
              AND failed.status = 'failed'
              AND failed.trigger_source = 'auto'
@@ -539,6 +546,7 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.target_s
            WHERE settled.parent_run_id = '' AND settled.session_id = review_run.session_id
              AND settled.pr_url = review_run.pr_url
              AND settled.target_sha = review_run.target_sha
+             AND (settled.workflow_base_sha = '' OR settled.workflow_base_sha = pr.base_sha)
              AND settled.harness = review_run.harness
              AND (settled.status = 'cancelled' OR settled.verdict IN ('approved', 'changes_requested'))
        ) AS INTEGER) AS auto_retry_blocked
@@ -547,12 +555,14 @@ JOIN pr ON pr.url = review_run.pr_url
 WHERE review_run.parent_run_id = '' AND review_run.session_id = ?
   AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
+  AND (review_run.workflow_base_sha = '' OR review_run.workflow_base_sha = pr.base_sha)
   AND NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.parent_run_id = '' AND newer.session_id = review_run.session_id
         AND newer.pr_url = review_run.pr_url
         AND newer.target_sha = review_run.target_sha
+             AND (newer.workflow_base_sha = '' OR newer.workflow_base_sha = pr.base_sha)
         AND newer.harness = review_run.harness
         AND (
             newer.created_at > review_run.created_at
@@ -626,6 +636,7 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
            WHERE failed.parent_run_id = '' AND failed.session_id = review_run.session_id
              AND failed.pr_url = review_run.pr_url
              AND failed.target_sha = review_run.target_sha
+             AND (failed.workflow_base_sha = '' OR failed.workflow_base_sha = pr.base_sha)
              AND failed.harness IN (review_run.harness, '')
              AND failed.status = 'failed'
              AND failed.trigger_source = 'auto'
@@ -636,6 +647,7 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
            WHERE settled.parent_run_id = '' AND settled.session_id = review_run.session_id
              AND settled.pr_url = review_run.pr_url
              AND settled.target_sha = review_run.target_sha
+             AND (settled.workflow_base_sha = '' OR settled.workflow_base_sha = pr.base_sha)
              AND settled.harness = review_run.harness
              AND (settled.status = 'cancelled' OR settled.verdict IN ('approved', 'changes_requested'))
        ) AS INTEGER) AS auto_retry_blocked
@@ -644,12 +656,14 @@ JOIN pr ON pr.url = review_run.pr_url
 JOIN wanted_session ON wanted_session.session_id = review_run.session_id
 WHERE review_run.parent_run_id = '' AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
+  AND (review_run.workflow_base_sha = '' OR review_run.workflow_base_sha = pr.base_sha)
   AND NOT EXISTS (
       SELECT 1
       FROM review_run newer
       WHERE newer.parent_run_id = '' AND newer.session_id = review_run.session_id
         AND newer.pr_url = review_run.pr_url
         AND newer.target_sha = review_run.target_sha
+             AND (newer.workflow_base_sha = '' OR newer.workflow_base_sha = pr.base_sha)
         AND newer.harness = review_run.harness
         AND (
             newer.created_at > review_run.created_at
@@ -822,7 +836,7 @@ func (q *Queries) ListRecoverableChatReviews(ctx context.Context) ([]ListRecover
 }
 
 const listReviewRunsByBatch = `-- name: ListReviewRunsByBatch :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE session_id = ? AND batch_id = ? ORDER BY created_at ASC, id ASC
 `
 
@@ -859,6 +873,7 @@ func (q *Queries) ListReviewRunsByBatch(ctx context.Context, arg ListReviewRunsB
 			&i.ParentRunID,
 			&i.PanelSnapshot,
 			&i.PanelDispatched,
+			&i.WorkflowBaseSha,
 		); err != nil {
 			return nil, err
 		}
@@ -874,7 +889,7 @@ func (q *Queries) ListReviewRunsByBatch(ctx context.Context, arg ListReviewRunsB
 }
 
 const listReviewRunsBySession = `-- name: ListReviewRunsBySession :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE session_id = ? ORDER BY created_at DESC
 `
 
@@ -906,6 +921,7 @@ func (q *Queries) ListReviewRunsBySession(ctx context.Context, sessionID domain.
 			&i.ParentRunID,
 			&i.PanelSnapshot,
 			&i.PanelDispatched,
+			&i.WorkflowBaseSha,
 		); err != nil {
 			return nil, err
 		}
@@ -989,7 +1005,7 @@ func (q *Queries) ListReviewsBySession(ctx context.Context, sessionID domain.Ses
 }
 
 const listRunningReviewRunsBySession = `-- name: ListRunningReviewRunsBySession :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched, workflow_base_sha
 FROM review_run WHERE session_id = ? AND status = 'running' AND verdict = '' ORDER BY created_at DESC
 `
 
@@ -1021,6 +1037,7 @@ func (q *Queries) ListRunningReviewRunsBySession(ctx context.Context, sessionID 
 			&i.ParentRunID,
 			&i.PanelSnapshot,
 			&i.PanelDispatched,
+			&i.WorkflowBaseSha,
 		); err != nil {
 			return nil, err
 		}

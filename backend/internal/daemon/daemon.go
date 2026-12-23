@@ -750,7 +750,12 @@ func Run(version, commit string) (retErr error) {
 	}
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
 	var workQueueSvc *workqueuesvc.Service
-	workflowCoordinator := &workflowsvc.Coordinator{Store: store}
+	workflowReview, ok := reviewSvc.(*reviewsvc.Service)
+	if !ok {
+		return errors.New("workflow review receiver unavailable")
+	}
+	workflowGitHub, _ := newGitHubSCMProvider(log)
+	workflowCoordinator := &workflowsvc.Coordinator{Store: store, ReviewProvider: workflowGitHub, Reviewers: workflowReview.TaskReviewerSettings}
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		AdmitWorkflowAgent: workflowCoordinator.AdmitAgent,
 		Store:              store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
@@ -1042,12 +1047,6 @@ func Run(version, commit string) (retErr error) {
 	if !ok {
 		return errors.New("workflow session receiver unavailable")
 	}
-	workflowReview, ok := reviewSvc.(*reviewsvc.Service)
-	if !ok {
-		return errors.New("workflow review receiver unavailable")
-	}
-	workflowGitHub, _ := newGitHubSCMProvider(log)
-	workflowCoordinator.Reviewers = workflowReview.TaskReviewerSettings
 	live := workflowsvc.Host{GitHub: workflowGitHub, Versions: lcStack.ArtifactVersions, Coordinator: workflowCoordinator, Sessions: workflowSessions, DrainChatQueue: chatSvc.DrainQueued, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
 	workflowDone := live.Start(ctx, log)
 	defer func() { stop(); <-workflowDone }()

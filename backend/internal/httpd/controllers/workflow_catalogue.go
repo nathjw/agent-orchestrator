@@ -16,11 +16,12 @@ type WorkflowEdit struct {
 	Definition flow.Definition         `json:"definition"`
 }
 type WorkflowCatalogue struct {
-	Contracts   []flow.NodeContract `json:"contracts"`
-	Definitions []flow.Definition   `json:"definitions"`
-	Examples    []flow.Definition   `json:"examples"`
-	Replacement string              `json:"replacement"`
-	Presets     []flow.Preset       `json:"presets"`
+	Records     map[string]map[string]string `json:"records,omitempty"`
+	Contracts   []flow.NodeContract          `json:"contracts"`
+	Definitions []flow.Definition            `json:"definitions"`
+	Examples    []flow.Definition            `json:"examples"`
+	Replacement string                       `json:"replacement"`
+	Presets     []flow.Preset                `json:"presets"`
 }
 
 func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
@@ -71,7 +72,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	c.workflowControl(w, r, WorkflowCatalogue{Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
+	c.workflowControl(w, r, WorkflowCatalogue{Records: flow.RecordContracts(), Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
 }
 
 type WorkflowAgentRequest struct {

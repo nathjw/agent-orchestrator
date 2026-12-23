@@ -834,6 +834,7 @@ type ReviewRun struct {
 	ParentRunID      string
 	PanelSnapshot    string
 	PanelDispatched  bool
+	WorkflowBaseSha  string
 }
 
 type ReviewTarget struct {
