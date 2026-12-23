@@ -27,6 +27,7 @@ type comparisonFixture struct {
 	posts, queries         atomic.Int32
 	nextHead, parentBase   string
 	advanced, wrongReceipt atomic.Bool
+	wrongAccount           atomic.Bool
 }
 
 func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *comparisonFixture {
@@ -65,6 +66,10 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/user":
+			if f.wrongAccount.Load() {
+				fmt.Fprint(w, `{"login":"other"}`)
+				return
+			}
 			fmt.Fprint(w, `{"login":"owner"}`)
 		case "/repos/org/repo/pulls/1":
 			base := original
@@ -326,9 +331,26 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 		h.restart()
 		a = bindPanel(h, a.Panel)
 		pub := publicationTarget{target.provider, "owner", a}
-		a.Panel.Comparison, a.Panel.Publisher = pub.comparison, pub
+		a.Panel.Comparison, a.Panel.Publish, a.Panel.Lookup = pub.comparison, pub.Publish, pub.Lookup
 	}
 	host := &Host{Coordinator: h.Coordinator}
+	disabled := scenario == "lost response disabled"
+	if disabled {
+		_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
+		must(t, err)
+		h.restart()
+		a = bindPanel(h, nil)
+		host = &Host{Coordinator: h.Coordinator, Review: a.Review, Auto: a.Auto, GitHub: target.provider}
+		owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+		must(t, err)
+		owner.Executor, owner.Provisioned = "engine", true
+		owner.WorkflowRef, owner.Snapshot = "team.implementation@1", h.launch.Plan.Digest()
+		a, err = host.receiver(h.ctx, owner)
+		must(t, err)
+		if a.Panel == nil || a.Panel.Publish != nil || a.Panel.valid(a.Plan) {
+			t.Fatal("disabled panel lost route ownership or can dispatch")
+		}
+	}
 	must(t, a.retireObsolete(h.ctx))
 	inspect := func() {
 		ok, err := host.inspectReceipt(h.ctx, a, h.view())
@@ -336,6 +358,15 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 		if !ok {
 			t.Fatal("missing publication inspection")
 		}
+	}
+	if disabled {
+		target.wrongAccount.Store(true)
+		queries := target.queries.Load()
+		inspect()
+		if target.queries.Load() != queries || len(h.view().Commands) != 1 {
+			t.Fatal("looked up or settled a receipt under a different account")
+		}
+		target.wrongAccount.Store(false)
 	}
 	if !committed {
 		target.wrongReceipt.Store(true)
@@ -356,6 +387,14 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 	next, err := a.Candidates(h.ctx, h.view(), "replacement")
 	must(t, err)
 	h.observe(next)
+	if disabled {
+		runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+		must(t, err)
+		if len(runs) != 1 || runs[0].Status != domain.ReviewRunFailed || len(h.view().Commands) != 0 || target.posts.Load() != 1 || target.queries.Load() <= queries {
+			t.Fatal("receipt lookup failed or disabled panel restarted")
+		}
+		return
+	}
 	h.dispatch(a)
 	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)

@@ -56,7 +56,11 @@ go build ./... && go vet ./...
    shared task agents, authenticated result intake and primary publisher.
    On restart reconcile the original assignment, agent session,
    turn, attempt and submitted result against the private reservation.
-   `Publisher` must return a `PublicationReceipt` with a matching summary and
+   Inspect a lost reservation acknowledgement against the original command
+   and keyed pass even if a new head or closure already superseded it.
+   With Auto Review off, the pinned GitHub account can still look up a
+   retired publication. This lookup cannot dispatch agents or post reviews.
+   `Publish` must return a `PublicationReceipt` with a matching summary and
    one actionable thread per required change. Use file-level comments for
    unavailable line positions. Require manual recovery if unsupported.
 2. Provision through the deferred-input branch of `Manager.spawn` (direct) or

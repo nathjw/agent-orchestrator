@@ -491,6 +491,10 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return a.agentResult(ctx, c.Effect, "")
 	}
 	switch c.Effect.Name {
+	case "ao.reserveReview":
+		if receipt, finished := a.inspectReservation(ctx, c); finished {
+			return receipt
+		}
 	case "ao.submitReview":
 		if receipt, finished := a.inspectFinishedPublication(ctx, c); finished {
 			return receipt

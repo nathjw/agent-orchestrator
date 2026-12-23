@@ -54,16 +54,6 @@ type PublicationReceipt struct {
 	Comments []domain.PullRequestComment
 }
 
-// Publisher is the authorised primary's provider boundary. Verify pass,
-// repository, head, primary and verdict. If a line is absent or cannot be
-// anchored, use an actionable file-level thread on the same file. If that
-// is unsupported, return an error for manual recovery. Never invent a line,
-// drop a finding or publish during Lookup.
-type Publisher interface {
-	Publish(context.Context, domain.ReviewRun, PanelSubmission, func() error) (PublicationReceipt, error)
-	Lookup(context.Context, domain.ReviewRun, PanelSubmission) (PublicationReceipt, error)
-}
-
 func (r PublicationReceipt) matches(run domain.ReviewRun, s PanelSubmission) bool {
 	summary := r.Summary
 	if run.ID != s.RunID || summary.ID == "" || !domain.ReviewMatchesPublishedID(r.ID, summary.ID, summary.URL) || summary.TargetSHA != run.TargetSHA || summary.Body != s.Body || len(s.Required) != len(r.Comments) {
@@ -100,11 +90,16 @@ type Panel struct {
 	Roster     domain.TaskReviewerSettings
 	Roles      []string // approved primary first, then enabled supporting members
 	Comparison func(context.Context, flow.Check) (flow.Record, error)
-	Publisher  Publisher
+	// Lookup can verify an earlier publication after dispatch authority
+	// ends. Only a fully bound panel receives the write capability.
+	Lookup func(context.Context, domain.ReviewRun, PanelSubmission) (PublicationReceipt, error)
+	// Publish must preserve every required finding in an actionable thread.
+	// Use a file-level thread if a line cannot be anchored, or fail closed.
+	Publish func(context.Context, domain.ReviewRun, PanelSubmission, func() error) (PublicationReceipt, error)
 }
 
 func (p *Panel) valid(plan flow.Plan) bool {
-	if p == nil || p.Comparison == nil || p.Publisher == nil || len(p.Roles) == 0 {
+	if p == nil || p.Comparison == nil || p.Publish == nil || p.Lookup == nil || len(p.Roles) == 0 {
 		return false
 	}
 	if route, err := plan.ReviewRoute(p.Roles); err != nil || route != "ao.reviewTarget" {
@@ -113,20 +108,29 @@ func (p *Panel) valid(plan flow.Plan) bool {
 	return plan.CheckReviewers(p.Roster.Reviewers) == nil
 }
 
+// A superseding SCM observation can remove both the pending effect and
+// its fact. Authenticate the original command and its private reservation
+// before asking whether the current comparison still permits dispatch.
+func (a *Implementation) inspectReservation(ctx context.Context, c Claim) (Result, bool) {
+	if _, err := a.inspectionRun(ctx, c); err != nil {
+		return Result{Unknown: true}, true
+	}
+	run, found, err := a.Coordinator.Store.GetReviewRun(ctx, core.WorkflowPrefix+c.Effect.Key)
+	if err != nil || !found || run.SessionID != c.Root || run.ParentRunID != "" ||
+		!slices.ContainsFunc(c.Effect.Subjects, func(s flow.Subject) bool {
+			return s.Scope == "pr/"+run.PRURL && s.Identity == run.TargetSHA
+		}) {
+		return Result{Unknown: true}, true
+	}
+	if run.Status == domain.ReviewRunFailed {
+		return Result{NotAccepted: true, Failure: "review reservation retired"}, true
+	}
+	return Result{}, false
+}
+
 func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Result {
 	target := b.fact.Check
 	key := core.WorkflowPrefix + c.Effect.Key
-	if c.Reconcile {
-		// A retired insert is a definitive receipt. Inspect the original
-		// row before asking the provider about a different comparison.
-		run, found, err := a.Coordinator.Store.GetReviewRun(ctx, key)
-		if err != nil || !found || run.SessionID != c.Root || run.ParentRunID != "" || run.PRURL != target.PRURL || run.TargetSHA != target.HeadSHA {
-			return Result{Unknown: true}
-		}
-		if run.Status == domain.ReviewRunFailed {
-			return Result{NotAccepted: true, Failure: "review reservation retired"}
-		}
-	}
 	pr, err := a.Panel.Comparison(ctx, target)
 	if err != nil {
 		if c.Reconcile {
@@ -421,9 +425,9 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	}
 	var receipt PublicationReceipt
 	if c.Reconcile {
-		receipt, err = p.Publisher.Lookup(ctx, run, request)
+		receipt, err = p.Lookup(ctx, run, request)
 	} else {
-		receipt, err = p.Publisher.Publish(ctx, run, request, func() error { _, err := a.check(ctx, c); return err })
+		receipt, err = p.Publish(ctx, run, request, func() error { _, err := a.check(ctx, c); return err })
 	}
 	if errors.Is(err, errComparisonChanged) {
 		if err := a.Review.InvalidateWorkflowComparison(ctx, run); err != nil {
@@ -534,10 +538,10 @@ func (a *Implementation) inspectFinishedPublication(ctx context.Context, c Claim
 	if request.matchesStored(run) {
 		return result(run.GithubReviewID, nil), true
 	}
-	if run.Status != domain.ReviewRunFailed || a.Panel == nil || a.Panel.Publisher == nil {
+	if run.Status != domain.ReviewRunFailed || a.Panel == nil || a.Panel.Lookup == nil {
 		return unknown, true
 	}
-	receipt, err := a.Panel.Publisher.Lookup(ctx, run, request)
+	receipt, err := a.Panel.Lookup(ctx, run, request)
 	if err != nil || !receipt.matches(run, request) {
 		return unknown, true
 	}

@@ -122,8 +122,12 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 					err = h.Store.CheckPanel(ctx, rec.ProjectID, p, a.Panel.Roster.Reviewers)
 				}
 			} else {
-				// Retain exclusive route ownership while automatic dispatch is disabled.
+				// The pinned account can still prove a past POST. Leave
+				// dispatch and publication unbound while Auto Review is off.
 				a.Panel = &Panel{}
+				if h.GitHub != nil && p.Primary() != "" {
+					a.Panel.Lookup = publicationTarget{h.GitHub, p.Primary(), a}.Lookup
+				}
 			}
 		}
 		if err == nil {

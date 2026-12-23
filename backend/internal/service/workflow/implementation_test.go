@@ -100,10 +100,10 @@ func TestImplementationPanel(t *testing.T) {
 
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
-		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
+		"lost response", "lost response replaced", "lost response disabled", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
 		"wrong attempt", "roster changed", "slow reader", "unrelated signal", "reader restart",
-		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "uncertain insert retarget",
+		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "uncertain insert retarget", "uncertain insert replaced", "uncertain insert closed",
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -127,7 +127,7 @@ func TestImplementationPanel(t *testing.T) {
 
 			var rejected int
 			var a *Implementation
-			panel := &Panel{Publisher: pub, Roles: []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"},
+			panel := &Panel{Publish: pub.Publish, Lookup: pub.Lookup, Roles: []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"},
 				Comparison: func(_ context.Context, t flow.Check) (flow.Record, error) {
 					return flow.Record{"url": t.PRURL, "head": t.HeadSHA, "repository": "org/repo", "base": "base"}, nil
 				},
@@ -244,7 +244,7 @@ func TestImplementationPanel(t *testing.T) {
 					return nil
 				})(a.Review)
 				provider := publicationTarget{target.provider, "owner", a}
-				panel.Comparison, panel.Publisher = provider.comparison, provider
+				panel.Comparison, panel.Publish, panel.Lookup = provider.comparison, provider.Publish, provider.Lookup
 			}
 			panel.Roster, err = a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
 			must(t, err)
@@ -316,7 +316,7 @@ func TestImplementationPanel(t *testing.T) {
 				}
 			case "manual review":
 				a = bindPanelStore(h, panel, concurrentManualReview{h.Store}, nil)
-			case "uncertain insert", "uncertain insert retarget":
+			case "uncertain insert", "uncertain insert retarget", "uncertain insert replaced", "uncertain insert closed":
 				a = bindPanelStore(h, panel, uncertainReviewInsert{h.Store, core.ErrFeedbackOutstanding}, nil)
 				h.dispatch(a)
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
@@ -325,14 +325,30 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal("lost reservation acknowledgement allowed retry", len(runs), h.view().Commands, h.view().State.Replies)
 				}
 				h.now = h.now.Add(lease + time.Second)
-				if scenario == "uncertain insert retarget" {
+				if scenario != "uncertain insert" {
 					h.restart()
-					pr.BaseSHA = "new-base"
+					switch scenario {
+					case "uncertain insert retarget":
+						pr.BaseSHA = "new-base"
+					case "uncertain insert replaced":
+						pr.HeadSHA = "B"
+					case "uncertain insert closed":
+						pr.Closed = true
+					}
 					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 					panel.Comparison = func(context.Context, flow.Check) (flow.Record, error) {
 						return flow.Record{"url": pr.URL, "head": pr.HeadSHA, "repository": "org/repo", "base": pr.BaseSHA}, nil
 					}
 					a = bindPanel(h, panel)
+					if scenario != "uncertain insert retarget" {
+						a.Lifecycle = lifecycle.New(h.Store, nil)
+						if err := a.CaptureSCM(h.ctx, "supersede", scm.RecordedObservation(pr, nil)); !errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
+							must(t, err)
+						}
+						if cmds := h.view().Commands; len(cmds) != 1 || !cmds[0].Superseded {
+							t.Fatal("observation did not supersede the uncertain insert")
+						}
+					}
 					must(t, a.retireObsolete(h.ctx))
 					handled, err := (&Host{Coordinator: h.Coordinator}).inspectReceipt(h.ctx, a, h.view())
 					must(t, err)
@@ -342,6 +358,12 @@ func TestImplementationPanel(t *testing.T) {
 					next, err := a.Candidates(h.ctx, h.view(), "retarget")
 					must(t, err)
 					h.observe(next)
+					if pr.Closed {
+						if len(h.view().Commands) != 0 || pub.writes != 0 {
+							t.Fatal("closed PR dispatched review")
+						}
+						return
+					}
 					h.dispatch(a)
 					runs, err = h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 					must(t, err)
