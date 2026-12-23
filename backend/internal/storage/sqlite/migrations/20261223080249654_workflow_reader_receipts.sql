@@ -17,4 +17,4 @@ END;
 -- +goose StatementEnd
 
 -- +goose Down
-DROP TABLE workflow_reader_receipts;
+DROP TABLE IF EXISTS workflow_reader_receipts;

@@ -1,3 +1,5 @@
+import { useSelectedAgent, useArchivedAgents } from "../lib/task-agent-selection";
+import { sessionUiKey } from "../lib/hosts";
 import { useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -245,6 +247,9 @@ export function WorkflowRun({
 	reason?: string;
 	nextAction?: string;
 }) {
+	const key = sessionUiKey(id, hostId);
+	const [, selectAgent] = useSelectedAgent(key);
+	const [, showArchived] = useArchivedAgents(key);
 	const params = { path: { sessionId: id } };
 	const query = useQuery({
 		queryKey: ["workflow-run", hostId, id],
@@ -260,8 +265,7 @@ export function WorkflowRun({
 		},
 	});
 	const run = query.data;
-	if (!run)
-		return <p>{query.isError ? "Run unavailable. Check the session host and reconnect." : reason}</p>;
+	if (!run) return <p>{query.isError ? "Run unavailable. Check the session host and reconnect." : reason}</p>;
 	const groups = new Map<string, Step[]>();
 	for (const s of run.steps) {
 		const group = s.location?.group;
@@ -272,11 +276,17 @@ export function WorkflowRun({
 	}
 	const active =
 		run.steps.find((s) => s.status === "inspection") ?? run.steps.find((s) => s.status === "gate");
-	const busy = run.steps.some((s) => ["claimed", "checking", "pending"].includes(s.status));
+	const busy = run.steps.some((s) => ["claimed", "checking", "pending", "dispatching", "running"].includes(s.status));
 	const waiting = run.waits?.map((w) => waits[w] ?? w.replaceAll("_", " ")).join(" · ");
 	return (
 		<section className="space-y-2 break-words">
 			<h4>Run · {run.outcome === "success" ? "Settled" : run.outcome || "Active"}</h4>
+			{run.workflowRef && (
+				<details>
+					<summary>{run.workflowRef}</summary>
+					{run.selection?.map((setting, index) => <p key={index}>{setting}</p>)}
+				</details>
+			)}
 			{run.outcome === "exhausted" && (
 				<p>Revision limit reached. Review the last draft before starting a new task.</p>
 			)}
@@ -335,7 +345,18 @@ export function WorkflowRun({
 						<div>
 							{labels[step.name] ?? step.name} ·{" "}
 							{step.failed ? "failed" : step.status === "delivered" ? "delivered to queue" : step.status}
-							{step.usage?.costUSD != null && " · $" + step.usage.costUSD}
+							{step.agentSession && (
+								<button
+									type="button"
+									className="ml-2 underline"
+									onClick={() => {
+										showArchived(true);
+										selectAgent(step.agentSession);
+									}}
+								>
+									{step.agentSession}
+								</button>
+							)}
 						</div>
 						{step.target && !group && <p>{target(step.target)}</p>}
 						{step.status === "checking" && (
@@ -377,14 +398,8 @@ export function WorkflowRun({
 									{step.location?.branch && step.received ? step.location.branch + " report · " : ""}Attempt{" "}
 									{step.attempt}
 								</summary>
-								{step.usage && (
-									<p>
-										{step.usage.harness} · {step.usage.model} ·{" "}
-										{step.usage.costUSD == null ? "Cost unavailable" : "$" + step.usage.costUSD + " USD"}
-										{step.usage.inputTokens != null && " · " + step.usage.inputTokens + " input tokens"}
-										{step.usage.outputTokens != null && " · " + step.usage.outputTokens + " output tokens"}
-									</p>
-								)}
+								{step.agentSettings && <p>{step.agentSettings}</p>}
+								{step.agentTurn && <p>Turn {step.agentTurn}</p>}
 								<Documents step={step} />
 								{step.detail && !step.decision && <Report detail={step.detail} />}
 								<p className="text-muted-foreground">

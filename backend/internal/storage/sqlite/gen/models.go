@@ -143,6 +143,14 @@ type AwakeState struct {
 	Document string
 }
 
+type BudgetCharge struct {
+	ID      int64
+	TaskID  sql.NullString
+	GroupID sql.NullString
+	Harness string
+	Amount  float64
+}
+
 type BudgetStoppedAgent struct {
 	SessionID            string
 	RuntimeLaunchID      string
@@ -539,6 +547,14 @@ type Notification struct {
 	ResolvedAt  sql.NullTime
 	DismissedAt sql.NullTime
 	SourceKey   string
+}
+
+type ObsoleteWorkflowGraph struct {
+	Digest string
+}
+
+type ObsoleteWorkflowRoot struct {
+	Root string
 }
 
 type PR struct {
@@ -1383,20 +1399,24 @@ type WorkflowChatOpening struct {
 }
 
 type WorkflowCommand struct {
-	EffectKey   string
-	RunID       string
-	Revision    int64
-	Superseded  bool
-	Path        string
-	Request     []byte
-	RequestHash string
-	Resource    string
-	Final       bool
-	Status      string
-	Generation  int64
-	Expires     int64
-	DecisionID  sql.NullString
-	Receipt     []byte
+	EffectKey    string
+	RunID        string
+	Revision     int64
+	Superseded   bool
+	Path         string
+	Request      []byte
+	RequestHash  string
+	Resource     string
+	Final        bool
+	Status       string
+	Generation   int64
+	Expires      int64
+	DecisionID   sql.NullString
+	Receipt      []byte
+	AgentRequest string
+	ReviewPass   string
+	ResultTurn   string
+	ResultJson   string
 }
 
 type WorkflowHistory struct {
@@ -1447,18 +1467,6 @@ type WorkflowQueueBlock struct {
 	EffectKey string
 	Item      string
 	Revision  int64
-}
-
-type WorkflowReaderReceipt struct {
-	EffectKey    string
-	Binding      string
-	Pass         string
-	Harness      string
-	Model        string
-	Reply        []byte
-	InputTokens  sql.NullInt64
-	OutputTokens sql.NullInt64
-	CostUsd      sql.NullFloat64
 }
 
 type WorkflowRecheck struct {

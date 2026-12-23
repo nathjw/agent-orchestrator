@@ -25,12 +25,12 @@ func TestFreshRoleContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err = p.WithProfiles(map[string]string{"architect": "pinned"}, "")
+		p, err = p.WithAgents(map[string]TaskAgentSettings{"architect": {Model: "pinned"}}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		after, err := Recompile(p.Snapshot(), p.Digest())
-		if err != nil || after.Role("architect").Profile != "pinned" || after.Role("architect").Owner != architect || after.Role("architect").OutputContract() != v.ReaderContracts[0].Output {
+		if err != nil || after.Role("architect").Agent.Model != "pinned" || after.Role("architect").Owner != architect || after.Role("architect").OutputContract() != v.ReaderContracts[0].Output {
 			t.Fatal(err)
 		}
 	}
@@ -154,5 +154,11 @@ steps:
 	x.send(reply(e, r))
 	if !strings.Contains(x.s.Failures[e.Path], "positive line") {
 		t.Fatal("reducer missed invalid finding", x.s.Failures)
+	}
+}
+
+func TestRejectObsoleteAgentGraph(t *testing.T) {
+	if _, err := Recompile(`{"Version":1}`, "obsolete"); err == nil || !strings.Contains(err.Error(), "unsupported workflow reducer") {
+		t.Fatal(err)
 	}
 }

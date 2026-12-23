@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -69,29 +68,6 @@ func TestWorkflowDeferredPlanning(t *testing.T) {
 		t.Fatalf("attempts %d accepted %d", lead.attempts, lead.accepted)
 	}
 }
-func TestWorkflowTruncatedReader(t *testing.T) {
-	h := fixture(t, implementation, false)
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Content-Length", "100")
-		fmt.Fprint(w, `{"choices":[`)
-	}))
-	defer srv.Close()
-	u, _ := url.Parse(srv.URL)
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", u.Port())
-	host := livePlanning(h, "team.specification@1")
-	advanceLive(h, host)
-	h.now = h.now.Add(2 * lease)
-	for range 2 {
-		advanceLive(h, host)
-	}
-	view := h.view()
-	if calls.Load() != 1 || len(view.Commands) != 1 || view.Commands[0].Status != "inspection" {
-		t.Fatalf("calls %d, open commands %d", calls.Load(), len(view.Commands))
-	}
-}
-
 func TestWorkflowAsyncReaderGate(t *testing.T) {
 	h := fixture(t, implementation, false)
 	gate := &dispatch.Gate{}

@@ -354,28 +354,57 @@ INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT sqlc.arg(next_run),ref,artifact,session,path,version,sha,content FROM workflow_pins AS old
 WHERE old.run_id=sqlc.arg(previous_run) AND old.ref NOT LIKE 'input/%';
 
--- name: ReserveWorkflowReader :execrows
-INSERT INTO workflow_reader_receipts(effect_key,binding,pass,harness,model)
-VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING;
-
--- name: WorkflowReader :one
-SELECT * FROM workflow_reader_receipts WHERE effect_key=?;
-
--- name: RecordWorkflowReader :exec
-UPDATE workflow_reader_receipts SET reply=?,input_tokens=?,output_tokens=?,cost_usd=?
-WHERE effect_key=? AND binding=?;
-
--- name: RecoverableWorkflowReader :one
-SELECT c.run_id,c.effect_key,r.snapshot
-FROM workflow_runs r JOIN workflow_commands c ON r.id=c.run_id
-JOIN workflow_reader_receipts a ON c.effect_key=a.effect_key
-WHERE r.root=? AND r.executor='engine' AND a.reply IS NOT NULL
- AND c.status IN ('claimed','checking','inspection') AND c.expires<=?
-ORDER BY r.epoch,c.revision LIMIT 1;
-
 -- name: GetWorkflowRecheck :one
 SELECT * FROM workflow_rechecks WHERE run_id=? AND request_id=?;
 
 -- name: RecordWorkflowRecheck :exec
 INSERT INTO workflow_rechecks(run_id,request_id,effect_key,evidence,actor,requested_at)
 VALUES(?,?,?,?,?,?);
+
+-- name: BindWorkflowAgent :execrows
+UPDATE workflow_commands SET agent_request=?,review_pass=?
+ WHERE effect_key=? AND generation=? AND status='claimed' AND superseded=0 AND agent_request='';
+
+-- name: WorkflowAgentCommand :one
+SELECT * FROM workflow_commands WHERE agent_request=? AND agent_request<>'';
+
+-- name: SubmitWorkflowResult :execrows
+UPDATE workflow_commands SET result_turn=?,result_json=?
+ WHERE effect_key=? AND status IN ('claimed','checking','inspection') AND superseded=0 AND result_turn='';
+
+-- name: SuppressWorkflowWake :exec
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Managed by workflow'
+ WHERE id=? AND phase='pending';
+
+-- name: ObsoleteWorkflowSessions :many
+SELECT id FROM sessions WHERE COALESCE(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots)
+ ORDER BY task_parent_id IS NULL,id;
+
+-- name: ObsoleteWorkflowGroups :many
+SELECT s.id AS task_id,g.id AS group_id
+FROM obsolete_workflow_roots o JOIN sessions s ON s.id=o.root
+JOIN task_group_memberships m ON m.task_id=s.id
+JOIN task_groups g ON g.id=m.group_id AND g.project_id=s.project_id
+WHERE NOT g.retired AND s.kind='worker' AND s.task_parent_id IS NULL;
+
+-- name: ClearObsoleteStops :exec
+DELETE FROM task_group_stops WHERE task_id IN (SELECT root FROM obsolete_workflow_roots);
+
+-- name: ClearObsoleteSessions :exec
+DELETE FROM sessions WHERE COALESCE(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots);
+
+-- name: ClearObsoleteRoots :exec
+DELETE FROM obsolete_workflow_roots;
+
+-- name: ClearOldWorkflowSnapshots :exec
+DELETE FROM workflow_snapshots WHERE digest IN (SELECT digest FROM obsolete_workflow_graphs)
+ AND NOT EXISTS (SELECT 1 FROM workflow_runs WHERE snapshot=workflow_snapshots.digest)
+ AND NOT EXISTS (SELECT 1 FROM workflow_owners WHERE snapshot=workflow_snapshots.digest);
+
+-- name: ClearObsoleteGraphs :exec
+DELETE FROM obsolete_workflow_graphs;
+
+-- name: ResolveUnreservedAgent :execrows
+UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',review_pass=''
+ WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND result_turn=''
+ AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request);

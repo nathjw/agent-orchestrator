@@ -26,7 +26,7 @@ For an isolated trial with one native reviewer, see the [Implementation pilot](.
 #### Create and use a project workflow
 
 1. Select the host and project, then **Edit workflows**. Choose **New**, an example, or a published revision and **Make a copy**. Use a new ID such as `team.build@1`. The number after `@` identifies the immutable version. **Save draft** stores work in progress on that host.
-2. Expand **Steps** to add, edit or move rows. A parallel group joins results in row order. Use the input suggestions to reference earlier outputs. Expand **While running** for event handlers. **Agent presets** configures fresh readers in this definition. The lead keeps the saved task settings.
+2. Expand **Steps** to add, edit or move rows. A parallel group joins results in row order. Use the input suggestions to reference earlier outputs. Expand **While running** for event handlers. **Task agent presets** configures fresh agents in this definition. The lead keeps the saved task settings.
 3. Select **Validate and preview**. Review the changed fields, calls, roles, inputs, actions and lane rule. **YAML** and the rows edit the same document. Validation normalises YAML and discards comments. **Publish** stores a revision without starting a run. For an upgrade, copy the caller and change its call to the new revision.
 4. Select the published revision under the matching task type. Callable-only definitions appear in the call picker. Open **Run** in the session inspector to check the current evidence, attempt and blockers. A request for revision needs notes. If the selected host lacks a revision, return to the original host or explicitly select a replacement.
 
@@ -38,13 +38,13 @@ For an isolated trial with one native reviewer, see the [Implementation pilot](.
 4. Open the Design first example. In **Steps**, check the two analysis branches and the transform that adds their joined artifacts to the original files. Bind the design call to `team.specification@1`. Change the build call to `team.implementation@1`, select `$design.spec` for **plan** and keep the forwarded signals. Use a new revision if this ID is already published.
 5. Set **sourceScope** on this outer workflow. [Choose repository names and literal paths](workflow-roles.md) for the design checkout and review head. Expand **More fields** to add a repository. Preview before publishing. Fix binding errors in the highlighted row or switch to YAML. **Rows** parses an incomplete document without requiring it to pass launch validation. Unsaved versions stay in the selected host and project’s temporary editor cache. Save a draft before leaving for an extended period.
 6. Select the published Design workflow under **Implementation**. Match the primary and enabled supporting reviewers to the preview in order, including harness, model and effort. Direct tasks inherit project reviewers. Queue items use their saved settings. Enable Auto Review to request automatic passes. Publishing alone grants no permissions. Each pass can charge for four readers plus allowed corrections. The initial turn bound excludes later events. Check task and group limits.
-7. Resolve host warnings before starting. A changed pinned profile can leave a queued task pending before it takes a lane. Restore the profile, check the settings and save again. The daemon checks the actual files, provider identity and PR comparison when it has a target.
+7. Resolve host warnings before starting. A changed pinned agent configuration can leave a queued task pending before it takes a lane. Restore the configuration, check the settings and save again. The daemon checks the actual files, provider identity and PR comparison when it has a target.
 
 Choose **Planning** for `ao.planning@1`, the standalone specification or `team.research@1`. Attach UTF-8 documents for research. Research readers need no Git source. The Planning lead supports the existing output choices. A finite document workflow presents its file for acceptance. Accepting a presented result and **Switch to Implementation** remain separate manual actions. Standalone PR Review remains disabled.
 
-See [Define a fresh reader](workflow-roles.md) for a copyable architecture assessor, a reusable caller and a fifth panel reviewer.
+See [Define a task agent role](workflow-roles.md) for a copyable architecture assessor, a reusable caller and a fifth panel reviewer.
 
-Use **Validate and preview** to check reader availability. Fresh roles support tool-free Claude Code on Linux or a trusted loopback service. Fresh roles and the alternate panel require [host configuration and verification](../backend/internal/service/workflow/live.md#reader-profiles-and-review-permissions).
+Use **Validate and preview** to check [task agent availability](../backend/internal/service/workflow/live.md#task-agents-and-review-permissions). Each fresh step starts a separate conversation in the lead’s live workspace with ordinary AO permissions and tools. Check **Run** for the assigned session, turn and result. A branch reports to the workflow. Finishing a turn without submitting a valid result cannot advance the join.
 
 For a project task from the CLI, substitute your project and brief.
 
@@ -145,12 +145,13 @@ Stops, locks, pauses, archive and cost holds block it. Internal approval alone g
 
 | Scope | Where to set it | What counts |
 | --- | --- | --- |
-| Task | **Maximum task cost** at creation or in the inspector | Lead, retained task agents, fresh workflow readers and all review rounds |
+| Task | **Maximum task cost** at creation or in the inspector | Lead, task agents including workflow steps and all review rounds |
 | Group | **Group spend → Group limit (USD)** | Lifetime spend of all current members, including archived tasks |
 
 Choose whole US dollars or **Unlimited**. Only reported USD from enabled agents counts.
 Change what counts under **Host settings → Harnesses → Account**. **Late reports and running calls can exceed the limit.**
 
+- Upgrading preserves reported charges on tasks that switched from experimental Planning to ordinary Implementation. If the upgrade removes an experimental task, its charges remain in the group total. This can make the total higher than the sum of the remaining task rows.
 - Moving a task transfers its full spend. Remove a group limit before moving charged tasks out.
 - At the limit, the daemon stops the affected team or group. Raise or remove the limit and wait for shutdown.
 - For interrupted group work, choose **Allow resumption**. Resume agents explicitly.

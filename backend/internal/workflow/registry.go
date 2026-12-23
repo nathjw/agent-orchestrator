@@ -33,16 +33,15 @@ type Action struct {
 	Final                                                                 bool
 }
 type Role struct {
-	Owner                                                         string `json:",omitempty"`
-	output                                                        *schema
-	review                                                        bool
-	Profile                                                       string `json:",omitempty"`
-	Bindings                                                      map[string]string
-	Version                                                       int
-	Harness, Model, Effort, Instructions, Session, Context, Tools string
-	Inputs                                                        Record
-	Result                                                        string
-	Isolated                                                      bool
+	Owner                                         string `json:",omitempty"`
+	output                                        *schema
+	review                                        bool
+	Agent                                         *TaskAgentSettings `json:",omitempty"`
+	Bindings                                      map[string]string
+	Version                                       int
+	Harness, Model, Effort, Instructions, Session string
+	Inputs                                        Record
+	Result                                        string
 }
 
 // ImplementationRegistry provides versioned schemas, without granting any roles.
@@ -100,7 +99,7 @@ func ImplementationRegistry() Registry {
 // BindLead adds the standard task role using the resolved host identity.
 // Callers must supply a trusted harness, model, effort and instructions.
 func (r Registry) BindLead(lead Role) {
-	lead.Version, lead.Session, lead.Tools = 1, "lead", "checkout"
+	lead.Version, lead.Session = 1, "lead"
 	lead.Inputs = Record{"brief": "Text", "files": "Artifact[]", "plan": "Artifact?"}
 	lead.Result = "Receipt"
 	r.Roles["task.lead"] = lead
@@ -110,7 +109,7 @@ func roleContracts(harness, model string) Registry {
 	r := ImplementationRegistry()
 	role := func(names, result string, ports Record) {
 		for _, name := range strings.Fields(names) {
-			v := Role{Version: 1, Harness: harness, Model: model, Effort: "default", Instructions: name, Session: "fresh", Context: "selected", Tools: "read-only", Inputs: ports, Result: result, Isolated: true}
+			v := Role{Version: 1, Harness: harness, Model: model, Effort: "default", Instructions: name, Session: "fresh", Inputs: ports, Result: result}
 			if strings.HasSuffix(name, "-reviewer") {
 				v.Bindings = map[string]string{}
 				for k := range ports {

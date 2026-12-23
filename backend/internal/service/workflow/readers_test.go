@@ -3,10 +3,6 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,29 +16,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
-
-func testReaders(t *testing.T, reply func(string, assignment) string) {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Messages []struct{ Content string }
-			Tools    any
-		}
-		if r.Header.Get("Idempotency-Key") == "" || json.NewDecoder(r.Body).Decode(&body) != nil || body.Tools != nil || len(body.Messages) != 2 {
-			t.Error("unscoped reader")
-			return
-		}
-		var data assignment
-		if json.Unmarshal([]byte(body.Messages[1].Content), &data) != nil {
-			t.Error("inputs")
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": reply(body.Messages[0].Content, data)}}}})
-	}))
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", u.Port())
-}
 
 func livePlanning(h *harness, ref string) *Host {
 	return provisionPlanning(h, ref, "question", true)
@@ -60,7 +33,7 @@ func provisionPlanning(h *harness, ref, brief string, assign bool) *Host {
 	must(h.T, err)
 	launch.ReserveChatOpening = true
 	launch.Files = []domain.WorkflowInput{{Path: "notes", Content: []byte("source")}}
-	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{Mode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{Mode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: h.dir, ArtifactDir: h.TempDir()}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(h.T, err)
 	h.id.Root = rec.ID
 	must(h.T, h.Store.ProvisionWorkflow(h.ctx, rec.ID, brief, assign))
@@ -71,6 +44,7 @@ func provisionPlanning(h *harness, ref, brief string, assign bool) *Host {
 
 func TestWorkflowResearchReaders(t *testing.T) {
 	h := fixture(t, implementation, false)
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	var support, challenge, writer atomic.Int32
 	testReaders(t, func(prompt string, data assignment) string {
 		if len(data.Source) > 0 || len(data.Files) != 1 {
@@ -97,12 +71,38 @@ func TestWorkflowResearchReaders(t *testing.T) {
 		}
 		return `{"claims":[{"statement":"claim","locator":"p1","source":"` + id + `","stance":"` + stance + `"}],"gaps":[]}`
 	})
-	host := livePlanning(h, "team.research@1")
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == "team.research@1" {
+			d.Ref = "team.mixed@1"
+			d.Source = strings.Replace(d.Source, "team.research@1", d.Ref, 1)
+			d.Presets = []flow.Preset{{Role: "critical-reader", Harness: "codex", Model: "test", Effort: "high", Instructions: "critical-reader"}, {Role: "research-writer", Harness: "opencode-v2", Model: "provider/model", Effort: "default", Instructions: "research-writer"}}
+			_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+			must(t, err)
+		}
+	}
+	host := livePlanning(h, "team.mixed@1")
 	for range 6 {
 		advanceLive(h, host)
 	}
 	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 	must(t, err)
+	sessions := map[string]bool{}
+	harnesses := map[domain.AgentHarness]bool{}
+	for _, step := range view.Steps {
+		if step.AgentSession == "" {
+			continue
+		}
+		rec, found, err := h.Store.GetSession(h.ctx, domain.SessionID(step.AgentSession))
+		must(t, err)
+		if !found || sessions[step.AgentSession] || step.AgentTurn == "" || rec.TaskParentID != h.id.Root || rec.Metadata.WorkspacePath != h.dir {
+			t.Fatal(step)
+		}
+		sessions[step.AgentSession] = true
+		harnesses[rec.Harness] = true
+	}
+	if len(sessions) != 4 || len(harnesses) != 3 {
+		t.Fatal(sessions, harnesses)
+	}
 	if support.Load() != 2 || challenge.Load() != 1 || writer.Load() != 1 || len(view.Blockers) > 0 {
 		t.Fatalf("%+v %d %d %d", view, support.Load(), challenge.Load(), writer.Load())
 	}
@@ -145,9 +145,6 @@ func TestWorkflowDecisionAfterRestart(t *testing.T) {
 func TestWorkflowRestrictedSubmission(t *testing.T) {
 	e := flow.Effect{Name: "general-reviewer", Session: "fresh", Attempt: 1}
 	role := panelPlan(t, flow.SimulationRegistry()).Role(e.Name)
-	if _, err := readerPort(role); err == nil {
-		t.Fatal("simulation profile enabled")
-	}
 	for _, bad := range []string{"looks good", `{"approved":false,"summary":"OK","requiredChanges":[],"suggestions":[]}`, `{"approved":true,"summary":" ","requiredChanges":[],"suggestions":[]}`} {
 		if result := submission(Run{}, e, role, bad); !result.NotAccepted || result.Value != nil {
 			t.Fatal(result)
@@ -284,7 +281,7 @@ func publishedHandlerReader(h *harness) (*Host, domain.PullRequest) {
 	must(t, err)
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})
 	must(t, err)
-	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: h.dir}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(t, err)
 	h.id.Root = rec.ID
 	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "task", false))
@@ -320,11 +317,11 @@ func TestOpenedReaderClosureBeforeHostWake(t *testing.T) {
 	write(false)
 	c := h.claim("specification-writer")
 	write(true)
-	err = a.reserveCheckedReader(h.ctx, c, "")
-	if !errors.Is(err, errReaderPreflight) {
-		t.Fatal("reservation bypassed persisted closure", err)
+	out := a.launchAgent(h.ctx, c, "")
+	if !out.retryUnsent {
+		t.Fatal(out)
 	}
-	must(t, h.finish(h.ctx, c, readerReservationFailure(err)))
+	must(t, h.finish(h.ctx, c, out))
 	advanceLive(h, host)
 	if v := h.view(); len(v.Commands) != 0 || len(v.State.Pending) != 0 {
 		t.Fatal("unsent work retained after host wake", len(v.Commands))

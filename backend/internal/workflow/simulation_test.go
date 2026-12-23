@@ -100,7 +100,7 @@ func TestMalformed(t *testing.T) {
 		func(r *Registry) { r.RequiredSignal = "missing" },
 		func(r *Registry) { r.RequiredAction = "other" },
 		func(r *Registry) { a := r.Actions["ao.merge"]; a.Version++; r.Actions["ao.merge"] = a },
-		func(r *Registry) { a := r.Roles["impact-reader"]; a.Isolated = false; r.Roles["impact-reader"] = a },
+		func(r *Registry) { a := r.Roles["impact-reader"]; a.Session = "lead"; r.Roles["impact-reader"] = a },
 	} {
 		r := SimulationRegistry()
 		mutate(&r)

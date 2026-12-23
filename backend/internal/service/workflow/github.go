@@ -29,7 +29,7 @@ func (p publicationTarget) materials(ctx context.Context, key string, target flo
 	if err != nil {
 		return Materials{}, err
 	}
-	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base, false)
+	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base)
 	if err != nil {
 		return Materials{}, err
 	}
@@ -44,7 +44,7 @@ func diffHeader(ref ports.SCMPRRef, base string) string {
 	return fmt.Sprintf("%s\nhead %s\nbase %s\n", ref.URL, ref.ReviewTargetSHA, base)
 }
 
-func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string, legacy bool) (repository, Pin, string, error) {
+func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (repository, Pin, string, error) {
 	head := ref.ReviewTargetSHA
 	if !commit.MatchString(base) || !commit.MatchString(head) || ref.Repo.Repo == "" {
 		return repository{}, Pin{}, "", errors.New("missing PR repository or full base and head commits")
@@ -66,14 +66,7 @@ func (p publicationTarget) comparison(ctx context.Context, key string, ref ports
 	}
 	header := diffHeader(ref, base) + "merge base " + mergeBase + "\n"
 	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3"}
-	if legacy {
-		// Old passes used Git's rename and submodule defaults. Even an
-		// unchanged comparison can differ if we apply the new flags.
-		header = ref.URL + "\n" + head + "\n"
-		args = append(args, base+"..."+head, "--")
-	} else {
-		args = append(args, "--no-renames", "--ignore-submodules=none", "--submodule=short", mergeBase, head, "--")
-	}
+	args = append(args, "--no-renames", "--ignore-submodules=none", "--submodule=short", mergeBase, head, "--")
 	diff, err := repo.objects(ctx, maxContext-len(header), args...)
 	if err != nil {
 		return repository{}, Pin{}, "", fmt.Errorf("review diff for %s: %w", ref.Repo.Repo, err)
@@ -84,7 +77,7 @@ func (p publicationTarget) comparison(ctx context.Context, key string, ref ports
 	return repo, Pin{Session: p.owner.Run.Root, Artifact: key, Version: 1, Content: append([]byte(header), diff...), internal: true}, mergeBase, nil
 }
 
-// Check the provider immediately before a new inference. Recovery of an
+// Check the provider immediately before a new assignment. Recovery of an
 // already dispatched reader remains lookup-only, even on a retired head.
 func (p publicationTarget) checkReader(ctx context.Context, run domain.ReviewRun, e flow.Effect) error {
 	ref, ok := e.Inputs["diff"].(flow.Ref)
@@ -102,26 +95,7 @@ func (p publicationTarget) checkReader(ctx context.Context, run domain.ReviewRun
 	if bytes.HasPrefix(b, []byte(diffHeader(target, base))) {
 		return nil
 	}
-	if !legacyDiff(target, b) {
-		return errComparisonChanged
-	}
-	// Legacy pins omit the base. Rebuild the original comparison before
-	// every new inference, even for roles without a source grant.
-	repo, err := p.verifyComparison(ctx, run.ID, target, base, ref.ID, b)
-	if err != nil || e.Inputs["source"] == nil {
-		return err
-	}
-	head, ok := e.Inputs["head"].(flow.Ref)
-	if !ok || head.Kind != "Head" || head.ID != flow.Identity(run.ID, run.PRURL, run.TargetSHA) {
-		return ErrStale
-	}
-	source, ok := e.Inputs["source"].(flow.Ref)
-	if !ok || source.Kind != "Snapshot" || source.ID != run.TargetSHA || len(p.owner.Plan.ReviewSource().Required) != 0 {
-		return ErrStale
-	}
-	key := legacyReviewKey(run.ID, ref.ID, run.TargetSHA)
-	_, err = p.owner.legacyPin(ctx, key, run.TargetSHA, func() (repository, error) { return repo, nil })
-	return err
+	return errComparisonChanged
 }
 
 // Retargeting can change the three-dot diff without changing the head.
@@ -141,22 +115,13 @@ func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewR
 	return ref, pinned, nil
 }
 
-func legacyDiff(ref ports.SCMPRRef, pinned []byte) bool {
-	return bytes.HasPrefix(pinned, []byte(ref.URL+"\n"+ref.ReviewTargetSHA+"\n"))
-}
-
 func (p publicationTarget) verifyComparison(ctx context.Context, pass string, ref ports.SCMPRRef, base, diffID string, pinned []byte) (repository, error) {
-	legacy := legacyDiff(ref, pinned)
-	repo, diff, _, err := p.comparison(ctx, pass, ref, base, legacy)
+
+	repo, diff, _, err := p.comparison(ctx, pass, ref, base)
 	if err != nil {
 		return repository{}, err
 	}
 	if !bytes.Equal(pinned, diff.Content) || diff.Ref().ID != diffID {
-		if legacy {
-			// A pre-upgrade POST may already have succeeded. A mismatch
-			// cannot release its publication barrier for a replacement.
-			return repository{}, errors.New("cannot verify the original legacy review comparison")
-		}
 		return repository{}, errComparisonChanged
 	}
 	return repo, nil
@@ -257,10 +222,10 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 		return ReaderReceipt{Key: e.Key, Pass: pass, Role: e.Name, Attempt: e.Attempt, Report: out.Value.(flow.Record)}, nil
 	}
 	panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
-		return receipt(pass, c.Effect, a.read(ctx, c, pass))
+		return receipt(pass, c.Effect, a.launchAgent(ctx, c, pass))
 	}
 	panel.LookupReader = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
-		return receipt(pass, e, a.lookupReader(ctx, e, pass))
+		return receipt(pass, e, a.agentResult(ctx, e, pass))
 	}
 	if !panel.valid(a.Plan) {
 		return errors.New("match the enabled primary and supporting reviewer settings to the pinned panel order")

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const ReducerVersion = 1
+const ReducerVersion = 2
 
 // Snapshot pins only reachable documents, and the host registry used to
 // validate them. Recompile from this snapshot, never from a floating catalogue.
@@ -303,7 +303,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			role.review = role.output.same(b.contracts.known["ReviewResult"])
 			n.review = role.review
 			b.Registry.Roles[n.name] = role
-			if !role.Isolated || role.Tools != "read-only" || role.Context != "selected" || !modelSafe(n.result) {
+			if !modelSafe(n.result) {
 				b.fail(path, "unsafe reader or result")
 			}
 		case "lead":

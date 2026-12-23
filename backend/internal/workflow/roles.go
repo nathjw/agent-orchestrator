@@ -6,8 +6,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// A declaration supplies data contracts and inference settings only. The
-// daemon owns the session, tool ceiling, access policy and profile binding.
+// A declaration supplies data contracts and agent settings only. The
+// daemon owns the session, access policy and account binding.
 func (c *compiler) declareReaders(s *schemas, id string) {
 	raw, ok := s.Fields["roles"]
 	if !ok {
@@ -32,7 +32,7 @@ func (c *compiler) declareReaders(s *schemas, id string) {
 			}
 			return v
 		}
-		r := Role{Version: 1, Owner: id, Profile: old.Profile, Session: "fresh", Tools: "read-only", Context: "selected", Isolated: true,
+		r := Role{Version: 1, Owner: id, Agent: old.Agent, Session: "fresh",
 			Harness: field("harness", 80), Model: field("model", 256), Effort: field("effort", 80), Instructions: field("instructions", 8192),
 			Inputs: s.object(path+".inputs", m["inputs"]), Result: field("returns", 100)}
 		if !domain.AgentHarness(r.Harness).IsKnown() {
@@ -51,3 +51,5 @@ func (c *compiler) declareReaders(s *schemas, id string) {
 		c.Registry.Roles[name] = r
 	}
 }
+
+type TaskAgentSettings struct{ Model, Effort, AccountID string }

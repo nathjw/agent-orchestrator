@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -97,13 +96,13 @@ func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
 		"clean", "objections", "performance", "performance altered", "performance stale", "performance overflow",
 		"performance end rejected", "performance end insufficient", "performance end exhausted",
-		"replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
-		"policy before reservation", "policy after reservation",
+		"replaced", "unchanged comparison",
+
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
-		"wrong attempt", "roster changed", "slow reader", "unrelated signal", "reader restart", "durable reader restart",
+		"wrong attempt", "roster changed", "slow reader", "unrelated signal", "reader restart",
 		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
@@ -190,8 +189,6 @@ func TestImplementationPanel(t *testing.T) {
 					<-release
 					return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
 				})
-				t.Setenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE", "")
-				t.Setenv("AO_WORKFLOW_CLAUDE_CODE_PORT", os.Getenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT"))
 			}
 			reg := flow.SimulationRegistry()
 			if queued {
@@ -201,10 +198,7 @@ func TestImplementationPanel(t *testing.T) {
 				v := reg.Roles[role]
 				v.Harness = string(domain.ReviewerClaudeCode)
 				if scenario == "unrelated signal" {
-					v.Profile = flow.Identity(v.Harness, os.Getenv("AO_WORKFLOW_CLAUDE_CODE_PORT"))
-				}
-				if scenario == "durable reader restart" {
-					v.Profile = "test-profile"
+					v.Agent = &flow.TaskAgentSettings{}
 				}
 				reg.Roles[role] = v
 			}
@@ -369,7 +363,7 @@ func TestImplementationPanel(t *testing.T) {
 				defer cancel()
 				defer close(release)
 				panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
-					out := a.read(ctx, c, pass)
+					out := a.launchAgent(ctx, c, pass)
 					if out.Failure != "" {
 						return ReaderReceipt{}, &readerFailure{out}
 					}
@@ -421,9 +415,6 @@ func TestImplementationPanel(t *testing.T) {
 				t.Fatal("missing review pass")
 				return ""
 			}
-			retireAtReservation := scenario == "retired before reservation" || scenario == "retired after reservation"
-			refreshPolicy := scenario == "policy before reservation" || scenario == "policy after reservation"
-			reserved := scenario == "retired after reservation" || scenario == "policy after reservation"
 			order := []int{3, 1, 0, 2}
 			if performance {
 				order = []int{3, 1, 0, 2, 4}
@@ -432,78 +423,16 @@ func TestImplementationPanel(t *testing.T) {
 				if pub.writes != 0 {
 					t.Fatal("partial publication")
 				}
-				if i == len(order)-1 && (replaced || retireAtReservation || refreshPolicy) {
-					claim := pending[k]
-					var pass string
-					if retireAtReservation || refreshPolicy {
-						pass = reviewPass()
-						_, err := a.check(h.ctx, claim)
-						must(t, err)
-						if reserved {
-							must(t, a.reserveCheckedReader(h.ctx, claim, pass))
-						}
-					}
-					if refreshPolicy {
-						h.observe(Observation{Source: "policy", NextPolicy: claim.Policy + 1})
-					} else {
-						pr.HeadSHA = "B"
-						must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-						h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
-					}
-					if retireAtReservation || refreshPolicy {
-						err := a.reserveCheckedReader(h.ctx, claim, pass)
-						if err == nil {
-							t.Fatal("reserved stale reader")
-						}
-						out := readerReservationFailure(err)
-						must(t, h.finish(h.ctx, claim, out))
-						if retireAtReservation && !reserved {
-							if out.Unknown || len(h.view().Commands) != 0 {
-								t.Fatal("unsent reader left unresolved", out)
-							}
-							continue
-						}
-						next, ok, err := h.Coordinator.claim(h.ctx, h.id, a)
-						must(t, err)
-						if !ok || next.Effect.Key != claim.Effect.Key || next.Generation != claim.Generation+1 {
-							t.Fatal("expected the same reader on the next claim")
-						}
-						if refreshPolicy && next.Policy != claim.Policy+1 {
-							t.Fatal("reader did not pick up the updated policy")
-						}
-						if reserved {
-							if !out.Unknown || !next.Reconcile {
-								t.Fatal("reserved exchange must remain lookup-only", out)
-							}
-							return
-						}
-						if out.Unknown || next.Reconcile {
-							t.Fatal("unsent reader not readmitted under new policy", out)
-						}
-						must(t, a.reserveReader(h.ctx, next, pass))
-						return
-					}
+				if i == len(order)-1 && replaced {
+					pr.HeadSHA = "B"
+					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+					h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
 				}
-				if (scenario == "reader restart" || scenario == "durable reader restart") && i == 3 {
+				if (scenario == "reader restart") && i == 3 {
 					claim := pending[k]
 					r := a.Execute(h.ctx, claim)
 					pass := reviewPass()
 					recovered = ReaderReceipt{Key: claim.Effect.Key, Pass: pass, Role: claim.Effect.Name, Attempt: claim.Effect.Attempt, Report: r.Value.(flow.Record)}
-					if scenario == "durable reader restart" {
-						must(t, a.reserveReader(h.ctx, claim, pass))
-						payload, err := json.Marshal(r.Value)
-						must(t, err)
-						if out := a.acceptReader(h.ctx, claim.Effect, pass, readerReply{Payload: string(payload)}, readerUsage{}); out.Failure != "" {
-							t.Fatal(out)
-						}
-						if !a.lookupReader(h.ctx, claim.Effect, pass+"other").Unknown {
-							t.Fatal("accepted wrong pass")
-						}
-						panel.LookupReader = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
-							t.Fatal("lost durable result")
-							return ReaderReceipt{}, nil
-						}
-					}
 					h.restart()
 					h.now = h.now.Add(lease + time.Second)
 					a = bindPanel(h, panel)
@@ -533,7 +462,7 @@ func TestImplementationPanel(t *testing.T) {
 				must(t, err)
 				return
 			}
-			if replaced || retireAtReservation {
+			if replaced {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				must(t, a.Review.RetireWorkflowPass(h.ctx, h.id.Root, runs[0].ID))
@@ -543,7 +472,7 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal(next.Decision)
 				}
 			}
-			if replaced || retireAtReservation || scenario == "wrong attempt" {
+			if replaced || scenario == "wrong attempt" {
 				if pub.writes != 0 || len(h.view().State.Pending) != 0 {
 					t.Fatal("stale report advanced")
 				}

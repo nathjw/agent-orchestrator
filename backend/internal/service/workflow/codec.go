@@ -164,7 +164,7 @@ func readPin(ctx context.Context, q *gen.Queries, id, ref string) ([]byte, error
 	if err != nil {
 		return nil, fmt.Errorf("artifact %s: %w", ref, err)
 	}
-	if hash(pin.Content) != pin.Sha || (!strings.HasPrefix(ref, "legacy-design/") && !strings.HasPrefix(ref, "legacy-review/") && !strings.HasSuffix(ref, "/"+pin.Sha)) {
+	if hash(pin.Content) != pin.Sha || !strings.HasSuffix(ref, "/"+pin.Sha) {
 		return nil, fmt.Errorf("damaged artifact %s", ref)
 	}
 	return pin.Content, nil

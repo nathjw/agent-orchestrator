@@ -12,7 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 )
 
 // The digest in a submitted settings object is never trusted. Resolve again
@@ -270,15 +269,11 @@ func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any,
 	return refs, nil
 }
 
-func (s *Store) RecoverableWorkflowReader(ctx context.Context, root domain.SessionID, now int64) (gen.RecoverableWorkflowReaderRow, error) {
-	return s.qr.RecoverableWorkflowReader(ctx, gen.RecoverableWorkflowReaderParams{Root: string(root), Expires: now})
-}
-
 // Recheck the approved snapshot before occupying a lane. Never replace
 // the selection with a fresh binding when the host configuration changed.
 func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) error {
 	cfg := i.Settings
-	if cfg.WorkflowRef == "" || cfg.WorkflowRef == domain.ImplementationWorkflow {
+	if cfg.WorkflowRef == "" {
 		return nil
 	}
 	raw, err := s.WorkflowGraph(ctx, cfg.WorkflowSnapshot)
@@ -292,5 +287,10 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 	if err = s.workflowAccess(ctx, i.ProjectID, p, &workflow.ReviewerSelection{Reviewers: append([]domain.ReviewerConfig{cfg.Reviewer}, cfg.AdditionalReviewers...)}); err != nil {
 		return err
 	}
-	return workflowprofile.Recheck(ctx, p)
+	for _, agent := range p.Readers() {
+		if err := s.CheckPinnedAgent(ctx, i.ProjectID, p.Role(agent.Role)); err != nil {
+			return fmt.Errorf("%s: %w", agent.Role, err)
+		}
+	}
+	return s.CheckWorkflowAgents(ctx, p)
 }

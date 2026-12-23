@@ -236,6 +236,9 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 			if !owned {
 				return fmt.Errorf("only this task's agents or its orchestrator may manage the session")
 			}
+			if in.Method == http.MethodPost && tail == "workflow/agent" && target.ID == actor.ID && actor.TaskParentID != "" {
+				return nil
+			}
 			if in.Method == http.MethodPost && tail == "workflow/deliver" {
 				return nil // service validates planning roots, references and execution fences; never accepts completion
 			}

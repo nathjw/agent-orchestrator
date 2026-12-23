@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -281,6 +282,44 @@ func rejectPanelInput(c Claim, err error) Result {
 	return Result{Unknown: c.Reconcile, Failure: err.Error()}
 }
 
+// Coordination can resume before the host has observed a changed review
+// target. Check the durable pass, consent and PR in the assignment transaction.
+func checkPanelAssignment(ctx context.Context, q *gen.Queries, root domain.SessionID, pass string, fact flow.Fact, e flow.Effect) error {
+	if fact.Name != "ao.reviewTarget" || !strings.HasPrefix(pass, core.WorkflowPrefix) {
+		return errRevoked
+	}
+	run, err := q.GetReviewRun(ctx, pass)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errRevoked
+	}
+	if err != nil {
+		return err
+	}
+	head, ok := e.Inputs["head"].(flow.Ref)
+	if run.SessionID != root || run.ParentRunID != "" || run.Status != domain.ReviewRunRunning ||
+		run.PRURL != fact.Check.PRURL || run.TargetSha != fact.Check.HeadSHA ||
+		!ok || head.Kind != "Head" || head.ID != flow.Identity(pass, run.PRURL, run.TargetSha) {
+		return errRevoked
+	}
+	worker, err := q.GetSession(ctx, root)
+	if err != nil {
+		return err
+	}
+	if !worker.AutoReviewEnabled || worker.IsTerminated {
+		return errRevoked
+	}
+	prs, err := q.ListPRsBySession(ctx, root)
+	if err != nil {
+		return err
+	}
+	for _, pr := range prs {
+		if pr.URL == run.PRURL && pr.HeadSha == run.TargetSha && pr.IsDraft == 0 && pr.IsClosed == 0 && pr.IsMerged == 0 {
+			return nil
+		}
+	}
+	return errRevoked
+}
+
 func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result {
 	e, p := c.Effect, a.Panel
 	if !p.valid(a.Plan) || a.Review == nil || b.fact.Name != "ao.reviewTarget" {
@@ -300,7 +339,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	}
 	if e.Session == "fresh" {
 		// A sibling may already have ended this pass. Its failure cannot
-		// settle the reader's own request or authorize another inference.
+		// settle the reader's own request or authorize another turn.
 		if run.Status != domain.ReviewRunRunning && !(c.Reconcile && run.Status == domain.ReviewRunFailed) {
 			return rejectPanelInput(c, ErrStale)
 		}

@@ -24,14 +24,21 @@ import (
 )
 
 var (
+	// ErrAssignmentRevoked is definitive loss of ownership or evidence.
+	// A pause, hold or inconclusive read is never a revocation.
+	ErrAssignmentRevoked = errors.New("workflow assignment revoked")
 	// ErrDeliveryDeferred leaves work queued while a recipient cannot take input.
 	ErrDeliveryDeferred = errors.New("recipient cannot safely accept input yet")
 	// ErrDeliveryUncertain preserves an unproven provider acceptance boundary.
 	ErrDeliveryUncertain = errors.New("provider acceptance is uncertain")
 )
 
+// MaxSpawnPromptBytes bounds the ordinary task-agent launch prompt.
+const MaxSpawnPromptBytes = 100 << 10
+
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
+	workflowAgent bool
 	// ProducerMetadata is internal-only; public DTOs cannot supply provenance.
 	ProducerMetadata   *domain.MessageMetadata `json:"-"`
 	Purpose            domain.MessagePurpose   `json:"purpose,omitzero"`
@@ -160,6 +167,7 @@ type InputGate interface {
 
 // Deps supplies existing session/controller boundaries and the recovery clock.
 type Deps struct {
+	AdmitWorkflowAgent  func(context.Context, domain.CoordinationWork) error
 	PauseBoundary       func(context.Context, domain.SessionID, func() error) error
 	PauseNotice         func(context.Context, domain.CooperativePause) error
 	Store               Store
@@ -206,7 +214,18 @@ func New(d Deps) *Service {
 
 // Submit reserves the callback first. A fast child can finish while this call
 // is still returning and its durable outcome remains observable.
+func (s *Service) SubmitWorkflowAgent(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if input.Spawn == nil || input.Spawn.TaskParentID != input.CallerSessionID || !strings.HasPrefix(input.RequestID, "wf-agent-") {
+		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+	}
+	input.workflowAgent = true
+	return s.submit(ctx, input, false)
+}
+
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if strings.HasPrefix(input.RequestID, "wf-agent-") {
+		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+	}
 	if input.Operation == "spawn" && input.Spawn != nil && input.Spawn.WorkflowRef != "" {
 		spec := *input.Spawn
 		spec.DeferInitialPrompt = true
@@ -285,7 +304,7 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 	}
 	limit := 4096
 	if input.Operation == "spawn" {
-		limit = 102400
+		limit = MaxSpawnPromptBytes
 		// The queue accepts a 100 KiB human brief, then adds its saved workflow
 		// and attachment references. Reserve bounded space for that daemon-owned
 		// context without increasing the public spawn/message limits.
@@ -339,8 +358,10 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 	if err != nil {
 		return domain.CoordinationWork{}, err
 	}
-	if err := s.requireNativeProtocol(ctx, caller); err != nil {
-		return domain.CoordinationWork{}, err
+	if !input.workflowAgent {
+		if err := s.requireNativeProtocol(ctx, caller); err != nil {
+			return domain.CoordinationWork{}, err
+		}
 	}
 	var recipient *domain.MessageIdentity
 	if input.TargetSessionID != "" {
@@ -392,7 +413,11 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 		metadata.Intent = domain.MessageIntentTaskStartRequest
 	}
 	metadata.Recipient = recipient
-	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{MessageMetadata: metadata, ID: input.RequestID,
+	wake := ""
+	if input.workflowAgent {
+		wake = "unavailable"
+	}
+	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{WakeState: wake, MessageMetadata: metadata, ID: input.RequestID,
 		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
 		RequestHash: fingerprint, PayloadJSON: string(payload), CreatedAt: s.d.Now().UTC()})
 	if err != nil {
@@ -547,6 +572,39 @@ func (s *Service) RunOnce(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+func workflowAgent(w domain.CoordinationWork) bool {
+	return w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-")
+}
+
+// Admission gates new delivery, never receipt recovery. Chat commits the
+// client message with the turn, so a missing message after restart proves
+// that a revoked Chat dispatch did not reach the provider.
+func (s *Service) admitAgent(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+	if !workflowAgent(w) || (w.Phase != "pending" && w.Phase != "dispatching") {
+		return true, nil
+	}
+	if w.Phase == "dispatching" {
+		if found, err := s.observeChat(ctx, w); err != nil || found {
+			return false, err
+		}
+	}
+	if s.d.AdmitWorkflowAgent == nil {
+		return false, nil
+	}
+	err := s.d.AdmitWorkflowAgent(ctx, w)
+	switch {
+	case errors.Is(err, ErrAssignmentRevoked):
+		if w.Phase == "dispatching" && w.TargetMode != domain.SessionModeChat {
+			return false, s.finish(ctx, w, "delivery_unknown", "", "Assignment revoked after an uncertain delivery")
+		}
+		return false, s.finish(ctx, w, "cancelled", "", "Workflow assignment revoked before delivery")
+	case errors.Is(err, ErrDeliveryDeferred):
+		return false, nil
+	default:
+		return err == nil, err
+	}
+}
+
 // Process advances one request through existing session and delivery boundaries.
 func (s *Service) Process(ctx context.Context, id string) error {
 	return s.process(ctx, id, nil, false)
@@ -587,6 +645,9 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			}
 			return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, "", "Queue state notice superseded before delivery", s.d.Now().UTC())
 		}
+	}
+	if admitted, err := s.admitAgent(ctx, w); err != nil || !admitted {
+		return err
 	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
@@ -695,6 +756,7 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return domain.ErrCoordinationRequestConflict
 		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
+		cfg.PinNewSessionAccount = workflowAgent(w)
 		if s.d.HoldWork != nil {
 			held, err := s.d.HoldWork(ctx, w)
 			if err != nil || held {
@@ -748,6 +810,9 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		return nil
 	}
 	defer s.targetFlight.Delete(w.TargetSessionID)
+	if admitted, err := s.admitAgent(ctx, w); err != nil || !admitted {
+		return err
+	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
 		if err != nil || held {

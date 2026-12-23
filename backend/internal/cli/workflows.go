@@ -15,7 +15,7 @@ import (
 func newWorkflowsCommand(c *commandContext) *cobra.Command {
 	var project, ref, base, file, presets string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide|recheck [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide|recheck|inputs|submit [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) < 1 || len(args) > 2 {
 			return usageError{fmt.Errorf("provide an operation and optional session")}
 		}
@@ -31,7 +31,32 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 			return os.ReadFile(file)
 		}
 		var err error
-		if op == "run" || op == "decide" || op == "recheck" {
+		if op == "inputs" || op == "submit" {
+			id := os.Getenv("AO_SESSION_ID")
+			if len(args) != 1 || id == "" {
+				return usageError{fmt.Errorf("run inside the assigned task agent")}
+			}
+			body := map[string]string{}
+			if op == "submit" {
+				b, e := read()
+				if e != nil || len(b) > 256<<10 || !json.Valid(b) {
+					return usageError{fmt.Errorf("provide a single JSON object up to 256 KiB with --file")}
+				}
+				body["result"] = string(b)
+			}
+			var out struct {
+				Inputs   string `json:"inputs"`
+				Accepted bool   `json:"accepted"`
+			}
+			if err := c.postJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/workflow/agent", body, &out); err != nil {
+				return err
+			}
+			if op == "inputs" {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), out.Inputs)
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]bool{"accepted": out.Accepted})
+		} else if op == "run" || op == "decide" || op == "recheck" {
 			if len(args) != 2 {
 				return usageError{fmt.Errorf("provide the session ID")}
 			}

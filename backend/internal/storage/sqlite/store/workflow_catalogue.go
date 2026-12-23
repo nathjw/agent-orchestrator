@@ -2,16 +2,17 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 )
 
 func (s *Store) WorkflowDefinitions(ctx context.Context, id domain.ProjectID) ([]flow.Definition, error) {
@@ -79,7 +80,23 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		if op != "draft" {
 			v, err := flow.InspectWithChecks(d, docs, base, func(p flow.Plan) error { return s.workflowAccess(ctx, id, p, review) })
 			if err == nil {
-				workflowprofile.Preview(ctx, &v)
+				for i, agent := range v.Readers {
+					cfg, e := s.resolveAgent(ctx, id, flow.Role{Harness: agent.Harness, Model: agent.Model, Effort: agent.Effort})
+					if e != nil {
+						v.Issues = append(v.Issues, agent.Role+": "+e.Error())
+						continue
+					}
+					if cfg.Model != "" {
+						v.Readers[i].Model = cfg.Model
+					}
+					if cfg.Effort != "" {
+						v.Readers[i].Effort = cfg.Effort
+					}
+					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
+				}
+				if len(v.PanelRoles) > 0 && os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") == "" {
+					v.Issues = append(v.Issues, "reviewers: configure the GitHub publication identity")
+				}
 			}
 			return v, err
 		}
@@ -110,9 +127,6 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 }
 
 func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
-	if selection.Ref == domain.ImplementationWorkflow && selection.Task.WithDefault() == domain.TaskImplementation {
-		return flow.ResolveImplementation(selection.Ref, selection.Harness, selection.Model, selection.Effort, selection.Permissions, selection.Queued, selection.Merge)
-	}
 	docs, err := s.WorkflowDefinitions(ctx, id)
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
@@ -130,7 +144,22 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 			return domain.WorkflowLaunch{}, err
 		}
 	}
-	bound, err := workflowprofile.Bind(ctx, plan)
+	agents := map[string]flow.TaskAgentSettings{}
+	for _, preset := range plan.Readers() {
+		cfg, err := s.resolveAgent(ctx, id, plan.Role(preset.Role))
+		if err != nil {
+			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", preset.Role, err)
+		}
+		agents[preset.Role] = cfg
+	}
+	primary := ""
+	if len(plan.PanelRoles()) > 0 {
+		primary = os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY")
+		if primary == "" {
+			return domain.WorkflowLaunch{}, errors.New("configure the GitHub publication identity")
+		}
+	}
+	bound, err := plan.WithAgents(agents, primary)
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
@@ -207,4 +236,135 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 		members = append(members, domain.TaskReviewer{Harness: v.Harness, AgentConfig: v.AgentConfig})
 	}
 	return p.CheckReviewers(members)
+}
+
+type WorkflowAgentResolver func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error)
+
+func (s *Store) SetWorkflowAgentResolver(resolve WorkflowAgentResolver) { s.workflowAgent = resolve }
+func (s *Store) resolveAgent(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+	if s.workflowAgent == nil {
+		return flow.TaskAgentSettings{}, errors.New("task agent catalogue unavailable")
+	}
+	return s.workflowAgent(ctx, id, r)
+}
+
+func (s *Store) CheckPinnedAgent(ctx context.Context, id domain.ProjectID, r flow.Role) error {
+	if r.Agent == nil {
+		return errors.New("missing pinned task agent settings")
+	}
+	r.Model, r.Effort = r.Agent.Model, r.Agent.Effort
+	cfg, err := s.resolveAgent(ctx, id, r)
+	if err != nil {
+		return err
+	}
+	if cfg != *r.Agent {
+		return fmt.Errorf("restore the approved model, effort and account for %s", r.Harness)
+	}
+	return nil
+}
+
+func (s *Store) CheckWorkflowAgents(ctx context.Context, p flow.Plan) error {
+	if len(p.PanelRoles()) > 0 && (p.Primary() == "" || os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary()) {
+		return errors.New("restore the approved GitHub primary")
+	}
+	for _, agent := range p.Readers() {
+		r := p.Role(agent.Role)
+		if r.Agent == nil {
+			return fmt.Errorf("missing task agent settings for %s", agent.Role)
+		}
+	}
+	return nil
+}
+
+// Called before the daemon starts recovery. A failed stop leaves the entire
+// set owned and fenced for the next startup, including already stopped peers.
+func (s *Store) DeleteObsoleteWorkflows(ctx context.Context, stop func(context.Context, domain.SessionID) error) error {
+	ids, err := s.qr.ObsoleteWorkflowSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// Background recovery cannot finish an interrupted operation until
+		// startup returns. Use its validated identity only for teardown of
+		// this fenced root and its children. Never resume the command.
+		root, err := s.taskRoot(ctx, id)
+		if err != nil {
+			return err
+		}
+		stopCtx := ctx
+		op, err := s.qr.GetActiveTaskOperation(ctx, string(root))
+		if err == nil {
+			stopCtx, err = s.TaskOperationContext(ctx, op.ID)
+			if err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := stop(stopCtx, id); err != nil {
+			return fmt.Errorf("confirm obsolete workflow shutdown for %s: %w", id, err)
+		}
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTxDB(ctx, "remove obsolete workflow state", func(q *gen.Queries, tx gen.DBTX) error {
+		if err := retainObsoleteGroupCharges(ctx, q, tx); err != nil {
+			return err
+		}
+		// Preserve account totals and session ID floors before the ordinary
+		// cascades. Never let a late callback target a recycled session ID.
+		for _, id := range ids {
+			if err := foldDeletedSessionAccountUsage(ctx, q, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO session_num_floors(id_prefix,max_num)
+ SELECT COALESCE(project_id,?),num FROM sessions WHERE id=?
+ ON CONFLICT(id_prefix) DO UPDATE SET max_num=MAX(max_num,excluded.max_num)`, standaloneSessionIDPrefix, id); err != nil {
+				return err
+			}
+			for _, stmt := range []string{
+				`UPDATE conversation_branches SET parent_branch_id=NULL,fork_after_turn_id=NULL,replaced_turn_id=NULL WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id=?)`,
+				`UPDATE conversation_turns SET retry_of_turn_id=NULL WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id=?)`,
+				`DELETE FROM change_log WHERE session_id=?`,
+			} {
+				if _, err := tx.ExecContext(ctx, stmt, id); err != nil {
+					return err
+				}
+			}
+		}
+
+		if err := q.ClearObsoleteStops(ctx); err != nil {
+			return err
+		}
+		if err := q.ClearObsoleteSessions(ctx); err != nil {
+			return err
+		}
+		if err := q.ClearObsoleteRoots(ctx); err != nil {
+			return err
+		}
+		if err := q.ClearOldWorkflowSnapshots(ctx); err != nil {
+			return err
+		}
+		return q.ClearObsoleteGraphs(ctx)
+	})
+}
+
+// Transfer the same readings the group counted while these members existed.
+// The transaction deletes the source sessions and the fence together with
+// this write, so an interrupted startup cannot charge the group twice.
+func retainObsoleteGroupCharges(ctx context.Context, q *gen.Queries, tx gen.DBTX) error {
+	members, err := q.ObsoleteWorkflowGroups(ctx)
+	if err != nil || len(members) == 0 {
+		return err
+	}
+	groups := make(map[domain.SessionID]string, len(members))
+	roots := make([]domain.SessionID, 0, len(members))
+	for _, m := range members {
+		roots = append(roots, m.TaskID)
+		groups[m.TaskID] = m.GroupID
+	}
+	return forEachTaskCharge(ctx, q, roots, func(root domain.SessionID, harness string, amount float64) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO budget_charges(group_id,harness,amount) VALUES(?,?,?)`, groups[root], harness, amount)
+		return err
+	})
 }

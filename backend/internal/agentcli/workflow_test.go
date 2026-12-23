@@ -51,6 +51,10 @@ func TestWorkflowScopedTransportAuthorization(t *testing.T) {
 			}{
 				{"own read", "lead", "lead", "GET", "workflow", true},
 				{"project read", "lead", "unrelated", "GET", "workflow", true},
+				{"assigned agent", "child", "child", "POST", "workflow/agent", true},
+				{"other agent", "child", "sibling", "POST", "workflow/agent", false},
+				{"lead cannot submit", "lead", "child", "POST", "workflow/agent", false},
+				{"root cannot submit", "lead", "lead", "POST", "workflow/agent", false},
 				{"own delivery", "lead", "lead", "POST", "workflow/deliver", true},
 				{"orchestrator delivery", "orchestrator", "lead", "POST", "workflow/deliver", true},
 				{"foreign read", "lead", "foreign", "GET", "workflow", false},

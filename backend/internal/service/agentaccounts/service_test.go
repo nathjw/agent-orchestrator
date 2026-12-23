@@ -579,8 +579,24 @@ func TestAnAPIKeyCLILoginStillLaunchesAsTheDefault(t *testing.T) {
 	if len(views) != 1 || views[0].SignedIn || !views[0].LoggedIn {
 		t.Fatalf("API-key CLI login view = %+v, want logged in without a subscription", views)
 	}
-	if err := svc.BindSession(ctx, "s1", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s1"] != "device-claude" {
+	if err := svc.BindSession(ctx, "ordinary", domain.HarnessClaudeCode, ""); err != nil || store.bindings["ordinary"] != "device-claude" {
+		t.Fatal("ordinary default login failed", err)
+	}
+	pin, err := svc.NewSessionAccountID(ctx, domain.HarnessClaudeCode)
+	if err != nil || pin != "device-claude" {
+		t.Fatal(pin, err)
+	}
+	if err := svc.ValidateAccount(ctx, domain.HarnessClaudeCode, pin); err == nil {
+		t.Fatal("API key became a switchable account")
+	}
+	if err := svc.BindNewSession(ctx, "changed", domain.HarnessClaudeCode, "other"); err == nil || store.bindings["changed"] != "" {
+		t.Fatal("substituted a different default")
+	}
+	if err := svc.BindNewSession(ctx, "s1", domain.HarnessClaudeCode, pin); err != nil || store.bindings["s1"] != "device-claude" {
 		t.Fatalf("new task on an API-key CLI login: %q %v", store.bindings["s1"], err)
+	}
+	if _, err := svc.SessionLaunchEnv(ctx, "s1"); err != nil || store.bindings["s1"] != pin {
+		t.Fatal("lost pinned CLI login at launch", err)
 	}
 }
 

@@ -230,3 +230,38 @@ it.each(["design", "review"])("keeps a required-only %s source scope valid after
 	await user.click(screen.getAllByRole("button", { name: "Remove 1" })[1]);
 	await checkScope();
 });
+
+it.each(["preset", "inline"])("saves the chosen model and its effort for the %s role", async (kind) => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client.setQueryData(["agent-models", "h", "codex"], {
+		models: [
+			{ id: "previous", label: "Previous", efforts: ["low"], defaultEffort: "low" },
+			{ id: "replacement", label: "Replacement", efforts: ["high"], defaultEffort: "high" },
+		],
+	});
+	const preset = { harness: "codex", model: "previous", effort: "low", instructions: "Write" };
+	const ref = "team.models@1";
+	const source = JSON.stringify({
+		apiVersion: "ao/v1", id: ref, steps: [{ agent: "writer", session: "fresh" }],
+		roles: kind === "inline" ? { writer: { ...preset, inputs: {}, returns: "Artifact" } } : {},
+	});
+	const definitions = [{ ref, source, document: source, revision: 1, published: false }];
+	const presets = kind === "preset" ? [{ ...preset, role: "writer" }] : [];
+	const user = userEvent.setup();
+	render(
+		<QueryClientProvider client={client}>
+			<WorkflowEditor hostId="h" projectId="p"
+				catalogue={{ definitions, contracts: [], examples: [], presets, replacement: "{}" }} />
+		</QueryClientProvider>,
+	);
+	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
+	await user.click(screen.getByText(kind === "preset" ? "Task agent presets" : "Custom fresh roles"));
+	if (kind === "preset") await user.click(screen.getByText("writer · previous"));
+	await user.click(screen.getByRole("button", { name: "Model" }));
+	await user.click(await screen.findByText("Replacement"));
+	host.POST.mockRejectedValue(new Error("Conflict"));
+	await user.click(screen.getByRole("button", { name: "Save draft" }));
+	const saved = host.POST.mock.calls[0][1].body.definition;
+	const role = kind === "preset" ? saved.presets[0] : JSON.parse(saved.source).roles.writer;
+	expect(role).toMatchObject({ model: "replacement", effort: "high" });
+});

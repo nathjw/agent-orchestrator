@@ -270,7 +270,7 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 			}
 			role := r.Roles[p.Role]
 			if role.Session != "fresh" || !domain.AgentHarness(p.Harness).IsKnown() || strings.TrimSpace(p.Model) == "" || strings.TrimSpace(p.Effort) == "" || strings.TrimSpace(p.Instructions) == "" || len(p.Instructions) > 8192 {
-				return Plan{}, fmt.Errorf("unsupported reader profile %q", p.Role)
+				return Plan{}, fmt.Errorf("unsupported task agent %q", p.Role)
 			}
 			if old, ok := used[p.Role]; ok && old != p {
 				return Plan{}, fmt.Errorf("conflicting settings for %s", p.Role)
@@ -413,7 +413,7 @@ func (s Selection) Resolve(docs []Definition) (domain.WorkflowLaunch, error) {
 	}
 	for _, d := range docs {
 		if d.Published && d.Ref == s.Ref {
-			lead := Role{Harness: s.Harness, Model: cmp.Or(s.Model, "default"), Effort: cmp.Or(s.Effort, "default"), Instructions: "saved task instructions / " + s.Permissions, Context: "selected", Isolated: true}
+			lead := Role{Harness: s.Harness, Model: cmp.Or(s.Model, "default"), Effort: cmp.Or(s.Effort, "default"), Instructions: "saved task instructions / " + s.Permissions}
 			p, err := build(d, docs, lead, s.Queued, s.Merge, s.Task.WithDefault())
 			if err != nil {
 				return domain.WorkflowLaunch{}, err
@@ -425,13 +425,13 @@ func (s Selection) Resolve(docs []Definition) (domain.WorkflowLaunch, error) {
 }
 func (d Definition) EncodePresets() string { b, _ := json.Marshal(d.Presets); return string(b) }
 
-func (p Plan) WithProfiles(profiles map[string]string, primary string) (Plan, error) {
+func (p Plan) WithAgents(agents map[string]TaskAgentSettings, primary string) (Plan, error) {
 	r := p.snapshot.Registry
 	r.Primary = primary
 	r.Roles = maps.Clone(r.Roles)
-	for name, id := range profiles {
+	for name, id := range agents {
 		role := r.Roles[name]
-		role.Profile = id
+		role.Agent = &id
 		r.Roles[name] = role
 	}
 	return Compile(p.snapshot.Root, p.snapshot.Sources, r)

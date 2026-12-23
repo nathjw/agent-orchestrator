@@ -10,10 +10,15 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
+
+// Keep revocation distinguishable from a temporary admission fence while
+// retaining ErrStale for callers that only need the current-state check.
+var errRevoked = errors.Join(ErrStale, coordination.ErrAssignmentRevoked)
 
 func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
 	if r.Item == "" {
@@ -24,7 +29,7 @@ func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
 		return err
 	}
 	if i.CancelRequested || i.LeadSessionID != r.Root || i.PRCycle != r.Cycle {
-		return ErrStale
+		return errRevoked
 	}
 	if i.State == "completed" && i.Outcome == "completed" {
 		return nil
@@ -52,6 +57,9 @@ func guardReady(s flow.RunState, e flow.Effect) bool {
 }
 
 func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
+	if !s.ReaderCurrent(e) {
+		return errRevoked
+	}
 	if r.Continuation || !guardReady(s, e) {
 		return ErrStale
 	}
@@ -70,6 +78,9 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 			heads = append(slices.Clone(heads), binding.WatchHead)
 		}
 		if err := checkPRHeads(ctx, q, domain.SessionID(r.Root), heads); err != nil {
+			if errors.Is(err, ErrStale) {
+				return errRevoked
+			}
 			return err
 		}
 	}
@@ -77,13 +88,16 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 }
 
 func stillCurrent(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
-	if !r.Active || s.Hold != "" || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
-		return ErrStale
+	if !r.Active || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
+		return errRevoked
 	}
 	for _, sub := range e.Subjects {
 		if s.Subjects[sub.Scope] != sub {
-			return ErrStale
+			return errRevoked
 		}
+	}
+	if s.Hold != "" {
+		return ErrStale
 	}
 	if err := store.AdmitWorkflow(ctx, q, domain.SessionID(r.Root)); err != nil {
 		return err
@@ -160,6 +174,9 @@ func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim
 			e, err := request(cmd)
 			if err != nil {
 				return err
+			}
+			if check && cmd.AgentRequest != "" {
+				continue
 			}
 			if check && e.Session == "fresh" && (e.Deadline == 0 || now < e.Deadline) {
 				if _, active := c.readers.Load(e.Key); active {
@@ -256,6 +273,34 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 			if (cmd.Status != "checking" && cmd.Status != "claimed") || cmd.Expires > now {
 				return ErrStale
 			}
+			// No session can start before coordination commits its request.
+			// A crash before that transaction leaves only an expired claim.
+			// Release it under the same writer lock as reservation. Once a
+			// request exists only its own delivery path may continue it.
+			e, err := request(cmd)
+			if err != nil {
+				return err
+			}
+			if r.Executor == "engine" && e.Session == "fresh" && cmd.Status == "claimed" {
+				status := "retired"
+				if r.Active && !cmd.Superseded {
+					if _, err := current(ctx, q, id); err == nil {
+						status = "pending"
+					} else if !errors.Is(err, ErrStale) {
+						return err
+					}
+				}
+				n, err := q.ResolveUnreservedAgent(ctx, gen.ResolveUnreservedAgentParams{EffectKey: key, Generation: cmd.Generation, NextStatus: status})
+				if err != nil {
+					return err
+				}
+				if n == 1 {
+					if status == "pending" {
+						return c.observeUnsentReader(ctx, q, r, e)
+					}
+					return nil
+				}
+			}
 			cmd, err = q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: key, Status: cmd.Status, Generation: cmd.Generation, NextStatus: "checking", Expires: now + lease.Milliseconds()})
 			if err != nil {
 				return err
@@ -270,6 +315,9 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 	})
 	if err != nil {
 		return err
+	}
+	if claim.Generation == 0 {
+		return nil
 	}
 	return c.finish(ctx, claim, a.Inspect(ctx, claim))
 }
@@ -290,9 +338,21 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		if r.Root != string(claim.Root) {
 			return ErrStale
 		}
-		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown {
-			if err := verifyReaderResult(ctx, q, r, cmd, claim, result); err != nil {
+		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown && result.Failure == "" {
+			if cmd.ResultTurn == "" || cmd.ResultJson == "" {
+				return ErrStale
+			}
+			p, err := plan(ctx, q, r.Snapshot)
+			if err != nil {
 				return err
+			}
+			e, err := request(cmd)
+			if err != nil {
+				return err
+			}
+			saved := submission(claim.Run, e, p.Role(e.Name), cmd.ResultJson)
+			if saved.Failure != "" || flow.Identity(saved.Value, saved.Pins) != flow.Identity(result.Value, result.Pins) {
+				return ErrStale
 			}
 		}
 		if result.confirm != nil {
@@ -314,20 +374,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			if err := settle(ctx, q, cmd, "pending", "", reply); err != nil {
 				return err
 			}
-			if claim.Effect.Session != "fresh" {
-				return nil
-			}
-			s, err := checkpoint(r)
-			if err != nil || s.ReaderCurrent(claim.Effect) {
-				return err
-			}
-			// A closure raced the claim. Record the proven preflight
-			// refusal so the reducer can retire it without redispatch.
-			p, err := plan(ctx, q, r.Snapshot)
-			if err != nil {
-				return err
-			}
-			return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold}, "unsent/"+reply.Key, nil)
+			return c.observeUnsentReader(ctx, q, r, claim.Effect)
 		}
 		if result.Unknown || result.NotAccepted && result.Failure == "" {
 			status := "inspection"
@@ -356,6 +403,24 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold, Pins: result.Pins}, "receipt/"+reply.Key, []flow.Response{reply})
 	})
+}
+
+// With the proven-unsent command back in pending, the reducer can
+// retire a reader whose PR binding began draining during the claim.
+// Record this in the same transaction, even if no more SCM facts arrive.
+func (c *Coordinator) observeUnsentReader(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, e flow.Effect) error {
+	if e.Session != "fresh" {
+		return nil
+	}
+	s, err := checkpoint(r)
+	if err != nil || s.ReaderCurrent(e) {
+		return err
+	}
+	p, err := plan(ctx, q, r.Snapshot)
+	if err != nil {
+		return err
+	}
+	return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold}, "unsent/"+e.Key, nil)
 }
 
 func settle(ctx context.Context, q *gen.Queries, cmd gen.WorkflowCommand, status, decision string, reply flow.Response) error {

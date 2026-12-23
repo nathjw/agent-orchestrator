@@ -1,8 +1,13 @@
 package sqlite
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/pressly/goose/v3"
 )
 
@@ -53,14 +58,10 @@ func TestLiveWorkflowUpgradeKeepsSimulationReceipts(t *testing.T) {
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_signals s JOIN workflow_owners o USING(run_id) WHERE o.executor='simulation' AND s.receipt='receipt'`, 1)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_queue_blocks`, 0)
-	forkCount(t, db, `SELECT COUNT(*) FROM workflow_reader_receipts`, 0)
-	forkExec(t, db, `INSERT INTO workflow_reader_receipts(effect_key,binding,pass,harness,model) VALUES('cmd','digest','','claude-code','model')`)
-	forkCount(t, db, `SELECT COUNT(*) FROM workflow_reader_receipts WHERE reply IS NULL AND cost_usd IS NULL`, 1)
 	forkExec(t, db, `INSERT INTO workflow_queue_blocks VALUES('cmd','item',1)`)
 	forkExec(t, db, `INSERT INTO workflow_rechecks VALUES('run','request','cmd','digest','daemon-control',1)`)
 	forkExec(t, db, `DELETE FROM workflow_commands WHERE effect_key='cmd'`)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_rechecks`, 0)
-	forkCount(t, db, `SELECT COUNT(*) FROM workflow_reader_receipts`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_queue_blocks`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
 }
@@ -72,7 +73,8 @@ func TestWorkflowOpeningWithdrawalUpgrade(t *testing.T) {
 	if err := goose.UpTo(db, "migrations", 20261223011714076); err != nil {
 		t.Fatal(err)
 	}
-	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',request_id='bound' WHERE root='lead'`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('current','{"Version":2}')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',snapshot='current',request_id='bound' WHERE root='lead'`)
 	forkExec(t, db, `INSERT INTO workflow_chat_openings VALUES('lead',1,'caller',CURRENT_TIMESTAMP)`)
 	for _, id := range []string{"other", "bound"} {
 		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,target_session_id,created_at,updated_at) VALUES(?,'hash','caller','spawn','{}','lead',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id)
@@ -100,5 +102,227 @@ func TestWorkflowCatalogueUpgrade(t *testing.T) {
 	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.first@1',1,1,'source','[]')`)
 	if _, err := db.Exec("UPDATE workflow_catalogue SET source='changed'"); err == nil {
 		t.Fatal("mutable publication")
+	}
+}
+
+func TestWorkflowAgentCutover(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261223121937141); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('obsolete','{"Version":1}'),('current','{"Version":2}')`)
+	for i, id := range []string{"ordinary", "before", "after", "current", "switched"} {
+		forkSession(t, db, id, "codex", i+1)
+		if id == "ordinary" {
+			continue
+		}
+		snap := "obsolete"
+		if id == "current" {
+			snap = id
+		}
+		forkExec(t, db, `UPDATE workflow_owners SET executor='engine',workflow_ref='team.doc@1',snapshot=?,run_id=? WHERE root=?`, snap, id, id)
+		forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint,active)
+ VALUES(?,?,1,'engine',?,1,'',0,0,0,'','',X'01',?)`, id, id, snap, id != "after" && id != "switched")
+		forkExec(t, db, `INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status) VALUES(?,?,1,'step',X'01','hash','',0,'claimed')`, id, id)
+	}
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',6,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'before')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',run_id='' WHERE root='switched'`)
+	forkExec(t, db, `UPDATE task_workflows SET epoch=epoch+1 WHERE task_id='switched'`)
+	forkExec(t, db, `INSERT INTO task_cost_limits(task_id,max_cost_usd,reported_cost_usd) VALUES('switched',10,7.25)`)
+	forkExec(t, db, `INSERT INTO task_groups(id,project_id,name,name_key,request_id,original_name,max_cost_usd) VALUES('shared','p','Shared','shared','create','Shared',10)`)
+	forkExec(t, db, `INSERT INTO task_group_memberships(task_id,group_id) VALUES('ordinary','shared'),('before','shared')`)
+	forkExec(t, db, `INSERT INTO workflow_reader_receipts(effect_key,binding,pass,harness,model,cost_usd) VALUES
+        ('switched','','','codex','model',7.25),('before','','','codex','model',1.5),('after','','','codex','model',NULL)`)
+	// Cumulative samples share a native counter. Only the final $6 and
+	// the independent child's $0.50 contribute alongside the $1.50 receipt.
+	forkExec(t, db, `INSERT INTO conversations(id,scope,session_id,created_at,updated_at)
+        VALUES('lead-chat','session','before',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),('child-chat','session','child',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO conversation_usage_samples(id,conversation_id,owner_kind,owner_id,controller_generation,harness,sampled_at,context_reported,cost_reported,context_used,context_window,input_tokens,output_tokens,cached_tokens,total_tokens,cost,currency) VALUES
+        ('a','lead-chat','session','before','gen','codex',CURRENT_TIMESTAMP,0,1,0,0,0,0,0,0,4,'USD'),
+        ('b','lead-chat','session','before','gen','codex',CURRENT_TIMESTAMP,0,1,0,0,0,0,0,0,6,'USD'),
+        ('c','child-chat','session','child','gen','claude-code',CURRENT_TIMESTAMP,0,1,0,0,0,0,0,0,0.5,'USD')`)
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('manual','p',7,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'switched')`)
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,target_session_id,created_at,updated_at) VALUES('manual-work','hash','switched','send','{}','manual',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.doc@1',1,1,'session: fresh','[]'),('p','team.caller@1',1,0,'call: team.doc@1','[]'),('p','team.keep@1',1,1,'{"session":"lead"}','[]')`)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES
+	('p','team.doc@10',1,1,'session: lead','[]'),
+	('p','team.data@1',1,0,'roles: {}
+steps: [{transform: {call: team.doc@1, session: fresh}}]','[]'),
+	('p','team.other@1',1,0,'steps: [{call: team.doc@10}]','[]'),
+	('p','team.prompt@1',1,0,'prompt: "session: fresh" # call: team.doc@1','[]'),
+	('p','team.partial@1',1,0,'session: fresh
+steps: [','[]'),
+	('p','team.deep@1',1,0,'{"steps":[{"call":"team.caller@1"}]}','[]')`)
+	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"unrelated", "dependent", "obsolete"} {
+		settings := "{}"
+		if id == "obsolete" {
+			settings = `{"workflowRef":"team.doc@1","workflowSnapshot":"obsolete"}`
+		}
+		forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,created_at,updated_at) VALUES(?,'p','lane',?,'brief',?,'hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id, i, settings)
+	}
+	forkExec(t, db, `INSERT INTO work_queue_dependencies VALUES('dependent','obsolete')`)
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,created_at,updated_at) VALUES('launch','hash','ordinary','spawn','{"spawn":{"workflowRef":"team.caller@1"}}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	s := store.NewStore(db, db)
+	checkSpend := func(members int, taskUSD, groupUSD float64) {
+		t.Helper()
+		b, err := s.TaskCostLimit(t.Context(), "switched")
+		if err != nil || b.MaxCostUSD == nil || *b.MaxCostUSD != 10 || b.ReportedCostUSD != taskUSD {
+			t.Errorf("switched task budget: %+v, %v, want %v spent", b, err, taskUSD)
+		}
+		groups, err := s.TaskGroupCosts(t.Context(), "p", "shared")
+		if err != nil || len(groups) != 1 {
+			t.Fatalf("group: %+v, %v", groups, err)
+		}
+		g := groups[0]
+		if g.MaxCostUSD == nil || *g.MaxCostUSD != 10 || g.TaskCount != members || g.ReportedCostUSD == nil || *g.ReportedCostUSD != groupUSD {
+			t.Errorf("shared budget: %+v, want %v spent across %d tasks", g, groupUSD, members)
+		}
+	}
+	interrupted := errors.New("unconfirmed shutdown")
+	if err := s.DeleteObsoleteWorkflows(t.Context(), func(ctx context.Context, id domain.SessionID) error {
+		if id == "before" {
+			return interrupted
+		}
+		return nil
+	}); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	checkSpend(2, 7.25, 8)
+	// Interrupt inside the removal transaction after the charges have
+	// been transferred. Both the transfer and deletion must roll back.
+	forkExec(t, db, `CREATE TRIGGER interrupt_cutover BEFORE DELETE ON sessions WHEN OLD.id='before' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+	if err := s.DeleteObsoleteWorkflows(t.Context(), func(context.Context, domain.SessionID) error { return nil }); err == nil {
+		t.Fatal("cutover committed despite interruption")
+	}
+	forkExec(t, db, `DROP TRIGGER interrupt_cutover`)
+	checkSpend(2, 7.25, 8)
+	if err := s.SetHarnessCostSetting(t.Context(), domain.HarnessCodex, false); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, `SELECT count(*) FROM obsolete_workflow_roots`, 2)
+	forkCount(t, db, `SELECT count(*) FROM workflow_catalogue WHERE ref IN ('team.doc@1','team.caller@1','team.deep@1')`, 0)
+	forkCount(t, db, `SELECT count(*) FROM workflow_catalogue`, 6)
+	forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE wake_suppressed AND outcome='cancelled'`, 1)
+	forkCount(t, db, `SELECT count(*) FROM work_queue_dependencies d JOIN work_queue_items i ON i.id=d.dependency_id WHERE i.outcome='cancelled' AND i.settings_json='{}'`, 1)
+	for range 2 {
+		if err := goose.Up(db, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+		s = store.NewStore(db, db)
+		if err := s.DeleteObsoleteWorkflows(t.Context(), func(ctx context.Context, id domain.SessionID) error {
+			if id != "before" && id != "after" && id != "child" {
+				t.Fatalf("unrelated stop %s", id)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishCoordinationWork(t.Context(), "launch", "completed", "late callback", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE id='launch' AND outcome='cancelled' AND result_excerpt=''`, 1)
+		checkSpend(1, 0, 0.5)
+		if err := s.SetHarnessCostSetting(t.Context(), domain.HarnessCodex, true); err != nil {
+			t.Fatal(err)
+		}
+		checkSpend(1, 7.25, 8)
+		if err := s.SetHarnessCostSetting(t.Context(), domain.HarnessCodex, false); err != nil {
+			t.Fatal(err)
+		}
+		forkCount(t, db, `SELECT count(*) FROM sessions`, 4)
+		forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE id='manual-work' AND phase='pending'`, 1)
+		forkCount(t, db, `SELECT count(*) FROM workflow_runs WHERE root='switched'`, 0)
+		forkCount(t, db, `SELECT count(*) FROM workflow_owners`, 3)
+		forkCount(t, db, `SELECT count(*) FROM workflow_commands WHERE run_id<>'current'`, 0)
+		forkCount(t, db, `SELECT count(*) FROM workflow_snapshots`, 1)
+		forkCount(t, db, `SELECT count(*) FROM work_queue_items WHERE state='pending'`, 2)
+	}
+	if err := s.SetHarnessCostSetting(t.Context(), domain.HarnessCodex, true); err != nil {
+		t.Fatal(err)
+	}
+	// The surviving ordinary member can spend only the remaining $2.
+	conv, err := s.CreateConversation(t.Context(), "ordinary-chat", domain.ConversationScopeSession, "p", "ordinary", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := 2.0
+	if err := s.RecordConversationUsageSample(t.Context(), domain.ConversationUsageSample{ID: "ordinary-charge", ConversationID: conv.ID, Owner: domain.SessionConversationOwner("ordinary"), Harness: domain.HarnessCodex, ControllerGeneration: "gen", SampledAt: time.Now(), CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}); err != nil {
+		t.Fatal(err)
+	}
+	checkSpend(1, 7.25, 10)
+	forkCount(t, db, `SELECT COUNT(*) FROM task_groups WHERE id='shared' AND cost_held`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM task_group_stops WHERE task_id='ordinary' AND pending`, 1)
+	if err := goose.Down(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	checkSpend(1, 7.25, 10)
+	forkCount(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name='workflow_reader_receipts'`, 0)
+}
+
+func TestWorkflowAgentCutoverPauses(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261223121937141); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"obsolete", "ordinary", "requester", "unrelated"} {
+		forkSession(t, db, id, "codex", i+1)
+	}
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',5,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'obsolete')`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('old','{"Version":1}')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',snapshot='old' WHERE root='obsolete'`)
+	for _, p := range []struct{ id, caller, target, state, published string }{
+		{"orphan", "child", "ordinary", "paused", "paused"},
+		{"unpublished", "obsolete", "ordinary", "cancelled", "requested"},
+		{"removed-target", "requester", "obsolete", "paused", "paused"},
+		{"keep", "requester", "unrelated", "paused", "paused"},
+	} {
+		forkExec(t, db, `INSERT INTO cooperative_pauses(id,caller_session_id,target_session_id,checkpoint,reason,state,published_state,resume_delivery_id,created_at,updated_at) VALUES(?,?,?,'before launch','wait',?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, p.id, p.caller, p.target, p.state, p.published, domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(p.id, "resume")))
+		if p.state == "cancelled" {
+			forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,target_session_id,operation,payload_json,created_at,updated_at)
+            VALUES(?,'hash',?,?,'steer',json_object('pauseId',?,'pauseStage','cancel'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, domain.PauseDeliveryID(p.id, "cancel"), p.caller, p.target, p.id)
+			continue
+		}
+		// Ready notices are sent from the requester to itself, even when
+		// the lead being reported on belongs to the removed task.
+		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,target_session_id,operation,payload_json,created_at,updated_at)
+        VALUES(?,'hash',?,?,'send',json_object('pauseId',?,'pauseStage','ready'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, domain.PauseDeliveryID(p.id, "ready"), p.caller, p.caller, p.id)
+	}
+	forkExec(t, db, `INSERT INTO conversations(id,scope,session_id,current_session_id,created_at,updated_at) VALUES('chat','session','requester','requester',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"removed-target", "keep"} {
+		forkExec(t, db, `INSERT INTO conversation_turns(id,conversation_id,handled_by_session_id,state,requested_at) VALUES(?,'chat','requester','queued',CURRENT_TIMESTAMP)`, id)
+		forkExec(t, db, `INSERT INTO conversation_messages(id,conversation_id,turn_id,sequence,role,origin,client_message_id,created_at,updated_at) VALUES(?,'chat',?,?,'user','automation',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id, id, i+1, domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(id, "ready")))
+	}
+	for range 2 {
+		if err := goose.Up(db, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+		s := store.NewStore(db, db)
+		if err := s.DeleteObsoleteWorkflows(t.Context(), func(context.Context, domain.SessionID) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if active, err := s.CooperativePauseActive(t.Context(), "ordinary"); err != nil || active {
+			t.Errorf("surviving target still paused: %v, %v", active, err)
+		}
+		if held, err := s.CooperativePauseInputHeld(t.Context(), "ordinary", "automation"); err != nil || held {
+			t.Errorf("input still held: %v, %v", held, err)
+		}
+		pauses, err := s.ListCooperativePauses(t.Context())
+		if err != nil || len(pauses) != 1 || pauses[0].ID != "keep" || pauses[0].State != "paused" {
+			t.Errorf("unexpected checkpoint work: %+v, %v", pauses, err)
+		}
+		forkCount(t, db, `SELECT COUNT(*) FROM coordination_work_requests WHERE phase='finished' AND outcome='cancelled' AND wake_suppressed`, 3)
+		forkCount(t, db, `SELECT COUNT(*) FROM coordination_work_requests WHERE phase='pending' AND json_extract(payload_json,'$.pauseId')='keep'`, 1)
+		forkCount(t, db, `SELECT COUNT(*) FROM conversation_turns WHERE id='removed-target' AND state='cancelled'`, 1)
+		forkCount(t, db, `SELECT COUNT(*) FROM conversation_turns WHERE id='keep' AND state='queued'`, 1)
 	}
 }

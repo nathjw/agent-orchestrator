@@ -2402,6 +2402,21 @@ func (e *Engine) terminateReviewer(ctx stdctx.Context, workerID domain.SessionID
 	if err := e.waitForChatRecovery(ctx); err != nil {
 		return TerminateResult{}, err
 	}
+	return e.stopReviewerOwners(ctx, workerID, body, archive)
+}
+
+// StopReviewerBeforeRecovery is for fenced owners during single-threaded
+// startup. Waiting for restoration here would deadlock startup. Destroy
+// confirms the persisted pane or provider host even without a controller.
+func (e *Engine) StopReviewerBeforeRecovery(ctx stdctx.Context, workerID domain.SessionID, body string) error {
+	if workerID == "" {
+		return ErrInvalid
+	}
+	_, err := e.stopReviewerOwners(ctx, workerID, body, false)
+	return err
+}
+
+func (e *Engine) stopReviewerOwners(ctx stdctx.Context, workerID domain.SessionID, body string, archive bool) (TerminateResult, error) {
 	unlock := e.lockWorker(workerID)
 	defer unlock()
 	reviews, err := e.store.ListReviewsBySession(ctx, workerID)

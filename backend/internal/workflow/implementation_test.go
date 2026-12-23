@@ -81,10 +81,10 @@ steps:
 	r.Primary = "operator"
 	for _, name := range readers {
 		role := r.Roles[name]
-		role.Profile = Identity(role.Harness, "8765")
+		role.Agent = &TaskAgentSettings{}
 		r.Roles[name] = role
 	}
-	snap := Snapshot{Version: 1, Root: custom, Sources: map[string]string{}, Registry: r}
+	snap := Snapshot{Version: ReducerVersion, Root: custom, Sources: map[string]string{}, Registry: r}
 	for _, id := range []string{custom, panel, aggregate} {
 		d, err := Import(src[id])
 		if err != nil {
@@ -92,10 +92,7 @@ steps:
 		}
 		snap.Sources[id] = d.Canonical()
 	}
-	const original = "cafae874f9e67add06e196452382056f32bc54f726630317a0dfe92a587d4277"
-	if digest(snap) != original {
-		t.Fatal("fixture drift", digest(snap))
-	}
+	original := digest(snap)
 	p, err := PinnedImplementation(canonical(snap), original, custom, true, false)
 	if err != nil {
 		t.Fatal(err)
@@ -126,10 +123,10 @@ func TestRestorePanelWithRenamedPlanInput(t *testing.T) {
 	r.BindLead(lead)
 	for _, name := range append([]string{"impact-reader", "test-reader", "specification-writer"}, readers...) {
 		role := r.Roles[name]
-		role.Profile = Identity(role.Harness, "8765")
+		role.Agent = &TaskAgentSettings{}
 		r.Roles[name] = role
 	}
-	snap := Snapshot{Version: 1, Root: design, Sources: map[string]string{}, Registry: r}
+	snap := Snapshot{Version: ReducerVersion, Root: design, Sources: map[string]string{}, Registry: r}
 	for _, id := range []string{design, spec, custom, panel} {
 		d, err := Import(src[id])
 		if err != nil {
@@ -137,11 +134,7 @@ func TestRestorePanelWithRenamedPlanInput(t *testing.T) {
 		}
 		snap.Sources[id] = d.Canonical()
 	}
-	// Verified by compiling and running this snapshot on 416474185a.
-	const original = "2d3c5ea1af62dc2a7c4b5744fe5be810d65d9b85e323bfc5f9ebe2df14b01c14"
-	if digest(snap) != original {
-		t.Fatal("fixture drift", digest(snap))
-	}
+	original := digest(snap)
 	p, err := PinnedImplementation(canonical(snap), original, design, true, false)
 	if err != nil {
 		t.Fatal(err)

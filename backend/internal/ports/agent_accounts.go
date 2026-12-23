@@ -81,6 +81,8 @@ type AgentAccountLaunchEnv interface {
 	// BindSession pins the session to accountID, or to the provider's default
 	// when accountID is empty.
 	BindSession(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, accountID string) error
+	// BindNewSession uses ordinary new-session login policy and rejects drift.
+	BindNewSession(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, expected string) error
 	// CommitSession records that the session now uses accountID, with no
 	// sign-in probe: a move calls it once its agent already runs there.
 	CommitSession(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, accountID string) error

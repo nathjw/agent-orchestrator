@@ -1,8 +1,8 @@
-# Define a fresh reader
+# Define a task agent role
 
-Open **Edit workflows** in the project. To reuse a built-in contract, add an Agent step and choose its role, then edit **Agent presets**. To introduce a different contract, use **types** for the records and **Custom fresh roles** for the reader. Enter a unique name, select **Add fresh role**, and set the harness, model, effort, instructions, inputs and return type. Choose that role on a fresh Agent step and check each binding. **Validate and preview** shows the reader settings, ports, output contract and host availability. **Publish** saves an immutable revision without running it.
+Open **Edit workflows** in the project. To reuse a built-in contract, add an Agent step and choose its role, then edit **Task agent presets**. To introduce a different contract, use **types** for the records and **Custom fresh roles** for the reader. Enter a unique name, select **Add fresh role**, and set the harness, model, effort, instructions, inputs and return type. Choose that role on a fresh Agent step and check each binding. **Validate and preview** shows the reader settings, ports, output contract and host availability. **Publish** saves an immutable revision without running it.
 
-The same fields work in **YAML** and `ao workflows`. This example defines a callable assessor. Choose a [configured isolated harness](../backend/internal/service/workflow/live.md#reader-profiles-and-review-permissions) and replace the model and effort with supported values.
+The same fields work in **YAML** and `ao workflows`. This example defines a callable assessor. Choose a [configured task agent harness](../backend/internal/service/workflow/live.md#task-agents-and-review-permissions) and replace the model and effort with supported values.
 
 ```yaml
 apiVersion: ao/v1
@@ -56,7 +56,7 @@ Select `team.assessments@1` under **Planning** in New task or queue settings and
 - Define each new role in the document using it. Names must be unique across reachable documents and cannot replace presets. Calls can reuse the same published revision. Use `--presets` only to configure predefined readers.
 - Use `Text`, `Bool`, `Int`, named closed records, `{enum: [a, b]}` fields, `T[]` lists and `T?` optional fields. Use the same record shapes and predicates across calls. The step's `returns` must match the role. Declare every input, including prompt and file ports. Bind only the values the reader needs.
 - A completed reply is one JSON object up to 256 KiB including lists. Records are returned directly. Scalar and list results use a single `value` field. A top-level `Artifact` uses a single `content` string and AO pins the bytes. Nested artifacts use exact supplied IDs. A reader cannot issue decisions, service receipts, heads or snapshots. Invalid replies allow one correction on that branch. Uncertain execution requires receipt reconciliation.
-- Roles run fresh with selected inputs and no tools. Neither an instruction nor a result authorises a lead turn, review publication or merge.
+- Roles share the task workspace and ordinary AO tools. Pipe the result to `ao workflows submit --file -` during the assigned turn. Neither an instruction nor a result authorises a lead turn, review publication or merge.
 
 ## Select committed source
 
@@ -67,7 +67,7 @@ sourceScope:
   design:
     repository: agent-orchestrator
     required:
-      - backend/internal/service/workflow/readers.go
+      - backend/internal/service/workflow/task_agents.go
     optional:
       - docs/workflow-roles.md
   review:

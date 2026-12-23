@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -93,7 +94,15 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		}); err != nil {
 			return err
 		}
-		if work.WakeState == "unavailable" {
+		if strings.HasPrefix(work.ID, "wf-agent-") && work.WakeState == "unavailable" {
+			cmd, err := q.WorkflowAgentCommand(ctx, work.ID)
+			if err != nil || cmd.Status != "claimed" || cmd.Superseded {
+				return errors.Join(domain.ErrCoordinationRequestConflict, err)
+			}
+			if err := q.SuppressWorkflowWake(ctx, work.ID); err != nil {
+				return err
+			}
+		} else if work.WakeState == "unavailable" {
 			if err := q.SuppressWorkQueueCallback(ctx, work.ID); err != nil {
 				return err
 			}

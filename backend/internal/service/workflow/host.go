@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,7 +21,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 	"github.com/google/uuid"
 )
 
@@ -116,12 +114,12 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 			err = h.bindReview(ctx, a)
 		}
 		if err == nil {
-			err = workflowprofile.Recheck(ctx, p)
+			err = h.Store.CheckWorkflowAgents(ctx, p)
 		}
 		if err != nil {
 			problem = err.Error()
 			// Preserve independent reactions on a running Implementation
-			// when a reviewer or profile becomes unavailable. Never fall
+			// when a reviewer or task agent becomes unavailable. Never fall
 			// back to native review or release the lane in this state.
 			if _, routeErr := p.ImplementationRoute(); routeErr == nil && o.RunID != "" {
 				a.reactionsOnly = true
@@ -159,10 +157,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 				return ErrStale
 			}
 		}
-		if paused, err := h.Store.CooperativePauseActive(ctx, c.Root); err != nil || paused {
-			return errors.Join(ErrStale, err)
-		}
-		if stopped, err := h.interrupted(ctx, c.Root); err != nil || stopped {
+		if held, err := h.Store.WorkflowLeadHeld(ctx, c.Root); err != nil || held {
 			return errors.Join(ErrStale, err)
 		}
 		if o.Item != "" {
@@ -288,28 +283,6 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		return nil
 	}
 	defer h.Merge.DispatchGate.Leave()
-	// Settle a confirmed exchange even when today's profile or a spend
-	// hold prevents launch. An uncertain sibling cannot hide this evidence.
-	if o.Executor == "engine" && o.Provisioned {
-		root := domain.SessionID(o.Root)
-		accepted, err := h.Store.RecoverableWorkflowReader(ctx, root, h.now())
-		if err == nil {
-			if _, busy := h.readers.Load(accepted.EffectKey); !busy {
-				raw, err := h.Store.WorkflowGraph(ctx, accepted.Snapshot)
-				if err != nil {
-					return err
-				}
-				p, err := flow.Recompile(raw, accepted.Snapshot)
-				if err != nil {
-					return err
-				}
-				id := Run{Root: root, ID: accepted.RunID}
-				return h.Reconcile(ctx, id, accepted.EffectKey, &Implementation{Coordinator: h.Coordinator, Run: id, Plan: p})
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-	}
 	a, err := h.receiver(ctx, o)
 	if err != nil {
 		return err
@@ -589,6 +562,15 @@ func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (b
 		}
 	}
 	for _, cmd := range v.Commands {
+		if cmd.AgentRequest != "" {
+			w, found, err := h.Store.GetCoordinationWork(ctx, cmd.AgentRequest)
+			if err != nil {
+				return true, err
+			}
+			if found && w.Phase != "finished" {
+				continue
+			}
+		}
 		switch cmd.Status {
 		case "checking", "claimed":
 			if _, active := h.readers.Load(cmd.EffectKey); active {

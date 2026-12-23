@@ -3,9 +3,6 @@ package store_test
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -352,12 +349,6 @@ func TestSwitchToImplementationGuards(t *testing.T) {
 }
 
 func TestSwitchWorkflowProviderProbeReleasesWriter(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux reader")
-	}
-	if _, err := os.Stat("/etc/claude-code"); !os.IsNotExist(err) {
-		t.Skip("managed host")
-	}
 	s := newTestStore(t)
 	ctx := t.Context()
 	seedProject(t, s, "p")
@@ -367,20 +358,12 @@ func TestSwitchWorkflowProviderProbeReleasesWriter(t *testing.T) {
 	root, err := s.CreateSession(ctx, rec)
 	mustNoError(t, err)
 	before := taskWorkflow(t, s, root.ID)
-	dir := t.TempDir()
-	for _, k := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "AO_WORKFLOW_CLAUDE_CODE_PORT"} {
-		t.Setenv(k, "")
-	}
-	t.Setenv("ANTHROPIC_API_KEY", "trial")
-	t.Setenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE", "1")
-	t.Setenv("PATH", dir)
-	t.Setenv("TRIAL_DIR", dir)
-	// Return an unsupported CLI version so the test never probes an account.
-	mustNoError(t, os.WriteFile(filepath.Join(dir, "claude"), []byte(`#!/bin/sh
-: > "$TRIAL_DIR/started"
-while [ ! -e "$TRIAL_DIR/release" ]; do /bin/sleep 0.01; done
-echo 1.0.0
-`), 0700))
+	started, release := make(chan struct{}), make(chan struct{})
+	s.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, workflow.Role) (workflow.TaskAgentSettings, error) {
+		close(started)
+		<-release
+		return workflow.TaskAgentSettings{}, errors.New("model unavailable")
+	})
 	const ref = "team.probe@1"
 	source := strings.Replace(workflow.Implementation, domain.ImplementationWorkflow, ref, 1)
 	source = strings.Replace(source, "      - {emit: opened", `      - id: reader
@@ -394,21 +377,18 @@ echo 1.0.0
 	mustNoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- s.SwitchWorkflow(ctx, root.ID, before.Revision, ref) }()
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatal("probe did not start", err)
-		case <-time.After(10 * time.Millisecond):
-		}
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(time.Second):
+		t.Fatal("missing probe")
 	}
 	write, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	err = s.SetHarnessCostSetting(write, domain.HarnessCodex, false)
-	mustNoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0600))
-	if switchErr := <-done; switchErr == nil || !strings.Contains(switchErr.Error(), "version") {
+	close(release)
+	if switchErr := <-done; switchErr == nil || !strings.Contains(switchErr.Error(), "model unavailable") {
 		t.Fatal(switchErr)
 	}
 	mustNoError(t, err)

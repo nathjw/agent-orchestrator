@@ -1,4 +1,8 @@
-import { useId, useState } from "react";
+import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import { isLaunchableAgent } from "../lib/agent-select-options";
+import { RequiredAgentField } from "./CreateProjectAgentSheet";
+import { AgentModelField } from "./settings/ProjectAgentRoleControls";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -11,6 +15,7 @@ type Definition = Schema["WorkflowDefinition"];
 type Fields = { [key: string]: Value };
 type Value = string | number | boolean | Fields | Value[];
 type Options = {
+	hostId: string;
 	path: string;
 	problem?: string;
 	issues?: string[];
@@ -256,6 +261,7 @@ function Field({
 		);
 	}
 	if (isRecord(value)) {
+		const agentRole = /^\$\.roles\.[^.]+$/.test(options.path);
 		const source = options.path === "$.sourceScope.design" || options.path === "$.sourceScope.review";
 		const contract = options.inputs[String(value.agent ?? value.call ?? value.action)];
 		const child = { ...options, ports: { ...options.ports } };
@@ -270,92 +276,104 @@ function Field({
 			for (const field of Object.keys(value.initial)) child.ports["$state." + field] = "State";
 		return (
 			<div className="space-y-2 border-l border-border pl-3 py-1">
-				{Object.entries(value).map(([k, v]) => (
-					<div key={k}>
-						<div className="flex items-center justify-between gap-2">
-							<span className="text-muted-foreground">
-								{k}
-								{options.expected?.[k] != null && " · " + String(options.expected[k])}
-							</span>
-							<button
-								type="button"
-								aria-label={"Remove " + k}
-								onClick={() => {
-									const next = { ...value };
-									delete next[k];
-									change(next);
+				{agentRole && (
+					<WorkflowAgentFields
+						hostId={options.hostId}
+						name={name}
+						harness={String(value.harness ?? "")}
+						model={String(value.model ?? "default")}
+						effort={String(value.effort ?? "default")}
+						onChange={(cfg) => change({ ...value, ...cfg })}
+					/>
+				)}
+				{Object.entries(value)
+					.filter(([k]) => !agentRole || !["harness", "model", "effort"].includes(k))
+					.map(([k, v]) => (
+						<div key={k}>
+							<div className="flex items-center justify-between gap-2">
+								<span className="text-muted-foreground">
+									{k}
+									{options.expected?.[k] != null && " · " + String(options.expected[k])}
+								</span>
+								<button
+									type="button"
+									aria-label={"Remove " + k}
+									onClick={() => {
+										const next = { ...value };
+										delete next[k];
+										change(next);
+									}}
+								>
+									×
+								</button>
+							</div>
+							<Field
+								value={v}
+								name={k}
+								options={{
+									...child,
+									path: options.path + "." + k,
+									ports: k === "next" ? { ...child.ports, ...nextPorts } : child.ports,
+									expected:
+										k === "with"
+											? value.human
+												? { candidate: "Artifact", previous: "Artifact?" }
+												: contract
+											: name === "with"
+												? options.expected
+												: undefined,
 								}}
-							>
-								×
-							</button>
-						</div>
-						<Field
-							value={v}
-							name={k}
-							options={{
-								...child,
-								path: options.path + "." + k,
-								ports: k === "next" ? { ...child.ports, ...nextPorts } : child.ports,
-								expected:
-									k === "with"
-										? value.human
-											? { candidate: "Artifact", previous: "Artifact?" }
-											: contract
-										: name === "with"
-											? options.expected
-											: undefined,
-							}}
-							change={(next) => {
-								if (source && k === "optional" && Array.isArray(next) && !next.length) {
-									const scope = { ...value };
-									delete scope.optional;
-									change(scope);
-									return;
-								}
-								if (k === "call" && typeof next === "string" && options.calls.includes(next)) {
-									const prior = isRecord(value.with) ? value.with : {};
-									const ports: Fields = {};
-									for (const [port, t] of Object.entries(options.inputs[next] ?? {})) {
-										const ref = "$in." + port;
-										if (prior[port] != null) ports[port] = prior[port];
-										else if (options.ports[ref] && compatible(options.ports[ref], String(t)))
-											ports[port] = ref;
-										else if (!String(t).endsWith("?")) ports[port] = "";
+								change={(next) => {
+									if (source && k === "optional" && Array.isArray(next) && !next.length) {
+										const scope = { ...value };
+										delete scope.optional;
+										change(scope);
+										return;
 									}
-									change({ ...value, call: next, with: ports });
-									return;
-								}
-								const role = typeof next === "string" ? options.localRoles[next] : undefined;
-								if (
-									k === "agent" &&
-									typeof next === "string" &&
-									value.session === "fresh" &&
-									isRecord(role) &&
-									isRecord(role.inputs) &&
-									typeof role.returns === "string"
-								) {
-									const prior = isRecord(value.with) ? value.with : {};
-									const ports = Object.fromEntries(
-										Object.keys(role.inputs).map((port) => [
-											port,
-											prior[port] ?? (options.ports["$in." + port] ? "$in." + port : ""),
-										]),
-									);
-									change({ ...value, agent: next, with: ports, returns: role.returns });
-								} else change({ ...value, [k]: next });
-							}}
-						/>
-						{options.problem === options.path + "." + k && (
-							<p role="alert" className="text-error">
-								Check {k} against the declared contract.
-							</p>
-						)}
-						{k === "harness" &&
-							options.issues
-								?.filter((issue) => issue.startsWith(name + "."))
-								.map((issue) => <p key={issue}>{issue}</p>)}
-					</div>
-				))}
+									if (k === "call" && typeof next === "string" && options.calls.includes(next)) {
+										const prior = isRecord(value.with) ? value.with : {};
+										const ports: Fields = {};
+										for (const [port, t] of Object.entries(options.inputs[next] ?? {})) {
+											const ref = "$in." + port;
+											if (prior[port] != null) ports[port] = prior[port];
+											else if (options.ports[ref] && compatible(options.ports[ref], String(t)))
+												ports[port] = ref;
+											else if (!String(t).endsWith("?")) ports[port] = "";
+										}
+										change({ ...value, call: next, with: ports });
+										return;
+									}
+									const role = typeof next === "string" ? options.localRoles[next] : undefined;
+									if (
+										k === "agent" &&
+										typeof next === "string" &&
+										value.session === "fresh" &&
+										isRecord(role) &&
+										isRecord(role.inputs) &&
+										typeof role.returns === "string"
+									) {
+										const prior = isRecord(value.with) ? value.with : {};
+										const ports = Object.fromEntries(
+											Object.keys(role.inputs).map((port) => [
+												port,
+												prior[port] ?? (options.ports["$in." + port] ? "$in." + port : ""),
+											]),
+										);
+										change({ ...value, agent: next, with: ports, returns: role.returns });
+									} else change({ ...value, [k]: next });
+								}}
+							/>
+							{options.problem === options.path + "." + k && (
+								<p role="alert" className="text-error">
+									Check {k} against the declared contract.
+								</p>
+							)}
+							{k === "harness" &&
+								options.issues
+									?.filter((issue) => issue.startsWith(name + "."))
+									.map((issue) => <p key={issue}>{issue}</p>)}
+						</div>
+					))}
 				{source && !Object.hasOwn(value, "optional") && (
 					<button type="button" className={button} onClick={() => change({ ...value, optional: [""] })}>
 						Add optional path
@@ -617,6 +635,7 @@ export function WorkflowEditor({
 		}
 	};
 	const options: Options = {
+		hostId,
 		path: "$",
 		problem: message.match(/\$[.\w-]+/)?.[0],
 		issues: preview?.issues,
@@ -816,8 +835,8 @@ export function WorkflowEditor({
 										{k === "roles" && (
 											<div className="space-y-2 py-2">
 												<p>
-													Define records under types. Use Type[] for lists and Type? for optional fields.
-													Fresh readers receive only bound inputs and have no tools.
+													Define records under types. Use Type[] for lists and Type? for optional fields. Each
+													agent starts a new conversation and shares the task worktree.
 												</p>
 												<input
 													aria-label="Role name"
@@ -915,7 +934,7 @@ export function WorkflowEditor({
 									</details>
 								))}
 								<details>
-									<summary>Agent presets · fresh, selected inputs only</summary>
+									<summary>Task agent presets</summary>
 									{catalogue.presets
 										.filter(
 											(p) => activeRoles.has(p.role) || draft.presets?.some((saved) => p.role === saved.role),
@@ -941,7 +960,26 @@ export function WorkflowEditor({
 													>
 														Reset preset
 													</button>
-													{(["harness", "model", "effort", "instructions"] as const).map((k) => (
+													<WorkflowAgentFields
+														hostId={hostId}
+														name={role.role}
+														harness={role.harness}
+														model={role.model}
+														effort={role.effort}
+														onChange={(cfg) =>
+															update(
+																{
+																	...draft,
+																	presets: [
+																		...(draft.presets?.filter((r) => r.role !== p.role) ?? []),
+																		{ ...role, ...cfg },
+																	],
+																},
+																doc,
+															)
+														}
+													/>
+													{(["instructions"] as const).map((k) => (
 														<label className="block" key={k}>
 															{k}
 															<input
@@ -1009,13 +1047,13 @@ export function WorkflowEditor({
 							{preview.actions?.includes("ao.submitReview") && (
 								<p>
 									Only the authorised primary can publish the combined review to GitHub. Each pass can start{" "}
-									{preview.panelRoles?.length} billable readers, plus permitted retries.
+									{preview.panelRoles?.length} task agents, plus permitted retries.
 								</p>
 							)}
 							{!!preview.readers?.length && (
 								<p>
-									Fresh readers receive only bound inputs, with tools and writes disabled. Reported USD counts
-									toward task and group limits when enabled for the harness.
+									Each agent shares the task worktree and uses its usual tools. Reported USD counts toward
+									task and group limits when enabled for the harness.
 								</p>
 							)}
 							<p>
@@ -1076,5 +1114,61 @@ export function WorkflowEditor({
 				</div>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+type AgentChoice = { harness: string; model: string; effort: string };
+function WorkflowAgentFields({
+	hostId,
+	name,
+	harness,
+	model,
+	effort,
+	onChange,
+}: AgentChoice & { hostId: string; name: string; onChange: (value: AgentChoice) => void }) {
+	const agents = useAgentReadinessQuery(true, hostId);
+	const id = useId();
+	// The task picker reports model and effort synchronously in one event.
+	// Compose both edits before React renders the updated document.
+	const choice = useRef({ harness, model, effort });
+	useLayoutEffect(() => {
+		choice.current = { harness, model, effort };
+	}, [harness, model, effort]);
+	function updateChoice(patch: Partial<AgentChoice>) {
+		choice.current = { ...choice.current, ...patch };
+		onChange(choice.current);
+	}
+	return (
+		<div className="flex flex-wrap items-center gap-2">
+			<RequiredAgentField
+				id={id}
+				label={name + " harness"}
+				placeholder="Select agent"
+				variant="settings-control"
+				value={harness}
+				hostId={hostId}
+				agents={agents.data?.agents.filter(isLaunchableAgent)}
+				disabled={!agents.data}
+				onChange={(next) => updateChoice({ harness: next, model: "default", effort: "default" })}
+			/>
+			{harness && (
+				<AgentModelField
+					role="worker"
+					roleLabel={name}
+					variant="task"
+					agentId={harness}
+					hostId={hostId}
+					model={model === "default" ? "" : model}
+					mode=""
+					effort={effort === "default" ? "" : effort}
+					keepDefaultSelection
+					onModelChange={(next) => updateChoice({ model: next || "default", effort: "default" })}
+					onModeChange={() => {}}
+					onEffortChange={(next) => updateChoice({ effort: next || "default" })}
+					onPresetDefault={() => {}}
+					onValidityChange={() => {}}
+				/>
+			)}
+		</div>
 	);
 }

@@ -73,3 +73,25 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 	}
 	c.workflowControl(w, r, WorkflowCatalogue{Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
 }
+
+type WorkflowAgentRequest struct {
+	Result *string `json:"result,omitempty" maxLength:"262144"`
+}
+type WorkflowAgentResponse struct {
+	Inputs   string `json:"inputs,omitempty"`
+	Accepted bool   `json:"accepted"`
+}
+
+func (c *SessionsController) workflowAgent(w http.ResponseWriter, r *http.Request) {
+	if c.Workflows == nil || !caller.HasAgentScope(r.Context()) {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_AGENT", "Use the assigned task agent CLI", nil)
+		return
+	}
+	var in WorkflowAgentRequest
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_RESULT", "Expected a workflow result", nil)
+		return
+	}
+	data, err := c.Workflows.AgentIO(r.Context(), sessionID(r), in.Result)
+	c.workflowControl(w, r, WorkflowAgentResponse{Inputs: data, Accepted: in.Result != nil && err == nil}, err)
+}

@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -150,11 +150,12 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	design.Source = caller.Canonical()
 	publish(design)
 	selection := flow.Selection{Ref: design.Ref, Harness: "codex", Queued: true, Merge: true}
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", "")
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil {
 		t.Fatal("unconfigured profile accepted")
 	}
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", "8765")
+	db.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		return flow.TaskAgentSettings{}, nil
+	})
 	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "operator")
 	launch, err := db.ResolveWorkflow(ctx, "demo", selection)
 	if err != nil {
@@ -187,10 +188,6 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	loc := p.Location("$/3/call/watch/review/occurrence/1/call/0/security")
 	if len(loc.Calls) != 2 || loc.Branch != "security" || strings.Join(loc.Members, ",") != "general,intent,compliance,security" {
 		t.Fatal(loc)
-	}
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", "8766")
-	if _, err = workflowprofile.ReaderPort(p.Role("general-reviewer")); err == nil {
-		t.Fatal("profile change followed")
 	}
 	selection.Ref = "team.design-first@1"
 	old, err := db.ResolveWorkflow(ctx, "demo", selection)

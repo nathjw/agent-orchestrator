@@ -14561,6 +14561,39 @@ paths:
       summary: Hold, release, complete, archive or restore a task
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/workflow/agent:
+    post:
+      operationId: workflowAgent
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersWorkflowAgentRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersWorkflowAgentResponse'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Read assigned inputs or submit a typed workflow result
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workflow/deliver:
     post:
       operationId: deliverPlanningResult
@@ -21391,6 +21424,23 @@ components:
           $ref: '#/components/schemas/DomainTaskWorkflow'
       required:
       - task
+      type: object
+    ControllersWorkflowAgentRequest:
+      properties:
+        result:
+          maxLength: 262144
+          type:
+          - "null"
+          - string
+      type: object
+    ControllersWorkflowAgentResponse:
+      properties:
+        accepted:
+          type: boolean
+        inputs:
+          type: string
+      required:
+      - accepted
       type: object
     ControllersWorkflowCatalogue:
       properties:
@@ -31408,6 +31458,10 @@ components:
           type: integer
         run:
           type: string
+        selection:
+          items:
+            type: string
+          type: array
         steps:
           items:
             $ref: '#/components/schemas/WorkflowStepView'
@@ -31416,6 +31470,8 @@ components:
           items:
             type: string
           type: array
+        workflowRef:
+          type: string
       required:
       - run
       - revision
@@ -31544,28 +31600,6 @@ components:
       - returns
       - output
       type: object
-    WorkflowReaderUsage:
-      properties:
-        costUSD:
-          type:
-          - "null"
-          - number
-        harness:
-          type: string
-        inputTokens:
-          type:
-          - "null"
-          - integer
-        model:
-          type: string
-        outputTokens:
-          type:
-          - "null"
-          - integer
-      required:
-      - harness
-      - model
-      type: object
     WorkflowReviewerSelection:
       properties:
         reviewers:
@@ -31577,6 +31611,12 @@ components:
       type: object
     WorkflowStepView:
       properties:
+        agentSession:
+          type: string
+        agentSettings:
+          type: string
+        agentTurn:
+          type: string
         attempt:
           type: integer
         candidate:
@@ -31618,8 +31658,6 @@ components:
           type: string
         target:
           type: string
-        usage:
-          $ref: '#/components/schemas/WorkflowReaderUsage'
       required:
       - path
       - name

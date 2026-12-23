@@ -15,42 +15,39 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-type ReaderUsage struct {
-	Harness string   `json:"harness"`
-	Model   string   `json:"model"`
-	Input   *int64   `json:"inputTokens,omitempty"`
-	Output  *int64   `json:"outputTokens,omitempty"`
-	USD     *float64 `json:"costUSD,omitempty"`
-}
 type StepView struct {
-	Location     flow.Location    `json:"location,omitempty"`
-	Candidate    *DocumentVersion `json:"candidate,omitempty"`
-	Previous     *DocumentVersion `json:"previous,omitempty"`
-	Decision     *DecisionView    `json:"decision,omitempty"`
-	Received     bool             `json:"received,omitempty"`
-	Failed       bool             `json:"failed,omitempty"`
-	Request      string           `json:"request,omitempty"`
-	Usage        *ReaderUsage     `json:"usage,omitempty"`
-	Path         string           `json:"path"`
-	Name         string           `json:"name"`
-	Status       string           `json:"status"`
-	Attempt      int              `json:"attempt"`
-	Revision     int64            `json:"revision"`
-	Key          string           `json:"key,omitempty"`
-	Evidence     string           `json:"evidence,omitempty"`
-	Choices      []string         `json:"choices,omitempty"`
-	RequireNotes []string         `json:"requireNotes,omitempty"`
-	Detail       string           `json:"detail,omitempty"`
-	Target       string           `json:"target,omitempty"`
+	Location      flow.Location    `json:"location,omitempty"`
+	Candidate     *DocumentVersion `json:"candidate,omitempty"`
+	Previous      *DocumentVersion `json:"previous,omitempty"`
+	Decision      *DecisionView    `json:"decision,omitempty"`
+	Received      bool             `json:"received,omitempty"`
+	Failed        bool             `json:"failed,omitempty"`
+	Request       string           `json:"request,omitempty"`
+	AgentSession  string           `json:"agentSession,omitempty"`
+	AgentTurn     string           `json:"agentTurn,omitempty"`
+	AgentSettings string           `json:"agentSettings,omitempty"`
+	Path          string           `json:"path"`
+	Name          string           `json:"name"`
+	Status        string           `json:"status"`
+	Attempt       int              `json:"attempt"`
+	Revision      int64            `json:"revision"`
+	Key           string           `json:"key,omitempty"`
+	Evidence      string           `json:"evidence,omitempty"`
+	Choices       []string         `json:"choices,omitempty"`
+	RequireNotes  []string         `json:"requireNotes,omitempty"`
+	Detail        string           `json:"detail,omitempty"`
+	Target        string           `json:"target,omitempty"`
 }
 type Inspection struct {
-	Waits      []string   `json:"waits,omitempty"`
-	Milestones []string   `json:"milestones,omitempty"`
-	Run        string     `json:"run"`
-	Revision   int64      `json:"revision"`
-	Steps      []StepView `json:"steps"`
-	Outcome    string     `json:"outcome,omitempty"`
-	Blockers   []string   `json:"blockers,omitempty"`
+	WorkflowRef string     `json:"workflowRef,omitempty"`
+	Selection   []string   `json:"selection,omitempty"`
+	Waits       []string   `json:"waits,omitempty"`
+	Milestones  []string   `json:"milestones,omitempty"`
+	Run         string     `json:"run"`
+	Revision    int64      `json:"revision"`
+	Steps       []StepView `json:"steps"`
+	Outcome     string     `json:"outcome,omitempty"`
+	Blockers    []string   `json:"blockers,omitempty"`
 }
 type GateInput struct {
 	Operation string `json:"operation,omitempty" enum:"recheck"`
@@ -61,6 +58,52 @@ type GateInput struct {
 	RequestID string `json:"requestId"`
 	Choice    string `json:"choice,omitempty"`
 	Notes     string `json:"notes,omitempty"`
+}
+
+func agentLabel(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " · ")
+}
+
+// Read the same effective roster and consent as the native services. A
+// failed read must not hide the journal or imply that consent was granted.
+func (c *Coordinator) selection(ctx context.Context, root domain.SessionID) []string {
+	rec, ok, err := c.Store.GetSession(ctx, root)
+	if err != nil || !ok {
+		return []string{"Task settings unavailable"}
+	}
+	rows := []string{agentLabel("Lead", string(rec.Harness), rec.Metadata.Model, rec.Metadata.Effort)}
+	if rec.TaskType.WithDefault() != domain.TaskImplementation {
+		return rows
+	}
+	toggle := func(enabled bool) string {
+		if enabled {
+			return "on"
+		}
+		return "off"
+	}
+	merge := "unavailable"
+	if policy, err := c.Store.TaskAutoMerge(ctx, root); err == nil {
+		merge = toggle(policy.Enabled)
+	}
+	rows = append(rows, "Auto Review "+toggle(rec.AutoReviewEnabled)+" · Auto Merge "+merge)
+	if c.Reviewers == nil {
+		return rows
+	}
+	settings, err := c.Reviewers(ctx, root)
+	if err != nil {
+		return append(rows, "Reviewer settings unavailable")
+	}
+	for i, member := range settings.Reviewers {
+		if member.Disabled {
+			continue
+		}
+		label := "Additional reviewer"
+		if i == 0 {
+			label = "Primary reviewer"
+		}
+		rows = append(rows, agentLabel(label, string(member.Harness), member.AgentConfig.Model, member.AgentConfig.Effort))
+	}
+	return rows
 }
 
 func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in *GateInput) (Inspection, error) {
@@ -95,6 +138,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			return out, err
 		}
 	}
+	selection := c.selection(ctx, root)
 	// Decode the immutable graph outside the mutation transaction. Preserve
 	// access to receipts even if a newer host cannot compile this snapshot.
 	var graph flow.Plan
@@ -113,7 +157,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 		if err != nil {
 			return err
 		}
-		out = Inspection{Run: id.ID, Revision: row.Revision, Outcome: state.Outcome, Steps: []StepView{}}
+		out = Inspection{WorkflowRef: owner.WorkflowRef, Selection: selection, Run: id.ID, Revision: row.Revision, Outcome: state.Outcome, Steps: []StepView{}}
 		if owner.Problem != "" {
 			out.Blockers = append(out.Blockers, owner.Problem)
 		}
@@ -148,20 +192,18 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			}
 			step := StepView{Location: graph.Location(e.Path), Path: e.Path, Name: e.Name, Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status}
 			if e.Session == "fresh" {
-				reader, err := q.WorkflowReader(ctx, e.Key)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
+				r := graph.Role(e.Name)
+				if r.Agent != nil {
+					step.AgentSettings = agentLabel(r.Harness, r.Agent.Model, r.Agent.Effort, r.Agent.AccountID)
 				}
-				if err == nil {
-					step.Usage = &ReaderUsage{Harness: reader.Harness, Model: reader.Model}
-					if reader.CostUsd.Valid {
-						step.Usage.USD = &reader.CostUsd.Float64
+				if cmd.AgentRequest != "" {
+					w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return err
 					}
-					if reader.InputTokens.Valid {
-						step.Usage.Input = &reader.InputTokens.Int64
-					}
-					if reader.OutputTokens.Valid {
-						step.Usage.Output = &reader.OutputTokens.Int64
+					step.AgentSession, step.AgentTurn = w.TargetSessionID, w.TargetTurnID
+					if cmd.Status == "claimed" && w.Phase != "" {
+						step.Status = w.Phase
 					}
 				}
 			}
