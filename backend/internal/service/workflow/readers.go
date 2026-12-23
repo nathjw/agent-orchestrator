@@ -47,12 +47,31 @@ func snapshot(ctx context.Context, dir, sha string) (map[string]string, error) {
 			_ = cmd.Wait()
 		}
 	}()
+	files, err := readSnapshot(pipe, 2*maxContext)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = io.Copy(io.Discard, pipe); err != nil {
+		return nil, err
+	}
+	if err = cmd.Wait(); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+func readSnapshot(src io.Reader, limit int64) (map[string]string, error) {
 	files := map[string]string{}
-	reader := tar.NewReader(io.LimitReader(pipe, 2*maxContext))
+	archive := &io.LimitedReader{R: src, N: limit}
+	reader := tar.NewReader(archive)
 	remaining := maxContext
 	for {
 		h, err := reader.Next()
 		if errors.Is(err, io.EOF) {
+			// A cutoff between tar entries also looks like a clean EOF.
+			if archive.N == 0 {
+				return nil, errors.New("source archive exceeds workflow context limit")
+			}
 			break
 		}
 		if err != nil {
@@ -72,12 +91,6 @@ func snapshot(ctx context.Context, dir, sha string) (map[string]string, error) {
 		if utf8.Valid(b) && !bytes.ContainsRune(b, 0) {
 			files[h.Name] = string(b)
 		}
-	}
-	if _, err = io.Copy(io.Discard, pipe); err != nil {
-		return nil, err
-	}
-	if err = cmd.Wait(); err != nil {
-		return nil, err
 	}
 	if len(files) == 0 {
 		return nil, errors.New("empty source snapshot")

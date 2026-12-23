@@ -1,6 +1,8 @@
 package workflow
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -242,5 +244,25 @@ func TestWorkflowQueuePlanning(t *testing.T) {
 	must(t, err)
 	if saved.Outcome != "completed" || len(h.view().Signals) != 1 || h.view().Signals[0].Receipt == "" || l.lead.sends != 1 {
 		t.Fatalf("missing receipt %s %+v", saved.Outcome, h.view().Signals)
+	}
+}
+
+func TestWorkflowArchiveBoundary(t *testing.T) {
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	for _, name := range []string{"first", "second"} {
+		must(t, w.WriteHeader(&tar.Header{Name: name, Size: 1, Mode: 0600}))
+		_, err := w.Write([]byte("x"))
+		must(t, err)
+	}
+	must(t, w.Close())
+	files, err := readSnapshot(bytes.NewReader(buf.Bytes()), int64(buf.Len()+1))
+	must(t, err)
+	if len(files) != 2 {
+		t.Fatal(files)
+	}
+	// 512 bytes for the first header and 512 for its padded contents.
+	if files, err := readSnapshot(bytes.NewReader(buf.Bytes()), 1024); err == nil || files != nil {
+		t.Fatalf("accepted partial tree %v", files)
 	}
 }
