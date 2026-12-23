@@ -95,8 +95,8 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
 		"clean", "objections", "replaced", "unchanged comparison",
-		"preflight", "preflight denied", "preflight exhausted", "reader exhausted",
-		"lost response", "lost response replaced", "lost response before observation",
+		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
+		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
 		"wrong attempt", "roster changed", "slow reader", "reader restart",
 		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
@@ -110,7 +110,7 @@ func TestImplementationPanel(t *testing.T) {
 			must(t, err)
 			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", ReviewObservedAt: h.now, UpdatedAt: h.now}
 			var target *comparisonFixture
-			if queued || strings.HasPrefix(scenario, "retarget") || scenario == "unchanged comparison" || strings.HasPrefix(scenario, "lost response") || strings.HasPrefix(scenario, "preflight") {
+			if queued || scenario == "accepted before crash" || strings.HasPrefix(scenario, "retarget") || scenario == "unchanged comparison" || strings.HasPrefix(scenario, "lost response") || strings.HasPrefix(scenario, "preflight") {
 				target = newComparisonFixture(h, &pr, scenario)
 			}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
@@ -130,6 +130,9 @@ func TestImplementationPanel(t *testing.T) {
 					var changes, suggestions = []any{}, []any{}
 					finding := func(line int) flow.Record {
 						return flow.Record{"line": line, "severity": "high", "file": "main.go", "description": e.Name, "recommendation": "fix"}
+					}
+					if scenario == "lost response resolved" && e.Name == "spec-reviewer" {
+						changes = append(changes, finding(7))
 					}
 					if scenario == "objections" {
 						switch e.Name {
@@ -292,6 +295,10 @@ func TestImplementationPanel(t *testing.T) {
 			for _, role := range panel.Roles {
 				pending = append(pending, h.claim(role))
 			}
+			if scenario == "mixed reader failures" {
+				checkMixedReaderFailures(h, a, pending)
+				return
+			}
 			for i, k := range []int{3, 1, 0, 2} {
 				if pub.writes != 0 {
 					t.Fatal("partial publication")
@@ -341,7 +348,7 @@ func TestImplementationPanel(t *testing.T) {
 			}
 			if target != nil {
 				if target.nextHead != "" {
-					target.checkSupersededReceipt(h, a, &pr, scenario == "lost response replaced")
+					target.checkSupersededReceipt(h, a, &pr, scenario)
 					return
 				}
 				target.checkSubmission(h, a, pr, scenario)
@@ -835,6 +842,37 @@ func TestImplementationSameHeadReplacement(t *testing.T) {
 	}
 }
 
+func TestImplementationStoredPublication(t *testing.T) {
+	request := PanelSubmission{SubmittedReview: reviews.SubmittedReview{RunID: "pass", Body: "report", Verdict: domain.VerdictApproved}}
+	run := domain.ReviewRun{ID: "pass", Body: "report", Verdict: domain.VerdictApproved, GithubReviewID: "42"}
+	for _, status := range []domain.ReviewRunStatus{domain.ReviewRunComplete, domain.ReviewRunDelivered} {
+		run.Status = status
+		if !request.matchesStored(run) {
+			t.Fatal("missing stored receipt", status)
+		}
+		for _, change := range []string{"id", "body", "verdict", "status", "missing receipt", "invalid receipt"} {
+			other := run
+			switch change {
+			case "id":
+				other.ID = "other"
+			case "body":
+				other.Body = "other"
+			case "verdict":
+				other.Verdict = domain.VerdictChangesRequested
+			case "status":
+				other.Status = domain.ReviewRunFailed
+			case "missing receipt":
+				other.GithubReviewID = ""
+			case "invalid receipt":
+				other.GithubReviewID = "0"
+			}
+			if request.matchesStored(other) {
+				t.Fatal("accepted mismatched receipt", status, change)
+			}
+		}
+	}
+}
+
 func TestImplementationPublicationRequiresThreads(t *testing.T) {
 	p := &publication{}
 	run := domain.ReviewRun{ID: "pass", TargetSHA: "A", PRURL: "https://github.com/o/a/pull/1"}
@@ -847,7 +885,7 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 	if !p.receipt.matches(run, req) {
 		t.Fatal("opaque parent refused")
 	}
-	for _, change := range []string{"body only", "unactionable", "different review", "wrong head", "different file", "invented position", "changed text"} {
+	for _, change := range []string{"body only", "unactionable", "resolved", "different author", "missing comment ID", "missing thread ID", "different review", "wrong head", "different file", "invented position", "changed text"} {
 		proof := p.receipt
 		proof.Comments = append([]domain.PullRequestComment(nil), proof.Comments...)
 		switch change {
@@ -855,6 +893,14 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 			proof.Comments = nil
 		case "unactionable":
 			proof.Comments[0].IsBot = true
+		case "resolved":
+			proof.Comments[0].Resolved = true
+		case "different author":
+			proof.Comments[0].Author = "other"
+		case "missing comment ID":
+			proof.Comments[0].ID = ""
+		case "missing thread ID":
+			proof.Comments[0].ThreadID = ""
 		case "different review":
 			proof.Comments[0].ReviewID = "43"
 		case "wrong head":
@@ -868,6 +914,11 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 		}
 		if proof.matches(run, req) {
 			t.Fatal(change)
+		}
+		retired := run
+		retired.Status = domain.ReviewRunFailed
+		if proof.matches(retired, req) != (change == "resolved" || change == "unactionable") {
+			t.Error("retired receipt", change)
 		}
 	}
 }
@@ -1217,5 +1268,69 @@ func TestImplementationNativePanelRecovery(t *testing.T) {
 	}
 	if len(launcher.syntheses) != 1 {
 		t.Fatal("synthesis repeated")
+	}
+}
+
+func checkMixedReaderFailures(h *harness, a *Implementation, pending []Claim) {
+	t := h.T
+	// Two outstanding claims on the same pass have independent outcomes.
+	for _, c := range pending[2:] {
+		must(t, h.perform(h.ctx, c, a))
+	}
+	lost, failed := pending[0], pending[1]
+	read := a.Panel.Read
+	var recovered ReaderReceipt
+	reads, lookups := 0, 0
+	a.Panel.Read = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+		reads++
+		if e.Key == lost.Effect.Key {
+			var err error
+			recovered, err = read(ctx, pass, e)
+			must(t, err)
+			return ReaderReceipt{}, &readerFailure{Result{Unknown: true, Failure: "response interrupted"}}
+		}
+		return ReaderReceipt{}, &readerFailure{Result{Failure: "request rejected"}}
+	}
+	a.Panel.LookupReader = func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+		if e.Key != lost.Effect.Key || pass != recovered.Pass {
+			t.Fatal("unrelated reader lookup")
+		}
+		lookups++
+		switch lookups {
+		case 1:
+			return ReaderReceipt{}, ErrStale
+		case 2:
+			wrong := recovered
+			wrong.Attempt++
+			return wrong, nil
+		}
+		return recovered, nil
+	}
+	must(t, h.perform(h.ctx, lost, a))
+	must(t, h.perform(h.ctx, failed, a))
+	h.now = h.now.Add(lease + time.Second)
+	host := &Host{Coordinator: h.Coordinator}
+	for i := 1; i <= 3; i++ {
+		inspecting, err := host.inspectReceipt(h.ctx, a, h.view())
+		must(t, err)
+		if !inspecting || lookups != i || reads != 2 {
+			t.Fatalf("inspection %d: reads %d, lookups %d", i, reads, lookups)
+		}
+		v := h.view()
+		if i < 3 {
+			if len(v.Commands) != 1 || v.Commands[0].EffectKey != lost.Effect.Key || v.Commands[0].Status != "inspection" {
+				t.Fatal("lost reader settled without its own receipt")
+			}
+			if _, ok := v.State.Replies[lost.Effect.Key]; ok {
+				t.Fatal("inferred reader failure")
+			}
+			dispatched, err := h.DispatchOne(h.ctx, h.id, a)
+			must(t, err)
+			if dispatched || reads != 2 {
+				t.Fatal("started replacement before resolving the original claim")
+			}
+		} else if len(v.Commands) != 0 || !reflect.DeepEqual(v.State.Replies[lost.Effect.Key].Result, recovered.Report) {
+			t.Fatal("reader receipt did not settle")
+		}
 	}
 }

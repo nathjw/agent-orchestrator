@@ -473,7 +473,7 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	}
 	switch c.Effect.Name {
 	case "ao.submitReview":
-		if receipt, retired := a.inspectRetiredPublication(ctx, c); retired {
+		if receipt, finished := a.inspectFinishedPublication(ctx, c); finished {
 			return receipt
 		}
 	case "task.lead", "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor", "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":

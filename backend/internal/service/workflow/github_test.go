@@ -24,7 +24,7 @@ type comparisonFixture struct {
 	provider               *github.Provider
 	changed                atomic.Bool
 	missing                atomic.Bool
-	posts                  atomic.Int32
+	posts, queries         atomic.Int32
 	nextHead               string
 	advanced, wrongReceipt atomic.Bool
 }
@@ -55,10 +55,10 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 	must(t, err)
 	f := &comparisonFixture{}
 	originalHead, url := pr.HeadSHA, pr.URL
-	if scenario == "lost response replaced" || scenario == "lost response before observation" {
+	if strings.HasPrefix(scenario, "lost response ") || scenario == "accepted before crash" {
 		f.nextHead = commitFile("replacement")
 	}
-	var report atomic.Value
+	var report, comment atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/user":
@@ -77,11 +77,21 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q}}`, url, head, base)
 		case "/repos/org/repo/pulls/1/reviews":
 			f.posts.Add(1)
-			var posted struct{ Body string }
+			var posted struct {
+				Body     string
+				Comments []github.WorkflowComment
+			}
 			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
 				t.Error(err)
 			}
 			report.Store(posted.Body)
+			if scenario == "lost response resolved" {
+				if len(posted.Comments) != 1 {
+					t.Error("missing required comment")
+					return
+				}
+				comment.Store(posted.Comments[0].Body)
+			}
 			if scenario == "retarget during recovery" || strings.HasPrefix(scenario, "lost response") {
 				http.Error(w, "lost acknowledgement", http.StatusBadGateway)
 				return
@@ -91,11 +101,16 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			}
 			fmt.Fprint(w, `{"id":42}`)
 		case "/graphql":
+			f.queries.Add(1)
+			threads := "[]"
+			if scenario == "lost response resolved" {
+				threads = fmt.Sprintf(`[{"id":"PRRT_a","path":"main.go","line":7,"isResolved":true,"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRC_a","pullRequestReview":{"databaseId":42},"author":{"login":"owner"},"body":%q}]}}]`, comment.Load())
+			}
 			receiptHead := originalHead
 			if f.wrongReceipt.Load() {
 				receiptHead = f.nextHead
 			}
-			fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"%s#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`, url, report.Load(), receiptHead)
+			fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"%s#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":%s}}}}}`, url, report.Load(), receiptHead, threads)
 		default:
 			t.Error(r.URL.Path)
 		}
@@ -216,10 +231,20 @@ func (target *comparisonFixture) checkReplacement(h *harness, a *Implementation,
 	h.deliver(v.Signals[0].SignalKey)
 }
 
-func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implementation, pr *domain.PullRequest, observed bool) {
+func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implementation, pr *domain.PullRequest, scenario string) {
 	t := h.T
-	host := &Host{Coordinator: h.Coordinator}
-	h.dispatch(a)
+	observed := scenario != "lost response before observation"
+	committed := scenario == "accepted before crash"
+	if committed {
+		claim := h.claim("ao.submitReview")
+		res := a.Execute(h.ctx, claim)
+		if res.Unknown || res.Failure != "" || res.Value.(flow.Ref).ID != "42" {
+			t.Fatal("review acceptance failed", res)
+		}
+		// Simulate shutdown before Coordinator.finish records the receipt.
+	} else {
+		h.dispatch(a)
+	}
 	if target.posts.Load() != 1 {
 		t.Fatal("missing first publication")
 	}
@@ -232,6 +257,13 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 	if observed {
 		h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, pr.HeadSHA)}})
 	}
+	if committed {
+		h.restart()
+		a = bindPanel(h, a.Panel)
+		pub := publicationTarget{target.provider, "owner", a}
+		a.Panel.Materials, a.Panel.Publisher = pub.materials, pub
+	}
+	host := &Host{Coordinator: h.Coordinator}
 	must(t, a.retireObsolete(h.ctx))
 	inspect := func() {
 		ok, err := host.inspectReceipt(h.ctx, a, h.view())
@@ -240,13 +272,19 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 			t.Fatal("missing publication inspection")
 		}
 	}
-	target.wrongReceipt.Store(true)
-	inspect()
-	if cmds := h.view().Commands; len(cmds) != 1 || cmds[0].Status != "inspection" || cmds[0].Superseded != observed {
-		t.Fatal("wrong-head receipt settled old publication")
+	if !committed {
+		target.wrongReceipt.Store(true)
+		inspect()
+		if cmds := h.view().Commands; len(cmds) != 1 || cmds[0].Status != "inspection" || cmds[0].Superseded != observed {
+			t.Fatal("wrong-head receipt settled old publication")
+		}
+		target.wrongReceipt.Store(false)
 	}
-	target.wrongReceipt.Store(false)
+	queries := target.queries.Load()
 	inspect()
+	if committed && target.queries.Load() != queries {
+		t.Fatal("durable receipt triggered provider lookup")
+	}
 	if len(h.view().Commands) != 0 || len(h.view().State.Failures) != 0 || target.posts.Load() != 1 {
 		t.Fatal("original receipt stuck or reposted", target.posts.Load())
 	}
@@ -266,6 +304,12 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 		t.Fatal("expected the new readers to finish without replaying publication")
 	}
 	for _, r := range runs {
+		if committed && r.TargetSHA != pr.HeadSHA {
+			if r.Status != domain.ReviewRunComplete || r.Verdict != domain.VerdictApproved || r.GithubReviewID != "42" {
+				t.Fatal("lost committed verdict", r)
+			}
+			continue
+		}
 		want := domain.ReviewRunFailed
 		if r.TargetSHA == pr.HeadSHA {
 			want = domain.ReviewRunRunning

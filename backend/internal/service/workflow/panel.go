@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -70,7 +71,12 @@ func (r PublicationReceipt) matches(run domain.ReviewRun, s PanelSubmission) boo
 	seen, threads := map[string]bool{}, map[string]bool{}
 	remaining := slices.Clone(s.Required)
 	for _, c := range r.Comments {
-		if c.ID == "" || seen[c.ID] || c.ThreadID == "" || threads[c.ThreadID] || (c.ReviewID != summary.ID && c.ReviewID != r.ID) || c.Author == "" || c.Author != summary.Author || c.Line < 0 || !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+		if c.ID == "" || seen[c.ID] || c.ThreadID == "" || threads[c.ThreadID] || (c.ReviewID != summary.ID && c.ReviewID != r.ID) || c.Author == "" || c.Author != summary.Author || c.Line < 0 {
+			return false
+		}
+		// Resolution changes the live feedback barrier, not the evidence
+		// that a required comment was posted on a retired review.
+		if run.Status != domain.ReviewRunFailed && !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
 			return false
 		}
 		match := slices.IndexFunc(remaining, func(want RequiredComment) bool {
@@ -264,21 +270,19 @@ func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRu
 // Retry the unsent command through normal admission. Recovery of a
 // potentially accepted write must remain lookup-only.
 func panelPreflightFailure(c Claim, err error) Result {
-	if c.Effect.Name != "ao.submitReview" {
-		return result(c.Effect.Key, err)
-	}
 	if c.Reconcile {
 		return Result{Unknown: true, Failure: err.Error()}
+	}
+	if c.Effect.Name != "ao.submitReview" {
+		return result(c.Effect.Key, err)
 	}
 	return Result{Failure: err.Error(), retryUnsent: true}
 }
 
-// A rejection during inspection cannot prove a previous write was unsent.
+// A failed admission or mismatched receipt says nothing about whether
+// the original provider request was accepted.
 func rejectPanelInput(c Claim, err error) Result {
-	if c.Reconcile && c.Effect.Name == "ao.submitReview" {
-		return Result{Unknown: true, Failure: err.Error()}
-	}
-	return Result{Failure: err.Error()}
+	return Result{Unknown: c.Reconcile, Failure: err.Error()}
 }
 
 func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result {
@@ -299,7 +303,12 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		return panelPreflightFailure(c, err)
 	}
 	if e.Session == "fresh" {
-		if run.Status != domain.ReviewRunRunning || !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
+		// A sibling may already have ended this pass. Its failure cannot
+		// settle the reader's own request or authorize another inference.
+		if run.Status != domain.ReviewRunRunning && !(c.Reconcile && run.Status == domain.ReviewRunFailed) {
+			return rejectPanelInput(c, ErrStale)
+		}
+		if !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
 			return rejectPanelInput(c, ErrStale)
 		}
 		read := p.Read
@@ -307,6 +316,9 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 			read = p.LookupReader
 		}
 		r, err := read(ctx, pass.ID, e)
+		if c.Reconcile && err != nil {
+			return rejectPanelInput(c, err)
+		}
 		if problem, ok := err.(*readerFailure); ok {
 			return problem.result
 		}
@@ -332,7 +344,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	}
 	submission := request.SubmittedReview
 	if run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered {
-		if run.Body == submission.Body && run.Verdict == submission.Verdict && run.GithubReviewID != "" {
+		if request.matchesStored(run) {
 			return result(run.GithubReviewID, nil)
 		}
 		return rejectPanelInput(c, ErrStale)
@@ -407,20 +419,27 @@ func panelSubmission(pass flow.Ref, aggregate flow.Record, reports []any) (Panel
 	return request, nil
 }
 
-// A superseded claim cannot pass current dispatch checks. Verify the
-// immutable command and failed reservation, then settle only its receipt.
-// Never feed a historical publication into current review acceptance.
-func (a *Implementation) inspectRetiredPublication(ctx context.Context, c Claim) (Result, bool) {
+func (s PanelSubmission) matchesStored(run domain.ReviewRun) bool {
+	id, err := strconv.ParseUint(run.GithubReviewID, 10, 64)
+	return err == nil && id > 0 && strconv.FormatUint(id, 10) == run.GithubReviewID &&
+		(run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) &&
+		run.ID == s.RunID && run.Body == s.Body && run.Verdict == s.Verdict
+}
+
+// A finished pass can outlive its head. Verify the immutable command and
+// original reservation, then settle only its receipt. Never feed a historical
+// publication into current review acceptance.
+func (a *Implementation) inspectFinishedPublication(ctx context.Context, c Claim) (Result, bool) {
 	unknown := Result{Unknown: true}
 	pass, ok := c.Effect.Inputs["pass"].(flow.Ref)
-	if !ok || pass.Kind != "ReviewPass" || !strings.HasPrefix(pass.ID, core.WorkflowPrefix) || a.Panel == nil || a.Panel.Publisher == nil {
+	if !ok || pass.Kind != "ReviewPass" || !strings.HasPrefix(pass.ID, core.WorkflowPrefix) {
 		return unknown, true
 	}
 	run, found, err := a.Coordinator.Store.GetReviewRun(ctx, pass.ID)
 	if err != nil || !found {
 		return unknown, true
 	}
-	if run.Status != domain.ReviewRunFailed {
+	if run.Status == domain.ReviewRunRunning {
 		return Result{}, false
 	}
 	if _, err := a.inspectionRun(ctx, c); err != nil {
@@ -434,6 +453,14 @@ func (a *Implementation) inspectRetiredPublication(ctx context.Context, c Claim)
 	reports, _ := aggregate["reports"].([]any)
 	request, err := panelSubmission(pass, aggregate, reports)
 	if err != nil {
+		return unknown, true
+	}
+	// Acceptance may have committed just before the command receipt was
+	// lost. That durable result is sufficient even if the provider is offline.
+	if request.matchesStored(run) {
+		return result(run.GithubReviewID, nil), true
+	}
+	if run.Status != domain.ReviewRunFailed || a.Panel == nil || a.Panel.Publisher == nil {
 		return unknown, true
 	}
 	receipt, err := a.Panel.Publisher.Lookup(ctx, run, request)
