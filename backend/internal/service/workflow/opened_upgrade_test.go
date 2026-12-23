@@ -169,3 +169,93 @@ func TestOpenedGateClosesWithoutEmission(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyOpenedWaitBinding(t *testing.T) {
+	for _, mode := range []string{"other-pr", "settled-first"} {
+		t.Run(mode, func(t *testing.T) {
+			steps := `  - {id: opened, wait: ao.prOpened}
+`
+			if mode == "other-pr" {
+				steps += `  - {id: failure, wait: ao.ciFailure}
+`
+			} else {
+				steps += `  - {id: first, human: First, with: {target: $opened}, choices: [approve, reject]}
+  - if: {eq: [$first.choice, reject]}
+    then:
+      - end: rejected
+`
+			}
+			steps += `  - {id: second, human: Second, with: {target: $opened}, choices: [approve]}
+  - id: closed`
+			src := strings.Replace(flow.Implementation, "  - id: closed", steps, 1)
+			src = strings.Replace(src, "  - id: ci\n    event: ao.ciFailure\n    steps:\n      - action: ao.sendCI\n        with: {failure: $event}\n", "", 1)
+			h, _, a := liveGateSource(t, src)
+			b := a
+			b.URL, b.Number, b.HeadSHA = "https://github.com/org/repo/pull/43", 43, "B"
+			write := func(pr domain.PullRequest) {
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			}
+			write(a)
+			cycle := flow.Revision(nil, "cycle", h.id.ID)
+			o := Observation{}
+			o.add(flow.Opened(cycle, a.URL, a.HeadSHA))
+			o.Subjects = append(o.Subjects, flow.HeadSubject(nil, a.URL, a.HeadSHA))
+			if mode == "other-pr" {
+				write(b)
+				o.add(flow.Evidence("ao.ciFailure", flow.Check{State: flow.Ready, PRURL: b.URL, HeadSHA: b.HeadSHA}, "failure", flow.HeadSubject(nil, b.URL, b.HeadSHA)))
+			}
+			legacyOpenedStep(h, flow.RecordedInput{Subjects: o.Subjects, Facts: o.Facts})
+			legacyOpenedStep(h, flow.RecordedInput{}) // complete signal continuation
+			var prior Decision
+			if mode == "settled-first" {
+				prior = h.gate("approve")
+				approval := flow.Ref{Kind: "Decision", ID: prior.Key, Fields: flow.Record{"choice": "approve", "actor": "operator", "notes": "", "evidence": prior.Evidence}}
+				reply := flow.Response{Key: prior.Key, Result: approval}
+				cmd := h.view().Commands[0]
+				must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error { return settle(h.ctx, q, cmd, "settled", "approved-a", reply) }))
+				legacyOpenedStep(h, flow.RecordedInput{Responses: []flow.Response{reply}})
+				a.Closed = true
+				write(b)
+			} else {
+				a.HeadSHA = "A2"
+			}
+			old := h.gate("approve")
+			write(a)
+			h.restart()
+			if err := h.Decide(h.ctx, h.id, old); !errors.Is(err, ErrStale) {
+				t.Fatal("accepted old gate", err)
+			}
+			adapter := Implementation{Coordinator: h.Coordinator, Run: h.id}
+			fresh, err := adapter.Claims(h.ctx, h.view().State, "refresh")
+			must(t, err)
+			h.observe(fresh)
+			must(t, h.tick(h.ctx, h.id))
+			if mode == "other-pr" {
+				in := gateChoice(h, a.URL+" A2, "+b.URL+" B")
+				if in.Key == old.Key {
+					t.Fatal("old binding retained")
+				}
+				h.restart()
+				a.HeadSHA = "A3"
+				write(a)
+				if _, err := h.InspectRun(h.ctx, h.id.Root, &in); !errors.Is(err, ErrStale) {
+					t.Fatal("CI on B masked another change to A", err)
+				}
+			} else {
+				in := gateChoice(h, b.URL+" B")
+				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+				must(t, err)
+				if view.Steps[0].Decision == nil || view.Steps[0].Decision.Choice != "approve" || view.Steps[len(view.Steps)-1].Name != "First" || in.Key == prior.Key {
+					t.Fatal("first choice reused or receipt lost", view.Steps)
+				}
+				_, err = h.InspectRun(h.ctx, h.id.Root, &in)
+				must(t, err)
+				if next := gateChoice(h, b.URL+" B"); next.Key == old.Key || next.Key == in.Key {
+					t.Fatal("second gate reused")
+				}
+			}
+			_, err = h.Replay(h.ctx, h.id)
+			must(t, err)
+		})
+	}
+}

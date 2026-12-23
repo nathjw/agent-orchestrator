@@ -293,7 +293,7 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 		policy = o.NextPolicy
 	}
 	in := flow.RecordedInput{
-		PinOpenedHeads:    true,
+		PinOpenedHeads: true, BindOpenedDecisions: true,
 		RecheckOffer:      !r.Active,
 		RefreshSettlement: o.RefreshQueue != nil || policy != r.Policy,
 		Sequence:          s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop,

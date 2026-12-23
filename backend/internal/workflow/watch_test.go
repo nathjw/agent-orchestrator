@@ -519,3 +519,45 @@ func TestClosedOpenedWatchDrainsIssuedReader(t *testing.T) {
 		t.Fatal("reader should settle without a new gate", x.s.Outcome, x.s.Pending)
 	}
 }
+
+func TestOpenedWatchJoinsOnlyMatchingApprovals(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = strings.Replace(watching(`id: approvals
+        join: all
+        parallel:
+          - {id: first, human: First, with: {target: $event}, choices: [approve]}
+          - {id: second, human: Second, with: {target: $event}, choices: [approve]}
+      - {emit: opened, value: $event}`), "watch:", "signals: {opened: Head}\nwatch:", 1)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	cycle := Revision(nil, "cycle", "run")
+	change := func(sha string) RecordedInput {
+		return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha)}}
+	}
+	a := x.expect(x.step(change("A")), "First", "Second")
+	x.expect(x.send(x.gate(a[0], "approve", "")))
+	next := change("B")
+	next.Responses = []Response{x.gate(a[1], "approve", "")}
+	d := x.step(next)
+	b := x.expect(d, "First", "Second")
+	if len(d.Late) != 1 || x.s.Replies[a[0].Key].Key != a[0].Key {
+		t.Fatal("old vote was applied or its history was lost")
+	}
+	for _, gate := range b {
+		if !slices.Contains(gate.Subjects, next.Subjects[1]) {
+			t.Fatal("missing B dependency", gate)
+		}
+	}
+	d = x.send(x.gate(b[1], "approve", ""))
+	if len(d.Signals) != 0 || len(x.s.Pending) != 1 {
+		t.Fatal("mixed decisions", d.Signals)
+	}
+	d = x.send(x.gate(b[0], "approve", ""))
+	if len(d.Signals) != 1 || d.Signals[0].Name != "opened" || !slices.Equal(d.Signals[0].Subjects, []Subject{cycle}) {
+		t.Fatal("expected one cycle signal", d.Signals)
+	}
+	x.expect(x.send())
+	d = x.step(change("C"))
+	if len(d.Signals) != 0 || len(x.s.Pending) != 0 {
+		t.Fatal("completed occurrence reopened", d.Signals, x.s.Pending)
+	}
+}

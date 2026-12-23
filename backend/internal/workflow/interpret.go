@@ -162,6 +162,35 @@ func (f invocation) sequence(steps []*node, path string, env Record) result {
 	return result{waits: f.waits}
 }
 
+// Keep the watch head with cached decisions and their enclosing control
+// flow. Never turn a head change into a replay of an issued effect.
+func (f invocation) watchHead(n *node) Subject {
+	if f.bindOpenedDecisions && f.event != nil {
+		switch n.kind {
+		case "human", "call", "if", "repeat", "parallel", "transform":
+			head, _ := f.openedHead(*f.event)
+			return head
+		}
+	}
+	return Subject{}
+}
+
+func (f invocation) remember(path string, waits []Subject, watchHead Subject) {
+	if len(waits) > 0 {
+		f.State.WaitSubjects[path] = waits
+	}
+	if !f.bindOpenedDecisions {
+		return
+	}
+	binding := openedBinding{BoundWait: hasCycle(waits), WatchHead: watchHead}
+	if binding != (openedBinding{}) {
+		if f.State.OpenedBindings == nil {
+			f.State.OpenedBindings = map[string]openedBinding{}
+		}
+		f.State.OpenedBindings[path] = binding
+	}
+}
+
 func (f invocation) step(n *node, path string, env Record) (out result) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -175,17 +204,39 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	s := &f.State
 	if v, done := s.Results[path]; done {
 		waits := s.WaitSubjects[path]
-		if !f.pinOpenedHeads || !unpinnedCycle(waits) {
+		stale := f.pinOpenedHeads && unpinnedCycle(waits)
+		if f.bindOpenedDecisions {
+			binding := s.OpenedBindings[path]
+			stale = hasCycle(waits) && !binding.BoundWait || f.watchHead(n) != binding.WatchHead
+		}
+		if !stale {
 			return result{value: v, waits: waits}
+		}
+		// Rebind the selected occurrence before considering other ready PRs.
+		// The legacy Head reference identifies its URL but not its revision.
+		if f.bindOpenedDecisions && n.kind == "wait" && n.name == "ao.prOpened" {
+			if ref, ok := v.(Ref); ok && ref.Kind == "Head" {
+				obs := s.Facts[ref.ID]
+				if head, current := f.openedHead(obs); current && head.Version > 0 && obs.Check.OK() {
+					waits = unionSubjects(f.waits, unionSubjects(obs.Subjects, []Subject{head}))
+					f.remember(path, waits, Subject{})
+					return result{value: v, waits: waits}
+				}
+			}
 		}
 		// Rebuild the old wait and its cached projections, including calls
 		// and joins. A settled effect must never run again on upgrade.
 		switch n.kind {
-		case "action", "agent", "human", "emit":
+		case "action", "agent", "emit":
 			return result{value: v, waits: unionSubjects(f.waits, waits)}
+		case "human":
+			if !f.bindOpenedDecisions {
+				return result{value: v, waits: unionSubjects(f.waits, waits)}
+			}
 		}
 		delete(s.Results, path)
 		delete(s.WaitSubjects, path)
+		delete(s.OpenedBindings, path)
 		f.change(path, "wait_superseded", "")
 	}
 	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] && !f.failed[path] {
@@ -210,9 +261,7 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	if res.end != "" {
 		return res
 	}
-	if len(res.waits) > 0 {
-		s.WaitSubjects[path] = res.waits
-	}
+	f.remember(path, res.waits, f.watchHead(n))
 	if n.result != nil {
 		if err := checked(n.result, path, res.value); err != nil {
 			return f.block(path, err.Error())
@@ -493,7 +542,10 @@ func (f invocation) external(n *node, path string, env Record) result {
 	if len(f.waits) > 0 {
 		e.Subjects = unionSubjects(e.Subjects, f.waits)
 		e.Key = digest([]any{e.Key, f.waits})
-		s.WaitSubjects[path] = f.waits
+	}
+	f.remember(path, f.waits, f.watchHead(n))
+	if f.bindOpenedDecisions && e.Kind == "human" && hasCycle(e.Subjects) {
+		e.Key = digest([]any{e.Key, "opened-decision"})
 	}
 	if !n.steady && e.Resource == "" {
 		f.independent++

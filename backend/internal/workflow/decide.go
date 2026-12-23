@@ -56,9 +56,10 @@ type Response struct {
 type RecordedInput struct {
 	// Absent in the original v1 journal. Replay must preserve cycle-only
 	// opened waits and decision keys until the first upgraded observation.
-	PinOpenedHeads bool
-	Sequence, Now  int64
-	Stop, Hold     string
+	PinOpenedHeads      bool
+	BindOpenedDecisions bool
+	Sequence, Now       int64
+	Stop, Hold          string
 	// A policy or admission change requires newly observed settlement evidence.
 	RefreshSettlement bool
 	// A closed invocation can only recheck a previously emitted proof.
@@ -79,6 +80,14 @@ type Subscription struct {
 	Baseline, Cursor, Exit int64
 	ParentWaits            []Subject
 }
+
+// The wait head is carried in WaitSubjects. The watch head is local to
+// unfinished work and must not change a completed cycle signal's identity.
+type openedBinding struct {
+	BoundWait bool
+	WatchHead Subject
+}
+
 type RunState struct {
 	Preparation            Record `json:",omitempty"`
 	Watches                map[string]Subscription
@@ -97,9 +106,12 @@ type RunState struct {
 	Attempts     map[string]int
 	Results      Record
 	WaitSubjects map[string][]Subject
-	Failures     map[string]string
-	Outcome      string
-	Outputs      Record
+	// Only waits reconstructed from a selected opened fact can attest to
+	// its head. A different wait can contribute an unrelated PR subject.
+	OpenedBindings map[string]openedBinding `json:",omitempty"`
+	Failures       map[string]string
+	Outcome        string
+	Outputs        Record
 }
 type Transition struct{ Path, Reason, Key string }
 type Signal struct {
@@ -155,6 +167,7 @@ func (s RunState) clone() RunState {
 	s.Attempts = maps.Clone(s.Attempts)
 	s.Results = maps.Clone(s.Results)
 	s.WaitSubjects = maps.Clone(s.WaitSubjects)
+	s.OpenedBindings = maps.Clone(s.OpenedBindings)
 	s.Failures = maps.Clone(s.Failures)
 	return s
 }
@@ -168,17 +181,18 @@ type candidate struct {
 }
 type round struct {
 	Decision
-	pinOpenedHeads  bool
-	plan            Plan
-	queue           []candidate
-	reserved        map[string]bool
-	failed          map[string]bool
-	guardedSequence int64
-	observations    []observation
-	waitFacts       map[string]observation
-	independent     int
-	obligations     bool
-	budget          int
+	pinOpenedHeads      bool
+	bindOpenedDecisions bool
+	plan                Plan
+	queue               []candidate
+	reserved            map[string]bool
+	failed              map[string]bool
+	guardedSequence     int64
+	observations        []observation
+	waitFacts           map[string]observation
+	independent         int
+	obligations         bool
+	budget              int
 }
 
 func (r *round) change(path, reason, key string) {
@@ -215,12 +229,13 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 // state are immutable. A yielded continuation uses the same sequence and clock.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	in.PinOpenedHeads = true
+	in.BindOpenedDecisions = true
 	return DecideRecorded(p, state, in)
 }
 
 // DecideRecorded applies the semantics recorded for this journal entry.
 func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
-	r := round{Decision: Decision{State: state}, plan: p, budget: 64, pinOpenedHeads: in.PinOpenedHeads}
+	r := round{Decision: Decision{State: state}, plan: p, budget: 64, pinOpenedHeads: in.PinOpenedHeads, bindOpenedDecisions: in.BindOpenedDecisions}
 	if in.RecheckOffer {
 		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
 			in.Hold != "" || in.Stop != "" || !r.current(in.Subjects) || !state.Facts[in.Facts[0].Key()].HasValue {
@@ -320,21 +335,24 @@ func (r *round) openedHead(obs observation) (Subject, bool) {
 	return head, head.Version > 0 && head.Identity == obs.Check.HeadSHA
 }
 
-// Only ao.prOpened uses the live cycle subject. A v1 wait propagated
-// this subject without the PR revision, even outside a watch.
-func unpinnedCycle(subjects []Subject) bool {
-	cycle := false
-	for _, sub := range subjects {
-		if strings.HasPrefix(sub.Scope, "pr/") {
-			return false
-		}
-		cycle = cycle || sub.Scope == "cycle"
-	}
-	return cycle
+func hasCycle(subjects []Subject) bool {
+	return slices.ContainsFunc(subjects, func(s Subject) bool { return s.Scope == "cycle" })
 }
 
-func (s RunState) hasOpenedHead(e Effect) bool {
-	if unpinnedCycle(e.Subjects) || unpinnedCycle(s.WaitSubjects[e.Path]) {
+// Original pinned journals inferred the binding from any PR subject.
+// Preserve that rule only for replay of those entries.
+func unpinnedCycle(subjects []Subject) bool {
+	return hasCycle(subjects) && !slices.ContainsFunc(subjects, func(s Subject) bool {
+		return strings.HasPrefix(s.Scope, "pr/")
+	})
+}
+
+func (s RunState) hasOpenedHead(e Effect, bound bool) bool {
+	if bound {
+		if (hasCycle(s.WaitSubjects[e.Path]) || e.Occurrence == "" && hasCycle(e.Subjects)) && !s.OpenedBindings[e.Path].BoundWait {
+			return false
+		}
+	} else if unpinnedCycle(e.Subjects) || unpinnedCycle(s.WaitSubjects[e.Path]) {
 		return false
 	}
 	obs := s.Facts[e.Occurrence]
@@ -342,13 +360,14 @@ func (s RunState) hasOpenedHead(e Effect) bool {
 		return true
 	}
 	head := s.Subjects["pr/"+obs.Check.PRURL]
-	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && slices.Contains(e.Subjects, head)
+	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && slices.Contains(e.Subjects, head) &&
+		(!bound || s.OpenedBindings[e.Path].WatchHead == head)
 }
 
 // NeedsGateRefresh wakes an otherwise idle run once after upgrade.
 func (s RunState) NeedsGateRefresh() bool {
 	for _, e := range s.Pending {
-		if e.Kind == "human" && !s.hasOpenedHead(e) {
+		if e.Kind == "human" && !s.hasOpenedHead(e, true) {
 			return true
 		}
 	}
@@ -362,7 +381,7 @@ func (s RunState) GateSourceCurrent(e Effect) bool {
 			return false
 		}
 	}
-	return s.hasOpenedHead(e)
+	return s.hasOpenedHead(e, true)
 }
 
 func (r *round) observe(in RecordedInput) error {
@@ -387,6 +406,7 @@ func (r *round) observe(in RecordedInput) error {
 	for _, path := range keys(s.WaitSubjects) {
 		if !r.current(s.WaitSubjects[path]) {
 			delete(s.WaitSubjects, path)
+			delete(s.OpenedBindings, path)
 			delete(s.Results, path)
 			delete(s.Attempts, path)
 			delete(s.Failures, path)
@@ -395,10 +415,11 @@ func (r *round) observe(in RecordedInput) error {
 	}
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
-		if !r.current(e.Subjects) || r.pinOpenedHeads && e.Kind == "human" && !s.hasOpenedHead(e) {
+		if !r.current(e.Subjects) || r.pinOpenedHeads && e.Kind == "human" && !s.hasOpenedHead(e, r.bindOpenedDecisions) {
 			delete(s.Pending, path)
 			if r.pinOpenedHeads && e.Kind == "human" {
 				delete(s.WaitSubjects, path)
+				delete(s.OpenedBindings, path)
 			}
 			r.change(path, "invalidated", e.Key)
 		}

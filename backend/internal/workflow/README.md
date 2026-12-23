@@ -60,9 +60,12 @@ occurrence or subject revision. Persist `RunState.WaitSubjects` alongside
 results and attempts. A changed subject invalidates the wait, cached dependent
 steps and pending gates before any response can advance the continuation.
 
-The host records `RecordedInput.PinOpenedHeads` on new journal entries.
-Replay uses each entry's recorded behavior, including the original v1
-cycle-only keys. After upgrade, an idle host refreshes a pending unpinned
+The host records `PinOpenedHeads` and `BindOpenedDecisions` on new journal
+inputs. Replay uses each entry's recorded behavior, including the original
+v1 cycle-only keys. Checkpoints keep the opened wait's binding separate
+from other PR dependencies. A watch rechecks cached approvals against its
+own head until the handler finishes. Old votes remain in the journal.
+After upgrade, an idle host refreshes a pending unpinned
 gate through a recorded observation. Decisions and waits use the current
 tracked head. Closing that PR retires its pending gate and lets a wait
 select an open sibling. Cycle signals retain their original identity.
