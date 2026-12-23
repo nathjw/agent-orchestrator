@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 // Interrupt after the host claimed a real published role. Tests choose how
@@ -58,6 +59,7 @@ func testReaders(t *testing.T, fn func(string, assignment) string) {
 // Only the harness is controlled. Exercise the ordinary coordinator,
 // conversation tables, caller scope, validation and turn-end observation.
 type controlledAgents struct {
+	onDelivery         func()
 	pauseAfterDelivery bool
 	pauseBeforeSpawn   bool
 	beforeAcceptance   context.CancelFunc
@@ -85,6 +87,9 @@ func (a *controlledAgents) Spawn(ctx context.Context, cfg ports.SpawnConfig) (do
 	return domain.Session{SessionRecord: rec}, 0, 0, a.Store.CommitClientRequestSession(ctx, rec.ID)
 }
 func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prompt, key string, _ domain.SessionID, _ *domain.MessageMetadata) error {
+	if a.onDelivery != nil {
+		a.onDelivery()
+	}
 	if id == a.id.Root {
 		return errors.New("unexpected lead wake")
 	}
@@ -359,28 +364,101 @@ func TestWorkflowAgentClosureAfterReservation(t *testing.T) {
 }
 
 func TestWorkflowAgentHeldReservation(t *testing.T) {
-	h, a, c := claimedReader(t)
-	agents := h.Agents.(*controlledAgents)
-	agents.pauseBeforeSpawn = true
-	if out := a.launchAgent(h.ctx, c, ""); !out.Unknown {
-		t.Fatal(out)
-	}
-	id := h.view().Commands[0].AgentRequest
-	h.observe(Observation{Source: "hold", Hold: "locked"})
-	svc := coordination.New(coordination.Deps{Store: h.Store, Spawner: agents, Messenger: agents, AdmitWorkflowAgent: h.AdmitAgent})
-	must(t, svc.Process(h.ctx, id))
-	w, _, err := h.Store.GetCoordinationWork(h.ctx, id)
-	must(t, err)
-	if w.Phase != "pending" || w.TargetSessionID != "" {
-		t.Fatal("hold dropped or launched work", w.Phase)
-	}
-	h.observe(Observation{Source: "resume"})
-	agents.pauseAfterDelivery = true
-	must(t, svc.Process(h.ctx, id))
-	w, _, err = h.Store.GetCoordinationWork(h.ctx, id)
-	must(t, err)
-	if w.Phase != "running" || w.TargetTurnID == "" {
-		t.Fatal("held work did not resume", w.Phase)
+	for _, scenario := range []string{"hold", "pause", "interrupted", "accepted-before-pause"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, a, c := claimedReader(t)
+			agents := h.Agents.(*controlledAgents)
+			ctx, cancel := context.WithCancel(h.ctx)
+			defer cancel()
+			deliveries := 0
+			agents.onDelivery = func() { deliveries++ }
+			accepted := scenario == "accepted-before-pause"
+			if accepted {
+				agents.beforeAcceptance = cancel
+			} else {
+				agents.pauseBeforeSpawn = true
+			}
+			out := a.launchAgent(ctx, c, "")
+			require.True(t, out.Unknown, out.Failure)
+			id := h.view().Commands[0].AgentRequest
+			work := func() domain.CoordinationWork {
+				w, found, err := h.Store.GetCoordinationWork(h.ctx, id)
+				must(t, err)
+				require.True(t, found)
+				return w
+			}
+			before := work()
+			root := h.id.Root
+			service := func() *coordination.Service {
+				agents := h.Agents.(*controlledAgents)
+				agents.pauseAfterDelivery = true
+				return coordination.New(coordination.Deps{Store: h.Store, Spawner: agents, Messenger: agents, AdmitWorkflowAgent: h.AdmitAgent,
+					PauseBoundary: func(_ context.Context, _ domain.SessionID, fn func() error) error { return fn() }})
+			}
+			leadTurn := func(turn string) {
+				_, err := h.Store.AppendUserMessage(h.ctx, "lead-chat", root, "gen", domain.ConversationMessage{ID: "msg-" + turn, ClientMessageID: turn, Origin: domain.MessageOriginHuman, Text: "Continue"}, turn, h.now)
+				must(t, err)
+				must(t, h.Store.BindTurnToProvider(h.ctx, turn, turn, h.now))
+			}
+			var pause domain.CooperativePause
+			if scenario == "hold" {
+				h.observe(Observation{Source: "hold", Hold: "locked"})
+			} else {
+				_, err := h.Store.CreateConversation(h.ctx, "lead-chat", domain.ConversationScopeSession, "project", root, h.now)
+				must(t, err)
+				must(t, h.Store.ClaimChatControllerGeneration(h.ctx, root, "gen"))
+				leadTurn("lead-turn")
+				if scenario == "interrupted" {
+					must(t, h.Store.SettleTurnByID(h.ctx, "lead-turn", domain.TurnStateInterrupted, "", h.now))
+				} else {
+					requester, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: "project", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+					must(t, err)
+					svc := service()
+					pause, err = svc.RequestPause(h.ctx, coordination.PauseInput{ID: "checkpoint", CallerSessionID: requester.ID, TargetSessionID: root, Checkpoint: "before launch", Reason: "wait"})
+					must(t, err)
+					_, err = svc.ActOnPause(h.ctx, pause.ID, "ack", coordination.PauseAction{CallerSessionID: root})
+					must(t, err)
+					must(t, h.Store.SettleTurnByID(h.ctx, "lead-turn", domain.TurnStateCompleted, "", h.now))
+				}
+			}
+			h.restart()
+			h.now = h.now.Add(2 * lease)
+			h.Agents.(*controlledAgents).onDelivery = agents.onDelivery
+			svc := service()
+			must(t, svc.Process(h.ctx, id))
+			if accepted {
+				require.Equal(t, 1, deliveries)
+				require.Equal(t, "dispatching", before.Phase)
+				require.Equal(t, "running", work().Phase)
+				require.Equal(t, before.TargetSessionID, work().TargetSessionID)
+				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), work().TargetTurnID)
+				return
+			}
+			require.Zero(t, deliveries)
+			require.Equal(t, "pending", work().Phase)
+			require.Empty(t, work().TargetSessionID)
+			switch scenario {
+			case "hold":
+				h.observe(Observation{Source: "resume"})
+			case "interrupted":
+				leadTurn("resumed")
+				must(t, h.Store.SettleTurnByID(h.ctx, "resumed", domain.TurnStateCompleted, "", h.now))
+			case "pause":
+				_, err := svc.ActOnPause(h.ctx, pause.ID, "cancel", coordination.PauseAction{CallerSessionID: pause.CallerSessionID})
+				must(t, err)
+				must(t, svc.Process(h.ctx, id))
+				require.Equal(t, "pending", work().Phase)
+				must(t, h.Store.PublishCooperativePause(h.ctx, pause.ID, "cancelled"))
+			}
+			must(t, svc.Process(h.ctx, id))
+			sent := work()
+			require.Equal(t, "running", sent.Phase)
+			require.NotEmpty(t, sent.TargetTurnID)
+			must(t, svc.Process(h.ctx, id))
+			require.Equal(t, 1, deliveries)
+			require.Equal(t, sent.TargetSessionID, work().TargetSessionID)
+			require.Equal(t, sent.TargetTurnID, work().TargetTurnID)
+		})
 	}
 }
 
@@ -411,4 +489,40 @@ func TestWorkflowAgentOversizedPrompt(t *testing.T) {
 	if _, ok, err := h.claimOne(); err != nil || ok {
 		t.Fatalf("claimed after restart: %v, %v", ok, err)
 	}
+}
+
+func TestWorkflowAgentClosureBeforeReservation(t *testing.T) {
+	h := fixture(t, implementation, false)
+	host, pr := publishedHandlerReader(h)
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	observe := func(source string) {
+		claims, err := a.Claims(h.ctx, h.view().State, source)
+		must(t, err)
+		h.observe(claims)
+	}
+	observe("open")
+	c := h.claim("specification-writer")
+	pr.Closed = true
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	observe("closed")
+	v := h.view()
+	require.True(t, v.State.OpenedBindings[c.Effect.Path].Draining)
+	require.Equal(t, "claimed", v.Commands[0].Status)
+	require.False(t, v.Commands[0].Superseded)
+	h.restart()
+	h.now = h.now.Add(2 * lease)
+	a.Coordinator = h.Coordinator
+	host.Coordinator = h.Coordinator
+	inspected, err := host.inspectReceipt(h.ctx, a, h.view())
+	must(t, err)
+	require.True(t, inspected)
+	v = h.view()
+	require.Empty(t, v.Commands)
+	require.Empty(t, v.State.Pending)
+	require.True(t, v.State.RetiredReaders[c.Effect.Key])
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
 }

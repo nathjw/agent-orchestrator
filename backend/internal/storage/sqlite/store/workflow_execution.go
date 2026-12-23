@@ -24,6 +24,24 @@ func (s *Store) WorkflowDue(ctx context.Context, now int64) ([]gen.WorkflowDueRo
 }
 func (s *Store) WorkflowTimer(ctx context.Context) (int64, error) { return s.qr.WorkflowTimer(ctx) }
 
+// WorkflowLeadHeld checks the same lead input fences for host admission
+// and for a reserved task agent resuming inside a writer transaction.
+func WorkflowLeadHeld(ctx context.Context, q *gen.Queries, id domain.SessionID) (bool, error) {
+	if paused, err := q.CooperativePauseActive(ctx, string(id)); err != nil || paused {
+		return paused, err
+	}
+	ids, err := json.Marshal([]domain.SessionID{id})
+	if err != nil {
+		return false, err
+	}
+	stopped, err := q.ListInterruptedSessions(ctx, string(ids))
+	return len(stopped) > 0, err
+}
+
+func (s *Store) WorkflowLeadHeld(ctx context.Context, id domain.SessionID) (bool, error) {
+	return WorkflowLeadHeld(ctx, s.qr, id)
+}
+
 // AdmitWorkflow rechecks the same durable gates as other task writers.
 func AdmitWorkflow(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
 	if err := requireTaskExecution(ctx, q, id); err != nil {

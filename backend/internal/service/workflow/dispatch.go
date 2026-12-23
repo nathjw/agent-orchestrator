@@ -291,8 +291,14 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 					}
 				}
 				n, err := q.ResolveUnreservedAgent(ctx, gen.ResolveUnreservedAgentParams{EffectKey: key, Generation: cmd.Generation, NextStatus: status})
-				if err != nil || n == 1 {
+				if err != nil {
 					return err
+				}
+				if n == 1 {
+					if status == "pending" {
+						return c.observeUnsentReader(ctx, q, r, e)
+					}
+					return nil
 				}
 			}
 			cmd, err = q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: key, Status: cmd.Status, Generation: cmd.Generation, NextStatus: "checking", Expires: now + lease.Milliseconds()})
@@ -368,20 +374,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			if err := settle(ctx, q, cmd, "pending", "", reply); err != nil {
 				return err
 			}
-			if claim.Effect.Session != "fresh" {
-				return nil
-			}
-			s, err := checkpoint(r)
-			if err != nil || s.ReaderCurrent(claim.Effect) {
-				return err
-			}
-			// A closure raced the claim. Record the proven preflight
-			// refusal so the reducer can retire it without redispatch.
-			p, err := plan(ctx, q, r.Snapshot)
-			if err != nil {
-				return err
-			}
-			return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold}, "unsent/"+reply.Key, nil)
+			return c.observeUnsentReader(ctx, q, r, claim.Effect)
 		}
 		if result.Unknown || result.NotAccepted && result.Failure == "" {
 			status := "inspection"
@@ -410,6 +403,24 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold, Pins: result.Pins}, "receipt/"+reply.Key, []flow.Response{reply})
 	})
+}
+
+// With the proven-unsent command back in pending, the reducer can
+// retire a reader whose PR binding began draining during the claim.
+// Record this in the same transaction, even if no more SCM facts arrive.
+func (c *Coordinator) observeUnsentReader(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, e flow.Effect) error {
+	if e.Session != "fresh" {
+		return nil
+	}
+	s, err := checkpoint(r)
+	if err != nil || s.ReaderCurrent(e) {
+		return err
+	}
+	p, err := plan(ctx, q, r.Snapshot)
+	if err != nil {
+		return err
+	}
+	return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold}, "unsent/"+e.Key, nil)
 }
 
 func settle(ctx context.Context, q *gen.Queries, cmd gen.WorkflowCommand, status, decision string, reply flow.Response) error {

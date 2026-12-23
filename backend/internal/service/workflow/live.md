@@ -181,13 +181,19 @@ the pinned file contents. During that turn pipe a JSON object matching the
 output contract to `ao workflows submit --file -`. Correct validation errors
 in the same turn. Completion alone cannot satisfy a step. Recovery inspects
 the reserved request and accepted result before advancing the join.
+A lead checkpoint pause or interrupted Chat turn defers new delivery,
+including after restart. AO can still recover an accepted turn. If a PR
+closed before reservation, recovery retires the unsent step once its
+claim expires, even if the PR never changes again.
 
 The first update discards incompatible experimental sessions, snapshots,
 queue selections and definitions. Shutdown must be confirmed before AO
 removes ownership. Startup uses the interrupted task operation’s identity
 to stop its members without resuming the operation. Missing terminal history
 does not prevent shutdown. If a runtime or shell cannot confirm shutdown,
-the affected work stays fenced for the next startup.
+the affected work stays fenced for the next startup. The upgrade removes
+checkpoint pauses involving those sessions and cancels their pending
+notices without sending a resume message to surviving participants.
 
 The upgrade preserves reported USD by harness before removing the old
 journal. Tasks that switched to ordinary Implementation keep their spend.

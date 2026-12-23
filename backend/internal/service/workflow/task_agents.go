@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
@@ -137,7 +138,19 @@ func (c *Coordinator) AdmitAgent(ctx context.Context, w domain.CoordinationWork)
 		if errors.Is(err, ErrStale) && !errors.Is(err, coordination.ErrAssignmentRevoked) {
 			return coordination.ErrDeliveryDeferred
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		// Gate new delivery only. An already accepted turn retains its
+		// receipt and submission path while the lead is paused.
+		held, err := store.WorkflowLeadHeld(ctx, q, w.CallerSessionID)
+		if err != nil {
+			return err
+		}
+		if held {
+			return coordination.ErrDeliveryDeferred
+		}
+		return nil
 	})
 }
 

@@ -59,6 +59,31 @@ CREATE TEMP TABLE obsolete_items AS
  OR (COALESCE(json_extract(settings_json,'$.workflowSnapshot'),'')='' AND
  (project_id,json_extract(settings_json,'$.workflowRef')) IN (SELECT * FROM obsolete_definitions));
 
+-- A checkpoint cannot be released after either participant disappears.
+-- Capture its protocol deliveries before clearing the payloads. A ready
+-- notice is addressed from the requester to itself.
+CREATE TEMP TABLE obsolete_sessions AS
+ SELECT id FROM sessions WHERE coalesce(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots);
+CREATE TEMP TABLE obsolete_pauses AS
+ SELECT id,caller_session_id,target_session_id FROM cooperative_pauses
+ WHERE caller_session_id IN (SELECT id FROM obsolete_sessions)
+ OR target_session_id IN (SELECT id FROM obsolete_sessions);
+CREATE TEMP TABLE obsolete_pause_notices AS
+ SELECT w.id,w.target_session_id FROM coordination_work_requests w
+ JOIN obsolete_pauses p ON p.id=CASE WHEN json_valid(w.payload_json) THEN json_extract(w.payload_json,'$.pauseId') END
+ WHERE w.caller_session_id=p.caller_session_id AND w.target_session_id IN (p.caller_session_id,p.target_session_id);
+
+-- A notice may have reached the surviving Chat queue before the crash.
+-- Withdraw only its undispatched automation, leaving human input intact.
+UPDATE conversation_turns SET state='cancelled',completed_at=CURRENT_TIMESTAMP
+ WHERE state='queued' AND promotion_started_at IS NULL AND id IN (
+ SELECT m.turn_id FROM obsolete_pause_notices n
+ JOIN conversation_messages m ON m.client_message_id='work:'||n.id
+ JOIN conversations c ON c.id=m.conversation_id
+ WHERE coalesce(c.current_session_id,c.session_id)=n.target_session_id
+ AND m.role='user' AND m.origin='automation' AND NOT m.authored_by_user);
+DELETE FROM cooperative_pauses WHERE id IN (SELECT id FROM obsolete_pauses);
+
 UPDATE coordination_work_requests SET phase='finished',outcome='cancelled',completed_at=CURRENT_TIMESTAMP,
  wake_suppressed=1,wake_state='unavailable',payload_json='{}',result_excerpt=''
  WHERE id IN (SELECT request_id FROM workflow_owners WHERE root IN (SELECT root FROM obsolete_workflow_roots))
@@ -66,8 +91,12 @@ UPDATE coordination_work_requests SET phase='finished',outcome='cancelled',compl
  OR (phase<>'finished' AND CASE WHEN json_valid(payload_json) THEN COALESCE(json_extract(payload_json,'$.spawn.workflowRef'),'')<>''
      AND coalesce(json_extract(payload_json,'$.spawn.workflowSnapshot'),'') NOT IN
         (SELECT digest FROM workflow_snapshots WHERE digest NOT IN (SELECT digest FROM obsolete_workflow_graphs)) END)
- OR caller_session_id IN (SELECT id FROM sessions WHERE coalesce(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots))
- OR target_session_id IN (SELECT id FROM sessions WHERE coalesce(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots));
+ OR caller_session_id IN (SELECT id FROM obsolete_sessions)
+ OR target_session_id IN (SELECT id FROM obsolete_sessions)
+ OR (phase<>'finished' AND id IN (SELECT id FROM obsolete_pause_notices));
+DROP TABLE obsolete_pause_notices;
+DROP TABLE obsolete_pauses;
+DROP TABLE obsolete_sessions;
 
 -- Keep a cancelled prerequisite only where a surviving dependency needs it.
 DELETE FROM work_queue_dependencies WHERE item_id IN (SELECT id FROM obsolete_items);

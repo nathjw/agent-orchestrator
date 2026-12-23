@@ -157,10 +157,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 				return ErrStale
 			}
 		}
-		if paused, err := h.Store.CooperativePauseActive(ctx, c.Root); err != nil || paused {
-			return errors.Join(ErrStale, err)
-		}
-		if stopped, err := h.interrupted(ctx, c.Root); err != nil || stopped {
+		if held, err := h.Store.WorkflowLeadHeld(ctx, c.Root); err != nil || held {
 			return errors.Join(ErrStale, err)
 		}
 		if o.Item != "" {

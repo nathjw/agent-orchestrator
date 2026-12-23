@@ -267,3 +267,62 @@ steps: [','[]'),
 	checkSpend(1, 7.25, 10)
 	forkCount(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name='workflow_reader_receipts'`, 0)
 }
+
+func TestWorkflowAgentCutoverPauses(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261223121937141); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"obsolete", "ordinary", "requester", "unrelated"} {
+		forkSession(t, db, id, "codex", i+1)
+	}
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',5,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'obsolete')`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('old','{"Version":1}')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',snapshot='old' WHERE root='obsolete'`)
+	for _, p := range []struct{ id, caller, target, state, published string }{
+		{"orphan", "child", "ordinary", "paused", "paused"},
+		{"unpublished", "obsolete", "ordinary", "cancelled", "requested"},
+		{"removed-target", "requester", "obsolete", "paused", "paused"},
+		{"keep", "requester", "unrelated", "paused", "paused"},
+	} {
+		forkExec(t, db, `INSERT INTO cooperative_pauses(id,caller_session_id,target_session_id,checkpoint,reason,state,published_state,resume_delivery_id,created_at,updated_at) VALUES(?,?,?,'before launch','wait',?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, p.id, p.caller, p.target, p.state, p.published, domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(p.id, "resume")))
+		if p.state == "cancelled" {
+			forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,target_session_id,operation,payload_json,created_at,updated_at)
+            VALUES(?,'hash',?,?,'steer',json_object('pauseId',?,'pauseStage','cancel'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, domain.PauseDeliveryID(p.id, "cancel"), p.caller, p.target, p.id)
+			continue
+		}
+		// Ready notices are sent from the requester to itself, even when
+		// the lead being reported on belongs to the removed task.
+		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,target_session_id,operation,payload_json,created_at,updated_at)
+        VALUES(?,'hash',?,?,'send',json_object('pauseId',?,'pauseStage','ready'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, domain.PauseDeliveryID(p.id, "ready"), p.caller, p.caller, p.id)
+	}
+	forkExec(t, db, `INSERT INTO conversations(id,scope,session_id,current_session_id,created_at,updated_at) VALUES('chat','session','requester','requester',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"removed-target", "keep"} {
+		forkExec(t, db, `INSERT INTO conversation_turns(id,conversation_id,handled_by_session_id,state,requested_at) VALUES(?,'chat','requester','queued',CURRENT_TIMESTAMP)`, id)
+		forkExec(t, db, `INSERT INTO conversation_messages(id,conversation_id,turn_id,sequence,role,origin,client_message_id,created_at,updated_at) VALUES(?,'chat',?,?,'user','automation',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id, id, i+1, domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(id, "ready")))
+	}
+	for range 2 {
+		if err := goose.Up(db, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+		s := store.NewStore(db, db)
+		if err := s.DeleteObsoleteWorkflows(t.Context(), func(context.Context, domain.SessionID) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if active, err := s.CooperativePauseActive(t.Context(), "ordinary"); err != nil || active {
+			t.Errorf("surviving target still paused: %v, %v", active, err)
+		}
+		if held, err := s.CooperativePauseInputHeld(t.Context(), "ordinary", "automation"); err != nil || held {
+			t.Errorf("input still held: %v, %v", held, err)
+		}
+		pauses, err := s.ListCooperativePauses(t.Context())
+		if err != nil || len(pauses) != 1 || pauses[0].ID != "keep" || pauses[0].State != "paused" {
+			t.Errorf("unexpected checkpoint work: %+v, %v", pauses, err)
+		}
+		forkCount(t, db, `SELECT COUNT(*) FROM coordination_work_requests WHERE phase='finished' AND outcome='cancelled' AND wake_suppressed`, 3)
+		forkCount(t, db, `SELECT COUNT(*) FROM coordination_work_requests WHERE phase='pending' AND json_extract(payload_json,'$.pauseId')='keep'`, 1)
+		forkCount(t, db, `SELECT COUNT(*) FROM conversation_turns WHERE id='removed-target' AND state='cancelled'`, 1)
+		forkCount(t, db, `SELECT COUNT(*) FROM conversation_turns WHERE id='keep' AND state='queued'`, 1)
+	}
+}
