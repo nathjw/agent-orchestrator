@@ -25,7 +25,7 @@ type comparisonFixture struct {
 	changed                atomic.Bool
 	missing                atomic.Bool
 	posts, queries         atomic.Int32
-	nextHead               string
+	nextHead, parentBase   string
 	advanced, wrongReceipt atomic.Bool
 }
 
@@ -47,14 +47,26 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", text)
 		return git("rev-parse", "HEAD")
 	}
-	original, other := commitFile("original"), commitFile("other")
+	if scenario == "legacy readers" {
+		must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("unchanged"), 0600))
+		git("add", "policy")
+	}
+	original := commitFile("original")
+	if scenario == "stacked" {
+		for i := range flow.MaxSourcePaths {
+			must(t, os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("parent"), 0600))
+		}
+		git("add", ".")
+		pr.BaseSHA = original
+	}
+	other := commitFile("other")
 	pr.HeadSHA = commitFile("head")
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(rec *domain.SessionRecord) (bool, error) {
 		rec.Metadata.WorkspacePath = dir
 		return true, nil
 	})
 	must(t, err)
-	f := &comparisonFixture{}
+	f := &comparisonFixture{parentBase: other}
 	originalHead, url := pr.HeadSHA, pr.URL
 	if strings.HasPrefix(scenario, "lost response ") || scenario == "accepted before crash" {
 		f.nextHead = commitFile("replacement")

@@ -37,44 +37,75 @@ func (a *Implementation) legacyDesignFiles(ctx context.Context, sha string) (map
 	if !ok || ref.Kind != "Snapshot" || ref.ID != sha || row.Root != string(a.Run.Root) || row.Snapshot != a.Plan.Digest() {
 		return nil, ErrStale
 	}
-	key := "legacy-design/" + sha
-	b, err := a.Coordinator.Artifact(ctx, a.Run, key)
-	if errors.Is(err, sql.ErrNoRows) {
+	b, err := a.legacyPin(ctx, "legacy-design/"+sha, sha, func() (repository, error) {
 		repo, err := a.repository(ctx, domain.RootWorkspaceRepoName, "")
 		if err != nil {
-			return nil, err
+			return repository{}, err
 		}
 		if repo.dir != row.Checkout {
-			return nil, errors.New("legacy design checkout differs from the saved session root")
+			return repository{}, errors.New("legacy design checkout differs from the saved session root")
 		}
-		files, err := repo.legacyArchive(ctx, sha)
-		if err != nil {
-			return nil, fmt.Errorf("legacy design commit %s: %w", sha, err)
-		}
-		content, err := json.Marshal(files)
-		if err != nil {
-			return nil, err
-		}
-		// Parallel readers may have raced the first read. Reuse the winner
-		// without holding a SQLite writer during Git I/O.
-		err = a.Coordinator.Store.WorkflowWrite(ctx, a.Run.Root, func(q *gen.Queries) error {
-			existing, err := readPin(ctx, q, row.ID, key)
-			if !errors.Is(err, sql.ErrNoRows) {
-				b = existing
-				return err
-			}
-			b = content
-			return q.PinWorkflowOutput(ctx, gen.PinWorkflowOutputParams{RunID: row.ID, Ref: key, Artifact: key, Session: row.Root, Path: key, Version: 1, Sha: hash(content), Content: content})
-		})
-		if err != nil {
-			return nil, err
-		}
-	} else if err != nil {
+		return repo, nil
+	})
+	if err != nil {
 		return nil, err
 	}
+	return decodeLegacyFiles(b)
+}
+
+func legacyReviewKey(pass, diff, sha string) string {
+	return "legacy-review/" + flow.Identity(pass, diff, sha)
+}
+
+// Only reader preflight may recover a review archive. It is bound to the
+// verified pass and comparison, independently of any design snapshot.
+func (a *Implementation) legacyReviewFiles(ctx context.Context, pass, sha string, inputs flow.Record) (map[string]string, error) {
+	diff, ok := inputs["diff"].(flow.Ref)
+	if !ok || diff.Kind != "Artifact" {
+		return nil, ErrStale
+	}
+	b, err := a.Coordinator.Artifact(ctx, a.Run, legacyReviewKey(pass, diff.ID, sha))
+	if err != nil {
+		return nil, fmt.Errorf("legacy review source unavailable: %w", err)
+	}
+	return decodeLegacyFiles(b)
+}
+
+func (a *Implementation) legacyPin(ctx context.Context, key, sha string, resolve func() (repository, error)) ([]byte, error) {
+	b, err := a.Coordinator.Artifact(ctx, a.Run, key)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return b, err
+	}
+	repo, err := resolve()
+	if err != nil {
+		return nil, err
+	}
+	files, err := repo.legacyArchive(ctx, sha)
+	if err != nil {
+		return nil, fmt.Errorf("legacy source commit %s: %w", sha, err)
+	}
+	content, err := json.Marshal(files)
+	if err != nil {
+		return nil, err
+	}
+	// Parallel readers may have raced the first read. Reuse the winner
+	// without holding a SQLite writer during Git I/O.
+	err = a.Coordinator.Store.WorkflowWrite(ctx, a.Run.Root, func(q *gen.Queries) error {
+		existing, err := readPin(ctx, q, a.Run.ID, key)
+		if !errors.Is(err, sql.ErrNoRows) {
+			b = existing
+			return err
+		}
+		b = content
+		return q.PinWorkflowOutput(ctx, gen.PinWorkflowOutputParams{RunID: a.Run.ID, Ref: key, Artifact: key, Session: string(a.Run.Root), Path: key, Version: 1, Sha: hash(content), Content: content})
+	})
+	return b, err
+}
+
+func decodeLegacyFiles(b []byte) (map[string]string, error) {
 	var files map[string]string
 	if json.Unmarshal(b, &files) != nil || len(files) == 0 {
-		return nil, errors.New("damaged legacy design source pin")
+		return nil, errors.New("damaged legacy source pin")
 	}
 	return files, nil
 }
@@ -85,7 +116,7 @@ func (a *Implementation) legacyDesignFiles(ctx context.Context, sha string) (map
 func (r repository) legacyArchive(ctx context.Context, sha string) (map[string]string, error) {
 	resolved, err := r.objects(ctx, 128, "rev-parse", "--verify", sha+"^{commit}")
 	if err != nil || strings.TrimSpace(string(resolved)) != sha {
-		return nil, errors.New("original design commit unavailable")
+		return nil, errors.New("original source commit unavailable")
 	}
 	raw, err := r.objects(ctx, 2*maxContext, "archive", "--format=tar", sha)
 	if err != nil {

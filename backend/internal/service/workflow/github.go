@@ -99,10 +99,29 @@ func (p publicationTarget) checkReader(ctx context.Context, run domain.ReviewRun
 	if err != nil {
 		return err
 	}
-	if !bytes.HasPrefix(b, []byte(diffHeader(target, base))) {
+	if bytes.HasPrefix(b, []byte(diffHeader(target, base))) {
+		return nil
+	}
+	if !legacyDiff(target, b) {
 		return errComparisonChanged
 	}
-	return nil
+	// Legacy pins omit the base. Rebuild the original comparison before
+	// every new inference, even for roles without a source grant.
+	repo, err := p.verifyComparison(ctx, run.ID, target, base, ref.ID, b)
+	if err != nil || e.Inputs["source"] == nil {
+		return err
+	}
+	head, ok := e.Inputs["head"].(flow.Ref)
+	if !ok || head.Kind != "Head" || head.ID != flow.Identity(run.ID, run.PRURL, run.TargetSHA) {
+		return ErrStale
+	}
+	source, ok := e.Inputs["source"].(flow.Ref)
+	if !ok || source.Kind != "Snapshot" || source.ID != run.TargetSHA || len(p.owner.Plan.ReviewSource().Required) != 0 {
+		return ErrStale
+	}
+	key := legacyReviewKey(run.ID, ref.ID, run.TargetSHA)
+	_, err = p.owner.legacyPin(ctx, key, run.TargetSHA, func() (repository, error) { return repo, nil })
+	return err
 }
 
 // Retargeting can change the three-dot diff without changing the head.
@@ -116,20 +135,31 @@ func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewR
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	legacy := bytes.HasPrefix(pinned, []byte(ref.URL+"\n"+ref.ReviewTargetSHA+"\n"))
-	_, diff, _, err := p.comparison(ctx, run.ID, ref, base, legacy)
-	if err != nil {
+	if _, err = p.verifyComparison(ctx, run.ID, ref, base, s.DiffID, pinned); err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	if !bytes.Equal(pinned, diff.Content) || diff.Ref().ID != s.DiffID {
+	return ref, pinned, nil
+}
+
+func legacyDiff(ref ports.SCMPRRef, pinned []byte) bool {
+	return bytes.HasPrefix(pinned, []byte(ref.URL+"\n"+ref.ReviewTargetSHA+"\n"))
+}
+
+func (p publicationTarget) verifyComparison(ctx context.Context, pass string, ref ports.SCMPRRef, base, diffID string, pinned []byte) (repository, error) {
+	legacy := legacyDiff(ref, pinned)
+	repo, diff, _, err := p.comparison(ctx, pass, ref, base, legacy)
+	if err != nil {
+		return repository{}, err
+	}
+	if !bytes.Equal(pinned, diff.Content) || diff.Ref().ID != diffID {
 		if legacy {
 			// A pre-upgrade POST may already have succeeded. A mismatch
 			// cannot release its publication barrier for a replacement.
-			return ports.SCMPRRef{}, nil, errors.New("cannot verify the original legacy review comparison")
+			return repository{}, errors.New("cannot verify the original legacy review comparison")
 		}
-		return ports.SCMPRRef{}, nil, errComparisonChanged
+		return repository{}, errComparisonChanged
 	}
-	return ref, diff.Content, nil
+	return repo, nil
 }
 
 func reviewBody(run domain.ReviewRun, s PanelSubmission) string {

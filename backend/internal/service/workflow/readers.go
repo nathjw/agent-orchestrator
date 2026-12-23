@@ -30,7 +30,7 @@ type assignment struct {
 	Source   map[string]string `json:"source,omitempty"`
 }
 
-func (a *Implementation) render(ctx context.Context, e flow.Effect) (assignment, error) {
+func (a *Implementation) render(ctx context.Context, e flow.Effect, pass string) (assignment, error) {
 	out := assignment{Inputs: e.Inputs, Files: map[string]string{}}
 	remaining := maxContext
 	var visit func(any) error
@@ -57,7 +57,11 @@ func (a *Implementation) render(ctx context.Context, e flow.Effect) (assignment,
 				}
 				if commit.MatchString(x.ID) {
 					var err error
-					out.Source, err = a.legacyDesignFiles(ctx, x.ID)
+					if pass == "" {
+						out.Source, err = a.legacyDesignFiles(ctx, x.ID)
+					} else {
+						out.Source, err = a.legacyReviewFiles(ctx, pass, x.ID, e.Inputs)
+					}
 					return err
 				}
 				b, err := a.Coordinator.Artifact(ctx, a.Run, x.ID)
@@ -129,7 +133,7 @@ func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result 
 	if err != nil {
 		return Result{Failure: err.Error()}
 	}
-	data, err := a.render(ctx, e)
+	data, err := a.render(ctx, e, pass)
 	if err != nil {
 		return Result{Failure: err.Error()}
 	}

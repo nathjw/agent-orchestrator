@@ -122,7 +122,9 @@ func sourceFixture(h *harness) *sourceWorkspace {
 func scopedPlan(t *testing.T, scope string) flow.Plan {
 	const id = "team.implementation@1"
 	src := panelSources(t)
-	src[id] += "\nsourceScope:\n" + scope + "\n"
+	if scope != "" {
+		src[id] += "\nsourceScope:\n" + scope + "\n"
+	}
 	reg := flow.SimulationRegistry()
 	for _, name := range panelPlan(t, reg).PanelRoles() {
 		r := reg.Roles[name]
@@ -339,7 +341,7 @@ func TestWorkspaceDesignPinsAcrossRestart(t *testing.T) {
 	must(t, a.bindDesignSource(h.ctx, &h.launch))
 	h.start()
 	impact := h.claim("impact-reader")
-	before, err := a.render(h.ctx, impact.Effect)
+	before, err := a.render(h.ctx, impact.Effect, "")
 	must(t, err)
 	require.Equal(t, w.head["alpha"], before.Evidence.Commit)
 	require.Equal(t, map[string]string{"file": "new-alpha\n", "policy": "private-alpha"}, before.Source)
@@ -350,12 +352,12 @@ func TestWorkspaceDesignPinsAcrossRestart(t *testing.T) {
 	h.restart()
 	a = bindPanel(h, nil)
 	tests := h.claim("test-reader")
-	after, err := a.render(h.ctx, tests.Effect)
+	after, err := a.render(h.ctx, tests.Effect, "")
 	must(t, err)
 	require.Equal(t, before, after)
 	h.write(tests, "tests")
 	writer := h.claim("specification-writer")
-	data, err := a.render(h.ctx, writer.Effect)
+	data, err := a.render(h.ctx, writer.Effect, "")
 	must(t, err)
 	require.Nil(t, data.Source)
 	require.Nil(t, data.Evidence)
