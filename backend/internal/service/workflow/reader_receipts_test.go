@@ -275,13 +275,14 @@ func TestReaderMissingChoiceIsNotRetryable(t *testing.T) {
 	}
 }
 
-func TestReaderMalformedChoiceChargesLimits(t *testing.T) {
-	var calls atomic.Int32
+func readerWithSpendLimits(t *testing.T, response string) (*harness, *Implementation, Claim, *atomic.Int32) {
+	t.Helper()
+	calls := new(atomic.Int32)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		_, _ = w.Write([]byte(`{"usage":{"cost_usd":1,"completion_tokens":7},"choices":[{"message":{"content":[]},"finish_reason":"stop"}]}`))
+		_, _ = w.Write([]byte(response))
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", u.Port())
 	h, a, c := claimedReader(t)
@@ -294,6 +295,27 @@ func TestReaderMalformedChoiceChargesLimits(t *testing.T) {
 	_, err = h.Store.SetTaskCostLimit(h.ctx, h.id.Root, &limit)
 	must(t, err)
 	must(t, h.perform(h.ctx, c, a))
+	return h, a, c, calls
+}
+
+func TestReaderMalformedTokensChargeLimits(t *testing.T) {
+	h, a, _, calls := readerWithSpendLimits(t, `{"usage":{"cost_usd":1,"prompt_tokens":9.0,"completion_tokens":2},"choices":[{"message":{"content":"bad"},"finish_reason":"stop"}]}`)
+	ok, dispatchErr := h.DispatchOne(h.ctx, h.id, a)
+	budget, err := h.Store.TaskCostLimit(h.ctx, h.id.Root)
+	must(t, err)
+	if ok || !errors.Is(dispatchErr, domain.ErrTaskCostLimitReached) || !budget.Reached || !budget.GroupReached || budget.ReportedCostUSD != 1 || calls.Load() != 1 {
+		t.Fatalf("correction escaped limits: sent=%v err=%v calls=%d budget=%+v", ok, dispatchErr, calls.Load(), budget)
+	}
+	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+	must(t, err)
+	usage := view.Steps[0].Usage
+	if usage == nil || usage.USD == nil || *usage.USD != 1 || usage.Input != nil || usage.Output == nil || *usage.Output != 2 {
+		t.Fatal(usage)
+	}
+}
+
+func TestReaderMalformedChoiceChargesLimits(t *testing.T) {
+	h, a, c, calls := readerWithSpendLimits(t, `{"usage":{"cost_usd":1,"completion_tokens":7},"choices":[{"message":{"content":[]},"finish_reason":"stop"}]}`)
 	for range 2 {
 		must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, a))
 	}

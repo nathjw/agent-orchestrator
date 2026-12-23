@@ -236,7 +236,10 @@ provide isolation, enforce model and spending limits, and disable tools,
 memory and transcript retrieval. AO sends no credentials, follows no
 redirects and provides no filesystem access. Optional numeric
 `usage.prompt_tokens`, `usage.completion_tokens` and `usage.cost_usd`
-come from the trusted response envelope. Omit unavailable values.
+come from the trusted response envelope. Send token counts as nonnegative
+integers and the cost as a nonnegative number. Omit unavailable values.
+AO validates these fields independently. A malformed token count leaves
+a valid charge in effect for both task and group limits.
 
 ### Acceptance and recovery
 
@@ -247,6 +250,9 @@ path, role, attempt, effect, subjects and review pass against that record.
 A restart after this save can recover without the account or endpoint.
 The reducer may request one correction for an invalid answer. Settled
 siblings remain available. Reported costs can fence the correction.
+If a new PR head retires a claim before reservation, AO settles the
+unsent reader. Once reserved, the exchange still requires evidence of
+its outcome even if the target changes.
 
 The exchange timeout is five minutes or an earlier workflow deadline.
 Cancellation stops local work. It cannot undo provider acceptance.

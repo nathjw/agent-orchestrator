@@ -186,6 +186,13 @@ func systemPrompt(r flow.Role, e flow.Effect) string {
 	return r.Instructions + "\n" + e.Prompt + "\n" + shape
 }
 
+func readerReservationFailure(err error) Result {
+	if errors.Is(err, errReaderPreflight) {
+		return Result{Failure: err.Error(), retryUnsent: true}
+	}
+	return Result{Unknown: true, Failure: "reader dispatch reservation unavailable"}
+}
+
 func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result {
 	e := c.Effect
 	r := a.Plan.Role(e.Name)
@@ -211,10 +218,7 @@ func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result 
 		return Result{Failure: "reader context exceeds limit"}
 	}
 	if err = a.reserveReader(ctx, c, pass); err != nil {
-		if errors.Is(err, errReaderPreflight) {
-			return Result{Failure: err.Error(), retryUnsent: true}
-		}
-		return Result{Unknown: true, Failure: "reader dispatch reservation unavailable"}
+		return readerReservationFailure(err)
 	}
 	// The request can outlive a scheduler slice. Revoke in-flight work on a
 	// durable cancellation, hold or retired subject as well as host shutdown.
@@ -258,6 +262,16 @@ func (a *Implementation) readClaude(ctx context.Context, e flow.Effect, pass str
 	return a.acceptReader(ctx, e, pass, reply, readerUsage{Input: out.Input, Output: out.Output, USD: out.USD})
 }
 
+// Decode each optional measurement separately. An invalid field is
+// unavailable and cannot invalidate a charge or a sibling token count.
+func usageNumber[T int64 | float64](raw json.RawMessage) *T {
+	var value *T
+	if json.Unmarshal(raw, &value) != nil || value == nil || *value < 0 {
+		return nil
+	}
+	return value
+}
+
 func (a *Implementation) loopback(ctx context.Context, e flow.Effect, pass, port, system string, inputs []byte) Result {
 	r := a.Plan.Role(e.Name)
 	body := flow.Record{"model": r.Model, "stream": false, "response_format": flow.Record{"type": "json_object"}, "messages": []flow.Record{{"role": "system", "content": system}, {"role": "user", "content": string(inputs)}}}
@@ -295,13 +309,17 @@ func (a *Implementation) loopback(ctx context.Context, e flow.Effect, pass, port
 	if len(b) <= 1<<20 {
 		var envelope struct {
 			Usage struct {
-				Input  *int64   `json:"prompt_tokens"`
-				Output *int64   `json:"completion_tokens"`
-				USD    *float64 `json:"cost_usd"`
+				Input  json.RawMessage `json:"prompt_tokens"`
+				Output json.RawMessage `json:"completion_tokens"`
+				USD    json.RawMessage `json:"cost_usd"`
 			}
 		}
 		if json.Unmarshal(b, &envelope) == nil {
-			usage = readerUsage{Input: envelope.Usage.Input, Output: envelope.Usage.Output, USD: envelope.Usage.USD}
+			usage = readerUsage{
+				Input:  usageNumber[int64](envelope.Usage.Input),
+				Output: usageNumber[int64](envelope.Usage.Output),
+				USD:    usageNumber[float64](envelope.Usage.USD),
+			}
 		}
 	}
 	complete := len(b) <= 1<<20 && json.Unmarshal(b, &reply) == nil

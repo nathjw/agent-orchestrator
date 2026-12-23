@@ -95,7 +95,7 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
-		"clean", "objections", "replaced", "unchanged comparison",
+		"clean", "objections", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
@@ -370,24 +370,58 @@ func TestImplementationPanel(t *testing.T) {
 				checkMixedReaderFailures(h, a, pending)
 				return
 			}
+			reviewPass := func() string {
+				t.Helper()
+				for _, reply := range h.view().State.Replies {
+					if ref, ok := reply.Result.(flow.Ref); ok && ref.Kind == "ReviewPass" {
+						return ref.ID
+					}
+				}
+				t.Fatal("missing review pass")
+				return ""
+			}
+			retireAtReservation := scenario == "retired before reservation" || scenario == "retired after reservation"
 			for i, k := range []int{3, 1, 0, 2} {
 				if pub.writes != 0 {
 					t.Fatal("partial publication")
 				}
-				if i == 3 && scenario == "replaced" {
+				if i == 3 && (scenario == "replaced" || retireAtReservation) {
+					claim := pending[k]
+					var pass string
+					if retireAtReservation {
+						pass = reviewPass()
+						_, err := a.check(h.ctx, claim)
+						must(t, err)
+						if scenario == "retired after reservation" {
+							must(t, a.reserveCheckedReader(h.ctx, claim, pass))
+						}
+					}
 					pr.HeadSHA = "B"
 					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 					h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
+					if retireAtReservation {
+						err := a.reserveCheckedReader(h.ctx, claim, pass)
+						if err == nil {
+							t.Fatal("reserved retired reader")
+						}
+						out := readerReservationFailure(err)
+						must(t, h.finish(h.ctx, claim, out))
+						if scenario == "retired after reservation" {
+							if !out.Unknown || len(h.view().Commands) != 1 {
+								t.Fatal("lost existing reservation", out)
+							}
+							return
+						}
+						if out.Unknown || len(h.view().Commands) != 0 {
+							t.Fatal("unsent reader left unresolved", out)
+						}
+						continue
+					}
 				}
 				if (scenario == "reader restart" || scenario == "durable reader restart") && i == 3 {
 					claim := pending[k]
 					r := a.Execute(h.ctx, claim)
-					pass := core.WorkflowPrefix
-					for _, reply := range h.view().State.Replies {
-						if ref, ok := reply.Result.(flow.Ref); ok && ref.Kind == "ReviewPass" {
-							pass = ref.ID
-						}
-					}
+					pass := reviewPass()
 					recovered = ReaderReceipt{Key: claim.Effect.Key, Pass: pass, Role: claim.Effect.Name, Attempt: claim.Effect.Attempt, Report: r.Value.(flow.Record)}
 					if scenario == "durable reader restart" {
 						must(t, a.reserveReader(h.ctx, claim, pass))
@@ -416,7 +450,7 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				must(t, h.perform(h.ctx, pending[k], a))
 			}
-			if scenario == "replaced" {
+			if scenario == "replaced" || retireAtReservation {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				must(t, a.Review.RetireWorkflowPass(h.ctx, h.id.Root, runs[0].ID))
@@ -426,7 +460,7 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal(next.Decision)
 				}
 			}
-			if scenario == "replaced" || scenario == "wrong attempt" {
+			if scenario == "replaced" || retireAtReservation || scenario == "wrong attempt" {
 				if pub.writes != 0 || len(h.view().State.Pending) != 0 {
 					t.Fatal("stale report advanced")
 				}

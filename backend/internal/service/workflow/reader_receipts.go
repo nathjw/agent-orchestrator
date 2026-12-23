@@ -69,6 +69,10 @@ func (a *Implementation) reserveReader(ctx context.Context, c Claim, pass string
 	if _, err := a.check(ctx, c); err != nil {
 		return errors.Join(errReaderPreflight, err)
 	}
+	return a.reserveCheckedReader(ctx, c, pass)
+}
+
+func (a *Implementation) reserveCheckedReader(ctx context.Context, c Claim, pass string) error {
 	e := c.Effect
 	r := a.Plan.Role(e.Name)
 	return a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
@@ -81,7 +85,17 @@ func (a *Implementation) reserveReader(ctx context.Context, c Claim, pass string
 			return err
 		}
 		original, err := request(cmd)
-		if err != nil || cmd.Generation != c.Generation || cmd.RunID != c.ID || cmd.Superseded || cmd.Status != "claimed" || row.Policy != c.Policy || row.Snapshot != a.Plan.Digest() || !reflect.DeepEqual(original, e) {
+		if err != nil || cmd.Generation != c.Generation || cmd.RunID != c.ID || cmd.Status != "claimed" || row.Policy != c.Policy || row.Snapshot != a.Plan.Digest() || !reflect.DeepEqual(original, e) {
+			return ErrStale
+		}
+		// Retirement can race the preceding check. Only an absent reservation
+		// proves another executor did not already start this same claim.
+		if cmd.Superseded {
+			if _, err := q.WorkflowReader(ctx, e.Key); errors.Is(err, sql.ErrNoRows) {
+				return errors.Join(errReaderPreflight, ErrStale)
+			} else if err != nil {
+				return err
+			}
 			return ErrStale
 		}
 		s, err := checkpoint(row)
