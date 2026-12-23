@@ -27,7 +27,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 		{"changed after approval", "after", domain.ReviewerDeepSeek, "16ce038", false},
 		{"unrelated approval", "before", domain.ReviewerClaudeCode, "16ce038", false},
 		{"stale approval", "before", domain.ReviewerCodex, "previous", false},
-		{"cleared preference", "clear", domain.ReviewerDeepSeek, "16ce038", true},
+		{"cleared preference", "clear", domain.ReviewerCodex, "16ce038", true},
 		{"enabled after launch", "enable", domain.ReviewerClaudeCode, "16ce038", true},
 		{"enabled after launch with unrelated approval", "enable", domain.ReviewerCodex, "16ce038", false},
 		{"project worker approval", "worker", domain.ReviewerClaudeCode, "16ce038", true},
@@ -40,6 +40,9 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			settings := settingsFixture()
 			settings.AutoReview, settings.AutoMerge = true, true
 			settings.Reviewer.Harness = domain.ReviewerDeepSeek
+			if tc.edit == "clear" {
+				settings.Reviewer.Harness = domain.ReviewerCodex
+			}
 			lateReview := tc.edit == "enable" || tc.edit == "worker"
 			if lateReview {
 				settings.AutoReview = false
@@ -81,13 +84,16 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 				t.Fatal(err)
 			}
 			engine := review.New(review.Deps{Store: st, Sessions: st, Projects: st})
-			change := func() {
-				_, err := engine.SaveTaskReviewerSettings(ctx, lead.ID, domain.TaskReviewerSettings{Reviewers: []domain.TaskReviewer{{ID: "primary", Harness: domain.ReviewerCodex}}})
+			change := func(harness domain.ReviewerHarness) {
+				_, err := engine.SaveTaskReviewerSettings(ctx, lead.ID, domain.TaskReviewerSettings{Reviewers: []domain.TaskReviewer{{ID: "primary", Harness: harness}}})
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
-			if tc.edit == "cancel" {
+			if tc.edit == "clear" {
+				change(domain.ReviewerDeepSeek)
+			}
+			if tc.edit == "cancel" || tc.edit == "clear" || lateReview && tc.wantReady {
 				if err := st.UpsertReview(ctx, domain.Review{ID: "former", SessionID: lead.ID, ProjectID: "p", Harness: domain.ReviewerDeepSeek, PRURL: pr.URL, CreatedAt: now, UpdatedAt: now}); err != nil {
 					t.Fatal(err)
 				}
@@ -98,8 +104,8 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.edit == "before" || tc.edit == "clear" || tc.edit == "cancel" {
-				change()
+			if tc.edit == "before" || tc.edit == "cancel" {
+				change(domain.ReviewerCodex)
 			}
 			if tc.edit == "clear" {
 				if ok, err := st.SetSessionReviewerConfig(ctx, lead.ID, "", domain.AgentConfig{}, now); err != nil || !ok {
@@ -116,7 +122,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.edit == "after" {
-				change()
+				change(domain.ReviewerCodex)
 			}
 			want := settings.Reviewer.Harness
 			if tc.edit == "before" || tc.edit == "after" || tc.edit == "cancel" {
@@ -142,6 +148,18 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			task, err := sessions.Get(ctx, lead.ID)
 			if err != nil || len(task.PRs) != 1 {
 				t.Fatal(task.PRs, err)
+			}
+			if tc.wantReady {
+				for _, project := range []domain.ProjectID{"p", ""} {
+					page, err := sessions.ListPage(ctx, sessionsvc.ListFilter{ProjectID: project, Limit: 1})
+					if err != nil || len(page.Sessions) != 1 || page.Sessions[0].ID != task.ID {
+						t.Fatalf("project %q: page=%+v err=%v", project, page, err)
+					}
+					card := page.Sessions[0]
+					if card.KanbanColumn != domain.KanbanReady || card.KanbanColumn != task.KanbanColumn || card.DisplayStatus != task.DisplayStatus {
+						t.Errorf("project %q: list=%s/%s detail=%s/%s", project, card.KanbanColumn, card.DisplayStatus, task.KanbanColumn, task.DisplayStatus)
+					}
+				}
 			}
 			rt := SessionRuntime{Store: st, Sessions: sessions}
 			if lateReview {

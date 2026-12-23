@@ -712,7 +712,7 @@ func (s *Service) TeardownReviewerTerminal(ctx context.Context, workerID domain.
 
 // RestoreReviewer relaunches an idle reviewer pane after its worker has been restored.
 func (s *Service) RestoreReviewer(ctx context.Context, workerID domain.SessionID) error {
-	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, "")
+	release, err := s.acquireReviewerCodexAdmission(ctx, workerID)
 	if err != nil {
 		return err
 	}
@@ -723,7 +723,7 @@ func (s *Service) RestoreReviewer(ctx context.Context, workerID domain.SessionID
 
 // ResumeReviewer handles explicit reviewer Resume independently of worker restore.
 func (s *Service) ResumeReviewer(ctx context.Context, workerID domain.SessionID) error {
-	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, "")
+	release, err := s.acquireReviewerCodexAdmission(ctx, workerID)
 	if err != nil {
 		return err
 	}
@@ -735,11 +735,15 @@ func (s *Service) ResumeReviewer(ctx context.Context, workerID domain.SessionID)
 // SwitchReviewer atomically persists a worker's reviewer preference and returns
 // the authoritative post-switch review state.
 func (s *Service) SwitchReviewer(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig) (reviewcore.SessionReviews, error) {
-	release, err := s.acquireReviewerCodexAdmission(ctx, workerID, harness)
-	if err != nil {
-		return reviewcore.SessionReviews{}, err
+	// A clear can restore Codex even when the current preference and lead
+	// both use another harness. Hold admission across the write and restore.
+	if s.codexOperationGate != nil && (harness == "" || harness == domain.ReviewerCodex) {
+		release, err := s.codexOperationGate.AcquireSharedWait(ctx)
+		if err != nil {
+			return reviewcore.SessionReviews{}, err
+		}
+		defer release()
 	}
-	defer release()
 	return s.engine.SwitchReviewer(ctx, workerID, harness, config)
 }
 
@@ -754,8 +758,8 @@ func (s *Service) codexReviewUsesCodex(ctx context.Context, workerID domain.Sess
 	return err == nil && ok && (rec.Harness == domain.HarnessCodex || rec.PreferredReviewerHarness() == domain.ReviewerCodex)
 }
 
-func (s *Service) acquireReviewerCodexAdmission(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness) (func(), error) {
-	if s.codexOperationGate == nil || !s.codexReviewUsesCodex(ctx, workerID, harness) {
+func (s *Service) acquireReviewerCodexAdmission(ctx context.Context, workerID domain.SessionID) (func(), error) {
+	if s.codexOperationGate == nil || !s.codexReviewUsesCodex(ctx, workerID, "") {
 		return func() {}, nil
 	}
 	return s.codexOperationGate.AcquireSharedWait(ctx)

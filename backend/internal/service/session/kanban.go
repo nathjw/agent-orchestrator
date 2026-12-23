@@ -9,6 +9,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
+// Batch session reads retain the launch request ID but omit queue flags.
+func isQueueLead(rec domain.SessionRecord) bool {
+	return rec.TaskParentID == "" && (rec.WorkQueueOwned || strings.HasPrefix(rec.ClientRequestID, "work:queue-lead-"))
+}
+
 func deriveKanbanPresentation(
 	rec domain.SessionRecord,
 	prs []domain.PRFacts,
@@ -17,9 +22,8 @@ func deriveKanbanPresentation(
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
-	// Batch session reads retain the launch request ID but omit queue flags.
 	var primary domain.ReviewerHarness
-	if rec.TaskParentID == "" && (rec.WorkQueueOwned || strings.HasPrefix(rec.ClientRequestID, "work:queue-lead-")) {
+	if isQueueLead(rec) {
 		primary = rec.PreferredReviewerHarness()
 	}
 	return contract.DeriveKanbanPresentation(

@@ -52,6 +52,7 @@ type Store interface {
 	ListPRFactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.PRFacts, error)
 	ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
 	ListCurrentHeadReviewRunsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.CurrentHeadReviewRun, error)
+	ListInheritedQueueReviewers(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReviewerConfig, error)
 	ListInterruptedSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
 	ListPRsBySession(ctx context.Context, sessionID domain.SessionID) ([]domain.PullRequest, error)
 	ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]string, error)
@@ -1448,12 +1449,19 @@ func (s *Service) activeTaskAgents(records []domain.SessionRecord) map[domain.Se
 // every per-session fact read so the cost does not grow with the row count.
 func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.SessionRecord, recoveryRevision uint64) ([]domain.Session, error) {
 	ids := make([]domain.SessionID, 0, len(filtered))
-	var archived []domain.SessionID
+	var archived, inheriting []domain.SessionID
 	for _, rec := range filtered {
 		ids = append(ids, rec.ID)
+		if isQueueLead(rec) && rec.ReviewerHarness == "" {
+			inheriting = append(inheriting, rec.ID)
+		}
 		if rec.IsTerminated {
 			archived = append(archived, rec.ID)
 		}
+	}
+	defaults, err := s.store.ListInheritedQueueReviewers(ctx, inheriting)
+	if err != nil {
+		return nil, fmt.Errorf("list inherited queue reviewers: %w", err)
 	}
 	prsBySession, err := s.store.ListPRFactsForSessions(ctx, ids)
 	if err != nil {
@@ -1484,6 +1492,9 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	titles := s.storedTerminalTitles(ctx, ids)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
+		if reviewer, ok := defaults[rec.ID]; ok {
+			rec.WorkQueueInheritedReviewer = reviewer
+		}
 		facts, found := cleanupBySession[rec.ID]
 		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
 		if err != nil {

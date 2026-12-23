@@ -50,6 +50,15 @@ LEFT JOIN sessions p ON p.id=s.task_parent_id
 WHERE i.lead_session_id=s.id OR i.lead_session_id=s.task_parent_id
 OR COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||i.id LIMIT 1;
 
+-- name: ListInheritedQueueReviewers :many
+-- The launch request identifies the queue item even before its lead ID is saved.
+SELECT s.id, s.harness, s.auto_review_enabled, i.settings_json, p.config
+FROM json_each(?) AS ids
+JOIN sessions s ON s.id = ids.value
+JOIN work_queue_items i ON i.id = substr(s.client_request_id, length('work:queue-lead-') + 1)
+JOIN projects p ON p.id = s.project_id
+WHERE s.client_request_id GLOB 'work:queue-lead-*' AND s.task_parent_id IS NULL;
+
 -- name: ListProjectWorkQueueItems :many
 SELECT * FROM work_queue_items WHERE project_id=?
 ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN completed_at END DESC,position,id LIMIT 1001;
