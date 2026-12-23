@@ -35,7 +35,7 @@ type Action struct {
 type Role struct {
 	Owner                                         string `json:",omitempty"`
 	output                                        *schema
-	review                                        bool
+	review, reviewPR                              bool
 	Agent                                         *TaskAgentSettings `json:",omitempty"`
 	Bindings                                      map[string]string
 	Version                                       int
@@ -105,6 +105,27 @@ func (r Registry) BindLead(lead Role) {
 	lead.Inputs = Record{"brief": "Text", "files": "Artifact[]", "plan": "Artifact?"}
 	lead.Result = "Receipt"
 	r.Roles["task.lead"] = lead
+}
+
+func (r Role) IsReview() bool { return r.review }
+
+// ReviewsPR requires a compatible port and a comparison bound for this
+// invocation. A local review can omit an optional PR.
+func (r Role) ReviewsPR(inputs Record) bool {
+	pr, _ := inputs["pr"].(Record)
+	return r.reviewPR && pr != nil
+}
+
+// InspectionPreset identifies the built-in roles that only inspect or
+// return documents, even when the author overrides the preset text.
+func InspectionPreset(name string) bool {
+	switch name {
+	case "impact-reader", "test-reader", "evidence-reader", "critical-reader",
+		"specification-writer", "research-writer",
+		"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer":
+		return true
+	}
+	return false
 }
 
 func roleContracts(harness, model string) Registry {

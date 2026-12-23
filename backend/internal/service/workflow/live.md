@@ -205,7 +205,10 @@ Default and omitted selections continue to use the existing executor.
 The encoded assignment including supplied files is limited to 4 MiB.
 Typed submissions are limited to 256 KiB. The document decoder also
 applies its own smaller limit. [Task agents](../../../../docs/workflow-roles.md#work-in-the-shared-checkout)
-inspect the shared branch and worktree with normal AO permissions.
+share the lead’s worktree with normal AO permissions. Assign dependent
+edits in sequence. After an accepted custom writing turn with missing
+output, inspect the changes before assigning more work. Recovery cannot
+repeat the edit or advance on a turn ending alone.
 Review resolves the registered repository and verifies the provider's
 base and head commits before dispatch and publication.
 

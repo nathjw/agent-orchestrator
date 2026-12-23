@@ -1,0 +1,43 @@
+apiVersion: ao/v1
+id: team.writers@1
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
+  Change: {file: Text, summary: Text}
+roles:
+  implementer:
+    harness: deepseek-harness
+    model: default
+    effort: default
+    instructions: Implement only the requested change in double.go.
+    inputs: {brief: Text}
+    returns: Change
+  test-author:
+    harness: deepseek-harness
+    model: default
+    effort: default
+    instructions: Add regression coverage only in double_test.go.
+    inputs: {brief: Text, change: Change}
+    returns: Change
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+signals: {opened: PullRequest, ready: ReadyProof, merged: MergeProof}
+steps:
+  - if: $ctx.assign
+    then:
+      - id: implementation
+        agent: implementer
+        session: fresh
+        prompt: Fix Double to return twice its argument.
+        with: {brief: $in.prompt}
+        returns: Change
+      - id: tests
+        agent: test-author
+        session: fresh
+        prompt: Read the edited function and test its behavior for negative integers.
+        with: {brief: $in.prompt, change: $implementation}
+        returns: Change
+  - id: finish
+    call: ao.implementation@1
+    with: {prompt: $in.prompt, files: $in.files}
+    forward: [opened, ready, merged]
+  - end: {result: $finish.result}

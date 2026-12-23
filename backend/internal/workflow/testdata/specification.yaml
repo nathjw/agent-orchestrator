@@ -12,7 +12,7 @@ steps:
       - id: draft
         agent: specification-writer
         session: fresh
-        prompt: "Write a scoped specification with acceptance criteria and verification. Incorporate the requested changes. Explain unresolved trade-offs."
+        prompt: "Write a scoped specification with acceptance criteria and verification. Incorporate the requested changes. Explain unresolved trade-offs. Leave the checkout unchanged."
         with:
           brief: $in.prompt
           files: $in.files

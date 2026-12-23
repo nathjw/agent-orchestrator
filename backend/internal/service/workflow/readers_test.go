@@ -171,7 +171,7 @@ func TestWorkflowRestrictedSubmission(t *testing.T) {
 	e := flow.Effect{Name: "general-reviewer", Session: "fresh", Attempt: 1}
 	role := panelPlan(t, flow.SimulationRegistry()).Role(e.Name)
 	for _, bad := range []string{"looks good", `{"approved":false,"summary":"OK","requiredChanges":[],"suggestions":[]}`, `{"approved":true,"summary":" ","requiredChanges":[],"suggestions":[]}`} {
-		if result := submission(Run{}, e, role, bad); !result.NotAccepted || result.Value != nil {
+		if result := submission(Run{}, e, role, bad); result.NotAccepted || result.Failure == "" || result.Value != nil {
 			t.Fatal(result)
 		}
 	}
@@ -205,7 +205,8 @@ func TestWorkflowNestedDesign(t *testing.T) {
 			}
 			return `{"content":"approved version"}`
 		}
-		if len(data.Files) != 0 || !strings.Contains(prompt, "shared worktree") {
+		if len(data.Files) != 0 || !strings.Contains(prompt, "shared worktree") ||
+			!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") || strings.Contains(prompt, "Keep any edits") {
 			t.Error("wrong shared workspace assignment", data)
 		}
 		return `{"content":"private analysis"}`

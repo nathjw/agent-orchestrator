@@ -12,7 +12,7 @@ roles:
     harness: deepseek-harness
     model: default
     effort: default
-    instructions: Summarise the independent assessments in order.
+    instructions: Summarise the independent assessments in order. Leave the checkout unchanged.
     inputs: {reports: "Assessment[]", safe: Bool}
     returns: Artifact
 inputs: {prompt: Text, files: "Artifact[]"}

@@ -38,11 +38,10 @@ func TestArchitectureJoinRecovery(t *testing.T) {
 			a, b = b, a
 		}
 		complete := func(c Claim) {
-			payload := `{"verdict":"clear","risks":[]}`
-			if c.Effect.Path == second.Effect.Path {
-				payload = `{"verdict":"revise","risks":[]}`
+			out := Result{NotAccepted: true, Failure: "launch refused"}
+			if c.Effect.Path != second.Effect.Path {
+				out = submission(h.id, c.Effect, plan.Role(c.Effect.Name), `{"verdict":"clear","risks":[]}`)
 			}
-			out := submission(h.id, c.Effect, plan.Role(c.Effect.Name), payload)
 			must(t, h.finish(h.ctx, c, out))
 		}
 		complete(a)
@@ -100,7 +99,7 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	docs := architectureDocs(t)
 	var requested, recovery, writer atomic.Int32
-	testReaders(t, func(system string, data assignment) string {
+	respond := func(system string, data assignment) string {
 		if len(data.Files) != 1 {
 			t.Error("unexpected context", data)
 		}
@@ -130,7 +129,9 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 			id = "fabricated"
 		}
 		return `{"verdict":"revise","risks":[{"detail":"shared state","source":"` + id + `"}]}`
-	})
+	}
+	testReaders(t, respond)
+	h.Agents.(*controlledAgents).correctSubmission = respond
 	const ref = "team.assessments@1"
 	for _, id := range []string{"team.architecture@1", ref} {
 		preview, err := h.Store.EditWorkflow(h.ctx, "project", "preview", "", flow.Definition{Ref: id, Source: docs[id]})
@@ -238,8 +239,63 @@ func TestArchitectureMalformedReplies(t *testing.T) {
 	p, err := flow.Compile("team.architecture@1", architectureDocs(t), flow.SimulationRegistry())
 	must(t, err)
 	for _, payload := range []string{`{"verdict":"clear","risks":[],"risks":[]}`, `{} {}`, `{"verdict":"clear","risks":[]}` + strings.Repeat(" ", 256<<10), `{"verdict":"clear","risks":[],"Decision":{"choice":"approve"}}`} {
-		if r := submission(Run{}, flow.Effect{}, p.Role("architect"), payload); !r.NotAccepted || r.Failure == "" || r.Value != nil {
+		if r := submission(Run{}, flow.Effect{}, p.Role("architect"), payload); r.NotAccepted || r.Failure == "" || r.Value != nil {
 			t.Fatal(r)
 		}
+	}
+}
+
+func TestWorkflowReviewPromptBinding(t *testing.T) {
+	const ref = "team.review-panel@1"
+	types, _, _ := strings.Cut(panelSources(t)[ref], "\ninputs:")
+	for _, tc := range []struct {
+		name, port, binding string
+		comparison          bool
+	}{
+		{"omitted", "PullRequest?", "{}", false},
+		{"absent", "PullRequest?", "{pr: $in.missing}", false},
+		{"unrelated", "Text", "{pr: local}", false},
+		{"other record", "Finding", "{pr: $in.finding}", false},
+		{"assigned", "PullRequest?", "{pr: $in.target}", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := types + `
+roles:
+  assessor:
+    harness: codex
+    model: default
+    effort: default
+    instructions: Review the supplied change.
+    inputs: {pr: "` + tc.port + `"}
+    returns: ReviewResult
+inputs: {target: PullRequest, missing: "PullRequest?", finding: Finding}
+outputs: {report: ReviewResult}
+steps:
+  - id: check
+    agent: assessor
+    session: fresh
+    prompt: Check for regressions.
+    with: ` + tc.binding + `
+    returns: ReviewResult
+  - end: {report: $check}
+`
+			plan, err := flow.Compile(ref, map[string]string{ref: src}, flow.SimulationRegistry())
+			must(t, err)
+			pr := flow.Record{"url": "https://github.com/org/repo/pull/1", "repository": "org/repo", "base": "A", "head": "B"}
+			finding := flow.Record{"file": "file", "severity": "low", "description": "issue", "recommendation": "fix"}
+			state, err := flow.Start(plan, "run", flow.Record{"target": pr, "finding": finding}, flow.Record{"assign": true}, 0)
+			must(t, err)
+			d := flow.Decide(plan, state, flow.RecordedInput{Sequence: 1, Now: 1})
+			if len(d.Effects) != 1 {
+				t.Fatal(d)
+			}
+			e := d.Effects[0]
+			prompt := systemPrompt(plan.Role(e.Name), e)
+			if strings.Contains(prompt, "Ignore local edits") != tc.comparison ||
+				strings.Contains(prompt, "assigned base and head commits") != tc.comparison ||
+				!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") {
+				t.Fatal(prompt)
+			}
+		})
 	}
 }
