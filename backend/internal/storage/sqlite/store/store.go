@@ -24,6 +24,7 @@ import (
 // CDC is captured by DB triggers (migration 0001), NOT by this layer: the store
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
+	workflowAgent WorkflowAgentResolver
 	writeDB       *sql.DB
 	readDB        *sql.DB
 	qw            *gen.Queries // bound to the single writer connection

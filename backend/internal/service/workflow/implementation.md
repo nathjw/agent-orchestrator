@@ -53,7 +53,7 @@ go build ./... && go vet ./...
    the exact catalogue and validate `Plan.ImplementationRoute()`. A copied
    definition uses the same compiler and receiver. Allow one route. Only
    grant reader roles when the host can provide the matching approved roster,
-   isolated snapshots, authenticated result intake and primary publisher.
+   shared task agents, authenticated result intake and primary publisher.
    Keep active reader ownership through the execution timeout. On restart
    use `Panel.LookupReader` with the original pass, key, role and attempt.
    `Publisher` must return a `PublicationReceipt` with a matching summary and

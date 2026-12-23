@@ -58,11 +58,9 @@ import { LOCAL_HOST, sessionUiKey } from "../../renderer/lib/hosts";
 import { useResolvedTheme, useUiStore } from "../../renderer/stores/ui-store";
 import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
-import { createSessionTabState } from "../../renderer/lib/session-tab-state";
+import { useSelectedAgent, useArchivedAgents } from "../../renderer/lib/task-agent-selection";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
 
-const useSelectedAgent = createSessionTabState<string | undefined>(undefined);
-const useArchivedAgents = createSessionTabState(false);
 
 type Agent = components["schemas"]["ControllersSessionView"];
 type AgentAction =

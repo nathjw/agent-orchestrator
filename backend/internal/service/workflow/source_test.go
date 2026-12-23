@@ -17,7 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -182,10 +181,8 @@ func TestScopedWorkspaceReview(t *testing.T) {
 		}
 		return `{"approved":true,"summary":"checked","requiredChanges":[],"suggestions":[]}`
 	})
-	t.Setenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE", "")
-	t.Setenv("AO_WORKFLOW_CLAUDE_CODE_PORT", os.Getenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT"))
 	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "owner")
-	p, err := workflowprofile.Bind(h.ctx, scopedPlan(t, "  review: {required: [file, policy], optional: [huge]}"))
+	p, err := bindTestAgents(scopedPlan(t, "  review: {required: [file, policy], optional: [huge]}"))
 	must(t, err)
 	h.launch.Plan = p
 	spec, file := h.pin("approved spec"), h.pin("authorised attachment")
@@ -278,7 +275,7 @@ func TestWorkspaceSourceBoundaries(t *testing.T) {
 	_, err = root.file(h.ctx, w.head["__root__"], "alpha/file")
 	require.ErrorContains(t, err, "boundary")
 	pub := publicationTarget{w.provider, "owner", a}
-	_, _, _, err = pub.comparison(h.ctx, "missing", ports.SCMPRRef{Repo: ports.SCMRepo{Repo: "org/alpha"}, ReviewTargetSHA: w.head["beta"]}, w.base["alpha"], false)
+	_, _, _, err = pub.comparison(h.ctx, "missing", ports.SCMPRRef{Repo: ports.SCMRepo{Repo: "org/alpha"}, ReviewTargetSHA: w.head["beta"]}, w.base["alpha"])
 	require.ErrorContains(t, err, "requires local commits")
 	a.Plan = scopedPlan(t, "  review: {required: [untracked]}")
 	_, err = pub.materials(h.ctx, "missing", flow.Check{PRURL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"]})

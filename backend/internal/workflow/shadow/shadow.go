@@ -15,7 +15,7 @@ import (
 var builtin = sync.OnceValues(func() (flow.Plan, error) {
 	const id = "ao.implementation@1"
 	r := flow.ImplementationRegistry()
-	r.BindLead(flow.Role{Harness: "shadow", Model: "shadow", Effort: "default", Instructions: "redacted", Context: "selected", Isolated: true})
+	r.BindLead(flow.Role{Harness: "shadow", Model: "shadow", Effort: "default", Instructions: "redacted"})
 	return flow.Compile(id, map[string]string{id: flow.Implementation}, r)
 })
 

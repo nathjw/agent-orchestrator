@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -539,6 +541,11 @@ func Run(version, commit string) (retErr error) {
 		}
 		return fmt.Errorf("wire session service: %w", err)
 	}
+	if err := store.DeleteObsoleteWorkflows(ctx, func(ctx context.Context, id domain.SessionID) error {
+		return wiredSessMgr.(*sessionmanager.Manager).StopObsoleteWorkflowSession(ctx, id)
+	}); err != nil {
+		return err
+	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
@@ -568,6 +575,59 @@ func Run(version, commit string) (retErr error) {
 	}
 	agentAccountSvc = newAgentAccounts(cfg, store, codexHome, agentDeps.CodexAccounts, log)
 	agentAccountSvc.SetLimitLog(store)
+	store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		h := domain.AgentHarness(r.Harness)
+		var out flow.TaskAgentSettings
+		ready, err := agentSvc.EnsureAgentReadiness(ctx, r.Harness, domain.AgentReadinessPurposeLaunch)
+		if err != nil {
+			return out, err
+		}
+		if ready.EffectiveReadiness == domain.AgentReadinessNotReady {
+			return out, fmt.Errorf("install and sign in to %s in Host settings", r.Harness)
+		}
+		project, ok, err := store.GetProject(ctx, string(id))
+		if err != nil || !ok {
+			return out, errors.Join(err, errors.New("task project unavailable"))
+		}
+		cfg := ports.SpawnConfig{Kind: domain.KindTaskAgent, Harness: h}
+		if r.Model != "default" {
+			cfg.AgentConfig.Model = r.Model
+		}
+		if r.Effort != "default" {
+			cfg.AgentConfig.Effort = r.Effort
+			cfg.EffortOverride = true
+		}
+		base := sessionmanager.EffectiveSpawnAgentConfig(cfg, project.Config)
+		out.Model, out.Effort = base.Model, base.Effort
+		models, err := agentSvc.Models(ctx, r.Harness, false)
+		if err != nil {
+			return out, err
+		}
+		found := false
+		for _, model := range models.Models {
+			if model.ID == out.Model || out.Model == "" && model.IsDefault {
+				if model.RequiresVersion != "" {
+					return out, errors.New(model.UnavailableReason)
+				}
+				if out.Effort != "" && !slices.Contains(model.Efforts, out.Effort) {
+					return out, fmt.Errorf("choose a supported effort for %s", model.ID)
+				}
+				out.Model = model.ID
+				out.Effort = cmp.Or(out.Effort, model.DefaultEffort)
+				found = true
+				break
+			}
+		}
+		if !found && models.CustomModelEntry == "none" && out.Model != "" {
+			return out, fmt.Errorf("model %s unavailable for %s", out.Model, h)
+		}
+		if r.Agent != nil && r.Agent.AccountID != "" {
+			out.AccountID = r.Agent.AccountID
+			return out, agentAccountSvc.ValidateAccount(ctx, h, out.AccountID)
+		}
+		out.AccountID, err = agentAccountSvc.NewSessionAccountID(ctx, h)
+		return out, err
+	})
 	go agentAccountSvc.KeepReadingLimits(ctx, time.Minute)
 	// The mode-aware messenger, so a Chat original is told as a chat message.
 	budgetSvc := &taskbudget.Service{Store: store, Notifications: notificationWriter, Stop: func(stopCtx context.Context, id domain.SessionID) error {
@@ -716,8 +776,10 @@ func Run(version, commit string) (retErr error) {
 	}
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
 	var workQueueSvc *workqueuesvc.Service
+	workflowCoordinator := &workflowsvc.Coordinator{Store: store}
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
-		Store: store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
+		AdmitWorkflowAgent: workflowCoordinator.AdmitAgent,
+		Store:              store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
 		PauseBoundary: chatSvc.WithPauseBoundary, PauseNotice: recordPauseNotice(store),
 		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
 		OnDispatchReleased: func(project domain.ProjectID) {
@@ -753,6 +815,7 @@ func Run(version, commit string) (retErr error) {
 			})
 		},
 	})
+	workflowCoordinator.Agents = coordinationSvc
 	coordinationSvc.DispatchGate = gate
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
@@ -1011,7 +1074,8 @@ func Run(version, commit string) (retErr error) {
 		return errors.New("workflow review receiver unavailable")
 	}
 	workflowGitHub, _ := newGitHubSCMProvider(log)
-	live := workflowsvc.Host{GitHub: workflowGitHub, Versions: lcStack.ArtifactVersions, Coordinator: &workflowsvc.Coordinator{Store: store}, Sessions: workflowSessions, DrainChatQueue: chatSvc.DrainQueued, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
+	workflowCoordinator.Reviewers = workflowReview.TaskReviewerSettings
+	live := workflowsvc.Host{GitHub: workflowGitHub, Versions: lcStack.ArtifactVersions, Coordinator: workflowCoordinator, Sessions: workflowSessions, DrainChatQueue: chatSvc.DrainQueued, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
 	workflowDone := live.Start(ctx, log)
 	defer func() { stop(); <-workflowDone }()
 	bs.HostID = hostIdentity.HostID

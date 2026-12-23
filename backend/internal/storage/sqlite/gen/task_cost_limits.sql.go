@@ -232,11 +232,6 @@ WHERE samples.cost_reported=1 AND samples.currency='USD' AND samples.cost IS NOT
  AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT value FROM json_each(?1)))
  OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT value FROM json_each(?2))))
 GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id
-UNION ALL
-SELECT a.harness,a.effect_key,'workflow',r.root,a.cost_usd
-FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
-JOIN workflow_reader_receipts a ON a.effect_key=c.effect_key
-WHERE r.root IN (SELECT value FROM json_each(?1)) AND a.cost_usd IS NOT NULL
 `
 
 type TaskReportedConversationCostsParams struct {
@@ -254,8 +249,6 @@ type TaskReportedConversationCostsRow struct {
 
 // Reported provider counters are cumulative per native conversation. Restores
 // reuse the same counter; source epochs do not represent another charge.
-// A fresh exchange has a single final reading, independent of the lead's
-// conversation and any review transcript. Its effect is its native identity.
 func (q *Queries) TaskReportedConversationCosts(ctx context.Context, arg TaskReportedConversationCostsParams) ([]TaskReportedConversationCostsRow, error) {
 	rows, err := q.db.QueryContext(ctx, taskReportedConversationCosts, arg.Sessions, arg.Reviews)
 	if err != nil {

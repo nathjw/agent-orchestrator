@@ -338,22 +338,3 @@ func taskCostWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn
 	defer cancel()
 	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, fn)
 }
-
-// ObserveReaderSpend commits holds with the reading, before a correction or
-// downstream writer can pass admission. The scanner still owns shutdown.
-func ObserveReaderSpend(ctx context.Context, q *gen.Queries, root domain.SessionID) error {
-	row, err := q.GetTaskCostLimit(ctx, root)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if row.MaxCostUsd.Valid {
-		cost, err := reportedTaskCost(ctx, q, root)
-		if err != nil {
-			return err
-		}
-		if _, err = q.ObserveTaskCostLimit(ctx, gen.ObserveTaskCostLimitParams{TaskID: string(root), Cost: cost}); err != nil {
-			return err
-		}
-	}
-	return observeOwnerGroup(ctx, q, "session", string(root))
-}

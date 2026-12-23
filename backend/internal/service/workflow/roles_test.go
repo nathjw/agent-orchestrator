@@ -97,6 +97,7 @@ func TestArchitectureJoinRecovery(t *testing.T) {
 
 func TestArchitectureCatalogueAndReader(t *testing.T) {
 	h := fixture(t, implementation, false)
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	docs := architectureDocs(t)
 	var requested, recovery, writer atomic.Int32
 	testReaders(t, func(system string, data assignment) string {
@@ -145,7 +146,7 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	must(t, err)
 	pinned, err := flow.PinnedImplementation(queued.Graph, queued.Snapshot, ref, true, false)
 	must(t, err)
-	if !strings.HasPrefix(pinned.Role("architect").Instructions, "Assess architecture") || pinned.Role("architect").Profile == "" {
+	if !strings.HasPrefix(pinned.Role("architect").Instructions, "Assess architecture") || pinned.Role("architect").Agent == nil {
 		t.Fatal("lost queued profile")
 	}
 	for range 6 {

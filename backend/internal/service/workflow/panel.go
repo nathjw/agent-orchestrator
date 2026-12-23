@@ -300,7 +300,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	}
 	if e.Session == "fresh" {
 		// A sibling may already have ended this pass. Its failure cannot
-		// settle the reader's own request or authorize another inference.
+		// settle the reader's own request or authorize another turn.
 		if run.Status != domain.ReviewRunRunning && !(c.Reconcile && run.Status == domain.ReviewRunFailed) {
 			return rejectPanelInput(c, ErrStale)
 		}

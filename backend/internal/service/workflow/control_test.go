@@ -16,7 +16,12 @@ import (
 func TestWorkflowRecheckLostReply(t *testing.T) {
 	testReaders(t, func(string, assignment) string { t.Error("uncertain reader was replayed"); return "" })
 	h, a, c := claimedReader(t)
-	must(t, a.reserveReader(h.ctx, c, ""))
+	h.Agents.(*controlledAgents).pauseAfterDelivery = true
+	if out := a.Execute(h.ctx, c); !out.Unknown {
+		t.Fatal(out)
+	}
+	must(t, h.Store.FinishCoordinationWork(h.ctx, h.view().Commands[0].AgentRequest, "delivery_unknown", "", "lost confirmation", h.now))
+
 	h.now = h.now.Add(lease + time.Second)
 	must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, a))
 	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
@@ -60,24 +65,6 @@ func TestWorkflowRecheckLostReply(t *testing.T) {
 	view, err = h.InspectRun(h.ctx, h.id.Root, nil)
 	must(t, err)
 	in.Evidence = view.Steps[0].Evidence
-	cost := 0.25
-	if r := a.acceptReader(h.ctx, c.Effect, "", readerReply{Payload: `{"content":"original"}`}, readerUsage{USD: &cost}); r.Unknown {
-		t.Fatal(r)
-	}
-	_, err = h.InspectRun(h.ctx, h.id.Root, &in)
-	must(t, err)
-	_, err = host.inspectReceipt(h.ctx, a, h.view())
-	must(t, err)
-	view, err = h.InspectRun(h.ctx, h.id.Root, &in)
-	must(t, err)
-	if len(view.Steps) != 2 || view.Steps[1].Status != "gate" || view.Steps[1].Candidate.Content != "original" || *view.Steps[0].Usage.USD != cost {
-		t.Fatal(view)
-	}
-	budget, err := h.Store.TaskCostLimit(h.ctx, h.id.Root)
-	must(t, err)
-	if budget.ReportedCostUSD != cost {
-		t.Fatal("unexpected charge", budget)
-	}
 }
 
 func TestWorkflowGateHistoryAndVersion(t *testing.T) {
@@ -134,29 +121,6 @@ func TestWorkflowGateHistoryAndVersion(t *testing.T) {
 	}))
 	if view.Outcome == "success" || n != 2 {
 		t.Fatal("workflow gate accepted Planning", view)
-	}
-}
-
-func TestWorkflowQueueProfileDriftBeforeClaim(t *testing.T) {
-	h := fixture(t, implementation, false)
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", "8765")
-	d := flow.ExampleDefinitions()[0]
-	_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
-	must(t, err)
-	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
-	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
-	must(t, err)
-	_, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
-	must(t, err)
-	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "plan", CreatedAt: h.now, Settings: domain.WorkQueueSettings{TaskType: domain.TaskPlanning, WorkflowRef: d.Ref, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
-	must(t, err)
-	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", "8766")
-	_, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
-	must(t, err)
-	saved, _, err := h.Store.GetWorkQueueItem(h.ctx, "item")
-	must(t, err)
-	if ok || saved.State != "pending" || saved.Attempt != "" || !strings.Contains(saved.Error, "profile changed") {
-		t.Fatal(saved)
 	}
 }
 

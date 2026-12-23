@@ -278,6 +278,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/projects/{projectId}/workflows", c.workflowAPI)
 	r.Get("/sessions/{sessionId}/workflow/run", c.workflowAPI)
 	r.Post("/sessions/{sessionId}/workflow/run", c.workflowAPI)
+	r.Post("/sessions/{sessionId}/workflow/agent", c.workflowAgent)
 	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
 	r.Patch("/sessions/{sessionId}/workflow/review-settings", c.reviewSettings)
 	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)

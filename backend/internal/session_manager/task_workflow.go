@@ -591,3 +591,13 @@ func (m *Manager) ArchiveReviewedTarget(ctx context.Context, id domain.SessionID
 	_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskArchive, Reason: "review_merged", ExpectedRevision: task.Revision})
 	return err
 }
+
+// StopObsoleteWorkflowSession uses the normal confirmed shutdown boundary
+// without archiving the checkout or invoking cleanup or delivery.
+func (m *Manager) StopObsoleteWorkflowSession(ctx context.Context, id domain.SessionID) error {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	return (taskWorkflowEffects{m}).StopMember(ctx, domain.TaskOperation{}, domain.TaskStoppedMember{SessionID: id, RuntimeLaunchID: rec.Metadata.RuntimeLaunchID, ControllerGeneration: rec.Metadata.ControllerGeneration})
+}

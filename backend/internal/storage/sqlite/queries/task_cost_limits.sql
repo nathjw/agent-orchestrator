@@ -49,14 +49,7 @@ LEFT JOIN conversation_branches branch ON branch.id=samples.branch_id
 WHERE samples.cost_reported=1 AND samples.currency='USD' AND samples.cost IS NOT NULL
  AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT value FROM json_each(sqlc.arg(sessions))))
  OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT value FROM json_each(sqlc.arg(reviews)))))
-GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id
-UNION ALL
--- A fresh exchange has a single final reading, independent of the lead's
--- conversation and any review transcript. Its effect is its native identity.
-SELECT a.harness,a.effect_key,'workflow',r.root,a.cost_usd
-FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
-JOIN workflow_reader_receipts a ON a.effect_key=c.effect_key
-WHERE r.root IN (SELECT value FROM json_each(sqlc.arg(sessions))) AND a.cost_usd IS NOT NULL;
+GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id;
 
 -- Only prices explicitly reported by a provider qualify. Token-derived pricing
 -- has a different pricing_version and is intentionally excluded.

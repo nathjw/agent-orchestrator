@@ -32,6 +32,7 @@ var (
 
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
+	workflowAgent bool
 	// ProducerMetadata is internal-only; public DTOs cannot supply provenance.
 	ProducerMetadata   *domain.MessageMetadata `json:"-"`
 	Purpose            domain.MessagePurpose   `json:"purpose,omitzero"`
@@ -160,6 +161,7 @@ type InputGate interface {
 
 // Deps supplies existing session/controller boundaries and the recovery clock.
 type Deps struct {
+	AdmitWorkflowAgent  func(context.Context, domain.CoordinationWork) error
 	PauseBoundary       func(context.Context, domain.SessionID, func() error) error
 	PauseNotice         func(context.Context, domain.CooperativePause) error
 	Store               Store
@@ -206,7 +208,18 @@ func New(d Deps) *Service {
 
 // Submit reserves the callback first. A fast child can finish while this call
 // is still returning and its durable outcome remains observable.
+func (s *Service) SubmitWorkflowAgent(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if input.Spawn == nil || input.Spawn.TaskParentID != input.CallerSessionID || !strings.HasPrefix(input.RequestID, "wf-agent-") {
+		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+	}
+	input.workflowAgent = true
+	return s.submit(ctx, input, false)
+}
+
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if strings.HasPrefix(input.RequestID, "wf-agent-") {
+		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+	}
 	if input.Operation == "spawn" && input.Spawn != nil && input.Spawn.WorkflowRef != "" {
 		spec := *input.Spawn
 		spec.DeferInitialPrompt = true
@@ -339,8 +352,10 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 	if err != nil {
 		return domain.CoordinationWork{}, err
 	}
-	if err := s.requireNativeProtocol(ctx, caller); err != nil {
-		return domain.CoordinationWork{}, err
+	if !input.workflowAgent {
+		if err := s.requireNativeProtocol(ctx, caller); err != nil {
+			return domain.CoordinationWork{}, err
+		}
 	}
 	var recipient *domain.MessageIdentity
 	if input.TargetSessionID != "" {
@@ -392,7 +407,11 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 		metadata.Intent = domain.MessageIntentTaskStartRequest
 	}
 	metadata.Recipient = recipient
-	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{MessageMetadata: metadata, ID: input.RequestID,
+	wake := ""
+	if input.workflowAgent {
+		wake = "unavailable"
+	}
+	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{WakeState: wake, MessageMetadata: metadata, ID: input.RequestID,
 		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
 		RequestHash: fingerprint, PayloadJSON: string(payload), CreatedAt: s.d.Now().UTC()})
 	if err != nil {
@@ -588,6 +607,14 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, "", "Queue state notice superseded before delivery", s.d.Now().UTC())
 		}
 	}
+	if w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-") && (w.Phase == "pending" || w.Phase == "dispatching") {
+		if s.d.AdmitWorkflowAgent == nil {
+			return nil
+		}
+		if err := s.d.AdmitWorkflowAgent(ctx, w); err != nil {
+			return err
+		}
+	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
 		if err != nil || held {
@@ -748,6 +775,14 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		return nil
 	}
 	defer s.targetFlight.Delete(w.TargetSessionID)
+	if w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-") && (w.Phase == "pending" || w.Phase == "dispatching") {
+		if s.d.AdmitWorkflowAgent == nil {
+			return nil
+		}
+		if err := s.d.AdmitWorkflowAgent(ctx, w); err != nil {
+			return err
+		}
+	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
 		if err != nil || held {

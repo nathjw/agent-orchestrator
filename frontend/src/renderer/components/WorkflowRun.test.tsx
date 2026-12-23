@@ -53,24 +53,30 @@ it("retains notes and the decision receipt on reconnect and requires feedback to
 	expect(host.POST.mock.calls[1][1].body).toEqual(first);
 });
 
-it("distinguishes a reported zero from an unavailable reader cost", async () => {
-	const usage = { harness: "claude-code", model: "trial", inputTokens: 13, outputTokens: 7 };
-	const steps = [undefined, 0].map((costUSD, index) => ({
-		path: "$/reader",
-		name: "reader",
-		revision: index + 1,
+it("links each attempt to its own task agent and turn", async () => {
+	const steps = [1, 2].map((attempt) => ({
+		path: "$/assessment",
+		name: "architect",
+		attempt,
+		revision: attempt,
 		status: "settled",
-		attempt: index + 1,
-		usage: { ...usage, costUSD },
+		agentSession: "session-" + attempt,
+		agentTurn: "turn-" + attempt,
+		agentSettings: "codex · model · high",
 	}));
-	host.GET.mockResolvedValue({ data: { run: "run", revision: 2, steps } });
+	host.GET.mockResolvedValue({
+		data: { run: "run", workflowRef: "team.build@1", selection: ["Lead · codex"], revision: 2, steps },
+	});
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowRun hostId="h" id="lead" />
 		</QueryClientProvider>,
 	);
-	expect(await screen.findByText(/Cost unavailable · 13 input tokens/)).toBeInTheDocument();
-	expect(screen.getByText(/\$0 USD · 13 input tokens/)).toBeInTheDocument();
+	expect(await screen.findByRole("button", { name: "session-1" })).toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "session-2" })).toBeInTheDocument();
+	expect(screen.getByText("team.build@1")).toBeInTheDocument();
+	expect(screen.getByText("Lead · codex")).toBeInTheDocument();
+	expect(screen.getByText("Turn turn-2")).toBeInTheDocument();
 });
 
 it("shows ordered branch progress for the pinned pass and keeps reports inspectable", async () => {
@@ -188,12 +194,20 @@ it("keeps recovery instructions visible while the graph waits for task completio
 		</QueryClientProvider>,
 	);
 	await screen.findByText("Waiting for task completion");
-	expect(screen.getByText(/Lead assignment failed before dispatch/)).toHaveTextContent("Relaunch the Terminal");
+	expect(screen.getByText(/Lead assignment failed before dispatch/)).toHaveTextContent(
+		"Relaunch the Terminal",
+	);
 });
 
 it("shows a pinned previous document alongside a proposed artifact with a custom input name", async () => {
 	const step = {
-		path: "$/0", name: "Confirm", status: "gate", attempt: 1, revision: 3, key: "gate", evidence: "e",
+		path: "$/0",
+		name: "Confirm",
+		status: "gate",
+		attempt: 1,
+		revision: 3,
+		key: "gate",
+		evidence: "e",
 		previous: { version: "A", content: "Prior terms" },
 		detail: JSON.stringify({ proposed: { version: "B", content: "New terms" } }),
 		choices: ["approve"],

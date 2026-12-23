@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,25 +11,8 @@ import (
 // ResolveImplementation uses the ordinary compiler and an authorised role,
 // without granting the caller any of the simulation registry's extra roles.
 func ResolveImplementation(ref, harness, model, effort, permissions string, queued, merge bool) (domain.WorkflowLaunch, error) {
-	if err := domain.TaskImplementation.ValidateWorkflow(ref); err != nil {
-		return domain.WorkflowLaunch{}, err
-	}
-	reg := ImplementationRegistry()
-	reg.BindLead(Role{Harness: harness, Model: cmp.Or(model, "default"), Effort: cmp.Or(effort, "default"), Instructions: "saved task instructions / " + permissions, Context: "selected", Isolated: true})
-	if queued {
-		reg.RequiredSignal, reg.RequiredType = "ready", "ReadyProof"
-		if merge {
-			reg.RequiredSignal, reg.RequiredType, reg.RequiredAction = "merged", "MergeProof", "ao.merge"
-		}
-	}
-	p, err := Compile(ref, map[string]string{domain.ImplementationWorkflow: Implementation}, reg)
-	if err != nil {
-		return domain.WorkflowLaunch{}, err
-	}
-	if _, err = p.ImplementationRoute(); err != nil {
-		return domain.WorkflowLaunch{}, err
-	}
-	return domain.WorkflowLaunch{Snapshot: p.Digest(), Graph: p.Snapshot()}, nil
+	return (Selection{Ref: ref, Task: domain.TaskImplementation, Harness: harness, Model: model,
+		Effort: effort, Permissions: permissions, Queued: queued, Merge: merge}).Resolve(Builtins())
 }
 
 // Recompile validates the stored graph independently of the current catalogue.

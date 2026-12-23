@@ -161,6 +161,9 @@ func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim
 			if err != nil {
 				return err
 			}
+			if check && cmd.AgentRequest != "" {
+				continue
+			}
 			if check && e.Session == "fresh" && (e.Deadline == 0 || now < e.Deadline) {
 				if _, active := c.readers.Load(e.Key); active {
 					continue
@@ -256,6 +259,20 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 			if (cmd.Status != "checking" && cmd.Status != "claimed") || cmd.Expires > now {
 				return ErrStale
 			}
+			// No session can start before coordination commits its request.
+			// A crash before that transaction leaves only an expired claim.
+			// Release it under the same writer lock as reservation. Once a
+			// request exists only its own delivery path may continue it.
+			e, err := request(cmd)
+			if err != nil {
+				return err
+			}
+			if r.Executor == "engine" && r.Active && e.Session == "fresh" && cmd.Status == "claimed" && !cmd.Superseded {
+				n, err := q.RequeueUnreservedAgent(ctx, gen.RequeueUnreservedAgentParams{EffectKey: key, Generation: cmd.Generation})
+				if err != nil || n == 1 {
+					return err
+				}
+			}
 			cmd, err = q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: key, Status: cmd.Status, Generation: cmd.Generation, NextStatus: "checking", Expires: now + lease.Milliseconds()})
 			if err != nil {
 				return err
@@ -270,6 +287,9 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 	})
 	if err != nil {
 		return err
+	}
+	if claim.Generation == 0 {
+		return nil
 	}
 	return c.finish(ctx, claim, a.Inspect(ctx, claim))
 }
@@ -290,9 +310,21 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		if r.Root != string(claim.Root) {
 			return ErrStale
 		}
-		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown {
-			if err := verifyReaderResult(ctx, q, r, cmd, claim, result); err != nil {
+		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown && result.Failure == "" {
+			if cmd.ResultTurn == "" || cmd.ResultJson == "" {
+				return ErrStale
+			}
+			p, err := plan(ctx, q, r.Snapshot)
+			if err != nil {
 				return err
+			}
+			e, err := request(cmd)
+			if err != nil {
+				return err
+			}
+			saved := submission(claim.Run, e, p.Role(e.Name), cmd.ResultJson)
+			if saved.Failure != "" || flow.Identity(saved.Value, saved.Pins) != flow.Identity(result.Value, result.Pins) {
+				return ErrStale
 			}
 		}
 		if result.confirm != nil {

@@ -129,6 +129,9 @@ func TestLiveImplementationDirect(t *testing.T) {
 	if len(sink.inputs) != 1 || !strings.Contains(sink.inputs[0], "first finding") || !strings.Contains(sink.inputs[0], "second finding") {
 		t.Fatal("feedback batch", sink.inputs, h.view().State.Failures)
 	}
+	if launcher.launches != 0 {
+		t.Fatal("Auto Review off launched a reviewer")
+	}
 	h.now = h.now.Add(2 * time.Minute)
 	_, err = h.Store.MutateSessionRecord(h.ctx, rec.ID, func(r *domain.SessionRecord) (bool, error) {
 		r.AutoReviewEnabled = true
@@ -553,6 +556,40 @@ func TestLiveImplementationQueue(t *testing.T) {
 				t.Fatal("follow-up lost pinned inputs or repeated assignment")
 			}
 
+		})
+	}
+}
+
+func TestQueuedImplementationNativeReview(t *testing.T) {
+	for _, reviewer := range []domain.ReviewerHarness{"", domain.ReviewerClaudeCode} {
+		t.Run("review-"+string(reviewer), func(t *testing.T) {
+			f := launchQueueWithReviewer(t, false, uninterrupted, implementation, domain.TaskImplementation, reviewer)
+			h := f.h
+			must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(f.item.ID), "completed", "", "", h.now))
+			h.now = h.now.Add(2 * time.Minute)
+			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now, CI: domain.CIPassing}
+			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			f.sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A", CI: domain.CIPassing}}
+			sink, launcher := &feedbackSink{}, &nativeLauncher{}
+			for range 2 {
+				h.restart()
+				host := liveHost(h, f.sessions, sink, launcher)
+				h.Reviewers = host.Review.TaskReviewerSettings
+				advanceLive(h, host)
+				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+				must(t, err)
+				settings := strings.Join(view.Selection, " ")
+				if view.WorkflowRef != implementation || !strings.Contains(settings, "Auto Merge off") || strings.Contains(settings, "Auto Review on") != (reviewer != "") || reviewer != "" && !strings.Contains(settings, "Primary reviewer · claude-code") {
+					t.Fatal(view.WorkflowRef, settings)
+				}
+			}
+			expected := 0
+			if reviewer != "" {
+				expected = 1
+			}
+			if launcher.launches != expected || f.lead.sends != 1 || sink.messages != 0 || len(sink.inputs) != 0 {
+				t.Fatalf("reviews=%d lead=%d corrections=%v failures=%v", launcher.launches, f.lead.sends, sink.inputs, h.view().State.Failures)
+			}
 		})
 	}
 }

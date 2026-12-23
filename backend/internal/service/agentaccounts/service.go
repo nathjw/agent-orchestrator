@@ -1433,3 +1433,13 @@ func (s *Service) Usage(ctx context.Context, days int) ([]AccountUsage, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].AccountID < out[j].AccountID })
 	return out, nil
 }
+
+// NewSessionAccountID pins the same account BindSession would select.
+func (s *Service) NewSessionAccountID(ctx context.Context, h domain.AgentHarness) (string, error) {
+	p, ok := domain.AgentAccountProviderFor(h)
+	if !ok || s.providers[p] == nil {
+		return "", nil
+	}
+	account, err := s.newSessionAccount(ctx, p)
+	return account.ID, err
+}

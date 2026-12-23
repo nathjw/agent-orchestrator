@@ -208,10 +208,10 @@ func VerifyPanel(reports []any, aggregate Record) error {
 	return nil
 }
 
-// MatchesReader binds a saved reviewer to its isolated, pinned role.
+// MatchesReader binds a saved reviewer to its pinned task agent.
 func (p Plan) MatchesReader(name string, member domain.TaskReviewer) bool {
 	role := p.snapshot.Registry.Roles[name]
-	if role.Version != 1 || !role.Isolated || role.Session != "fresh" || role.Tools != "read-only" || role.Context != "selected" || role.Result != "ReviewResult" || role.Harness != string(member.Harness) {
+	if role.Version != 1 || role.Session != "fresh" || role.Result != "ReviewResult" || role.Harness != string(member.Harness) {
 		return false
 	}
 	model, effort := member.AgentConfig.Model, member.AgentConfig.Effort

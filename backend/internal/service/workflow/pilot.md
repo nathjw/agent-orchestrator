@@ -1,7 +1,7 @@
 # Pilot 01 · Implementation
 
 Use `ao.implementation@1` with one Chat lead, one native primary and the
-usual SCM feedback service. No reader port or custom workflow is needed.
+usual SCM feedback service. No custom workflow is needed.
 **Default** and omitted selections still use the legacy executor.
 
 ## Reproduce without credentials
