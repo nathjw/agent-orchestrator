@@ -161,6 +161,12 @@ type CurrentHeadReviewRun struct {
 	AutoRetryBlocked bool
 }
 
+// Approves matches the primary review to the exact pull request and commit.
+func (r CurrentHeadReviewRun) Approves(url, sha string, reviewer ReviewerHarness) bool {
+	return r.PRURL == url && r.TargetSHA == sha && r.Harness == reviewer &&
+		r.Verdict == VerdictApproved && (r.Status == ReviewRunComplete || r.Status == ReviewRunDelivered)
+}
+
 // AutoReviewFailedRetryLimit is how many failed auto review passes one PR head
 // gets before auto review stops retrying it.
 const AutoReviewFailedRetryLimit = 3

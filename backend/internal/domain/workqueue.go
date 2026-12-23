@@ -34,6 +34,17 @@ type WorkQueueSettings struct {
 	Mode                SessionMode      `json:"mode" enum:"chat,tui"`
 }
 
+// PrimaryReviewer uses the same persisted preference as Auto Review. Queue
+// launch seeds the owned lead with the admission choice, and saving the task
+// roster updates that preference in the same transaction. An unbound session
+// or an inherited project default cannot replace the queue's choice.
+func (s WorkQueueSettings) PrimaryReviewer(lead SessionRecord) ReviewerHarness {
+	if s.AutoReview && (!lead.WorkQueueOwned || lead.ReviewerHarness == "") {
+		return s.Reviewer.Harness
+	}
+	return lead.ReviewerHarness
+}
+
 // WorkQueueWorkflowInstructions carries the user's saved queue workflow across
 // initial launch, controller restore and corrective messages. A task's freeform
 // prompt does not remove this explicitly configured project workflow.

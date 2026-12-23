@@ -332,10 +332,7 @@ func (plan Supervision) WithReviews(item domain.WorkQueueItem, task domain.Sessi
 		return plan
 	}
 	var reviewBoundaries []string
-	selected := item.Settings.Reviewer.Harness
-	if selected == "" {
-		selected = task.ReviewerHarness
-	}
+	selected := item.Settings.PrimaryReviewer(task.SessionRecord)
 	reviewRunning := false
 	for _, run := range runs {
 		if selected != "" && run.Harness != selected {

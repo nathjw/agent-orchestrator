@@ -646,7 +646,7 @@ func (r *leadChecks) ready(ctx context.Context, i domain.WorkQueueItem, completi
 		AutoMerge:       i.Settings.AutoMerge,
 		RequireFeedback: r.FeedbackReady != nil,
 		RequireReview:   task.AutoReviewEnabled || i.Settings.AutoReview,
-		Reviewer:        task.ReviewerHarness,
+		Reviewer:        i.Settings.PrimaryReviewer(task.SessionRecord),
 	}
 	if i.ID == "" {
 		policy.Owner = workflow.Direct
@@ -697,11 +697,9 @@ func (r *leadChecks) collectDelivery(ctx context.Context, i domain.WorkQueueItem
 	if !f.ReviewBarrier(*p).OK() || !p.RequireReview || (p.AutoMerge && workflow.AllMerged(f.PRs)) {
 		return nil
 	}
-	if p.AutoMerge && i.Settings.AutoReview {
-		p.Reviewer = i.Settings.Reviewer.Harness
-	} else if p.Owner == workflow.Direct {
+	if p.Owner == workflow.Direct {
 		// Resolve the inherited or task-local primary exactly as review
-		// execution does. Queue policies retain their saved reviewer.
+		// execution does.
 		if r.Reviews == nil {
 			return errors.New("task reviewer settings are unavailable")
 		}

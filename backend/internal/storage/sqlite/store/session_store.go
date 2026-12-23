@@ -1390,6 +1390,12 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 		}
 		if found {
 			rec.WorkQueueOwned = true
+			// Clearing a queued lead's preference restores the admission
+			// choice for automatic review, even if project defaults changed.
+			if rec.TaskParentID == "" && rec.ReviewerHarness == "" && item.Settings.AutoReview {
+				rec.ReviewerHarness = item.Settings.Reviewer.Harness
+				rec.ReviewerConfig = item.Settings.Reviewer.AgentConfig
+			}
 			rec.WorkQueueCancelled = item.CancelRequested && item.State == "completed" && item.Phase == "completed" &&
 				item.Outcome == "cancelled" && item.LeadSessionID == rec.ID
 			queue, _, err := s.GetWorkQueue(ctx, item.ProjectID)
