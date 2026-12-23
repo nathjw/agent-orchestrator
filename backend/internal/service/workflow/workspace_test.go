@@ -587,8 +587,16 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	require.Zero(t, launcher.launches)
 	require.Empty(t, sink.inputs)
 	require.Len(t, lead.inputs, 1)
+	// A POST can succeed while verification leaves the command claimed.
+	submissions := 0
 	seen := map[string]domain.AgentHarness{}
 	for _, step := range view.Steps {
+		if step.Name == "ao.submitReview" {
+			submissions++
+			require.Equal(t, "settled", step.Status)
+			require.True(t, step.Received)
+			require.False(t, step.Failed)
+		}
 		if step.AgentSession == "" {
 			continue
 		}
@@ -599,6 +607,14 @@ func TestWorkflowDesignPanel(t *testing.T) {
 		require.Equal(t, rec.ID, child.TaskParentID)
 		seen[step.Name] = child.Harness
 	}
+	require.Equal(t, 1, submissions)
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, rec.ID)
+	must(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, domain.VerdictApproved, runs[0].Verdict)
+	require.Equal(t, "42", runs[0].GithubReviewID)
+	require.Equal(t, pr.HeadSHA, runs[0].TargetSHA)
+	require.Equal(t, pr.BaseSHA, runs[0].WorkflowBaseSHA)
 	require.Len(t, seen, 7)
 	for i, role := range roles {
 		require.Equal(t, domain.AgentHarness(harnesses[i]), seen[role])

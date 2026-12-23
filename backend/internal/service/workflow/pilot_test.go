@@ -220,6 +220,19 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	delivery(0)
 	require.Zero(t, provider.calls)
 	pr.CI = domain.CIPassing
+	if !auto {
+		// With green CI but readiness still pending, the manual queue
+		// trace looks exactly like a direct run. Ownership distinguishes it.
+		observe()
+		delivery(0)
+		policy, err := h.Store.TaskAutoMerge(h.ctx, root)
+		must(t, err)
+		require.Equal(t, "queue", policy.Owner)
+		view, err := h.InspectRun(h.ctx, root, nil)
+		must(t, err)
+		verifyPilotSteps(t, view, pr.URL, "A", "B", "direct")
+		require.False(t, pilotDirectOwner(root, policy))
+	}
 	q.sessions.current.KanbanColumn = domain.KanbanReady
 	reports = append(reports, domain.PullRequestReview{ID: "102", TargetSHA: "B", State: domain.ReviewApproved, SubmittedAt: h.now})
 	observe()
@@ -339,6 +352,10 @@ func TestImplementationPilotAllMerged(t *testing.T) {
 	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(q.item.ID), "completed", "", "", h.now))
 	check(1)
 	require.Equal(t, 1, q.lead.sends)
+}
+
+func pilotDirectOwner(id domain.SessionID, policy domain.TaskAutoMerge) bool {
+	return policy.TaskID == id && policy.Owner == "task"
 }
 
 // One PR and a single primary. Check the command receipts separately from

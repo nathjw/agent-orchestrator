@@ -83,6 +83,13 @@ func (c pilotClient) task(t *testing.T, id domain.SessionID) domain.TaskWorkflow
 	return r.Task
 }
 
+func (c pilotClient) requireDirect(t *testing.T, id domain.SessionID) {
+	t.Helper()
+	var policy domain.TaskAutoMerge
+	c.request(t, "/sessions/"+string(id)+"/auto-merge", nil, &policy)
+	require.True(t, pilotDirectOwner(id, policy), "expected a task-owned direct session")
+}
+
 func (c pilotClient) run(t *testing.T, task domain.TaskWorkflow) Inspection {
 	t.Helper()
 	require.Equal(t, "engine", task.Executor)
@@ -172,6 +179,7 @@ func TestImplementationPilotDaemon(t *testing.T) {
 			require.Equal(t, "legacy", legacy.Executor)
 			require.Empty(t, legacy.WorkflowRun)
 			current := c.task(t, h.id.Root)
+			c.requireDirect(t, current.TaskID)
 			require.Equal(t, h.id.ID, current.WorkflowRun)
 			require.Equal(t, implementation, current.WorkflowRef)
 			require.Equal(t, originalEpoch, current.Epoch)
@@ -264,6 +272,7 @@ func TestImplementationPilotProvider(t *testing.T) {
 	require.Equal(t, "legacy", control.Executor)
 	require.Empty(t, control.WorkflowRun)
 	direct := c.task(t, domain.SessionID(id("DIRECT")))
+	c.requireDirect(t, direct.TaskID)
 	require.Equal(t, implementation, direct.WorkflowRef)
 	require.Equal(t, "accepted", direct.CompletionReason)
 	var localPRs struct{ PRs []json.RawMessage }
@@ -283,6 +292,7 @@ func TestImplementationPilotProvider(t *testing.T) {
 	var lead domain.SessionID
 	if mode == "direct" {
 		lead = domain.SessionID(id("PR_DIRECT"))
+		c.requireDirect(t, lead)
 	} else {
 		var saved struct {
 			Item domain.WorkQueueItem `json:"item"`
