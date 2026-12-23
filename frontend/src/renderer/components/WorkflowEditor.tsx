@@ -356,8 +356,11 @@ export function WorkflowEditor({
 		setPreview(undefined);
 		setMessage("");
 	};
-	const edit = (next: Fields) =>
-		update({ ...draft, ref: String(next.id ?? ""), source: JSON.stringify(next), document: undefined }, next);
+	const edit = (next: Fields) => {
+		const ref = String(next.id ?? "");
+		const revision = ref === draft.ref ? draft.revision : 0;
+		update({ ...draft, ref, revision, source: JSON.stringify(next), document: undefined }, next);
+	};
 	const load = (i: number) => {
 		const d = all[i];
 		setExample(i >= catalogue.definitions.length);
