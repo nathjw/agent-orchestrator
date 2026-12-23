@@ -21,6 +21,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
@@ -10457,6 +10458,52 @@ func TestSend_SkipsConfirmForHooklessHarness(t *testing.T) {
 	// Hookless path returns within milliseconds (no 2s+ confirmation wait).
 	if dt := time.Since(start); dt > 250*time.Millisecond {
 		t.Fatalf("Send took %s for a hookless harness; confirmActive should have been skipped", dt)
+	}
+}
+
+type delayedBridgeStore struct {
+	*fakeSemanticReceiptStore
+	acknowledged  string
+	replaceLaunch bool
+}
+
+func (s *delayedBridgeStore) CoordinationNativeProtocol(_ context.Context, id domain.SessionID, launch string) (bool, error) {
+	if s.replaceLaunch {
+		r := s.sessions[id]
+		r.Metadata.RuntimeLaunchID = "replacement"
+		s.sessions[id] = r
+	}
+	return id == "s1" && launch == s.acknowledged, nil
+}
+
+func TestWorkflowTerminalWaitsForCurrentBridge(t *testing.T) {
+	const key = "report-batch:abc123"
+	const brief = "first line\nsecond line"
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessDeepSeek, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "current"}})
+	receipts := &delayedBridgeStore{fakeSemanticReceiptStore: newFakeSemanticReceiptStore(st), acknowledged: "previous"}
+	msg := &fakeMessenger{onSend: func(id domain.SessionID, _ string) { receipts.accept(id, "replacement", key) }}
+	agent := deepseekharness.New()
+	m := newSendTestManager(t, agent, msg, st)
+	m.store = receipts
+	if err := m.SendWorkflowBrief(t.Context(), "s1", brief, key); !errors.Is(err, ports.ErrWorkflowOpeningDeferred) || len(msg.msgs) != 0 {
+		t.Fatalf("before acknowledgement: %v, writes=%q", err, msg.msgs)
+	}
+	receipts.acknowledged = "current"
+	receipts.replaceLaunch = true
+	if err := m.SendWorkflowBrief(t.Context(), "s1", brief, key); !errors.Is(err, ports.ErrWorkflowOpeningDeferred) || len(msg.msgs) != 0 {
+		t.Fatalf("stale launch proof: %v, writes=%q", err, msg.msgs)
+	}
+	receipts.replaceLaunch = false
+	receipts.acknowledged = "replacement"
+	for range 2 {
+		if err := m.SendWorkflowBrief(t.Context(), "s1", brief, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := agent.EncodeTerminalMessage(domain.WrapReportDelivery(key, brief))
+	if !slices.Equal(msg.msgs, []string{want}) {
+		t.Fatalf("bridge writes=%q, want one %q", msg.msgs, want)
 	}
 }
 

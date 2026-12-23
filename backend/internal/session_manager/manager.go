@@ -31,12 +31,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -1052,6 +1054,12 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
 	defer m.DispatchGate.Leave()
+	if err := cfg.TaskType.ValidateWorkflow(cfg.WorkflowRef); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
+	if cfg.WorkflowRef != "" && (cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || cfg.CoordinationRequestID != "") {
+		return domain.SessionRecord{}, 0, 0, domain.ErrTaskTypeIneligible
+	}
 	if err := cfg.TaskType.ValidateCreation(); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -1288,13 +1296,15 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if err := m.preflightMemoryTransport(ctx, cfg, project.Config, agentConfig); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
-	if cfg.CoordinationRequestID != "" && mode == domain.SessionModeTUI {
+	if (cfg.CoordinationRequestID != "" || cfg.WorkflowLaunch.RequestID != "") && mode == domain.SessionModeTUI {
 		agent, _ := m.agents.Agent(cfg.Harness)
 		signaler, ok := agent.(ports.CoordinationTurnSignaler)
 		if !ok || !signaler.EmitsCoordinationTurns() {
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: deterministic Terminal completion is unavailable for %s; use Chat or --notify none", cfg.Harness)
 		}
-		cfg.Prompt = cfg.CoordinationPrompt
+		if cfg.CoordinationRequestID != "" {
+			cfg.Prompt = cfg.CoordinationPrompt
+		}
 	}
 
 	// Adapters whose model picker is an agent-owned mode list (e.g. Amp) keep
@@ -1311,6 +1321,55 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		}
 	}
 
+	commitLaunch := m.store.CommitClientRequestSession
+	if cfg.WorkflowRef != "" {
+		writer, ok := m.store.(interface {
+			ProvisionWorkflow(context.Context, domain.SessionID, string, bool) error
+		})
+		if !ok {
+			return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+		}
+		if cfg.WorkflowLaunch.Item == "" {
+			effective := agentConfig
+			if mode == domain.SessionModeChat {
+				effective = cfg.AgentConfig
+			}
+			saved := cfg.WorkflowLaunch
+			cfg.WorkflowLaunch, err = flow.ResolveImplementation(cfg.WorkflowRef, string(cfg.Harness), effective.Model, effective.Effort, string(effective.Permissions), false, cfg.AutoMergeEnabled)
+			cfg.WorkflowLaunch.RequestID, cfg.WorkflowLaunch.Brief = saved.RequestID, saved.Brief
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, err
+			}
+		}
+		for i, file := range cfg.Attachments {
+			cfg.WorkflowLaunch.Files = append(cfg.WorkflowLaunch.Files, domain.WorkflowInput{Path: attachmentsDir + "/" + spawnAttachmentName(i, file), Content: file.Data})
+		}
+		var brief string
+		assign := cfg.Fork == nil && (strings.TrimSpace(cfg.Prompt) != "" || cfg.IssueID != "" || len(initialAttachmentRefs) > 0)
+		if mode == domain.SessionModeChat {
+			opening := cfg.WorkflowLaunch.Brief
+			if assign && cfg.WorkflowLaunch.RequestID == "" {
+				opening = appendAttachmentReferences(buildPrompt(cfg), initialAttachmentRefs)
+			}
+			if strings.TrimSpace(opening) != "" {
+				cfg.WorkflowLaunch.ReserveChatOpening = true
+				cfg.WorkflowLaunch.Sender = cfg.ParentSessionID
+			}
+			if err := chatsvc.ValidateOpeningPrompt(opening); err != nil {
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnPrompt, err)
+			}
+		}
+		deferInput = &brief
+		// All three launch paths use the same commit point. A replayable
+		// client request must already have its durable first-turn decision.
+		commitLaunch = func(ctx context.Context, id domain.SessionID) error {
+			if cfg.WorkflowLaunch.RequestID != "" {
+				brief = cfg.WorkflowLaunch.Brief
+				assign = true
+			}
+			return writer.ProvisionWorkflow(context.WithoutCancel(ctx), id, brief, assign)
+		}
+	}
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 
 	var prep *taskPreparation
@@ -1537,8 +1596,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		})
 		if err == nil {
 			releaseHarness = nil // background start now owns the installer guard
-			if cfg.ClientRequestID != "" {
-				if commitErr := m.store.CommitClientRequestSession(ctx, started.ID); commitErr != nil {
+			if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
+				if commitErr := commitLaunch(ctx, started.ID); commitErr != nil {
 					return domain.SessionRecord{}, 0, 0, wrapSpawnStage(started.ID, ErrSpawnCommit, commitErr)
 				}
 			}
@@ -1632,8 +1691,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 				return domain.SessionRecord{}, 0, 0, err
 			}
 		}
-		if cfg.ClientRequestID != "" {
-			if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
+		if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
+			if err := commitLaunch(ctx, id); err != nil {
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 			}
 		}
@@ -1874,8 +1933,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}
-	if cfg.ClientRequestID != "" {
-		if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
+	if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
+		if err := commitLaunch(ctx, id); err != nil {
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}
@@ -5533,6 +5592,35 @@ type semanticDeliveryStore interface {
 	SemanticDeliveryAccepted(ctx context.Context, id domain.SessionID, runtimeLaunchID, deliveryID string) (bool, error)
 }
 
+type workflowOpeningStore interface {
+	WorkflowChatOpening(context.Context, domain.SessionID) (domain.SessionID, bool, error)
+}
+
+// SendWorkflowBrief is only used for the workflow's admitted direct lead.
+// Tracked launches retain coordination's own attribution and receipt ID.
+func (m *Manager) SendWorkflowBrief(ctx context.Context, id domain.SessionID, brief, key string) error {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return m.SendSemanticWithOptions(ctx, id, brief, key, ports.MessageDeliveryOptions{WorkflowOpening: true})
+	}
+	openings, ok := m.store.(workflowOpeningStore)
+	if !ok {
+		return domain.ErrTaskChanged
+	}
+	sender, _, err := openings.WorkflowChatOpening(ctx, id)
+	if err != nil {
+		return err
+	}
+	metadata := m.initialMessageMetadata(ctx, ports.SpawnConfig{ParentSessionID: sender}, rec)
+	return m.SendSemanticWithOptions(ctx, id, brief, key, ports.MessageDeliveryOptions{WorkflowOpening: true, MessageMetadata: metadata, SenderSessionID: string(sender)})
+}
+
 // SendSemantic delivers an internal message and returns only after the target
 // agent has accepted that exact message. Chat uses its native accepted-turn
 // boundary. Supported TUIs correlate the durable id through UserPromptSubmit;
@@ -5579,6 +5667,9 @@ func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.Session
 		return nil
 	}
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		if options.WorkflowOpening {
+			return errors.Join(ports.ErrWorkflowOpeningDeferred, ErrTerminated)
+		}
 		return ErrTerminated
 	}
 	if launchID == "" {
@@ -5591,7 +5682,7 @@ func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.Session
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
 		return receipts.SemanticDeliveryAccepted(stopCtx, id, launchID, clientMessageID)
 	}
-	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation, true); err != nil {
+	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation, launchID); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
@@ -5671,7 +5762,7 @@ func (m *Manager) InterruptTUI(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
-	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil, false)
+	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil, "")
 }
 
 func (m *Manager) sendWithConfirmationStop(
@@ -5680,7 +5771,7 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-	trustedEnvelope bool,
+	semanticLaunch string,
 ) (sendErr error) {
 	if !m.DispatchGate.Enter() {
 		return dispatch.ErrPaused
@@ -5719,18 +5810,32 @@ func (m *Manager) sendWithConfirmationStop(
 		return nil
 	}
 	clientMessageID = key
+	if options.WorkflowOpening {
+		// The protocol proof and eventual delivery receipt both belong to
+		// the launch checked by SendSemantic. Recheck under the input lease.
+		prior := preWrite
+		preWrite = func(ctx context.Context, current domain.SessionRecord) error {
+			if semanticLaunch == "" || current.Metadata.RuntimeLaunchID != semanticLaunch {
+				return ports.ErrWorkflowOpeningDeferred
+			}
+			if prior != nil {
+				return prior(ctx, current)
+			}
+			return nil
+		}
+	}
 	writeAttempted := false
 	defer func() { finish(sendErr, writeAttempted) }()
 	// Semantic sends explicitly identify their daemon-added envelope. An authored
 	// agent body that resembles one must still get the reserved outer delivery ID.
-	if _, coordination := domain.CoordinationDeliveryID(message); (!coordination || (nativeOutgoingAuthor(options) && !trustedEnvelope)) && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
+	if _, coordination := domain.CoordinationDeliveryID(message); (!coordination || (nativeOutgoingAuthor(options) && semanticLaunch == "")) && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
 			deliveryID = "session-send:" + m.newLaunchID()
 		}
 		message = domain.WrapSessionDelivery(deliveryID, message)
 	}
-	message, encoder, err := m.prepareOutboundMessage(ctx, id, message)
+	message, encoder, err := m.prepareOutboundMessage(ctx, id, message, options.WorkflowOpening)
 	if err != nil {
 		return err
 	}
@@ -5855,7 +5960,7 @@ func (m *Manager) sendWithConfirmationStop(
 	return nil
 }
 
-func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, ports.TerminalMessageEncoder, error) {
+func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string, opening bool) (string, ports.TerminalMessageEncoder, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return "", nil, fmt.Errorf("send %s: session: %w", id, err)
@@ -5873,12 +5978,20 @@ func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionI
 				CoordinationNativeProtocol(context.Context, domain.SessionID, string) (bool, error)
 			}); ok {
 				ready, err := protocols.CoordinationNativeProtocol(ctx, id, rec.Metadata.RuntimeLaunchID)
+				if err != nil && opening {
+					return "", nil, errors.Join(ports.ErrWorkflowOpeningDeferred, err)
+				}
 				if err != nil {
 					return "", nil, err
 				}
 				if ready {
 					encoder = candidate
 				}
+			}
+			// Never fall back to pasting a multiline opening envelope into
+			// a line-oriented bridge before this launch acknowledges framing.
+			if opening && encoder == nil {
+				return "", nil, ports.ErrWorkflowOpeningDeferred
 			}
 		}
 	}
@@ -6384,6 +6497,8 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		UseMemories:          cfg.UseMemories,
 		InitialReviewPR:      cfg.InitialReviewPR,
 		InitialReviewPublish: cfg.Review != nil && cfg.Review.Publish,
+		WorkflowRef:          cfg.WorkflowRef,
+		WorkflowLaunch:       cfg.WorkflowLaunch,
 		TaskType:             cfg.TaskType.WithDefault(),
 		TerminateOnPRMerge:   cfg.TaskParentID == "" && cfg.TaskType == domain.TaskPRReview,
 		AutoMergeEnabled:     cfg.AutoMergeEnabled,

@@ -130,6 +130,7 @@ export type SessionBranchState = {
 export type WorkspaceSession = {
 	/** Session-list summary; separate from the lead’s own activity. */
 	hasActiveTaskAgent?: boolean;
+ workflowRef?: components["schemas"]["ControllersSessionView"]["workflowRef"];
  taskType?: "implementation" | "planning" | "pr_review";
 	taskLifecycle?: "open" | "on_hold" | "completed" | "archived";
 	taskOperationId?: string;

@@ -229,7 +229,7 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 		if m.guard == nil || n.Message == "" {
 			return errors.Join(ErrReactionDeferred, domain.ErrTaskChanged)
 		}
-		outcome, err := m.sendOnce(ctx, id, pr.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
+		outcome, err := m.sendOnceWithReceipt(ctx, id, pr.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems, flow.Identity(id, selected.Check.HeadSHA, selected.Key()))
 		if outcome == sendOnceSuppressed || outcome == sendOnceReconciled {
 			return errors.Join(ErrReactionDeferred, err)
 		}
@@ -270,16 +270,55 @@ func (m *Manager) recordedReactions(ctx context.Context, url string) (reactionPa
 	return state, err
 }
 
+// ReactionCommandAccepted reconstructs the selected fact from the immutable
+// command subjects. The latest checkpoint may already have retired it.
+func (m *Manager) ReactionCommandAccepted(ctx context.Context, id domain.SessionID, e flow.Effect) bool {
+	if len(e.Subjects) != 2 {
+		return false
+	}
+	var head, source flow.Subject
+	for _, sub := range e.Subjects {
+		if strings.HasPrefix(sub.Scope, "pr/") {
+			head = sub
+		} else {
+			source = sub
+		}
+	}
+	url := strings.TrimPrefix(head.Scope, "pr/")
+	if url == "" || head.Identity == "" {
+		return false
+	}
+	var event string
+	occurrence := source.Identity
+	switch e.Name {
+	case "ao.sendCI":
+		event = "ao.ciFailure"
+	case "ao.sendFeedback":
+		event = "ao.feedbackReady"
+	case "ao.sendConflict":
+		event = "ao.stackConflict"
+		occurrence = flow.Identity(mergeConflictKey(url), string(domain.MergeConflicting))
+	default:
+		return false
+	}
+	fact := flow.Evidence(event, flow.Check{State: flow.Ready, PRURL: url, HeadSHA: head.Identity}, occurrence, e.Subjects...)
+	return fact.Key() == e.Occurrence && m.ReactionAccepted(ctx, id, fact)
+}
+
 // ReactionAccepted inspects the durable signature without asking the guard
 // to send anything. A different or absent receipt leaves delivery uncertain.
 func (m *Manager) ReactionAccepted(ctx context.Context, id domain.SessionID, selected flow.Fact) bool {
 	url := selected.Check.PRURL
-	pr, found, err := m.store.GetPR(ctx, url)
-	if err != nil || !found || pr.SessionID != id || pr.HeadSHA != selected.Check.HeadSHA {
-		return false
-	}
 	state, err := m.recordedReactions(ctx, url)
 	if err != nil {
+		return false
+	}
+	if state.WorkflowReceipt == flow.Identity(id, selected.Check.HeadSHA, selected.Key()) {
+		return true
+	}
+	// Older deliveries only have the per-PR signatures.
+	pr, found, err := m.store.GetPR(ctx, url)
+	if err != nil || !found || pr.SessionID != id || pr.HeadSHA != selected.Check.HeadSHA {
 		return false
 	}
 	for key, sig := range state.Seen {
@@ -298,4 +337,12 @@ func (m *Manager) ReactionAccepted(ctx context.Context, id domain.SessionID, sel
 		}
 	}
 	return false
+}
+
+// SetWorkflowObserver routes durable SCM evidence before the observer
+// acknowledges its hash. Missing receivers during startup defer acknowledgement.
+func (m *Manager) SetWorkflowObserver(fn func(context.Context, domain.SessionID, ports.SCMObservation) error) {
+	m.workflowMu.Lock()
+	defer m.workflowMu.Unlock()
+	m.captureWorkflow = fn
 }

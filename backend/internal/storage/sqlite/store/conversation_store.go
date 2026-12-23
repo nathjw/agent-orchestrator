@@ -343,6 +343,16 @@ func (s *Store) createConversation(
 			latestSequence, seedErr = q.SeedImportedConversationSequence(ctx, gen.SeedImportedConversationSequenceParams{SessionID: string(options.session), ID: options.id})
 			return seedErr
 		}
+		// A direct workflow may admit the brief after the first follow-up.
+		// Keep sequence one free without publishing an unadmitted message.
+		if scope == domain.ConversationScopeSession {
+			if _, err := q.WorkflowChatOpening(ctx, string(options.session)); err == nil {
+				latestSequence, err = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{UpdatedAt: options.now, ID: options.id})
+				return err
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		if !options.adoptQueue || scope != domain.ConversationScopeProject {
 			return nil
 		}
@@ -1462,16 +1472,37 @@ func (s *Store) appendUserMessage(
 				return domain.ErrNoConversationTurn
 			}
 		}
-		sequence, err := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
-			UpdatedAt: now,
-			ID:        conversationID,
-		})
-		if err != nil {
-			return fmt.Errorf("allocate sequence: %w", err)
+		requestedAt := now
+		var sequence int64
+		if msg.WorkflowOpening {
+			// Consume both reserved positions with the keyed user row.
+			owner, err := q.WorkflowOwner(ctx, session)
+			if err != nil {
+				return err
+			}
+			if owner.RequestID != "" {
+				w, err := q.GetCoordinationWork(ctx, owner.RequestID)
+				if err != nil {
+					return err
+				}
+				if msg.ClientMessageID != domain.CoordinationWorkDeliveryID(w.ID) || w.Operation != "spawn" || w.TargetSessionID != string(session) || w.CallerSessionID != msg.SenderSessionID || w.Phase != "dispatching" {
+					return domain.ErrCoordinationRequestConflict
+				}
+			}
+			sequence = 1
+			requestedAt, err = q.TakeWorkflowChatOpening(ctx, string(session))
+			if err != nil {
+				return err
+			}
+			msg.InteractionAt = requestedAt
+		} else {
+			sequence, err = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{UpdatedAt: now, ID: conversationID})
+			if err != nil {
+				return fmt.Errorf("allocate sequence: %w", err)
+			}
 		}
-
 		if reviewID == "" {
-			if err := q.InsertConversationTurn(ctx, gen.InsertConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {
+			if err := q.InsertConversationTurn(ctx, gen.InsertConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: requestedAt}); err != nil {
 				return fmt.Errorf("insert turn: %w", err)
 			}
 		} else if err := q.InsertReviewConversationTurn(ctx, gen.InsertReviewConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, HandledByReviewID: nullableString(reviewID), ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {

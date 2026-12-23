@@ -1,3 +1,4 @@
+import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
 import { useResultWorkflow } from "./TaskResults";
 import { PlanningResults } from "./PlanningResults";
 import { TaskReviewTarget } from "./TaskReviewTarget";
@@ -528,7 +529,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<>{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
+			workers={<>{session.workflowRef && <WorkflowStatus hostId={hostId} id={session.taskParentId ?? session.id} />}{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
 		/>
 	);
 });
@@ -2513,4 +2514,14 @@ function FilesView({ filesView, onOpenFiles }: { filesView?: ReactNode; onOpenFi
 			</div>
 		</div>
 	);
+}
+
+function WorkflowStatus({ hostId, id }: { hostId?: string; id: string }) {
+ const { data } = useTaskWorkflow(id, hostId);
+ if (!data?.workflowRef) return null;
+ return <section className="space-y-1 text-xs">
+  <h4 className="font-medium">Workflow engine · {data.workflowRef}</h4>
+  <p>{data.waitReason}</p>
+  <p className="text-muted-foreground">{data.nextAction}</p>
+ </section>;
 }

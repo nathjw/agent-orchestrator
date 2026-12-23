@@ -5373,7 +5373,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Supported task creation workflows */
+        /** Supported task types and opt-in workflow revisions */
         get: operations["getTaskTypes"];
         put?: never;
         post?: never;
@@ -7050,6 +7050,8 @@ export interface components {
             updatedAt: string;
             useMemories?: boolean;
             /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
+            /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
             /** @description Whether the session has a recorded workspace that workspace reads can use. */
@@ -7068,6 +7070,8 @@ export interface components {
         ControllersSwitchToImplementationRequest: {
             /** Format: int64 */
             expectedRevision: number;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
         };
         ControllersTaskCommandRequest: {
             /** @enum {string} */
@@ -7564,6 +7568,8 @@ export interface components {
             trackerProvider?: string;
             /** @description Use shared file memories. Task agents default on when configured; explicit false opts out. */
             useMemories?: null | boolean;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
         };
         CoordinationWork: {
             /** Format: date-time */
@@ -7788,6 +7794,8 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
         };
         DelegateTaskResponse: {
             ok: boolean;
@@ -7927,6 +7935,7 @@ export interface components {
             eligibility: components["schemas"]["TaskEligibility"];
             /** @enum {string} */
             type: "implementation" | "planning" | "pr_review";
+            workflowRefs?: string[];
         };
         DomainTaskWorkflow: {
             /** Format: date-time */
@@ -7934,8 +7943,10 @@ export interface components {
             completionReason?: string;
             /** Format: int64 */
             epoch: number;
+            executor?: string;
             /** @enum {string} */
             lifecycle: "open" | "on_hold" | "completed" | "archived";
+            nextAction?: string;
             operation?: components["schemas"]["DomainTaskOperation"];
             outputReady: boolean;
             planningResults?: components["schemas"]["DomainPlanningResult"][];
@@ -7947,6 +7958,10 @@ export interface components {
             taskId: string;
             /** Format: date-time */
             updatedAt: string;
+            waitReason?: string;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
+            workflowRun?: string;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -10019,6 +10034,8 @@ export interface components {
             trackerProvider?: "github" | "gitlab";
             /** @description Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off. */
             useMemories?: null | boolean;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
         };
         SpawnSessionResponse: {
             promptBytes: number;
@@ -10789,6 +10806,8 @@ export interface components {
             title?: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
         };
         WorkQueueLane: {
             /** Format: date-time */
@@ -10878,6 +10897,9 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
+            /** @enum {string} */
+            workflowRef?: "ao.implementation@1";
+            workflowSnapshot?: string;
         };
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];

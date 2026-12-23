@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -84,17 +85,44 @@ func (q *Queries) BindQueueWorkflow(ctx context.Context, arg BindQueueWorkflowPa
 }
 
 const bindWorkflowOwner = `-- name: BindWorkflowOwner :execrows
-UPDATE workflow_owners SET executor='simulation',run_id=?1
-WHERE root=?2 AND run_id=''
+UPDATE workflow_owners SET executor=?1,run_id=?2,assign=0
+WHERE root=?3 AND run_id='' AND ((executor IN ('legacy','simulation') AND ?1='simulation') OR
+ (executor='engine' AND ?1='engine' AND provisioned=1 AND snapshot=?4))
 `
 
 type BindWorkflowOwnerParams struct {
-	RunID string
-	Root  string
+	Executor string
+	RunID    string
+	Root     string
+	Snapshot string
 }
 
 func (q *Queries) BindWorkflowOwner(ctx context.Context, arg BindWorkflowOwnerParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, bindWorkflowOwner, arg.RunID, arg.Root)
+	result, err := q.db.ExecContext(ctx, bindWorkflowOwner,
+		arg.Executor,
+		arg.RunID,
+		arg.Root,
+		arg.Snapshot,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const blockWorkflowQueueItem = `-- name: BlockWorkflowQueueItem :execrows
+UPDATE work_queue_items SET phase='blocked',error=?,revision=revision+1
+WHERE id=? AND revision=? AND state='in_progress' AND phase='running' AND cancel_requested=0
+`
+
+type BlockWorkflowQueueItemParams struct {
+	Error    string
+	ID       string
+	Revision int64
+}
+
+func (q *Queries) BlockWorkflowQueueItem(ctx context.Context, arg BlockWorkflowQueueItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, blockWorkflowQueueItem, arg.Error, arg.ID, arg.Revision)
 	if err != nil {
 		return 0, err
 	}
@@ -207,6 +235,26 @@ func (q *Queries) CurrentWorkflowRun(ctx context.Context, id string) (WorkflowRu
 	return i, err
 }
 
+const endWorkflowCycle = `-- name: EndWorkflowCycle :execrows
+UPDATE workflow_runs SET active=0,blocked=0,deadline=0,continuation=0
+WHERE id=? AND cycle<?2 AND executor='engine'
+AND NOT EXISTS(SELECT 1 FROM workflow_commands WHERE run_id=workflow_runs.id AND status IN ('claimed','checking','inspection'))
+AND EXISTS(SELECT 1 FROM workflow_signals WHERE run_id=workflow_runs.id AND receipt<>'')
+`
+
+type EndWorkflowCycleParams struct {
+	ID        string
+	NextCycle int64
+}
+
+func (q *Queries) EndWorkflowCycle(ctx context.Context, arg EndWorkflowCycleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endWorkflowCycle, arg.ID, arg.NextCycle)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getWorkflowRun = `-- name: GetWorkflowRun :one
 SELECT id, root, epoch, executor, snapshot, policy, item, cycle, generation, item_revision, contract, checkout, revision, active, blocked, continuation, deadline, checkpoint FROM workflow_runs WHERE id=?
 `
@@ -239,13 +287,14 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, e
 
 const insertWorkflowRun = `-- name: InsertWorkflowRun :exec
 INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
-VALUES(?,?,?,'simulation',?,?,?,?,?,?,?,?,?)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 `
 
 type InsertWorkflowRunParams struct {
 	ID           string
 	Root         string
 	Epoch        int64
+	Executor     string
 	Snapshot     string
 	Policy       int64
 	Item         string
@@ -262,6 +311,7 @@ func (q *Queries) InsertWorkflowRun(ctx context.Context, arg InsertWorkflowRunPa
 		arg.ID,
 		arg.Root,
 		arg.Epoch,
+		arg.Executor,
 		arg.Snapshot,
 		arg.Policy,
 		arg.Item,
@@ -273,6 +323,50 @@ func (q *Queries) InsertWorkflowRun(ctx context.Context, arg InsertWorkflowRunPa
 		arg.Checkpoint,
 	)
 	return err
+}
+
+const liveWorkflows = `-- name: LiveWorkflows :many
+SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.request_id, o.problem, o.brief, o.provisioned, o.assign FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
+LEFT JOIN work_queue_items i ON i.id=o.item
+WHERE o.executor='engine' AND o.provisioned=1 AND
+ (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
+  SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
+ )) ORDER BY o.root
+`
+
+func (q *Queries) LiveWorkflows(ctx context.Context) ([]WorkflowOwner, error) {
+	rows, err := q.db.QueryContext(ctx, liveWorkflows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowOwner{}
+	for rows.Next() {
+		var i WorkflowOwner
+		if err := rows.Scan(
+			&i.Root,
+			&i.Executor,
+			&i.RunID,
+			&i.WorkflowRef,
+			&i.Snapshot,
+			&i.Item,
+			&i.RequestID,
+			&i.Problem,
+			&i.Brief,
+			&i.Provisioned,
+			&i.Assign,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const openWorkflowCommands = `-- name: OpenWorkflowCommands :many
@@ -317,6 +411,19 @@ func (q *Queries) OpenWorkflowCommands(ctx context.Context, runID string) ([]Wor
 	return items, nil
 }
 
+const parkQueuedWorkflow = `-- name: ParkQueuedWorkflow :execrows
+UPDATE workflow_owners SET assign=0,provisioned=1
+WHERE root=? AND executor='engine' AND item<>'' AND provisioned=0 AND run_id=''
+`
+
+func (q *Queries) ParkQueuedWorkflow(ctx context.Context, root string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, parkQueuedWorkflow, root)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const pinWorkflowArtifact = `-- name: PinWorkflowArtifact :execrows
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT ?1,?2,a.id,a.session_id,a.path,v.version,v.sha256,CAST(?3 AS BLOB)
@@ -356,8 +463,59 @@ func (q *Queries) PinWorkflowArtifact(ctx context.Context, arg PinWorkflowArtifa
 	return result.RowsAffected()
 }
 
+const pinWorkflowInputs = `-- name: PinWorkflowInputs :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT ?1,'input/'||path||'/'||sha,path,root,path,1,sha,content
+FROM workflow_inputs WHERE root=?2
+`
+
+type PinWorkflowInputsParams struct {
+	RunID string
+	Root  string
+}
+
+func (q *Queries) PinWorkflowInputs(ctx context.Context, arg PinWorkflowInputsParams) error {
+	_, err := q.db.ExecContext(ctx, pinWorkflowInputs, arg.RunID, arg.Root)
+	return err
+}
+
+const priorWorkflowReceipt = `-- name: PriorWorkflowReceipt :one
+SELECT r.id FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
+JOIN task_workflows t ON t.task_id=r.root AND t.epoch>r.epoch
+WHERE r.root=? AND r.executor='engine' AND r.active=0
+AND c.status IN ('claimed','checking','inspection')
+ORDER BY r.epoch,c.revision LIMIT 1
+`
+
+func (q *Queries) PriorWorkflowReceipt(ctx context.Context, root string) (string, error) {
+	row := q.db.QueryRowContext(ctx, priorWorkflowReceipt, root)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const provisionWorkflow = `-- name: ProvisionWorkflow :execrows
+UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
+WHERE root=? AND executor='engine' AND provisioned=0 AND run_id=''
+`
+
+type ProvisionWorkflowParams struct {
+	Brief  string
+	Assign bool
+	Root   string
+}
+
+func (q *Queries) ProvisionWorkflow(ctx context.Context, arg ProvisionWorkflowParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, provisionWorkflow, arg.Brief, arg.Assign, arg.Root)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const queueWorkflowOwned = `-- name: QueueWorkflowOwned :one
-SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=? AND item<>'')
+SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=?1 AND item<>''
+ UNION ALL SELECT 1 FROM work_queue_items WHERE id=?1 AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')<>'')
 `
 
 func (q *Queries) QueueWorkflowOwned(ctx context.Context, item string) (bool, error) {
@@ -365,6 +523,31 @@ func (q *Queries) QueueWorkflowOwned(ctx context.Context, item string) (bool, er
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const recordWorkflowQueueBlock = `-- name: RecordWorkflowQueueBlock :execrows
+INSERT INTO workflow_queue_blocks(effect_key,item,revision)
+SELECT c.effect_key,r.item,r.item_revision FROM workflow_commands c
+JOIN workflow_runs r ON r.id=c.run_id AND r.active=1
+JOIN workflow_owners o ON o.root=r.root AND o.run_id=r.id
+JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+JOIN project_work_queues q ON q.project_id=i.project_id AND q.running=1 AND q.generation=r.generation
+WHERE c.effect_key=? AND c.status='claimed' AND c.superseded=0
+AND i.id=? AND i.revision=? AND i.revision=r.item_revision AND i.phase='running' AND i.cancel_requested=0
+`
+
+type RecordWorkflowQueueBlockParams struct {
+	EffectKey string
+	ID        string
+	Revision  int64
+}
+
+func (q *Queries) RecordWorkflowQueueBlock(ctx context.Context, arg RecordWorkflowQueueBlockParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordWorkflowQueueBlock, arg.EffectKey, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const recordWorkflowStep = `-- name: RecordWorkflowStep :exec
@@ -394,6 +577,115 @@ func (q *Queries) RecordWorkflowStep(ctx context.Context, arg RecordWorkflowStep
 		arg.Waits,
 	)
 	return err
+}
+
+const releaseWorkflowCycle = `-- name: ReleaseWorkflowCycle :execrows
+UPDATE workflow_owners SET run_id='',assign=0
+WHERE root=? AND run_id=? AND executor='engine' AND item<>''
+`
+
+type ReleaseWorkflowCycleParams struct {
+	Root  string
+	RunID string
+}
+
+func (q *Queries) ReleaseWorkflowCycle(ctx context.Context, arg ReleaseWorkflowCycleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseWorkflowCycle, arg.Root, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const releasedWorkflowCycle = `-- name: ReleasedWorkflowCycle :one
+SELECT EXISTS(SELECT 1 FROM workflow_runs r
+ JOIN workflow_signals s ON s.run_id=r.id AND s.receipt<>'' AND s.name=r.contract
+ JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+ WHERE r.root=?1 AND r.item=?2 AND r.cycle=?3
+ AND r.executor='engine' AND r.snapshot=?4 AND r.contract='ready'
+ AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=0
+ AND json_extract(i.settings_json,'$.workflowSnapshot')=r.snapshot
+ AND COALESCE(json_extract(i.settings_json,'$.autoMerge'),0)=0)
+`
+
+type ReleasedWorkflowCycleParams struct {
+	Root     string
+	Item     string
+	Cycle    int64
+	Snapshot string
+}
+
+func (q *Queries) ReleasedWorkflowCycle(ctx context.Context, arg ReleasedWorkflowCycleParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, releasedWorkflowCycle,
+		arg.Root,
+		arg.Item,
+		arg.Cycle,
+		arg.Snapshot,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const requeueWorkflowChatOpening = `-- name: RequeueWorkflowChatOpening :execrows
+UPDATE coordination_work_requests SET phase='pending', dispatch_started_at=NULL, updated_at=?1
+WHERE coordination_work_requests.id=?2 AND operation='spawn' AND phase='dispatching'
+ AND target_session_id=?3 AND target_mode='chat' AND accepted_at IS NULL
+ AND target_turn_id='' AND dispatch_started_at IS NOT NULL
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN workflow_chat_openings p ON p.root=o.root AND p.withdrawn=0 AND p.sender=coordination_work_requests.caller_session_id
+  JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch AND t.lifecycle='open'
+  JOIN workflow_runs r ON r.id=o.run_id AND r.root=p.root AND r.epoch=p.epoch AND r.active=1
+  JOIN workflow_commands c ON c.run_id=r.id AND c.superseded=0
+  JOIN sessions s ON s.id=p.root AND s.session_mode='chat' AND s.is_terminated=0
+  WHERE o.root=?3 AND o.request_id=?2 AND o.executor='engine'
+   AND c.effect_key=?4 AND c.generation=?5
+   AND c.status IN ('checking','inspection')
+ )
+`
+
+type RequeueWorkflowChatOpeningParams struct {
+	Now        time.Time
+	RequestID  string
+	Root       string
+	EffectKey  string
+	Generation int64
+}
+
+// The keyed turn consumes the reservation under the same writer lock.
+// Requeue only the live inspection's own dispatch, never an older epoch.
+func (q *Queries) RequeueWorkflowChatOpening(ctx context.Context, arg RequeueWorkflowChatOpeningParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueWorkflowChatOpening,
+		arg.Now,
+		arg.RequestID,
+		arg.Root,
+		arg.EffectKey,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const reserveWorkflowChatOpening = `-- name: ReserveWorkflowChatOpening :execrows
+INSERT INTO workflow_chat_openings(root,epoch,sender,reserved_at)
+SELECT task_id,epoch,?1,?2 FROM task_workflows WHERE task_id=?3
+`
+
+type ReserveWorkflowChatOpeningParams struct {
+	Sender     string
+	ReservedAt time.Time
+	Root       string
+}
+
+func (q *Queries) ReserveWorkflowChatOpening(ctx context.Context, arg ReserveWorkflowChatOpeningParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reserveWorkflowChatOpening, arg.Sender, arg.ReservedAt, arg.Root)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const reserveWorkflowCommand = `-- name: ReserveWorkflowCommand :exec
@@ -438,6 +730,29 @@ func (q *Queries) RetireWorkflowCommand(ctx context.Context, effectKey string) e
 	return err
 }
 
+const saveWorkflowInput = `-- name: SaveWorkflowInput :exec
+INSERT INTO workflow_inputs(root,position,path,sha,content) VALUES(?,?,?,?,?)
+`
+
+type SaveWorkflowInputParams struct {
+	Root     string
+	Position int64
+	Path     string
+	Sha      string
+	Content  []byte
+}
+
+func (q *Queries) SaveWorkflowInput(ctx context.Context, arg SaveWorkflowInputParams) error {
+	_, err := q.db.ExecContext(ctx, saveWorkflowInput,
+		arg.Root,
+		arg.Position,
+		arg.Path,
+		arg.Sha,
+		arg.Content,
+	)
+	return err
+}
+
 const saveWorkflowSignal = `-- name: SaveWorkflowSignal :exec
 INSERT INTO workflow_signals(run_id,signal_key,name,revision,evidence,offered) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING
 `
@@ -475,6 +790,37 @@ type SaveWorkflowSnapshotParams struct {
 func (q *Queries) SaveWorkflowSnapshot(ctx context.Context, arg SaveWorkflowSnapshotParams) error {
 	_, err := q.db.ExecContext(ctx, saveWorkflowSnapshot, arg.Digest, arg.Graph)
 	return err
+}
+
+const selectWorkflow = `-- name: SelectWorkflow :execrows
+UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
+WHERE root=? AND executor='legacy' AND run_id=''
+`
+
+type SelectWorkflowParams struct {
+	WorkflowRef string
+	Snapshot    string
+	Item        string
+	RequestID   string
+	Brief       string
+	Provisioned bool
+	Root        string
+}
+
+func (q *Queries) SelectWorkflow(ctx context.Context, arg SelectWorkflowParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, selectWorkflow,
+		arg.WorkflowRef,
+		arg.Snapshot,
+		arg.Item,
+		arg.RequestID,
+		arg.Brief,
+		arg.Provisioned,
+		arg.Root,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setWorkflowOffer = `-- name: SetWorkflowOffer :exec
@@ -519,6 +865,126 @@ func (q *Queries) SettleWorkflowCommand(ctx context.Context, arg SettleWorkflowC
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const takeWorkflowChatOpening = `-- name: TakeWorkflowChatOpening :one
+DELETE FROM workflow_chat_openings
+WHERE root=? AND withdrawn=0 AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
+RETURNING reserved_at
+`
+
+func (q *Queries) TakeWorkflowChatOpening(ctx context.Context, root string) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, takeWorkflowChatOpening, root)
+	var reserved_at time.Time
+	err := row.Scan(&reserved_at)
+	return reserved_at, err
+}
+
+const withdrawInterruptedWorkflowOpening = `-- name: WithdrawInterruptedWorkflowOpening :execrows
+UPDATE workflow_chat_openings SET withdrawn=1
+WHERE workflow_chat_openings.root=?1 AND epoch=?2 AND withdrawn=0
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+  WHERE o.root=workflow_chat_openings.root AND o.executor='engine'
+   AND w.id=?3 AND w.caller_session_id=workflow_chat_openings.sender
+   AND w.operation='spawn' AND w.target_mode='chat'
+   AND w.phase='finished' AND w.outcome='interrupted'
+   AND w.dispatch_started_at IS NOT NULL AND w.accepted_at IS NULL AND w.target_turn_id=''
+ )
+`
+
+type WithdrawInterruptedWorkflowOpeningParams struct {
+	Root      string
+	Epoch     int64
+	RequestID string
+}
+
+// The opening is consumed atomically with the keyed Chat turn. A hold can
+// finish dispatch first, even when the original run has since been detached.
+func (q *Queries) WithdrawInterruptedWorkflowOpening(ctx context.Context, arg WithdrawInterruptedWorkflowOpeningParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, withdrawInterruptedWorkflowOpening, arg.Root, arg.Epoch, arg.RequestID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const workflowChatDrainPending = `-- name: WorkflowChatDrainPending :one
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN task_workflows t ON t.task_id=o.root AND t.epoch=1
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
+ JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
+ WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
+  AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
+  AND w.accepted_at IS NULL
+  AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
+    SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
+  AND u.state='queued' AND u.promotion_started_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM conversation_turns started
+                  WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
+)
+`
+
+// A withdrawn opening has no provider turn whose completion can drain the
+// setup queue. Wake it only until the first turn starts. Different writers
+// can timestamp queued input and withdrawal in the opposite order.
+func (q *Queries) WorkflowChatDrainPending(ctx context.Context, root string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatDrainPending, root)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const workflowChatInputAccepted = `-- name: WorkflowChatInputAccepted :one
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversation_messages m ON m.client_message_id=?1
+  AND m.client_message_id<>'' AND m.role='user' AND m.sender_session_id=w.caller_session_id
+ JOIN conversation_turns t ON t.id=m.turn_id AND t.conversation_id=m.conversation_id
+  AND t.handled_by_session_id=o.root AND t.handled_by_review_id IS NULL
+ JOIN conversation_input_receipts r ON r.turn_id=t.id AND r.provider_turn_id=t.provider_turn_id
+ WHERE o.root=?2 AND o.executor='engine' AND w.id=?3
+  AND w.operation='spawn' AND w.target_mode='chat' AND w.phase='finished' AND w.outcome='interrupted'
+)
+`
+
+type WorkflowChatInputAcceptedParams struct {
+	DeliveryID string
+	Root       string
+	RequestID  string
+}
+
+// Inspect the original target even if restore has changed its current run.
+// A keyed message or a provider binding alone does not prove acceptance.
+func (q *Queries) WorkflowChatInputAccepted(ctx context.Context, arg WorkflowChatInputAcceptedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatInputAccepted, arg.DeliveryID, arg.Root, arg.RequestID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const workflowChatOpening = `-- name: WorkflowChatOpening :one
+SELECT p.root, p.epoch, p.sender, p.reserved_at, p.withdrawn FROM workflow_chat_openings p
+JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
+WHERE p.root=? AND p.withdrawn=0
+`
+
+func (q *Queries) WorkflowChatOpening(ctx context.Context, root string) (WorkflowChatOpening, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatOpening, root)
+	var i WorkflowChatOpening
+	err := row.Scan(
+		&i.Root,
+		&i.Epoch,
+		&i.Sender,
+		&i.ReservedAt,
+		&i.Withdrawn,
+	)
+	return i, err
 }
 
 const workflowCommand = `-- name: WorkflowCommand :one
@@ -640,9 +1106,43 @@ func (q *Queries) WorkflowHistory(ctx context.Context, runID string) ([]Workflow
 	return items, nil
 }
 
+const workflowInputs = `-- name: WorkflowInputs :many
+SELECT path,sha FROM workflow_inputs WHERE root=? ORDER BY position
+`
+
+type WorkflowInputsRow struct {
+	Path string
+	Sha  string
+}
+
+func (q *Queries) WorkflowInputs(ctx context.Context, root string) ([]WorkflowInputsRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInputs, root)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowInputsRow{}
+	for rows.Next() {
+		var i WorkflowInputsRow
+		if err := rows.Scan(&i.Path, &i.Sha); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowObligations = `-- name: WorkflowObligations :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=?1 AND
- (r.blocked=1 OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
+ (r.blocked=1 OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=r.item
+ AND i.cancel_requested=1 AND i.state<>'completed')
+ OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
  AND c.status IN ('claimed','checking','inspection','pending','gate')
  -- After admission the task operation retains ownership while the
  -- receiver is inspected. An inspection alone cannot admit a new operation.
@@ -664,6 +1164,47 @@ func (q *Queries) WorkflowObligations(ctx context.Context, arg WorkflowObligatio
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const workflowOpeningUnadmitted = `-- name: WorkflowOpeningUnadmitted :one
+SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=? AND withdrawn=0)
+`
+
+type WorkflowOpeningUnadmittedParams struct {
+	Root  string
+	Epoch int64
+}
+
+// Receipt inspection may outlive the task epoch. This grants no admission.
+func (q *Queries) WorkflowOpeningUnadmitted(ctx context.Context, arg WorkflowOpeningUnadmittedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowOpeningUnadmitted, arg.Root, arg.Epoch)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const workflowOwner = `-- name: WorkflowOwner :one
+SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.request_id, o.problem, o.brief, o.provisioned, o.assign FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)
+WHERE s.id=?
+`
+
+func (q *Queries) WorkflowOwner(ctx context.Context, id domain.SessionID) (WorkflowOwner, error) {
+	row := q.db.QueryRowContext(ctx, workflowOwner, id)
+	var i WorkflowOwner
+	err := row.Scan(
+		&i.Root,
+		&i.Executor,
+		&i.RunID,
+		&i.WorkflowRef,
+		&i.Snapshot,
+		&i.Item,
+		&i.RequestID,
+		&i.Problem,
+		&i.Brief,
+		&i.Provisioned,
+		&i.Assign,
+	)
+	return i, err
 }
 
 const workflowPin = `-- name: WorkflowPin :one
@@ -689,6 +1230,39 @@ func (q *Queries) WorkflowPin(ctx context.Context, arg WorkflowPinParams) (Workf
 		&i.Content,
 	)
 	return i, err
+}
+
+const workflowProblem = `-- name: WorkflowProblem :exec
+UPDATE workflow_owners SET problem=?1
+WHERE root=?2 AND run_id=?3 AND problem<>?1
+`
+
+type WorkflowProblemParams struct {
+	Problem string
+	Root    string
+	RunID   string
+}
+
+func (q *Queries) WorkflowProblem(ctx context.Context, arg WorkflowProblemParams) error {
+	_, err := q.db.ExecContext(ctx, workflowProblem, arg.Problem, arg.Root, arg.RunID)
+	return err
+}
+
+const workflowQueueBlocked = `-- name: WorkflowQueueBlocked :one
+SELECT EXISTS(SELECT 1 FROM workflow_queue_blocks WHERE effect_key=? AND item=? AND revision=?)
+`
+
+type WorkflowQueueBlockedParams struct {
+	EffectKey string
+	Item      string
+	Revision  int64
+}
+
+func (q *Queries) WorkflowQueueBlocked(ctx context.Context, arg WorkflowQueueBlockedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowQueueBlocked, arg.EffectKey, arg.Item, arg.Revision)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const workflowSignals = `-- name: WorkflowSignals :many
@@ -740,6 +1314,17 @@ func (q *Queries) WorkflowSource(ctx context.Context, arg WorkflowSourceParams) 
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
+}
+
+const workflowStatus = `-- name: WorkflowStatus :one
+SELECT waits FROM workflow_history WHERE run_id=? ORDER BY revision DESC LIMIT 1
+`
+
+func (q *Queries) WorkflowStatus(ctx context.Context, runID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, workflowStatus, runID)
+	var waits string
+	err := row.Scan(&waits)
+	return waits, err
 }
 
 const workflowTimer = `-- name: WorkflowTimer :one

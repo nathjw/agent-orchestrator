@@ -15,6 +15,7 @@ export function readWorkItemDefaults(hostId: string): WorkItemSettings | undefin
   if (value.additionalReviewers !== undefined && (!Array.isArray(value.additionalReviewers) || value.additionalReviewers.length > 8 || !value.additionalReviewers.every(reviewer => object(reviewer) && KNOWN_REVIEWER_HARNESS_IDS.has(String(reviewer.harness)) && (reviewer.agentConfig === undefined || config(reviewer.agentConfig))))) return;
   if (!["chat", "tui"].includes(String(value.mode)) || typeof value.autoReview !== "boolean" || typeof value.autoMerge !== "boolean") return;
   if (!Array.isArray(value.taskAgents) || value.taskAgents.length > 100 || !value.taskAgents.every(preset => object(preset) && typeof preset.name === "string" && preset.name.length <= 100 && knownAgent(preset.harness) && config(preset.agentConfig))) return;
+  if(value.workflowRef!==undefined && value.workflowRef!=="ao.implementation@1") return;
   if(value.taskType!==undefined && !["implementation","planning","pr_review"].includes(String(value.taskType))) return;
   if(value.requestedOutput!==undefined && !["","plan","artifact","exploration","work_proposals"].includes(String(value.requestedOutput))) return;
   if(value.review!==undefined && (!object(value.review) || typeof value.review.pr!=="string" || typeof value.review.publish!=="boolean" || (value.review.autoArchiveOnMerge!==undefined && typeof value.review.autoArchiveOnMerge!=="boolean"))) return;
@@ -29,5 +30,5 @@ export function saveWorkItemDefaults(hostId: string, settings: WorkItemSettings)
 /** Remove settings that cannot apply to this saved workflow before persistence. */
 export function normalizeWorkItemSettings(settings:WorkItemSettings):WorkItemSettings {
  const type=settings.taskType??"implementation";
- return {...settings,requestedOutput:type==="planning"?settings.requestedOutput:undefined,review:type==="pr_review"?settings.review:undefined,autoReview:type==="implementation"&&settings.autoReview,autoMerge:type==="implementation"&&Boolean(settings.autoMerge)};
+ return {...settings,workflowSnapshot:undefined,workflowRef:type==="implementation"?settings.workflowRef:undefined,requestedOutput:type==="planning"?settings.requestedOutput:undefined,review:type==="pr_review"?settings.review:undefined,autoReview:type==="implementation"&&settings.autoReview,autoMerge:type==="implementation"&&Boolean(settings.autoMerge)};
 }

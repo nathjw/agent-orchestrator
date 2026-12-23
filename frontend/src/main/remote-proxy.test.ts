@@ -1390,27 +1390,25 @@ describe("startRemoteProxy when the upstream fails", () => {
 	});
 
 	it("answers 502 unreachable for a host it can't reach or that never answers, unverified for one that answers otherwise", async () => {
-		const gone = createNetServer();
-		await new Promise<void>((resolve) => gone.listen(0, "127.0.0.1", resolve));
-		const port = (gone.address() as AddressInfo).port;
-		await new Promise<void>((resolve) => gone.close(() => resolve()));
-		// A captive portal answers, with a redirect.
+		// A released ephemeral port can be reused by the portal or proxy. Keep
+		// the redirect real and control only the failed identity fetches.
 		const portal = await startUpstream(() => ({ status: 302, body: "", headers: { location: "http://portal.invalid/" } }));
-		// Or the identity probe gets no answer in time.
-		let stall = false;
+		const refused = new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) });
+		const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+		let failure: Error | undefined;
 		const realFetch = globalThis.fetch;
-		vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => stall && String(input).endsWith("/api/v1/identity")
-			? Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"))
+		vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => failure && String(input).endsWith("/api/v1/identity")
+			? Promise.reject(failure)
 			: realFetch(input, init));
 		const answers: string[] = [];
-		for (const [url, stalls] of [
-			[`https://127.0.0.1:${port}`, false],
-			[`http://127.0.0.1:${port}`, false],
-			[`https://127.0.0.1:${port}`, true],
-			[`http://127.0.0.1:${portal.port}`, false],
+		for (const [scheme, error] of [
+			["https", refused],
+			["http", refused],
+			["https", timeout],
+			["http", undefined],
 		] as const) {
-			stall = stalls;
-			proxy = await startRemoteProxy(daemonEntry(url), undefined, fast);
+			failure = error;
+			proxy = await startRemoteProxy(daemonEntry(`${scheme}://127.0.0.1:${portal.port}`), undefined, fast);
 			const response = await fetch(`${proxy.base}/api/v1/projects`);
 			answers.push(`${response.status} ${(await response.json()).code}`);
 			await proxy.close();

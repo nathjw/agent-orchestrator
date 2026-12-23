@@ -225,7 +225,8 @@ func TestProjectConfigFlagsListsEveryFieldFlag(t *testing.T) {
 // set-config flag manages (effort, preRemove, workersRequestReview).
 const storedProjectConfig = `{"promptGuidance":{"review":"Retain configured review advice"},"memoryDirectory":"/scratch/memories","sessionPrefix":"old","env":{"KEEP":"1"},"preRemove":["make clean"],` +
 	`"agentConfig":{"model":"m1","effort":"high"},"worker":{"agent":"codex","agentConfig":{"effort":"medium"}},` +
-	`"workQueueDefaults":{"useMemories":true,"lead":{"agent":"codex","agentConfig":{"model":"queue-model","permissions":"auto"}},"taskAgents":[],"reviewer":{"harness":"codex"},"autoReview":false,"autoMerge":true,"mode":"tui"},"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true}`
+	`"workQueueDefaults":{"taskType":"implementation","workflowRef":"ao.implementation@1","workflowSnapshot":"saved-digest",` +
+	`"useMemories":true,"lead":{"agent":"codex","agentConfig":{"model":"queue-model","permissions":"auto"}},"taskAgents":[],"reviewer":{"harness":"codex"},"autoReview":false,"autoMerge":true,"mode":"tui"},"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true}`
 
 type projectConfigCapture struct {
 	requests []string

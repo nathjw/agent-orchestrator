@@ -1,4 +1,4 @@
-import { taskTypeLabels, useTaskTypes, changeWorkflow, type WorkflowDraft, type TaskType } from "../hooks/useTaskTypes";
+import { taskTypeLabels, useTaskTypes, workflowSupported, changeWorkflow, type WorkflowDraft, type TaskType } from "../hooks/useTaskTypes";
 import { SettingsOptionMenu, type SettingsOption } from "./settings/SettingsOptionMenu";
 import { Input } from "./ui/input";
 
@@ -20,18 +20,24 @@ export function TaskWorkflowFields({ value, onChange, hostId, disabled = false, 
 }) {
 	const types = useTaskTypes(hostId);
 	const selected = value.taskType ?? "implementation";
-	const supported = selected === "implementation" || types.data?.some(option => option.type === selected);
+	const supported = selected === "implementation" ? workflowSupported(value, types.data) : types.data?.some(option => option.type === selected);
 	return <fieldset disabled={disabled} className={compact ? "flex min-w-0 w-full flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground" : "flex w-full flex-wrap items-start gap-3 text-sm"}>
 		<WorkflowSelect label="Task type" value={selected} compact={compact} disabled={disabled} onChange={type => onChange(changeWorkflow(type))} options={
 			(Object.keys(taskTypeLabels) as TaskType[]).map(type => ({ value: type, label: taskTypeLabels[type], disabled: type !== "implementation" && (!types.data?.some(option => option.type === type) || (type === "pr_review" && !allowReview)) }))
 		} />
 		{!types.isPending && (!supported || types.isError) && (
 			<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
-				{types.error?.message ?? "PR Review is temporarily unavailable."}
+				{types.error?.message ?? (value.workflowRef ? "This host does not support the selected workflow revision." : "PR Review is temporarily unavailable.")}
 			</p>
 		)}
 		{!allowReview && (!compact || types.data?.some(option => option.type === "pr_review")) && <p className="text-xs text-muted-foreground">Choose a project to create a PR Review task.</p>}
-		{selected === "planning" && <WorkflowSelect label="Expected output" value={value.requestedOutput ?? ""} compact={compact} disabled={disabled} onChange={requestedOutput => onChange({ ...value, requestedOutput: requestedOutput || undefined })} options={[
+		{selected === "implementation" && (value.workflowRef || types.data?.some(option => option.type === selected && option.workflowRefs?.includes("ao.implementation@1"))) && (
+   <label className="flex items-center gap-2">
+    <input type="checkbox" className="accent-primary" checked={value.workflowRef === "ao.implementation@1"} onChange={event => onChange({ workflowRef: event.target.checked ? "ao.implementation@1" : undefined })} />
+    Use workflow engine (preview)
+   </label>
+  )}
+  {selected === "planning" && <WorkflowSelect label="Expected output" value={value.requestedOutput ?? ""} compact={compact} disabled={disabled} onChange={requestedOutput => onChange({ ...value, requestedOutput: requestedOutput || undefined })} options={[
 			{ value: "", label: "No preference" },
 			{ value: "plan", label: "Plan" },
 			{ value: "exploration", label: "Exploration" },

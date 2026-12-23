@@ -50,6 +50,9 @@ type Input struct {
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
 // callbacks, lifecycle hooks and caller-supplied idempotency hashes are excluded.
 type SpawnSpec struct {
+	WorkflowRef         string                 `json:"workflowRef,omitempty"`
+	WorkflowSnapshot    string                 `json:"workflowSnapshot,omitempty"`
+	WorkflowItem        string                 `json:"workflowItem,omitempty"`
 	QueueGroupID        string                 `json:"queueGroupId,omitempty"`
 	UseMemories         *bool                  `json:"useMemories,omitempty"`
 	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
@@ -103,6 +106,10 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 		cfg.Review = &review
 	}
 	if spec.DeferInitialPrompt {
+		if spec.WorkflowRef != "" {
+			cfg.WorkflowRef = spec.WorkflowRef
+			cfg.WorkflowLaunch = domain.WorkflowLaunch{RequestID: requestID, Item: spec.WorkflowItem, Snapshot: spec.WorkflowSnapshot, Brief: spec.Prompt}
+		}
 		cfg.CoordinationRequestID = ""
 		cfg.CoordinationPrompt = ""
 	}
@@ -200,6 +207,12 @@ func New(d Deps) *Service {
 // Submit reserves the callback first. A fast child can finish while this call
 // is still returning and its durable outcome remains observable.
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if input.Operation == "spawn" && input.Spawn != nil && input.Spawn.WorkflowRef != "" {
+		spec := *input.Spawn
+		spec.DeferInitialPrompt = true
+		input.Spawn = &spec
+		return s.submit(ctx, input, true)
+	}
 	return s.submit(ctx, input, false)
 }
 
@@ -210,8 +223,19 @@ type launchEnvelope struct {
 	Deferred bool `json:"workflowAssignment,omitempty"`
 }
 
+func provisionable(in Input) bool {
+	p := in.Spawn
+	if p == nil || !p.DeferInitialPrompt || p.TaskType.WithDefault() != domain.TaskImplementation {
+		return false
+	}
+	if p.WorkflowRef != "" {
+		return p.WorkflowItem == "" || p.WorkflowSnapshot != "" && in.RequestID == domain.WorkQueueLeadRequestID(p.WorkflowItem)
+	}
+	return p.QueueGroupID != ""
+}
+
 func (s *Service) Provision(ctx context.Context, input Input) (domain.CoordinationWork, error) {
-	if input.Operation != "spawn" || input.Spawn == nil || input.Spawn.QueueGroupID == "" || !input.Spawn.DeferInitialPrompt || input.Spawn.TaskType.WithDefault() != domain.TaskImplementation {
+	if input.Operation != "spawn" || !provisionable(input) {
 		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
 	}
 	return s.submit(ctx, input, true)
@@ -233,6 +257,12 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 		}
 		if input.Spawn.Kind != "" && input.Spawn.Kind != domain.KindWorker && input.Spawn.Kind != domain.KindOrchestrator {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Spawn a worker or orchestrator; additional task agents use taskParentId", nil)
+		}
+		if err := input.Spawn.TaskType.ValidateWorkflow(input.Spawn.WorkflowRef); err != nil {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORKFLOW", err.Error(), nil)
+		}
+		if input.Spawn.WorkflowRef != "" && (input.Spawn.TaskParentID != "" || input.Spawn.Kind == domain.KindOrchestrator) {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORKFLOW", "Select a root worker", nil)
 		}
 		if err := input.Spawn.TaskType.ValidateCreation(); err != nil {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
@@ -582,7 +612,11 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return err
 		}
 		if envelope.Deferred && assignment == nil && !provisionOnly {
-			return s.observeDeferred(ctx, w)
+			if w.TargetSessionID == "" && envelope.Spawn != nil && envelope.Spawn.WorkflowItem == "" && envelope.Spawn.WorkflowRef != "" {
+				provisionOnly = true
+			} else {
+				return s.observeDeferred(ctx, w)
+			}
 		}
 		if !envelope.Deferred && (assignment != nil || provisionOnly) {
 			return domain.ErrCoordinationRequestConflict
@@ -657,7 +691,7 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		if input.Spawn == nil {
 			return s.finish(ctx, w, "failed", "", "Missing spawn request")
 		}
-		if provisionOnly && (!input.Spawn.DeferInitialPrompt || input.Spawn.TaskType.WithDefault() != domain.TaskImplementation || input.Spawn.QueueGroupID == "") {
+		if provisionOnly && !provisionable(input) {
 			return domain.ErrCoordinationRequestConflict
 		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
@@ -1025,12 +1059,14 @@ func completionMessage(w domain.CoordinationWork) string {
 // AssignProvisioned only dispatches a bound launch. It may neither provision
 // another worker nor process a completion callback on behalf of this command.
 func (s *Service) AssignProvisioned(ctx context.Context, item domain.WorkQueueItem) error {
-	key := domain.WorkQueueLeadRequestID(item.ID)
+	return s.AssignBound(ctx, domain.WorkQueueLeadRequestID(item.ID), item.OrchestratorID, item.LeadSessionID)
+}
+func (s *Service) AssignBound(ctx context.Context, key string, caller, lead domain.SessionID) error {
 	work, err := s.Get(ctx, key)
 	if err != nil {
 		return err
 	}
-	if work.Operation != "spawn" || work.CallerSessionID != item.OrchestratorID || work.TargetSessionID == "" || work.TargetSessionID != item.LeadSessionID || work.Phase != "pending" {
+	if work.Operation != "spawn" || caller != "" && work.CallerSessionID != caller || work.TargetSessionID == "" || work.TargetSessionID != lead || work.Phase != "pending" {
 		return domain.ErrCoordinationRequestConflict
 	}
 	return s.process(ctx, key, &work, false)
@@ -1045,7 +1081,10 @@ func (s *Service) ProvisionLead(ctx context.Context, item string) error {
 // ReconcileProvisioned looks up the original Chat receipt only. It cannot
 // provision, submit, complete a callback or replay a Terminal input.
 func (s *Service) ReconcileProvisioned(ctx context.Context, item string, lead domain.SessionID) error {
-	w, err := s.Get(ctx, domain.WorkQueueLeadRequestID(item))
+	return s.ReconcileBound(ctx, domain.WorkQueueLeadRequestID(item), lead)
+}
+func (s *Service) ReconcileBound(ctx context.Context, key string, lead domain.SessionID) error {
+	w, err := s.Get(ctx, key)
 	if err != nil {
 		return err
 	}

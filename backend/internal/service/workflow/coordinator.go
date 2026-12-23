@@ -1,5 +1,5 @@
 // Package workflow runs the deterministic interpreter against a SQLite
-// journal. There is deliberately no production dispatcher or launch route.
+// journal shared by simulations and admitted live runs.
 package workflow
 
 import (
@@ -25,6 +25,8 @@ type Run struct {
 }
 type Version struct{ Epoch, Policy, Revision int64 }
 type Launch struct {
+	Live     bool
+	Previous string
 	Run
 	Epoch, Policy                   int64
 	Plan                            flow.Plan
@@ -40,13 +42,14 @@ type Launch struct {
 // hold or restarting. It cannot change the owner, item or cycle.
 type QueueBinding struct{ Generation, ItemRevision int64 }
 type Observation struct {
-	RefreshQueue *QueueBinding
-	Source       string
-	Facts        []flow.Fact
-	Subjects     []flow.Subject
-	Pins         []Pin
-	Hold, Stop   string
-	NextPolicy   int64
+	completedDelivery bool
+	RefreshQueue      *QueueBinding
+	Source            string
+	Facts             []flow.Fact
+	Subjects          []flow.Subject
+	Pins              []Pin
+	Hold, Stop        string
+	NextPolicy        int64
 }
 type Coordinator struct {
 	// A local reader still owns its result while the adapter is running.
@@ -86,7 +89,36 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 		if err := q.SaveWorkflowSnapshot(ctx, gen.SaveWorkflowSnapshotParams{Digest: s.Plan, Graph: l.Plan.Snapshot()}); err != nil {
 			return err
 		}
-		n, err := q.BindWorkflowOwner(ctx, gen.BindWorkflowOwnerParams{Root: string(l.Root), RunID: l.ID})
+		executor := "simulation"
+		if l.Live {
+			executor = "engine"
+		}
+		if l.Previous != "" {
+			n, err := q.EndWorkflowCycle(ctx, gen.EndWorkflowCycleParams{ID: l.Previous, NextCycle: l.Cycle})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrStale
+			}
+			cmds, err := q.OpenWorkflowCommands(ctx, l.Previous)
+			if err != nil {
+				return err
+			}
+			for _, cmd := range cmds {
+				if err := q.RetireWorkflowCommand(ctx, cmd.EffectKey); err != nil {
+					return err
+				}
+			}
+			n, err = q.ReleaseWorkflowCycle(ctx, gen.ReleaseWorkflowCycleParams{Root: string(l.Root), RunID: l.Previous})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrStale
+			}
+		}
+		n, err := q.BindWorkflowOwner(ctx, gen.BindWorkflowOwnerParams{Executor: executor, Snapshot: s.Plan, Root: string(l.Root), RunID: l.ID})
 		if err != nil {
 			return err
 		}
@@ -94,15 +126,28 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 			return ErrStale
 		}
 		if l.Item != "" {
-			n, err = q.BindQueueWorkflow(ctx, gen.BindQueueWorkflowParams{ID: l.Item, Root: string(l.Root), Cycle: l.Cycle, Revision: l.ItemRevision, Digest: s.Plan})
+			if !l.Live {
+				n, err = q.BindQueueWorkflow(ctx, gen.BindQueueWorkflowParams{ID: l.Item, Root: string(l.Root), Cycle: l.Cycle, Revision: l.ItemRevision, Digest: s.Plan})
+				if err != nil {
+					return err
+				}
+				if n != 1 {
+					return ErrStale
+				}
+				l.ItemRevision++
+			}
+			released, err := q.ReleasedWorkflowCycle(ctx, gen.ReleasedWorkflowCycleParams{Root: string(l.Root), Item: l.Item, Cycle: l.Cycle, Snapshot: s.Plan})
 			if err != nil {
 				return err
 			}
-			if n != 1 {
-				return ErrStale
-			}
-			l.ItemRevision++
-			if err := store.CheckWorkflowContract(ctx, q, l.Item, proofType, s.Plan); err != nil {
+			if released && l.Live {
+				// A reopened manual task retains its lane identity and checks,
+				// but this cycle's sole receipt belongs to the previous epoch.
+				if l.Context["assign"] != false || contract != "ready" {
+					return ErrStale
+				}
+				contract = ""
+			} else if err := store.CheckWorkflowContract(ctx, q, l.Item, proofType, s.Plan); err != nil {
 				return err
 			}
 		}
@@ -110,7 +155,7 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 		if err != nil {
 			return err
 		}
-		if err = q.InsertWorkflowRun(ctx, gen.InsertWorkflowRunParams{ID: l.ID, Root: string(l.Root), Epoch: l.Epoch, Snapshot: s.Plan, Policy: l.Policy, Item: l.Item, Cycle: l.Cycle, Generation: l.Generation, ItemRevision: l.ItemRevision, Contract: contract, Checkout: l.Checkout, Checkpoint: initial}); err != nil {
+		if err = q.InsertWorkflowRun(ctx, gen.InsertWorkflowRunParams{Executor: executor, ID: l.ID, Root: string(l.Root), Epoch: l.Epoch, Snapshot: s.Plan, Policy: l.Policy, Item: l.Item, Cycle: l.Cycle, Generation: l.Generation, ItemRevision: l.ItemRevision, Contract: contract, Checkout: l.Checkout, Checkpoint: initial}); err != nil {
 			return err
 		}
 		r, err := current(ctx, q, l.Run)
@@ -120,6 +165,11 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 		if err = admitQueue(ctx, q, r); err != nil {
 			return err
 		}
+		if l.Live {
+			if err = q.PinWorkflowInputs(ctx, gen.PinWorkflowInputsParams{Root: string(l.Root), RunID: l.ID}); err != nil {
+				return err
+			}
+		}
 		if err = seal(ctx, q, r, l.Pins, l.Inputs); err != nil {
 			return err
 		}
@@ -128,7 +178,7 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 }
 func current(ctx context.Context, q *gen.Queries, id Run) (gen.WorkflowRun, error) {
 	r, err := q.CurrentWorkflowRun(ctx, id.ID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (r.Root != string(id.Root) || r.Executor != "simulation") {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (r.Root != string(id.Root) || r.Executor != "simulation" && r.Executor != "engine") {
 		return r, ErrStale
 	}
 	return r, err
@@ -165,12 +215,12 @@ func (c *Coordinator) Observe(ctx context.Context, id Run, v Version, o Observat
 		if err != nil {
 			return err
 		}
-		if !r.Active || o.RefreshQueue != nil {
+		if !r.Active || o.RefreshQueue != nil || o.completedDelivery {
 			if r.Item == "" || o.Stop != "" || o.Hold != "" {
 				return ErrStale
 			}
-			if !r.Active {
-				if s.Outcome != "success" || len(o.Facts) != 1 || len(o.Pins) != 0 {
+			if !r.Active || o.completedDelivery {
+				if (!r.Active && s.Outcome != "success") || len(o.Facts) != 1 || len(o.Pins) != 0 || o.NextPolicy != 0 {
 					return ErrStale
 				}
 				if err := store.AdmitCompletedDelivery(ctx, q, id.Root); err != nil {
@@ -268,6 +318,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 		}
 	}
 	blocked := d.Obligations || next.Hold != "" || next.Outcome != "" && next.Outcome != "success"
+	// A cancelled graph has no further steps. WorkflowObligations still
+	// checks the queue shutdown and every unresolved command independently.
+	if r.Executor == "engine" && r.Item != "" && in.Stop == "cancelled" {
+		blocked = false
+	}
 	deadline := int64(0)
 	for _, e := range next.Pending {
 		if !e.Guarded || !guardReady(next, e) {

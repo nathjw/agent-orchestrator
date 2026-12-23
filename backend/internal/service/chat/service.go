@@ -737,15 +737,29 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if sessionFound && s.accountMoveAwaitingTarget(ctx, cfg.SessionID) {
 		waking = true
 	}
+	// A pending workflow opening fences the entire setup queue, including
+	// after provisioning committed but before the first provider turn.
+	pendingOpening := false
+	if sessionFound && sessionRecord.WorkflowRef != "" && owner.Kind == domain.ConversationOwnerSession {
+		pendingOpening, err = workflowOpeningPending(ctx, s.store, cfg.SessionID)
+		if wake, ok := s.store.(interface {
+			WorkflowChatDrainPending(context.Context, domain.SessionID) (bool, error)
+		}); ok && err == nil && !pendingOpening {
+			pendingOpening, err = wake.WorkflowChatDrainPending(ctx, cfg.SessionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	hadProviderHistory := false
-	if sessionFound && (sessionRecord.ProvisionState.IsProvisioning() || waking) {
+	if sessionFound && (sessionRecord.ProvisionState.IsProvisioning() || waking || pendingOpening) {
 		hadProviderHistory = sessionRecord.Metadata.ProviderConversationID != ""
 		running, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
 		if listErr != nil {
 			return nil, fmt.Errorf("read running chat turns before start: %w", listErr)
 		}
 		queuedBeforeFirstController = firstController && len(running) == 0
-		preserveUndispatchedQueue = len(running) == 0 && (sessionRecord.ProvisionState.IsProvisioning() || waking)
+		preserveUndispatchedQueue = len(running) == 0
 	}
 	providerBoundaryID := ""
 	if cfg.ProviderSwitch != nil {
@@ -3255,6 +3269,10 @@ func (s *Service) relayChatTurn(
 		Purpose: options.Purpose, MessageMetadata: options.MessageMetadata, SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		Origin: domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
 	})
+	if options.WorkflowOpening {
+		msg.WorkflowOpening = true
+		msg.Origin = domain.MessageOriginHuman
+	}
 	msg = s.resolveMessageMetadata(ctx, id, msg)
 	// A relay never wakes a sleeping session inline: it queues and wakes in the
 	// background, as a user's send does. Waking here would hold the caller
@@ -3268,6 +3286,11 @@ func (s *Service) relayChatTurn(
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			return "", err
+		}
+		// Coordination owns tracked launches. Keep the automation origin,
+		// caller metadata and original work key on the reserved first turn.
+		if request, ok := domain.CoordinationWorkID(clientMessageID); ok && record.WorkflowRef != "" && record.ClientRequestID == clientMessageID && options.MessageMetadata != nil && options.MessageMetadata.RequestID == request {
+			msg.WorkflowOpening = true
 		}
 		if record.HibernatedAt != nil {
 			turn, err := s.queueWithoutController(ctx, record, msg, false)
@@ -3287,6 +3310,9 @@ func (s *Service) relayChatTurn(
 		if errors.Is(err, errAsleep) {
 			// Hibernation finished after the read: queue it after all.
 			continue
+		}
+		if options.WorkflowOpening && errors.Is(err, ErrNoController) {
+			return "", errors.Join(ports.ErrWorkflowOpeningDeferred, err)
 		}
 		if err != nil {
 			return "", err

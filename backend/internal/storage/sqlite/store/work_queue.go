@@ -206,6 +206,10 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		raisedBySession, raisedByName = string(item.RaisedByAgent.SessionID), item.RaisedByAgent.Name
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
+	launch, err := queueSnapshot(&item.Settings)
+	if err != nil {
+		return item, err
+	}
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return item, err
@@ -253,6 +257,9 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		}
 		group, err := queueGroup(ctx, q, item.ProjectID, sql.NullString{}, item.TaskGroupChange)
 		if err != nil {
+			return err
+		}
+		if err := saveGraph(ctx, q, launch); err != nil {
 			return err
 		}
 		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), CreationHash: item.CreationHash, RaisedBySessionID: raisedBySession, RaisedByName: raisedByName, Parallelisable: item.Parallelisable, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
@@ -372,6 +379,10 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		attachments = []byte("[]")
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
+	launch, err := queueSnapshot(&item.Settings)
+	if err != nil {
+		return err
+	}
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return err
@@ -407,6 +418,9 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		}
 		group, err := queueGroup(ctx, q, item.ProjectID, old.TaskGroupID, item.TaskGroupChange)
 		if err != nil {
+			return err
+		}
+		if err := saveGraph(ctx, q, launch); err != nil {
 			return err
 		}
 		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), Parallelisable: item.Parallelisable, UpdatedAt: item.UpdatedAt})
@@ -500,7 +514,7 @@ func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID
 // UpdateWorkQueueItem changes workflow facts with a revision fence; late writers
 // cannot reset a completed/cancelled assignment or rewrite its saved brief.
 func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
-	return s.updateWorkQueueItem(ctx, item, "")
+	return s.updateWorkQueueItem(ctx, item, "", nil)
 }
 
 // DeliverWorkflowOffer commits a revalidated queue decision and its receipt
@@ -509,10 +523,19 @@ func (s *Store) DeliverWorkflowOffer(ctx context.Context, item domain.WorkQueueI
 	if key == "" || item.State != "completed" || item.Outcome != "completed" || item.CancelRequested {
 		return domain.ErrWorkQueueConflict
 	}
-	return s.updateWorkQueueItem(ctx, item, key)
+	return s.updateWorkQueueItem(ctx, item, key, nil)
 }
 
-func (s *Store) updateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem, key string) error {
+// DeliverLiveOffer fences the evidence read with the change log. An
+// intervening commit forces another observation, even for a same-head edit.
+func (s *Store) DeliverLiveOffer(ctx context.Context, item domain.WorkQueueItem, key string, sequence int64) error {
+	if key == "" || item.State != "completed" || item.Outcome != "completed" || item.CancelRequested {
+		return domain.ErrWorkQueueConflict
+	}
+	return s.updateWorkQueueItem(ctx, item, key, &sequence)
+}
+
+func (s *Store) updateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem, key string, sequence *int64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	params := gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)}
@@ -533,6 +556,21 @@ func (s *Store) updateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 				}
 				if key == "" || current.LeadSessionID != string(item.LeadSessionID) || current.PRCycle != item.PRCycle {
 					return domain.ErrWorkQueueConflict
+				}
+				if current.SettingsJson != "" {
+					saved, err := itemFromGen(current)
+					if err != nil {
+						return err
+					}
+					if saved.Settings.WorkflowRef != "" {
+						latest, err := q.MaxChangeLogSeq(ctx)
+						if err != nil {
+							return err
+						}
+						if sequence == nil || latest != *sequence {
+							return domain.ErrWorkQueueConflict
+						}
+					}
 				}
 				n, err := q.ConsumeWorkflowOffer(ctx, gen.ConsumeWorkflowOfferParams{Item: item.ID, SignalKey: key, Receipt: fmt.Sprintf("%s/%d/%d", item.ID, item.PRCycle, item.Revision)})
 				if err := queueChanged(n, err); err != nil {

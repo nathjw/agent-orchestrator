@@ -251,6 +251,40 @@ func TestSwitchToImplementationKeepsTaskAndHistory(t *testing.T) {
 	}
 }
 
+func TestSwitchToWorkflowAttachesWithoutAssignment(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "p")
+	rec := sampleRecord("p")
+	rec.TaskType, rec.AutoInjectCI, rec.AutoInjectReview = domain.TaskPlanning, false, false
+	rec.Activity.State = domain.ActivityIdle
+	rec.Metadata.Prompt = "old planning brief"
+	root, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.TaskParentID = root.ID
+	child, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := taskWorkflow(t, s, root.ID)
+	if err = s.SwitchWorkflow(ctx, root.ID, before.Revision, domain.ImplementationWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	after := taskWorkflow(t, s, root.ID)
+	owner, err := s.WorkflowOwner(ctx, child.ID)
+	if err != nil || !owner.Provisioned || owner.Root != string(root.ID) || owner.Assign || owner.Brief != "" || owner.Snapshot == "" || after.Executor != "engine" || after.Epoch != before.Epoch+1 {
+		t.Fatal("invalid attachment", owner, err)
+	}
+	for _, id := range []domain.SessionID{root.ID, child.ID} {
+		got, found, err := s.GetSession(ctx, id)
+		if err != nil || !found || got.WorkflowRef != domain.ImplementationWorkflow || got.TaskType != domain.TaskImplementation {
+			t.Fatal("missing saved workflow", id, err)
+		}
+	}
+}
+
 func TestSwitchToImplementationGuards(t *testing.T) {
 	s := newTestStore(t)
 	ctx := t.Context()

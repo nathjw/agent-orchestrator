@@ -473,6 +473,7 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	WorkflowOpening bool `json:"-"`
 	Purpose         domain.MessagePurpose
 	MessageMetadata *domain.MessageMetadata
 	// InteractionAt preserves initial acceptance across transition outbox replay.
@@ -512,9 +513,14 @@ type ChatUserMessage struct {
 	Continuation bool
 }
 
+// ErrWorkflowOpeningDeferred means admission refused the opening before
+// any input was recorded or sent. A later attempt can use the same key.
+var ErrWorkflowOpeningDeferred = errors.New("workflow opening awaits controller readiness")
+
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
+	WorkflowOpening bool // Only the admitted direct task.lead command.
 	Purpose         domain.MessagePurpose
 	MessageMetadata *domain.MessageMetadata
 	InteractionAt   time.Time

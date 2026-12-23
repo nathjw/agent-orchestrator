@@ -17,6 +17,20 @@ Open a project, select **New task**, choose an [agent](harnesses.md) and describ
 Project tasks use project worker settings. General sessions use a scratch folder and the defaults in **Host settings → Session defaults**.
 One-off model and effort choices apply only to the current draft.
 
+### Try the Implementation workflow engine
+
+In **New task** or a queue item’s settings, select **Implementation** and check **Use workflow engine (preview)**. The option appears on hosts that advertise `ao.implementation@1`. Choose review and Auto Merge separately. Leave the box clear for the usual executor. This choice applies to the new task or saved item. It does not migrate running tasks or other approved items.
+
+For a project task from the CLI, substitute your project and brief.
+
+```sh
+ao spawn --project demo --name "Check imports" --prompt "Check the imports and report locally" --workflow ao.implementation@1 --notify none
+```
+
+Use `--standalone --agent <harness>` in place of `--project demo` for a general session. Omit `--workflow` to opt out. Omitting the prompt opens an interactive session. A fork of a preview task retains the workflow without repeating the brief.
+
+The session inspector shows the workflow revision, wait reason and suggested next action. An unconfirmed receipt means the daemon cannot establish whether an operation was accepted. Check the existing lead, review or PR before retrying. For diagnostics and test commands see [live workflow execution](../backend/internal/service/workflow/live.md).
+
 ### Add a repository to a workspace
 
 Clone the repository directly inside the workspace folder on the host, or use a folder you skipped during setup.

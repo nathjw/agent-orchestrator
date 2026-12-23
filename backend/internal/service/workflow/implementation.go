@@ -7,11 +7,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
@@ -24,29 +26,31 @@ import (
 // Sessions is implemented by session_manager.Manager. Provisioning happens
 // outside this receiver. A workspace receipt cannot settle task.lead.
 type Sessions interface {
-	SendSemantic(context.Context, domain.SessionID, string, string) error
+	SendWorkflowBrief(context.Context, domain.SessionID, string, string) error
 	ApplyTaskCommand(context.Context, taskworkflow.Request) (domain.TaskWorkflow, error)
 	ResumeTaskOperation(context.Context, string) (domain.TaskWorkflow, error)
 }
 
-// Implementation is bound by the host to one admitted snapshot. Never install
-// it on a live daemon until ownership and legacy fences are enabled together.
+// Implementation is bound by the host to one admitted snapshot.
 type Implementation struct {
-	Coordinator *Coordinator
-	Run         Run
-	Plan        flow.Plan
-	Sessions    Sessions
-	Auto        *autoreview.Coordinator
-	Review      *reviews.Service
-	Lifecycle   *lifecycle.Manager
-	Merge       *workqueue.TaskMergeService
-	Panel       *Panel
+	AssignmentRequest string
+	Coordinator       *Coordinator
+	Run               Run
+	Plan              flow.Plan
+	Sessions          Sessions
+	Auto              *autoreview.Coordinator
+	Review            *reviews.Service
+	Lifecycle         *lifecycle.Manager
+	Merge             *workqueue.TaskMergeService
+	Panel             *Panel
 	// Mandatory host authority, including the policy revision and capabilities.
-	Authorize func(context.Context, Claim) error
+	Authorize    func(context.Context, Claim) error
+	blockGuarded bool
+	parkLead     bool
 }
 
 func (a *Implementation) Admit(c Claim) error {
-	if a.Run != c.Run || a.Authorize == nil || c.Effect.Key == "" {
+	if a.Run != c.Run || a.Authorize == nil || c.Effect.Key == "" || a.blockGuarded && c.Effect.Guarded {
 		return ErrStale
 	}
 	route, err := a.Plan.ImplementationRoute()
@@ -57,7 +61,12 @@ func (a *Implementation) Admit(c Claim) error {
 		return ErrStale
 	}
 	switch c.Effect.Name {
-	case "task.lead", "ao.sendCI", "ao.sendConflict", "ao.sendFeedback", "ao.merge", "ao.notifySupervisor", "ao.requestCompletion":
+	case "task.lead":
+		if a.parkLead {
+			return ErrStale
+		}
+		return nil
+	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback", "ao.merge", "ao.notifySupervisor", "ao.requestCompletion":
 		return nil
 	case "ao.requestNativeReview":
 		if a.Panel == nil {
@@ -184,7 +193,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	}
 	b, err := a.check(ctx, c)
 	if err != nil {
-		return Result{Failure: err.Error()}
+		return refused(err)
 	}
 	e := c.Effect
 	switch e.Name {
@@ -248,7 +257,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if b.item.ID == "" || a.Merge == nil {
 			return result(e.Key, ErrStale)
 		}
-		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence)
+		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence, e.Key)
 		if errors.Is(err, workqueue.ErrNoticeNotScheduled) {
 			return refused(err)
 		}
@@ -274,6 +283,12 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	}
 }
 
+// A sleeping Chat session wakes on input. Other exited runtimes need
+// explicit resume before the direct opening can be admitted.
+func openingAwaitsResume(rec domain.SessionRecord) bool {
+	return rec.Activity.State == domain.ActivityExited && (rec.Mode != domain.SessionModeChat || rec.HibernatedAt == nil)
+}
+
 func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQueueItem) Result {
 	key := c.Effect.Key
 	rec, found, err := a.Coordinator.Store.GetSession(ctx, c.Root)
@@ -289,6 +304,16 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		}
 		return a.inspectAssignment(ctx, c, item.ID)
 	}
+	if a.AssignmentRequest != "" {
+		if err := a.Merge.Runtime.Coordination.AssignBound(ctx, a.AssignmentRequest, "", c.Root); err != nil && !errors.Is(err, domain.ErrCoordinationRequestConflict) {
+			return result(key, err)
+		}
+		return a.inspectAssignment(ctx, c, "")
+	}
+	// Recheck after claim in case the runtime stopped during admission.
+	if openingAwaitsResume(rec) {
+		return refused(sessionmanager.ErrAgentExited)
+	}
 	brief, _ := c.Effect.Inputs["brief"].(string)
 	if a.Sessions == nil || strings.TrimSpace(brief) == "" {
 		return result(key, ErrStale)
@@ -297,28 +322,98 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 	if plan, ok := c.Effect.Inputs["plan"].(flow.Ref); ok {
 		brief += "\n\nApproved plan: " + plan.ID
 	}
-	return result(key, a.Sessions.SendSemantic(ctx, c.Root, brief, key))
+	err = a.Sessions.SendWorkflowBrief(ctx, c.Root, brief, key)
+	if errors.Is(err, ports.ErrWorkflowOpeningDeferred) || errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
+		return refused(err)
+	}
+	return result(key, err)
+}
+
+// A hold can interrupt the initial request before the first host tick,
+// or between reservation and dispatch. Neither permits replay on resume.
+func heldBeforeDispatch(item domain.WorkQueueItem, w domain.CoordinationWork) bool {
+	return item.RootHoldOperationID != "" && w.ID == domain.WorkQueueLeadRequestID(item.ID) && w.Operation == "spawn" && w.TargetSessionID == item.LeadSessionID && w.Phase == "finished" && w.Outcome == "interrupted" && w.DispatchStartedAt == nil && w.AcceptedAt == nil
 }
 
 func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item string) Result {
 	db, key := a.Coordinator.Store, c.Effect.Key
+	request := a.AssignmentRequest
 	if item != "" {
+		request = domain.WorkQueueLeadRequestID(item)
+	}
+	if request != "" {
 		if c.Reconcile && a.Merge != nil && a.Merge.Runtime.Coordination != nil {
-			if err := a.Merge.Runtime.Coordination.ReconcileProvisioned(ctx, item, c.Root); err != nil {
+			if err := a.Merge.Runtime.Coordination.ReconcileBound(ctx, request, c.Root); err != nil {
 				return Result{Unknown: true}
 			}
 		}
-		w, ok, err := db.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID(item))
+		w, ok, err := db.GetCoordinationWork(ctx, request)
 		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root {
 			if w.AcceptedAt != nil {
 				return result(w.ID, nil)
 			}
-			// Only pending proves the bound brief never entered dispatch or
-			// was explicitly deferred. A dispatching send needs a receipt.
+			if w.Phase == "finished" && w.Outcome == "interrupted" && w.DispatchStartedAt != nil && w.TargetMode == domain.SessionModeChat {
+				// Chat can commit the provider receipt before coordination
+				// acknowledges it. Leave the interrupted request unchanged.
+				if accepted, err := db.WorkflowChatInputAccepted(ctx, c.Root, w.ID); err != nil {
+					return Result{Unknown: true}
+				} else if accepted {
+					return result(w.ID, nil)
+				}
+				// Only the original unconsumed reservation can prove withdrawal.
+				out := result("interrupted/"+w.ID, nil)
+				out.confirm = func(ctx context.Context, q *gen.Queries) (bool, error) {
+					n, err := q.WithdrawInterruptedWorkflowOpening(ctx, gen.WithdrawInterruptedWorkflowOpeningParams{
+						Root: string(c.Root), Epoch: c.Epoch, RequestID: w.ID,
+					})
+					return n == 1, err
+				}
+				return out
+			}
+			if c.Reconcile && w.Phase == "dispatching" && w.TargetMode == domain.SessionModeChat {
+				// An expired claim alone says nothing about acceptance. The
+				// original reservation must still exist in the writer transaction.
+				out := refused(ports.ErrWorkflowOpeningDeferred)
+				out.confirm = func(ctx context.Context, q *gen.Queries) (bool, error) {
+					n, err := q.RequeueWorkflowChatOpening(ctx, gen.RequeueWorkflowChatOpeningParams{
+						Root: string(c.Root), RequestID: request, EffectKey: key, Generation: c.Generation, Now: time.UnixMilli(a.Coordinator.now()).UTC(),
+					})
+					return n == 1, err
+				}
+				return out
+			}
+			if item != "" && w.Outcome == "interrupted" {
+				saved, found, err := db.GetWorkQueueItem(ctx, item)
+				if err == nil && found && heldBeforeDispatch(saved, w) {
+					return result(saved.RootHoldOperationID, nil)
+				}
+			}
+			// A terminal outcome before dispatch can settle the assignment
+			// while the child continues monitoring later work.
+			if w.Phase == "finished" && w.DispatchStartedAt == nil {
+				switch w.Outcome {
+				case "cancelled":
+					if item != "" {
+						return Result{Failure: "lead assignment cancelled before dispatch"}
+					}
+					return result("cancelled/"+w.ID, nil)
+				case "interrupted":
+					if item == "" {
+						return result("interrupted/"+w.ID, nil)
+					}
+				case "failed":
+					return result("failed/"+w.ID, nil)
+				}
+			}
+			// A pending request never entered dispatch or was explicitly deferred.
 			if w.Phase == "pending" {
 				return Result{NotAccepted: true, Failure: "lead assignment deferred"}
 			}
 		}
+	} else if pending, err := db.WorkflowOpeningUnadmitted(ctx, c.Root, c.Epoch); err == nil && pending {
+		// Inspect by claim epoch even if restore changed the current runtime.
+		// The coordinator records retired receipts without scheduling a retry.
+		return refused(ports.ErrWorkflowOpeningDeferred)
 	} else if rec, ok, err := db.GetSession(ctx, c.Root); err == nil && ok {
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			if conv, err := db.ConversationForSession(ctx, c.Root); err == nil {
@@ -338,15 +433,26 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	switch c.Effect.Name {
-	case "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor":
+	case "task.lead", "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor", "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
 		run, err := a.inspectionRun(ctx, c)
 		if err != nil {
 			return Result{Unknown: true}
 		}
-		if c.Effect.Name == "ao.notifySupervisor" {
+		// Only inspect the original immutable command and target. Queue
+		// recovery can change admission without changing a prior acceptance.
+		switch c.Effect.Name {
+		case "task.lead":
+			return a.inspectAssignment(ctx, c, run.Item)
+		case "ao.notifySupervisor":
 			return a.inspectSupervisor(ctx, c, run.Item)
+		case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
+			if a.Lifecycle != nil && a.Lifecycle.ReactionCommandAccepted(ctx, c.Root, c.Effect) {
+				return result(c.Effect.Key, nil)
+			}
+			return Result{Unknown: true}
+		default:
+			return a.inspectTargets(ctx, c)
 		}
-		return a.inspectTargets(ctx, c)
 	}
 	if c.Effect.Final {
 		return a.completionReceipt(ctx, c, nil)
@@ -359,12 +465,6 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return a.panel(ctx, c, b)
 	}
 	switch c.Effect.Name {
-	case "task.lead":
-		return a.inspectAssignment(ctx, c, b.row.Item)
-	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
-		if a.Lifecycle != nil && a.Lifecycle.ReactionAccepted(ctx, c.Root, b.fact) {
-			return result(c.Effect.Key, nil)
-		}
 	case "ao.submitReview", "ao.reserveReview":
 		return a.panel(ctx, c, b)
 	}
@@ -450,6 +550,9 @@ func (a *Implementation) inspectSupervisor(ctx context.Context, c Claim, itemID 
 	for _, sub := range c.Effect.Subjects {
 		if sub.Scope != "item" || sub.Identity != itemID {
 			continue
+		}
+		if blocked, err := db.WorkflowQueueBlocked(ctx, c.Effect.Key, itemID, sub.Version); err == nil && blocked {
+			return result(c.Effect.Key, nil)
 		}
 		item.Revision = sub.Version
 		f := workqueue.AttentionEvidence(item, workqueue.Progress{Boundary: boundary})

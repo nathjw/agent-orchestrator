@@ -1365,6 +1365,14 @@ type WorkQueueUnretiredFailedInput struct {
 	RequestID string
 }
 
+type WorkflowChatOpening struct {
+	Root       string
+	Epoch      int64
+	Sender     string
+	ReservedAt time.Time
+	Withdrawn  bool
+}
+
 type WorkflowCommand struct {
 	EffectKey   string
 	RunID       string
@@ -1393,10 +1401,26 @@ type WorkflowHistory struct {
 	Waits       string
 }
 
-type WorkflowOwner struct {
+type WorkflowInput struct {
 	Root     string
-	Executor string
-	RunID    string
+	Position int64
+	Path     string
+	Sha      string
+	Content  []byte
+}
+
+type WorkflowOwner struct {
+	Root        string
+	Executor    string
+	RunID       string
+	WorkflowRef string
+	Snapshot    string
+	Item        string
+	RequestID   string
+	Problem     string
+	Brief       string
+	Provisioned bool
+	Assign      bool
 }
 
 type WorkflowPin struct {
@@ -1408,6 +1432,12 @@ type WorkflowPin struct {
 	Version  int64
 	Sha      string
 	Content  []byte
+}
+
+type WorkflowQueueBlock struct {
+	EffectKey string
+	Item      string
+	Revision  int64
 }
 
 type WorkflowRun struct {

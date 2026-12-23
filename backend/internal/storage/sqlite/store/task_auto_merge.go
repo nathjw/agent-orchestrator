@@ -52,7 +52,7 @@ func (s *Store) TaskAutoMerge(ctx context.Context, id domain.SessionID) (domain.
 
 // SetTaskAutoMerge updates root-task opt-in after checking queue ownership and revision.
 func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabled bool, revision int64) (domain.TaskAutoMerge, error) {
-	return taskCostWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskAutoMerge, error) {
+	return taskPolicyWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskAutoMerge, error) {
 		rec, err := q.GetSession(ctx, id)
 		if err != nil {
 			return domain.TaskAutoMerge{}, err

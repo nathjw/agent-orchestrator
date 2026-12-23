@@ -23,6 +23,12 @@ func isChatResetCommand(text string) bool {
 	}
 }
 
+// ValidateOpeningPrompt applies Chat command validation before a deferred
+// launch can commit a prompt that the controller would refuse.
+func ValidateOpeningPrompt(text string) error {
+	return validateChatLifecycleCommand(ports.ChatUserMessage{Text: text})
+}
+
 func validateChatLifecycleCommand(msg ports.ChatUserMessage) error {
 	if isChatResetCommand(msg.Text) {
 		return ErrChatResetCommand

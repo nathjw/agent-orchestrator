@@ -247,6 +247,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
+    CAST(COALESCE((SELECT workflow_ref FROM workflow_owners WHERE root=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS workflow_ref,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
@@ -276,6 +277,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
+    CAST(COALESCE((SELECT workflow_ref FROM workflow_owners WHERE root=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS workflow_ref,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
@@ -305,6 +307,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
+    CAST(COALESCE((SELECT workflow_ref FROM workflow_owners WHERE root=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS workflow_ref,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
@@ -334,6 +337,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
+    CAST(COALESCE((SELECT workflow_ref FROM workflow_owners WHERE root=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS workflow_ref,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
@@ -363,6 +367,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
+    CAST(COALESCE((SELECT workflow_ref FROM workflow_owners WHERE root=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS workflow_ref,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
     CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached

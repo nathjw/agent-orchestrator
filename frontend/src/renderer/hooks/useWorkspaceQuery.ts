@@ -72,6 +72,7 @@ export function toWorkspaceSession(
 	const activity = statusReadiness === "ready" ? toSessionActivity(session.activity) : undefined;
 	return {
 		id: session.id,
+		workflowRef: session.workflowRef,
 		taskType: session.taskType,
 		taskLifecycle: session.taskLifecycle,
 		taskOperationId: session.taskOperationId,

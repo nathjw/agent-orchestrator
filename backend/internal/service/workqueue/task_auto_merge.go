@@ -227,6 +227,10 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 	return task, nil
 }
 func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoMerge) (string, string, error) {
+	rec, _, err := s.Store.GetSession(ctx, p.TaskID)
+	if err != nil {
+		return "", "", err
+	}
 	current, err := s.Store.TaskAutoMerge(ctx, p.TaskID)
 	if err != nil {
 		return "", "", err
@@ -242,6 +246,11 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	}
 	if workflow.AllMerged(task.PRs) {
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
+	}
+	// Publish observed status through the same revision fence. Only the
+	// workflow may select or dispatch an automatic merge for this owner.
+	if rec.WorkflowRef != "" {
+		return "pending", "Waiting for workflow merge guards", nil
 	}
 	// Any unmerged PR (including a later follow-up) still needs every guard.
 	task, err = s.permitted(ctx, p)

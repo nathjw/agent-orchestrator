@@ -737,6 +737,7 @@ type RetryPrompt struct {
 
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
+	WorkflowOpening bool                 `json:"-"` // Internal admission for the reserved opening position.
 	Presentation    *MessagePresentation `json:"presentation,omitempty"`
 	MessageMetadata *MessageMetadata     `json:"messageMetadata,omitempty"`
 	// InteractionAt is an internal write fact, independent of history CreatedAt.

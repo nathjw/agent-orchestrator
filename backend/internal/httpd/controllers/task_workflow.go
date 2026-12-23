@@ -133,13 +133,13 @@ func (c *SessionsController) switchToImplementation(w http.ResponseWriter, r *ht
 		return
 	}
 	svc, ok := c.Svc.(interface {
-		SwitchToImplementation(context.Context, domain.SessionID, int64) (domain.TaskWorkflow, error)
+		SwitchWorkflow(context.Context, domain.SessionID, int64, string) (domain.TaskWorkflow, error)
 	})
 	if !ok {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_WORKFLOW_UNAVAILABLE", "Workflow changes are unavailable", nil)
 		return
 	}
-	task, err := svc.SwitchToImplementation(r.Context(), sessionID(r), input.ExpectedRevision)
+	task, err := svc.SwitchWorkflow(r.Context(), sessionID(r), input.ExpectedRevision, input.WorkflowRef)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

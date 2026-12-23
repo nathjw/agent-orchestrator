@@ -106,6 +106,7 @@ func (s *Service) queueWithoutController(
 	// The generation is empty on purpose: no controller has claimed this turn.
 	// Drain selects by conversation, so the controller that starts next owns it.
 	message := domain.ConversationMessage{
+		WorkflowOpening:     msg.WorkflowOpening,
 		ID:                  s.newID(),
 		Text:                msg.Text,
 		Origin:              normalizeOrigin(msg.Origin),

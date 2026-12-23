@@ -1,7 +1,7 @@
 # Implementation adapters and the opt-in boundary
 
-Increment 04 leaves every live root on the legacy scheduler. The daemon has
-no workflow receiver installed. Its selection sites pass recorded values to
+See [live execution](live.md) for the opt-in launch and recovery path. The
+legacy selection sites from increment 04 pass recorded values to
 [`workflow/shadow`](../../workflow/shadow/shadow.go). Each comparison starts
 a fresh reducer at one selection boundary. This checks subscriptions, waits,
 keys, reasons, assignment, review timing and target sets, merge decisions,
@@ -45,7 +45,7 @@ go build ./... && go vet ./...
 | `TestRecoveryStaleCommitReleasesTask`, `TestImplementationReviewRefusal`, `TestImplementationCheckRead` | Terminal shutdown failures across restart, refusal before review creation, uncertain inserts, failed check, comment and signature reads, and uncertain message delivery |
 | `TestImplementationMergeOne`, `TestImplementationQueueMergeOne`, `TestImplementationVerifiedOffer`, `TestImplementationSettlement` | Late revocation at the callback, one verified receipt, independent lifecycle shutdown |
 
-## Wiring for increment 05
+## Adapter contract
 
 1. Resolve the root owner, epoch, PR cycle, policy, queue generation and
    revision before admitting work. Use `workflow.ImplementationRegistry()`,
@@ -59,8 +59,8 @@ go build ./... && go vet ./...
    `Publisher` must return a `PublicationReceipt` with a matching summary and
    one actionable thread per required change. Use file-level comments for
    unavailable line positions. Require manual recovery if unsupported.
-2. Provision via `Manager.ProvisionImplementation` (direct) or
-   `SessionRuntime.Provision` (queue). Retain the composed brief and pinned
+2. Provision through the deferred-input branch of `Manager.spawn` (direct) or
+   `SessionRuntime.Launch` with a deferred coordination envelope (queue). Retain the composed brief and pinned
    attachments or the stable `WorkQueueLeadRequestID` envelope. Confirm
    provisioning before assignment. For an empty interactive start, attachment
    to existing work or a later cycle, set `assign=false`. Use

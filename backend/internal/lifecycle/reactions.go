@@ -20,6 +20,7 @@ import (
 const reviewMaxNudge = 3
 
 type reactionState struct {
+	workflowReceipts map[string]string
 	mu               sync.Mutex
 	seen             map[string]string
 	attempts         map[string]int
@@ -39,13 +40,14 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
+	return reactionState{workflowReceipts: map[string]string{}, seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
 }
 
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
 type reactionPayload struct {
+	WorkflowReceipt  string                             `json:"workflowReceipt,omitempty"`
 	Feedback         domain.ReviewFeedbackDeliveryState `json:"feedback,omitempty"`
 	Seen             map[string]string                  `json:"seen,omitempty"`
 	Attempts         map[string]int                     `json:"attempts,omitempty"`
@@ -110,6 +112,9 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
 		return err
+	}
+	if rec.WorkflowRef != "" {
+		return nil
 	}
 	gate := PlanObservation(rec, o)
 	if gate.CheckCompletion {
@@ -321,6 +326,16 @@ func PlanReactions(gate ReactionGate, f ReactionFacts) []Reaction {
 	return nudges
 }
 
+// ArchiveWorkflowDelivery handles the optional archive after the engine
+// has confirmed task completion. Keep it pending while a mutation owns the lead.
+func (m *Manager) ArchiveWorkflowDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
+	done, err := m.sessionComplete(ctx, id)
+	if err != nil || !done {
+		return false, err
+	}
+	return true, m.terminateCompletedSession(ctx, id)
+}
+
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {
 	if m.sessionMutationInProgress(id) {
 		return nil
@@ -464,7 +479,26 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 	if !o.Fetched {
 		return nil
 	}
-	reactionErr := m.ApplyPRObservation(ctx, id, scmToPRObservation(o))
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	var reactionErr error
+	if found && rec.WorkflowRef != "" {
+		if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
+			return err
+		}
+		m.workflowMu.RLock()
+		capture := m.captureWorkflow
+		m.workflowMu.RUnlock()
+		if capture == nil {
+			reactionErr = domain.ErrTaskChanged
+		} else if rec.TaskParentID == "" {
+			reactionErr = capture(ctx, id, o)
+		}
+	} else {
+		reactionErr = m.ApplyPRObservation(ctx, id, scmToPRObservation(o))
+	}
 	ready, err := m.scmObservationReadyToMerge(ctx, o)
 	if err != nil {
 		return err
@@ -956,6 +990,10 @@ func PriorReaction(n Reaction, feedback domain.ReviewFeedbackDeliveryState, seen
 }
 
 func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, feedbackItems []domain.ReviewFeedbackItem) (sendOnceOutcome, error) {
+	return m.sendOnceWithReceipt(ctx, id, prURL, key, sig, msg, maxAttempts, urgent, feedbackItems, "")
+}
+
+func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, feedbackItems []domain.ReviewFeedbackItem, workflowReceipt string) (sendOnceOutcome, error) {
 	if m.guard == nil {
 		return sendOnceAccounted, nil
 	}
@@ -1069,6 +1107,12 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		m.react.feedbackStates[prURL] = feedback
 	}
 	m.react.seen[key] = sig
+	// The live host inspects an outstanding send before it dispatches
+	// another. Preserve its original binding across newer SCM observations.
+	if workflowReceipt != "" {
+		m.react.workflowReceipts[prURL] = workflowReceipt
+	}
+
 	m.react.attempts[key] = attempts + 1
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
@@ -1097,6 +1141,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		return fmt.Errorf("load review feedback delivery state: %w", err)
 	}
+	m.react.workflowReceipts[prURL] = p.WorkflowReceipt
 	m.react.feedbackStates[prURL] = p.Feedback
 	for k, v := range p.Seen {
 		if _, ok := m.react.seen[k]; !ok {
@@ -1121,7 +1166,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Feedback: m.react.feedbackStates[prURL], Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{}}
+	payload := reactionPayload{WorkflowReceipt: m.react.workflowReceipts[prURL], Feedback: m.react.feedbackStates[prURL], Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{}}
 	for k, v := range m.react.feedbackPayloads {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.FeedbackPayloads[k] = v

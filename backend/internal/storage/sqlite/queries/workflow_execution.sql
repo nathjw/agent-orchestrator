@@ -5,8 +5,9 @@ INSERT INTO workflow_snapshots(digest,graph) VALUES(?,?) ON CONFLICT DO NOTHING;
 SELECT graph FROM workflow_snapshots WHERE digest=?;
 
 -- name: BindWorkflowOwner :execrows
-UPDATE workflow_owners SET executor='simulation',run_id=sqlc.arg(run_id)
-WHERE root=sqlc.arg(root) AND run_id='';
+UPDATE workflow_owners SET executor=sqlc.arg(executor),run_id=sqlc.arg(run_id),assign=0
+WHERE root=sqlc.arg(root) AND run_id='' AND ((executor IN ('legacy','simulation') AND sqlc.arg(executor)='simulation') OR
+ (executor='engine' AND sqlc.arg(executor)='engine' AND provisioned=1 AND snapshot=sqlc.arg(snapshot)));
 
 -- name: BindQueueWorkflow :execrows
 UPDATE work_queue_items SET settings_json=json_set(settings_json,'$.workflowSnapshot',CAST(sqlc.arg(digest) AS TEXT)),revision=revision+1
@@ -16,7 +17,7 @@ AND length(CAST(json_set(settings_json,'$.workflowSnapshot',CAST(sqlc.arg(digest
 
 -- name: InsertWorkflowRun :exec
 INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
-VALUES(?,?,?,'simulation',?,?,?,?,?,?,?,?,?);
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?);
 
 -- name: GetWorkflowRun :one
 SELECT * FROM workflow_runs WHERE id=?;
@@ -100,7 +101,8 @@ UPDATE workflow_signals SET receipt=sqlc.arg(receipt),offered=0 WHERE run_id=(
 AND offered=1 AND receipt='' AND signal_key=sqlc.arg(signal_key);
 
 -- name: QueueWorkflowOwned :one
-SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=? AND item<>'');
+SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=sqlc.arg(item) AND item<>''
+ UNION ALL SELECT 1 FROM work_queue_items WHERE id=sqlc.arg(item) AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')<>'');
 
 -- name: PinWorkflowArtifact :execrows
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
@@ -115,7 +117,9 @@ SELECT * FROM workflow_pins WHERE run_id=? AND ref=?;
 
 -- name: WorkflowObligations :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
- (r.blocked=1 OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
+ (r.blocked=1 OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=r.item
+ AND i.cancel_requested=1 AND i.state<>'completed')
+ OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
  AND c.status IN ('claimed','checking','inspection','pending','gate')
  -- After admission the task operation retains ownership while the
  -- receiver is inspected. An inspection alone cannot admit a new operation.
@@ -129,3 +133,177 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
 -- name: WorkflowExecutionLocked :one
 SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
  (is_terminated=1 OR task_agent_locked=1 OR task_agent_archived=1 OR task_agent_stop_pending=1));
+
+-- name: SelectWorkflow :execrows
+UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
+WHERE root=? AND executor='legacy' AND run_id='';
+
+-- name: ProvisionWorkflow :execrows
+UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
+WHERE root=? AND executor='engine' AND provisioned=0 AND run_id='';
+
+-- name: ParkQueuedWorkflow :execrows
+UPDATE workflow_owners SET assign=0,provisioned=1
+WHERE root=? AND executor='engine' AND item<>'' AND provisioned=0 AND run_id='';
+
+-- name: LiveWorkflows :many
+SELECT o.* FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
+LEFT JOIN work_queue_items i ON i.id=o.item
+WHERE o.executor='engine' AND o.provisioned=1 AND
+ (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
+  SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
+ )) ORDER BY o.root;
+
+-- name: ReleasedWorkflowCycle :one
+SELECT EXISTS(SELECT 1 FROM workflow_runs r
+ JOIN workflow_signals s ON s.run_id=r.id AND s.receipt<>'' AND s.name=r.contract
+ JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+ WHERE r.root=sqlc.arg(root) AND r.item=sqlc.arg(item) AND r.cycle=sqlc.arg(cycle)
+ AND r.executor='engine' AND r.snapshot=sqlc.arg(snapshot) AND r.contract='ready'
+ AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=0
+ AND json_extract(i.settings_json,'$.workflowSnapshot')=r.snapshot
+ AND COALESCE(json_extract(i.settings_json,'$.autoMerge'),0)=0);
+
+-- name: WorkflowOwner :one
+SELECT o.* FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)
+WHERE s.id=?;
+
+-- name: ReleaseWorkflowCycle :execrows
+UPDATE workflow_owners SET run_id='',assign=0
+WHERE root=? AND run_id=? AND executor='engine' AND item<>'';
+
+-- name: EndWorkflowCycle :execrows
+UPDATE workflow_runs SET active=0,blocked=0,deadline=0,continuation=0
+WHERE id=? AND cycle<sqlc.arg(next_cycle) AND executor='engine'
+AND NOT EXISTS(SELECT 1 FROM workflow_commands WHERE run_id=workflow_runs.id AND status IN ('claimed','checking','inspection'))
+AND EXISTS(SELECT 1 FROM workflow_signals WHERE run_id=workflow_runs.id AND receipt<>'');
+
+-- name: WorkflowStatus :one
+SELECT waits FROM workflow_history WHERE run_id=? ORDER BY revision DESC LIMIT 1;
+
+-- name: WorkflowProblem :exec
+UPDATE workflow_owners SET problem=sqlc.arg(problem)
+WHERE root=sqlc.arg(root) AND run_id=sqlc.arg(run_id) AND problem<>sqlc.arg(problem);
+
+-- name: SaveWorkflowInput :exec
+INSERT INTO workflow_inputs(root,position,path,sha,content) VALUES(?,?,?,?,?);
+
+-- name: WorkflowInputs :many
+SELECT path,sha FROM workflow_inputs WHERE root=? ORDER BY position;
+
+-- name: PinWorkflowInputs :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT sqlc.arg(run_id),'input/'||path||'/'||sha,path,root,path,1,sha,content
+FROM workflow_inputs WHERE root=sqlc.arg(root);
+
+-- name: PriorWorkflowReceipt :one
+SELECT r.id FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
+JOIN task_workflows t ON t.task_id=r.root AND t.epoch>r.epoch
+WHERE r.root=? AND r.executor='engine' AND r.active=0
+AND c.status IN ('claimed','checking','inspection')
+ORDER BY r.epoch,c.revision LIMIT 1;
+
+-- name: RecordWorkflowQueueBlock :execrows
+INSERT INTO workflow_queue_blocks(effect_key,item,revision)
+SELECT c.effect_key,r.item,r.item_revision FROM workflow_commands c
+JOIN workflow_runs r ON r.id=c.run_id AND r.active=1
+JOIN workflow_owners o ON o.root=r.root AND o.run_id=r.id
+JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+JOIN project_work_queues q ON q.project_id=i.project_id AND q.running=1 AND q.generation=r.generation
+WHERE c.effect_key=? AND c.status='claimed' AND c.superseded=0
+AND i.id=? AND i.revision=? AND i.revision=r.item_revision AND i.phase='running' AND i.cancel_requested=0;
+
+-- name: BlockWorkflowQueueItem :execrows
+UPDATE work_queue_items SET phase='blocked',error=?,revision=revision+1
+WHERE id=? AND revision=? AND state='in_progress' AND phase='running' AND cancel_requested=0;
+
+-- name: WorkflowQueueBlocked :one
+SELECT EXISTS(SELECT 1 FROM workflow_queue_blocks WHERE effect_key=? AND item=? AND revision=?);
+
+-- name: ReserveWorkflowChatOpening :execrows
+INSERT INTO workflow_chat_openings(root,epoch,sender,reserved_at)
+SELECT task_id,epoch,sqlc.arg(sender),sqlc.arg(reserved_at) FROM task_workflows WHERE task_id=sqlc.arg(root);
+
+-- name: WorkflowChatOpening :one
+SELECT p.* FROM workflow_chat_openings p
+JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
+WHERE p.root=? AND p.withdrawn=0;
+
+-- name: TakeWorkflowChatOpening :one
+DELETE FROM workflow_chat_openings
+WHERE root=? AND withdrawn=0 AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
+RETURNING reserved_at;
+
+-- name: WorkflowOpeningUnadmitted :one
+-- Receipt inspection may outlive the task epoch. This grants no admission.
+SELECT EXISTS(SELECT 1 FROM workflow_chat_openings WHERE root=? AND epoch=? AND withdrawn=0);
+
+-- name: RequeueWorkflowChatOpening :execrows
+-- The keyed turn consumes the reservation under the same writer lock.
+-- Requeue only the live inspection's own dispatch, never an older epoch.
+UPDATE coordination_work_requests SET phase='pending', dispatch_started_at=NULL, updated_at=sqlc.arg(now)
+WHERE coordination_work_requests.id=sqlc.arg(request_id) AND operation='spawn' AND phase='dispatching'
+ AND target_session_id=sqlc.arg(root) AND target_mode='chat' AND accepted_at IS NULL
+ AND target_turn_id='' AND dispatch_started_at IS NOT NULL
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN workflow_chat_openings p ON p.root=o.root AND p.withdrawn=0 AND p.sender=coordination_work_requests.caller_session_id
+  JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch AND t.lifecycle='open'
+  JOIN workflow_runs r ON r.id=o.run_id AND r.root=p.root AND r.epoch=p.epoch AND r.active=1
+  JOIN workflow_commands c ON c.run_id=r.id AND c.superseded=0
+  JOIN sessions s ON s.id=p.root AND s.session_mode='chat' AND s.is_terminated=0
+  WHERE o.root=sqlc.arg(root) AND o.request_id=sqlc.arg(request_id) AND o.executor='engine'
+   AND c.effect_key=sqlc.arg(effect_key) AND c.generation=sqlc.arg(generation)
+   AND c.status IN ('checking','inspection')
+ );
+
+-- name: WorkflowChatDrainPending :one
+-- A withdrawn opening has no provider turn whose completion can drain the
+-- setup queue. Wake it only until the first turn starts. Different writers
+-- can timestamp queued input and withdrawal in the opposite order.
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN task_workflows t ON t.task_id=o.root AND t.epoch=1
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
+ JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
+ WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
+  AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
+  AND w.accepted_at IS NULL
+  AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
+    SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
+  AND u.state='queued' AND u.promotion_started_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM conversation_turns started
+                  WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
+);
+
+-- name: WithdrawInterruptedWorkflowOpening :execrows
+-- The opening is consumed atomically with the keyed Chat turn. A hold can
+-- finish dispatch first, even when the original run has since been detached.
+UPDATE workflow_chat_openings SET withdrawn=1
+WHERE workflow_chat_openings.root=sqlc.arg(root) AND epoch=sqlc.arg(epoch) AND withdrawn=0
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+  WHERE o.root=workflow_chat_openings.root AND o.executor='engine'
+   AND w.id=sqlc.arg(request_id) AND w.caller_session_id=workflow_chat_openings.sender
+   AND w.operation='spawn' AND w.target_mode='chat'
+   AND w.phase='finished' AND w.outcome='interrupted'
+   AND w.dispatch_started_at IS NOT NULL AND w.accepted_at IS NULL AND w.target_turn_id=''
+ );
+
+-- name: WorkflowChatInputAccepted :one
+-- Inspect the original target even if restore has changed its current run.
+-- A keyed message or a provider binding alone does not prove acceptance.
+SELECT EXISTS(
+ SELECT 1 FROM workflow_owners o
+ JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ JOIN conversation_messages m ON m.client_message_id=sqlc.arg(delivery_id)
+  AND m.client_message_id<>'' AND m.role='user' AND m.sender_session_id=w.caller_session_id
+ JOIN conversation_turns t ON t.id=m.turn_id AND t.conversation_id=m.conversation_id
+  AND t.handled_by_session_id=o.root AND t.handled_by_review_id IS NULL
+ JOIN conversation_input_receipts r ON r.turn_id=t.id AND r.provider_turn_id=t.provider_turn_id
+ WHERE o.root=sqlc.arg(root) AND o.executor='engine' AND w.id=sqlc.arg(request_id)
+  AND w.operation='spawn' AND w.target_mode='chat' AND w.phase='finished' AND w.outcome='interrupted'
+);

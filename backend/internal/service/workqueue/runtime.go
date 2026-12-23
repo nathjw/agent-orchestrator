@@ -149,7 +149,7 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
-	return r.launch(ctx, i, false)
+	return r.launch(ctx, i, i.Settings.WorkflowRef != "")
 }
 
 // Provision records the same assignment and binds the lead without sending it.
@@ -157,6 +157,21 @@ func (r SessionRuntime) Provision(ctx context.Context, i domain.WorkQueueItem) (
 	return r.launch(ctx, i, true)
 }
 func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, deferred bool) (domain.CoordinationWork, error) {
+	if i.Settings.WorkflowRef != "" {
+		store, ok := r.Store.(interface {
+			WorkflowGraph(context.Context, string) (string, error)
+		})
+		if !ok {
+			return domain.CoordinationWork{}, domain.ErrWorkQueueConflict
+		}
+		raw, err := store.WorkflowGraph(ctx, i.Settings.WorkflowSnapshot)
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
+		if _, err = workflow.PinnedImplementation(raw, i.Settings.WorkflowSnapshot, i.Settings.WorkflowRef, true, i.Settings.AutoMerge); err != nil {
+			return domain.CoordinationWork{}, err
+		}
+	}
 	if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
 		return domain.CoordinationWork{}, err
 	} else if held {
@@ -174,6 +189,11 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 		var input coordination.Input
 		if saved.CallerSessionID != i.OrchestratorID || saved.Operation != "spawn" || json.Unmarshal([]byte(saved.PayloadJSON), &input) != nil || input.NotificationPolicy != "on-completion" || input.Spawn == nil || input.Spawn.ProjectID != i.ProjectID || input.Spawn.QueueGroupID != i.TaskGroupID {
 			return saved, fmt.Errorf("saved queue launch does not belong to this orchestrator/project or group")
+		}
+		if deferred && saved.Phase == "pending" && saved.TargetSessionID == "" {
+			if err := r.Coordination.ProvisionLead(ctx, i.ID); err != nil {
+				return saved, err
+			}
 		}
 		return saved, nil
 	}
@@ -203,7 +223,11 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 	if deferred {
 		submit = r.Coordination.Provision
 	}
-	return submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{UseMemories: &settings.UseMemories, Review: settings.Review, RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), QueueGroupID: i.TaskGroupID, MaxCostUSD: settings.MaxCostUSD,
+	workflowItem := ""
+	if settings.WorkflowRef != "" {
+		workflowItem = i.ID
+	}
+	return submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{WorkflowRef: settings.WorkflowRef, WorkflowSnapshot: settings.WorkflowSnapshot, WorkflowItem: workflowItem, UseMemories: &settings.UseMemories, Review: settings.Review, RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), QueueGroupID: i.TaskGroupID, MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -838,6 +862,9 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 // Merge applies the item's explicit permission through the ordinary guarded PR
 // service. Completion remains a separate read of provider-confirmed facts.
 func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	if i.Settings.WorkflowRef != "" {
+		return domain.ErrWorkQueueConflict
+	}
 	if !i.Settings.AutoMerge || !i.Settings.TaskType.Eligibility().AutoMerge {
 		return nil
 	}

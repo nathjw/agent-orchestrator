@@ -51,6 +51,43 @@ func TestTaskAutoMergePolicyPersistsAndFencesStaleObservations(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestTaskAutoMergeRevocationSurvivesBriefContention(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "merge")
+	rec := sampleRecord("merge")
+	rec.AutoMergeEnabled = true
+	lead, err := s.CreateSession(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := s.TaskAutoMerge(t.Context(), lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdTaskWriterBriefly(t, s, lead.ID)
+	off, err := s.SetTaskAutoMerge(t.Context(), lead.ID, false, policy.Revision)
+	if err != nil || off.Enabled {
+		t.Fatal("revocation timed out", err)
+	}
+}
+
+// Hold the writer longer than a background budget scan's per-task slice.
+// No durable operation owns this task.
+func holdTaskWriterBriefly(t *testing.T, s *sqlite.Store, id domain.SessionID) {
+	t.Helper()
+	_, release, err := s.AcquireTaskMutation(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(150*time.Millisecond, release)
+	t.Cleanup(func() {
+		if timer.Stop() {
+			release()
+		}
+	})
+}
+
 func TestTaskAutoMergeCreationAndQueueOwnership(t *testing.T) {
 	s, p := queueFixture(t)
 	rec := sampleRecord(string(p))

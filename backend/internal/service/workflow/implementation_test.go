@@ -390,7 +390,7 @@ type leadReceiver struct {
 	onInput func()
 }
 
-func (l *leadReceiver) SendSemantic(_ context.Context, _ domain.SessionID, brief, key string) error {
+func (l *leadReceiver) SendWorkflowBrief(_ context.Context, _ domain.SessionID, brief, key string) error {
 	if brief != "test" || key == "" {
 		return ErrStale
 	}

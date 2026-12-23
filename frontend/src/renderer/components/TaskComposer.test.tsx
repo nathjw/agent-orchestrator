@@ -2832,12 +2832,29 @@ describe("Chat launch permission discovery recovery", () => {
 });
 
 describe("saved workflow creation", () => {
- const types = ["implementation","planning","pr_review"].map(type=>({type,eligibility:{autoMerge:type==="implementation",requestedPrReview:type==="pr_review"}}));
+ const types = ["implementation","planning","pr_review"].map(type=>({type,workflowRefs:type==="implementation"?["ao.implementation@1"]:[],eligibility:{autoMerge:type==="implementation",requestedPrReview:type==="pr_review"}}));
  function setupTypes(catalogue = types) {
   const previous=h.get.getMockImplementation();
   h.get.mockImplementation(async(path:string,...args:unknown[])=>path==="/api/v1/task-types"?{data:{types:catalogue}}:previous?.(path,...args));
   h.post.mockResolvedValue({data:{workerId:"created"}});
  }
+ it("pins the opted-in revision on project launch and replay without changing merge consent",async()=>{
+  setupTypes();
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  render(<Wrap><Launcher/></Wrap>);
+  act(()=>task.autoMerge!.onChange(true));
+  act(()=>task.workflowControl!.onChange({workflowRef:"ao.implementation@1"}));
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  const saved=task.launchSnapshot();
+  await act(async()=>{await task.launch("Implement");});
+  expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",autoMerge:true});
+  act(()=>task.workflowControl!.onChange({workflowRef:undefined}));
+  await act(async()=>{await task.launch("Default");});
+  expect(delegated().at(-1)).not.toHaveProperty("workflowRef");
+  await act(async()=>{await task.launch("Retry",{replay:saved});});
+  expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",autoMerge:true});
+ });
  it("blocks a PR Review draft with a target when the host omits PR Review",async()=>{
   setupTypes(types.filter(option=>option.type!=="pr_review"));
   let task!:ReturnType<typeof useTaskLaunch>;

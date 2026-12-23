@@ -93,6 +93,20 @@ func (s *Store) ParkQueuedLead(ctx context.Context, id domain.SessionID, request
 		if err := updateSessionRow(ctx, q, rec); err != nil {
 			return err
 		}
+		// A group stop consumes the never-started assignment. Keep its
+		// workspace and monitor future work only after explicit resume.
+		if rec.WorkflowRef != "" {
+			if _, err := q.TakeWorkflowChatOpening(ctx, string(id)); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			n, err := q.ParkQueuedWorkflow(ctx, string(id))
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return domain.ErrSessionChanged
+			}
+		}
 		n, err := q.CommitClientRequestSession(ctx, id)
 		if err == nil && n != 1 {
 			return domain.ErrSessionChanged
@@ -224,6 +238,9 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 			}
 		}
 		return domain.SessionRecord{}, false, fmt.Errorf("insert session %s: %w", rec.ID, err)
+	}
+	if err := selectWorkflow(ctx, q, rec, false); err != nil {
+		return domain.SessionRecord{}, false, err
 	}
 	if err := initialTaskGroup(ctx, q, rec.ID, rec); err != nil {
 		return domain.SessionRecord{}, false, err
@@ -460,6 +477,9 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 			return false, fmt.Errorf("promote task preparation %s: %w", id, err)
 		}
 		if rows > 0 {
+			if err := selectWorkflow(ctx, q, rec, false); err != nil {
+				return false, err
+			}
 			if err := initialTaskGroup(ctx, q, id, rec); err != nil {
 				return false, err
 			}
@@ -1505,6 +1525,7 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
 		UseMemories:                 row.UseMemories,
+		WorkflowRef:                 row.WorkflowRef,
 		TaskType:                    domain.TaskType(row.TaskType),
 		TaskLifecycle:               domain.TaskLifecycle(row.TaskLifecycle),
 		TaskCostLimitReached:        row.TaskCostLimitReached != 0,

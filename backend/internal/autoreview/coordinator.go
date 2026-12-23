@@ -87,12 +87,13 @@ func New(store Store, reviews Trigger, cfg Config) *Coordinator {
 
 // Snapshot contains the actual clock sample and the exact reads used by legacy.
 type Snapshot struct {
-	Worker   domain.SessionID
-	Harness  domain.ReviewerHarness
-	PRs      []domain.PullRequest
-	Runs     []domain.ReviewRun
-	Decision ReviewDecision
-	Now, Due time.Time
+	WorkflowRef string
+	Worker      domain.SessionID
+	Harness     domain.ReviewerHarness
+	PRs         []domain.PullRequest
+	Runs        []domain.ReviewRun
+	Decision    ReviewDecision
+	Now, Due    time.Time
 }
 
 func (c *Coordinator) Collect(ctx context.Context, id domain.SessionID) (s Snapshot, err error) {
@@ -105,6 +106,7 @@ func (c *Coordinator) Collect(ctx context.Context, id domain.SessionID) (s Snaps
 		}
 		return s, err
 	}
+	s.WorkflowRef = session.WorkflowRef
 	s.Now = c.clock()
 	if !session.Activity.LastActivityAt.IsZero() {
 		s.Due = session.Activity.LastActivityAt.Add(c.idleThreshold)
@@ -206,6 +208,9 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	s, err := c.Collect(ctx, id)
 	if err != nil {
 		return Result{}, err
+	}
+	if s.WorkflowRef != "" {
+		return Result{Reason: "workflow_owned"}, nil
 	}
 	decision, prs, harness := s.Decision, s.PRs, s.Harness
 	f := s.ReviewEvidence(nil, false)[0]
