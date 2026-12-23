@@ -224,16 +224,18 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 // Settle the reservation in the same transaction that records a terminal
 // panel failure. A retry has no failure path yet, and an ambiguous request
 // has no settled reply. Neither is proof that the pass has ended.
-func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, before, after flow.RunState) error {
-	for path, e := range before.Pending {
-		if after.Failures[path] == "" || after.Replies[e.Key].Key != e.Key || (e.Session != "fresh" && e.Name != "ao.submitReview") {
+func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, before flow.RunState, d flow.Decision) error {
+	for _, failure := range d.HandlerFailures {
+		// Local transforms and joins have no command. A timed-out external
+		// request still needs reconciliation unless its reply is durable.
+		if e, ok := before.Pending[failure.Path]; ok && (d.State.Replies[e.Key].Key != e.Key || (e.Session != "fresh" && e.Name != "ao.submitReview")) {
 			continue
 		}
-		target := before.Facts[e.Occurrence]
+		target := d.State.Facts[failure.Occurrence]
 		if target.Name != "ao.reviewTarget" {
 			continue
 		}
-		for key, reply := range before.Replies {
+		for key, reply := range d.State.Replies {
 			pass, ok := reply.Result.(flow.Ref)
 			if !ok || pass.Kind != "ReviewPass" || pass.ID != core.WorkflowPrefix+key {
 				continue
@@ -246,7 +248,7 @@ func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRu
 			if err != nil {
 				return err
 			}
-			if cmd.RunID != r.ID || cmd.Status != "settled" || cmd.Superseded || reserve.Name != "ao.reserveReview" || reserve.Occurrence != e.Occurrence {
+			if cmd.RunID != r.ID || cmd.Status != "settled" || cmd.Superseded || reserve.Name != "ao.reserveReview" || reserve.Occurrence != failure.Occurrence {
 				continue
 			}
 			run, err := q.GetReviewRun(ctx, pass.ID)

@@ -314,8 +314,8 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	if next.Sequence != in.Sequence && in.Stop == "" {
 		return fmt.Errorf("invalid observation: %v", d.Waits)
 	}
-	if len(next.Failures) != 0 {
-		if err := failUnpublishedPanels(ctx, q, r, s, next); err != nil {
+	if len(d.HandlerFailures) != 0 {
+		if err := failUnpublishedPanels(ctx, q, r, s, d); err != nil {
 			return err
 		}
 	}

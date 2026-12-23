@@ -33,6 +33,9 @@ type Action struct {
 	Final                                                                 bool
 }
 type Role struct {
+	Owner                                                         string `json:",omitempty"`
+	output                                                        *schema
+	review                                                        bool
 	Profile                                                       string `json:",omitempty"`
 	Bindings                                                      map[string]string
 	Version                                                       int
@@ -151,14 +154,17 @@ func (r Registry) schemas() (scope, *schemas) {
 }
 
 func modelSafe(t *schema) bool {
+	return readerSafe(t, false)
+}
+func readerSafe(t *schema, input bool) bool {
 	if t.elem != nil {
-		return modelSafe(t.elem)
+		return readerSafe(t.elem, input)
 	}
 	if t.kind != "record" {
-		return slices.Contains([]string{"Artifact", "Bool", "Int", "Text"}, t.kind)
+		return input && (t.kind == "Head" || t.kind == "Snapshot") || slices.Contains([]string{"Artifact", "Bool", "Int", "Text"}, t.kind)
 	}
 	for _, v := range t.fields {
-		if !modelSafe(v) {
+		if !readerSafe(v, input) {
 			return false
 		}
 	}

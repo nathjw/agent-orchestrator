@@ -37,10 +37,14 @@ func must(t *testing.T, err error) {
 }
 func (h *harness) restart() {
 	h.Helper()
+	// Clone the migrated template only for a new fixture. Restarts must
+	// reopen the same database through the production recovery path.
+	open := sqlitetest.Open
 	if h.Coordinator != nil {
 		must(h.T, h.Store.Close())
+		open = sqlite.Open
 	}
-	db, err := sqlite.Open(h.dir)
+	db, err := open(h.dir)
 	must(h.T, err)
 	h.Coordinator = &Coordinator{Store: db, Clock: func() time.Time { return h.now }, Human: func(context.Context, Run) (string, error) { return "operator", nil }}
 }
@@ -946,6 +950,13 @@ func TestRecoveryInspectionCannotAdmitCompletion(t *testing.T) {
 
 func panelPlan(t *testing.T, reg flow.Registry) flow.Plan {
 	t.Helper()
+	plan, err := flow.Compile("team.implementation@1", panelSources(t), reg)
+	must(t, err)
+	return plan
+}
+
+func panelSources(t *testing.T) map[string]string {
+	t.Helper()
 	const custom = "team.implementation@1"
 	read := func(file string) string {
 		data, err := os.ReadFile("../../workflow/testdata/" + file + ".yaml")
@@ -956,7 +967,5 @@ func panelPlan(t *testing.T, reg flow.Registry) flow.Plan {
 	_, suffix, _ := strings.Cut(flow.Implementation, "  - id: ci")
 	handler := strings.ReplaceAll(strings.TrimSpace(read("replacement")), "\n", "\n    ")
 	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
-	plan, err := flow.Compile(custom, map[string]string{custom: source, "team.review-panel@1": read("panel")}, reg)
-	must(t, err)
-	return plan
+	return map[string]string{custom: source, "team.review-panel@1": read("panel")}
 }

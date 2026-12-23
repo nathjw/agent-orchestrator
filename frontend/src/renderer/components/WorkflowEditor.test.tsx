@@ -56,3 +56,32 @@ it("continues editing the reference returned by a direct YAML save without previ
 	await user.click(save);
 	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject(saved);
 });
+
+it("builds a local reader in rows and sends the selected contract in the workflow source", async () => {
+	const user = await openDraft();
+	await user.click(screen.getByRole("button", { name: "New" }));
+	await user.click(screen.getByText("Custom fresh roles"));
+	fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "architect" } });
+	await user.click(screen.getByRole("button", { name: "Add fresh role" }));
+	fireEvent.change(screen.getByLabelText("instructions"), { target: { value: "Assess the architecture." } });
+	fireEvent.change(screen.getByLabelText("returns"), { target: { value: "Assessment" } });
+	await user.selectOptions(screen.getByLabelText("Add step"), "Agent");
+	fireEvent.change(screen.getByLabelText("agent"), { target: { value: "architect" } });
+	host.POST.mockRejectedValue(new Error("$.roles.architect.returns: unknown type Assessment"));
+	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
+	await screen.findByText("$.roles.architect.returns: unknown type Assessment");
+	const body = host.POST.mock.calls[0][1].body;
+	const doc = JSON.parse(body.definition.source);
+	expect(doc.roles.architect).toMatchObject({
+		instructions: "Assess the architecture.",
+		inputs: { prompt: "Text", files: "Artifact[]" },
+		returns: "Assessment",
+	});
+	expect(doc.steps[0]).toMatchObject({
+		agent: "architect",
+		session: "fresh",
+		with: { prompt: "$in.prompt", files: "$in.files" },
+		returns: "Assessment",
+	});
+	expect(screen.getByRole("button", { name: "Publish" })).toHaveProperty("disabled", true);
+});

@@ -95,7 +95,9 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
-		"clean", "objections", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
+		"clean", "objections", "performance", "performance altered", "performance stale", "performance overflow",
+		"performance end rejected", "performance end insufficient", "performance end exhausted",
+		"replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
 		"policy before reservation", "policy after reservation",
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
@@ -106,7 +108,10 @@ func TestImplementationPanel(t *testing.T) {
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
 		t.Run(scenario, func(t *testing.T) {
-			queued := scenario == "retarget" || strings.HasSuffix(scenario, " exhausted")
+			performance := strings.HasPrefix(scenario, "performance")
+			outcome, terminal := strings.CutPrefix(scenario, "performance end ")
+			replaced := scenario == "performance stale" || scenario == "replaced"
+			queued := scenario == "retarget" || !terminal && strings.HasSuffix(scenario, " exhausted")
 			h := fixture(t, implementation, queued)
 			h.now = h.now.Add(2 * time.Minute)
 			_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
@@ -164,7 +169,11 @@ func TestImplementationPanel(t *testing.T) {
 					if scenario == "wrong attempt" {
 						e.Attempt++
 					}
-					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, flow.Record{"approved": len(changes) == 0, "requiredChanges": changes, "suggestions": suggestions, "summary": e.Name}}, nil
+					summary := e.Name
+					if scenario == "performance overflow" && e.Name == "performance-reviewer" {
+						summary = strings.Repeat("x", 140<<10)
+					}
+					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, flow.Record{"approved": len(changes) == 0, "requiredChanges": changes, "suggestions": suggestions, "summary": summary}}, nil
 				}}
 			var recovered ReaderReceipt
 			panel.LookupReader = func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
@@ -199,6 +208,26 @@ func TestImplementationPanel(t *testing.T) {
 				reg.Roles[role] = v
 			}
 			h.launch.Plan = panelPlan(t, reg)
+			if performance {
+				src := performancePanel(t)
+				if terminal {
+					const id = "team.review-panel@1"
+					src[id] = strings.Replace(src[id], "end: {report: $combined}", "end: "+outcome, 1)
+				}
+				if scenario == "performance overflow" {
+					const caller = "team.implementation@1"
+					src[caller] = strings.Replace(src[caller], "      - action: ao.submitReview", `      - id: oversized
+        transform: {a: $panel.report, b: $panel.report}
+      - action: ao.submitReview`, 1)
+				}
+				if scenario == "performance altered" {
+					const id = "team.review-panel@1"
+					src[id] = strings.Replace(src[id], `{all: "$reviews[].approved"}`, "false", 1)
+				}
+				h.launch.Plan, err = flow.Compile("team.implementation@1", src, reg)
+				must(t, err)
+				panel.Roles = h.launch.Plan.PanelRoles()
+			}
 			spec := h.pin("specification")
 			h.launch.Pins = []Pin{spec}
 			h.launch.Inputs["plan"] = spec.Ref()
@@ -223,6 +252,16 @@ func TestImplementationPanel(t *testing.T) {
 			must(t, err)
 			for _, id := range []string{"intent", "spec", "security"} {
 				panel.Roster.Reviewers = append(panel.Roster.Reviewers, domain.TaskReviewer{ID: id, Harness: domain.ReviewerClaudeCode})
+			}
+			if performance {
+				if panel.valid(a.Plan) {
+					t.Fatal("accepted missing reviewer")
+				}
+				panel.Roster.Reviewers = append(panel.Roster.Reviewers, domain.TaskReviewer{ID: "performance", Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "wrong"}})
+				if panel.valid(a.Plan) {
+					t.Fatal("unapproved reviewer")
+				}
+				panel.Roster.Reviewers[4].AgentConfig.Model = "performance-model"
 			}
 			_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, panel.Roster)
 			must(t, err)
@@ -384,11 +423,15 @@ func TestImplementationPanel(t *testing.T) {
 			retireAtReservation := scenario == "retired before reservation" || scenario == "retired after reservation"
 			refreshPolicy := scenario == "policy before reservation" || scenario == "policy after reservation"
 			reserved := scenario == "retired after reservation" || scenario == "policy after reservation"
-			for i, k := range []int{3, 1, 0, 2} {
+			order := []int{3, 1, 0, 2}
+			if performance {
+				order = []int{3, 1, 0, 2, 4}
+			}
+			for i, k := range order {
 				if pub.writes != 0 {
 					t.Fatal("partial publication")
 				}
-				if i == 3 && (scenario == "replaced" || retireAtReservation || refreshPolicy) {
+				if i == len(order)-1 && (replaced || retireAtReservation || refreshPolicy) {
 					claim := pending[k]
 					var pass string
 					if retireAtReservation || refreshPolicy {
@@ -472,7 +515,24 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				must(t, h.perform(h.ctx, pending[k], a))
 			}
-			if scenario == "replaced" || retireAtReservation {
+			if terminal || scenario == "performance overflow" {
+				h.restart()
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				state := h.view().State
+				for _, reason := range state.Failures {
+					if terminal && reason != outcome {
+						t.Fatalf("expected %s, got %s", outcome, reason)
+					}
+				}
+				if len(state.Failures) != 1 || len(runs) != 1 || runs[0].Status != domain.ReviewRunFailed || pub.writes != 0 || len(state.Pending) != 0 {
+					t.Fatalf("failures %v, passes %+v, writes %d", state.Failures, runs, pub.writes)
+				}
+				_, err = h.Replay(h.ctx, h.id)
+				must(t, err)
+				return
+			}
+			if replaced || retireAtReservation {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				must(t, a.Review.RetireWorkflowPass(h.ctx, h.id.Root, runs[0].ID))
@@ -482,7 +542,7 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal(next.Decision)
 				}
 			}
-			if scenario == "replaced" || retireAtReservation || scenario == "wrong attempt" {
+			if replaced || retireAtReservation || scenario == "wrong attempt" {
 				if pub.writes != 0 || len(h.view().State.Pending) != 0 {
 					t.Fatal("stale report advanced")
 				}
@@ -499,6 +559,14 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				if queued {
 					target.checkReplacement(h, a, pr)
+				}
+				return
+			}
+			if scenario == "performance altered" {
+				ok, err := h.DispatchOne(h.ctx, h.id, a)
+				must(t, err)
+				if !ok || pub.writes != 0 || len(h.view().State.Failures) == 0 {
+					t.Fatal("accepted altered verdict")
 				}
 				return
 			}
@@ -526,6 +594,18 @@ func TestImplementationPanel(t *testing.T) {
 			must(t, err)
 			if !ok || run.GithubReviewID != "42" || run.Status != domain.ReviewRunComplete {
 				t.Fatalf("missing receipt %+v", run)
+			}
+			if performance {
+				var aggregate struct{ Reports []struct{ Summary string } }
+				must(t, json.Unmarshal([]byte(run.Body), &aggregate))
+				if len(aggregate.Reports) != 5 {
+					t.Fatal(aggregate)
+				}
+				for i, report := range aggregate.Reports {
+					if report.Summary != panel.Roles[i] {
+						t.Fatal("review order changed", aggregate)
+					}
+				}
 			}
 			if (scenario != "objections") != (run.Verdict == domain.VerdictApproved) {
 				t.Fatal(run.Verdict)

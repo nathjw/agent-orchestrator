@@ -34,6 +34,8 @@ For the examples, publish `team.specification@1` before **Design first**. Publis
 
 Choose **Planning** for `ao.planning@1`, the standalone specification or `team.research@1`. Attach UTF-8 documents for research. Research readers need no Git source. The Planning lead supports the existing output choices. A finite document workflow presents its file for acceptance. Accepting a presented result and **Switch to Implementation** remain separate manual actions. Standalone PR Review remains disabled.
 
+See [Define a fresh reader](workflow-roles.md) for a copyable architecture assessor, a reusable caller and a fifth panel reviewer.
+
 Use **Validate and preview** to check reader availability. Fresh roles support tool-free Claude Code on Linux or a trusted loopback service. Fresh roles and the alternate panel require [host configuration and verification](../backend/internal/service/workflow/live.md#reader-profiles-and-review-permissions).
 
 For a project task from the CLI, substitute your project and brief.

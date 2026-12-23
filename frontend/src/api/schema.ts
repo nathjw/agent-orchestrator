@@ -10996,9 +10996,19 @@ export interface components {
             definition: components["schemas"]["WorkflowDefinition"];
             digest?: string;
             maxTurns: number;
+            panelRoles?: string[];
             reactive: boolean;
+            readerContracts?: components["schemas"]["WorkflowReaderContract"][];
             readers?: components["schemas"]["WorkflowPreset"][];
             width: number;
+        };
+        WorkflowReaderContract: {
+            inputs: {
+                [key: string]: string;
+            } | null;
+            output: string;
+            returns: string;
+            role: string;
         };
         WorkflowReaderUsage: {
             costUSD?: null | number;

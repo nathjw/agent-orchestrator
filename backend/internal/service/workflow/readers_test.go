@@ -145,7 +145,7 @@ func TestWorkflowDecisionAfterRestart(t *testing.T) {
 
 func TestWorkflowRestrictedSubmission(t *testing.T) {
 	e := flow.Effect{Name: "general-reviewer", Session: "fresh", Attempt: 1}
-	role := flow.SimulationRegistry().Roles[e.Name]
+	role := panelPlan(t, flow.SimulationRegistry()).Role(e.Name)
 	if _, err := readerPort(role); err == nil {
 		t.Fatal("simulation profile enabled")
 	}

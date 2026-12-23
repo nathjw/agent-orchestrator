@@ -172,11 +172,7 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 	}
 	pub := publicationTarget{h.GitHub, login, a}
 	panel := &Panel{Roster: roster, Materials: pub.materials, Publisher: pub}
-	for _, reader := range a.Plan.Readers() {
-		if a.Plan.Role(reader.Role).Result == "ReviewResult" {
-			panel.Roles = append(panel.Roles, reader.Role)
-		}
-	}
+	panel.Roles = a.Plan.PanelRoles()
 	receipt := func(pass string, e flow.Effect, out Result) (ReaderReceipt, error) {
 		if out.Failure != "" {
 			return ReaderReceipt{}, &readerFailure{out}

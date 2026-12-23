@@ -19,6 +19,7 @@ type Snapshot struct {
 	Registry Registry
 }
 type Plan struct {
+	panel       []string
 	root        *program
 	facts       scope
 	snapshot    Snapshot
@@ -42,6 +43,7 @@ func (p Plan) GuardedSignal() (name, result string) {
 }
 
 type program struct {
+	leadInputs               bindings
 	inputs, outputs, signals scope
 	handlers                 []handler
 	steps                    []*node
@@ -53,7 +55,7 @@ type handler struct {
 }
 type node struct {
 	id, kind, name, prompt, session, resource, outcome string
-	steady, final                                      bool
+	steady, final, review                              bool
 	result                                             *schema
 	inputs, next                                       bindings
 	expr                                               *expression
@@ -64,6 +66,7 @@ type node struct {
 }
 
 type compiler struct {
+	panel       []string
 	catalogue   map[string]string
 	needsSource bool
 	Snapshot
@@ -112,7 +115,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 			return plan, fmt.Errorf("signals.%s: missing or incompatible offer", k)
 		}
 	}
-	return Plan{root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
+	return Plan{panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
 }
 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
@@ -120,7 +123,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	if err != nil {
 		panic(Diagnostic{id, "$", 0, err.Error()})
 	}
-	d.closed("$", d.Fields, "apiVersion id types validate inputs outputs signals watch steps")
+	d.closed("$", d.Fields, "apiVersion id types validate roles inputs outputs signals watch steps")
 	if d.Fields["apiVersion"] != "ao/v1" {
 		d.fail("$.apiVersion", "expected ao/v1")
 	}
@@ -135,6 +138,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		d.fail("$", "canonical source too large")
 	}
 	s := d.types(c.base)
+	c.declareReaders(s, id)
 	fn := &program{inputs: s.fields("$.inputs", d.Fields["inputs"], 0), outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
 	if v, ok := d.Fields["signals"]; ok {
 		fn.signals = s.fields("$.signals", v, 0)
@@ -171,11 +175,27 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 			h.event = event
 			h.underWatch = true
 			steps, _ := h.sequence(p+".steps", m["steps"], local)
+			if event == "ao.reviewTarget" && len(c.panel) > 0 {
+				if err := reviewEffects(steps); err != nil {
+					d.fail(p+".steps", err.Error())
+				}
+			}
 			fn.handlers = append(fn.handlers, handler{name, event, steps})
 		}
 	}
 	var terminal bool
 	fn.steps, terminal = b.sequence("$.steps", d.Fields["steps"], env)
+	// The handler and lead can now be compared within the same invocation.
+	for i, h := range fn.handlers {
+		if h.event != "ao.reviewTarget" {
+			continue
+		}
+		for j, n := range h.steps {
+			if n.kind == "call" {
+				b.checkPanelInputs(fmt.Sprintf("$.watch.%d.steps.%d", i, j), n)
+			}
+		}
+	}
 	if !terminal {
 		d.fail("$.steps", "missing terminal path")
 	}
@@ -213,7 +233,7 @@ func (b block) sequence(p string, v any, env scope) ([]*node, bool) {
 }
 
 var fieldsByKind = map[string]string{
-	"agent": "id session prompt with returns", "action": "id with", "call": "id with forward",
+	"agent": "id session prompt with returns", "action": "id with", "call": "id with forward roster",
 	"parallel": "id join", "transform": "id", "if": "then else", "human": "id with choices requireNotes",
 	"repeat": "initial steps next", "wait": "id", "emit": "value", "end": "",
 }
@@ -251,17 +271,30 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	switch n.kind {
 	case "agent":
 		role := b.Registry.Roles[n.name]
+		contract := b.contracts
+		if role.Owner != "" {
+			if role.Owner != b.Fields["id"] {
+				b.fail(path, "role belongs to another workflow, call its revision instead")
+			}
+			contract = b.schemas
+		}
 		n.session, _ = m["session"].(string)
 		n.prompt, _ = m["prompt"].(string)
 		if role.Version != 1 || role.Model == "" || role.Harness == "" || n.session != role.Session || strings.TrimSpace(n.prompt) == "" {
 			b.fail(path, "invalid role, session or prompt")
 		}
 		n.result = b.resolve(p+".returns", m["returns"], 0)
-		if !b.contracts.resolve(path, role.Result, 0).same(n.result) {
+		role.output = contract.resolve(path, role.Result, 0)
+		if !role.output.same(n.result) {
 			b.fail(p+".returns", "role contract mismatch")
 		}
 		switch n.session {
 		case "fresh":
+			// Structural aliases share the host review constraint. A local
+			// record name alone does not opt into review validation.
+			role.review = role.output.same(b.contracts.known["ReviewResult"])
+			n.review = role.review
+			b.Registry.Roles[n.name] = role
 			if !role.Isolated || role.Tools != "read-only" || role.Context != "selected" || !modelSafe(n.result) {
 				b.fail(path, "unsafe reader or result")
 			}
@@ -274,7 +307,10 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		default:
 			b.fail(path, "unsupported session")
 		}
-		n.inputs = b.bind(p+".with", m["with"], env, b.contracts.fields(path, role.Inputs, 0))
+		n.inputs = b.bind(p+".with", m["with"], env, contract.fields(path, role.Inputs, 0))
+		if n.session == "lead" {
+			b.fn.leadInputs = n.inputs
+		}
 		for _, k := range keys(role.Bindings) {
 			if e := n.inputs[k]; e == nil || strings.Join(e.path, ".") != role.Bindings[k] {
 				b.fail(p+".with."+k, "outside role context")
@@ -318,6 +354,11 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		n.child = b.compile(n.name, b.weight, b.parallel, b.underWatch)
 		n.inputs = b.bind(p+".with", m["with"], env, n.child.inputs)
 		n.result = record(n.child.outputs)
+		if b.event == "ao.reviewTarget" {
+			b.checkPanel(p, n, m)
+		} else if _, ok := m["roster"]; ok {
+			b.fail(p+".roster", "only review target calls have a roster")
+		}
 		if f, ok := m["forward"]; ok {
 			n.forward = b.names(p+".forward", f)
 			for _, k := range n.forward {
@@ -351,6 +392,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	case "transform":
 		n.inputs = b.bind(path, value, env, nil)
 		n.result = record(n.inputs.shape())
+		n.result.projections = n.inputs
 	case "if":
 		n.expr = b.expr(path, value, env)
 		if !boolType.same(n.expr.typ) {

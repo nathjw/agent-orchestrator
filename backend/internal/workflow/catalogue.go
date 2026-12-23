@@ -33,17 +33,25 @@ type Definition struct {
 	TaskType  string   `json:"taskType,omitempty"`
 	Presets   []Preset `json:"presets,omitempty"`
 }
+type ReaderContract struct {
+	Role    string            `json:"role"`
+	Inputs  map[string]string `json:"inputs"`
+	Returns string            `json:"returns"`
+	Output  string            `json:"output"`
+}
 type Preview struct {
-	Definition Definition `json:"definition"`
-	Digest     string     `json:"digest,omitempty"`
-	Calls      []string   `json:"calls,omitempty"`
-	Actions    []string   `json:"actions,omitempty"`
-	Bindings   []string   `json:"bindings,omitempty"`
-	Readers    []Preset   `json:"readers,omitempty"`
-	Changes    []string   `json:"changes,omitempty"`
-	MaxTurns   int        `json:"maxTurns"`
-	Width      int        `json:"width"`
-	Reactive   bool       `json:"reactive"`
+	ReaderContracts []ReaderContract `json:"readerContracts,omitempty"`
+	PanelRoles      []string         `json:"panelRoles,omitempty"`
+	Definition      Definition       `json:"definition"`
+	Digest          string           `json:"digest,omitempty"`
+	Calls           []string         `json:"calls,omitempty"`
+	Actions         []string         `json:"actions,omitempty"`
+	Bindings        []string         `json:"bindings,omitempty"`
+	Readers         []Preset         `json:"readers,omitempty"`
+	Changes         []string         `json:"changes,omitempty"`
+	MaxTurns        int              `json:"maxTurns"`
+	Width           int              `json:"width"`
+	Reactive        bool             `json:"reactive"`
 }
 
 func template(path string) string {
@@ -95,7 +103,7 @@ func (p Plan) Planning() bool {
 	return p.root != nil && p.root.signals["planAccepted"] != nil && p.root.signals["planAccepted"].kind == "Acceptance"
 }
 func (p Plan) describe() Preview {
-	v := Preview{Digest: p.hash, Calls: keys(p.snapshot.Sources)}
+	v := Preview{PanelRoles: p.PanelRoles(), Digest: p.hash, Calls: keys(p.snapshot.Sources)}
 	seen := map[string]bool{}
 	var walk func([]*node, int, bool)
 	var visit func(*program, int, bool)
@@ -121,6 +129,15 @@ func (p Plan) describe() Preview {
 				v.Bindings = append(v.Bindings, fmt.Sprintf("%s · %s · %s → %s", x.name, role.Session, strings.Join(keys(x.inputs), ", "), role.Result))
 				if role.Session == "fresh" && !seen[x.name] {
 					v.Readers = append(v.Readers, Preset{x.name, role.Harness, role.Model, role.Effort, role.Instructions})
+					ports := map[string]string{}
+					for k, t := range role.Inputs {
+						if name, ok := t.(string); ok {
+							ports[k] = name
+						} else {
+							ports[k] = canonical(t)
+						}
+					}
+					v.ReaderContracts = append(v.ReaderContracts, ReaderContract{Role: x.name, Inputs: ports, Returns: role.Result, Output: role.OutputContract()})
 					seen[x.name] = true
 				}
 			case "action":
@@ -211,6 +228,12 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 		}
 		for _, name := range keys(declarations[id]) {
 			v := first.Role(name)
+			if v.Owner != "" {
+				if _, ok := overrides[name]; ok {
+					return Plan{}, fmt.Errorf("%s: edit roles.%s directly, remove preset override", id, name)
+				}
+				continue
+			}
 			p, ok := overrides[name]
 			if !ok {
 				p = Preset{name, v.Harness, v.Model, v.Effort, v.Instructions}

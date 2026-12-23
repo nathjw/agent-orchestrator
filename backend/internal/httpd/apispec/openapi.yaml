@@ -31445,8 +31445,16 @@ components:
           type: string
         maxTurns:
           type: integer
+        panelRoles:
+          items:
+            type: string
+          type: array
         reactive:
           type: boolean
+        readerContracts:
+          items:
+            $ref: '#/components/schemas/WorkflowReaderContract'
+          type: array
         readers:
           items:
             $ref: '#/components/schemas/WorkflowPreset'
@@ -31458,6 +31466,26 @@ components:
       - maxTurns
       - width
       - reactive
+      type: object
+    WorkflowReaderContract:
+      properties:
+        inputs:
+          additionalProperties:
+            type: string
+          type:
+          - object
+          - "null"
+        output:
+          type: string
+        returns:
+          type: string
+        role:
+          type: string
+      required:
+      - role
+      - inputs
+      - returns
+      - output
       type: object
     WorkflowReaderUsage:
       properties:
