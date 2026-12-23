@@ -597,9 +597,12 @@ func TestOpenedWatchRebuildsReaderInputs(t *testing.T) {
 }
 
 func TestOpenedWatchReaderReceiptFences(t *testing.T) {
-	for _, tc := range []string{"late", "unverified", "retry"} {
+	for _, tc := range []string{"late", "unverified", "retry", "timeout"} {
 		t.Run(tc, func(t *testing.T) {
 			x, draft := reviseDraft(t)
+			if tc == "timeout" {
+				x.expect(x.step(RecordedInput{Now: draft.Deadline}))
+			}
 			gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
 			response := reply(draft, ref("Artifact", "obsolete"))
 			switch tc {
@@ -628,6 +631,17 @@ func TestOpenedWatchReaderReceiptFences(t *testing.T) {
 			x.expect(d)
 			if x.s.Failures[draft.Path] == "" || len(x.s.Pending) != 0 {
 				t.Fatal("invalid receipt reused or reader reissued", x.s.Pending)
+			}
+			gate = x.expect(x.step(draftHead(x, "D")), specificationGate)[0]
+			writer := x.expect(x.send(x.gate(gate, "revise", "Y")), "specification-writer")[0]
+			if writer.Attempt != 1 || writer.Inputs["changes"] != "Y" || writer.Key == draft.Key {
+				t.Fatal("failure for X leaked into Y", writer)
+			}
+			x.expect(x.send(reply(writer, ref("Artifact", "draft-Y"))), specificationGate)
+			gate = x.expect(x.step(draftHead(x, "E")), specificationGate)[0]
+			x.expect(x.send(x.gate(gate, "revise", "X")))
+			if x.s.Failures[draft.Path] == "" {
+				t.Fatal("lost the failure for X")
 			}
 		})
 	}

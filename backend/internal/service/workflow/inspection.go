@@ -206,7 +206,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					}
 				}
 			}
-			if step.Status == "gate" && (!e.MatchesEvidence() || !state.GateSourceCurrent(e) || checkGateHeads(ctx, q, id, e) != nil) {
+			if step.Status == "gate" && (!e.MatchesEvidence() || !state.GateSourceCurrent(e) || checkPRHeads(ctx, q, id.Root, e.Subjects) != nil) {
 				step.Status = "stale"
 				out.Blockers = append(out.Blockers, "Gate evidence changed. Wait for updated evidence before deciding.")
 			}

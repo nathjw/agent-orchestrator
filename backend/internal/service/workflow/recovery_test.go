@@ -987,9 +987,13 @@ steps:
 `
 	spec, err := os.ReadFile("../../workflow/testdata/specification.yaml")
 	must(t, err)
-	p, err := flow.Compile(name, map[string]string{name: src, "team.specification@1": string(spec)}, flow.SimulationRegistry())
+	registry := flow.SimulationRegistry()
+	writer := registry.Roles["specification-writer"]
+	writer.Profile = "fixture"
+	registry.Roles["specification-writer"] = writer
+	p, err := flow.Compile(name, map[string]string{name: src, "team.specification@1": string(spec)}, registry)
 	must(t, err)
-	for _, tc := range []string{"closed", "revised"} {
+	for _, tc := range []string{"closed", "revised", "unsent", "before-reservation", "reserved"} {
 		t.Run(tc, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.launch.Plan = p
@@ -1007,8 +1011,66 @@ steps:
 			open("A")
 			h.write(h.claim("specification-writer"), "draft")
 			revise("X")
+			if tc == "unsent" || tc == "before-reservation" {
+				var claim Claim
+				if tc == "before-reservation" {
+					claim = h.claim("specification-writer")
+				}
+				h.observe(Observation{Source: "close", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, "url", "closed/A")}})
+				h.restart()
+				if tc == "before-reservation" {
+					adapter := Implementation{Coordinator: h.Coordinator, Run: h.id, Plan: p}
+					err := adapter.reserveCheckedReader(h.ctx, claim, "")
+					if !errors.Is(err, errReaderPreflight) {
+						t.Fatal("stale claim passed reservation", err)
+					}
+					must(t, h.finish(h.ctx, claim, readerReservationFailure(err)))
+				}
+				if _, ok, err := h.claimOne(); err != nil || ok {
+					t.Fatal("started a reader after closure", err)
+				}
+				if v := h.view(); len(v.Commands) != 0 || len(v.State.Pending) != 0 || v.State.Outcome != "" {
+					t.Fatal("unsent reader was not retired", len(v.Commands), v.State.Outcome)
+				}
+				open("B")
+				revise("X")
+				h.write(h.claim("specification-writer"), "draft X")
+				h.gate("approve")
+				_, err := h.Replay(h.ctx, h.id)
+				must(t, err)
+				return
+			}
 			x := h.claim("specification-writer")
-			if tc == "closed" {
+			if tc == "reserved" {
+				adapter := Implementation{Coordinator: h.Coordinator, Run: h.id, Plan: p}
+				must(t, adapter.reserveCheckedReader(h.ctx, x, ""))
+				h.observe(Observation{Source: "close", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, "url", "closed/A")}})
+				err := adapter.reserveCheckedReader(h.ctx, x, "")
+				if err == nil || !readerReservationFailure(err).Unknown {
+					t.Fatal("reserved exchange was treated as unsent", err)
+				}
+				cost := 0.25
+				out := adapter.acceptReader(h.ctx, x.Effect, "", readerReply{Payload: `{"content":"draft X"}`}, readerUsage{USD: &cost})
+				if out.Unknown || out.Failure != "" {
+					t.Fatal(out)
+				}
+				h.restart()
+				adapter.Coordinator = h.Coordinator
+				h.now = h.now.Add(lease + time.Second)
+				must(t, h.Reconcile(h.ctx, h.id, x.Effect.Key, &adapter))
+				v := h.view()
+				if len(v.Commands) != 0 || len(v.State.Pending) != 0 || v.State.Replies[x.Effect.Key].Key != x.Effect.Key {
+					t.Fatal("reserved reader failed to reconcile")
+				}
+				if err := h.Reconcile(h.ctx, h.id, x.Effect.Key, &adapter); !errors.Is(err, ErrStale) {
+					t.Fatal("repeated lookup accepted", err)
+				}
+				budget, err := h.Store.TaskCostLimit(h.ctx, h.id.Root)
+				must(t, err)
+				if budget.ReportedCostUSD != cost {
+					t.Fatal("unexpected charge", budget)
+				}
+			} else if tc == "closed" {
 				done := fact("taskCompleted", "Settlement", 1)
 				done.Subjects = append(done.Subjects, flow.HeadSubject(h.view().State.Subjects, "url", "closed/A"))
 				h.observe(done)

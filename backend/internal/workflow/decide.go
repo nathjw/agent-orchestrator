@@ -53,12 +53,19 @@ type Response struct {
 	Retryable bool // previous attempt conclusively failed before acceptance
 	Failure   string
 }
+
+// Journals with BindOpenedReaders alone tracked readers in watches.
+// Version 2 also covers opened waits and records dispatch evidence.
+const readerWaitVersion = 2
+
 type RecordedInput struct {
 	// Absent in the original v1 journal. Replay must preserve cycle-only
 	// opened waits and decision keys until the first upgraded observation.
 	PinOpenedHeads      bool
 	BindOpenedDecisions bool
 	BindOpenedReaders   bool
+	ReaderVersion       int
+	UnsentReaders       map[string]bool
 	Sequence, Now       int64
 	Stop, Hold          string
 	// A policy or admission change requires newly observed settlement evidence.
@@ -86,6 +93,7 @@ type Subscription struct {
 // unfinished work and must not change a completed cycle signal's identity.
 type openedBinding struct {
 	BoundWait bool
+	Draining  bool
 	WatchHead Subject
 }
 
@@ -113,6 +121,7 @@ type RunState struct {
 	// An abandoned reader can time out without a response. Keep its key
 	// fenced if a later decision returns to the same inputs.
 	ReaderTimeouts map[string]bool `json:",omitempty"`
+	RetiredReaders map[string]bool `json:",omitempty"`
 	Failures       map[string]string
 	Outcome        string
 	Outputs        Record
@@ -173,6 +182,7 @@ func (s RunState) clone() RunState {
 	s.WaitSubjects = maps.Clone(s.WaitSubjects)
 	s.OpenedBindings = maps.Clone(s.OpenedBindings)
 	s.ReaderTimeouts = maps.Clone(s.ReaderTimeouts)
+	s.RetiredReaders = maps.Clone(s.RetiredReaders)
 	s.Failures = maps.Clone(s.Failures)
 	return s
 }
@@ -189,6 +199,7 @@ type round struct {
 	pinOpenedHeads      bool
 	bindOpenedDecisions bool
 	bindOpenedReaders   bool
+	readerVersion       int
 	plan                Plan
 	queue               []candidate
 	reserved            map[string]bool
@@ -237,6 +248,7 @@ func (in RecordedInput) WithCurrentSemantics() RecordedInput {
 	in.PinOpenedHeads = true
 	in.BindOpenedDecisions = true
 	in.BindOpenedReaders = true
+	in.ReaderVersion = readerWaitVersion
 	return in
 }
 
@@ -251,7 +263,7 @@ func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 	r := round{
 		Decision: Decision{State: state}, plan: p, budget: 64,
 		pinOpenedHeads: in.PinOpenedHeads, bindOpenedDecisions: in.BindOpenedDecisions,
-		bindOpenedReaders: in.BindOpenedReaders,
+		bindOpenedReaders: in.BindOpenedReaders, readerVersion: in.ReaderVersion,
 	}
 	if in.RecheckOffer {
 		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
@@ -306,7 +318,7 @@ func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 		return r.Decision
 	}
 	if r.bindOpenedReaders {
-		r.drainOpenedReaders()
+		r.drainOpenedReaders(in.UnsentReaders)
 	}
 	// A failure can outlive its reservation. Index both after invalidation
 	// so only the current occurrence can block its enclosing invocation.
@@ -348,26 +360,35 @@ func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 // A new decision may skip the branch that issued a reader, or pause
 // before reaching it. Settle the old reservation independently. The reply
 // stays keyed by its original inputs and is validated only if used.
-func (r *round) drainOpenedReaders() {
+func (r *round) drainOpenedReaders(unsent map[string]bool) {
 	s := &r.State
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
 		if e.Session != "fresh" {
 			continue
 		}
-		head, current := r.openedHead(s.Facts[e.Occurrence])
-		if head.Version == 0 || current && s.OpenedBindings[path].WatchHead == head {
-			continue
+		if r.readerVersion >= readerWaitVersion {
+			if s.ReaderCurrent(e) {
+				continue
+			}
+		} else {
+			head, current := r.openedHead(s.Facts[e.Occurrence])
+			if head.Version == 0 || current && s.OpenedBindings[path].WatchHead == head {
+				continue
+			}
 		}
 		reply, received := s.Replies[e.Key]
-		if e.timedOut(s.Now, reply, received) {
+		if r.readerVersion >= readerWaitVersion && !received && unsent[e.Key] {
+			if s.RetiredReaders == nil {
+				s.RetiredReaders = map[string]bool{}
+			}
+			s.RetiredReaders[e.Key] = true
+			r.change(path, "retired_unsent", e.Key)
+		} else if e.timedOut(s.Now, reply, received) {
 			if received {
 				r.Late = append(r.Late, reply)
 			}
-			if s.ReaderTimeouts == nil {
-				s.ReaderTimeouts = map[string]bool{}
-			}
-			s.ReaderTimeouts[e.Key] = true
+			s.recordReaderTimeout(e.Key)
 			r.change(path, "timeout", e.Key)
 		} else if received {
 			r.change(path, "drained", e.Key)
@@ -376,10 +397,40 @@ func (r *round) drainOpenedReaders() {
 				s.OfferBarrier = s.Barrier
 			}
 		} else {
+			if r.readerVersion >= readerWaitVersion {
+				binding := s.OpenedBindings[path]
+				binding.Draining = true
+				s.bindOpened(path, binding)
+			}
 			continue
 		}
 		delete(s.Pending, path)
 	}
+}
+
+func (s *RunState) recordReaderTimeout(key string) {
+	if s.ReaderTimeouts == nil {
+		s.ReaderTimeouts = map[string]bool{}
+	}
+	s.ReaderTimeouts[key] = true
+}
+
+// ReaderCurrent controls new dispatch only. An exchange that may have
+// started can still deliver its receipt after the watch or wait moves on.
+func (s RunState) ReaderCurrent(e Effect) bool {
+	if e.Session != "fresh" {
+		return true
+	}
+	b := s.OpenedBindings[e.Path]
+	if b.Draining || !b.BoundWait && (hasCycle(s.WaitSubjects[e.Path]) || e.Occurrence == "" && hasCycle(e.Subjects)) {
+		return false
+	}
+	obs := s.Facts[e.Occurrence]
+	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
+		return true
+	}
+	head := s.Subjects["pr/"+obs.Check.PRURL]
+	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && b.WatchHead == head
 }
 
 func (e Effect) timedOut(now int64, reply Response, received bool) bool {
@@ -429,6 +480,9 @@ func (s RunState) hasOpenedHead(e Effect, bound bool) bool {
 func (s RunState) NeedsGateRefresh() bool {
 	for _, e := range s.Pending {
 		if e.Kind == "human" && !s.hasOpenedHead(e, true) {
+			return true
+		}
+		if !s.OpenedBindings[e.Path].Draining && !s.ReaderCurrent(e) {
 			return true
 		}
 	}

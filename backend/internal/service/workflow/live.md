@@ -261,6 +261,13 @@ unsent reader. If only the Auto Merge policy changed, AO can admit the
 unsent reader again under the updated policy. Once reserved, the exchange
 still requires evidence of its outcome even if the target or policy changes.
 
+Closing a watched PR retires unsent drafts. AO checks the tracked PR again
+before reserving the exchange. A reader that already started can still
+report its result and cost after closure or restart. At a refreshed gate,
+choosing **Revise** with different instructions can start a new paid turn.
+Matching instructions and inputs can reuse a verified draft. A timeout or
+exhausted retry for an earlier request stays attached to that request.
+
 The exchange timeout is five minutes or an earlier workflow deadline.
 Cancellation stops local work. It cannot undo provider acceptance.
 Without a complete trusted receipt, including a crash before the save,

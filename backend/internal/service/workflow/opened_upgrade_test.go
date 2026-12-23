@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -255,6 +256,125 @@ func TestLegacyOpenedWaitBinding(t *testing.T) {
 				}
 			}
 			_, err = h.Replay(h.ctx, h.id)
+			must(t, err)
+		})
+	}
+}
+
+func TestLegacyOpenedWaitReaderRestart(t *testing.T) {
+	const src = `apiVersion: ao/v1
+id: team.waited@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - {id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}
+  - {id: done, wait: ao.taskCompleted}
+  - end: {result: $done}
+`
+	spec, err := os.ReadFile("../../workflow/testdata/specification.yaml")
+	must(t, err)
+	p, err := flow.Compile("team.waited@1", map[string]string{"team.waited@1": src, "team.specification@1": string(spec)}, flow.SimulationRegistry())
+	must(t, err)
+	for _, tc := range []string{"changed", "same", "in-flight"} {
+		t.Run(tc, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			h.launch.Plan = p
+			h.start()
+			cycle := flow.Revision(nil, "cycle", "run")
+			head := flow.HeadSubject(nil, "url", "A")
+			legacyOpenedStep(h, flow.RecordedInput{Subjects: []flow.Subject{cycle, head}, Facts: []flow.Fact{flow.Opened(cycle, "url", "A")}})
+			complete := func(reply flow.Response, pins ...Pin) {
+				t.Helper()
+				cmd := h.view().Commands[0]
+				must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+					r, err := current(h.ctx, q, h.id)
+					if err != nil {
+						return err
+					}
+					if err := seal(h.ctx, q, r, pins, reply.Result); err != nil {
+						return err
+					}
+					return settle(h.ctx, q, cmd, "settled", "", reply)
+				}))
+				legacyOpenedStep(h, flow.RecordedInput{Responses: []flow.Response{reply}})
+			}
+			draft := func(c Claim, text string) flow.Ref {
+				pin := h.pin(text)
+				ref := pin.Ref()
+				complete(flow.Response{Key: c.Effect.Key, Result: ref, Issued: &ref}, pin)
+				return ref
+			}
+			// Capture the pre-upgrade claim directly. Current admission must
+			// never dispatch these old cycle-only reservations.
+			legacyClaim := func() Claim {
+				t.Helper()
+				v := h.view()
+				cmd := v.Commands[0]
+				e := v.State.Pending[cmd.Path]
+				if e.Name != "specification-writer" || e.Occurrence != "" || len(e.Subjects) != 1 || e.Subjects[0] != cycle {
+					t.Fatal(e)
+				}
+				must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+					_, err := q.ClaimWorkflowCommand(h.ctx, gen.ClaimWorkflowCommandParams{EffectKey: e.Key, Generation: cmd.Generation, Status: cmd.Status, NextStatus: "claimed", Expires: h.now.Add(lease).UnixMilli()})
+					return err
+				}))
+				return Claim{Run: h.id, Version: v.Version, Effect: e, Generation: cmd.Generation + 1}
+			}
+			first := draft(legacyClaim(), "original")
+			g := h.gate("revise")
+			complete(flow.Response{Key: g.Key, Result: flow.Ref{Kind: "Decision", ID: g.Key, Fields: flow.Record{
+				"actor": "operator", "choice": "revise", "notes": "X", "evidence": g.Evidence,
+			}}})
+			x := legacyClaim()
+			var want flow.Ref
+			if tc != "in-flight" {
+				want = draft(x, "draft X")
+			}
+			h.restart()
+			h.observe(Observation{Source: "upgrade"})
+			v := h.view()
+			var decision Decision
+			for _, cmd := range v.Commands {
+				if cmd.Status == "gate" {
+					e := v.State.Pending[cmd.Path]
+					if e.Inputs["candidate"].(flow.Ref).ID != first.ID || e.Key == g.Key {
+						t.Fatal("upgrade did not recheck the first draft")
+					}
+					decision = Decision{Key: e.Key, RequestID: e.Key, Evidence: e.Evidence, Revision: cmd.Revision, Choice: "revise", Notes: "X"}
+				}
+			}
+			if tc == "changed" {
+				decision.Notes = "Y"
+			} else if tc == "in-flight" {
+				decision.Choice = "approve"
+			}
+			must(t, h.Decide(h.ctx, h.id, decision))
+			if tc == "in-flight" {
+				h.restart()
+				h.write(x, "draft X")
+			} else {
+				if tc == "changed" {
+					y := h.claim("specification-writer")
+					if y.Effect.Inputs["changes"] != "Y" || y.Effect.Key == x.Effect.Key {
+						t.Fatal(y.Effect)
+					}
+					want = h.write(y, "draft Y").Ref()
+				}
+				approve := h.gate("approve")
+				v = h.view()
+				if v.State.Pending[v.Commands[0].Path].Inputs["candidate"].(flow.Ref).ID != want.ID {
+					t.Fatal("wrong draft")
+				}
+				must(t, h.Decide(h.ctx, h.id, approve))
+			}
+			h.observe(fact("taskCompleted", "Settlement", 1))
+			v = h.view()
+			if v.State.Outcome != "success" || len(v.State.Pending) != 0 || v.State.Replies[x.Effect.Key].Key != x.Effect.Key {
+				t.Fatal("lost or stranded legacy reader", v.State.Outcome, len(v.State.Pending))
+			}
+			h.restart()
+			_, err := h.Replay(h.ctx, h.id)
 			must(t, err)
 		})
 	}

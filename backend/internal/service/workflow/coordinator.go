@@ -314,6 +314,22 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 // One bounded reducer slice per commit. Continuations reuse the recorded
 // sequence and clock and cannot admit an effect until the round completes.
 func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, p flow.Plan, in flow.RecordedInput, source string, policy int64) error {
+	open, err := q.OpenWorkflowCommands(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	// Capture dispatch evidence under the same write lock as retirement.
+	// A claim may already be at the provider. Only pending commands are
+	// known unsent, including claims explicitly returned by preflight.
+	for _, cmd := range open {
+		e := s.Pending[cmd.Path]
+		if cmd.Status == "pending" && e.Session == "fresh" && e.Key == cmd.EffectKey {
+			if in.UnsentReaders == nil {
+				in.UnsentReaders = map[string]bool{}
+			}
+			in.UnsentReaders[e.Key] = true
+		}
+	}
 	d := flow.DecideRecorded(p, s, in)
 	next := d.State
 	if next.Sequence != in.Sequence && in.Stop == "" {
@@ -325,10 +341,6 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 		}
 	}
 	revision := r.Revision + 1
-	open, err := q.OpenWorkflowCommands(ctx, r.ID)
-	if err != nil {
-		return err
-	}
 	for _, cmd := range open {
 		if next.Pending[cmd.Path].Key != cmd.EffectKey {
 			if err = q.RetireWorkflowCommand(ctx, cmd.EffectKey); err != nil {

@@ -88,22 +88,24 @@ func (a *Implementation) reserveCheckedReader(ctx context.Context, c Claim, pass
 		if err != nil || cmd.Generation != c.Generation || cmd.RunID != c.ID || cmd.Status != "claimed" || row.Snapshot != a.Plan.Digest() || !reflect.DeepEqual(original, e) {
 			return ErrStale
 		}
-		// Retirement or a policy refresh can race the preceding check.
-		// Only an absent reservation proves this claim is still unsent.
-		if cmd.Superseded || row.Policy != c.Policy {
-			if _, err := q.WorkflowReader(ctx, e.Key); errors.Is(err, sql.ErrNoRows) {
-				return errors.Join(errReaderPreflight, ErrStale)
-			} else if err != nil {
-				return err
-			}
-			return ErrStale
-		}
 		s, err := checkpoint(row)
 		if err != nil {
 			return err
 		}
-		if err = allowed(ctx, q, row, s, e, a.Coordinator.now()); err != nil {
-			return errors.Join(errReaderPreflight, err)
+		// A close or a policy refresh can race the preceding check.
+		// Only an absent reservation proves this claim is still unsent.
+		if cmd.Superseded || row.Policy != c.Policy {
+			err = ErrStale
+		} else {
+			err = allowed(ctx, q, row, s, e, a.Coordinator.now())
+		}
+		if err != nil {
+			if _, lookup := q.WorkflowReader(ctx, e.Key); errors.Is(lookup, sql.ErrNoRows) {
+				return errors.Join(errReaderPreflight, err)
+			} else if lookup != nil {
+				return lookup
+			}
+			return ErrStale
 		}
 		if (s.Facts[e.Occurrence].Name == "ao.reviewTarget") != (pass != "") {
 			return ErrStale

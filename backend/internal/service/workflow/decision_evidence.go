@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -67,16 +68,16 @@ func approvedPlan(ctx context.Context, q *gen.Queries, s flow.RunState, plan flo
 	return false, nil
 }
 
-// A provider update may reach SQLite before the host has retired the gate.
-func checkGateHeads(ctx context.Context, q *gen.Queries, id Run, e flow.Effect) error {
+// A provider update may reach SQLite before the host has retired the command.
+func checkPRHeads(ctx context.Context, q *gen.Queries, root domain.SessionID, subjects []flow.Subject) error {
 	var heads map[string]string
-	for _, subject := range e.Subjects {
+	for _, subject := range subjects {
 		url, ok := strings.CutPrefix(subject.Scope, "pr/")
 		if !ok {
 			continue
 		}
 		if heads == nil {
-			prs, err := q.ListPRsBySession(ctx, id.Root)
+			prs, err := q.ListPRsBySession(ctx, root)
 			if err != nil {
 				return err
 			}
