@@ -162,8 +162,16 @@ type liveSpawner struct {
 
 func (s liveSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	h := s.h
-	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{TaskType: cfg.TaskType, WorkflowRef: cfg.WorkflowRef, WorkflowLaunch: cfg.WorkflowLaunch, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	document := cfg.TaskType == domain.TaskPlanning && cfg.WorkflowRef != domain.PlanningWorkflow
+	if document {
+		cfg.WorkflowLaunch.ReserveChatOpening = true
+	}
+	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{Mode: cfg.RequestedMode, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, TaskType: cfg.TaskType, WorkflowRef: cfg.WorkflowRef, WorkflowLaunch: cfg.WorkflowLaunch, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(h.T, err)
+	if document {
+		_, err = h.Store.CreateConversation(ctx, "empty-chat", domain.ConversationScopeSession, rec.ProjectID, rec.ID, h.now)
+		must(h.T, err)
+	}
 	s.lead.target = rec.ID
 	must(h.T, h.Store.ProvisionWorkflow(ctx, rec.ID, cfg.WorkflowLaunch.Brief, true))
 	return domain.Session{SessionRecord: rec}, 0, 0, nil
@@ -209,6 +217,12 @@ func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruptio
 	t.Helper()
 	h := fixture(t, implementation, false)
 	caller := h.id.Root
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == ref {
+			_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+			must(t, err)
+		}
+	}
 	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
 	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
 	must(t, err)

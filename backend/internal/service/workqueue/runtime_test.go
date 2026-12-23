@@ -29,6 +29,7 @@ type readyStore struct {
 	agents           []domain.SessionRecord
 	reviews          []domain.CurrentHeadReviewRun
 	settled          bool
+	hasTurns         bool
 	paused           bool
 	planningAccepted bool
 	reviewDelivered  bool
@@ -59,6 +60,41 @@ func (s readyStore) ConversationForSession(context.Context, domain.SessionID) (d
 func (s readyStore) LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error) {
 	return s.settled, nil
 }
+func (s readyStore) HasConversationTurns(context.Context, string) (bool, error) {
+	return s.hasTurns, nil
+}
+
+func TestWorkflowDocumentReadiness(t *testing.T) {
+	item := domain.WorkQueueItem{ID: "item", LeadSessionID: "lead", OrchestratorID: "supervisor", Settings: domain.WorkQueueSettings{TaskType: domain.TaskPlanning, WorkflowRef: "team.specification@1"}}
+	lead := domain.SessionRecord{ID: "lead", TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat}
+	sessions := readySessions{task: domain.Session{SessionRecord: lead}}
+	now := time.Now()
+	for _, tc := range []struct {
+		name   string
+		change func(*readyStore)
+		want   bool
+	}{
+		{"untouched", func(*readyStore) {}, true},
+		{"unsettled or hidden turn", func(st *readyStore) { st.hasTurns = true }, false},
+		{"uncertain dispatch", func(st *readyStore) { st.requests[0].DispatchStartedAt = &now }, false},
+		{"pending child work", func(st *readyStore) { st.requests = append(st.requests, domain.CoordinationWork{Phase: "pending"}) }, false},
+		{"unsettled child", func(st *readyStore) {
+			st.agents = append(st.agents, domain.SessionRecord{ID: "child", TaskParentID: "lead", Mode: domain.SessionModeChat})
+		}, false},
+		{"missing acceptance", func(st *readyStore) { st.planningAccepted = false }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := readyStore{planningAccepted: true, agents: []domain.SessionRecord{lead}, requests: []domain.CoordinationWork{{ID: domain.WorkQueueLeadRequestID(item.ID), Operation: "spawn", CallerSessionID: item.OrchestratorID, TargetSessionID: lead.ID, Phase: "finished", Outcome: "completed"}}}
+			tc.change(&st)
+			runtime := SessionRuntime{Store: st, Sessions: sessions}
+			got, err := runtime.Ready(t.Context(), item)
+			if err != nil || got != tc.want {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
 func (s readyStore) CooperativePauseActive(context.Context, domain.SessionID) (bool, error) {
 	return s.paused, nil
 }

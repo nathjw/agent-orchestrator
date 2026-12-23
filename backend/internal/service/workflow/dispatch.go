@@ -276,27 +276,8 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			}
 		}
 		if claim.Effect.Name == "ao.present" && result.Failure == "" && !result.Unknown && r.Active && !cmd.Superseded {
-			if err := releaseOpening(ctx, q, r.Root); err != nil {
+			if err := settleOpening(ctx, q, r, c.now(), "completed", "Planning output presented for acceptance"); err != nil {
 				return err
-			}
-			owner, err := q.WorkflowOwner(ctx, domain.SessionID(r.Root))
-			if err != nil {
-				return err
-			}
-			if owner.RequestID != "" {
-				request, err := q.GetCoordinationWork(ctx, owner.RequestID)
-				if err != nil {
-					return err
-				}
-				if request.Operation != "spawn" || request.TargetSessionID != r.Root {
-					return ErrStale
-				}
-				if request.Phase == "pending" {
-					_, err = q.FinishCoordinationWork(ctx, gen.FinishCoordinationWorkParams{ID: request.ID, Outcome: "completed", ResultExcerpt: "Planning output presented for acceptance", CompletedAt: sql.NullTime{Time: time.UnixMilli(c.now()).UTC(), Valid: true}})
-					if err != nil {
-						return err
-					}
-				}
 			}
 		}
 		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted}

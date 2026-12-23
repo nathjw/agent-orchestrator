@@ -152,7 +152,14 @@ LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
  (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
   SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
- )) ORDER BY o.root;
+ ) OR (r.active=0 AND r.blocked=1 AND EXISTS(
+  -- Terminal pre-assignment outcomes have no lead turn to wake queued Chat.
+  SELECT 1 FROM conversations v JOIN conversation_turns u ON u.conversation_id=v.id
+  WHERE v.current_session_id=o.root AND v.scope='session' AND u.handled_by_session_id=o.root
+   AND u.state='queued' AND u.promotion_started_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
+                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
+ ))) ORDER BY o.root;
 
 -- name: ReleasedWorkflowCycle :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r
@@ -264,15 +271,18 @@ WHERE coordination_work_requests.id=sqlc.arg(request_id) AND operation='spawn' A
 SELECT EXISTS(
  SELECT 1 FROM workflow_owners o
  JOIN task_workflows t ON t.task_id=o.root AND t.epoch=1
- JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ LEFT JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
  JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
- WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
+ WHERE o.root=? AND o.executor='engine'
+  AND ((o.request_id='' AND EXISTS(
+    SELECT 1 FROM workflow_runs r WHERE r.id=o.run_id AND r.active=0 AND r.blocked=1
+  )) OR (w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
   AND w.accepted_at IS NULL
   AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
     SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
-     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))))
   AND u.state='queued' AND u.promotion_started_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)

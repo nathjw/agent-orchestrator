@@ -20,10 +20,12 @@ func acceptance(task domain.TaskWorkflow) flow.Fact {
 
 // The lifecycle already checked acceptance and confirmed shutdown. The
 // Planning lane also needs the queue's existing settled-owned-work check.
-func (h *Host) planning(ctx context.Context, a *Implementation, v View, task domain.TaskWorkflow, item domain.WorkQueueItem, binding *QueueBinding) error {
+func (h *Host) planning(ctx context.Context, a *Implementation, v View, task domain.TaskWorkflow, item domain.WorkQueueItem, binding *QueueBinding, blocked bool) error {
 	if task.CompletedAt == nil {
-		if binding != nil {
-			if err := h.Observe(ctx, a.Run, v.Version, Observation{Source: flow.Identity("queue", binding, v.Revision), RefreshQueue: binding}); err != nil {
+		// A refused assignment waits for a new observation. No PR
+		// observations arrive to wake a Planning run.
+		if binding != nil || blocked && len(v.Commands) == 0 && len(v.State.Failures) == 0 {
+			if err := h.Observe(ctx, a.Run, v.Version, Observation{Source: flow.Identity("planning", binding, v.Revision), RefreshQueue: binding}); err != nil {
 				return err
 			}
 		}
@@ -130,8 +132,34 @@ func (a *Implementation) present(ctx context.Context, c Claim) Result {
 	return result(key, nil)
 }
 
-func releaseOpening(ctx context.Context, q *gen.Queries, root string) error {
-	_, err := q.TakeWorkflowChatOpening(ctx, root)
+// settleOpening releases the reserved first Chat position and finishes
+// only the original, never-dispatched spawn. Both writes share the
+// transaction that records the presentation or terminal outcome.
+func settleOpening(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, now int64, outcome, detail string) error {
+	owner, err := q.WorkflowOwner(ctx, domain.SessionID(r.Root))
+	if err != nil {
+		return err
+	}
+	if owner.RunID != r.ID {
+		return ErrStale
+	}
+	if owner.RequestID != "" {
+		request, err := q.GetCoordinationWork(ctx, owner.RequestID)
+		if err != nil {
+			return err
+		}
+		if request.Operation != "spawn" || request.TargetSessionID != r.Root {
+			return ErrStale
+		}
+		if request.Phase != "pending" || request.AcceptedAt.Valid || request.DispatchStartedAt.Valid {
+			return nil
+		}
+		_, err = q.FinishCoordinationWork(ctx, gen.FinishCoordinationWorkParams{ID: request.ID, Outcome: outcome, ResultExcerpt: detail, CompletedAt: sql.NullTime{Time: time.UnixMilli(now).UTC(), Valid: true}})
+		if err != nil {
+			return err
+		}
+	}
+	_, err = q.TakeWorkflowChatOpening(ctx, r.Root)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

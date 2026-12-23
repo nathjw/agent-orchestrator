@@ -346,6 +346,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 			return err
 		}
 	}
+	if r.Executor == "engine" && r.Active && in.Stop == "" && next.Outcome != "" && next.Outcome != "success" {
+		if err := settleOpening(ctx, q, r, in.Now, "failed", "Workflow ended before assignment: "+next.Outcome); err != nil {
+			return err
+		}
+	}
 	blocked := d.Obligations || next.Hold != "" || next.Outcome != "" && next.Outcome != "success"
 	// A cancelled graph has no further steps. WorkflowObligations still
 	// checks the queue shutdown and every unresolved command independently.

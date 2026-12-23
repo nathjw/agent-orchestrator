@@ -215,7 +215,11 @@ func (a *Implementation) read(ctx context.Context, e flow.Effect) Result {
 		}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(b) > 1<<20 || json.Unmarshal(b, &reply) != nil || len(reply.Choices) != 1 || reply.Choices[0].Finish != "stop" {
+	if err != nil {
+		// Headers alone do not establish that another paid attempt is safe.
+		return Result{Unknown: true, Failure: "reader response interrupted"}
+	}
+	if len(b) > 1<<20 || json.Unmarshal(b, &reply) != nil || len(reply.Choices) != 1 || reply.Choices[0].Finish != "stop" {
 		return Result{Failure: "expected one completed structured reply", NotAccepted: true}
 	}
 	return submission(a.Run, e, r, reply.Choices[0].Message.Content)

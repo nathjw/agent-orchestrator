@@ -112,7 +112,9 @@ func (p publicationTarget) receipt(ctx context.Context, ref ports.SCMPRRef, run 
 		out.Summary = domain.PullRequestReview{ID: r.ID, Author: r.Author, State: domain.ReviewDecision(r.State), Body: s.Body, URL: r.URL, TargetSHA: r.TargetSHA}
 		for _, thread := range v.Threads {
 			for _, c := range thread.Comments {
-				if c.ReviewID == r.ID && strings.HasPrefix(c.Body, ":robot: ") {
+				// GraphQL comments identify the parent by databaseId. The
+				// summary's id is the opaque node ID, retained for the receipt.
+				if c.ReviewID == out.ID && strings.HasPrefix(c.Body, ":robot: ") {
 					out.Comments = append(out.Comments, domain.PullRequestComment{ID: c.ID, Author: c.Author, ReviewID: c.ReviewID, ThreadID: thread.ID, File: thread.Path, Line: thread.Line, Body: strings.TrimPrefix(c.Body, ":robot: "), IsBot: c.IsBot, Resolved: thread.Resolved})
 				}
 			}

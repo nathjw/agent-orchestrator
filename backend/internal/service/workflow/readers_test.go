@@ -52,8 +52,9 @@ func livePlanning(h *harness, ref string) *Host {
 	}
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Task: domain.TaskPlanning, Harness: "codex"})
 	must(h.T, err)
+	launch.ReserveChatOpening = true
 	launch.Files = []domain.WorkflowInput{{Path: "notes", Content: []byte("source")}}
-	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{Mode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(h.T, err)
 	h.id.Root = rec.ID
 	must(h.T, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "question", true))

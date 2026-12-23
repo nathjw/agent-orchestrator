@@ -430,6 +430,21 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if item.Phase == "running" && (r.Generation != generation || r.ItemRevision != item.Revision) {
 		binding = &QueueBinding{Generation: generation, ItemRevision: item.Revision}
 	}
+	// Withdrawing an opening produces no turn completion. Wake only
+	// the setup queue and use the same serialized drain as Chat startup.
+	terminal := !r.Active && v.State.Outcome != "" && v.State.Outcome != "success" && v.State.Outcome != "stopped"
+	if (terminal || r.Active && o.RequestID != "") && task.CompletedAt == nil && !rec.IsTerminated && rec.Mode == domain.SessionModeChat && rec.Activity.State == domain.ActivityIdle && rec.HibernatedAt == nil && h.DrainChatQueue != nil {
+		drain, err := h.Store.WorkflowChatDrainPending(ctx, id)
+		if err != nil {
+			return err
+		}
+		if drain {
+			if stopped, err := h.interrupted(ctx, id); err != nil || stopped {
+				return err
+			}
+			return h.DrainChatQueue(ctx, id)
+		}
+	}
 	if a.Plan.Planning() {
 		if !r.Active {
 			return nil
@@ -437,7 +452,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		if task.CompletedAt == nil && rec.IsTerminated {
 			return nil
 		}
-		return h.planning(ctx, a, v, task, item, binding)
+		return h.planning(ctx, a, v, task, item, binding, r.Blocked)
 	}
 	// The task can complete before the last queue callback. Keep the
 	// graph subscribed to delivery evidence until its lane is released.
@@ -483,17 +498,6 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		}
 		if stopped, err := h.interrupted(ctx, id); err != nil || stopped {
 			return err
-		}
-		// Withdrawing an opening produces no turn completion. Wake only
-		// the setup queue and use the same serialized drain as Chat startup.
-		if o.RequestID != "" && rec.Mode == domain.SessionModeChat && rec.Activity.State == domain.ActivityIdle && rec.HibernatedAt == nil && h.DrainChatQueue != nil {
-			drain, err := h.Store.WorkflowChatDrainPending(ctx, id)
-			if err != nil {
-				return err
-			}
-			if drain {
-				return h.DrainChatQueue(ctx, id)
-			}
 		}
 		// Re-read persisted inputs after recovery and after a deferred receipt.
 		// Receiver reconciliation owns publication, never the reducer.
@@ -639,7 +643,17 @@ func (h *Host) dispatchReady(ctx context.Context, a *Implementation) error {
 	var mu sync.Mutex
 	var failures error
 	for range 8 {
+		// Take admission before claiming so a takeover cannot strand an
+		// unstarted claim. A scheduled reader inherits it through finish.
+		gate := h.Merge.DispatchGate
+		if h.scheduleReader != nil && !gate.Enter() {
+			group.Wait()
+			return failures
+		}
 		c, ok, err := h.claim(ctx, a.Run, a)
+		if h.scheduleReader != nil && (err != nil || !ok || c.Effect.Session != "fresh") {
+			gate.Leave()
+		}
 		if err != nil || !ok {
 			group.Wait()
 			return errors.Join(err, failures)
@@ -649,7 +663,10 @@ func (h *Host) dispatchReady(ctx context.Context, a *Implementation) error {
 			return errors.Join(failures, h.perform(ctx, c, a))
 		}
 		if h.scheduleReader != nil {
-			h.scheduleReader(func() error { return h.perform(ctx, c, a) })
+			h.scheduleReader(func() error {
+				defer gate.Leave()
+				return h.perform(ctx, c, a)
+			})
 			continue
 		}
 		group.Go(func() {
