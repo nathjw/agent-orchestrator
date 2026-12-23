@@ -220,6 +220,21 @@ the provider trial and compares copied runs after normalising the two
 permitted final receipt orders. The controlled suite passed on rerun.
 The provider verifier itself remains unverified against a live host.
 
+### Controlled verifier retest at `0f30dd0566`
+
+Two false positives reproduced on the earlier checks. Returning `ErrStale`
+after the panel POST still passed. The strengthened `TestWorkflowDesignPanel`
+failed that injection with the submission under inspection. With verification
+restored it passed with one settled submission and one stored approval
+for the exact base and head, fixture provider ID 42.
+
+A manual queue lead with green CI and no receipt matched the four direct
+steps. `TestImplementationPilotReview` now confirms that this case fails
+the ownership check. Direct evidence requires the matching task ID and
+`owner: task` from `GET /sessions/{id}/auto-merge`. The rebuilt daemon
+passed that check before and after restart. Both changes affect test
+evidence only. The live trial remains outstanding.
+
 ### Outstanding proof
 
 All cases here are **unverified**. There is no authorised disposable
