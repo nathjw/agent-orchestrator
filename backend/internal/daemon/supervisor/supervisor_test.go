@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon/supervisor"
@@ -20,7 +22,7 @@ type fakeListener struct {
 	mu     sync.Mutex
 	conns  []net.Conn
 	closed bool
-	ready  chan struct{} // closed when a conn is enqueued or the listener is closed
+	ready  chan struct{} // signals a queued connection or listener close
 }
 
 func newFakeListener() *fakeListener {
@@ -52,12 +54,8 @@ func (fl *fakeListener) Accept() (net.Conn, error) {
 			return c, nil
 		}
 		fl.mu.Unlock()
-		// drain the ready channel so we can block below
-		select {
-		case <-fl.ready:
-		default:
-		}
-		// wait for a new conn or a close signal
+		// A notification can arrive immediately after Unlock. Consume one
+		// and recheck the queue even when it turns out to be stale.
 		<-fl.ready
 	}
 }
@@ -82,169 +80,83 @@ func noopLogger() *slog.Logger {
 
 const testGrace = 30 * time.Millisecond
 
-// comfortWait is how long we wait when asserting the callback did NOT fire.
-// It must be strictly greater than testGrace so a real timer would have fired.
-const comfortWait = testGrace * 5
+// Exercise the grace timer with virtual time so scheduler delays cannot
+// turn a reconnect inside the grace period into a late reconnect.
+func testGracePeriod(t *testing.T, check func(*testing.T, *fakeListener, func() int)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		ln := newFakeListener()
+		var fires atomic.Int32
+		s := supervisor.New(testGrace, func() { fires.Add(1) }, noopLogger())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			if err := s.Serve(ctx, ln); err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		}()
+		check(t, ln, func() int {
+			synctest.Wait()
+			return int(fires.Load())
+		})
+	})
+}
 
-// TestNeverFiresPreConnect: start Serve with no connections, wait well past
-// grace, assert callback was NOT called.
 func TestNeverFiresPreConnect(t *testing.T) {
 	t.Parallel()
-
-	fired := make(chan struct{})
-	cb := func() { close(fired) }
-
-	s := supervisor.New(testGrace, cb, noopLogger())
-	ln := newFakeListener()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, ln) }()
-
-	// wait comfortably past grace with no connections ever accepted
-	time.Sleep(comfortWait)
-
-	select {
-	case <-fired:
-		t.Fatal("callback fired before any client ever connected")
-	default:
-	}
-
-	cancel()
-	_ = ln.Close()
-	<-done
+	testGracePeriod(t, func(t *testing.T, _ *fakeListener, fires func() int) {
+		time.Sleep(2 * testGrace)
+		if got := fires(); got != 0 {
+			t.Fatalf("callback fired %d times before any client connected", got)
+		}
+	})
 }
 
-// TestFiresOnceAfterGrace: connect one client, close it, assert the callback
-// fires exactly once within a reasonable window.
 func TestFiresOnceAfterGrace(t *testing.T) {
 	t.Parallel()
-
-	fireCount := 0
-	var mu sync.Mutex
-	fired := make(chan struct{})
-	cb := func() {
-		mu.Lock()
-		fireCount++
-		mu.Unlock()
-		// close is safe even if called once, but use a Once-guarded close via
-		// a sync.Once in the real impl; here we just close the channel once
-		select {
-		case fired <- struct{}{}:
-		default:
+	testGracePeriod(t, func(t *testing.T, ln *fakeListener, fires func() int) {
+		server, client := net.Pipe()
+		ln.enqueue(server)
+		_ = client.Close()
+		synctest.Wait() // Finish processing the disconnect and arm the timer.
+		time.Sleep(testGrace - time.Nanosecond)
+		if got := fires(); got != 0 {
+			t.Fatalf("callback fired %d times before grace elapsed", got)
 		}
-	}
-
-	s := supervisor.New(testGrace, cb, noopLogger())
-	ln := newFakeListener()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, ln) }()
-
-	// create a pipe, enqueue the server-side end
-	serverConn, clientConn := makePipe()
-	ln.enqueue(serverConn)
-
-	// close the client side to signal disconnect
-	_ = clientConn.Close()
-
-	// wait for the callback within a bounded window
-	select {
-	case <-fired:
-		// good
-	case <-time.After(comfortWait * 2):
-		t.Fatal("callback did not fire after client disconnected and grace elapsed")
-	}
-
-	// close and wait a bit more to make sure it only fires once
-	time.Sleep(comfortWait)
-	mu.Lock()
-	count := fireCount
-	mu.Unlock()
-	if count != 1 {
-		t.Fatalf("expected callback to fire exactly once, got %d", count)
-	}
-
-	cancel()
-	_ = ln.Close()
-	<-done
+		time.Sleep(time.Nanosecond)
+		if got := fires(); got != 1 {
+			t.Fatalf("expected one callback after grace, got %d", got)
+		}
+		time.Sleep(testGrace)
+		if got := fires(); got != 1 {
+			t.Fatalf("expected exactly one callback, got %d", got)
+		}
+	})
 }
 
-// TestReconnectWithinGraceCancels: connect, disconnect (arms grace), reconnect
-// before grace elapses, wait past grace, assert callback NOT called. Then
-// disconnect again and assert it DOES fire.
 func TestReconnectWithinGraceCancels(t *testing.T) {
 	t.Parallel()
+	testGracePeriod(t, func(t *testing.T, ln *fakeListener, fires func() int) {
+		first, client := net.Pipe()
+		ln.enqueue(first)
+		_ = client.Close()
+		synctest.Wait()
+		time.Sleep(testGrace / 2)
 
-	fireCount := 0
-	var mu sync.Mutex
-	fired := make(chan struct{}, 1)
-	cb := func() {
-		mu.Lock()
-		fireCount++
-		mu.Unlock()
-		select {
-		case fired <- struct{}{}:
-		default:
+		second, replacement := net.Pipe()
+		defer replacement.Close()
+		ln.enqueue(second)
+		synctest.Wait() // Reconnect before the first timer expires.
+		time.Sleep(testGrace)
+		if got := fires(); got != 0 {
+			t.Fatalf("callback fired %d times while a client was connected", got)
 		}
-	}
 
-	s := supervisor.New(testGrace, cb, noopLogger())
-	ln := newFakeListener()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, ln) }()
-
-	// --- first connection ---
-	serverConn1, clientConn1 := makePipe()
-	ln.enqueue(serverConn1)
-	// small sleep so the server-side accept loop picks up the first conn
-	time.Sleep(5 * time.Millisecond)
-
-	// disconnect first client: this arms grace
-	_ = clientConn1.Close()
-
-	// reconnect immediately (well within grace period) before grace elapses
-	serverConn2, clientConn2 := makePipe()
-	ln.enqueue(serverConn2)
-
-	// wait well past grace: grace should have been cancelled by the reconnect
-	time.Sleep(comfortWait)
-
-	select {
-	case <-fired:
-		t.Fatal("callback fired even though a client reconnected before grace elapsed")
-	default:
-	}
-
-	// now disconnect the second client: grace re-arms, callback should fire
-	_ = clientConn2.Close()
-
-	select {
-	case <-fired:
-		// good
-	case <-time.After(comfortWait * 2):
-		t.Fatal("callback did not fire after second client disconnected and grace elapsed")
-	}
-
-	mu.Lock()
-	count := fireCount
-	mu.Unlock()
-	if count != 1 {
-		t.Fatalf("expected exactly one callback fire (process-lifetime once), got %d", count)
-	}
-
-	cancel()
-	_ = ln.Close()
-	<-done
-}
-
-// makePipe returns a server-side and client-side net.Conn pair via net.Pipe.
-func makePipe() (net.Conn, net.Conn) {
-	s, c := net.Pipe()
-	return s, c
+		_ = replacement.Close()
+		synctest.Wait()
+		time.Sleep(testGrace)
+		if got := fires(); got != 1 {
+			t.Fatalf("expected one callback after second disconnect, got %d", got)
+		}
+	})
 }
