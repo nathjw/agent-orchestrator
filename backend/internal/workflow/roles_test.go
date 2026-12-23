@@ -128,7 +128,7 @@ steps:
 		p := compileFixture(t, "team.metrics@1", map[string]string{"team.metrics@1": src})
 		x := start(t, p, Record{}, true)
 		e := x.expect(x.send(), "measure")[0]
-		if p.Role(e.Name).ReviewsPR() || strings.Contains(p.Role(e.Name).OutputContract(), "must be positive") {
+		if p.Role(e.Name).ReviewsPR(e.Inputs) || strings.Contains(p.Role(e.Name).OutputContract(), "must be positive") {
 			t.Fatal("review guidance on unrelated metrics", pair)
 		}
 		v, err := p.Role(e.Name).BindSubmission(e, Record{"line": 0})
@@ -145,7 +145,7 @@ steps:
 	// An alias of the genuine host contract must keep its positive-line rule.
 	src[panel] = strings.ReplaceAll(src[panel], "ReviewResult", "Vote")
 	p := compileFixture(t, panel, src)
-	if !p.Role(readers[0]).ReviewsPR() || !strings.Contains(p.Role(readers[0]).OutputContract(), "must be positive") {
+	if !p.Role(readers[0]).ReviewsPR(panelInputs()) || !strings.Contains(p.Role(readers[0]).OutputContract(), "must be positive") {
 		t.Fatal("missing finding line guidance")
 	}
 	r := review(-1, false)

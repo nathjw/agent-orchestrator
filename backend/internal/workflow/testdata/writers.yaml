@@ -22,18 +22,20 @@ inputs: {prompt: Text, files: "Artifact[]"}
 outputs: {result: Settlement}
 signals: {opened: PullRequest, ready: ReadyProof, merged: MergeProof}
 steps:
-  - id: implementation
-    agent: implementer
-    session: fresh
-    prompt: Fix Double to return twice its argument.
-    with: {brief: $in.prompt}
-    returns: Change
-  - id: tests
-    agent: test-author
-    session: fresh
-    prompt: Read the edited function and test its behavior for negative integers.
-    with: {brief: $in.prompt, change: $implementation}
-    returns: Change
+  - if: $ctx.assign
+    then:
+      - id: implementation
+        agent: implementer
+        session: fresh
+        prompt: Fix Double to return twice its argument.
+        with: {brief: $in.prompt}
+        returns: Change
+      - id: tests
+        agent: test-author
+        session: fresh
+        prompt: Read the edited function and test its behavior for negative integers.
+        with: {brief: $in.prompt, change: $implementation}
+        returns: Change
   - id: finish
     call: ao.implementation@1
     with: {prompt: $in.prompt, files: $in.files}

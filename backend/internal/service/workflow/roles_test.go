@@ -244,3 +244,58 @@ func TestArchitectureMalformedReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowReviewPromptBinding(t *testing.T) {
+	const ref = "team.review-panel@1"
+	types, _, _ := strings.Cut(panelSources(t)[ref], "\ninputs:")
+	for _, tc := range []struct {
+		name, port, binding string
+		comparison          bool
+	}{
+		{"omitted", "PullRequest?", "{}", false},
+		{"absent", "PullRequest?", "{pr: $in.missing}", false},
+		{"unrelated", "Text", "{pr: local}", false},
+		{"other record", "Finding", "{pr: $in.finding}", false},
+		{"assigned", "PullRequest?", "{pr: $in.target}", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := types + `
+roles:
+  assessor:
+    harness: codex
+    model: default
+    effort: default
+    instructions: Review the supplied change.
+    inputs: {pr: "` + tc.port + `"}
+    returns: ReviewResult
+inputs: {target: PullRequest, missing: "PullRequest?", finding: Finding}
+outputs: {report: ReviewResult}
+steps:
+  - id: check
+    agent: assessor
+    session: fresh
+    prompt: Check for regressions.
+    with: ` + tc.binding + `
+    returns: ReviewResult
+  - end: {report: $check}
+`
+			plan, err := flow.Compile(ref, map[string]string{ref: src}, flow.SimulationRegistry())
+			must(t, err)
+			pr := flow.Record{"url": "https://github.com/org/repo/pull/1", "repository": "org/repo", "base": "A", "head": "B"}
+			finding := flow.Record{"file": "file", "severity": "low", "description": "issue", "recommendation": "fix"}
+			state, err := flow.Start(plan, "run", flow.Record{"target": pr, "finding": finding}, flow.Record{"assign": true}, 0)
+			must(t, err)
+			d := flow.Decide(plan, state, flow.RecordedInput{Sequence: 1, Now: 1})
+			if len(d.Effects) != 1 {
+				t.Fatal(d)
+			}
+			e := d.Effects[0]
+			prompt := systemPrompt(plan.Role(e.Name), e)
+			if strings.Contains(prompt, "Ignore local edits") != tc.comparison ||
+				strings.Contains(prompt, "assigned base and head commits") != tc.comparison ||
+				!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") {
+				t.Fatal(prompt)
+			}
+		})
+	}
+}

@@ -71,9 +71,9 @@ func (a *Implementation) render(ctx context.Context, e flow.Effect) (assignment,
 
 func systemPrompt(r flow.Role, e flow.Effect) string {
 	scope := "Keep any edits to the shared checkout within the explicitly assigned scope. Preserve other work."
-	if r.ReviewsPR() {
+	if r.ReviewsPR(e.Inputs) {
 		scope = "Inspect the assigned base and head commits in the named repository using Git or provider tools. Review only that comparison. Ignore local edits. Leave the shared checkout and branch unchanged. If the comparison is unavailable, report the block instead of voting."
-	} else if flow.InspectionPreset(e.Name) {
+	} else if r.IsReview() || flow.InspectionPreset(e.Name) {
 		scope = "Leave the shared checkout and branch unchanged. Return your work through the result only."
 	}
 	shape := scope + "\nNormal AO permissions apply. This assignment grants no additional authority. " +

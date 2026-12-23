@@ -64,7 +64,7 @@ Each `session: fresh` step has its own conversation in the lead’s live worktre
 
 ### Assign dependent edits in sequence
 
-Use [writers.yaml](../backend/internal/workflow/testdata/writers.yaml) as a starting point. Adapt the files, prompts and harness settings to the task. The example assumes a Go fixture with a faulty `Double` function.
+Use [writers.yaml](../backend/internal/workflow/testdata/writers.yaml) as a starting point. Adapt the files, prompts and harness settings to the task. The example assumes a Go fixture with a faulty `Double` function. Both writers run only when `$ctx.assign` is true. A promptless start or fork skips the writers and the lead assignment while keeping Implementation monitoring active.
 
 1. The implementer edits only `double.go` and submits a `Change` record such as `{"file":"double.go","summary":"Doubled the argument"}`.
 2. The test author receives the record through `change: $implementation`, reads the edit in the same checkout and adds coverage in `double_test.go`. The step starts after the first agent submits a valid result and its turn completes successfully.
@@ -76,7 +76,7 @@ If a custom writer’s turn ends without valid output or is interrupted, check *
 
 ### Inspect without editing
 
-Ask custom analysis roles to leave the checkout unchanged. The built-in analysis and document presets return their work through the result channel. All panel reviewers, including custom ones, inspect only the assigned comparison and ignore local edits. If the comparison is unavailable, report the block without voting.
+Ask custom analysis roles to leave the checkout unchanged. The built-in analysis and document presets return their work through the result channel. All panel reviewers, including custom ones, inspect only the assigned comparison and ignore local edits. A local review that omits an optional `pr` input can inspect uncommitted changes without modifying them. If the comparison is unavailable, report the block without voting.
 
 Declare `PullRequest: {url: Text, repository: Text, head: Text, base: Text}` under `types`. Another record name with the same fields works too. AO resolves the actual repository, including a registered workspace child. Reviewers inspect the supplied commits using their usual Git and provider tools. The general reviewer receives the PR alone, intent also receives the prompt and attachments, compliance receives the approved spec, and security is asked to inspect related source.
 

@@ -35,7 +35,7 @@ type Action struct {
 type Role struct {
 	Owner                                         string `json:",omitempty"`
 	output                                        *schema
-	review                                        bool
+	review, reviewPR                              bool
 	Agent                                         *TaskAgentSettings `json:",omitempty"`
 	Bindings                                      map[string]string
 	Version                                       int
@@ -107,9 +107,14 @@ func (r Registry) BindLead(lead Role) {
 	r.Roles["task.lead"] = lead
 }
 
-// ReviewsPR uses the validated contract, including custom panel reviewers.
-// A local type named ReviewResult alone does not imply a review assignment.
-func (r Role) ReviewsPR() bool { return r.review && r.Inputs["pr"] != nil }
+func (r Role) IsReview() bool { return r.review }
+
+// ReviewsPR requires a compatible port and a comparison bound for this
+// invocation. A local review can omit an optional PR.
+func (r Role) ReviewsPR(inputs Record) bool {
+	pr, _ := inputs["pr"].(Record)
+	return r.reviewPR && pr != nil
+}
 
 // InspectionPreset identifies the built-in roles that only inspect or
 // return documents, even when the author overrides the preset text.

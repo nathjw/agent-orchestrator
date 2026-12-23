@@ -289,11 +289,13 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		if !role.output.same(n.result) {
 			b.fail(p+".returns", "role contract mismatch")
 		}
+		ports := contract.fields(path, role.Inputs, 0)
 		switch n.session {
 		case "fresh":
 			// Structural aliases share the host review constraint. A local
 			// record name alone does not opt into review validation.
 			role.review = role.output.same(b.contracts.known["ReviewResult"])
+			role.reviewPR = role.review && ports["pr"].accepts(b.contracts.known["PullRequest"])
 			n.review = role.review
 			b.Registry.Roles[n.name] = role
 			if !modelSafe(n.result) {
@@ -308,7 +310,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		default:
 			b.fail(path, "unsupported session")
 		}
-		n.inputs = b.bind(p+".with", m["with"], env, contract.fields(path, role.Inputs, 0))
+		n.inputs = b.bind(p+".with", m["with"], env, ports)
 		if n.session == "lead" {
 			b.fn.leadInputs = n.inputs
 		}
