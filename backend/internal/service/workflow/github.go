@@ -29,20 +29,51 @@ func (p publicationTarget) materials(ctx context.Context, key string, target flo
 	if err != nil {
 		return Materials{}, err
 	}
+	diff, err := p.comparison(ctx, key, ref, base)
+	if err != nil {
+		return Materials{}, err
+	}
+	if len(diff.Content) == 0 {
+		return Materials{}, errors.New("review requires a nonempty diff")
+	}
+	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: target.HeadSHA, Diff: diff}, nil
+}
+
+func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (Pin, error) {
 	rec, ok, err := p.owner.Coordinator.Store.GetSession(ctx, p.owner.Run.Root)
 	if !ok || err != nil || rec.Metadata.WorkspacePath == "" {
-		return Materials{}, ErrStale
+		return Pin{}, ErrStale
 	}
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", base+"..."+target.HeadSHA, "--")
+	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", base+"..."+ref.ReviewTargetSHA, "--")
 	cmd.Dir = rec.Metadata.WorkspacePath
 	var diff boundedBuffer
 	fmt.Fprintf(&diff, "%s\n%s\n", ref.URL, ref.ReviewTargetSHA)
 	start := diff.Len()
 	cmd.Stdout = &diff
-	if err = cmd.Run(); err != nil || diff.Len() == start {
-		return Materials{}, errors.New("review requires a bounded local diff at the provider commits")
+	if err = cmd.Run(); err != nil {
+		return Pin{}, errors.New("review requires a bounded local diff at the provider commits")
 	}
-	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: target.HeadSHA, Diff: Pin{Session: rec.ID, Artifact: key, Version: 1, Content: diff.Bytes(), internal: true}}, nil
+	if diff.Len() == start {
+		return Pin{}, nil
+	}
+	return Pin{Session: rec.ID, Artifact: key, Version: 1, Content: diff.Bytes(), internal: true}, nil
+}
+
+// Retargeting can change the three-dot diff without changing the head.
+// Compare the exact bytes shown to readers, including on receipt recovery.
+func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (ports.SCMPRRef, error) {
+	ref, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	if err != nil {
+		return ports.SCMPRRef{}, err
+	}
+	diff, err := p.comparison(ctx, run.ID, ref, base)
+	if err != nil {
+		return ports.SCMPRRef{}, err
+	}
+	if len(diff.Content) == 0 || diff.Ref().ID != s.DiffID {
+		return ports.SCMPRRef{}, errComparisonChanged
+	}
+	return ref, nil
 }
 
 type boundedBuffer struct{ buf bytes.Buffer }
@@ -60,7 +91,7 @@ func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
 	return ":robot: " + s.Body + "\n\n<!-- " + run.ID + " -->"
 }
 func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s PanelSubmission, recheck func() error) (PublicationReceipt, error) {
-	ref, _, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	ref, err := p.checkedTarget(ctx, run, s)
 	if err != nil {
 		return PublicationReceipt{}, err
 	}
@@ -82,10 +113,10 @@ func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s 
 	if err = p.provider.PostWorkflowReview(ctx, ref, reviewBody(run, s), comments); err != nil {
 		return PublicationReceipt{}, err
 	}
-	return p.receipt(ctx, ref, run, s)
+	return p.Lookup(ctx, run, s)
 }
 func (p publicationTarget) Lookup(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (PublicationReceipt, error) {
-	ref, _, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	ref, err := p.checkedTarget(ctx, run, s)
 	if err != nil {
 		return PublicationReceipt{}, err
 	}

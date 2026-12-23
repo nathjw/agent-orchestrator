@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -28,7 +29,10 @@ type RequiredComment struct {
 	Line       int
 }
 
+var errComparisonChanged = errors.New("review comparison changed since the panel read it")
+
 type PanelSubmission struct {
+	DiffID string
 	reviews.SubmittedReview
 	Required []RequiredComment
 }
@@ -277,7 +281,11 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if _, err := a.check(ctx, c); err != nil {
 		return result(e.Key, ErrStale)
 	}
-	request := PanelSubmission{SubmittedReview: submission}
+	diff, ok := pass.Fields["diff"].(flow.Ref)
+	if !ok || diff.Kind != "Artifact" || diff.ID == "" {
+		return result(e.Key, ErrStale)
+	}
+	request := PanelSubmission{SubmittedReview: submission, DiffID: diff.ID}
 	for _, raw := range aggregate["requiredChanges"].([]any) {
 		finding := raw.(flow.Record)
 		line, _ := finding["line"].(int)
@@ -294,6 +302,12 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		receipt, err = p.Publisher.Lookup(ctx, run, request)
 	} else {
 		receipt, err = p.Publisher.Publish(ctx, run, request, func() error { _, err := a.check(ctx, c); return err })
+	}
+	if errors.Is(err, errComparisonChanged) {
+		if err := a.Review.InvalidateWorkflowComparison(ctx, run); err != nil {
+			return Result{Unknown: true, Failure: err.Error()}
+		}
+		return Result{Failure: err.Error()}
 	}
 	if err != nil {
 		return Result{Unknown: true, Failure: err.Error()}

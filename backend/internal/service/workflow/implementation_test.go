@@ -93,13 +93,17 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 }
 
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
+	for _, scenario := range []string{"clean", "objections", "replaced", "unchanged comparison", "retarget", "retarget during post", "retarget during recovery", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			h.now = h.now.Add(2 * time.Minute)
 			_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
 			must(t, err)
 			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", ReviewObservedAt: h.now, UpdatedAt: h.now}
+			var target *comparisonFixture
+			if strings.HasPrefix(scenario, "retarget") || scenario == "unchanged comparison" {
+				target = newComparisonFixture(h, &pr, scenario)
+			}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 			pub := &publication{}
 			diff := h.pin("diff bytes")
@@ -156,6 +160,16 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				return nil
 			})
+			if target != nil {
+				reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+					if run.TargetSHA != pr.HeadSHA || id != "42" {
+						return ErrStale
+					}
+					return nil
+				})(a.Review)
+				provider := publicationTarget{target.provider, "owner", a}
+				panel.Materials, panel.Publisher = provider.materials, provider
+			}
 			panel.Roster, err = a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
 			must(t, err)
 			for _, id := range []string{"intent", "spec", "security"} {
@@ -305,6 +319,33 @@ func TestImplementationPanel(t *testing.T) {
 			if scenario == "replaced" || scenario == "wrong attempt" {
 				if pub.writes != 0 || len(h.view().State.Pending) != 0 {
 					t.Fatal("stale report advanced")
+				}
+				return
+			}
+			if target != nil {
+				wantPosts := int32(1)
+				if scenario == "retarget" {
+					target.changed.Store(true)
+					wantPosts = 0
+				}
+				if scenario == "retarget during recovery" {
+					h.dispatch(a)
+					h.now = h.now.Add(lease + time.Second)
+					target.changed.Store(true)
+				}
+				ok, err := h.DispatchOne(h.ctx, h.id, a)
+				must(t, err)
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				if !ok || len(runs) != 1 || target.posts.Load() != wantPosts || len(h.view().Commands) != 0 {
+					t.Fatalf("dispatched %v, passes %d, posts %d, commands %d", ok, len(runs), target.posts.Load(), len(h.view().Commands))
+				}
+				if scenario == "unchanged comparison" {
+					if runs[0].Status != domain.ReviewRunComplete || runs[0].Verdict != domain.VerdictApproved || runs[0].GithubReviewID != "42" {
+						t.Fatal("unchanged comparison did not complete", runs[0])
+					}
+				} else if runs[0].Status != domain.ReviewRunFailed || runs[0].Verdict != domain.VerdictNone || runs[0].GithubReviewID != "" {
+					t.Fatal("retargeted pass was not invalidated", runs[0])
 				}
 				return
 			}
