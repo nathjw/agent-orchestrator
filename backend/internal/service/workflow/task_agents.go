@@ -164,7 +164,14 @@ func (c *Coordinator) assignment(ctx context.Context, q *gen.Queries, root domai
 	if err != nil {
 		return cmd, e, err
 	}
-	return cmd, e, allowed(ctx, q, r, s, e, c.now())
+	if err := allowed(ctx, q, r, s, e, c.now()); err != nil {
+		return cmd, e, err
+	}
+	fact := s.Facts[e.Occurrence].Fact
+	if cmd.ReviewPass != "" || fact.Name == "ao.reviewTarget" {
+		return cmd, e, checkPanelAssignment(ctx, q, root, cmd.ReviewPass, fact, e)
+	}
+	return cmd, e, nil
 }
 
 func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) Result {
@@ -181,9 +188,13 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 	if err != nil || len(raw) > maxContext {
 		return Result{Failure: "assignment exceeds 4 MiB, narrow the inputs"}
 	}
-	prompt := systemPrompt(r, e) + "\nAssignment data (JSON):\n" + string(raw)
-	if len(prompt) > 102400 {
-		prompt = systemPrompt(r, e) + "\nRead the labelled assignment data with ao workflows inputs."
+	instructions := systemPrompt(r, e)
+	prompt := instructions + "\nAssignment data (JSON):\n" + string(raw)
+	if len(prompt) > coordination.MaxSpawnPromptBytes {
+		prompt = instructions + "\nRead the labelled assignment data with ao workflows inputs."
+		if len(prompt) > coordination.MaxSpawnPromptBytes {
+			return Result{Failure: fmt.Sprintf("%s: instructions exceed the %d-byte task agent limit, shorten the step prompt or role instructions", e.Name, coordination.MaxSpawnPromptBytes)}
+		}
 	}
 	rec, ok, err := a.Coordinator.Store.GetSession(ctx, c.Root)
 	if err != nil || !ok {

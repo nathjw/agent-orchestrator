@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -592,29 +591,13 @@ func Run(version, commit string) (retErr error) {
 			cfg.AgentConfig.Effort = r.Effort
 			cfg.EffortOverride = true
 		}
-		base := sessionmanager.EffectiveSpawnAgentConfig(cfg, project.Config)
-		out.Model, out.Effort = base.Model, base.Effort
 		models, err := agentSvc.Models(ctx, r.Harness, false)
 		if err != nil {
 			return out, err
 		}
-		found := false
-		for _, model := range models.Models {
-			if model.ID == out.Model || out.Model == "" && model.IsDefault {
-				if model.RequiresVersion != "" {
-					return out, errors.New(model.UnavailableReason)
-				}
-				if out.Effort != "" && !slices.Contains(model.Efforts, out.Effort) {
-					return out, fmt.Errorf("choose a supported effort for %s", model.ID)
-				}
-				out.Model = model.ID
-				out.Effort = cmp.Or(out.Effort, model.DefaultEffort)
-				found = true
-				break
-			}
-		}
-		if !found && models.CustomModelEntry == "none" && out.Model != "" {
-			return out, fmt.Errorf("model %s unavailable for %s", out.Model, h)
+		out, err = workflowAgentSettings(cfg, project.Config, models)
+		if err != nil {
+			return out, err
 		}
 		out.AccountID, err = agentAccountSvc.NewSessionAccountID(ctx, h)
 		return out, err
@@ -968,9 +951,8 @@ func Run(version, commit string) (retErr error) {
 	defer agentAuthSvc.Close()
 	agentSvc.SetCodexAccountLoginTerminalOpener(shellTermSvc)
 	agentAccountSvc.SetTerminals(shellTermSvc)
-	// Late-bound so Kill/Cleanup close a session's scoped shells before its
-	// worktree is torn down (shellTermSvc cannot exist before sessMgr does; see
-	// SetShellTerminalCloser).
+	// Replace the teardown-only closer used during startup with the service
+	// that also tracks live terminals and coordinates new shell creation.
 	sessMgr.SetShellTerminalCloser(shellTermSvc)
 	var (
 		usageCollector *usagesvc.Collector
@@ -1663,4 +1645,24 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+func workflowAgentSettings(cfg ports.SpawnConfig, project domain.ProjectConfig, models ports.AgentModelCatalog) (flow.TaskAgentSettings, error) {
+	var out flow.TaskAgentSettings
+	resolved, err := sessionmanager.ResolveSpawnAgentCatalog(cfg, project, models)
+	if err != nil {
+		return out, err
+	}
+	out.Model, out.Effort = resolved.Model, resolved.Effort
+	for _, model := range models.Models {
+		if model.ID == out.Model || out.Model == "" && model.IsDefault {
+			out.Model = model.ID
+			out.Effort = cmp.Or(out.Effort, model.DefaultEffort)
+			return out, nil
+		}
+	}
+	if models.CustomModelEntry == "none" && out.Model != "" {
+		return out, fmt.Errorf("model %s unavailable for %s", out.Model, cfg.Harness)
+	}
+	return out, nil
 }

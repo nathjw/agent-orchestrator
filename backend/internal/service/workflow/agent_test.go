@@ -383,3 +383,32 @@ func TestWorkflowAgentHeldReservation(t *testing.T) {
 		t.Fatal("held work did not resume", w.Phase)
 	}
 }
+
+func TestWorkflowAgentOversizedPrompt(t *testing.T) {
+	h := fixture(t, implementation, false)
+	const ref = "team.long@1"
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref != "team.specification@1" {
+			continue
+		}
+		src := strings.Replace(d.Source, d.Ref, ref, 1)
+		src = strings.Replace(src, "Write a scoped specification", strings.Repeat("x", 105<<10), 1)
+		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: src})
+		must(t, err)
+	}
+	host := livePlanning(h, ref)
+	advanceLive(h, host)
+	v := h.view()
+	if len(v.Commands) != 0 || len(v.State.Failures) != 1 {
+		t.Fatalf("pending=%d failures=%v", len(v.Commands), v.State.Failures)
+	}
+	for _, failure := range v.State.Failures {
+		if !strings.Contains(failure, "shorten") {
+			t.Fatal(failure)
+		}
+	}
+	h.restart()
+	if _, ok, err := h.claimOne(); err != nil || ok {
+		t.Fatalf("claimed after restart: %v, %v", ok, err)
+	}
+}

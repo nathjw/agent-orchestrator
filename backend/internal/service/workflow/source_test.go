@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -181,6 +183,44 @@ func TestScopedWorkspaceReview(t *testing.T) {
 		}
 		return `{"approved":true,"summary":"checked","requiredChanges":[],"suggestions":[]}`
 	})
+	a, pr := reserveScopedPanel(h, w)
+	// A changed provider head must refuse a reader even before the
+	// background SCM observation has caught up.
+	w.moved.Store(true)
+	for _, e := range h.view().State.Pending {
+		err := a.Panel.checkReader(h.ctx, domain.ReviewRun{PRURL: pr.URL, TargetSHA: pr.HeadSHA}, e)
+		require.ErrorContains(t, err, "target changed")
+	}
+	w.moved.Store(false)
+	dir := filepath.Join(w.root, "alpha")
+	must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("local edit"), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "scratch"), []byte("untracked"), 0600))
+	h.restart()
+	a = bindScopedPanel(h, w)
+	// Remove the checkout altogether. Pending readers must need only pins.
+	must(t, os.Rename(dir, dir+"-unavailable"))
+	for range 4 {
+		h.dispatch(a)
+	}
+	require.Equal(t, int32(4), calls.Load())
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
+	w.moved.Store(true)
+	claim := h.claim("ao.submitReview")
+	out := a.Execute(h.ctx, claim)
+	require.Contains(t, out.Failure, "target changed")
+}
+
+func bindScopedPanel(h *harness, w *sourceWorkspace) *Implementation {
+	h.Helper()
+	a := bindPanel(h, nil)
+	must(h.T, (&Host{GitHub: w.provider, Review: a.Review}).bindReview(h.ctx, a))
+	return a
+}
+
+func reserveScopedPanel(h *harness, w *sourceWorkspace) (*Implementation, domain.PullRequest) {
+	h.Helper()
+	t := h.T
 	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "owner")
 	p, err := bindTestAgents(scopedPlan(t, "  review: {required: [file, policy], optional: [huge]}"))
 	must(t, err)
@@ -201,11 +241,7 @@ func TestScopedWorkspaceReview(t *testing.T) {
 	}
 	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, roster)
 	must(t, err)
-	bind := func() {
-		a = bindPanel(h, nil)
-		must(t, (&Host{GitHub: w.provider, Review: a.Review}).bindReview(h.ctx, a))
-	}
-	bind()
+	a = bindScopedPanel(h, w)
 	snap, err := a.Auto.Collect(h.ctx, h.id.Root)
 	must(t, err)
 	facts := snap.ReviewEvidence(nil, true)
@@ -214,31 +250,81 @@ func TestScopedWorkspaceReview(t *testing.T) {
 	h.start()
 	h.dispatch(a)
 	require.Len(t, h.view().Commands, 4)
-	// A changed provider head must refuse a reader even before the
-	// background SCM observation has caught up.
-	w.moved.Store(true)
-	for _, e := range h.view().State.Pending {
-		err := a.Panel.checkReader(h.ctx, domain.ReviewRun{PRURL: pr.URL, TargetSHA: pr.HeadSHA}, e)
-		require.ErrorContains(t, err, "target changed")
+	return a, pr
+}
+
+func TestWorkflowPanelAgentRecovery(t *testing.T) {
+	for _, scenario := range []string{"closed", "new-head", "review-off", "ended-pass", "accepted"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			a, pr := reserveScopedPanel(h, sourceFixture(h))
+			c, ok, err := h.claimOne()
+			must(t, err)
+			require.True(t, ok)
+			agents := h.Agents.(*controlledAgents)
+			ctx, cancel := context.WithCancel(h.ctx)
+			defer cancel()
+			if scenario == "accepted" {
+				agents.beforeAcceptance = cancel
+			} else {
+				agents.pauseBeforeSpawn = true
+			}
+			out := a.Execute(ctx, c)
+			require.True(t, out.Unknown, out.Failure)
+			var id, pass string
+			for _, cmd := range h.view().Commands {
+				if cmd.EffectKey == c.Effect.Key {
+					id, pass = cmd.AgentRequest, cmd.ReviewPass
+				}
+			}
+			require.NotEmpty(t, pass)
+			work := func() domain.CoordinationWork {
+				w, found, err := h.Store.GetCoordinationWork(h.ctx, id)
+				must(t, err)
+				require.True(t, found)
+				return w
+			}
+			before := work()
+			if scenario == "accepted" {
+				require.Equal(t, "dispatching", before.Phase)
+			} else {
+				require.Equal(t, "pending", before.Phase)
+			}
+			h.restart()
+			switch scenario {
+			case "review-off":
+				_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
+				must(t, err)
+			case "ended-pass":
+				changed, err := h.Store.UpdateReviewRunResult(h.ctx, pass, domain.ReviewRunFailed, domain.VerdictNone, "ended", "", false)
+				must(t, err)
+				require.True(t, changed)
+			default:
+				if scenario == "new-head" {
+					pr.HeadSHA = strings.Repeat("b", 40)
+				} else {
+					pr.Closed = true
+				}
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			}
+			agents = h.Agents.(*controlledAgents)
+			agents.pauseAfterDelivery = true
+			svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent, Spawner: agents, Messenger: agents})
+			must(t, svc.Process(h.ctx, id))
+			got := work()
+			if scenario == "accepted" {
+				require.Equal(t, "running", got.Phase)
+				require.Equal(t, before.TargetSessionID, got.TargetSessionID)
+				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), got.TargetTurnID)
+				must(t, h.Store.SettleTurn(h.ctx, domain.CoordinationWorkDeliveryID(id), got.TargetTurnID, domain.TurnStateCompleted, "", h.now))
+				must(t, svc.Process(h.ctx, id))
+				require.Equal(t, "completed", work().Outcome)
+			} else {
+				require.Equal(t, "cancelled", got.Outcome)
+				require.Empty(t, got.TargetSessionID)
+			}
+		})
 	}
-	w.moved.Store(false)
-	dir := filepath.Join(w.root, "alpha")
-	must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("local edit"), 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "scratch"), []byte("untracked"), 0600))
-	h.restart()
-	bind()
-	// Remove the checkout altogether. Pending readers must need only pins.
-	must(t, os.Rename(dir, dir+"-unavailable"))
-	for range 4 {
-		h.dispatch(a)
-	}
-	require.Equal(t, int32(4), calls.Load())
-	_, err = h.Replay(h.ctx, h.id)
-	must(t, err)
-	w.moved.Store(true)
-	claim := h.claim("ao.submitReview")
-	out := a.Execute(h.ctx, claim)
-	require.Contains(t, out.Failure, "target changed")
 }
 
 func TestWorkspaceSourceBoundaries(t *testing.T) {

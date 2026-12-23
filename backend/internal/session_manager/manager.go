@@ -2011,14 +2011,8 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
-	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
+	base, resolved := spawnAgentConfigs(cfg, project)
 	requested := cfg.AgentConfig
-	resolved := applySpawnAgentConfig(base, requested)
-	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
-		!cfg.EffortOverride && requested.Effort == ""
-	if cfg.EffortOverride {
-		resolved.Effort = requested.Effort
-	}
 	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessDeepSeek {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
@@ -2058,11 +2052,29 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ports.AgentConfig{}, fmt.Errorf("model catalog: %w", ctxErr)
 		}
-		if modelChangedWithoutExplicitEffort {
+		if inheritsEffortAcrossModels(cfg, base) {
 			resolved.Effort = ""
 		}
 		return resolved, nil
 	}
+	return resolveCatalogModel(cfg, base, resolved, catalog)
+}
+
+func inheritsEffortAcrossModels(cfg ports.SpawnConfig, base ports.AgentConfig) bool {
+	requested := cfg.AgentConfig
+	return requested.Model != "" && requested.Model != base.Model &&
+		!cfg.EffortOverride && requested.Effort == ""
+}
+
+// ResolveSpawnAgentCatalog checks a preview against the same catalog rules
+// used at launch, without discovering models or starting a session.
+func ResolveSpawnAgentCatalog(cfg ports.SpawnConfig, project domain.ProjectConfig, catalog ports.AgentModelCatalog) (ports.AgentConfig, error) {
+	base, resolved := spawnAgentConfigs(cfg, project)
+	return resolveCatalogModel(cfg, base, resolved, catalog)
+}
+
+func resolveCatalogModel(cfg ports.SpawnConfig, base, resolved ports.AgentConfig, catalog ports.AgentModelCatalog) (ports.AgentConfig, error) {
+	modelID := strings.TrimSpace(resolved.Model)
 	if modelID == "" {
 		for _, item := range catalog.Models {
 			if item.IsDefault {
@@ -2091,7 +2103,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			selected = concrete
 		}
 	}
-	if modelChangedWithoutExplicitEffort {
+	if inheritsEffortAcrossModels(cfg, base) {
 		if selected == nil || !containsString(selected.Efforts, base.Effort) {
 			resolved.Effort = ""
 		}
@@ -2794,11 +2806,17 @@ func EffectiveSpawnAgentConfig(cfg ports.SpawnConfig, project domain.ProjectConf
 	if cfg.AgentConfigResolved {
 		return cfg.AgentConfig
 	}
-	resolved := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
+	_, resolved := spawnAgentConfigs(cfg, project)
+	return resolved
+}
+
+func spawnAgentConfigs(cfg ports.SpawnConfig, project domain.ProjectConfig) (base, resolved ports.AgentConfig) {
+	base = effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
+	resolved = applySpawnAgentConfig(base, cfg.AgentConfig)
 	if cfg.EffortOverride {
 		resolved.Effort = cfg.AgentConfig.Effort
 	}
-	return resolved
+	return base, resolved
 }
 
 func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {

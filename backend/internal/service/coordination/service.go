@@ -33,6 +33,9 @@ var (
 	ErrDeliveryUncertain = errors.New("provider acceptance is uncertain")
 )
 
+// MaxSpawnPromptBytes bounds the ordinary task-agent launch prompt.
+const MaxSpawnPromptBytes = 100 << 10
+
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
 	workflowAgent bool
@@ -301,7 +304,7 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 	}
 	limit := 4096
 	if input.Operation == "spawn" {
-		limit = 102400
+		limit = MaxSpawnPromptBytes
 		// The queue accepts a 100 KiB human brief, then adds its saved workflow
 		// and attachment references. Reserve bounded space for that daemon-owned
 		// context without increasing the public spawn/message limits.

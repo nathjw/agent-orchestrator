@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -1144,17 +1145,74 @@ func TestWiringObsoleteOwnerBeforeReviewerRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	rt := runtimeselect.New(nil, "")
+	const handle = "surviving-shell"
+	if err := store.InsertShellTerminal(ctx, shellterm.ShellTerminalRecord{HandleID: handle, SessionID: rec.ID, WorkingDir: dir, AppRunID: "previous", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rt := &cutoverRuntime{Runtime: runtimeselect.New(nil, ""), refuseStop: true}
 	agents, err := buildAgentResolver(config.DefaultAgent, log)
 	if err != nil {
 		t.Fatal(err)
 	}
 	recovered := make(chan struct{})
-	_, _, _, err = startSession(ctx, nil, config.Config{DataDir: dir}, rt, store, lifecycle.New(store, nil), nil, newSessionMessenger(store, rt, log), nil, agents, nil, nil, nil, recovered, nil, nil, nil, nil, nil, log)
-	if err != nil {
+	start := func() error {
+		_, _, _, err := startSession(ctx, nil, config.Config{DataDir: dir}, rt, store, lifecycle.New(store, nil), nil, newSessionMessenger(store, rt, log), nil, agents, nil, nil, nil, recovered, nil, nil, nil, nil, nil, log)
+		return err
+	}
+	if err := start(); err == nil || !strings.Contains(err.Error(), "still alive") {
+		t.Fatalf("expected shell stop failure, got %v", err)
+	}
+	if _, ok, err := store.GetSession(ctx, rec.ID); err != nil || !ok {
+		t.Fatalf("lost session: %v, %v", ok, err)
+	}
+	if _, ok, err := store.SelectShellTerminalByHandleID(ctx, handle); err != nil || !ok {
+		t.Fatalf("lost shell: %v, %v", ok, err)
+	}
+	rt.refuseStop = false
+	if err := start(); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := store.GetSession(ctx, rec.ID); err != nil || ok {
 		t.Fatalf("obsolete owner retained: %v, %v", ok, err)
+	}
+	if _, ok, err := store.SelectShellTerminalByHandleID(ctx, handle); err != nil || ok || rt.stops != 2 {
+		t.Fatalf("shell retained: %v, %v, stops=%d", ok, err, rt.stops)
+	}
+}
+
+type cutoverRuntime struct {
+	runtimeselect.Runtime
+	refuseStop bool
+	stops      int
+}
+
+func (r *cutoverRuntime) Destroy(context.Context, ports.RuntimeHandle) error {
+	r.stops++
+	if r.refuseStop {
+		return errors.New("failed to stop shell")
+	}
+	return nil
+}
+func (r *cutoverRuntime) IsAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	return r.refuseStop, nil
+}
+
+func TestWorkflowAgentEffortForChangedModel(t *testing.T) {
+	project := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "old", Effort: "xhigh"}}}
+	cfg := ports.SpawnConfig{Kind: domain.KindTaskAgent, Harness: domain.HarnessCodex, AgentConfig: ports.AgentConfig{Model: "next"}}
+	catalog := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "next", DefaultEffort: "medium", Efforts: []string{"low", "medium"}}}}
+	got, err := workflowAgentSettings(cfg, project, catalog)
+	if err != nil || got.Model != "next" || got.Effort != "medium" {
+		t.Errorf("model default: %+v, %v", got, err)
+	}
+	project.Worker.AgentConfig.Effort = "low"
+	got, err = workflowAgentSettings(cfg, project, catalog)
+	if err != nil || got.Effort != "low" {
+		t.Errorf("compatible inheritance: %+v, %v", got, err)
+	}
+	cfg.AgentConfig.Effort = "xhigh"
+	cfg.EffortOverride = true
+	if _, err := workflowAgentSettings(cfg, project, catalog); !errors.Is(err, ports.ErrUnsupportedEffort) {
+		t.Fatalf("expected unsupported explicit effort, got %v", err)
 	}
 }

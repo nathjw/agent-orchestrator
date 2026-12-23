@@ -35,6 +35,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -509,6 +510,9 @@ func startSession(ctx context.Context, gate *dispatch.Gate, cfg config.Config, r
 	reviewSvc.DispatchGate = gate
 	// No listener, recovery loop or scheduler is running yet. Stop fenced
 	// owners using persisted reviewer identities before opening those paths.
+	// Shells can survive the last daemon. Teardown needs only the stored
+	// handles and runtime. Bind the full service once workspace lookup is ready.
+	mgr.SetShellTerminalCloser(shelltermsvc.NewService(runtime, store, nil, nil, cfg.DataDir, cfg.AppRunID, log))
 	if err := store.DeleteObsoleteWorkflows(ctx, func(ctx context.Context, id domain.SessionID) error {
 		return mgr.StopObsoleteWorkflowSession(ctx, id, reviewEngine.StopReviewerBeforeRecovery)
 	}); err != nil {
