@@ -103,9 +103,10 @@ export function ProjectSettingsDialog({
 						aria-modal="true"
 						className={cn(
 							settingsDialogSurfaceClass,
-							"fixed left-1/2 top-1/2 z-overlay h-(--size-settings-dialog-height) w-(--size-settings-dialog-wide) -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",
-							!compact && "project-settings-dialog max-w-[70rem] max-md:w-[calc(100vw-1rem)]",
-							compact && "max-h-[32rem] max-w-4xl",
+							"fixed left-1/2 top-1/2 z-overlay w-(--size-settings-dialog-wide) -translate-x-1/2 -translate-y-1/2 origin-center overflow-hidden p-0 animate-modal-in motion-reduce:animate-none sm:rounded-lg",
+							compact
+								? "min-h-[min(32rem,var(--size-settings-dialog-height))] max-w-4xl"
+								: "project-settings-dialog h-(--size-settings-dialog-height) max-w-[70rem] max-md:w-[calc(100vw-1rem)]",
 						)}
 						onOpenAutoFocus={(event) => {
 							// Land on the current section (or the first field), not the close button.
@@ -154,7 +155,7 @@ export function ProjectSettingsDialog({
 						ref={contentRef}
 					>
 						<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
-						<div className={cn("flex h-full min-h-0", !compact && "max-md:flex-col")}>
+						<div className={cn("flex min-h-0", compact ? "flex-auto" : "h-full max-md:flex-col")}>
 							<aside className={cn(
 								"flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card",
 								!compact && "overflow-y-auto max-md:max-h-[35%] max-md:w-full max-md:border-b max-md:border-r-0",
