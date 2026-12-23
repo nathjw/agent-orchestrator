@@ -1,6 +1,6 @@
 # Run the daemon on macOS
 
-Use a regular login on an Apple Silicon or Intel Mac. The daemon runs agents,
+Use a regular login on an Apple Silicon Mac. The daemon runs agents,
 Git and terminals with that user's permissions. The desktop connects through
 the same authenticated host API even on the same Mac.
 
@@ -23,23 +23,19 @@ desktop app leaves the daemon running. Logout stops it and sleep suspends work.
 For a shell-only host, add `--foreground` at installation and start
 `~/.ao/local-host/ao daemon` yourself. Keep that terminal open.
 
-## Install from CI before a release
+## Install a local build
 
-PR snapshots are available for Intel Macs only. On Apple Silicon, use a
-[published release](#install-a-published-release) or [build locally](releases.md#local-build-only).
-
-1. Sign into GitHub and open the **PR checks** run for the commit you trust.
-2. Under **Artifacts**, download **ao-daemon-macos-x64**. These snapshots
-   expire after 14 days.
-3. Unzip the Actions download. In Terminal change to that folder, leaving the
-   inner archive, manifest and checksum together. Run
+PR checks omit macOS. To test a trusted commit before release, check it out
+and install the [build prerequisites](releases.md#local-build-only). From the
+repository root, build a snapshot of `HEAD` in an empty output directory.
 
 ```bash
-bash ./install-daemon.sh --bundle ./ao-daemon-*-macos-*.tar.gz
+python3 scripts/release.py build --snapshot --tag v0.0.0-ci.1.1 --target daemon-macos-arm64 --directory ./out
+bash ./install-daemon.sh --bundle ./out/ao-daemon-v0.0.0-ci.1.1-macos-arm64.tar.gz
 ```
 
-Use a separate Mac login for testing a PR against empty data. Treat a
-snapshot as executable code from that PR. Checksums detect corruption.
+Use a separate Mac login for testing against empty data. Keep the archive,
+manifest and checksum together. Checksums detect corruption.
 Builds are ad hoc signed and have no Apple notarization.
 
 ## Connect and check

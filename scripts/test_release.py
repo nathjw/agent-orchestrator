@@ -124,7 +124,7 @@ class ReleaseTests(unittest.TestCase):
     def test_manifest_verifies_every_supported_archive_format(self):
         for target in release.TARGETS:
             artifact(self.directory, target)
-        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 9)
+        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 7)
 
     def test_layout_requires_launchers_and_resources_only_installer(self):
         for target, modify, reason in (
@@ -139,7 +139,7 @@ class ReleaseTests(unittest.TestCase):
             ("daemon-windows-x64", lambda e: e.pop("resources/install/install-daemon.ps1"), "install-daemon.ps1"),
             ("daemon-windows-x64", lambda e: e.update({"resources/acp-runtime/node/node.exe": b"MZ"}), "architecture"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
-            ("daemon-macos-x64", lambda e: e.update({"resources/daemon/ao": bytes.fromhex("cffaedfe0c000001")}), "architecture"),
+            ("daemon-macos-arm64", lambda e: e.update({"resources/daemon/ao": bytes.fromhex("cffaedfe07000001")}), "architecture"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/acp-runtime/node/bin/node"), "node"),
         ):
             with self.subTest(target=target, reason=reason), tempfile.TemporaryDirectory() as scratch:
@@ -454,6 +454,13 @@ class FeedGenerationTests(unittest.TestCase):
         for bad in ("", "main", "v1.2", "v1.2.3\n", "v1.2.3/other", "v1.0.0-rc.01"):
             with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 release.main(["matrix", "--tag", bad, "--targets", "all"])
+
+    def test_macos_builds_are_arm64_only(self):
+        mac_targets = {target for target in release.TARGETS if "-macos-" in target}
+        self.assertEqual(mac_targets, {"client-macos-arm64", "daemon-macos-arm64"})
+        for target in ("client-macos-x64", "daemon-macos-x64"):
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                release.main(["matrix", "--tag", INFO["tag"], "--targets", target])
 
     def test_matrix_rejects_unknown_or_duplicate_targets(self):
         for value in ("", "client-linux-x64,", "client-linux-x64,client-linux-x64", "other"):

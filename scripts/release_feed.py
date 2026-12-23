@@ -10,13 +10,13 @@ RUNNERS = {
     "daemon-linux-arm64": "ubuntu-24.04-arm",
     "daemon-windows-x64": "windows-2025",
     "daemon-macos-arm64": "macos-15",
-    "daemon-macos-x64": "macos-15-intel",
     "client-linux-x64": "ubuntu-24.04",
     "client-windows-x64": "windows-2025",
     "client-macos-arm64": "macos-15",
-    "client-macos-x64": "macos-15-intel",
 }
 TARGETS = tuple(RUNNERS)
+# Older immutable releases can list Intel Macs alongside Apple Silicon.
+FEED_TARGETS = (*TARGETS, "client-macos-x64", "daemon-macos-x64")
 NUMBER = r"(?:0|[1-9][0-9]*)"
 IDENTIFIER = rf"(?:{NUMBER}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
 TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-{IDENTIFIER}(?:\.{IDENTIFIER})*)?")
@@ -97,7 +97,7 @@ def verify_feed(payload, component, tag):
     seen = set()
     for entry in feed["targets"]:
         target = entry["target"]
-        if (target not in TARGETS or component_for(target) != component or target in seen
+        if (target not in FEED_TARGETS or component_for(target) != component or target in seen
                 or entry["archive"] != archive_name(feed, target)
                 or type(entry["size"]) is not int or not 0 < entry["size"] < 2**53
                 or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])):
@@ -110,7 +110,7 @@ def verify_feed(payload, component, tag):
 
 def resolve(releases, target, policy="stable", installed=None):
     """Resolve validated feeds and their GitHub asset inventories."""
-    if target not in TARGETS or (policy not in ("stable", "prerelease") and not TAG.fullmatch(policy)):
+    if target not in FEED_TARGETS or (policy not in ("stable", "prerelease") and not TAG.fullmatch(policy)):
         raise ValueError("Invalid target or version policy")
     matches = {}
     for feed, assets in releases:
@@ -212,7 +212,7 @@ def verify_daemon_download(bundle, tag, sha256, installed=None, *, target):
     feed_path = bundle.parent / feed_name(component)
     feed = verify_feed(feed_path.read_bytes(), component, tag)
     assets = {p.name for p in bundle.parent.iterdir() if p.is_file() and not p.is_symlink()}
-    # The Mac feed covers both CPUs. Only the selected archive is staged locally.
+    # Older Mac feeds cover both CPUs. Only the selected archive is staged locally.
     selected = {**feed, "targets": [e for e in feed["targets"] if e["target"] == target]}
     _, entry = resolve([(selected, assets)], target, tag, installed)
     manifest = json.loads((bundle.parent / (basename(feed, target) + ".manifest.json")).read_bytes())
