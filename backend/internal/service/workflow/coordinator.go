@@ -135,7 +135,18 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 				}
 				l.ItemRevision++
 			}
-			if err := store.CheckWorkflowContract(ctx, q, l.Item, proofType, s.Plan); err != nil {
+			released, err := q.ReleasedWorkflowCycle(ctx, gen.ReleasedWorkflowCycleParams{Root: string(l.Root), Item: l.Item, Cycle: l.Cycle, Snapshot: s.Plan})
+			if err != nil {
+				return err
+			}
+			if released && l.Live {
+				// A reopened manual task retains its lane identity and checks,
+				// but this cycle's sole receipt belongs to the previous epoch.
+				if l.Context["assign"] != false || contract != "ready" {
+					return ErrStale
+				}
+				contract = ""
+			} else if err := store.CheckWorkflowContract(ctx, q, l.Item, proofType, s.Plan); err != nil {
 				return err
 			}
 		}
@@ -306,6 +317,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 		}
 	}
 	blocked := d.Obligations || next.Hold != "" || next.Outcome != "" && next.Outcome != "success"
+	// A cancelled graph has no further steps. WorkflowObligations still
+	// checks the queue shutdown and every unresolved command independently.
+	if r.Executor == "engine" && r.Item != "" && in.Stop == "cancelled" {
+		blocked = false
+	}
 	deadline := int64(0)
 	for _, e := range next.Pending {
 		if !e.Guarded || !guardReady(next, e) {

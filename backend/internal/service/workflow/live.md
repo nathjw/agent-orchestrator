@@ -44,11 +44,13 @@ guards against dropping live ownership during a downgrade.
    the legacy selector.
 2. `selectWorkflow` commits the root owner and input bytes with creation or
    prepared task promotion. `Manager.spawn` defers the composed input.
-   `Store.ProvisionWorkflow` records the trusted assignment choice.
+   `Store.ProvisionWorkflow` commits the brief and trusted assignment choice
+   in the same transaction that makes the launch replayable.
    Chat startup must finish before the host can dispatch. Queue provisioning
    binds the original `WorkQueueLeadRequestID`. Coordination keeps the saved
    brief and the separate acceptance time. Only the selected lead command
-   may dispatch it. An unknown Terminal send stays under inspection.
+   may dispatch it. Recovery inspects the original acceptance even after a
+   queue revision change. An unknown Terminal send stays under inspection.
 3. `Host.Start` connects durable SCM capture and scans eligible owners at
    startup and every two seconds, with up to eight roots in flight.
    `Coordinator.Start` binds the run and pins, installs watches and records
@@ -60,10 +62,13 @@ guards against dropping live ownership during a downgrade.
 4. `Implementation.Deliver` verifies the offered occurrence again.
    `Store.DeliverLiveOffer` consumes the signal and changes the item together.
    Intervening change-log writes, even unrelated ones, conservatively force
-   a fresh read. Manual release leaves monitoring active. A new Auto Merge
-   cycle requires lane reacquisition. It keeps the lead and inputs and
-   suppresses the initial assignment. Task completion still requires a
-   confirmed lifecycle result.
+   a fresh read. Reopening a released manual task checks its existing receipt
+   and starts monitoring without a new delivery contract. A new Auto Merge
+   cycle requires lane reacquisition. Both keep the lead and inputs and
+   suppress the initial assignment. Cancellation blocks local acceptance
+   until queue shutdown and outstanding receipts settle. The configured
+   archive action follows confirmed PR completion. Deleting an archived
+   root removes its journal and pins in the session deletion transaction.
 5. For increment 06, extend catalogue resolution and host authorisation
    before compilation. Preserve the graph's callable node contract. At
    `Host.receiver` bind the matching approved `Panel` for the callable

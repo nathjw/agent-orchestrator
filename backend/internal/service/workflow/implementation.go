@@ -349,15 +349,30 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	switch c.Effect.Name {
-	case "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor":
+	case "task.lead", "ao.merge", "ao.requestNativeReview", "ao.notifySupervisor", "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
 		run, err := a.inspectionRun(ctx, c)
 		if err != nil {
 			return Result{Unknown: true}
 		}
-		if c.Effect.Name == "ao.notifySupervisor" {
+		// Only inspect the original immutable command and target. Queue
+		// recovery can change admission without changing a prior acceptance.
+		switch c.Effect.Name {
+		case "task.lead":
+			return a.inspectAssignment(ctx, c, run.Item)
+		case "ao.notifySupervisor":
 			return a.inspectSupervisor(ctx, c, run.Item)
+		case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
+			state, err := checkpoint(run)
+			if err == nil && a.Lifecycle != nil {
+				fact := state.Facts[c.Effect.Occurrence].Fact
+				if fact.Key() == c.Effect.Occurrence && a.Lifecycle.ReactionAccepted(ctx, c.Root, fact) {
+					return result(c.Effect.Key, nil)
+				}
+			}
+			return Result{Unknown: true}
+		default:
+			return a.inspectTargets(ctx, c)
 		}
-		return a.inspectTargets(ctx, c)
 	}
 	if c.Effect.Final {
 		return a.completionReceipt(ctx, c, nil)
@@ -370,12 +385,6 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return a.panel(ctx, c, b)
 	}
 	switch c.Effect.Name {
-	case "task.lead":
-		return a.inspectAssignment(ctx, c, b.row.Item)
-	case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
-		if a.Lifecycle != nil && a.Lifecycle.ReactionAccepted(ctx, c.Root, b.fact) {
-			return result(c.Effect.Key, nil)
-		}
 	case "ao.submitReview", "ao.reserveReview":
 		return a.panel(ctx, c, b)
 	}

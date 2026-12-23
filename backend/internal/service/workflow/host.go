@@ -300,7 +300,8 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		return err
 	}
 	if o.RunID == "" || r.Cycle != item.PRCycle {
-		if task.Lifecycle != domain.TaskOpen || task.Operation != nil || o.Item != "" && item.Phase != "running" {
+		monitorOnly := item.State == "completed" && item.Outcome == "completed" && !item.Settings.AutoMerge
+		if task.Lifecycle != domain.TaskOpen || task.Operation != nil || o.Item != "" && item.Phase != "running" && !monitorOnly {
 			return nil
 		}
 		a.Run.ID = uuid.NewString()
@@ -313,7 +314,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 			return err
 		}
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
-			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": o.Assign && item.PRCycle == 0 && o.RunID == ""}}
+			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": !monitorOnly && o.Assign && item.PRCycle == 0 && o.RunID == ""}}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err
 		}
@@ -326,16 +327,8 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if err != nil {
 		return err
 	}
-	for _, cmd := range v.Commands {
-		if cmd.Status == "inspection" {
-			return h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
-		}
-		if cmd.Status == "checking" || cmd.Status == "claimed" {
-			if cmd.Expires <= h.now() {
-				_, err = h.DispatchOne(ctx, a.Run, a)
-			}
-			return err
-		}
+	if inspecting, err := h.inspectReceipt(ctx, a, v); inspecting || err != nil {
+		return err
 	}
 	if task.Operation != nil {
 		return nil
@@ -363,6 +356,16 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 			}
 		}
 		return deliver(ctx, a, item, v)
+	}
+	// Keep the run live until the existing archive action can consume
+	// confirmed PR settlement, even when the original merge arrived busy.
+	if task.Lifecycle == domain.TaskCompleted && task.CompletionReason == "prs_settled" && rec.TerminateOnPRMerge {
+		if item.Phase == "running" {
+			return deliver(ctx, a, item, v)
+		}
+		if handled, err := h.Lifecycle.ArchiveWorkflowDelivery(ctx, id); handled || err != nil {
+			return err
+		}
 	}
 	if task.CompletedAt == nil {
 		if rec.IsTerminated {
@@ -416,11 +419,36 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	return err
 }
 
+func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (bool, error) {
+	for _, cmd := range v.Commands {
+		if cmd.Status == "inspection" {
+			return true, h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
+		}
+		if cmd.Status == "checking" || cmd.Status == "claimed" {
+			if cmd.Expires <= h.now() {
+				_, err := h.DispatchOne(ctx, a.Run, a)
+				return true, err
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (h *Host) stop(ctx context.Context, a *Implementation, r gen.WorkflowRun, reason string) error {
-	if !r.Active {
+	if r.Active {
+		return h.Observe(ctx, a.Run, version(r), Observation{Source: reason, Stop: reason})
+	}
+	if r.ID == "" {
 		return nil
 	}
-	return h.Observe(ctx, a.Run, version(r), Observation{Source: reason, Stop: reason})
+	// Stopping retires pending work. Only receipt lookup remains legal.
+	v, err := h.View(ctx, a.Run)
+	if err != nil {
+		return err
+	}
+	_, err = h.inspectReceipt(ctx, a, v)
+	return err
 }
 
 func deliver(ctx context.Context, a *Implementation, item domain.WorkQueueItem, v View) error {

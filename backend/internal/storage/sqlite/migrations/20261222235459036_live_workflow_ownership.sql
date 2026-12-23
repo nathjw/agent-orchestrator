@@ -22,7 +22,7 @@ CREATE TABLE workflow_owners (
  run_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE workflow_runs (
- id TEXT PRIMARY KEY, root TEXT NOT NULL REFERENCES workflow_owners(root),
+ id TEXT PRIMARY KEY, root TEXT NOT NULL REFERENCES workflow_owners(root) ON DELETE CASCADE,
  epoch INTEGER NOT NULL, executor TEXT NOT NULL CHECK(executor IN ('simulation','engine')),
  snapshot TEXT NOT NULL REFERENCES workflow_snapshots(digest),
  policy INTEGER NOT NULL, item TEXT NOT NULL, cycle INTEGER NOT NULL,
@@ -35,13 +35,13 @@ CREATE TABLE workflow_runs (
 CREATE UNIQUE INDEX workflow_dispatch_owner ON workflow_runs(root) WHERE active=1;
 CREATE INDEX workflow_queue_owner ON workflow_runs(item,cycle);
 CREATE TABLE workflow_history (
- run_id TEXT NOT NULL REFERENCES workflow_runs(id), revision INTEGER NOT NULL,
+ run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
  source TEXT NOT NULL, recorded INTEGER NOT NULL, policy INTEGER NOT NULL,
  evidence BLOB NOT NULL, transitions TEXT NOT NULL, waits TEXT NOT NULL,
  PRIMARY KEY(run_id,revision), UNIQUE(run_id,source)
 );
 CREATE TABLE workflow_commands (
- effect_key TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+ effect_key TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
  revision INTEGER NOT NULL, superseded BOOLEAN NOT NULL DEFAULT FALSE, path TEXT NOT NULL, request BLOB NOT NULL, request_hash TEXT NOT NULL,
  resource TEXT NOT NULL, final BOOLEAN NOT NULL, status TEXT NOT NULL
  CHECK(status IN ('gate','pending','claimed','checking','inspection','settled','retired')),
@@ -53,7 +53,7 @@ CREATE INDEX workflow_command_history ON workflow_commands(run_id,revision);
 CREATE UNIQUE INDEX workflow_writer ON workflow_commands(resource)
  WHERE resource<>'' AND status IN ('claimed','checking','inspection');
 CREATE TABLE workflow_signals (
- run_id TEXT NOT NULL REFERENCES workflow_runs(id), signal_key TEXT NOT NULL, name TEXT NOT NULL,
+ run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE, signal_key TEXT NOT NULL, name TEXT NOT NULL,
  revision INTEGER NOT NULL, evidence BLOB NOT NULL, offered BOOLEAN NOT NULL,
  receipt TEXT NOT NULL DEFAULT '', PRIMARY KEY(run_id,signal_key)
 );
@@ -61,7 +61,7 @@ CREATE UNIQUE INDEX workflow_delivery ON workflow_signals(run_id) WHERE receipt<
 -- The sealed copy has the run's lifetime, independent of path moves, deletion
 -- of the originating file and the rolling per-path capture window.
 CREATE TABLE workflow_pins (
- run_id TEXT NOT NULL REFERENCES workflow_runs(id), ref TEXT NOT NULL, artifact TEXT NOT NULL,
+ run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE, ref TEXT NOT NULL, artifact TEXT NOT NULL,
  session TEXT NOT NULL, path TEXT NOT NULL, version INTEGER NOT NULL, sha TEXT NOT NULL,
  content BLOB NOT NULL, PRIMARY KEY(run_id,ref)
 );

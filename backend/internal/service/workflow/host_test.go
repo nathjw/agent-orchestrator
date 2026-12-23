@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -164,7 +166,6 @@ func (s liveSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	must(h.T, err)
 	s.lead.target = rec.ID
 	must(h.T, h.Store.ProvisionWorkflow(ctx, rec.ID, cfg.WorkflowLaunch.Brief, true))
-	must(h.T, h.Store.CommitClientRequestSession(ctx, rec.ID))
 	return domain.Session{SessionRecord: rec}, 0, 0, nil
 }
 
@@ -182,82 +183,212 @@ func (p *providerGuard) Merge(ctx context.Context, req prsvc.MergeRequest) (prsv
 	return prsvc.MergeResult{}, nil
 }
 
+type liveQueue struct {
+	h          *harness
+	host       *Host
+	sessions   *observedSessions
+	lead       *queueLead
+	item       domain.WorkQueueItem
+	generation int64
+}
+
+// loseReceipt stops after coordination accepted task.lead, before the journal
+// observed the result. Restart with the same store and a new item revision.
+func newLiveQueue(t *testing.T, merge, loseReceipt bool) liveQueue {
+	t.Helper()
+	h := fixture(t, implementation, false)
+	caller := h.id.Root
+	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
+	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
+	must(t, err)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+	must(t, err)
+	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now, Settings: domain.WorkQueueSettings{WorkflowRef: implementation, WorkflowSnapshot: "forged", AutoMerge: merge, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
+	must(t, err)
+	item, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
+	must(t, err)
+	if !ok || item.Settings.WorkflowSnapshot == "forged" || item.Settings.WorkflowSnapshot == "" {
+		t.Fatal(item.Settings)
+	}
+	key := domain.WorkQueueLeadRequestID(item.ID)
+	item.OrchestratorID = caller
+	must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+	lead := &queueLead{Store: h.Store}
+	svc := coordination.New(coordination.Deps{Store: lead, Spawner: liveSpawner{h, lead}, Messenger: lead, InputGate: lead})
+	sessions := &observedSessions{}
+	host := liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
+	host.Merge.Runtime.Coordination = svc
+	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+	must(t, err)
+	wrong := item
+	wrong.Settings.AutoMerge = !merge
+	if _, err = host.Merge.Runtime.Launch(h.ctx, wrong); err == nil || lead.target != "" {
+		t.Fatal("changed lane contract provisioned a lead")
+	}
+	_, err = host.Merge.Runtime.Launch(h.ctx, item)
+	must(t, err)
+	rec, _, err := h.Store.GetSession(h.ctx, lead.target)
+	must(t, err)
+	sessions.current.SessionRecord = rec
+	queue := workqueue.New(workqueue.Deps{Store: h.Store, Runtime: host.Merge.Runtime, Now: func() time.Time { return h.now }})
+	for range 2 {
+		_, err = queue.Reconcile(h.ctx, item.ProjectID)
+		must(t, err)
+	}
+	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+	must(t, err)
+	if item.LeadSessionID != rec.ID || item.Phase != "running" || item.DispatchAccepted {
+		t.Fatalf("wrong provisioning receipt %s / %s / %v", item.LeadSessionID, item.Phase, item.DispatchAccepted)
+	}
+	h.id.Root = rec.ID
+	must(t, svc.Process(h.ctx, key))
+	if lead.sends != 0 {
+		t.Fatal("legacy assignment")
+	}
+
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, false, "ready", h.now)
+	must(t, err)
+	o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+	must(t, err)
+	must(t, host.advance(h.ctx, o))
+	if lead.sends != 0 {
+		t.Fatal("assigned during stop")
+	}
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+	must(t, err)
+	if loseReceipt {
+		// Exit after the receiver commits acceptance, before the engine saves its receipt.
+		a, err := host.receiver(h.ctx, o)
+		must(t, err)
+		task, _, err := h.Store.GetTaskWorkflow(h.ctx, rec.ID)
+		must(t, err)
+		must(t, h.Start(h.ctx, Launch{Live: true, Run: h.id, Epoch: task.Epoch, Policy: 1, Plan: a.Plan, Item: item.ID, Generation: q.Generation, ItemRevision: item.Revision, Inputs: flow.Record{"prompt": o.Brief, "files": []any{}}, Context: flow.Record{"assign": true}}))
+		a.Run = h.id
+		c := h.claim("task.lead")
+		if result := a.Execute(h.ctx, c); result.Failure != "" || result.Unknown || lead.sends != 1 {
+			t.Fatal(result, lead.sends)
+		}
+		h.restart()
+		lead.Store = h.Store
+		svc = coordination.New(coordination.Deps{Store: lead, Messenger: lead, InputGate: lead})
+		host = liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
+		host.Merge.Runtime.Coordination = svc
+		queue = workqueue.New(workqueue.Deps{Store: h.Store, Runtime: host.Merge.Runtime, Now: func() time.Time { return h.now }})
+		for _, phase := range []string{"paused", "running"} {
+			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			item.Phase = phase
+			must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+		}
+	} else {
+		advanceLive(h, host)
+	}
+	if lead.sends != 1 || !strings.Contains(lead.brief, "saved test") || !strings.Contains(lead.brief, "Project work queue workflow") {
+		t.Fatal(lead.sends, h.view().State.Failures)
+	}
+	_, err = queue.Reconcile(h.ctx, item.ProjectID)
+	must(t, err)
+	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+	must(t, err)
+	if !item.DispatchAccepted || lead.sends != 1 {
+		t.Fatal("missing or repeated assignment")
+	}
+	return liveQueue{h, host, sessions, lead, item, q.Generation}
+}
+
+func TestLiveImplementationQueueReceiptRecovery(t *testing.T) {
+	fixture := newLiveQueue(t, false, true)
+	h, host, lead := fixture.h, fixture.host, fixture.lead
+	h.now = h.now.Add(lease + time.Second)
+	for range 3 {
+		advanceLive(h, host)
+	}
+	if len(h.view().Commands) != 0 || lead.sends != 1 {
+		t.Fatal("accepted lead still waiting or resent", len(h.view().Commands), lead.sends)
+	}
+}
+
+// This mirrors the workqueue cancellation test with a real workflow owner.
+func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
+	for _, scenario := range []string{"settled", "in-flight", "correction"} {
+		t.Run(scenario, func(t *testing.T) {
+			fixture := newLiveQueue(t, false, scenario == "in-flight")
+			h, host, lead, item := fixture.h, fixture.host, fixture.lead, fixture.item
+			var err error
+			if scenario == "correction" {
+				_, err = h.Store.SetSessionAutoInjectCI(h.ctx, h.id.Root, true, h.now)
+				must(t, err)
+				pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", AutoInjectCI: true, CI: domain.CIFailing, UpdatedAt: h.now}
+				checks := []domain.PullRequestCheck{{Name: "test", Status: domain.PRCheckFailed, CommitHash: "A", URL: "run/1"}}
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, nil, ports.ReviewWritePreserve))
+				advanceLive(h, host) // refresh queue binding
+				checks[0].URL = "run/2"
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, nil, ports.ReviewWritePreserve))
+				must(t, host.Lifecycle.ApplySCMObservation(h.ctx, h.id.Root, scm.RecordedObservation(pr, checks)))
+				_, err = host.settledView(h.ctx, h.id)
+				must(t, err)
+				owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+				must(t, err)
+				a, err := host.receiver(h.ctx, owner)
+				must(t, err)
+				c := h.claim("ao.sendCI")
+				if result := a.Execute(h.ctx, c); result.Failure != "" || result.Unknown {
+					t.Fatal(result)
+				}
+			}
+			item.CancelRequested = true
+			item.Phase = "stopping"
+			must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+			advanceLive(h, host)
+			if !errors.Is(h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, "accept"), domain.ErrTaskUnsettled) {
+				t.Fatal("allowed acceptance before shutdown")
+			}
+			must(t, h.Store.CancelWorkQueueRequests(h.ctx, item.ID, h.now))
+			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			item.State, item.Phase, item.Outcome, item.CompletedAt = "completed", "completed", "cancelled", &h.now
+			must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+			if scenario != "settled" {
+				if h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, "accept") == nil {
+					t.Fatal("lost uncertain receipt")
+				}
+				h.now = h.now.Add(lease + time.Second)
+			}
+			for range 2 {
+				rows, err := h.Store.LiveWorkflows(h.ctx)
+				must(t, err)
+				for _, o := range rows {
+					must(t, host.advance(h.ctx, o))
+				}
+			}
+			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+			manager := sessionmanager.New(sessionmanager.Deps{Store: h.Store, DataDir: t.TempDir()})
+			if err := manager.ReopenTaskForResume(h.ctx, h.id.Root); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+				t.Fatal("background reopen", err)
+			}
+			must(t, manager.ReopenTaskForResume(taskworkflow.WithCancelledLeadReopen(h.ctx, h.id.Root), h.id.Root))
+			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			if task.Lifecycle != domain.TaskOpen || task.WorkflowRun != "" {
+				t.Fatal("explicit reopen", task.Lifecycle, task.WorkflowRun)
+			}
+			saved, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			if saved.Outcome != "cancelled" || lead.sends != 1 {
+				t.Fatal("replayed cancelled work")
+			}
+		})
+	}
+}
+
 func TestLiveImplementationQueue(t *testing.T) {
 	for _, merge := range []bool{false, true} {
 		t.Run(map[bool]string{true: "auto", false: "manual"}[merge], func(t *testing.T) {
-			h := fixture(t, implementation, false)
-			caller := h.id.Root
-			must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
-			q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
-			must(t, err)
-			q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
-			must(t, err)
-			_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now, Settings: domain.WorkQueueSettings{WorkflowRef: implementation, WorkflowSnapshot: "forged", AutoMerge: merge, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
-			must(t, err)
-			item, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
-			must(t, err)
-			if !ok || item.Settings.WorkflowSnapshot == "forged" || item.Settings.WorkflowSnapshot == "" {
-				t.Fatal(item.Settings)
-			}
+			fixture := newLiveQueue(t, merge, false)
+			h, host, lead, item, sessions := fixture.h, fixture.host, fixture.lead, fixture.item, fixture.sessions
 			key := domain.WorkQueueLeadRequestID(item.ID)
-			item.OrchestratorID = caller
-			must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
-			lead := &queueLead{Store: h.Store}
-			svc := coordination.New(coordination.Deps{Store: lead, Spawner: liveSpawner{h, lead}, Messenger: lead, InputGate: lead})
-			sessions := &observedSessions{}
-			host := liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
-			host.Merge.Runtime.Coordination = svc
-			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
-			must(t, err)
-			wrong := item
-			wrong.Settings.AutoMerge = !merge
-			if _, err = host.Merge.Runtime.Launch(h.ctx, wrong); err == nil || lead.target != "" {
-				t.Fatal("changed lane contract provisioned a lead")
-			}
-			_, err = host.Merge.Runtime.Launch(h.ctx, item)
-			must(t, err)
-			rec, _, err := h.Store.GetSession(h.ctx, lead.target)
-			must(t, err)
-			sessions.current.SessionRecord = rec
-			queue := workqueue.New(workqueue.Deps{Store: h.Store, Runtime: host.Merge.Runtime, Now: func() time.Time { return h.now }})
-			for range 2 {
-				_, err = queue.Reconcile(h.ctx, item.ProjectID)
-				must(t, err)
-			}
-			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
-			must(t, err)
-			if item.LeadSessionID != rec.ID || item.Phase != "running" || item.DispatchAccepted {
-				t.Fatalf("wrong provisioning receipt %s / %s / %v", item.LeadSessionID, item.Phase, item.DispatchAccepted)
-			}
-			h.id.Root = rec.ID
-			must(t, svc.Process(h.ctx, key))
-			if lead.sends != 0 {
-				t.Fatal("legacy assignment")
-			}
-
-			q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, false, "ready", h.now)
-			must(t, err)
-			o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
-			must(t, err)
-			must(t, host.advance(h.ctx, o))
-			if lead.sends != 0 {
-				t.Fatal("assigned during stop")
-			}
-			q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
-			must(t, err)
-			advanceLive(h, host)
-			if lead.sends != 1 || !strings.Contains(lead.brief, "saved test") || !strings.Contains(lead.brief, "Project work queue workflow") {
-				t.Fatal(lead.sends, h.view().State.Failures)
-			}
-			_, err = queue.Reconcile(h.ctx, item.ProjectID)
-			must(t, err)
-			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
-			must(t, err)
-			if !item.DispatchAccepted || lead.sends != 1 {
-				t.Fatal("missing or repeated assignment")
-			}
 			must(t, h.Store.FinishCoordinationWork(h.ctx, key, "completed", "", "", h.now))
-			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", UpdatedAt: h.now, CI: domain.CIPassing}
+			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now, CI: domain.CIPassing}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 			sessions.current.KanbanColumn = domain.KanbanReady
 			sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A", CI: domain.CIPassing}}
@@ -278,7 +409,7 @@ func TestLiveImplementationQueue(t *testing.T) {
 				sessions.current.PRs[0].Merged, sessions.current.PRs[0].Closed = true, true
 				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 				for range 2 {
-					must(t, host.Lifecycle.ApplySCMObservation(h.ctx, rec.ID, scm.RecordedObservation(pr, nil)))
+					must(t, host.Lifecycle.ApplySCMObservation(h.ctx, h.id.Root, scm.RecordedObservation(pr, nil)))
 				}
 				notes, err := h.Store.ListNotifications(h.ctx, domain.NotificationListAll, time.Now().AddDate(1, 0, 0), "", 10)
 				must(t, err)
@@ -306,18 +437,34 @@ func TestLiveImplementationQueue(t *testing.T) {
 				t.Fatal("settlement", calls, h.view().State.Outcome)
 			}
 			if !merge {
-				return
+				runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+				advanceLive(h, host)
 			}
-			task, _, err := h.Store.GetTaskWorkflow(h.ctx, rec.ID)
+			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
 			must(t, err)
-			_, err = taskworkflow.New(h.Store, inert{}).Run(h.ctx, taskworkflow.Request{TaskID: rec.ID, ExpectedRevision: task.Revision, RequestID: "reopen", Command: domain.TaskReopen})
+			_, err = taskworkflow.New(h.Store, inert{}).Run(h.ctx, taskworkflow.Request{TaskID: h.id.Root, ExpectedRevision: task.Revision, RequestID: "reopen", Command: domain.TaskReopen})
 			must(t, err)
 			old := h.id
 			pr.Number, pr.HeadSHA, pr.URL, pr.Merged, pr.Closed = 2, "B", "https://github.com/a/b/pull/2", false, false
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 			sessions.current.PRs = append(sessions.current.PRs, domain.PRFacts{URL: pr.URL, Number: 2, HeadSHA: "B"})
 			sessions.current.KanbanColumn = domain.KanbanBuilding
-			ok, err = h.Store.ReopenWorkQueueItemForPR(h.ctx, saved, q.Generation, h.now)
+			if !merge {
+				advanceLive(h, host)
+				current := h.view()
+				after, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
+				must(t, err)
+				if h.id == old || current.State.Context["assign"] != false || lead.sends != 1 || after.Revision != saved.Revision || after.State != "completed" || current.State.Subjects["pr/"+pr.URL].Identity != "B" {
+					t.Fatal("manual monitoring lost or lane changed", current.State.Subjects)
+				}
+				for _, sig := range current.Signals {
+					if sig.Offered || sig.Receipt != "" {
+						t.Fatal("duplicate delivery")
+					}
+				}
+				return
+			}
+			ok, err := h.Store.ReopenWorkQueueItemForPR(h.ctx, saved, fixture.generation, h.now)
 			must(t, err)
 			if !ok {
 				t.Fatal("lane was not reacquired")

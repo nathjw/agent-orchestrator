@@ -1318,6 +1318,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		}
 	}
 
+	commitLaunch := m.store.CommitClientRequestSession
 	if cfg.WorkflowRef != "" {
 		writer, ok := m.store.(interface {
 			ProvisionWorkflow(context.Context, domain.SessionID, string, bool) error
@@ -1343,16 +1344,16 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		var brief string
 		hasFiles := len(initialAttachmentRefs) > 0
 		deferInput = &brief
-		defer func() {
-			if resultErr == nil && result.ID != "" && deferInput != nil {
-				assign := cfg.Fork == nil && (strings.TrimSpace(cfg.Prompt) != "" || cfg.IssueID != "" || hasFiles)
-				if cfg.WorkflowLaunch.RequestID != "" {
-					brief = cfg.WorkflowLaunch.Brief
-					assign = true
-				}
-				resultErr = writer.ProvisionWorkflow(context.WithoutCancel(ctx), result.ID, brief, assign)
+		// All three launch paths use the same commit point. A replayable
+		// client request must already have its durable first-turn decision.
+		commitLaunch = func(ctx context.Context, id domain.SessionID) error {
+			assign := cfg.Fork == nil && (strings.TrimSpace(cfg.Prompt) != "" || cfg.IssueID != "" || hasFiles)
+			if cfg.WorkflowLaunch.RequestID != "" {
+				brief = cfg.WorkflowLaunch.Brief
+				assign = true
 			}
-		}()
+			return writer.ProvisionWorkflow(context.WithoutCancel(ctx), id, brief, assign)
+		}
 	}
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 
@@ -1378,7 +1379,6 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			var fresh bool
 			rec, fresh, err = m.store.CreateClientRequestSession(ctx, seed)
 			if err == nil && !fresh {
-				deferInput = nil
 				replay, replayErr := replayClientRequest(rec, cfg.ClientRequestHash)
 				return replay, 0, 0, replayErr
 			}
@@ -1581,8 +1581,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		})
 		if err == nil {
 			releaseHarness = nil // background start now owns the installer guard
-			if cfg.ClientRequestID != "" {
-				if commitErr := m.store.CommitClientRequestSession(ctx, started.ID); commitErr != nil {
+			if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
+				if commitErr := commitLaunch(ctx, started.ID); commitErr != nil {
 					return domain.SessionRecord{}, 0, 0, wrapSpawnStage(started.ID, ErrSpawnCommit, commitErr)
 				}
 			}
@@ -1676,8 +1676,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 				return domain.SessionRecord{}, 0, 0, err
 			}
 		}
-		if cfg.ClientRequestID != "" {
-			if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
+		if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
+			if err := commitLaunch(ctx, id); err != nil {
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 			}
 		}
@@ -1918,8 +1918,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}
-	if cfg.ClientRequestID != "" {
-		if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
+	if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
+		if err := commitLaunch(ctx, id); err != nil {
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}

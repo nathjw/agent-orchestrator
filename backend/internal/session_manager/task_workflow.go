@@ -378,7 +378,7 @@ func (m *Manager) ArchiveCompletedDelivery(ctx context.Context, id domain.Sessio
 	if err != nil {
 		return false, err
 	}
-	if rec.WorkflowRef != "" && task.Lifecycle != domain.TaskCompleted {
+	if rec.WorkflowRef != "" && (!rec.TerminateOnPRMerge || task.Lifecycle != domain.TaskCompleted || task.CompletionReason != "prs_settled") {
 		return false, nil
 	}
 	if task.Lifecycle == domain.TaskArchived || task.Lifecycle == domain.TaskOnHold {

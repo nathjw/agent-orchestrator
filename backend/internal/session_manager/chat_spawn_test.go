@@ -324,6 +324,10 @@ func (s *workflowStore) ProvisionWorkflow(_ context.Context, id domain.SessionID
 	return nil
 }
 
+func (s *workflowStore) CommitClientRequestSession(context.Context, domain.SessionID) error {
+	return errors.New("workflow launch became replayable separately from provisioning")
+}
+
 func TestWorkflowChatSpawnDefersFirstTurn(t *testing.T) {
 	for _, prompt := range []string{"", "saved direct brief"} {
 		launcher := &recordingLauncher{}
@@ -332,7 +336,7 @@ func TestWorkflowChatSpawnDefersFirstTurn(t *testing.T) {
 		m.store = store
 		rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
 			ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
-			RequestedMode: domain.SessionModeChat, WorkflowRef: domain.ImplementationWorkflow, Prompt: prompt,
+			RequestedMode: domain.SessionModeChat, WorkflowRef: domain.ImplementationWorkflow, Prompt: prompt, ClientRequestID: "preview", ClientRequestHash: "hash",
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -324,6 +324,16 @@ func PlanReactions(gate ReactionGate, f ReactionFacts) []Reaction {
 	return nudges
 }
 
+// ArchiveWorkflowDelivery handles the optional archive after the engine
+// has confirmed task completion. Keep it pending while a mutation owns the lead.
+func (m *Manager) ArchiveWorkflowDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
+	done, err := m.sessionComplete(ctx, id)
+	if err != nil || !done {
+		return false, err
+	}
+	return true, m.terminateCompletedSession(ctx, id)
+}
+
 func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.SessionID) error {
 	if m.sessionMutationInProgress(id) {
 		return nil

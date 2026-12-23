@@ -117,7 +117,9 @@ SELECT * FROM workflow_pins WHERE run_id=? AND ref=?;
 
 -- name: WorkflowObligations :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
- (r.blocked=1 OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
+ (r.blocked=1 OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=r.item
+ AND i.cancel_requested=1 AND i.state<>'completed')
+ OR EXISTS(SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id
  AND c.status IN ('claimed','checking','inspection','pending','gate')
  -- After admission the task operation retains ownership while the
  -- receiver is inspected. An inspection alone cannot admit a new operation.
@@ -144,7 +146,19 @@ WHERE root=? AND executor='engine' AND provisioned=0 AND run_id='';
 SELECT o.* FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
 LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
- (r.id IS NULL OR r.active=1 OR i.state='in_progress') ORDER BY o.root;
+ (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
+  SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id AND c.status IN ('claimed','checking','inspection')
+ )) ORDER BY o.root;
+
+-- name: ReleasedWorkflowCycle :one
+SELECT EXISTS(SELECT 1 FROM workflow_runs r
+ JOIN workflow_signals s ON s.run_id=r.id AND s.receipt<>'' AND s.name=r.contract
+ JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+ WHERE r.root=sqlc.arg(root) AND r.item=sqlc.arg(item) AND r.cycle=sqlc.arg(cycle)
+ AND r.executor='engine' AND r.snapshot=sqlc.arg(snapshot) AND r.contract='ready'
+ AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=0
+ AND json_extract(i.settings_json,'$.workflowSnapshot')=r.snapshot
+ AND COALESCE(json_extract(i.settings_json,'$.autoMerge'),0)=0);
 
 -- name: WorkflowOwner :one
 SELECT o.* FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)

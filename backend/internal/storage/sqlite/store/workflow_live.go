@@ -76,9 +76,15 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
 	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		n, err := q.ProvisionWorkflow(ctx, gen.ProvisionWorkflowParams{Root: string(id), Brief: brief, Assign: assign && strings.TrimSpace(brief) != ""})
-		if err == nil && n != 1 {
+		if err != nil {
+			return err
+		}
+		if n != 1 {
 			return domain.ErrTaskChanged
 		}
+		// This update matches only roots with a client request. An interactive
+		// launch without one still records its provisioning receipt above.
+		_, err = q.CommitClientRequestSession(ctx, id)
 		return err
 	})
 }
