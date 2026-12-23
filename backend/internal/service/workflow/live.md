@@ -171,7 +171,8 @@ hooks can run even in bare mode, so AO refuses hosts with
 
 1. On the test daemon set `AO_WORKFLOW_CLAUDE_CODE_NATIVE=1`. Leave
    `AO_WORKFLOW_CLAUDE_CODE_PORT` unset. Use an authorised first-party
-   `ANTHROPIC_API_KEY` in the daemon environment. Keep the key out of
+   `ANTHROPIC_API_KEY` inherited at daemon startup. The native reader ignores
+   keys AO exports for model discovery. Keep the key out of
    presets, files, prompts and command arguments. The account resolver
    rejects higher-priority OAuth, gateways and cloud routes. Bare mode
    cannot reuse interactive logins, settings helpers or a keychain.

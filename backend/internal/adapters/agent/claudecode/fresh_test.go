@@ -3,6 +3,7 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 	"github.com/google/uuid"
 )
@@ -147,5 +149,76 @@ func TestFreshProfileAndExecutionBoundary(t *testing.T) {
 	data, err := io.ReadAll(cmd.Stdin)
 	if err != nil || strings.Contains(string(data), "@") {
 		t.Fatal("file inclusion enabled")
+	}
+}
+
+func TestFreshWithholdsProbeKey(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux profile")
+	}
+	if _, err := os.Stat("/etc/claude-code"); !os.IsNotExist(err) {
+		t.Skip("managed host")
+	}
+	for _, k := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
+		t.Setenv(k, "")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho '2.1.332 (Claude Code)'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const name = "ANTHROPIC_API_KEY"
+	const model = "claude-sonnet-4-6"
+	previous := claudeValidator
+	t.Cleanup(func() { claudeValidator = previous; claudeAuthCache.invalidate() })
+	claudeValidator = func() *agentcreds.Validator {
+		return agentcreds.New(&http.Client{Transport: claudeTestTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("x-api-key") != "operator" {
+				t.Error("model probe used an unclaimed key")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"data":[{"type":"model","id":"claude-sonnet-4-6","display_name":"Trial"}]}`))}, nil
+		})})
+	}
+	for _, key := range []string{"", "operator"} {
+		t.Run("inherited-"+key, func(t *testing.T) {
+			claudeAuthCache.invalidate()
+			t.Setenv(name, key)
+			if key == "" {
+				if err := os.Unsetenv(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := providerkeys.ExportForProbes(name, "unclaimed"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = providerkeys.RestoreInherited(name) })
+			f, _, err := ResolveFresh(t.Context(), model, "default")
+			if key == "" {
+				if err == nil || f != nil {
+					t.Fatal("allowed unclaimed account")
+				}
+			} else if err != nil || f.key != key {
+				t.Fatalf("did not launch with operator account: %v", err)
+			}
+		})
+	}
+}
+
+func TestFreshPreStartFailure(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux profile")
+	}
+	f := Fresh{binary: filepath.Join(t.TempDir(), "missing")}
+	good := t.TempDir()
+	for _, temp := range []string{good, filepath.Join(t.TempDir(), "missing")} {
+		t.Setenv("TMPDIR", temp)
+		if _, err := f.Complete(t.Context(), "fixed", nil); !errors.Is(err, ErrFreshNotStarted) {
+			t.Errorf("pre-start failure indistinguishable from lost acknowledgement: %v", err)
+		}
+	}
+	f.binary = "/bin/true"
+	t.Setenv("TMPDIR", good)
+	if _, err := f.Complete(t.Context(), "fixed", nil); err == nil || !strings.Contains(err.Error(), "acknowledgement unavailable") {
+		t.Fatal(err)
 	}
 }

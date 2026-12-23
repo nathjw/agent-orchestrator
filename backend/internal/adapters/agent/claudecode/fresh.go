@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 	"github.com/google/uuid"
 )
@@ -28,7 +30,9 @@ func ResolveFresh(ctx context.Context, model, effort string) (*Fresh, string, er
 	if _, err := os.Stat("/etc/claude-code"); runtime.GOOS != "linux" || !os.IsNotExist(err) {
 		return nil, "", errors.New("fresh Claude Code requires Linux without managed Claude settings")
 	}
-	opts := agentcreds.ResolveOptions{DisableStoredCredentials: true}
+	// This profile explicitly authorises the daemon's inherited API key.
+	// Never probe or pin a key exported only for AO model discovery.
+	opts := agentcreds.ResolveOptions{DisableStoredCredentials: true, Env: providerkeys.OperatorEnv}
 	provider, ok := agentcreds.ResolveProvider("", opts)
 	if !ok || provider != agentcreds.ProviderFirstParty {
 		return nil, "", errors.New("fresh Claude Code requires the first-party Anthropic endpoint")
@@ -88,10 +92,13 @@ func (w *boundedReply) Write(b []byte) (int, error) {
 	return w.buf.Write(b)
 }
 
+// ErrFreshNotStarted proves no process could have submitted the turn.
+var ErrFreshNotStarted = errors.New("Claude Code reader failed before start")
+
 func (f *Fresh) Complete(ctx context.Context, system string, data []byte) (FreshReply, error) {
 	dir, err := os.MkdirTemp("", "ao-reader-*")
 	if err != nil {
-		return FreshReply{}, err
+		return FreshReply{}, fmt.Errorf("%w (cannot create isolated directory)", ErrFreshNotStarted)
 	}
 	defer os.RemoveAll(dir)
 	id := uuid.NewString()
@@ -122,7 +129,10 @@ func (f *Fresh) run(cmd *exec.Cmd, id string) (FreshReply, error) {
 	var stdout boundedReply
 	cmd.Stdout = &stdout
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return FreshReply{}, fmt.Errorf("%w (cannot launch pinned executable)", ErrFreshNotStarted)
+	}
+	err := cmd.Wait()
 	var result struct {
 		Type, Subtype, Result string
 		Session               string   `json:"session_id"`
