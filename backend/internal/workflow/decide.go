@@ -106,15 +106,21 @@ type Signal struct {
 	Subjects        []Subject
 	Sequence        int64
 }
+
+// HandlerFailure attributes a newly blocked step, including local work
+// without an effect key, to the observation that invoked it.
+type HandlerFailure struct{ Path, Occurrence string }
+
 type Decision struct {
-	State       RunState
-	Transitions []Transition
-	Effects     []Effect
-	Signals     []Signal
-	Late        []Response
-	Waits       []Transition
-	Yield       bool
-	Obligations bool
+	HandlerFailures []HandlerFailure
+	State           RunState
+	Transitions     []Transition
+	Effects         []Effect
+	Signals         []Signal
+	Late            []Response
+	Waits           []Transition
+	Yield           bool
+	Obligations     bool
 }
 
 func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState, error) {

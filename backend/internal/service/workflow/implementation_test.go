@@ -95,7 +95,7 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
-		"clean", "objections", "performance", "performance altered", "performance stale", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
+		"clean", "objections", "performance", "performance altered", "performance stale", "performance overflow", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
 		"policy before reservation", "policy after reservation",
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
@@ -166,7 +166,11 @@ func TestImplementationPanel(t *testing.T) {
 					if scenario == "wrong attempt" {
 						e.Attempt++
 					}
-					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, flow.Record{"approved": len(changes) == 0, "requiredChanges": changes, "suggestions": suggestions, "summary": e.Name}}, nil
+					summary := e.Name
+					if scenario == "performance overflow" && e.Name == "performance-reviewer" {
+						summary = strings.Repeat("x", 140<<10)
+					}
+					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, flow.Record{"approved": len(changes) == 0, "requiredChanges": changes, "suggestions": suggestions, "summary": summary}}, nil
 				}}
 			var recovered ReaderReceipt
 			panel.LookupReader = func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
@@ -203,6 +207,12 @@ func TestImplementationPanel(t *testing.T) {
 			h.launch.Plan = panelPlan(t, reg)
 			if performance {
 				src := performancePanel(t)
+				if scenario == "performance overflow" {
+					const caller = "team.implementation@1"
+					src[caller] = strings.Replace(src[caller], "      - action: ao.submitReview", `      - id: oversized
+        transform: {a: $panel.report, b: $panel.report}
+      - action: ao.submitReview`, 1)
+				}
 				if scenario == "performance altered" {
 					const id = "team.review-panel@1"
 					src[id] = strings.Replace(src[id], `{all: "$reviews[].approved"}`, "false", 1)
@@ -497,6 +507,18 @@ func TestImplementationPanel(t *testing.T) {
 					continue
 				}
 				must(t, h.perform(h.ctx, pending[k], a))
+			}
+			if scenario == "performance overflow" {
+				h.restart()
+				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+				must(t, err)
+				state := h.view().State
+				if len(state.Failures) != 1 || len(runs) != 1 || runs[0].Status != domain.ReviewRunFailed || pub.writes != 0 || len(state.Pending) != 0 {
+					t.Fatalf("failures %v, passes %+v, writes %d", state.Failures, runs, pub.writes)
+				}
+				_, err = h.Replay(h.ctx, h.id)
+				must(t, err)
+				return
 			}
 			if replaced || retireAtReservation {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)

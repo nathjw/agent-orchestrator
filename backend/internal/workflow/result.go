@@ -152,7 +152,11 @@ func (r Role) OutputContract() string {
 		root = Record{"value": root}
 	}
 	contract := Record{"return": root, "records": defs, "validate": rules}
-	return "Return only the fields specified. Omit absent optional fields. Text is nonblank, Int is a signed 32-bit integer, Bool is boolean, list means JSON array, enum means one listed string. Artifact means an exact supplied file ID string. Each validation must be true for its record ($value). Limit 256 KiB. Contract: " + canonical(contract)
+	hint := ""
+	if r.review {
+		hint = "Finding lines, when present, must be positive. "
+	}
+	return hint + "Return only the fields specified. Omit absent optional fields. Text is nonblank, Int is a signed 32-bit integer, Bool is boolean, list means JSON array, enum means one listed string. Artifact means an exact supplied file ID string. Each validation must be true for its record ($value). Limit 256 KiB. Contract: " + canonical(contract)
 }
 
 // BindSubmission interprets strings as references only at declared Artifact
@@ -173,7 +177,7 @@ func (r Role) BindSubmission(e Effect, payload Record) (any, error) {
 	if err := checked(t, "result", value); err != nil {
 		return nil, err
 	}
-	if err := validateModel(e, Response{Result: value}, t.name == "ReviewResult"); err != nil {
+	if err := validateModel(e, Response{Result: value}, r.review); err != nil {
 		return nil, err
 	}
 	return value, nil

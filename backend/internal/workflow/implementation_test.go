@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -55,5 +56,58 @@ func TestImplementationStackOrderAndPartialMerge(t *testing.T) {
 	f.PRs[1].Merged = true
 	if !EvaluateDelivery(f, p).Assignment.OK() {
 		t.Fatal("all merged proof missing")
+	}
+}
+
+// Construct the version-1 graph from canonical sources and the original
+// registry, without going through today's compiler or catalogue builder.
+func TestRestorePanelWithPureAggregation(t *testing.T) {
+	src := catalogue(t)
+	const aggregate = "team.aggregate@1"
+	types, _, _ := strings.Cut(src[panel], "inputs:")
+	prefix, combine, _ := strings.Cut(src[panel], "  - id: combined")
+	src[aggregate] = strings.Replace(types, panel, aggregate, 1) + `inputs: {reviews: "ReviewResult[]"}
+outputs: {report: PanelReport}
+steps:
+  - id: combined` + strings.ReplaceAll(combine, "$reviews", "$in.reviews")
+	src[panel] = prefix + `  - id: aggregate
+    call: team.aggregate@1
+    with: {reviews: $reviews}
+  - end: {report: $aggregate.report}
+`
+	r := projectRegistry()
+	r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
+	r.Primary = "operator"
+	for _, name := range readers {
+		role := r.Roles[name]
+		role.Profile = Identity(role.Harness, "8765")
+		r.Roles[name] = role
+	}
+	snap := Snapshot{Version: 1, Root: custom, Sources: map[string]string{}, Registry: r}
+	for _, id := range []string{custom, panel, aggregate} {
+		d, err := Import(src[id])
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Sources[id] = d.Canonical()
+	}
+	const original = "cafae874f9e67add06e196452382056f32bc54f726630317a0dfe92a587d4277"
+	if digest(snap) != original {
+		t.Fatal("fixture drift", digest(snap))
+	}
+	p, err := PinnedImplementation(canonical(snap), original, custom, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.ReviewRoute(readers); err != nil {
+		t.Fatal(err)
+	}
+	src[aggregate] = strings.Replace(src[aggregate], "steps:", `steps:
+  - id: gate
+    human: Approve?
+    with: {}
+    choices: [approve, reject]`, 1)
+	if _, err = Compile(custom, src, r); err == nil || !strings.Contains(err.Error(), "only pure aggregation") {
+		t.Fatal("unexpected validation for effect hidden in aggregate", err)
 	}
 }

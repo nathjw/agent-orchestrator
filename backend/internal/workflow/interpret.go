@@ -199,6 +199,7 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 func (f invocation) block(path, reason string) result {
 	// Drop a failed handler step with the evidence that made it live.
 	if f.event != nil {
+		f.HandlerFailures = append(f.HandlerFailures, HandlerFailure{Path: path, Occurrence: f.event.Key()})
 		f.State.WaitSubjects[path] = unionSubjects(f.State.WaitSubjects[path], f.event.Subjects)
 	}
 	f.State.Failures[path] = reason
@@ -468,7 +469,7 @@ func validateReply(n *node, e Effect, r Response) error {
 		}
 	}
 	if n.session == "fresh" {
-		return validateModel(e, r, n.result.name == "ReviewResult")
+		return validateModel(e, r, n.review)
 	}
 	return nil
 }

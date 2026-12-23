@@ -54,7 +54,7 @@ type handler struct {
 }
 type node struct {
 	id, kind, name, prompt, session, resource, outcome string
-	steady, final                                      bool
+	steady, final, review                              bool
 	result                                             *schema
 	inputs, next                                       bindings
 	expr                                               *expression
@@ -278,6 +278,10 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		}
 		switch n.session {
 		case "fresh":
+			// Structural aliases share the host review constraint. A local
+			// record name alone does not opt into review validation.
+			role.review = role.output.same(b.contracts.known["ReviewResult"])
+			n.review = role.review
 			b.Registry.Roles[n.name] = role
 			if !role.Isolated || role.Tools != "read-only" || role.Context != "selected" || !modelSafe(n.result) {
 				b.fail(path, "unsafe reader or result")

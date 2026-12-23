@@ -253,24 +253,42 @@ func rankTargets(prs []domain.PRFacts, targets []Target) {
 // structurally identical result. Membership comes from one mandatory join.
 func (p Plan) PanelRoles() []string { return slices.Clone(p.panel) }
 
+// A saved panel may delegate aggregation. Inspect the whole expanded call
+// tree so a helper cannot introduce another vote, wait or effect.
+func pureAggregation(nodes []*node) bool {
+	for _, n := range nodes {
+		switch n.kind {
+		case "transform", "end":
+		case "if", "repeat", "parallel":
+			if !pureAggregation(n.body) || !pureAggregation(n.other) {
+				return false
+			}
+		case "call":
+			if len(n.child.handlers) != 0 || !pureAggregation(n.child.steps) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (b block) checkPanel(path string, call *node, m Record) {
 	var readers []string
 	aliases := map[string]bindings{}
 	custom := false
 	expected := b.contracts.resolve(path, "ReviewResult", 0)
-	for _, step := range call.child.steps {
-		switch step.kind {
-		case "transform":
+	for i, step := range call.child.steps {
+		if step.kind == "transform" {
 			aliases[step.id] = step.inputs
 			continue
-		case "end":
-			continue
-		case "parallel":
-			if len(readers) > 0 {
-				b.fail(path, "expected one mandatory review group")
-			}
-		default:
-			b.fail(path, "use pure transforms around the mandatory review group")
+		}
+		if step.kind != "parallel" {
+			b.fail(path, "only pure transforms may prepare the mandatory review group")
+		}
+		if !pureAggregation(call.child.steps[i+1:]) {
+			b.fail(path, "only pure aggregation is allowed after the mandatory review group")
 		}
 		for _, branch := range step.body {
 			role := b.Registry.Roles[branch.name]
@@ -302,6 +320,7 @@ func (b block) checkPanel(path string, call *node, m Record) {
 				}
 			}
 		}
+		break
 	}
 	if len(readers) == 0 {
 		b.fail(path, "missing mandatory review group")

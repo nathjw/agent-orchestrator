@@ -95,3 +95,64 @@ func TestLocalRoleCannotBeOverridden(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewConstraintUsesResolvedContract(t *testing.T) {
+	for _, pair := range [][2]string{{"Metrics", "ReviewResult"}, {"ReviewResult", "Metrics"}, {"ReviewResult", "ReviewResult"}} {
+		src := `apiVersion: ao/v1
+id: team.metrics@1
+types:
+  ReviewResult: {line: Int}
+  Metrics: {line: Int}
+roles:
+  measure:
+    harness: deepseek-harness
+    model: default
+    effort: default
+    instructions: Count lines.
+    inputs: {}
+    returns: ` + pair[0] + `
+inputs: {}
+outputs: {line: Int}
+steps:
+  - id: m
+    agent: measure
+    session: fresh
+    prompt: Return the count.
+    with: {}
+    returns: ` + pair[1] + `
+  - end: {line: $m.line}
+`
+		p := compileFixture(t, "team.metrics@1", map[string]string{"team.metrics@1": src})
+		x := start(t, p, Record{}, true)
+		e := x.expect(x.send(), "measure")[0]
+		if strings.Contains(p.Role(e.Name).OutputContract(), "must be positive") {
+			t.Fatal("review guidance on unrelated metrics", pair)
+		}
+		v, err := p.Role(e.Name).BindSubmission(e, Record{"line": 0})
+		if err != nil {
+			t.Errorf("%v submission: %v", pair, err)
+			continue
+		}
+		x.send(reply(e, v))
+		if x.s.Outcome != "success" || x.s.Outputs["line"] != 0 {
+			t.Errorf("%v reduction: %v", pair, x.s.Failures)
+		}
+	}
+	src := catalogue(t)
+	// An alias of the genuine host contract must keep its positive-line rule.
+	src[panel] = strings.ReplaceAll(src[panel], "ReviewResult", "Vote")
+	p := compileFixture(t, panel, src)
+	if !strings.Contains(p.Role(readers[0]).OutputContract(), "must be positive") {
+		t.Fatal("missing finding line guidance")
+	}
+	r := review(-1, false)
+	if _, err := p.Role(readers[0]).BindSubmission(Effect{}, r); err == nil {
+		t.Fatal("accepted nonpositive finding line")
+	}
+	x := start(t, p, panelInputs(), true)
+	e := x.expect(x.send(), readers...)[0]
+	x.send(reply(e, r))
+	if !strings.Contains(x.s.Failures[e.Path], "positive line") {
+		t.Fatal("reducer missed invalid finding", x.s.Failures)
+	}
+}

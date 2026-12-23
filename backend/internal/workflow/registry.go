@@ -35,6 +35,7 @@ type Action struct {
 type Role struct {
 	Owner                                                         string `json:",omitempty"`
 	output                                                        *schema
+	review                                                        bool
 	Profile                                                       string `json:",omitempty"`
 	Bindings                                                      map[string]string
 	Version                                                       int
