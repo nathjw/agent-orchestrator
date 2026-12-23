@@ -559,7 +559,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if policy > v.Policy {
 		obs.NextPolicy = policy
 	}
-	if changed(v, obs) || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
+	if changed(v, obs) || v.State.NeedsGateRefresh() || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
 		if err = h.Observe(ctx, a.Run, v.Version, obs); err != nil {
 			return err
 		}

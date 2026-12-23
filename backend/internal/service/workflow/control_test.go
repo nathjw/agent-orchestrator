@@ -189,7 +189,13 @@ func livePRGate(t *testing.T, signal string) (*harness, *Host, domain.PullReques
 	h := fixture(t, implementation, false)
 	const name = "team.pr-gate@1"
 	src := strings.Replace(flow.Implementation, implementation, name, 1)
-	src = strings.Replace(src, "      - {emit: "+signal+",", "      - {id: gate, human: Confirm, with: {target: $event}, choices: [approve]}\n      - {emit: "+signal+",", 1)
+	if signal == "wait" {
+		src = strings.Replace(src, "  - id: closed", `  - {id: opened, wait: ao.prOpened}
+  - {id: gate, human: Confirm, with: {target: $opened}, choices: [approve]}
+  - id: closed`, 1)
+	} else {
+		src = strings.Replace(src, "      - {emit: "+signal+",", "      - {id: gate, human: Confirm, with: {target: $event}, choices: [approve]}\n      - {emit: "+signal+",", 1)
+	}
 	_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: name, Source: src})
 	must(t, err)
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: name, Harness: "codex"})

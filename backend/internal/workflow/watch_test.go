@@ -444,7 +444,7 @@ func TestOpenedGateWithoutHeadIsReissued(t *testing.T) {
 	}
 }
 
-func TestOpenedWaitRefreshesDecisionWithinCycle(t *testing.T) {
+func openedWait(t *testing.T) *simulation {
 	src := catalogue(t)
 	src[watcher] = `apiVersion: ao/v1
 id: watcher@1
@@ -455,7 +455,11 @@ steps:
   - {id: gate, human: Check, with: {target: $opened}, choices: [accept]}
   - end: {target: $opened}
 `
-	x := start(t, compileFixture(t, watcher, src), Record{}, false)
+	return start(t, compileFixture(t, watcher, src), Record{}, false)
+}
+
+func TestOpenedWaitRefreshesDecisionWithinCycle(t *testing.T) {
+	x := openedWait(t)
 	cycle := Revision(nil, "cycle", "run")
 	opened := func(sha string) RecordedInput {
 		head := HeadSubject(x.s.Subjects, "url", sha)
@@ -468,5 +472,50 @@ steps:
 	next := x.expect(d, "Check")[0]
 	if first.Key == next.Key || len(d.Late) != 1 || !slices.Contains(next.Subjects, in.Subjects[1]) {
 		t.Fatal("wait reused the previous head", d)
+	}
+}
+
+func TestOpenedWaitSwitchesToOpenSibling(t *testing.T) {
+	x := openedWait(t)
+	cycle := Revision(nil, "cycle", "run")
+	heads := []Subject{HeadSubject(nil, "first", "A"), HeadSubject(nil, "second", "B")}
+	in := RecordedInput{Subjects: []Subject{cycle, heads[0], heads[1]}, Facts: []Fact{Opened(cycle, "first", "A"), Opened(cycle, "second", "B")}}
+	gate := x.expect(x.step(in), "Check")[0]
+	if slices.Contains(gate.Subjects, heads[1]) {
+		heads[0], heads[1] = heads[1], heads[0]
+	}
+	closeHead := func(head Subject) Decision {
+		return x.step(RecordedInput{Subjects: []Subject{Revision(x.s.Subjects, head.Scope, "closed/"+head.Identity)}})
+	}
+	next := x.expect(closeHead(heads[0]), "Check")[0]
+	if !slices.Contains(next.Subjects, heads[1]) || gate.Key == next.Key {
+		t.Fatal(next)
+	}
+	d := closeHead(heads[1])
+	x.expect(d)
+	if !d.Obligations || len(d.Waits) != 1 || d.Waits[0].Reason != "awaiting ao.prOpened" {
+		t.Fatal(d.Waits, d.Obligations)
+	}
+}
+
+func TestClosedOpenedWatchDrainsIssuedReader(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = watching(`{id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	cycle := Revision(nil, "cycle", "run")
+	head := HeadSubject(nil, "url", "A")
+	draft := x.expect(x.step(RecordedInput{
+		Subjects: []Subject{cycle, head},
+		Facts:    []Fact{Opened(cycle, "url", "A")},
+	}), "specification-writer")[0]
+	done := facts(Subject{"task", 1, "done"}, "taskCompleted")
+	done.Subjects = append(done.Subjects, Revision(x.s.Subjects, head.Scope, "closed/A"))
+	x.expect(x.step(done))
+	if x.s.Outcome != "" || len(x.s.Pending) != 1 {
+		t.Fatal("lost the outstanding reader")
+	}
+	x.expect(x.send(reply(draft, ref("Artifact", "original"))))
+	if x.s.Outcome != "success" || len(x.s.Pending) != 0 {
+		t.Fatal("reader should settle without a new gate", x.s.Outcome, x.s.Pending)
 	}
 }

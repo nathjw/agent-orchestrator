@@ -293,6 +293,7 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 		policy = o.NextPolicy
 	}
 	in := flow.RecordedInput{
+		PinOpenedHeads:    true,
 		RecheckOffer:      !r.Active,
 		RefreshSettlement: o.RefreshQueue != nil || policy != r.Policy,
 		Sequence:          s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop,
@@ -314,7 +315,7 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 // One bounded reducer slice per commit. Continuations reuse the recorded
 // sequence and clock and cannot admit an effect until the round completes.
 func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, p flow.Plan, in flow.RecordedInput, source string, policy int64) error {
-	d := flow.Decide(p, s, in)
+	d := flow.DecideRecorded(p, s, in)
 	next := d.State
 	if next.Sequence != in.Sequence && in.Stop == "" {
 		return fmt.Errorf("invalid observation: %v", d.Waits)

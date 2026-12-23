@@ -78,6 +78,18 @@ func (f invocation) run(fn *program, inputs Record) result {
 			if _, done := f.State.Results[path]; done {
 				continue
 			}
+			head, current := f.openedHead(*obs)
+			retired := !current && head.Version > 0
+			if retired {
+				if !f.reserved[path] {
+					continue
+				}
+				// Drain any already issued work, but do not issue a new
+				// operation or signal for an obsolete occurrence.
+				draining := *obs
+				draining.Check.State = Blocked
+				obs = &draining
+			}
 			if reason := f.State.Failures[path]; reason != "" {
 				f.wait(path, reason, obs.Key())
 				active = true
@@ -99,6 +111,9 @@ func (f invocation) run(fn *program, inputs Record) result {
 			handler := f
 			handler.event = obs
 			res := handler.sequence(h.steps, path, local)
+			if retired {
+				continue
+			}
 			if res.pending {
 				active = true
 				continue
@@ -159,7 +174,19 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	}()
 	s := &f.State
 	if v, done := s.Results[path]; done {
-		return result{value: v, waits: s.WaitSubjects[path]}
+		waits := s.WaitSubjects[path]
+		if !f.pinOpenedHeads || !unpinnedCycle(waits) {
+			return result{value: v, waits: waits}
+		}
+		// Rebuild the old wait and its cached projections, including calls
+		// and joins. A settled effect must never run again on upgrade.
+		switch n.kind {
+		case "action", "agent", "human", "emit":
+			return result{value: v, waits: unionSubjects(f.waits, waits)}
+		}
+		delete(s.Results, path)
+		delete(s.WaitSubjects, path)
+		f.change(path, "wait_superseded", "")
 	}
 	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] && !f.failed[path] {
 		return waiting
@@ -212,21 +239,6 @@ func (f invocation) recordFailure(path, reason string) result {
 	f.change(path, reason, "")
 	f.obligations = true
 	return waiting
-}
-
-// Opened is a cycle occurrence, so a new head must not re-emit the
-// built-in opened signal. Pin the revision for consumers that wait or
-// decide on it, and never reuse the last open observation after closure.
-func (f invocation) openedHead(obs observation, path string) ([]Subject, bool) {
-	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
-		return nil, true
-	}
-	head := f.State.Subjects["pr/"+obs.Check.PRURL]
-	if head.Identity != obs.Check.HeadSHA || head.Version == 0 {
-		f.wait(path, "awaiting ao.prOpened", obs.Key())
-		return nil, false
-	}
-	return []Subject{head}, true
 }
 
 func (f invocation) execute(n *node, path string, env Record) result {
@@ -304,11 +316,11 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		reason := "awaiting " + n.name
 		if obs, ok := f.waitFacts[n.name]; ok {
 			if obs.Check.OK() {
-				heads, current := f.openedHead(obs, path)
-				if current {
-					return result{value: obs.Value, waits: unionSubjects(obs.Subjects, heads)}
+				waits := obs.Subjects
+				if head, _ := f.openedHead(obs); head.Version > 0 {
+					waits = unionSubjects(waits, []Subject{head})
 				}
-				return waiting
+				return result{value: obs.Value, waits: waits}
 			}
 			reason = obs.Check.Reason
 		}
@@ -468,13 +480,14 @@ func (f invocation) external(n *node, path string, env Record) result {
 	}
 	e.Key = digest([]any{s.Run, path, n.kind, n.name, e.Attempt, e.Evidence})
 	if n.kind == "human" && f.event != nil {
-		heads, current := f.openedHead(*f.event, path)
+		head, current := f.openedHead(*f.event)
 		if !current {
+			f.wait(path, "awaiting ao.prOpened", f.event.Key())
 			return waiting
 		}
-		if len(heads) > 0 {
-			e.Subjects = unionSubjects(e.Subjects, heads)
-			e.Key = digest([]any{e.Key, heads})
+		if head.Version > 0 {
+			e.Subjects = unionSubjects(e.Subjects, []Subject{head})
+			e.Key = digest([]any{e.Key, []Subject{head}})
 		}
 	}
 	if len(f.waits) > 0 {

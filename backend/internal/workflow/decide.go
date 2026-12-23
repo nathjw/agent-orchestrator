@@ -54,8 +54,11 @@ type Response struct {
 	Failure   string
 }
 type RecordedInput struct {
-	Sequence, Now int64
-	Stop, Hold    string
+	// Absent in the original v1 journal. Replay must preserve cycle-only
+	// opened waits and decision keys until the first upgraded observation.
+	PinOpenedHeads bool
+	Sequence, Now  int64
+	Stop, Hold     string
 	// A policy or admission change requires newly observed settlement evidence.
 	RefreshSettlement bool
 	// A closed invocation can only recheck a previously emitted proof.
@@ -165,6 +168,7 @@ type candidate struct {
 }
 type round struct {
 	Decision
+	pinOpenedHeads  bool
 	plan            Plan
 	queue           []candidate
 	reserved        map[string]bool
@@ -210,7 +214,13 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 // Decide consumes recorded evidence only. Values reachable through input and
 // state are immutable. A yielded continuation uses the same sequence and clock.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
-	r := round{Decision: Decision{State: state}, plan: p, budget: 64}
+	in.PinOpenedHeads = true
+	return DecideRecorded(p, state, in)
+}
+
+// DecideRecorded applies the semantics recorded for this journal entry.
+func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
+	r := round{Decision: Decision{State: state}, plan: p, budget: 64, pinOpenedHeads: in.PinOpenedHeads}
 	if in.RecheckOffer {
 		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
 			in.Hold != "" || in.Stop != "" || !r.current(in.Subjects) || !state.Facts[in.Facts[0].Key()].HasValue {
@@ -277,6 +287,11 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	// wait once instead of scanning all observations per invocation.
 	r.waitFacts = map[string]observation{}
 	for _, obs := range r.observations {
+		// Closed heads leave a cycle fact behind. Keep scanning until
+		// a current sibling can satisfy the wait.
+		if _, current := r.openedHead(obs); !current {
+			continue
+		}
 		if !r.waitFacts[obs.Name].Check.OK() {
 			r.waitFacts[obs.Name] = obs
 		}
@@ -295,9 +310,33 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	return r.Decision
 }
 
-// A pending gate from an older snapshot may only identify the cycle.
-// Retire it on observation rather than attributing it to today's head.
+// Cycle signals do not need a head. Waits and decisions do, and an
+// explicitly retired head must never start another handler.
+func (r *round) openedHead(obs observation) (Subject, bool) {
+	if !r.pinOpenedHeads || obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
+		return Subject{}, true
+	}
+	head := r.State.Subjects["pr/"+obs.Check.PRURL]
+	return head, head.Version > 0 && head.Identity == obs.Check.HeadSHA
+}
+
+// Only ao.prOpened uses the live cycle subject. A v1 wait propagated
+// this subject without the PR revision, even outside a watch.
+func unpinnedCycle(subjects []Subject) bool {
+	cycle := false
+	for _, sub := range subjects {
+		if strings.HasPrefix(sub.Scope, "pr/") {
+			return false
+		}
+		cycle = cycle || sub.Scope == "cycle"
+	}
+	return cycle
+}
+
 func (s RunState) hasOpenedHead(e Effect) bool {
+	if unpinnedCycle(e.Subjects) || unpinnedCycle(s.WaitSubjects[e.Path]) {
+		return false
+	}
 	obs := s.Facts[e.Occurrence]
 	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
 		return true
@@ -306,12 +345,24 @@ func (s RunState) hasOpenedHead(e Effect) bool {
 	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && slices.Contains(e.Subjects, head)
 }
 
-func (s RunState) GateSourceCurrent(e Effect) bool {
-	if e.Occurrence == "" {
-		return true
+// NeedsGateRefresh wakes an otherwise idle run once after upgrade.
+func (s RunState) NeedsGateRefresh() bool {
+	for _, e := range s.Pending {
+		if e.Kind == "human" && !s.hasOpenedHead(e) {
+			return true
+		}
 	}
-	obs, exists := s.Facts[e.Occurrence]
-	return exists && obs.Check.Evidence == e.SourceEvidence && s.hasOpenedHead(e)
+	return false
+}
+
+func (s RunState) GateSourceCurrent(e Effect) bool {
+	if e.Occurrence != "" {
+		obs, exists := s.Facts[e.Occurrence]
+		if !exists || obs.Check.Evidence != e.SourceEvidence {
+			return false
+		}
+	}
+	return s.hasOpenedHead(e)
 }
 
 func (r *round) observe(in RecordedInput) error {
@@ -344,8 +395,11 @@ func (r *round) observe(in RecordedInput) error {
 	}
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
-		if !r.current(e.Subjects) || e.Kind == "human" && !s.hasOpenedHead(e) {
+		if !r.current(e.Subjects) || r.pinOpenedHeads && e.Kind == "human" && !s.hasOpenedHead(e) {
 			delete(s.Pending, path)
+			if r.pinOpenedHeads && e.Kind == "human" {
+				delete(s.WaitSubjects, path)
+			}
 			r.change(path, "invalidated", e.Key)
 		}
 	}
