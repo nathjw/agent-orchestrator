@@ -21,6 +21,8 @@ One-off model and effort choices apply only to the current draft.
 
 In **New task** or a queue item’s settings, select **Implementation** and choose `ao.implementation@1` under **Workflow**. Choose review and Auto Merge separately. **Default** keeps the usual executor. Hosts without the project catalogue may show **Use workflow engine (preview)**. A selection applies to the new task or saved item. Running tasks and other approved items retain their revisions.
 
+For an isolated trial with one native reviewer, see the [Implementation pilot](../backend/internal/service/workflow/pilot.md). **Run** shows which PR heads each pass targeted and when the queue consumed its delivery signal.
+
 #### Create and use a project workflow
 
 1. Select the host and project, then **Edit workflows**. Choose **New**, an example, or a published revision and **Make a copy**. Use a new ID such as `team.build@1`. The number after `@` identifies the immutable version. **Save draft** stores work in progress on that host.

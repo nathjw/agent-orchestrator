@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
@@ -105,6 +107,18 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			if f, ok := state.Facts[e.Occurrence]; ok {
 				step.Target = strings.TrimSpace(f.Check.PRURL + " " + f.Check.HeadSHA)
 			}
+			// Batches have no single check target, and later snapshots may
+			// have retired the original feedback fact. Keep the command's
+			// pinned heads visible instead of consulting today's PRs.
+			if step.Target == "" {
+				var targets []string
+				for _, sub := range e.Subjects {
+					if url, ok := strings.CutPrefix(sub.Scope, "pr/"); ok {
+						targets = append(targets, url+" "+sub.Identity)
+					}
+				}
+				step.Target = strings.Join(targets, ", ")
+			}
 			if step.Status == "gate" {
 				step.Key, step.Evidence, step.Choices, step.RequireNotes = e.Key, e.Evidence, e.Choices, e.RequireNotes
 				evidence := map[string]any{}
@@ -141,6 +155,25 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				}
 			}
 			out.Steps = append(out.Steps, step)
+		}
+		if row.Item != "" {
+			signals, err := q.WorkflowSignals(ctx, id.ID)
+			if err != nil {
+				return err
+			}
+			// Only one signal per run can have a delivery receipt. Show it
+			// at its emission revision, even after the offer is consumed.
+			for _, sig := range signals {
+				if sig.Receipt == "" {
+					continue
+				}
+				i := sort.Search(len(out.Steps), func(i int) bool { return out.Steps[i].Revision > sig.Revision })
+				out.Steps = slices.Insert(out.Steps, i, StepView{
+					Path: "$/signal/" + sig.Name, Name: sig.Name, Revision: sig.Revision,
+					Status: "delivered", Attempt: 1,
+				})
+				break
+			}
 		}
 		return nil
 	})

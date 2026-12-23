@@ -23,10 +23,10 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-func liveHost(h *harness, session *observedSessions, sink ports.AgentMessenger, launcher *nativeLauncher) *Host {
+func liveHost(h *harness, session *observedSessions, sink ports.AgentMessenger, launcher *nativeLauncher, opts ...reviews.Option) *Host {
 	clock := func() time.Time { return h.now }
 	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
-	review := reviews.New(engine, h.Store)
+	review := reviews.New(engine, h.Store, opts...)
 	l := lifecycle.New(h.Store, sink, lifecycle.WithNotificationSink(notify.New(notify.Deps{Store: h.Store})))
 	host := &Host{Coordinator: h.Coordinator, Lifecycle: l, Auto: autoreview.New(h.Store, review, autoreview.Config{Clock: clock}), Review: review, Merge: &workqueue.TaskMergeService{Store: h.Store, Runtime: workqueue.SessionRuntime{Store: h.Store, Sessions: session, FeedbackReady: l.ReviewFeedbackReady, Reviews: review}}}
 	l.SetWorkflowObserver(host.capture)
@@ -166,7 +166,13 @@ func (s liveSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	if document {
 		cfg.WorkflowLaunch.ReserveChatOpening = true
 	}
-	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{Mode: cfg.RequestedMode, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, TaskType: cfg.TaskType, WorkflowRef: cfg.WorkflowRef, WorkflowLaunch: cfg.WorkflowLaunch, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{
+		Mode: cfg.RequestedMode, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir(), WorkspacePath: h.dir},
+		AutoReviewEnabled: *cfg.AutoReviewOverride, ReviewerHarness: cfg.ReviewerOverride.Harness,
+		TaskType: cfg.TaskType, WorkflowRef: cfg.WorkflowRef, WorkflowLaunch: cfg.WorkflowLaunch,
+		ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now,
+	})
 	must(h.T, err)
 	if document {
 		_, err = h.Store.CreateConversation(ctx, "empty-chat", domain.ConversationScopeSession, rec.ProjectID, rec.ID, h.now)
@@ -180,10 +186,15 @@ func (s liveSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 type providerGuard struct {
 	t     *testing.T
 	calls int
+	head  string
 }
 
 func (p *providerGuard) Merge(ctx context.Context, req prsvc.MergeRequest) (prsvc.MergeResult, error) {
-	if !req.RequireStackCheck || req.ExpectedHeadSHA != "A" || req.BeforeMerge == nil {
+	head := p.head
+	if head == "" {
+		head = "A"
+	}
+	if !req.RequireStackCheck || req.ExpectedHeadSHA != head || req.BeforeMerge == nil {
 		p.t.Fatal("missing provider fence")
 	}
 	must(p.t, req.BeforeMerge(ctx))
@@ -215,6 +226,11 @@ func newLiveQueue(t *testing.T, merge bool, interrupt launchInterruption) liveQu
 }
 func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType) liveQueue {
 	t.Helper()
+	return launchQueueWithReviewer(t, merge, interrupt, ref, task, "")
+}
+
+func launchQueueWithReviewer(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType, reviewer domain.ReviewerHarness) liveQueue {
+	t.Helper()
 	h := fixture(t, implementation, false)
 	caller := h.id.Root
 	for _, d := range flow.ExampleDefinitions() {
@@ -228,7 +244,15 @@ func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruptio
 	must(t, err)
 	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
 	must(t, err)
-	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now, Settings: domain.WorkQueueSettings{TaskType: task, WorkflowRef: ref, WorkflowSnapshot: "forged", AutoMerge: merge, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
+	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{
+		ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now,
+		Settings: domain.WorkQueueSettings{
+			TaskType: task, WorkflowRef: ref, WorkflowSnapshot: "forged",
+			AutoMerge: merge, AutoReview: reviewer != "", Reviewer: domain.ReviewerConfig{Harness: reviewer},
+			Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}},
+			Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{},
+		},
+	})
 	must(t, err)
 	item, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
 	must(t, err)

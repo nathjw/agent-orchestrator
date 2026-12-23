@@ -531,7 +531,8 @@ func taskDeliveryPRsSettled(ctx context.Context, q *gen.Queries, id domain.Sessi
 	return workflow.PRsSettled(evidence, task.DeliveryAfter.Time, task.DeliveryAfter.Valid).OK(), nil
 }
 
-// WorkflowCompletionEligible tests only activity, PR state and epoch cutoff.
+// WorkflowCompletionEligible excludes known outstanding task work before
+// requesting shutdown. Do not include workflow commands in that check.
 // The reducer must be able to refresh its own pending final command. Its
 // obligations are checked at claim and again by lifecycle admission/commit.
 func (s *Store) WorkflowCompletionEligible(ctx context.Context, id domain.SessionID) (bool, error) {
@@ -539,7 +540,15 @@ func (s *Store) WorkflowCompletionEligible(ctx context.Context, id domain.Sessio
 	if err != nil || !slices.Contains(ids, string(id)) {
 		return false, err
 	}
-	return taskDeliveryPRsSettled(ctx, s.qr, id)
+	settled, err := taskDeliveryPRsSettled(ctx, s.qr, id)
+	if err != nil || !settled {
+		return false, err
+	}
+	busy, err := taskHasUnsettledWork(ctx, s.qr, id)
+	if errors.Is(err, domain.ErrTaskUnsettled) {
+		return false, nil
+	}
+	return !busy && err == nil, err
 }
 
 // ListTaskCompletionCandidates filters the SQL preselection with the same
