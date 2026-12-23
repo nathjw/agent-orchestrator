@@ -62,12 +62,16 @@ func (s *Store) PreviewTaskGroup(ctx context.Context, p domain.ProjectID, groupI
 }
 
 func groupCostsIncluding(ctx context.Context, q *gen.Queries, p domain.ProjectID, groupID string, candidate domain.SessionID) ([]domain.TaskGroupCost, error) {
-	if _, err := q.GetProject(ctx, p); err != nil {
-		return nil, err
-	}
 	groups, err := q.ListTaskGroups(ctx, string(p))
 	if err != nil {
 		return nil, err
+	}
+	// A group already proves its project exists via the foreign key. Only
+	// an empty catalog needs a separate check for a missing project.
+	if len(groups) == 0 {
+		if _, err := q.GetProject(ctx, p); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]domain.TaskGroupCost, 0, len(groups))
 	index := map[string]int{}
@@ -134,8 +138,22 @@ func groupCostsIncluding(ctx context.Context, q *gen.Queries, p domain.ProjectID
 			g.Tasks = append(g.Tasks, member)
 		}
 	}
+	history, err := q.GroupBudgetCharges(ctx, gen.GroupBudgetChargesParams{ProjectID: string(p), GroupID: groupID})
+	if err != nil {
+		return nil, err
+	}
+	hasHistory := make([]bool, len(out))
+	for _, charge := range history {
+		amount, err := costReading(charge.Amount)
+		if err != nil {
+			return nil, err
+		}
+		i := index[charge.GroupID]
+		hasHistory[i] = true
+		totals[i].Add(&totals[i], amount)
+	}
 	for i, g := range out {
-		if g.TaskCount > 0 && g.ReportingTaskCount == 0 {
+		if g.TaskCount > 0 && g.ReportingTaskCount == 0 && !hasHistory[i] {
 			continue
 		}
 		usd, err := reportedUSD(&totals[i])

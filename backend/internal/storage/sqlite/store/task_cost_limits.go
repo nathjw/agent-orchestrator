@@ -260,10 +260,50 @@ func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.Session
 		excluded[r.Harness] = !r.CountsTowardsLimit
 	}
 
+	err = forEachTaskCharge(ctx, q, ids, func(root domain.SessionID, harness string, value float64) error {
+		c := costs[root]
+		if excluded[harness] {
+			if !slices.Contains(c.excluded, harness) {
+				c.excluded = append(c.excluded, harness)
+				slices.Sort(c.excluded)
+			}
+		} else {
+			reading, err := costReading(value)
+			if err != nil {
+				return err
+			}
+			if c.amount == nil {
+				c.amount = reading
+			} else {
+				c.amount.Add(c.amount, reading)
+			}
+		}
+		costs[root] = c
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return costs, nil
+}
+
+// Use each reading's shortest round-trip decimal representation. Exact
+// addition preserves sub-cent readings and is independent of map order.
+func costReading(value float64) (*big.Rat, error) {
+	reading, ok := new(big.Rat).SetString(strconv.FormatFloat(value, 'f', -1, 64))
+	if !ok || reading.Sign() < 0 {
+		return nil, errors.New("invalid reported task cost")
+	}
+	return reading, nil
+}
+
+// Reconcile each native source once, before applying mutable harness
+// exclusions. Removed members must retain even currently excluded charges.
+func forEachTaskCharge(ctx context.Context, q *gen.Queries, ids []domain.SessionID, visit func(domain.SessionID, string, float64) error) error {
 	roots, _ := json.Marshal(ids)
 	owners, err := q.TaskCostOwners(ctx, string(roots))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	sessions, reviews := map[string]domain.SessionID{}, map[string]domain.SessionID{}
 	for _, o := range owners {
@@ -276,7 +316,7 @@ func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.Session
 	reviewIDs, _ := json.Marshal(slices.Collect(maps.Keys(reviews)))
 	samples, err := q.TaskReportedConversationCosts(ctx, gen.TaskReportedConversationCostsParams{Sessions: string(sessionIDs), Reviews: string(reviewIDs)})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// The same native source can be exposed by Chat and transcript ingestion.
 	type key struct{ harness, kind, owner, native string }
@@ -287,7 +327,7 @@ func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.Session
 	}
 	native, err := q.TaskReportedTranscriptCosts(ctx, string(sessionIDs))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, r := range native {
 		k := key{string(r.Harness), "session", string(r.SessionID), r.NativeRootID}
@@ -295,39 +335,22 @@ func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.Session
 	}
 	transcripts, err := q.TaskReportedReviewTranscriptCosts(ctx, string(reviewIDs))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, r := range transcripts {
 		k := key{r.Harness, "review", r.ReviewID, r.NativeID}
 		amounts[k] = max(amounts[k], r.Amount)
 	}
-	// Use each reading's shortest round-trip decimal representation. Exact
-	// addition preserves sub-cent readings and is independent of map order.
 	for k, value := range amounts {
 		root := sessions[k.owner]
 		if k.kind == "review" {
 			root = reviews[k.owner]
 		}
-		c := costs[root]
-		if excluded[k.harness] {
-			if !slices.Contains(c.excluded, k.harness) {
-				c.excluded = append(c.excluded, k.harness)
-				slices.Sort(c.excluded)
-			}
-		} else {
-			reading, ok := new(big.Rat).SetString(strconv.FormatFloat(value, 'f', -1, 64))
-			if !ok || reading.Sign() < 0 {
-				return nil, errors.New("invalid reported task cost")
-			}
-			if c.amount == nil {
-				c.amount = reading
-			} else {
-				c.amount.Add(c.amount, reading)
-			}
+		if err := visit(root, k.harness, value); err != nil {
+			return err
 		}
-		costs[root] = c
 	}
-	return costs, nil
+	return nil
 }
 
 // Budget polling and policy edits must not wait for a durable lifecycle owner.

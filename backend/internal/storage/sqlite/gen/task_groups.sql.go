@@ -197,6 +197,50 @@ func (q *Queries) GroupBlocked(ctx context.Context, id string) (bool, error) {
 	return exists, err
 }
 
+const groupBudgetCharges = `-- name: GroupBudgetCharges :many
+SELECT g.id AS group_id,c.amount
+FROM task_groups g JOIN budget_charges c ON c.group_id=g.id
+LEFT JOIN harness_cost_settings h ON h.harness=c.harness
+WHERE g.project_id=?1 AND NOT g.retired
+ AND (?2='' OR g.id=?2)
+ AND COALESCE(h.counts_towards_limit,TRUE)
+`
+
+type GroupBudgetChargesParams struct {
+	ProjectID string
+	GroupID   interface{}
+}
+
+type GroupBudgetChargesRow struct {
+	GroupID string
+	Amount  float64
+}
+
+// Charges from removed members contribute to the budget without creating
+// a synthetic task or changing the reported member count.
+func (q *Queries) GroupBudgetCharges(ctx context.Context, arg GroupBudgetChargesParams) ([]GroupBudgetChargesRow, error) {
+	rows, err := q.db.QueryContext(ctx, groupBudgetCharges, arg.ProjectID, arg.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GroupBudgetChargesRow{}
+	for rows.Next() {
+		var i GroupBudgetChargesRow
+		if err := rows.Scan(&i.GroupID, &i.Amount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const groupForTask = `-- name: GroupForTask :one
 SELECT g.id, g.project_id, g.name, g.name_key, g.request_id, g.original_name, g.revision, g.retired, g.max_cost_usd, g.cost_held, g.resume_required, g.breach_id FROM task_groups g JOIN task_group_memberships m ON m.group_id=g.id
 JOIN sessions s ON m.task_id=COALESCE(s.task_parent_id,s.id) WHERE s.id=?

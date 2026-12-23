@@ -49,7 +49,10 @@ LEFT JOIN conversation_branches branch ON branch.id=samples.branch_id
 WHERE samples.cost_reported=1 AND samples.currency='USD' AND samples.cost IS NOT NULL
  AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT value FROM json_each(sqlc.arg(sessions))))
  OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT value FROM json_each(sqlc.arg(reviews)))))
-GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id;
+GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id
+UNION ALL
+SELECT harness,CAST(id AS TEXT),'charge',task_id,amount FROM budget_charges
+WHERE task_id IN (SELECT value FROM json_each(sqlc.arg(sessions)));
 
 -- Only prices explicitly reported by a provider qualify. Token-derived pricing
 -- has a different pricing_version and is intentionally excluded.

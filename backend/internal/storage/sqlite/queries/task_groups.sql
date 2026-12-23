@@ -47,6 +47,16 @@ WHERE g.project_id=sqlc.arg(project_id) AND NOT g.retired
  AND s.kind='worker' AND s.task_parent_id IS NULL
 ORDER BY g.id,s.id;
 
+-- Charges from removed members contribute to the budget without creating
+-- a synthetic task or changing the reported member count.
+-- name: GroupBudgetCharges :many
+SELECT g.id AS group_id,c.amount
+FROM task_groups g JOIN budget_charges c ON c.group_id=g.id
+LEFT JOIN harness_cost_settings h ON h.harness=c.harness
+WHERE g.project_id=sqlc.arg(project_id) AND NOT g.retired
+ AND (sqlc.arg(group_id)='' OR g.id=sqlc.arg(group_id))
+ AND COALESCE(h.counts_towards_limit,TRUE);
+
 -- name: SetGroupLimit :execrows
 UPDATE task_groups SET max_cost_usd=?,revision=revision+1
 WHERE project_id=? AND id=? AND revision=? AND NOT retired;

@@ -232,6 +232,9 @@ WHERE samples.cost_reported=1 AND samples.currency='USD' AND samples.cost IS NOT
  AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT value FROM json_each(?1)))
  OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT value FROM json_each(?2))))
 GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id
+UNION ALL
+SELECT harness,CAST(id AS TEXT),'charge',task_id,amount FROM budget_charges
+WHERE task_id IN (SELECT value FROM json_each(?1))
 `
 
 type TaskReportedConversationCostsParams struct {

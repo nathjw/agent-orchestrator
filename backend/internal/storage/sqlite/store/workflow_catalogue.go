@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,13 +284,33 @@ func (s *Store) DeleteObsoleteWorkflows(ctx context.Context, stop func(context.C
 		return err
 	}
 	for _, id := range ids {
-		if err := stop(ctx, id); err != nil {
+		// Background recovery cannot finish an interrupted operation until
+		// startup returns. Use its validated identity only for teardown of
+		// this fenced root and its children. Never resume the command.
+		root, err := s.taskRoot(ctx, id)
+		if err != nil {
+			return err
+		}
+		stopCtx := ctx
+		op, err := s.qr.GetActiveTaskOperation(ctx, string(root))
+		if err == nil {
+			stopCtx, err = s.TaskOperationContext(ctx, op.ID)
+			if err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := stop(stopCtx, id); err != nil {
 			return fmt.Errorf("confirm obsolete workflow shutdown for %s: %w", id, err)
 		}
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTxDB(ctx, "remove obsolete workflow state", func(q *gen.Queries, tx gen.DBTX) error {
+		if err := retainObsoleteGroupCharges(ctx, q, tx); err != nil {
+			return err
+		}
 		// Preserve account totals and session ID floors before the ordinary
 		// cascades. Never let a late callback target a recycled session ID.
 		for _, id := range ids {
@@ -325,5 +346,25 @@ func (s *Store) DeleteObsoleteWorkflows(ctx context.Context, stop func(context.C
 			return err
 		}
 		return q.ClearObsoleteGraphs(ctx)
+	})
+}
+
+// Transfer the same readings the group counted while these members existed.
+// The transaction deletes the source sessions and the fence together with
+// this write, so an interrupted startup cannot charge the group twice.
+func retainObsoleteGroupCharges(ctx context.Context, q *gen.Queries, tx gen.DBTX) error {
+	members, err := q.ObsoleteWorkflowGroups(ctx)
+	if err != nil || len(members) == 0 {
+		return err
+	}
+	groups := make(map[domain.SessionID]string, len(members))
+	roots := make([]domain.SessionID, 0, len(members))
+	for _, m := range members {
+		roots = append(roots, m.TaskID)
+		groups[m.TaskID] = m.GroupID
+	}
+	return forEachTaskCharge(ctx, q, roots, func(root domain.SessionID, harness string, amount float64) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO budget_charges(group_id,harness,amount) VALUES(?,?,?)`, groups[root], harness, amount)
+		return err
 	})
 }

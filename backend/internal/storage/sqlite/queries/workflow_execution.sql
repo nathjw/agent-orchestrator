@@ -380,6 +380,13 @@ UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable'
 SELECT id FROM sessions WHERE COALESCE(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots)
  ORDER BY task_parent_id IS NULL,id;
 
+-- name: ObsoleteWorkflowGroups :many
+SELECT s.id AS task_id,g.id AS group_id
+FROM obsolete_workflow_roots o JOIN sessions s ON s.id=o.root
+JOIN task_group_memberships m ON m.task_id=s.id
+JOIN task_groups g ON g.id=m.group_id AND g.project_id=s.project_id
+WHERE NOT g.retired AND s.kind='worker' AND s.task_parent_id IS NULL;
+
 -- name: ClearObsoleteStops :exec
 DELETE FROM task_group_stops WHERE task_id IN (SELECT root FROM obsolete_workflow_roots);
 

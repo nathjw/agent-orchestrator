@@ -151,6 +151,7 @@ Stops, locks, pauses, archive and cost holds block it. Internal approval alone g
 Choose whole US dollars or **Unlimited**. Only reported USD from enabled agents counts.
 Change what counts under **Host settings → Harnesses → Account**. **Late reports and running calls can exceed the limit.**
 
+- Upgrading preserves reported charges on tasks that switched from experimental Planning to ordinary Implementation. If the upgrade removes an experimental task, its charges remain in the group total. This can make the total higher than the sum of the remaining task rows.
 - Moving a task transfers its full spend. Remove a group limit before moving charged tasks out.
 - At the limit, the daemon stops the affected team or group. Raise or remove the limit and wait for shutdown.
 - For interrupted group work, choose **Allow resumption**. Resume agents explicitly.

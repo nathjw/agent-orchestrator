@@ -10,6 +10,28 @@ INSERT INTO obsolete_workflow_roots
  AND (snapshot IN (SELECT digest FROM obsolete_workflow_graphs)
       OR snapshot NOT IN (SELECT digest FROM workflow_snapshots));
 
+-- Keep only the reported USD readings and their harness eligibility.
+-- A surviving task owns its charges. During confirmed deletion a group's
+-- charges take over from the departing task in the same transaction.
+CREATE TABLE IF NOT EXISTS budget_charges (
+ id INTEGER PRIMARY KEY,
+ task_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+ group_id TEXT REFERENCES task_groups(id) ON DELETE CASCADE,
+ harness TEXT NOT NULL,
+ amount REAL NOT NULL CHECK(amount>=0),
+ CHECK((task_id IS NULL) <> (group_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS budget_charges_task ON budget_charges(task_id);
+CREATE INDEX IF NOT EXISTS budget_charges_group ON budget_charges(group_id);
+-- Reapplying after a schema downgrade has no source journal. Provide
+-- an empty input for this statement only, then drop it in this transaction.
+CREATE TABLE IF NOT EXISTS workflow_reader_receipts(effect_key TEXT,harness TEXT,cost_usd REAL);
+INSERT INTO budget_charges(task_id,harness,amount)
+ SELECT r.root,a.harness,a.cost_usd
+ FROM workflow_reader_receipts a JOIN workflow_commands c ON c.effect_key=a.effect_key
+ JOIN workflow_runs r ON r.id=c.run_id WHERE a.cost_usd IS NOT NULL;
+DROP TABLE workflow_reader_receipts;
+
 -- A task can switch back to ordinary Implementation. Its old engine
 -- history has no authority over the current session or its children.
 DELETE FROM workflow_runs WHERE executor='engine'
@@ -60,7 +82,6 @@ UPDATE work_queue_items SET original_lane_id=CASE WHEN state='completed' THEN or
 DROP TABLE obsolete_items;
 DROP TABLE obsolete_definitions;
 
-DROP TABLE IF EXISTS workflow_reader_receipts;
 ALTER TABLE workflow_commands ADD COLUMN agent_request TEXT NOT NULL DEFAULT '';
 ALTER TABLE workflow_commands ADD COLUMN review_pass TEXT NOT NULL DEFAULT '';
 ALTER TABLE workflow_commands ADD COLUMN result_turn TEXT NOT NULL DEFAULT '';
@@ -68,7 +89,7 @@ ALTER TABLE workflow_commands ADD COLUMN result_json TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX workflow_agent_request ON workflow_commands(agent_request) WHERE agent_request<>'';
 
 -- +goose Down
--- Irreversible data deletion. Never restore the previous executor.
+-- Never restore the previous executor or discard retained spend.
 DROP INDEX workflow_agent_request;
 ALTER TABLE workflow_commands DROP COLUMN result_json;
 ALTER TABLE workflow_commands DROP COLUMN result_turn;

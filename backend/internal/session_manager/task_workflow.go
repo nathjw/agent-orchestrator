@@ -171,10 +171,10 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 }
 
 func (e taskWorkflowEffects) StopMember(ctx context.Context, _ domain.TaskOperation, member domain.TaskStoppedMember) error {
-	return e.stopMember(ctx, member, e.m.terminateReviewer)
+	return e.stopMember(ctx, member, e.m.terminateReviewer, true)
 }
 
-func (e taskWorkflowEffects) stopMember(ctx context.Context, member domain.TaskStoppedMember, stopReviewer func(context.Context, domain.SessionID, string) error) error {
+func (e taskWorkflowEffects) stopMember(ctx context.Context, member domain.TaskStoppedMember, stopReviewer func(context.Context, domain.SessionID, string) error, retainTerminal bool) error {
 	m := e.m
 	rec, err := m.getRecord(ctx, member.SessionID)
 	if err != nil {
@@ -213,7 +213,9 @@ func (e taskWorkflowEffects) stopMember(ctx context.Context, member domain.TaskS
 			return err
 		}
 	} else if rec.Metadata.RuntimeHandleID != "" {
-		if !rec.IsTerminated {
+		// Obsolete sessions have no scrollback consumer. The runtime may
+		// already be absent, but destruction still has to confirm shutdown.
+		if retainTerminal && !rec.IsTerminated {
 			if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
 				return err
 			}
@@ -603,5 +605,5 @@ func (m *Manager) StopObsoleteWorkflowSession(ctx context.Context, id domain.Ses
 	if err != nil {
 		return err
 	}
-	return (taskWorkflowEffects{m}).stopMember(ctx, domain.TaskStoppedMember{SessionID: id, RuntimeLaunchID: rec.Metadata.RuntimeLaunchID, ControllerGeneration: rec.Metadata.ControllerGeneration}, stopReviewer)
+	return (taskWorkflowEffects{m}).stopMember(ctx, domain.TaskStoppedMember{SessionID: id, RuntimeLaunchID: rec.Metadata.RuntimeLaunchID, ControllerGeneration: rec.Metadata.ControllerGeneration}, stopReviewer, false)
 }

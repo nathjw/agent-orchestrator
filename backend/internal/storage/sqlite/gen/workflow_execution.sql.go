@@ -491,6 +491,42 @@ func (q *Queries) LiveWorkflows(ctx context.Context) ([]WorkflowOwner, error) {
 	return items, nil
 }
 
+const obsoleteWorkflowGroups = `-- name: ObsoleteWorkflowGroups :many
+SELECT s.id AS task_id,g.id AS group_id
+FROM obsolete_workflow_roots o JOIN sessions s ON s.id=o.root
+JOIN task_group_memberships m ON m.task_id=s.id
+JOIN task_groups g ON g.id=m.group_id AND g.project_id=s.project_id
+WHERE NOT g.retired AND s.kind='worker' AND s.task_parent_id IS NULL
+`
+
+type ObsoleteWorkflowGroupsRow struct {
+	TaskID  domain.SessionID
+	GroupID string
+}
+
+func (q *Queries) ObsoleteWorkflowGroups(ctx context.Context) ([]ObsoleteWorkflowGroupsRow, error) {
+	rows, err := q.db.QueryContext(ctx, obsoleteWorkflowGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObsoleteWorkflowGroupsRow{}
+	for rows.Next() {
+		var i ObsoleteWorkflowGroupsRow
+		if err := rows.Scan(&i.TaskID, &i.GroupID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const obsoleteWorkflowSessions = `-- name: ObsoleteWorkflowSessions :many
 SELECT id FROM sessions WHERE COALESCE(task_parent_id,id) IN (SELECT root FROM obsolete_workflow_roots)
  ORDER BY task_parent_id IS NULL,id

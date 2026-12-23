@@ -184,7 +184,16 @@ the reserved request and accepted result before advancing the join.
 
 The first update discards incompatible experimental sessions, snapshots,
 queue selections and definitions. Shutdown must be confirmed before AO
-removes ownership. A surviving dependency on cancelled work stays blocked.
+removes ownership. Startup uses the interrupted task operation’s identity
+to stop its members without resuming the operation. Missing terminal history
+does not prevent shutdown. If a runtime or shell cannot confirm shutdown,
+the affected work stays fenced for the next startup.
+
+The upgrade preserves reported USD by harness before removing the old
+journal. Tasks that switched to ordinary Implementation keep their spend.
+For removed members, AO transfers the reconciled charges to the group in
+the same transaction that deletes the sessions. A surviving dependency
+on cancelled work stays blocked.
 Default and omitted selections continue to use the existing executor.
 
 ### Inputs and review permissions

@@ -143,6 +143,14 @@ type AwakeState struct {
 	Document string
 }
 
+type BudgetCharge struct {
+	ID      int64
+	TaskID  sql.NullString
+	GroupID sql.NullString
+	Harness string
+	Amount  float64
+}
+
 type BudgetStoppedAgent struct {
 	SessionID            string
 	RuntimeLaunchID      string
