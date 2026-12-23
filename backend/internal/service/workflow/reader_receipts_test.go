@@ -6,10 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -269,5 +272,86 @@ func TestReaderMissingChoiceIsNotRetryable(t *testing.T) {
 	step := view.Steps[0]
 	if calls.Load() != 1 || step.Status != "inspection" || step.Usage == nil || step.Usage.USD == nil || *step.Usage.USD != 0 {
 		t.Fatal(step)
+	}
+}
+
+func TestReaderMalformedChoiceChargesLimits(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"usage":{"cost_usd":1,"completion_tokens":7},"choices":[{"message":{"content":[]},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", u.Port())
+	h, a, c := claimedReader(t)
+	g, err := h.Store.CreateTaskGroup(h.ctx, "project", "trial", "trial")
+	must(t, err)
+	ref := domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}
+	must(t, h.Store.SetTaskGroup(h.ctx, "project", h.id.Root, 0, ref))
+	limit := int64(1)
+	must(t, h.Store.SetTaskGroupLimit(h.ctx, "project", ref, &limit))
+	_, err = h.Store.SetTaskCostLimit(h.ctx, h.id.Root, &limit)
+	must(t, err)
+	must(t, h.perform(h.ctx, c, a))
+	for range 2 {
+		must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, a))
+	}
+	budget, err := h.Store.TaskCostLimit(h.ctx, h.id.Root)
+	must(t, err)
+	if !budget.Reached || !budget.GroupReached || budget.ReportedCostUSD != 1 || calls.Load() != 1 || h.view().Commands[0].Status != "inspection" {
+		t.Fatal(budget, calls.Load())
+	}
+}
+
+func TestReaderHoldDuringPreflight(t *testing.T) {
+	var calls atomic.Int32
+	testReaders(t, func(string, assignment) string { calls.Add(1); return `{"content":"accepted"}` })
+	h, a, c := claimedReader(t)
+	authorize := a.Authorize
+	checks := 0
+	a.Authorize = func(ctx context.Context, claim Claim) error {
+		checks++
+		if checks == 2 {
+			limit := int64(0)
+			_, err := h.Store.SetTaskCostLimit(ctx, h.id.Root, &limit)
+			must(t, err)
+		}
+		return authorize(ctx, claim)
+	}
+	must(t, h.perform(h.ctx, c, a))
+	if calls.Load() != 0 || h.view().Commands[0].Status != "pending" {
+		t.Fatal("unsent command stranded", h.view().Commands[0].Status)
+	}
+	if ok, err := h.DispatchOne(h.ctx, h.id, a); ok || !errors.Is(err, domain.ErrTaskCostLimitReached) || calls.Load() != 0 {
+		t.Fatal("unsent command bypassed hold", ok, err, calls.Load())
+	}
+	budget, err := h.Store.ShutdownBudget(h.ctx, h.id.Root)
+	must(t, err)
+	must(t, h.Store.ConfirmTaskCostStop(h.ctx, budget))
+	_, err = h.Store.SetTaskCostLimit(h.ctx, h.id.Root, nil)
+	must(t, err)
+	ok, err := h.DispatchOne(h.ctx, h.id, a)
+	must(t, err)
+	if !ok || calls.Load() != 1 || h.view().State.Replies[c.Effect.Key].Failure != "" || h.view().Commands[0].Status != "gate" {
+		t.Fatal("did not resume original attempt")
+	}
+}
+
+func TestReaderRestartAfterPreStartFailure(t *testing.T) {
+	testReaders(t, func(string, assignment) string { t.Error("unexpected dispatch"); return "" })
+	h, a, c := claimedReader(t)
+	must(t, a.reserveReader(h.ctx, c, ""))
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	out := a.readClaude(h.ctx, c.Effect, "", &claudecode.Fresh{}, "fixed", nil)
+	if out.Unknown || out.NotAccepted || !strings.Contains(out.Failure, claudecode.ErrFreshNotStarted.Error()) {
+		t.Fatal(out)
+	}
+	h.restart()
+	a.Coordinator = h.Coordinator
+	h.now = h.now.Add(lease + time.Second)
+	must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, a))
+	if v := h.view(); len(v.Commands) != 0 || v.State.Replies[c.Effect.Key].Failure != out.Failure {
+		t.Fatal("pre-start rejection lost", v.Commands, v.State.Replies)
 	}
 }

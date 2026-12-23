@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -99,7 +100,7 @@ func TestImplementationPanel(t *testing.T) {
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
-		"wrong attempt", "roster changed", "slow reader", "reader restart", "durable reader restart",
+		"wrong attempt", "roster changed", "slow reader", "unrelated signal", "reader restart", "durable reader restart",
 		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
@@ -171,6 +172,16 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				return recovered, nil
 			}
+			started, release := make(chan struct{}), make(chan struct{})
+			if scenario == "unrelated signal" {
+				testReaders(t, func(string, assignment) string {
+					close(started)
+					<-release
+					return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+				})
+				t.Setenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE", "")
+				t.Setenv("AO_WORKFLOW_CLAUDE_CODE_PORT", os.Getenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT"))
+			}
 			reg := flow.SimulationRegistry()
 			if queued {
 				reg.RequiredSignal, reg.RequiredType = "ready", "ReadyProof"
@@ -178,6 +189,9 @@ func TestImplementationPanel(t *testing.T) {
 			for _, role := range panel.Roles {
 				v := reg.Roles[role]
 				v.Harness = string(domain.ReviewerClaudeCode)
+				if scenario == "unrelated signal" {
+					v.Profile = flow.Identity(v.Harness, os.Getenv("AO_WORKFLOW_CLAUDE_CODE_PORT"))
+				}
 				if scenario == "durable reader restart" {
 					v.Profile = "test-profile"
 				}
@@ -308,6 +322,49 @@ func TestImplementationPanel(t *testing.T) {
 			var pending []Claim
 			for _, role := range panel.Roles {
 				pending = append(pending, h.claim(role))
+			}
+			if scenario == "unrelated signal" {
+				ctx, cancel := context.WithTimeout(h.ctx, 8*time.Second)
+				defer cancel()
+				defer close(release)
+				panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
+					out := a.read(ctx, c, pass)
+					if out.Failure != "" {
+						return ReaderReceipt{}, &readerFailure{out}
+					}
+					e := c.Effect
+					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, out.Value.(flow.Record)}, nil
+				}
+				done := make(chan Result, 1)
+				go func() { done <- a.Execute(ctx, pending[0]) }()
+				select {
+				case <-started:
+				case out := <-done:
+					t.Fatal(out)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				o := Observation{Source: "second-pr"}
+				o.add(flow.Opened(flow.Revision(h.view().State.Subjects, "cycle", h.id.ID), "https://github.com/org/repo/pull/2", "B"))
+				h.observe(o)
+				row, err := h.Store.WorkflowRun(h.ctx, h.id.ID)
+				must(t, err)
+				if !row.Continuation {
+					t.Fatal("expected opened signal continuation")
+				}
+				select {
+				case out := <-done:
+					t.Fatal("unrelated signal cancelled reader", out)
+				case <-time.After(1500 * time.Millisecond):
+				}
+				must(t, h.tick(h.ctx, h.id))
+				release <- struct{}{}
+				out := <-done
+				if out.Unknown || out.Failure != "" {
+					t.Fatal(out)
+				}
+				must(t, h.finish(h.ctx, pending[0], out))
+				return
 			}
 			if scenario == "mixed reader failures" {
 				checkMixedReaderFailures(h, a, pending)

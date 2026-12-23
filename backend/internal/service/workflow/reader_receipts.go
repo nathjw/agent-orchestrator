@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"reflect"
 	"strings"
@@ -34,11 +35,39 @@ func (a *Implementation) readerBinding(e flow.Effect, pass string) string {
 	return flow.Identity(a.Run, a.Plan.Digest(), e, pass)
 }
 
+var errReaderPreflight = errors.New("reader refused before dispatch")
+
+// A continuation, a new dispatch barrier or another branch's signal can
+// defer new commands without revoking an already admitted exchange.
+func (a *Implementation) readerRevoked(ctx context.Context, c Claim) error {
+	if err := a.Authorize(ctx, c); err != nil {
+		return err
+	}
+	return a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
+		row, err := current(ctx, q, c.Run)
+		if err != nil {
+			return err
+		}
+		cmd, err := q.WorkflowCommand(ctx, c.Effect.Key)
+		if err != nil {
+			return err
+		}
+		if cmd.RunID != c.ID || cmd.Superseded || cmd.Status != "claimed" || cmd.Generation != c.Generation || row.Epoch != c.Epoch || row.Snapshot != a.Plan.Digest() {
+			return ErrStale
+		}
+		s, err := checkpoint(row)
+		if err != nil {
+			return err
+		}
+		return stillCurrent(ctx, q, row, s, c.Effect, a.Coordinator.now())
+	})
+}
+
 // Recheck admission after materialising potentially slow Git inputs. A second
 // executor cannot send, even if it possesses the exact same generation.
 func (a *Implementation) reserveReader(ctx context.Context, c Claim, pass string) error {
 	if _, err := a.check(ctx, c); err != nil {
-		return err
+		return errors.Join(errReaderPreflight, err)
 	}
 	e := c.Effect
 	r := a.Plan.Role(e.Name)
@@ -60,7 +89,7 @@ func (a *Implementation) reserveReader(ctx context.Context, c Claim, pass string
 			return err
 		}
 		if err = allowed(ctx, q, row, s, e, a.Coordinator.now()); err != nil {
-			return err
+			return errors.Join(errReaderPreflight, err)
 		}
 		if (s.Facts[e.Occurrence].Name == "ao.reviewTarget") != (pass != "") {
 			return ErrStale

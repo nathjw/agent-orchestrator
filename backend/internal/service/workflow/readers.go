@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 )
@@ -210,6 +211,9 @@ func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result 
 		return Result{Failure: "reader context exceeds limit"}
 	}
 	if err = a.reserveReader(ctx, c, pass); err != nil {
+		if errors.Is(err, errReaderPreflight) {
+			return Result{Failure: err.Error(), retryUnsent: true}
+		}
 		return Result{Unknown: true, Failure: "reader dispatch reservation unavailable"}
 	}
 	// The request can outlive a scheduler slice. Revoke in-flight work on a
@@ -224,7 +228,7 @@ func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result 
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if _, err := a.check(ctx, c); err != nil {
+				if err := a.readerRevoked(ctx, c); err != nil {
 					cancel()
 					return
 				}
@@ -234,17 +238,24 @@ func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result 
 	defer func() { cancel(); <-done }()
 	system := systemPrompt(r, e)
 	if profile.Claude != nil {
-		out, err := profile.Claude.Complete(ctx, system, inputs)
-		if err != nil {
-			return Result{Unknown: true, Failure: "Claude Code acknowledgement unavailable"}
-		}
-		reply := readerReply{Payload: out.Content}
-		if out.Invalid {
-			reply.Failure = "Claude Code did not complete with the pinned model"
-		}
-		return a.acceptReader(ctx, e, pass, reply, readerUsage{Input: out.Input, Output: out.Output, USD: out.USD})
+		return a.readClaude(ctx, e, pass, profile.Claude, system, inputs)
 	}
 	return a.loopback(ctx, e, pass, profile.Port, system, inputs)
+}
+
+func (a *Implementation) readClaude(ctx context.Context, e flow.Effect, pass string, native *claudecode.Fresh, system string, inputs []byte) Result {
+	out, err := native.Complete(ctx, system, inputs)
+	if errors.Is(err, claudecode.ErrFreshNotStarted) {
+		return a.acceptReader(ctx, e, pass, readerReply{Failure: err.Error()}, readerUsage{})
+	}
+	if err != nil {
+		return Result{Unknown: true, Failure: "Claude Code acknowledgement unavailable"}
+	}
+	reply := readerReply{Payload: out.Content}
+	if out.Invalid {
+		reply.Failure = "Claude Code did not complete with the pinned model"
+	}
+	return a.acceptReader(ctx, e, pass, reply, readerUsage{Input: out.Input, Output: out.Output, USD: out.USD})
 }
 
 func (a *Implementation) loopback(ctx context.Context, e flow.Effect, pass, port, system string, inputs []byte) Result {
@@ -267,12 +278,7 @@ func (a *Implementation) loopback(ctx context.Context, e flow.Effect, pass, port
 	}
 	defer resp.Body.Close()
 	var reply struct {
-		Model string
-		Usage struct {
-			Input  *int64   `json:"prompt_tokens"`
-			Output *int64   `json:"completion_tokens"`
-			USD    *float64 `json:"cost_usd"`
-		}
+		Model   string
 		Choices []struct {
 			Message struct{ Content string }
 			Finish  string `json:"finish_reason"`
@@ -284,10 +290,21 @@ func (a *Implementation) loopback(ctx context.Context, e flow.Effect, pass, port
 		return Result{Unknown: true, Failure: "reader response interrupted"}
 	}
 	var usage readerUsage
-	complete := len(b) <= 1<<20 && json.Unmarshal(b, &reply) == nil
-	if complete {
-		usage = readerUsage{Input: reply.Usage.Input, Output: reply.Usage.Output, USD: reply.Usage.USD}
+	// Billing is independent of the choice schema. A malformed answer
+	// cannot erase a valid charge or authorise a repeat request.
+	if len(b) <= 1<<20 {
+		var envelope struct {
+			Usage struct {
+				Input  *int64   `json:"prompt_tokens"`
+				Output *int64   `json:"completion_tokens"`
+				USD    *float64 `json:"cost_usd"`
+			}
+		}
+		if json.Unmarshal(b, &envelope) == nil {
+			usage = readerUsage{Input: envelope.Usage.Input, Output: envelope.Usage.Output, USD: envelope.Usage.USD}
+		}
 	}
+	complete := len(b) <= 1<<20 && json.Unmarshal(b, &reply) == nil
 	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout {
 		return a.acceptReader(ctx, e, pass, readerReply{Failure: fmt.Sprintf("reader returned HTTP %d", resp.StatusCode)}, usage)
 	}
