@@ -234,7 +234,12 @@ func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruptio
 
 func launchQueueWithReviewer(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType, reviewer domain.ReviewerHarness, definitions ...flow.Definition) liveQueue {
 	t.Helper()
-	h := fixture(t, implementation, false)
+	return launchQueueOn(fixture(t, implementation, false), merge, interrupt, ref, task, reviewer, definitions...)
+}
+
+func launchQueueOn(h *harness, merge bool, interrupt launchInterruption, ref string, task domain.TaskType, reviewer domain.ReviewerHarness, definitions ...flow.Definition) liveQueue {
+	t := h.T
+	t.Helper()
 	caller := h.id.Root
 	for _, d := range definitions {
 		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
@@ -561,35 +566,50 @@ func TestLiveImplementationQueue(t *testing.T) {
 }
 
 func TestQueuedImplementationNativeReview(t *testing.T) {
-	for _, reviewer := range []domain.ReviewerHarness{"", domain.ReviewerClaudeCode} {
-		t.Run("review-"+string(reviewer), func(t *testing.T) {
-			f := launchQueueWithReviewer(t, false, uninterrupted, implementation, domain.TaskImplementation, reviewer)
-			h := f.h
-			must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(f.item.ID), "completed", "", "", h.now))
-			h.now = h.now.Add(2 * time.Minute)
-			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now, CI: domain.CIPassing}
-			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-			f.sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A", CI: domain.CIPassing}}
-			sink, launcher := &feedbackSink{}, &nativeLauncher{}
-			for range 2 {
-				h.restart()
-				host := liveHost(h, f.sessions, sink, launcher)
-				h.Reviewers = host.Review.TaskReviewerSettings
-				advanceLive(h, host)
-				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
-				must(t, err)
-				settings := strings.Join(view.Selection, " ")
-				if view.WorkflowRef != implementation || !strings.Contains(settings, "Auto Merge off") || strings.Contains(settings, "Auto Review on") != (reviewer != "") || reviewer != "" && !strings.Contains(settings, "Primary reviewer · claude-code") {
-					t.Fatal(view.WorkflowRef, settings)
+	for _, autoMerge := range []bool{false, true} {
+		merge := map[bool]string{true: "on", false: "off"}[autoMerge]
+		for _, reviewer := range []domain.ReviewerHarness{"", domain.ReviewerClaudeCode} {
+			t.Run("merge-"+merge+"/review-"+string(reviewer), func(t *testing.T) {
+				f := launchQueueWithReviewer(t, autoMerge, uninterrupted, implementation, domain.TaskImplementation, reviewer)
+				h := f.h
+				must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(f.item.ID), "completed", "", "", h.now))
+				h.now = h.now.Add(2 * time.Minute)
+				pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now, CI: domain.CIPassing}
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+				f.sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A", CI: domain.CIPassing}}
+				sink, launcher := &feedbackSink{}, &nativeLauncher{}
+				var host *Host
+				for range 2 {
+					h.restart()
+					host = liveHost(h, f.sessions, sink, launcher)
+					h.Reviewers = host.Review.TaskReviewerSettings
+					advanceLive(h, host)
+					view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+					must(t, err)
+					settings := strings.Join(view.Selection, " ")
+					if view.WorkflowRef != implementation || !strings.Contains(settings, "Auto Merge "+merge) || strings.Contains(settings, "Auto Review on") != (reviewer != "") || reviewer != "" && !strings.Contains(settings, "Primary reviewer · claude-code") {
+						t.Fatal(view.WorkflowRef, settings)
+					}
 				}
-			}
-			expected := 0
-			if reviewer != "" {
-				expected = 1
-			}
-			if launcher.launches != expected || f.lead.sends != 1 || sink.messages != 0 || len(sink.inputs) != 0 {
-				t.Fatalf("reviews=%d lead=%d corrections=%v failures=%v", launcher.launches, f.lead.sends, sink.inputs, h.view().State.Failures)
-			}
-		})
+				expected := 0
+				if reviewer != "" {
+					expected = 1
+				}
+				if launcher.launches != expected || f.lead.sends != 1 || sink.messages != 0 || len(sink.inputs) != 0 {
+					t.Fatalf("reviews=%d lead=%d corrections=%v failures=%v", launcher.launches, f.lead.sends, sink.inputs, h.view().State.Failures)
+				}
+
+				if reviewer == "" {
+					_, err := host.Review.TriggerRequested(h.ctx, h.id.Root, reviews.TriggerRequest{Harness: domain.ReviewerClaudeCode})
+					must(t, err)
+					advanceLive(h, host)
+					runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+					must(t, err)
+					if len(runs) != 1 || runs[0].TriggerSource != domain.ReviewTriggerManual || launcher.launches != 1 {
+						t.Fatal("expected exactly one manual review", launcher.launches)
+					}
+				}
+			})
+		}
 	}
 }

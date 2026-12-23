@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Linux, from an independent checkout with cached Go modules and npm ci.
+# Deliberately separate from the operator-run provider trial in pilot.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export AO_DATA_DIR="$scratch/data" AO_RUN_FILE="$scratch/run.json"
+unset AO_IMPLEMENTATION_PILOT_CASE AO_IMPLEMENTATION_PILOT_BINARY AO_WORKFLOW_GITHUB_PRIMARY
+case "${1:-controlled}" in
+  controlled)
+    cd backend
+    go test -count=1 ./internal/workflow/... ./internal/service/workflow ./internal/taskworkflow
+    go test -count=1 ./internal/{autoreview,lifecycle,observe/scm,review,service/{review,pr,workqueue,session,coordination}} \
+      -run 'Implementation|Workflow|Parity|HeadChangedBetweenReads|AutoTrigger|AutoMerge|ReviewBatch|Panel|Publication|Feedback|PRObservation|TerminalReconciliation|LifecycleAcknowledg|ClaimPR|ActionServiceMerge|Stack|Supervision|Ownership|QueueStop|Followup|PlanningAcceptedDelivery|TaskReviewer|ReviewerDefaults|QueueReviewerConfigOnlyOverrideAndClear'
+    go test -count=1 ./internal/{cli,httpd/controllers,adapters/scm/github,session_manager,storage/sqlite,storage/sqlite/store,daemon} \
+      -run 'Workflow|Implementation|WiringObsoleteOwner|TaskType|ForkBaselineFresh|SpawnClaimPRWiring|ChatSpawnPersistsResolvedEffort|TaskCompletion|PRCompletion|TaskLifecycle|PlanningArtifactDelivery|TaskAgent|Standalone|AccountPreflightEnv'
+    go build -o "$scratch/ao" ./cmd/ao
+    AO_IMPLEMENTATION_PILOT_BINARY="$scratch/ao" go test -count=1 -v ./internal/service/workflow -run '^TestImplementationPilotDaemon$'
+    ;;
+  renderer)
+    npm --prefix frontend test -- \
+      src/renderer/components/{TaskComposer,TaskWorkflowFields,WorkflowEditor,WorkflowRun}.test.tsx \
+      src/thin-client/renderer/{WorkItemSettingsFields.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
+    ;;
+  desktop)
+    npm --prefix frontend run thin:package
+    AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY=1 AO_THIN_SMOKE_CATALOGUE_ONLY=1 node frontend/scripts/smoke-thin-desktop.mjs
+    ;;
+  *) echo "Usage: $0 [controlled|renderer|desktop]" >&2; exit 2 ;;
+esac

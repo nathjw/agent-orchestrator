@@ -334,7 +334,8 @@ func TestWorkflowAgentCutoverPauses(t *testing.T) {
 }
 
 func TestWorkflowComparisonCutover(t *testing.T) {
-	db := openForkBaselineTestDB(t)
+	dir := t.TempDir()
+	db := openForkBaselineTestDBIn(t, dir)
 	if err := goose.UpTo(db, "migrations", 20261223141310757); err != nil {
 		t.Fatal(err)
 	}
@@ -363,6 +364,17 @@ func TestWorkflowComparisonCutover(t *testing.T) {
 		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,created_at,updated_at) VALUES(?,'hash','ordinary','spawn',json_object('spawn',json_object('workflowRef',?||'@1')),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, id, id)
 	}
 	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',4,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'old')`)
+	// The approved selection has a snapshot. A pending draft can
+	// reference only an obsolete caller, and must never fall back.
+	forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,draft,prompt,settings_json,creation_hash,created_at,updated_at)
+    VALUES('draft','p','lane',3,1,'brief','{"workflowRef":"parent@1"}','hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	for i, id := range []string{"paused", "settled"} {
+		forkSession(t, db, id, "codex", i+5)
+		forkExec(t, db, `UPDATE task_workflows SET lifecycle=? WHERE task_id=?`, []string{"on_hold", "completed"}[i], id)
+		forkExec(t, db, `UPDATE workflow_owners SET executor='engine',workflow_ref='old@1',snapshot='old',run_id=? WHERE root=?`, id, id)
+		forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint,active)
+        VALUES(?,?,1,'engine','old',1,'',0,0,0,'','',X'01',?)`, id, id, id == "paused")
+	}
 	if err := goose.Up(db, "migrations"); err != nil {
 		t.Fatal(err)
 	}
@@ -371,14 +383,27 @@ func TestWorkflowComparisonCutover(t *testing.T) {
 	if err := s.DeleteObsoleteWorkflows(t.Context(), func(context.Context, domain.SessionID) error { return interrupted }); !errors.Is(err, interrupted) {
 		t.Fatal(err)
 	}
-	forkCount(t, db, "SELECT count(*) FROM obsolete_workflow_roots", 1)
+	forkCount(t, db, "SELECT count(*) FROM obsolete_workflow_roots", 3)
 	stopped := map[domain.SessionID]int{}
 	for range 2 {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		db = openMigratedTestDBIn(t, dir)
+		s = store.NewStore(db, db)
 		if err := s.DeleteObsoleteWorkflows(t.Context(), func(_ context.Context, id domain.SessionID) error { stopped[id]++; return nil }); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.FinishCoordinationWork(t.Context(), "old", "completed", "late result", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE id='old' AND outcome='cancelled' AND wake_suppressed AND result_excerpt=''`, 1)
+		forkCount(t, db, `SELECT count(*) FROM work_queue_items WHERE id='compatible' AND state='pending'`, 1)
+		forkCount(t, db, `SELECT count(*) FROM obsolete_workflow_roots`, 0)
+		forkCount(t, db, `SELECT count(*) FROM workflow_runs WHERE root='compatible' AND active`, 1)
+		forkCount(t, db, `SELECT count(*) FROM workflow_owners WHERE root='ordinary' AND executor='legacy'`, 1)
 	}
-	if len(stopped) != 2 || stopped["old"] != 1 || stopped["child"] != 1 {
+	if len(stopped) != 4 || stopped["paused"] != 1 || stopped["settled"] != 1 || stopped["old"] != 1 || stopped["child"] != 1 {
 		t.Fatal(stopped)
 	}
 	for _, table := range []string{"workflow_runs", "workflow_commands", "work_queue_items", "workflow_snapshots", "workflow_catalogue"} {

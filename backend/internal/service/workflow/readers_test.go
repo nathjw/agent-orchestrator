@@ -21,7 +21,7 @@ func livePlanning(h *harness, ref string) *Host {
 	return provisionPlanning(h, ref, "question", true)
 }
 
-func provisionPlanning(h *harness, ref, brief string, assign bool) *Host {
+func provisionPlanning(h *harness, ref, brief string, assign bool, files ...domain.WorkflowInput) *Host {
 	h.Helper()
 	for _, d := range flow.ExampleDefinitions() {
 		if d.Ref == ref {
@@ -32,7 +32,10 @@ func provisionPlanning(h *harness, ref, brief string, assign bool) *Host {
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Task: domain.TaskPlanning, Harness: "codex"})
 	must(h.T, err)
 	launch.ReserveChatOpening = true
-	launch.Files = []domain.WorkflowInput{{Path: "notes", Content: []byte("source")}}
+	if files == nil {
+		files = []domain.WorkflowInput{{Path: "notes", Content: []byte("source")}}
+	}
+	launch.Files = files
 	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{Mode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: h.dir, ArtifactDir: h.TempDir()}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(h.T, err)
 	h.id.Root = rec.ID
@@ -47,29 +50,42 @@ func TestWorkflowResearchReaders(t *testing.T) {
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	var support, challenge, writer atomic.Int32
 	testReaders(t, func(prompt string, data assignment) string {
-		if len(data.Files) != 1 {
+		if len(data.Files) != 2 {
 			t.Error("unexpected reader context", prompt)
 		}
 		if strings.HasPrefix(prompt, "research-writer") {
 			writer.Add(1)
 			b, _ := json.Marshal(data.Inputs["evidence"])
-			if !strings.Contains(string(b), "supports") || !strings.Contains(string(b), "challenges") {
-				t.Error("lost disagreement", string(b))
+			var evidence struct {
+				Claims []struct {
+					Stance, Locator string
+					Source          flow.Ref
+				}
+			}
+			if json.Unmarshal(b, &evidence) != nil || len(evidence.Claims) != 2 ||
+				evidence.Claims[0].Stance != "supports" || evidence.Claims[1].Stance != "challenges" ||
+				data.Files[evidence.Claims[0].Source.ID] != "p1: adoption rose" || data.Files[evidence.Claims[1].Source.ID] != "p1: adoption fell" ||
+				evidence.Claims[0].Locator != "p1" || evidence.Claims[1].Locator != "p1" {
+				t.Error("lost disagreement or citation", string(b))
 			}
 			return `{"content":"Contradictory evidence"}`
 		}
 		stance := "supports"
 		id := ""
-		for k := range data.Files {
-			id = k
-		}
 		if strings.HasPrefix(prompt, "critical-reader") {
 			challenge.Add(1)
 			stance = "challenges"
-		} else if support.Add(1) == 1 {
+		}
+		statement := map[string]string{"supports": "adoption rose", "challenges": "adoption fell"}[stance]
+		for k, doc := range data.Files {
+			if doc == "p1: "+statement {
+				id = k
+			}
+		}
+		if stance == "supports" && support.Add(1) == 1 {
 			id = "invented"
 		}
-		return `{"claims":[{"statement":"claim","locator":"p1","source":"` + id + `","stance":"` + stance + `"}],"gaps":[]}`
+		return `{"claims":[{"statement":"` + statement + `","locator":"p1","source":"` + id + `","stance":"` + stance + `"}],"gaps":[]}`
 	})
 	for _, d := range flow.ExampleDefinitions() {
 		if d.Ref == "team.research@1" {
@@ -80,7 +96,9 @@ func TestWorkflowResearchReaders(t *testing.T) {
 			must(t, err)
 		}
 	}
-	host := livePlanning(h, "team.mixed@1")
+	host := provisionPlanning(h, "team.mixed@1", "Did adoption rise?", true,
+		domain.WorkflowInput{Path: "summary", Content: []byte("p1: adoption rose")},
+		domain.WorkflowInput{Path: "interviews", Content: []byte("p1: adoption fell")})
 	for range 6 {
 		advanceLive(h, host)
 	}
@@ -110,6 +128,13 @@ func TestWorkflowResearchReaders(t *testing.T) {
 	must(t, err)
 	if !task.OutputReady || task.CompletedAt != nil {
 		t.Fatalf("expected acceptance wait %+v %+v", task, view)
+	}
+	runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+	for range 2 {
+		advanceLive(h, host)
+	}
+	if h.view().State.Outcome != "success" || writer.Load() != 1 {
+		t.Fatal("acceptance lost or writer repeated")
 	}
 }
 
@@ -163,11 +188,20 @@ func (l *designLead) SendWorkflowBrief(_ context.Context, _ domain.SessionID, br
 }
 
 func TestWorkflowNestedDesign(t *testing.T) {
+	var drafts atomic.Int32
 	h := fixture(t, implementation, false)
 	testReaders(t, func(prompt string, data assignment) string {
 		if strings.HasPrefix(prompt, "specification-writer") {
-			if len(data.Files) != 2 {
-				t.Error("unexpected planner scope", data)
+			if drafts.Add(1) == 1 {
+				if len(data.Files) != 2 {
+					t.Error("unexpected planner scope", data)
+				}
+				return `{"content":"first version"}`
+			}
+			previous, _ := data.Inputs["previous"].(flow.Record)
+			previousID, _ := previous["ID"].(string)
+			if len(data.Files) != 3 || data.Inputs["changes"] != "add a boundary test" || data.Files[previousID] != "first version" {
+				t.Error("lost revision context", data)
 			}
 			return `{"content":"approved version"}`
 		}
@@ -208,14 +242,25 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	if len(lead.inputs) != 0 {
 		t.Fatal("early assignment")
 	}
+	change := h.gate("revise")
+	change.Notes = "add a boundary test"
+	must(t, h.Decide(h.ctx, h.id, change))
+	for range 3 {
+		advanceLive(h, host)
+	}
+	h.restart()
+	if drafts.Load() != 2 || len(lead.inputs) != 0 {
+		t.Fatal("wrong draft or premature assignment")
+	}
 	approval := h.gate("approve")
+	must(t, h.Decide(h.ctx, h.id, approval))
 	must(t, h.Decide(h.ctx, h.id, approval))
 	h.restart()
 	host = makeHost()
 	for range 3 {
 		advanceLive(h, host)
 	}
-	if len(lead.inputs) != 1 || !strings.Contains(lead.inputs[0], "Approved plan ") || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
+	if drafts.Load() != 2 || len(lead.inputs) != 1 || strings.Contains(lead.inputs[0], "first version") || !strings.Contains(lead.inputs[0], "Approved plan ") || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
 		t.Fatalf("delivery %v %+v", lead.inputs, h.view().State.Failures)
 	}
 	_, err = h.Replay(h.ctx, h.id)

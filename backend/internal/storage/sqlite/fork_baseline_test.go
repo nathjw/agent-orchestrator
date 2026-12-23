@@ -65,7 +65,12 @@ func TestForkBaselineRejectsUnsupportedVersions(t *testing.T) {
 
 func openForkBaselineTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "ao.db")+pragmas)
+	return openForkBaselineTestDBIn(t, t.TempDir())
+}
+
+func openForkBaselineTestDBIn(t *testing.T, dir string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db")+pragmas)
 	if err != nil {
 		t.Fatal(err)
 	}

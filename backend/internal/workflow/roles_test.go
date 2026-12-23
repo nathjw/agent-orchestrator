@@ -36,6 +36,9 @@ func TestFreshRoleContracts(t *testing.T) {
 	}
 	for _, tc := range []struct{ from, to, path string }{
 		{"harness: deepseek-harness", "harness: unknown", "roles.architect.harness"},
+		{"effort: default", "effort: default\n    endpoint: https://invalid.example", "roles.architect"},
+		{"effort: default", "effort: default\n    apiKey: forbidden", "roles.architect"},
+		{"effort: default", "effort: default\n    profile: retired", "roles.architect"},
 		{"model: default", "model: ''", "roles.architect.model"},
 		{"effort: default", "effort: default\n    tools: all", "roles.architect"},
 		{"source: Artifact", "source: Decision", "roles.architect.returns"},
