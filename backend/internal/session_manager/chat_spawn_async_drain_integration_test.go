@@ -369,14 +369,39 @@ func TestWorkflowTrackedChatOpening(t *testing.T) {
 	require.Equal(t, "correction", provider.sent[1].Text)
 }
 
+type workflowChatProvider struct {
+	*archiveChatConversation
+	acknowledged chan string
+}
+
+func (p *workflowChatProvider) AcknowledgeProviderEvent(_ context.Context, id string) error {
+	p.acknowledged <- id
+	return nil
+}
+
+// The controller acknowledges a lifecycle event after its projection commits.
+// Receiving from the provider stream alone does not establish that boundary.
+func (p *workflowChatProvider) complete(t *testing.T, event ports.ChatEvent) {
+	t.Helper()
+	event.ProviderEventID = "completion-" + event.ProviderTurnID
+	p.events <- event
+	select {
+	case id := <-p.acknowledged:
+		require.Equal(t, event.ProviderEventID, id)
+	case <-time.After(15 * time.Second):
+		t.Fatalf("controller did not acknowledge %s", event.ProviderEventID)
+	}
+}
+
 func TestWorkflowChatOpening(t *testing.T) {
 	for _, followup := range []bool{true, false} {
 		t.Run(map[bool]string{true: "follow-up during provisioning", false: "retry"}[followup], func(t *testing.T) {
 			ctx := t.Context()
-			var provider *archiveChatConversation
+			var provider *workflowChatProvider
 			m, st, chat, _, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
 				if i == 2 {
-					provider = c
+					provider = &workflowChatProvider{c, make(chan string, 1)}
+					return provider
 				}
 				return c
 			})
@@ -447,7 +472,10 @@ func TestWorkflowChatOpening(t *testing.T) {
 				event.Err = errors.New("You've hit your session limit")
 				event.UsageLimitResetsAt = time.Now().Add(time.Hour)
 			}
-			provider.events <- event
+			provider.complete(t, event)
+			settled, err := st.TurnByID(ctx, turn.ID)
+			require.NoError(t, err)
+			require.Equal(t, event.TurnState, settled.State)
 			if followup {
 				awaitArchiveChat(t, func() bool { return len(sent()) >= 2 })
 				if err := chat.DrainQueued(ctx, rec.ID); err != nil {
@@ -464,12 +492,12 @@ func TestWorkflowChatOpening(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				require.Equal(t, "provider-turn-2", next.ProviderTurnID)
 				event.ProviderTurnID = next.ProviderTurnID
-				provider.events <- event
-				awaitArchiveChat(t, func() bool {
-					v, err := st.TurnByID(ctx, next.ID)
-					return err == nil && v.State == domain.TurnStateCompleted
-				})
+				provider.complete(t, event)
+				settled, err := st.TurnByID(ctx, next.ID)
+				require.NoError(t, err)
+				require.Equal(t, domain.TurnStateCompleted, settled.State)
 				messages, err := st.ConversationMessages(ctx, conv.ID)
 				if err != nil || len(messages) < 2 || messages[0].ID != msg.ID || messages[1].ID != correction.ID {
 					t.Error("transcript order", msg.Sequence, correction.Sequence, err)
@@ -484,10 +512,6 @@ func TestWorkflowChatOpening(t *testing.T) {
 				}
 				return
 			}
-			awaitArchiveChat(t, func() bool {
-				v, err := st.TurnByID(ctx, turn.ID)
-				return err == nil && v.State == domain.TurnStateFailed
-			})
 			if err := chat.SetTurnAutoResume(ctx, rec.ID, turn.ID, true); err != nil {
 				t.Fatal("usage limit retry", err)
 			}
