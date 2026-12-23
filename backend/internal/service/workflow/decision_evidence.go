@@ -69,18 +69,26 @@ func approvedPlan(ctx context.Context, q *gen.Queries, s flow.RunState, plan flo
 
 // A provider update may reach SQLite before the host has retired the gate.
 func checkGateHeads(ctx context.Context, q *gen.Queries, id Run, e flow.Effect) error {
+	var heads map[string]string
 	for _, subject := range e.Subjects {
 		url, ok := strings.CutPrefix(subject.Scope, "pr/")
 		if !ok {
 			continue
 		}
-		prs, err := q.ListPRsBySession(ctx, id.Root)
-		if err != nil {
-			return err
+		if heads == nil {
+			prs, err := q.ListPRsBySession(ctx, id.Root)
+			if err != nil {
+				return err
+			}
+			heads = make(map[string]string, len(prs))
+			for _, pr := range prs {
+				if pr.HeadSha != "" {
+					target := flow.Target{URL: pr.URL, HeadSHA: pr.HeadSha, Terminal: pr.IsMerged != 0 || pr.IsClosed != 0}
+					heads[pr.URL] = target.Subject(nil).Identity
+				}
+			}
 		}
-		if !slices.ContainsFunc(prs, func(pr gen.PR) bool {
-			return pr.URL == url && pr.HeadSha != "" && pr.HeadSha == subject.Identity && pr.IsMerged == 0 && pr.IsClosed == 0
-		}) {
+		if heads[url] != subject.Identity {
 			return ErrStale
 		}
 	}

@@ -184,18 +184,93 @@ func TestWorkflowRecheckQueuedAssignment(t *testing.T) {
 	}
 }
 
-func TestWorkflowGateHeadChangesBeforeHostWake(t *testing.T) {
+func livePRGate(t *testing.T, signal string) (*harness, *Host, domain.PullRequest) {
+	t.Helper()
 	h := fixture(t, implementation, false)
-	pr := domain.PullRequest{URL: "https://github.com/org/repo/pull/42", Number: 42, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now}
-	gate := flow.Effect{Subjects: []flow.Subject{flow.HeadSubject(nil, pr.URL, pr.HeadSHA)}}
-	for _, head := range []string{"A", "B"} {
-		pr.HeadSHA = head
-		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-		err := h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error { return checkGateHeads(h.ctx, q, h.id, gate) })
-		if head == "A" {
-			must(t, err)
-		} else if !errors.Is(err, ErrStale) {
-			t.Fatal("head changed", err)
+	const name = "team.pr-gate@1"
+	src := strings.Replace(flow.Implementation, implementation, name, 1)
+	src = strings.Replace(src, "      - {emit: "+signal+",", "      - {id: gate, human: Confirm, with: {target: $event}, choices: [approve]}\n      - {emit: "+signal+",", 1)
+	_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: name, Source: src})
+	must(t, err)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: name, Harness: "codex"})
+	must(t, err)
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: name, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	h.id.Root = rec.ID
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "test", false))
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	return h, host, domain.PullRequest{URL: "https://github.com/org/repo/pull/42", Number: 42, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now}
+}
+
+func gateChoice(h *harness, target string) GateInput {
+	h.Helper()
+	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+	must(h.T, err)
+	for _, step := range view.Steps {
+		if step.Status == "gate" && step.Target == target {
+			return GateInput{Run: view.Run, Revision: step.Revision, Key: step.Key, Evidence: step.Evidence, Choice: "approve", RequestID: "confirm-" + step.Key}
 		}
 	}
+	h.Fatalf("missing gate for %s: %+v", target, view)
+	return GateInput{}
+}
+
+func TestWorkflowGateHeadChangesBeforeHostWake(t *testing.T) {
+	h, host, pr := livePRGate(t, "opened")
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	advanceLive(h, host)
+	first := gateChoice(h, pr.URL+" A")
+	pr.HeadSHA = "B"
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	if _, err := h.InspectRun(h.ctx, h.id.Root, &first); !errors.Is(err, ErrStale) {
+		t.Fatal("accepted old head before host wake", err)
+	}
+	advanceLive(h, host)
+	next := gateChoice(h, pr.URL+" B")
+	if next.Key == first.Key {
+		t.Fatal("reused old gate")
+	}
+	if _, err := h.InspectRun(h.ctx, h.id.Root, &first); !errors.Is(err, ErrStale) {
+		t.Fatal("accepted superseded gate", err)
+	}
+	h.restart()
+	view, err := h.InspectRun(h.ctx, h.id.Root, &next)
+	must(t, err)
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
+	if view.Steps[0].Target != pr.URL+" A" || view.Steps[0].Status != "superseded" {
+		t.Fatal("lost original target", view.Steps)
+	}
+}
+
+func TestWorkflowGateTerminalDelivery(t *testing.T) {
+	h, _, pr := livePRGate(t, "merged")
+	pr.Closed = true
+	write := func() {
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	}
+	write()
+	o := Observation{Source: "delivery"}
+	o.add(flow.DeliveryEvidence(h.view().State.Subjects, flow.Delivery{
+		Policy:     flow.DeliveryPolicy{Owner: flow.Queue, AutoMerge: true, ItemID: "item", Revision: 1},
+		Targets:    []flow.Target{{URL: pr.URL, HeadSHA: pr.HeadSHA, Terminal: true}},
+		Assignment: flow.Check{State: flow.Ready},
+	})...)
+	h.observe(o)
+	in := gateChoice(h, pr.URL+" closed/A")
+	for _, changed := range []struct {
+		closed bool
+		head   string
+	}{{false, "A"}, {true, "B"}} {
+		pr.Closed, pr.HeadSHA = changed.closed, changed.head
+		write()
+		if _, err := h.InspectRun(h.ctx, h.id.Root, &in); !errors.Is(err, ErrStale) {
+			t.Fatal("accepted changed delivery", changed, err)
+		}
+	}
+	pr.Closed, pr.Merged, pr.HeadSHA = false, true, "A"
+	write()
+	_, err := h.InspectRun(h.ctx, h.id.Root, &in)
+	must(t, err)
 }

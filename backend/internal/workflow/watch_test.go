@@ -422,3 +422,51 @@ func TestGuardedSignalMixedSequences(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenedGateWithoutHeadIsReissued(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = watching(`{id: gate, human: Check, with: {target: $event}, choices: [accept]}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	head := HeadSubject(nil, "url", "A")
+	cycle := Revision(nil, "cycle", "run")
+	in := RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", "A")}}
+	old := x.expect(x.step(in), "Check")[0]
+	old.Subjects, old.Key = []Subject{cycle}, "old-cycle-only-key"
+	x.s.Pending[old.Path] = old
+	if x.s.GateSourceCurrent(old) {
+		t.Fatal("unpinned gate eligible")
+	}
+	in.Responses = []Response{x.gate(old, "accept", "")}
+	d := x.step(in)
+	next := x.expect(d, "Check")[0]
+	if len(d.Late) != 1 || !slices.Contains(next.Subjects, head) || !x.s.GateSourceCurrent(next) {
+		t.Fatal("gate was not refreshed", next)
+	}
+}
+
+func TestOpenedWaitRefreshesDecisionWithinCycle(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = `apiVersion: ao/v1
+id: watcher@1
+inputs: {}
+outputs: {target: Head}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - {id: gate, human: Check, with: {target: $opened}, choices: [accept]}
+  - end: {target: $opened}
+`
+	x := start(t, compileFixture(t, watcher, src), Record{}, false)
+	cycle := Revision(nil, "cycle", "run")
+	opened := func(sha string) RecordedInput {
+		head := HeadSubject(x.s.Subjects, "url", sha)
+		return RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", sha)}}
+	}
+	first := x.expect(x.step(opened("A")), "Check")[0]
+	in := opened("B")
+	in.Responses = []Response{x.gate(first, "accept", "")}
+	d := x.step(in)
+	next := x.expect(d, "Check")[0]
+	if first.Key == next.Key || len(d.Late) != 1 || !slices.Contains(next.Subjects, in.Subjects[1]) {
+		t.Fatal("wait reused the previous head", d)
+	}
+}

@@ -393,7 +393,7 @@ func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
 		if err != nil {
 			return err
 		}
-		if e.Occurrence != "" && s.Facts[e.Occurrence].Check.Evidence != e.SourceEvidence {
+		if !s.GateSourceCurrent(e) {
 			return ErrStale
 		}
 		if r.Executor == "engine" {

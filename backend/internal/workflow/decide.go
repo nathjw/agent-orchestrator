@@ -295,6 +295,25 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	return r.Decision
 }
 
+// A pending gate from an older snapshot may only identify the cycle.
+// Retire it on observation rather than attributing it to today's head.
+func (s RunState) hasOpenedHead(e Effect) bool {
+	obs := s.Facts[e.Occurrence]
+	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
+		return true
+	}
+	head := s.Subjects["pr/"+obs.Check.PRURL]
+	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && slices.Contains(e.Subjects, head)
+}
+
+func (s RunState) GateSourceCurrent(e Effect) bool {
+	if e.Occurrence == "" {
+		return true
+	}
+	obs, exists := s.Facts[e.Occurrence]
+	return exists && obs.Check.Evidence == e.SourceEvidence && s.hasOpenedHead(e)
+}
+
 func (r *round) observe(in RecordedInput) error {
 	s := &r.State
 	for _, sub := range in.Subjects {
@@ -325,7 +344,7 @@ func (r *round) observe(in RecordedInput) error {
 	}
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
-		if !r.current(e.Subjects) {
+		if !r.current(e.Subjects) || e.Kind == "human" && !s.hasOpenedHead(e) {
 			delete(s.Pending, path)
 			r.change(path, "invalidated", e.Key)
 		}

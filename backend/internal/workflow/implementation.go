@@ -128,7 +128,8 @@ func Opened(cycle Subject, url, sha string) Fact {
 	return Evidence("ao.prOpened", Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: sha}, url, cycle)
 }
 
-func (t Target) subject(prev map[string]Subject) Subject {
+// Subject is the same versioned identity for delivery and operator decisions.
+func (t Target) Subject(prev map[string]Subject) Subject {
 	sha := t.HeadSHA
 	if t.Terminal {
 		sha = "closed/" + sha
@@ -141,7 +142,7 @@ func (t Target) subject(prev map[string]Subject) Subject {
 func DeliveryEvidence(prev map[string]Subject, d Delivery) []Fact {
 	var heads []Subject
 	for _, t := range d.Targets {
-		heads = append(heads, t.subject(prev))
+		heads = append(heads, t.Subject(prev))
 	}
 	slices.SortFunc(heads, func(a, b Subject) int { return cmp.Compare(a.Scope, b.Scope) })
 	consent := Revision(prev, "merge-consent", Identity(d.Policy.Owner, d.Policy.ItemID, d.Policy.Revision, d.Policy.AutoMerge))
@@ -151,7 +152,7 @@ func DeliveryEvidence(prev map[string]Subject, d Delivery) []Fact {
 		if check.OK() {
 			check.PRURL, check.HeadSHA = t.URL, t.HeadSHA
 		}
-		f := Evidence("ao.mergeEligible", check, Identity(t.URL, t.HeadSHA, d.Policy.Revision), t.subject(prev), consent)
+		f := Evidence("ao.mergeEligible", check, Identity(t.URL, t.HeadSHA, d.Policy.Revision), t.Subject(prev), consent)
 		f.Order = t.Order
 		out = append(out, f)
 	}

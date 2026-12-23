@@ -177,7 +177,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			if e.Kind == "human" && e.Prompt != "" {
 				step.Name = e.Prompt
 			}
-			if f, ok := state.Facts[e.Occurrence]; ok {
+			if f, ok := state.Facts[e.Occurrence]; ok && (e.Kind != "human" || f.Name != "ao.prOpened") {
 				step.Target = strings.TrimSpace(f.Check.PRURL + " " + f.Check.HeadSHA)
 			}
 			// Batches have no single check target, and later snapshots may
@@ -206,7 +206,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					}
 				}
 			}
-			if step.Status == "gate" && (!e.MatchesEvidence() || e.Occurrence != "" && state.Facts[e.Occurrence].Check.Evidence != e.SourceEvidence || checkGateHeads(ctx, q, id, e) != nil) {
+			if step.Status == "gate" && (!e.MatchesEvidence() || !state.GateSourceCurrent(e) || checkGateHeads(ctx, q, id, e) != nil) {
 				step.Status = "stale"
 				out.Blockers = append(out.Blockers, "Gate evidence changed. Wait for updated evidence before deciding.")
 			}

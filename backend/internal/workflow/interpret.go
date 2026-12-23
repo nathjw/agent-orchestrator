@@ -214,6 +214,21 @@ func (f invocation) recordFailure(path, reason string) result {
 	return waiting
 }
 
+// Opened is a cycle occurrence, so a new head must not re-emit the
+// built-in opened signal. Pin the revision for consumers that wait or
+// decide on it, and never reuse the last open observation after closure.
+func (f invocation) openedHead(obs observation, path string) ([]Subject, bool) {
+	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
+		return nil, true
+	}
+	head := f.State.Subjects["pr/"+obs.Check.PRURL]
+	if head.Identity != obs.Check.HeadSHA || head.Version == 0 {
+		f.wait(path, "awaiting ao.prOpened", obs.Key())
+		return nil, false
+	}
+	return []Subject{head}, true
+}
+
 func (f invocation) execute(n *node, path string, env Record) result {
 	switch n.kind {
 	case "if":
@@ -289,7 +304,11 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		reason := "awaiting " + n.name
 		if obs, ok := f.waitFacts[n.name]; ok {
 			if obs.Check.OK() {
-				return result{value: obs.Value, waits: obs.Subjects}
+				heads, current := f.openedHead(obs, path)
+				if current {
+					return result{value: obs.Value, waits: unionSubjects(obs.Subjects, heads)}
+				}
+				return waiting
 			}
 			reason = obs.Check.Reason
 		}
@@ -448,6 +467,16 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 	}
 	e.Key = digest([]any{s.Run, path, n.kind, n.name, e.Attempt, e.Evidence})
+	if n.kind == "human" && f.event != nil {
+		heads, current := f.openedHead(*f.event, path)
+		if !current {
+			return waiting
+		}
+		if len(heads) > 0 {
+			e.Subjects = unionSubjects(e.Subjects, heads)
+			e.Key = digest([]any{e.Key, heads})
+		}
+	}
 	if len(f.waits) > 0 {
 		e.Subjects = unionSubjects(e.Subjects, f.waits)
 		e.Key = digest([]any{e.Key, f.waits})
