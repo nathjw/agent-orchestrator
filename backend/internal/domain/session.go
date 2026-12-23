@@ -445,9 +445,9 @@ type SessionRecord struct {
 	// WorkQueueHeld is derived from queue intent, never stored as session status.
 	WorkQueueHeld  bool `json:"-"`
 	WorkQueueOwned bool `json:"-"`
-	// WorkQueueInheritedReviewer is resolved for queue leads that enabled
-	// Auto Review after launch. Never persist it as a session preference.
-	WorkQueueInheritedReviewer ReviewerHarness `json:"-"`
+	// WorkQueueInheritedReviewer holds defaults separately from the saved
+	// preference so a config-only override can inherit the reviewer.
+	WorkQueueInheritedReviewer ReviewerConfig `json:"-"`
 	// Only a settled cancellation of the original assignment permits a manual
 	// reopen. A pending stop or cancelled follow-up still owns execution.
 	WorkQueueCancelled bool `json:"-"`

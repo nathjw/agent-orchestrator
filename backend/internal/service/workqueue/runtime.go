@@ -64,6 +64,7 @@ type runtimeStore interface {
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
 	GetPR(context.Context, string) (domain.PullRequest, bool, error)
 	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
 	ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error)
@@ -1056,12 +1057,17 @@ func (r SessionRuntime) queueGuard(ctx context.Context, i domain.WorkQueueItem, 
 	if !found || tracked.SessionID != i.LeadSessionID || tracked.HeadSHA != pr.HeadSHA {
 		return prsvc.ErrPRHeadChanged
 	}
-	ready, err := r.MergeReady(ctx, i)
+	delivery, err := r.Delivery(ctx, i)
 	if err != nil {
 		return err
 	}
-	if !ready {
+	if !delivery.Readiness.OK() {
 		return prsvc.ErrPRPreconditions
+	}
+	// Reviewer edits do not revise the queue item. Re-read the preference
+	// after collecting feedback, owned work and current-head reviews.
+	if err := r.checkQueueReviewer(ctx, i, delivery.Policy.RequireReview, delivery.Policy.Reviewer); err != nil {
+		return err
 	}
 	// Read Stop/cancel intent last, after potentially slow readiness work.
 	q, found, err := r.Store.GetWorkQueue(ctx, i.ProjectID)
@@ -1084,4 +1090,18 @@ func (r SessionRuntime) queueGuard(ctx context.Context, i domain.WorkQueueItem, 
 		return prsvc.ErrPRPreconditions
 	}
 	return ctx.Err()
+}
+
+func (r SessionRuntime) checkQueueReviewer(ctx context.Context, item domain.WorkQueueItem, required bool, reviewer domain.ReviewerHarness) error {
+	lead, found, err := r.Store.GetSession(ctx, item.LeadSessionID)
+	if err != nil {
+		return err
+	}
+	if !found || lead.ID != item.LeadSessionID || (item.Settings.AutoReview || lead.AutoReviewEnabled) != required {
+		return prsvc.ErrPRPreconditions
+	}
+	if required && item.Settings.PrimaryReviewer(lead) != reviewer {
+		return prsvc.ErrPRPreconditions
+	}
+	return nil
 }

@@ -1394,8 +1394,7 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 				switch {
 				case item.Settings.AutoReview:
 					// Clearing a preference restores the admission choice.
-					rec.ReviewerHarness = item.Settings.Reviewer.Harness
-					rec.ReviewerConfig = item.Settings.Reviewer.AgentConfig
+					rec.WorkQueueInheritedReviewer = item.Settings.Reviewer
 				case rec.AutoReviewEnabled:
 					// Review enabled later follows project changes. Keep the
 					// persisted preference empty so future reads still inherit.
@@ -1406,7 +1405,7 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 					if !ok {
 						return domain.SessionRecord{}, false, sql.ErrNoRows
 					}
-					rec.WorkQueueInheritedReviewer = project.Config.ResolveReviewerHarness(rec.Harness)
+					rec.WorkQueueInheritedReviewer = project.Config.ResolveReviewer(rec.Harness)
 				}
 			}
 			rec.WorkQueueCancelled = item.CancelRequested && item.State == "completed" && item.Phase == "completed" &&

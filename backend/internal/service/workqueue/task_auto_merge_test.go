@@ -578,7 +578,7 @@ func (q *guardedQueue) QueueBudgetBlocked(context.Context, string) (bool, error)
 }
 
 func TestImplementationQueueMergeOne(t *testing.T) {
-	for _, name := range []string{"ok", "generation", "revision", "budget", "cancel", "disable", "cycle"} {
+	for _, name := range []string{"ok", "generation", "revision", "budget", "cancel", "disable", "cycle", "reviewer"} {
 		t.Run(name, func(t *testing.T) {
 			svc, st, _, m := directFixture()
 			st.pr.Number = 1
@@ -607,7 +607,17 @@ func TestImplementationQueueMergeOne(t *testing.T) {
 					store.item.PRCycle++
 				}
 			}
-			err = svc.MergeOne(t.Context(), item, 1, target, func(context.Context) error { return nil })
+			authorizations := 0
+			err = svc.MergeOne(t.Context(), item, 1, target, func(context.Context) error {
+				authorizations++
+				if name == "reviewer" && authorizations == 2 {
+					st.rec.ReviewerHarness = domain.ReviewerDeepSeek
+				}
+				return nil
+			})
+			if name == "reviewer" && authorizations != 2 {
+				t.Fatal("did not reach final authorization")
+			}
 			if (err == nil) != (name == "ok") || (m.calls == 1) != (name == "ok") {
 				t.Fatal(err, m.calls, d)
 			}

@@ -191,6 +191,10 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 			return prsvc.ErrPRHeadChanged
 		}
 		if item.ID != "" {
+			// Workflow authorization can also span a reviewer edit.
+			if err := r.checkQueueReviewer(ctx, item, item.Settings.AutoReview || task.AutoReviewEnabled, item.Settings.PrimaryReviewer(task.SessionRecord)); err != nil {
+				return err
+			}
 			return r.queueCurrent(ctx, item, generation)
 		}
 		policy, err := s.Store.TaskAutoMerge(ctx, item.LeadSessionID)

@@ -751,7 +751,7 @@ func (s *Service) codexReviewUsesCodex(ctx context.Context, workerID domain.Sess
 		return false
 	}
 	rec, ok, err := s.store.GetSession(ctx, workerID)
-	return err == nil && ok && (rec.Harness == domain.HarnessCodex || rec.ReviewerHarness == domain.ReviewerCodex)
+	return err == nil && ok && (rec.Harness == domain.HarnessCodex || rec.PreferredReviewerHarness() == domain.ReviewerCodex)
 }
 
 func (s *Service) acquireReviewerCodexAdmission(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness) (func(), error) {

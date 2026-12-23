@@ -1,6 +1,8 @@
 package session
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -15,9 +17,14 @@ func deriveKanbanPresentation(
 	now time.Time,
 	signalCapable bool,
 ) contract.KanbanPresentation {
+	// Batch session reads retain the launch request ID but omit queue flags.
+	var primary domain.ReviewerHarness
+	if rec.TaskParentID == "" && (rec.WorkQueueOwned || strings.HasPrefix(rec.ClientRequestID, "work:queue-lead-")) {
+		primary = rec.PreferredReviewerHarness()
+	}
 	return contract.DeriveKanbanPresentation(
 		toContractKanbanSessionFacts(rec, interrupted, signalCapable),
-		toContractKanbanPRFacts(prs, runs),
+		toContractKanbanPRFacts(prs, runs, primary),
 		now,
 		noSignalGrace,
 	)
@@ -38,7 +45,7 @@ func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted, signalC
 	}
 }
 
-func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun) []contract.KanbanPRFacts {
+func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, primary domain.ReviewerHarness) []contract.KanbanPRFacts {
 	byPR := make(map[string]contract.KanbanReviewRunFacts, len(runs))
 	for _, run := range runs {
 		facts := byPR[run.PRURL]
@@ -55,6 +62,15 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 
 	out := make([]contract.KanbanPRFacts, len(prs))
 	for i, pr := range prs {
+		review := byPR[pr.URL]
+		// The store returns one latest pass per harness and head. If the
+		// primary approved, a cancellation belongs to another reviewer.
+		// Keep all running passes and requests for changes as barriers.
+		if primary != "" && review.Cancelled && slices.ContainsFunc(runs, func(run domain.CurrentHeadReviewRun) bool {
+			return run.Approves(pr.URL, pr.HeadSHA, primary)
+		}) {
+			review.Cancelled = false
+		}
 		out[i] = contract.KanbanPRFacts{
 			URL:          pr.URL,
 			Draft:        pr.Draft,
@@ -64,7 +80,7 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			Review:       pr.Review,
 			Mergeability: pr.Mergeability,
 			UpdatedAt:    pr.UpdatedAt,
-			ReviewRun:    byPR[pr.URL],
+			ReviewRun:    review,
 			ExternalReview: contract.KanbanExternalReviewFacts{
 				Approved:         pr.ExternalApproved,
 				ChangesRequested: pr.ExternalChangesRequested,

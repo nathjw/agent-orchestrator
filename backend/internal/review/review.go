@@ -2532,8 +2532,13 @@ func (e *Engine) projectReviewerSelection(
 	ctx stdctx.Context,
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {
-	if worker.WorkQueueOwned && worker.ReviewerHarness != "" {
-		return worker.ReviewerHarness, worker.ReviewerConfig, nil
+	if worker.WorkQueueOwned {
+		if worker.ReviewerHarness != "" {
+			return worker.ReviewerHarness, worker.ReviewerConfig, nil
+		}
+		if inherited := worker.WorkQueueInheritedReviewer; inherited.Harness != "" {
+			return inherited.Harness, inherited.AgentConfig, nil
+		}
 	}
 	var cfg domain.ProjectConfig
 	if e.projects != nil {

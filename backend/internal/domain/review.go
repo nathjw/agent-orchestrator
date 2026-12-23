@@ -154,7 +154,7 @@ type CurrentHeadReviewRun struct {
 	Verdict   ReviewVerdict
 	ID        string
 	CreatedAt time.Time
-	// FailedAutoRuns counts every failed auto review pass on this PR head.
+	// FailedAutoRuns counts failed auto passes for this reviewer on this PR head.
 	FailedAutoRuns int
 	// AutoRetryBlocked reports a cancelled pass or a verdict on this PR head for
 	// this harness, either of which stops auto review from retrying the head.

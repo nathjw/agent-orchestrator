@@ -1,6 +1,7 @@
 package workqueue
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/review"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
 func TestQueuePrimaryReviewer(t *testing.T) {
@@ -21,6 +23,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 		wantReady bool
 	}{
 		{"changed before review", "before", domain.ReviewerCodex, "16ce038", true},
+		{"cancelled former primary", "cancel", domain.ReviewerCodex, "16ce038", true},
 		{"changed after approval", "after", domain.ReviewerDeepSeek, "16ce038", false},
 		{"unrelated approval", "before", domain.ReviewerClaudeCode, "16ce038", false},
 		{"stale approval", "before", domain.ReviewerCodex, "previous", false},
@@ -73,7 +76,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 					t.Fatal(ok, err)
 				}
 			}
-			pr := domain.PullRequest{SessionID: lead.ID, URL: "https://github.com/example/repo/pull/65", Number: 65, HeadSHA: "16ce038", UpdatedAt: now, ObservedAt: now}
+			pr := domain.PullRequest{SessionID: lead.ID, URL: "https://github.com/example/repo/pull/65", Number: 65, HeadSHA: "16ce038", CI: domain.CIPassing, Mergeability: domain.MergeMergeable, UpdatedAt: now, ObservedAt: now}
 			if err := st.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +87,18 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.edit == "before" || tc.edit == "clear" {
+			if tc.edit == "cancel" {
+				if err := st.UpsertReview(ctx, domain.Review{ID: "former", SessionID: lead.ID, ProjectID: "p", Harness: domain.ReviewerDeepSeek, PRURL: pr.URL, CreatedAt: now, UpdatedAt: now}); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.InsertReviewRun(ctx, domain.ReviewRun{
+					ID: "cancelled", ReviewID: "former", SessionID: lead.ID, Harness: domain.ReviewerDeepSeek, PRURL: pr.URL,
+					TargetSHA: pr.HeadSHA, Status: domain.ReviewRunCancelled, CreatedAt: now.Add(-time.Minute),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.edit == "before" || tc.edit == "clear" || tc.edit == "cancel" {
 				change()
 			}
 			if tc.edit == "clear" {
@@ -105,7 +119,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 				change()
 			}
 			want := settings.Reviewer.Harness
-			if tc.edit == "before" || tc.edit == "after" {
+			if tc.edit == "before" || tc.edit == "after" || tc.edit == "cancel" {
 				want = domain.ReviewerCodex
 			}
 			if lateReview {
@@ -124,12 +138,12 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			if err != nil || plan.Harness != want || plan.Decision.Reason != wantDecision {
 				t.Errorf("auto review %s %+v %v", plan.Harness, plan.Decision, err)
 			}
-			lead, found, err := st.GetSession(ctx, lead.ID)
-			if err != nil || !found {
-				t.Fatal(found, err)
+			sessions := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: st, DataDir: t.TempDir()})
+			task, err := sessions.Get(ctx, lead.ID)
+			if err != nil || len(task.PRs) != 1 {
+				t.Fatal(task.PRs, err)
 			}
-			task := domain.Session{SessionRecord: lead, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: pr.URL, HeadSHA: pr.HeadSHA, Number: pr.Number}}}
-			rt := SessionRuntime{Store: st, Sessions: readySessions{task: task}}
+			rt := SessionRuntime{Store: st, Sessions: sessions}
 			if lateReview {
 				runs := []domain.CurrentHeadReviewRun{
 					{ID: "other", Harness: domain.ReviewerCodex, Status: domain.ReviewRunCancelled},
@@ -204,5 +218,83 @@ func TestQueuePrimaryReviewerReconciliation(t *testing.T) {
 	attempted, err := s.merge(t.Context(), st.item, st.queue.Generation, s.itemChecks())
 	if err != nil || !attempted || scm.merges != 1 {
 		t.Fatalf("existing approval did not merge on next pass: attempted=%v merges=%d err=%v", attempted, scm.merges, err)
+	}
+}
+
+type switchDuringReviews struct {
+	*mergeStore
+	switchPrimary func()
+}
+
+func (s *switchDuringReviews) ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error) {
+	if s.switchPrimary != nil {
+		s.switchPrimary()
+		s.switchPrimary = nil
+	}
+	return s.mergeStore.ListCurrentHeadReviewRunsForSession(ctx, id)
+}
+
+func TestQueuePrimaryReviewerSwitchInsideBeforeMerge(t *testing.T) {
+	r, st, sessions, scm := autoMergeFixture(t)
+	sessions.task.WorkQueueOwned = true
+	sessions.task.ReviewerHarness = domain.ReviewerDeepSeek
+	st.item.Settings.Reviewer.Harness = domain.ReviewerDeepSeek
+	st.reviews[0].Harness = domain.ReviewerDeepSeek
+	store := &switchDuringReviews{mergeStore: st}
+	r.Store = store
+	// Arm the change only after provider refresh starts, so it occurs
+	// inside BeforeMerge, after that guard has already read the lead.
+	scm.beforeRead = func() {
+		store.switchPrimary = func() { sessions.task.ReviewerHarness = domain.ReviewerCodex }
+	}
+	if err := r.Merge(t.Context(), st.item, 7); err != nil || sessions.task.ReviewerHarness != domain.ReviewerCodex || scm.merges != 0 {
+		t.Fatalf("reviewer=%s merge calls=%d err=%v", sessions.task.ReviewerHarness, scm.merges, err)
+	}
+}
+
+func TestQueuePrimaryReviewerRetryBudget(t *testing.T) {
+	ctx := t.Context()
+	st, lead, now := deliveryStore(t)
+	pr := domain.PullRequest{URL: "pr", Number: 1, SessionID: lead.ID, HeadSHA: "head", UpdatedAt: now, ObservedAt: now}
+	if err := st.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []domain.ReviewerHarness{domain.ReviewerDeepSeek, domain.ReviewerCodex} {
+		if err := st.UpsertReview(ctx, domain.Review{ID: string(h), SessionID: lead.ID, ProjectID: "p", Harness: h, PRURL: pr.URL, CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n, h := range []domain.ReviewerHarness{domain.ReviewerDeepSeek, domain.ReviewerDeepSeek, domain.ReviewerCodex} {
+		if err := st.InsertReviewRun(ctx, domain.ReviewRun{
+			ID: []string{"old1", "old2", "current"}[n], ReviewID: string(h), SessionID: lead.ID, Harness: h, PRURL: pr.URL, TargetSHA: pr.HeadSHA,
+			Status: domain.ReviewRunFailed, TriggerSource: domain.ReviewTriggerAuto, CreatedAt: now.Add(time.Duration(n) * time.Second),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := st.ListReviewRunsBySession(ctx, lead.ID)
+	if err != nil || !autoreview.PlanReview([]domain.PullRequest{pr}, all, domain.ReviewerCodex).ShouldTrigger() {
+		t.Fatal(all, err)
+	}
+	single, err := st.ListCurrentHeadReviewRunsForSession(ctx, lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := st.ListCurrentHeadReviewRunsForSessions(ctx, []domain.SessionID{lead.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead.WorkQueueOwned, lead.ReviewerHarness = true, domain.ReviewerCodex
+	item := domain.WorkQueueItem{Settings: domain.WorkQueueSettings{AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerDeepSeek}}}
+	task := domain.Session{SessionRecord: lead, PRs: []domain.PRFacts{{URL: pr.URL, HeadSHA: pr.HeadSHA}}}
+	for name, runs := range map[string][]domain.CurrentHeadReviewRun{"single": single, "batch": batch[lead.ID]} {
+		counts := map[domain.ReviewerHarness]int{}
+		for _, r := range runs {
+			counts[r.Harness] = r.FailedAutoRuns
+		}
+		progress := PlanSupervision(task).WithReviews(item, task, runs).WithFeedback("").Result
+		if counts[domain.ReviewerDeepSeek] != 2 || counts[domain.ReviewerCodex] != 1 || progress.State != "waiting" {
+			t.Errorf("%s counts=%v progress=%+v", name, counts, progress)
+		}
 	}
 }

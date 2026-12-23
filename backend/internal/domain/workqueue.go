@@ -42,10 +42,16 @@ func (s WorkQueueSettings) PrimaryReviewer(lead SessionRecord) ReviewerHarness {
 	if s.AutoReview && (!lead.WorkQueueOwned || lead.ReviewerHarness == "") {
 		return s.Reviewer.Harness
 	}
-	if lead.ReviewerHarness == "" {
-		return lead.WorkQueueInheritedReviewer
+	return lead.PreferredReviewerHarness()
+}
+
+// PreferredReviewerHarness includes queue inheritance without materializing
+// the default as an explicit session choice.
+func (s SessionRecord) PreferredReviewerHarness() ReviewerHarness {
+	if s.ReviewerHarness != "" {
+		return s.ReviewerHarness
 	}
-	return lead.ReviewerHarness
+	return s.WorkQueueInheritedReviewer.Harness
 }
 
 // WorkQueueWorkflowInstructions carries the user's saved queue workflow across
