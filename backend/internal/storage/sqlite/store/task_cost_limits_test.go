@@ -15,6 +15,29 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 )
 
+func TestTaskCostLimitEditSurvivesBriefContention(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "budget")
+	lead, err := s.CreateSession(t.Context(), sampleRecord("budget"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := int64(0)
+	holdTaskWriterBriefly(t, s, lead.ID)
+	b, err := s.SetTaskCostLimit(t.Context(), lead.ID, &zero)
+	if err != nil || !b.Reached || !b.StopPending {
+		t.Fatalf("cost hold: %+v %v", b, err)
+	}
+
+	// The same contention must still fail under a shorter caller deadline.
+	holdTaskWriterBriefly(t, s, lead.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err = s.SetTaskCostLimit(ctx, lead.ID, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("caller deadline: %v", err)
+	}
+}
+
 func TestTaskCostLimitAggregatesOwnersAndFencesExecution(t *testing.T) {
 	s, lead, conv := seededChatConversation(t)
 	ctx := t.Context()

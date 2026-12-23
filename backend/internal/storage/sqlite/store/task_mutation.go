@@ -341,6 +341,15 @@ func requireTaskExecution(ctx context.Context, q *gen.Queries, id domain.Session
 	return nil
 }
 
+// taskPolicyWrite gives one interactive edit time to wait through brief
+// writer contention. Earlier caller deadlines and durable task ownership
+// still apply. Background budget scans keep their short per-task slice.
+func taskPolicyWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn func(context.Context, *gen.Queries) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, fn)
+}
+
 // taskExecutionWrite is used at dispatch boundaries which already hold a
 // controller lease. It refuses a competing durable owner instead of waiting
 // while retaining a lease that the owner needs to drain.

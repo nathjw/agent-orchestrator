@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -53,12 +52,7 @@ func (s *Store) TaskAutoMerge(ctx context.Context, id domain.SessionID) (domain.
 
 // SetTaskAutoMerge updates root-task opt-in after checking queue ownership and revision.
 func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabled bool, revision int64) (domain.TaskAutoMerge, error) {
-	// A single interactive edit can wait through short writer contention.
-	// Keep the caller deadline and reject durable operation ownership in
-	// the transaction, without borrowing the background budget scan slice.
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (domain.TaskAutoMerge, error) {
+	return taskPolicyWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskAutoMerge, error) {
 		rec, err := q.GetSession(ctx, id)
 		if err != nil {
 			return domain.TaskAutoMerge{}, err
