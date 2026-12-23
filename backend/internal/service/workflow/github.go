@@ -15,6 +15,7 @@ import (
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
@@ -209,7 +210,13 @@ func (c *Coordinator) recheckPanelDelivery(ctx context.Context, root domain.Sess
 	if err != nil {
 		return err
 	}
-	if !ok || c.Store.CheckWorkflowAgents(ctx, p, true) != nil || c.Store.CheckPanel(ctx, rec.ProjectID, p, roster.Reviewers) != nil {
+	if !ok || c.Store.CheckWorkflowAgents(ctx, p, true) != nil {
+		return errRevoked
+	}
+	if err := c.Store.CheckPanel(ctx, rec.ProjectID, p, roster.Reviewers); err != nil {
+		if errors.Is(err, store.ErrPanelLookup) {
+			return errors.Join(coordination.ErrDeliveryDeferred, err)
+		}
 		return errRevoked
 	}
 	a := &Implementation{Run: Run{Root: root, ID: r.ID}, Coordinator: c, repositories: github.NewRepoResolver(c.ReviewProvider)}

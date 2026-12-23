@@ -353,7 +353,7 @@ func TestSharedWorkspacePublication(t *testing.T) {
 }
 
 func TestWorkflowPanelAgentRecovery(t *testing.T) {
-	for _, scenario := range []string{"closed", "new-head", "new-base", "roster", "review-off", "ended-pass", "accepted"} {
+	for _, scenario := range []string{"closed", "new-head", "new-base", "resolver retry", "roster", "review-off", "ended-pass", "accepted"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			w := workspaceFixture(h)
@@ -392,6 +392,17 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 			}
 			h.restart()
 			switch scenario {
+			case "resolver retry":
+				h.ReviewProvider = w.provider
+				h.Reviewers = bindPanel(h, nil).Review.TaskReviewerSettings
+				failed := false
+				h.Store.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+					if !failed {
+						failed = true
+						return flow.TaskAgentSettings{}, fmt.Errorf("temporary account lookup failure")
+					}
+					return flow.TaskAgentSettings{}, nil
+				})
 			case "roster":
 				h.ReviewProvider = w.provider
 				h.Reviewers = func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error) {
@@ -421,7 +432,15 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 			svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent, Spawner: agents, Messenger: agents})
 			must(t, svc.Process(h.ctx, id))
 			got := work()
-			if scenario == "accepted" {
+			if scenario == "resolver retry" {
+				require.Equal(t, "pending", got.Phase)
+				require.Empty(t, got.TargetSessionID)
+				must(t, svc.Process(h.ctx, id))
+				got = work()
+				require.Equal(t, "running", got.Phase)
+				require.NotEmpty(t, got.TargetSessionID)
+				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), got.TargetTurnID)
+			} else if scenario == "accepted" {
 				require.Equal(t, "running", got.Phase)
 				require.Equal(t, before.TargetSessionID, got.TargetSessionID)
 				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), got.TargetTurnID)

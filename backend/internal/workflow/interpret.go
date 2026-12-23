@@ -189,7 +189,7 @@ func (f invocation) remember(path string, waits []Subject, watchHead Subject) {
 		f.State.WaitSubjects[path] = waits
 	}
 
-	binding := openedBinding{BoundWait: hasCycle(waits), WatchHead: watchHead}
+	binding := openedBinding{BoundWait: hasCycle(waits), WatchHead: watchHead, WatchBase: f.State.openedBase(watchHead)}
 	if binding != (openedBinding{}) {
 		f.State.bindOpened(path, binding)
 	}
@@ -215,7 +215,8 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	s := &f.State
 	if v, done := s.Results[path]; done {
 		waits := s.WaitSubjects[path]
-		stale := f.watchHead(n) != s.OpenedBindings[path].WatchHead
+		head, binding := f.watchHead(n), s.OpenedBindings[path]
+		stale := head != binding.WatchHead || s.openedBase(head) != binding.WatchBase
 		if !stale {
 			return result{value: v, waits: waits}
 		}
@@ -249,7 +250,7 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 		// decision. Its receipt or timeout stays fenced by request key.
 		waits := f.waits
 		if head := f.watchHead(n); head.Version > 0 {
-			waits = unionSubjects(waits, []Subject{head})
+			waits = unionSubjects(waits, f.State.comparison(head))
 		}
 		s.WaitSubjects[path] = unionSubjects(s.WaitSubjects[path], waits)
 	}
@@ -366,7 +367,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			if obs.Check.OK() {
 				waits := obs.Subjects
 				if head, _ := f.openedHead(obs); head.Version > 0 {
-					waits = unionSubjects(waits, []Subject{head})
+					waits = unionSubjects(waits, f.State.comparison(head))
 				}
 				return result{value: obs.Value, waits: waits}
 			}
@@ -538,7 +539,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 		if n.kind == "human" && head.Version > 0 {
 			gateHead = head
-			e.Subjects = unionSubjects(e.Subjects, []Subject{head})
+			e.Subjects = unionSubjects(e.Subjects, f.State.comparison(head))
 		}
 	}
 	e.Subjects = unionSubjects(e.Subjects, f.waits)
@@ -563,7 +564,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 func (f invocation) requestKey(e Effect, gateHead Subject) string {
 	key := digest([]any{f.State.Run, e.Path, e.Kind, e.Name, e.Attempt, e.Evidence})
 	if gateHead.Version > 0 {
-		key = digest([]any{key, []Subject{gateHead}})
+		key = digest([]any{key, f.State.comparison(gateHead)})
 	}
 	if len(f.waits) > 0 {
 		key = digest([]any{key, f.waits})

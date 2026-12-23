@@ -3,11 +3,17 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/pressly/goose/v3"
 )
 
@@ -382,4 +388,64 @@ func TestWorkflowComparisonCutover(t *testing.T) {
 	forkCount(t, db, "SELECT count(*) FROM workflow_commands WHERE run_id='compatible' AND status='claimed'", 1)
 	forkCount(t, db, "SELECT count(*) FROM coordination_work_requests WHERE id='old' AND outcome='cancelled' AND wake_suppressed", 1)
 	forkCount(t, db, "SELECT count(*) FROM coordination_work_requests WHERE id='compatible' AND phase='pending'", 1)
+}
+
+func TestWorkflowUnusedOpenedContractAfterUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(goose.UpTo(db, "migrations", 20261223141310757))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "lead", "codex", 1)
+	// A native 05A copy can completely omit the opened milestone while
+	// retaining the unused registered contract in its immutable snapshot.
+	const ref = "team.native@1"
+	src := strings.Replace(flow.Implementation, "ao.implementation@1", ref, 1)
+	src = src[:strings.Index(src, "types:")] + src[strings.Index(src, "inputs:"):]
+	src = strings.Replace(src, "opened: PullRequest, ", "", 1)
+	src = src[:strings.Index(src, "  - id: observed")] + src[strings.Index(src, "  - id: readyForHuman"):]
+	reg := flow.SimulationRegistry()
+	delete(reg.Types, "PullRequest")
+	reg.Opaque["Head"] = nil
+	opened := reg.Facts["ao.prOpened"]
+	opened.Result = "Head"
+	reg.Facts["ao.prOpened"] = opened
+	p, err := flow.Compile(ref, map[string]string{ref: src}, reg)
+	check(err)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES(?,?)`, p.Digest(), p.Snapshot())
+	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,provisioned=1 WHERE root='lead'`, ref, p.Digest())
+	check(goose.Up(db, "migrations"))
+	ctx := t.Context()
+	s := store.NewStore(db, db)
+	check(s.DeleteObsoleteWorkflows(ctx, func(context.Context, domain.SessionID) error { return errors.New("stopped compatible task") }))
+	raw, err := s.WorkflowGraph(ctx, p.Digest())
+	check(err)
+	p, err = flow.PinnedImplementation(raw, p.Digest(), ref, false, false)
+	check(err)
+	c := &svc.Coordinator{Store: s}
+	run := svc.Run{Root: "lead", ID: "native"}
+	pr := domain.PullRequest{URL: "https://github.com/org/repo/pull/1", SessionID: run.Root, Number: 1, HeadSHA: "head", BaseSHA: "base", UpdatedAt: time.Now(), AutoInjectCI: true, CI: domain.CIFailing}
+	_, err = s.SetSessionAutoInjectCI(ctx, run.Root, true, time.Now())
+	check(err)
+	checks := []domain.PullRequestCheck{{Name: "test", Status: domain.PRCheckFailed, CommitHash: pr.HeadSHA, URL: "run/1"}}
+	check(s.WriteSCMObservation(ctx, pr, checks, nil, nil, nil, ports.ReviewWriteReplace))
+	a := &svc.Implementation{Coordinator: c, Run: run, Plan: p, Lifecycle: lifecycle.New(s, nil)}
+	o, err := a.Claims(ctx, flow.RunState{}, "baseline")
+	check(err)
+	check(c.Start(ctx, svc.Launch{Live: true, Run: run, Epoch: 1, Policy: 1, Plan: p, Inputs: flow.Record{"prompt": "brief", "files": []any{}}, Context: flow.Record{"assign": false}, Baseline: o}))
+	check(a.CaptureSCM(ctx, "sample", scm.RecordedObservation(pr, checks)))
+	v, err := c.View(ctx, run)
+	check(err)
+	if len(v.State.Pending) != 1 {
+		t.Fatalf("lost CI reaction: %+v", v.State.Facts)
+	}
+	for _, e := range v.State.Pending {
+		if e.Name != "ao.sendCI" {
+			t.Fatal(e.Name)
+		}
+	}
 }

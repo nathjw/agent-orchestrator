@@ -72,8 +72,7 @@ func approvedPlan(ctx context.Context, q *gen.Queries, s flow.RunState, plan flo
 func checkPRHeads(ctx context.Context, q *gen.Queries, root domain.SessionID, subjects []flow.Subject) error {
 	var heads map[string]string
 	for _, subject := range subjects {
-		url, ok := strings.CutPrefix(subject.Scope, "pr/")
-		if !ok {
+		if !strings.HasPrefix(subject.Scope, "pr/") && !strings.HasPrefix(subject.Scope, "pr-base/") {
 			continue
 		}
 		if heads == nil {
@@ -85,11 +84,12 @@ func checkPRHeads(ctx context.Context, q *gen.Queries, root domain.SessionID, su
 			for _, pr := range prs {
 				if pr.HeadSha != "" {
 					target := flow.Target{URL: pr.URL, HeadSHA: pr.HeadSha, Terminal: pr.IsMerged != 0 || pr.IsClosed != 0}
-					heads[pr.URL] = target.Subject(nil).Identity
+					heads["pr/"+pr.URL] = target.Subject(nil).Identity
+					heads["pr-base/"+pr.URL] = pr.BaseSha
 				}
 			}
 		}
-		if heads[url] != subject.Identity {
+		if heads[subject.Scope] != subject.Identity {
 			return ErrStale
 		}
 	}

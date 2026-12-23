@@ -79,12 +79,13 @@ type Subscription struct {
 	ParentWaits            []Subject
 }
 
-// The wait head is carried in WaitSubjects. The watch head is local to
-// unfinished work and must not change a completed cycle signal's identity.
+// WaitSubjects carries the comparison for waits. A watch pins the pair
+// only for unfinished work, keeping completed cycle signals single-shot.
 type openedBinding struct {
 	BoundWait bool
 	Draining  bool
 	WatchHead Subject
+	WatchBase Subject
 }
 
 type RunState struct {
@@ -386,7 +387,7 @@ func (s RunState) ReaderCurrent(e Effect) bool {
 		return true
 	}
 	head := s.Subjects["pr/"+obs.Check.PRURL]
-	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && b.WatchHead == head
+	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && b.WatchHead == head && b.WatchBase == s.openedBase(head)
 }
 
 func (e Effect) timedOut(now int64, reply Response, received bool) bool {
@@ -403,6 +404,22 @@ func (r *round) openedHead(obs observation) (Subject, bool) {
 	return head, head.Version > 0 && head.Identity == obs.Check.HeadSHA
 }
 
+// The opened fact lives for the entire cycle. Pin its two revisions
+// only on work that is still deciding what to do with the comparison.
+func (s RunState) openedBase(head Subject) Subject {
+	if head.Version == 0 {
+		return Subject{}
+	}
+	return s.Subjects["pr-base/"+strings.TrimPrefix(head.Scope, "pr/")]
+}
+
+func (s RunState) comparison(head Subject) []Subject {
+	if base := s.openedBase(head); base.Version > 0 {
+		return []Subject{head, base}
+	}
+	return []Subject{head}
+}
+
 func hasCycle(subjects []Subject) bool {
 	return slices.ContainsFunc(subjects, func(s Subject) bool { return s.Scope == "cycle" })
 }
@@ -414,10 +431,15 @@ func (s RunState) hasOpenedHead(e Effect) bool {
 	}
 	head := s.Subjects["pr/"+obs.Check.PRURL]
 	return head.Version > 0 && head.Identity == obs.Check.HeadSHA && slices.Contains(e.Subjects, head) &&
-		s.OpenedBindings[e.Path].WatchHead == head
+		s.OpenedBindings[e.Path].WatchHead == head && s.OpenedBindings[e.Path].WatchBase == s.openedBase(head)
 }
 
 func (s RunState) GateSourceCurrent(e Effect) bool {
+	for _, sub := range e.Subjects {
+		if s.Subjects[sub.Scope] != sub {
+			return false
+		}
+	}
 	if e.Occurrence != "" {
 		obs, exists := s.Facts[e.Occurrence]
 		if !exists || obs.Check.Evidence != e.SourceEvidence {
@@ -436,6 +458,14 @@ func (r *round) observe(in RecordedInput) error {
 		}
 		if sub.Version > prev.Version {
 			s.Subjects[sub.Scope] = sub
+		}
+	}
+	// Invalidate dependent waits and votes before matching replies, even
+	// when a retarget and an answer arrive in the same recorded input.
+	for _, f := range in.Facts {
+		if f.Name == "ao.prOpened" && f.Check.OK() && f.Check.BaseSHA != "" && r.current(f.Subjects) {
+			base := Revision(s.Subjects, "pr-base/"+f.Check.PRURL, f.Check.BaseSHA)
+			s.Subjects[base.Scope] = base
 		}
 	}
 	for _, k := range keys(s.Facts) {

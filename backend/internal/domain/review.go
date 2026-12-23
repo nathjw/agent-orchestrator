@@ -147,14 +147,15 @@ const (
 // CurrentHeadReviewRun is one AO review pass recorded against a PR's current
 // head commit, reduced to the fields a derived read model needs.
 type CurrentHeadReviewRun struct {
-	SessionID SessionID
-	Harness   ReviewerHarness
-	PRURL     string
-	TargetSHA string
-	Status    ReviewRunStatus
-	Verdict   ReviewVerdict
-	ID        string
-	CreatedAt time.Time
+	WorkflowBaseSHA string `json:"-"`
+	SessionID       SessionID
+	Harness         ReviewerHarness
+	PRURL           string
+	TargetSHA       string
+	Status          ReviewRunStatus
+	Verdict         ReviewVerdict
+	ID              string
+	CreatedAt       time.Time
 	// FailedAutoRuns counts failed auto passes for this reviewer on this PR head.
 	FailedAutoRuns int
 	// AutoRetryBlocked reports a cancelled pass or a verdict on this PR head for

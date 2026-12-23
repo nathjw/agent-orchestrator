@@ -229,6 +229,9 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 	if !strings.EqualFold(fresh.PR.HeadSHA, expectedHead) {
 		return MergeResult{}, ErrPRHeadChanged
 	}
+	if base := request.ExpectedBaseSHA; base != "" && (!strings.EqualFold(base, tracked.BaseSHA) || !strings.EqualFold(base, fresh.PR.BaseSHA)) {
+		return MergeResult{}, fmt.Errorf("%w: approved base changed or unavailable", ErrPRPreconditions)
+	}
 	if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
 		return MergeResult{}, ErrPRPreconditions
 	}

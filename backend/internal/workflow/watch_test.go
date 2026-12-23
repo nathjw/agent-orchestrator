@@ -698,3 +698,17 @@ func TestOpenedWatchJoinsOnlyMatchingApprovals(t *testing.T) {
 		t.Fatal("completed occurrence reopened", d.Signals, x.s.Pending)
 	}
 }
+
+func TestOpenedWaitBaseRefresh(t *testing.T) {
+	x := openedWait(t)
+	cycle := Revision(nil, "cycle", "run")
+	in := RecordedInput{Subjects: []Subject{cycle, HeadSubject(nil, "url", "A")}, Facts: []Fact{Opened(cycle, "url", "A", "base")}}
+	first := x.expect(x.step(in), "Check")[0]
+	in.Facts = []Fact{Opened(cycle, "url", "A", "new-base")}
+	in.Responses = []Response{x.gate(first, "accept", "")}
+	d := x.step(in)
+	next := x.expect(d, "Check")[0]
+	if next.Key == first.Key || len(d.Late) != 1 || next.Inputs["target"].(Record)["base"] != "new-base" || x.s.GateSourceCurrent(first) {
+		t.Fatal("stale decision accepted")
+	}
+}

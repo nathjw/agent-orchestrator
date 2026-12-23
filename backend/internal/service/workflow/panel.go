@@ -116,6 +116,17 @@ func (p *Panel) valid(plan flow.Plan) bool {
 func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Result {
 	target := b.fact.Check
 	key := core.WorkflowPrefix + c.Effect.Key
+	if c.Reconcile {
+		// A retired insert is a definitive receipt. Inspect the original
+		// row before asking the provider about a different comparison.
+		run, found, err := a.Coordinator.Store.GetReviewRun(ctx, key)
+		if err != nil || !found || run.SessionID != c.Root || run.ParentRunID != "" || run.PRURL != target.PRURL || run.TargetSHA != target.HeadSHA {
+			return Result{Unknown: true}
+		}
+		if run.Status == domain.ReviewRunFailed {
+			return Result{NotAccepted: true, Failure: "review reservation retired"}
+		}
+	}
 	pr, err := a.Panel.Comparison(ctx, target)
 	if err != nil {
 		if c.Reconcile {

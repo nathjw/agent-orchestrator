@@ -8,6 +8,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 func TestCurrentHeadReviewIndexUpgrade(t *testing.T) {
@@ -46,6 +47,12 @@ func TestCurrentHeadReviewIndexUpgrade(t *testing.T) {
 		t.Fatalf("after: %+v %v", after, err)
 	}
 	idleExec(t, db, "UPDATE review_run SET workflow_base_sha='base' WHERE id='b'")
+	idleExec(t, db, "UPDATE pr SET base_sha='base' WHERE url='pr'")
+	s := store.NewStore(db, db)
+	current, err := s.ListCurrentHeadReviewRunsForSession(t.Context(), "lead")
+	if err != nil || len(current) != 1 || current[0].WorkflowBaseSHA != "base" {
+		t.Fatalf("lost approved base: %+v %v", current, err)
+	}
 	idleExec(t, db, "UPDATE pr SET base_sha='replacement' WHERE url='pr'")
 	retargeted, err := q.ListCurrentHeadReviewRunsBySessions(t.Context(), ids)
 	if err != nil || len(retargeted) != 1 || retargeted[0].ID != "a" {

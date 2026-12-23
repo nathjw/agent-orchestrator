@@ -103,7 +103,7 @@ func TestImplementationPanel(t *testing.T) {
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
 		"wrong attempt", "roster changed", "slow reader", "unrelated signal", "reader restart",
-		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
+		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "uncertain insert retarget",
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -316,7 +316,7 @@ func TestImplementationPanel(t *testing.T) {
 				}
 			case "manual review":
 				a = bindPanelStore(h, panel, concurrentManualReview{h.Store}, nil)
-			case "uncertain insert":
+			case "uncertain insert", "uncertain insert retarget":
 				a = bindPanelStore(h, panel, uncertainReviewInsert{h.Store, core.ErrFeedbackOutstanding}, nil)
 				h.dispatch(a)
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
@@ -325,6 +325,31 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal("lost reservation acknowledgement allowed retry", len(runs), h.view().Commands, h.view().State.Replies)
 				}
 				h.now = h.now.Add(lease + time.Second)
+				if scenario == "uncertain insert retarget" {
+					h.restart()
+					pr.BaseSHA = "new-base"
+					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+					panel.Comparison = func(context.Context, flow.Check) (flow.Record, error) {
+						return flow.Record{"url": pr.URL, "head": pr.HeadSHA, "repository": "org/repo", "base": pr.BaseSHA}, nil
+					}
+					a = bindPanel(h, panel)
+					must(t, a.retireObsolete(h.ctx))
+					handled, err := (&Host{Coordinator: h.Coordinator}).inspectReceipt(h.ctx, a, h.view())
+					must(t, err)
+					if !handled || len(h.view().Commands) != 0 {
+						t.Fatal("retired pass still awaiting inspection or dispatched agents")
+					}
+					next, err := a.Candidates(h.ctx, h.view(), "retarget")
+					must(t, err)
+					h.observe(next)
+					h.dispatch(a)
+					runs, err = h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+					must(t, err)
+					if len(runs) != 2 || len(h.view().Commands) != 4 || pub.writes != 0 {
+						t.Fatal("replacement pass not reserved exactly once", len(runs), len(h.view().Commands))
+					}
+					return
+				}
 			case "read error":
 				a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: func() time.Time { return h.now }})
 			}

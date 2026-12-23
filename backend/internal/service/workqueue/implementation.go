@@ -190,6 +190,9 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 		if !found || latest.SessionID != item.LeadSessionID || latest.HeadSHA != pinned.HeadSHA || latest.Merged || latest.Draft || latest.Closed || latest.ReviewPartial {
 			return prsvc.ErrPRHeadChanged
 		}
+		if target.BaseSHA != "" && latest.BaseSHA != target.BaseSHA {
+			return prsvc.ErrPRPreconditions
+		}
 		if item.ID != "" {
 			// Workflow authorization can also span a reviewer edit.
 			if err := r.checkQueueReviewer(ctx, item, item.Settings.AutoReview || task.AutoReviewEnabled, item.Settings.PrimaryReviewer(task.SessionRecord)); err != nil {
@@ -209,13 +212,18 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 	if err := guard(ctx); err != nil {
 		return err
 	}
-	_, err = r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: target.PRURL, ExpectedHeadSHA: target.HeadSHA, AllowNoChecks: true, BeforeMerge: func(ctx context.Context) error {
-		if err := guard(ctx); err != nil {
-			return err
-		}
-		admitted = true
-		return nil
-	}, RequireStackCheck: true})
+	_, err = r.Merger.Merge(ctx, prsvc.MergeRequest{
+		PRID: strconv.Itoa(pr.Number), PRURL: target.PRURL,
+		ExpectedHeadSHA: target.HeadSHA, ExpectedBaseSHA: target.BaseSHA,
+		AllowNoChecks: true, RequireStackCheck: true,
+		BeforeMerge: func(ctx context.Context) error {
+			if err := guard(ctx); err != nil {
+				return err
+			}
+			admitted = true
+			return nil
+		},
+	})
 	return err
 }
 func (r SessionRuntime) reviewMembersReadyForMerge(ctx context.Context, item domain.WorkQueueItem) error {

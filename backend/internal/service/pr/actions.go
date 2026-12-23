@@ -26,6 +26,8 @@ type MergeRequest struct {
 	PRID            string
 	PRURL           string
 	ExpectedHeadSHA string
+	// Set only for automation relying on a comparison-specific approval.
+	ExpectedBaseSHA string `json:"-"`
 	// Method is the provider merge strategy: squash (the default when empty),
 	// merge, or rebase.
 	Method string

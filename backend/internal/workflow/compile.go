@@ -19,6 +19,7 @@ type Snapshot struct {
 	Registry Registry
 }
 type Plan struct {
+	observed map[string]bool
 	panel    []string
 	root     *program
 	facts    scope
@@ -26,8 +27,10 @@ type Plan struct {
 	hash     string
 }
 
-func (p Plan) Digest() string   { return p.hash }
-func (p Plan) Snapshot() string { return canonical(p.snapshot) }
+// Observes reports watches and waits in the expanded graph, excluding unused registry entries.
+func (p Plan) Observes(event string) bool { return p.observed[event] }
+func (p Plan) Digest() string             { return p.hash }
+func (p Plan) Snapshot() string           { return canonical(p.snapshot) }
 
 // GuardedSignal returns the queue binding only when the registered fact
 // requires fresh settlement evidence. Compilation verifies the root port.
@@ -68,10 +71,10 @@ type compiler struct {
 	panel     []string
 	catalogue map[string]string
 	Snapshot
-	base                   scope
-	contracts              *schemas
-	stack, routes, actions map[string]bool
-	cost, writers          int
+	base                             scope
+	contracts                        *schemas
+	stack, routes, actions, observed map[string]bool
+	cost, writers                    int
 }
 type block struct {
 	*compiler
@@ -94,7 +97,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 	if err = json.Unmarshal([]byte(canonical(r)), &pinned); err != nil {
 		return
 	}
-	c := &compiler{catalogue: catalogue, Snapshot: Snapshot{ReducerVersion, root, map[string]string{}, pinned}, stack: map[string]bool{}, routes: map[string]bool{}, actions: map[string]bool{}}
+	c := &compiler{observed: map[string]bool{}, catalogue: catalogue, Snapshot: Snapshot{ReducerVersion, root, map[string]string{}, pinned}, stack: map[string]bool{}, routes: map[string]bool{}, actions: map[string]bool{}}
 	c.base, c.contracts = pinned.schemas()
 	facts := scope{}
 	for _, name := range keys(pinned.Facts) {
@@ -113,7 +116,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 			return plan, fmt.Errorf("signals.%s: missing or incompatible offer", k)
 		}
 	}
-	return Plan{panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
+	return Plan{observed: c.observed, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
 }
 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
@@ -200,6 +203,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 }
 
 func (b block) fact(p, name string) FactSpec {
+	b.observed[name] = true
 	f := b.Registry.Facts[name]
 	if f.Version != 1 || f.Admission == "" || f.Subject == "" || f.Occurrence == "" {
 		b.fail(p, "unknown or incomplete fact "+name)

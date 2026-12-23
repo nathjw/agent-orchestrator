@@ -76,6 +76,9 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 		}
 		if binding.WatchHead.Version > 0 {
 			heads = append(slices.Clone(heads), binding.WatchHead)
+			if binding.WatchBase.Version > 0 {
+				heads = append(heads, binding.WatchBase)
+			}
 		}
 		if err := checkPRHeads(ctx, q, domain.SessionID(r.Root), heads); err != nil {
 			if errors.Is(err, ErrStale) {

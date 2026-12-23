@@ -127,7 +127,7 @@ func HeadSubject(prev map[string]Subject, url, sha string) Subject {
 
 func Opened(cycle Subject, url, head, base string) Fact {
 	repository, _, _ := strings.Cut(strings.TrimPrefix(url, "https://github.com/"), "/pull/")
-	return Fact{Name: "ao.prOpened", Check: Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: head}, Occurrence: url, Subjects: []Subject{cycle}, Value: Record{"url": url, "repository": repository, "head": head, "base": base}}
+	return Fact{Name: "ao.prOpened", Check: Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: head, BaseSHA: base}, Occurrence: url, Subjects: []Subject{cycle}, Value: Record{"url": url, "repository": repository, "head": head, "base": base}}
 }
 
 // Subject is the same versioned identity for delivery and operator decisions.

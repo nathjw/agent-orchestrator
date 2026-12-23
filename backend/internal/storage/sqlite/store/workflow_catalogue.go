@@ -273,6 +273,9 @@ func (s *Store) CheckPinnedAgent(ctx context.Context, id domain.ProjectID, r flo
 	return nil
 }
 
+// An inconclusive host lookup cannot revoke a durable agent assignment.
+var ErrPanelLookup = errors.New("reviewer settings unavailable")
+
 // CheckPanel compares effective host settings, including defaults. Neither
 // a blank model nor a blank effort grants a role permission to choose one.
 func (s *Store) CheckPanel(ctx context.Context, id domain.ProjectID, p flow.Plan, members []domain.TaskReviewer) error {
@@ -298,7 +301,7 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 		want := flow.Role{Harness: string(member.Harness), Model: cmp.Or(member.AgentConfig.Model, "default"), Effort: cmp.Or(member.AgentConfig.Effort, "default")}
 		saved, err := s.resolveAgent(ctx, id, want)
 		if err != nil {
-			return fmt.Errorf("reviewers[%d]: restore settings for %s: %w", i-1, name, err)
+			return fmt.Errorf("reviewers[%d]: %s: %w: %w", i-1, name, ErrPanelLookup, err)
 		}
 		// An unspecified role constraint inherits this reviewer's effective
 		// selection. Explicit constraints must resolve to that same agent.
@@ -312,7 +315,7 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 		if role.Model != want.Model || role.Effort != want.Effort {
 			actual, err = s.resolveAgent(ctx, id, role)
 			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				return fmt.Errorf("%s: %w: %w", name, ErrPanelLookup, err)
 			}
 		}
 		if actual != saved || role.Agent != nil && *role.Agent != actual {

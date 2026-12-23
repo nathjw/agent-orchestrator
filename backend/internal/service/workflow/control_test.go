@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
@@ -277,4 +277,39 @@ func TestWorkflowGateTerminalDelivery(t *testing.T) {
 	write()
 	_, err := h.InspectRun(h.ctx, h.id.Root, &in)
 	must(t, err)
+}
+
+func TestWorkflowGateBaseChangesBeforeHostWake(t *testing.T) {
+	for _, kind := range []string{"opened", "wait"} {
+		t.Run(kind, func(t *testing.T) {
+			h, host, pr := livePRGate(t, kind)
+			write := func() { must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve)) }
+			write()
+			advanceLive(h, host)
+			first := gateChoice(h, pr.URL+" A")
+			pr.BaseSHA = "different"
+			write()
+			if _, err := h.InspectRun(h.ctx, h.id.Root, &first); !errors.Is(err, ErrStale) {
+				t.Fatal("accepted old base before host wake", err)
+			}
+			advanceLive(h, host)
+			next := gateChoice(h, pr.URL+" A")
+			if next.Key == first.Key || next.Evidence == first.Evidence {
+				t.Fatal("reused old gate")
+			}
+			if _, err := h.InspectRun(h.ctx, h.id.Root, &first); !errors.Is(err, ErrStale) {
+				t.Fatal("accepted old base after host wake", err)
+			}
+			_, err := h.InspectRun(h.ctx, h.id.Root, &next)
+			must(t, err)
+			pr.BaseSHA = "third"
+			write()
+			advanceLive(h, host)
+			if len(h.view().Signals) != 1 {
+				t.Fatal("opened signal repeated or missing")
+			}
+			_, err = h.Replay(h.ctx, h.id)
+			must(t, err)
+		})
+	}
 }
