@@ -14,9 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The controlled reviewer exits after submitting each pass.
-func (*nativeLauncher) Alive(context.Context, string, string) (bool, error) { return false, nil }
-
 type pilotSink struct {
 	feedbackSink
 	targets []domain.SessionID
@@ -108,6 +105,18 @@ func pilotReview(t *testing.T, auto bool) {
 		require.Equal(t, pass-1, launcher.launches)
 		h.now = h.now.Add(time.Second)
 		observe()
+		require.Equal(t, pass, launcher.launches)
+		// A running review spans the next host tick without a new target.
+		launcher.alive = true
+		h.now = h.now.Add(2 * time.Second)
+		advanceLive(h, host)
+		inspection, err := h.InspectRun(h.ctx, root, nil)
+		must(t, err)
+		require.NotEmpty(t, inspection.Steps)
+		last := inspection.Steps[len(inspection.Steps)-1]
+		require.Equal(t, "ao.requestNativeReview", last.Name)
+		require.Equal(t, "settled", last.Status)
+		require.Empty(t, last.Target)
 		runs, err := h.Store.ListReviewRunsBySession(h.ctx, root)
 		must(t, err)
 		require.Len(t, runs, pass)
@@ -117,6 +126,7 @@ func pilotReview(t *testing.T, auto bool) {
 				require.Equal(t, domain.ReviewTriggerAuto, r.TriggerSource)
 				_, err = host.Review.Submit(h.ctx, root, r.ID, verdict, "boundary check", id)
 				must(t, err)
+				launcher.alive = false
 				return
 			}
 		}
@@ -271,6 +281,11 @@ func verifyPilotSteps(t *testing.T, run Inspection, url, a, b, mode string) {
 		}
 		require.Equal(t, "settled", step.Status)
 		require.Zero(t, len(step.Detail))
+		// With a review in flight the host can reconcile its worker
+		// without launching a pass. Only pinned launches count below.
+		if step.Name == "ao.requestNativeReview" && step.Target == "" {
+			continue
+		}
 		switch step.Name {
 		case "ao.requestNativeReview", "ao.merge", "ao.sendFeedback":
 			switch step.Target {

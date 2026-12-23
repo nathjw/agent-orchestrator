@@ -112,7 +112,9 @@ repository, account credentials and state.
 ## Recorded evidence
 
 The Run timeline shows the delivered signal at its emission revision.
-An offer alone has no delivery row.
+An offer alone has no delivery row. Count native review launches by their
+pinned PR heads. A settled `ao.requestNativeReview` without a target
+reconciles a running review and adds no pass.
 
 | Run on ao.implementation@1 | Result |
 | --- | --- |
