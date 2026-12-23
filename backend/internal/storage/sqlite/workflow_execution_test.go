@@ -112,7 +112,7 @@ func TestWorkflowAgentCutover(t *testing.T) {
 	}
 	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
 	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('obsolete','{"Version":1}'),('current','{"Version":2}')`)
-	for i, id := range []string{"ordinary", "before", "after", "current"} {
+	for i, id := range []string{"ordinary", "before", "after", "current", "switched"} {
 		forkSession(t, db, id, "codex", i+1)
 		if id == "ordinary" {
 			continue
@@ -123,11 +123,24 @@ func TestWorkflowAgentCutover(t *testing.T) {
 		}
 		forkExec(t, db, `UPDATE workflow_owners SET executor='engine',workflow_ref='team.doc@1',snapshot=?,run_id=? WHERE root=?`, snap, id, id)
 		forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint,active)
- VALUES(?,?,1,'engine',?,1,'',0,0,0,'','',X'01',?)`, id, id, snap, id != "after")
+ VALUES(?,?,1,'engine',?,1,'',0,0,0,'','',X'01',?)`, id, id, snap, id != "after" && id != "switched")
 		forkExec(t, db, `INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status) VALUES(?,?,1,'step',X'01','hash','',0,'claimed')`, id, id)
 	}
-	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',5,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'before')`)
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('child','p',6,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'before')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',run_id='' WHERE root='switched'`)
+	forkExec(t, db, `UPDATE task_workflows SET epoch=epoch+1 WHERE task_id='switched'`)
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,session_mode,workspace_path,activity_last_at,created_at,updated_at,task_parent_id) VALUES('manual','p',7,'worker','codex','chat','/repo',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'switched')`)
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,target_session_id,created_at,updated_at) VALUES('manual-work','hash','switched','send','{}','manual',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
 	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.doc@1',1,1,'session: fresh','[]'),('p','team.caller@1',1,0,'call: team.doc@1','[]'),('p','team.keep@1',1,1,'{"session":"lead"}','[]')`)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES
+	('p','team.doc@10',1,1,'session: lead','[]'),
+	('p','team.data@1',1,0,'roles: {}
+steps: [{transform: {call: team.doc@1, session: fresh}}]','[]'),
+	('p','team.other@1',1,0,'steps: [{call: team.doc@10}]','[]'),
+	('p','team.prompt@1',1,0,'prompt: "session: fresh" # call: team.doc@1','[]'),
+	('p','team.partial@1',1,0,'session: fresh
+steps: [','[]'),
+	('p','team.deep@1',1,0,'{"steps":[{"call":"team.caller@1"}]}','[]')`)
 	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
 	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
 	for i, id := range []string{"unrelated", "dependent", "obsolete"} {
@@ -153,8 +166,8 @@ func TestWorkflowAgentCutover(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT count(*) FROM obsolete_workflow_roots`, 2)
-	forkCount(t, db, `SELECT count(*) FROM workflow_catalogue WHERE ref <> 'team.keep@1'`, 0)
-	forkCount(t, db, `SELECT count(*) FROM workflow_catalogue`, 1)
+	forkCount(t, db, `SELECT count(*) FROM workflow_catalogue WHERE ref IN ('team.doc@1','team.caller@1','team.deep@1')`, 0)
+	forkCount(t, db, `SELECT count(*) FROM workflow_catalogue`, 6)
 	forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE wake_suppressed AND outcome='cancelled'`, 1)
 	forkCount(t, db, `SELECT count(*) FROM work_queue_dependencies d JOIN work_queue_items i ON i.id=d.dependency_id WHERE i.outcome='cancelled' AND i.settings_json='{}'`, 1)
 	for range 2 {
@@ -163,7 +176,7 @@ func TestWorkflowAgentCutover(t *testing.T) {
 		}
 		s = store.NewStore(db, db)
 		if err := s.DeleteObsoleteWorkflows(t.Context(), func(ctx context.Context, id domain.SessionID) error {
-			if id == "ordinary" || id == "current" {
+			if id != "before" && id != "after" && id != "child" {
 				t.Fatalf("unrelated stop %s", id)
 			}
 			return nil
@@ -174,8 +187,10 @@ func TestWorkflowAgentCutover(t *testing.T) {
 			t.Fatal(err)
 		}
 		forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE id='launch' AND outcome='cancelled' AND result_excerpt=''`, 1)
-		forkCount(t, db, `SELECT count(*) FROM sessions`, 2)
-		forkCount(t, db, `SELECT count(*) FROM workflow_owners`, 2)
+		forkCount(t, db, `SELECT count(*) FROM sessions`, 4)
+		forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE id='manual-work' AND phase='pending'`, 1)
+		forkCount(t, db, `SELECT count(*) FROM workflow_runs WHERE root='switched'`, 0)
+		forkCount(t, db, `SELECT count(*) FROM workflow_owners`, 3)
 		forkCount(t, db, `SELECT count(*) FROM workflow_commands WHERE run_id<>'current'`, 0)
 		forkCount(t, db, `SELECT count(*) FROM workflow_snapshots`, 1)
 		forkCount(t, db, `SELECT count(*) FROM work_queue_items WHERE state='pending'`, 2)

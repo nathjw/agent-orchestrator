@@ -8,25 +8,26 @@ INSERT INTO obsolete_workflow_graphs SELECT digest FROM workflow_snapshots
 INSERT INTO obsolete_workflow_roots
  SELECT root FROM workflow_owners WHERE executor='engine'
  AND (snapshot IN (SELECT digest FROM obsolete_workflow_graphs)
-      OR snapshot NOT IN (SELECT digest FROM workflow_snapshots))
- UNION SELECT root FROM workflow_runs WHERE executor='engine' AND snapshot IN (SELECT digest FROM obsolete_workflow_graphs);
+      OR snapshot NOT IN (SELECT digest FROM workflow_snapshots));
 
--- Published documents and copies are canonical JSON. Drafts may be
--- incomplete YAML. Include transitive callers in the same project only.
+-- A task can switch back to ordinary Implementation. Its old engine
+-- history has no authority over the current session or its children.
+DELETE FROM workflow_runs WHERE executor='engine'
+ AND snapshot IN (SELECT digest FROM obsolete_workflow_graphs)
+ AND root NOT IN (SELECT root FROM obsolete_workflow_roots);
+
+-- Classify actual YAML fields (including JSON publications). Ignore
+-- unparseable drafts and follow exact calls within each project.
 CREATE TEMP TABLE obsolete_definitions AS
  WITH RECURSIVE docs AS (
-   SELECT *,replace(replace(replace(replace(source,' ',''),'"',''),'''',''),char(9),'') AS compact
+   SELECT project_id,ref,presets,ao_workflow_references(source) AS refs
    FROM workflow_catalogue
  ), affected(project_id,ref) AS (
-   SELECT project_id,ref FROM docs WHERE json_array_length(presets)>0 OR
-   CASE WHEN json_valid(source) THEN EXISTS (
-     SELECT 1 FROM json_tree(source) WHERE (key='session' AND value='fresh') OR key='roles'
-   ) ELSE instr(compact,'session:fresh') OR instr(compact,'roles:') END
+   SELECT project_id,ref FROM docs WHERE refs IS NOT NULL
+     AND (json_array_length(presets)>0 OR json_extract(refs,'$.fresh'))
    UNION
    SELECT d.project_id,d.ref FROM docs d JOIN affected a ON d.project_id=a.project_id
-   WHERE CASE WHEN json_valid(d.source) THEN EXISTS (
-     SELECT 1 FROM json_tree(d.source) WHERE key='call' AND value=a.ref
-   ) ELSE instr(d.compact,'call:'||a.ref) END
+   WHERE EXISTS (SELECT 1 FROM json_each(d.refs,'$.calls') WHERE value=a.ref)
  ) SELECT * FROM affected;
 DELETE FROM workflow_catalogue WHERE (project_id,ref) IN (SELECT * FROM obsolete_definitions);
 
