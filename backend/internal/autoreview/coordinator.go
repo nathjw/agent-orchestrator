@@ -165,14 +165,19 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 		if custom {
 			target := check
 			target.PRURL, target.HeadSHA = t.URL, t.SHA
-			if !slices.ContainsFunc(s.PRs, func(pr domain.PullRequest) bool {
+			i := slices.IndexFunc(s.PRs, func(pr domain.PullRequest) bool {
 				return reviewcore.WorkflowTargetReady(pr, t.URL, t.SHA)
-			}) {
+			})
+			if i < 0 {
 				target.State, target.Reason = workflow.Blocked, "review_target_unavailable"
 			}
-			// A replacement pass supersedes the previous occurrence even
-			// when the head and the eligibility decision are unchanged.
-			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, workflow.Identity(pass, target.State))
+			// A selection failure can precede reservation. Retargeting the
+			// comparison must supersede it even at the same pass ordinal.
+			revision := workflow.Identity(pass, target.State)
+			if i >= 0 && s.PRs[i].BaseSHA != "" {
+				revision = workflow.Identity(pass, target.State, s.PRs[i].BaseSHA)
+			}
+			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, revision)
 			out = append(out, workflow.Evidence("ao.reviewTarget", target, pass, head, eligibility))
 		}
 	}

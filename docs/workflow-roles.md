@@ -58,6 +58,36 @@ Select `team.assessments@1` under **Planning** in New task or queue settings and
 - A completed reply is one JSON object up to 256 KiB including lists. Records are returned directly. Scalar and list results use a single `value` field. A top-level `Artifact` uses a single `content` string and AO pins the bytes. Nested artifacts use exact supplied IDs. A reader cannot issue decisions, service receipts, heads or snapshots. Invalid replies allow one correction on that branch. Uncertain execution requires receipt reconciliation.
 - Roles run fresh with selected inputs and no tools. Neither an instruction nor a result authorises a lead turn, review publication or merge.
 
+## Select committed source
+
+Put `sourceScope` in the **root workflow YAML** alongside `inputs` and `steps`. Use **Validate and preview** to check the selection before publishing a new revision. Calls inherit the root selection. Leave out either section you do not use.
+
+```yaml
+sourceScope:
+  design:
+    repository: agent-orchestrator
+    required:
+      - backend/internal/service/workflow/readers.go
+    optional:
+      - docs/workflow-roles.md
+  review:
+    repository: agent-orchestrator
+    required:
+      - backend/internal/service/workflow/panel.go
+    optional:
+      - backend/internal/service/workflow/github.go
+```
+
+- **Design** readers bind `source: $ctx.source`. The daemon captures the session worktree's committed HEAD at launch. In a workspace, select the registered child by name, or explicitly choose `__root__`. A single repository needs no name. For small single repositories only, omitting the design section selects the committed tree under the same limits.
+- **Review** uses the reserved pass's source at the provider head. The PR must match exactly one registered repository and its session checkout. If the registered origin has moved, GitHub must confirm the same repository ID and current name for both URLs. The optional repository name narrows that match. Omit the name for PRs across repositories with the same required paths. Omit the review section to select changed paths present at the head. For a deletion-only PR, select relevant surviving files explicitly.
+- An explicit list replaces the automatic source selection. The PR diff still covers the full change. Only a reader with a bound Snapshot receives source files, repository name, commit and optional omission reasons. A document workflow with no source binding or PR review needs no checkout.
+
+Use up to 64 distinct literal file paths per section, each at most 512 UTF-8 bytes relative to the selected repository. Use forward slashes. Globs, traversal, Git metadata, symlinks, submodules, other repositories, binary files and untracked data are unavailable. Dirty edits never change the committed bytes. No reader gets a filesystem or shell.
+
+List at least one **required** file. The daemon reads required files first, then **optional** files in order. Each file must be UTF-8 text without NUL bytes, at most 256 KiB. Selected source has a 1 MiB budget including JSON quoting. The encoded reader input, including diff, attachments and source, must fit 4 MiB. A large diff reduces the source allowance. The daemon never sends a partial file or diff.
+
+A missing or oversized required file blocks assessment. Check the named repository, commit and path, restore missing Git objects, or publish a narrower selection for a new run. Use `sourceEvidence.omitted` in the reader input to identify optional files skipped and why. Source and diff bytes are pinned with the run. Restart and correction attempts reuse those bytes. A changed PR head or base cannot reuse the prior comparison for publication.
+
 ## Add a performance reviewer
 
 Copy the four-reviewer panel to `team.review-panel@2`. Keep its record types and validation. Add this declaration at the top level.

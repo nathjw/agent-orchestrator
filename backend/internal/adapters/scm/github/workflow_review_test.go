@@ -16,8 +16,13 @@ func TestWorkflowReviewRequiresCurrentIdentityAndHead(t *testing.T) {
 	head := strings.Repeat("a", 40)
 	base := strings.Repeat("b", 40)
 	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"login":"operator"}`) })
+	var mismatch atomic.Bool
 	f.on(http.MethodGet, "/repos/octocat/hello/pulls/42", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"state":"open","draft":false,"html_url":%q,"head":{"sha":%q},"base":{"sha":%q}}`, url, head, base)
+		repo := "octocat/hello"
+		if mismatch.Load() {
+			repo = "octocat/other"
+		}
+		fmt.Fprintf(w, `{"state":"open","draft":false,"html_url":%q,"head":{"sha":%q},"base":{"sha":%q,"repo":{"full_name":%q}}}`, url, head, base, repo)
 	})
 	var posts atomic.Int32
 	f.on(http.MethodPost, "/repos/octocat/hello/pulls/42/reviews", func(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +44,11 @@ func TestWorkflowReviewRequiresCurrentIdentityAndHead(t *testing.T) {
 	if _, _, err := p.WorkflowTarget(t.Context(), url, base, "operator"); err == nil {
 		t.Fatal("stale head accepted")
 	}
+	mismatch.Store(true)
+	if _, _, err := p.WorkflowTarget(t.Context(), url, head, "operator"); err == nil {
+		t.Fatal("accepted different base repository")
+	}
+	mismatch.Store(false)
 	ref, sha, err := p.WorkflowTarget(t.Context(), url, head, "operator")
 	if err != nil || sha != base {
 		t.Fatal(sha, err)

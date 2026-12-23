@@ -20,8 +20,8 @@ import (
 // Materials are returned by a trusted snapshot service. Reopening a pass
 // must return the same immutable source and diff.
 type Materials struct {
-	URL, SHA, Source string
-	Diff             Pin
+	URL, SHA     string
+	Diff, Source Pin
 }
 
 // RequiredComment is a finding that must appear in its own actionable
@@ -101,10 +101,11 @@ type ReaderReceipt struct {
 }
 
 type Panel struct {
-	Roster    domain.TaskReviewerSettings
-	Roles     []string // approved primary first, then enabled supporting members
-	Materials func(context.Context, string, flow.Check) (Materials, error)
-	Read      func(context.Context, string, Claim) (ReaderReceipt, error)
+	checkReader func(context.Context, domain.ReviewRun, flow.Effect) error
+	Roster      domain.TaskReviewerSettings
+	Roles       []string // approved primary first, then enabled supporting members
+	Materials   func(context.Context, string, flow.Check) (Materials, error)
+	Read        func(context.Context, string, Claim) (ReaderReceipt, error)
 	// LookupReader queries an authenticated durable result without starting work.
 	LookupReader func(context.Context, string, flow.Effect) (ReaderReceipt, error)
 	Publisher    Publisher
@@ -135,13 +136,15 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 	key := core.WorkflowPrefix + c.Effect.Key
 	m, err := a.Panel.Materials(ctx, key, target)
 	if err != nil {
-		if c.Reconcile {
-			return Result{Unknown: true}
+		if c.Reconcile || errors.Is(err, errSelection) {
+			return rejectPanelInput(c, err)
 		}
 		return refused(err)
 	}
-	if m.URL != target.PRURL || m.SHA != target.HeadSHA || m.Source == "" || m.Diff.Session != c.Root || len(m.Diff.Content) == 0 {
-		return result(key, ErrStale)
+	var source sourceBundle
+	if m.URL != target.PRURL || m.SHA != target.HeadSHA || m.Source.Session != c.Root || m.Diff.Session != c.Root || len(m.Diff.Content) == 0 ||
+		json.Unmarshal(m.Source.Content, &source) != nil || source.Commit != m.SHA || source.Diff != m.Diff.Ref().ID || source.Repository == "" || len(source.Files) == 0 {
+		return rejectPanelInput(c, errors.New("review source, diff and target must match the same session and commit"))
 	}
 	if c.Reconcile {
 		run, err := a.Review.WorkflowPass(ctx, c.Root, key, m.URL, m.SHA, a.Panel.Roster)
@@ -172,9 +175,9 @@ func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Resu
 	}
 	pass := flow.Ref{Kind: "ReviewPass", ID: key, Fields: flow.Record{
 		"head":   flow.Ref{Kind: "Head", ID: flow.Identity(key, m.URL, m.SHA)},
-		"source": flow.Ref{Kind: "Snapshot", ID: m.Source}, "diff": m.Diff.Ref(),
+		"source": flow.Ref{Kind: "Snapshot", ID: m.Source.Ref().ID}, "diff": m.Diff.Ref(),
 	}}
-	return Result{Value: pass, Pins: []Pin{m.Diff}}
+	return Result{Value: pass, Pins: []Pin{m.Diff, m.Source}}
 }
 
 // Load only accepted results from this invocation's exact occurrence. An
@@ -318,6 +321,11 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		if c.Reconcile {
 			r, err = p.LookupReader(ctx, pass.ID, e)
 		} else {
+			if p.checkReader != nil {
+				if err := p.checkReader(ctx, run, e); err != nil {
+					return rejectPanelInput(c, err)
+				}
+			}
 			r, err = p.Read(ctx, pass.ID, c)
 		}
 		if c.Reconcile && err != nil {

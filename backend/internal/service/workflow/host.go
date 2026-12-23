@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -131,7 +132,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 			}
 		}
 	}
-	if problem != o.Problem {
+	if problem != o.Problem && !(problem == "" && o.RunID == "" && strings.HasPrefix(o.Problem, sourceProblem)) {
 		if update := h.Store.WorkflowWrite(ctx, domain.SessionID(o.Root), func(q *gen.Queries) error {
 			return q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: o.Root, RunID: o.RunID, Problem: problem})
 		}); update != nil {
@@ -270,6 +271,8 @@ func (h *Host) settledView(ctx context.Context, id Run) (View, error) {
 	}
 	return View{}, ErrStale
 }
+
+const sourceProblem = "Design source unavailable: "
 
 func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if !h.Merge.DispatchGate.Enter() {
@@ -416,11 +419,12 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
 			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": assign}}
 		if a.Plan.NeedsSource() {
-			snapshot, err := sourceRef(ctx, launch.Checkout)
-			if err != nil {
-				return err
+			if err := a.bindDesignSource(ctx, &launch); err != nil {
+				update := h.Store.WorkflowWrite(ctx, id, func(q *gen.Queries) error {
+					return q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: o.Root, RunID: o.RunID, Problem: sourceProblem + err.Error()})
+				})
+				return errors.Join(err, update)
 			}
-			launch.Context["source"] = snapshot
 		}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err

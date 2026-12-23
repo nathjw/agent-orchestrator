@@ -130,7 +130,8 @@ func TestImplementationPanel(t *testing.T) {
 			var a *Implementation
 			panel := &Panel{Publisher: pub, Roles: []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"},
 				Materials: func(context.Context, string, flow.Check) (Materials, error) {
-					return Materials{URL: pr.URL, SHA: "A", Diff: diff, Source: "source-A"}, nil
+					content, err := json.Marshal(sourceBundle{sourceEvidence: sourceEvidence{Repository: "repo", Commit: "A", Diff: diff.Ref().ID}, Files: map[string]string{"file": "source-A"}})
+					return Materials{URL: pr.URL, SHA: "A", Diff: diff, Source: Pin{internal: true, Session: h.id.Root, Artifact: "source", Version: 1, Content: content}}, err
 				},
 				Read: func(_ context.Context, pass string, c Claim) (ReaderReceipt, error) {
 					e := c.Effect

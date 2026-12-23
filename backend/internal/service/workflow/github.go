@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -29,34 +29,99 @@ func (p publicationTarget) materials(ctx context.Context, key string, target flo
 	if err != nil {
 		return Materials{}, err
 	}
-	diff, err := p.comparison(ctx, key, ref, base)
+	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base, false)
 	if err != nil {
 		return Materials{}, err
 	}
-	if len(diff.Content) == 0 {
-		return Materials{}, errors.New("review requires a nonempty diff")
+	source, err := p.owner.selectSource(ctx, repo, p.owner.Plan.ReviewSource(), key, target.HeadSHA, mergeBase, diff)
+	if err != nil {
+		return Materials{}, err
 	}
-	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: target.HeadSHA, Diff: diff}, nil
+	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: source, Diff: diff}, nil
 }
 
-func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (Pin, error) {
-	rec, ok, err := p.owner.Coordinator.Store.GetSession(ctx, p.owner.Run.Root)
-	if !ok || err != nil || rec.Metadata.WorkspacePath == "" {
-		return Pin{}, ErrStale
+func diffHeader(ref ports.SCMPRRef, base string) string {
+	return fmt.Sprintf("%s\nhead %s\nbase %s\n", ref.URL, ref.ReviewTargetSHA, base)
+}
+
+func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string, legacy bool) (repository, Pin, string, error) {
+	head := ref.ReviewTargetSHA
+	if !commit.MatchString(base) || !commit.MatchString(head) || ref.Repo.Repo == "" {
+		return repository{}, Pin{}, "", errors.New("missing PR repository or full base and head commits")
 	}
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", base+"..."+ref.ReviewTargetSHA, "--")
-	cmd.Dir = rec.Metadata.WorkspacePath
-	var diff boundedBuffer
-	fmt.Fprintf(&diff, "%s\n%s\n", ref.URL, ref.ReviewTargetSHA)
-	start := diff.Len()
-	cmd.Stdout = &diff
-	if err = cmd.Run(); err != nil {
-		return Pin{}, errors.New("review requires a bounded local diff at the provider commits")
+	repo, err := p.owner.repository(ctx, p.owner.Plan.ReviewSource().Repository, ref.Repo.Repo)
+	if err != nil {
+		return repository{}, Pin{}, "", err
 	}
-	if diff.Len() == start {
-		return Pin{}, nil
+	for _, sha := range []string{base, head} {
+		b, err := repo.objects(ctx, 128, "rev-parse", "--verify", sha+"^{commit}")
+		if err != nil || strings.TrimSpace(string(b)) != sha {
+			return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s", ref.Repo.Repo, base, head)
+		}
 	}
-	return Pin{Session: rec.ID, Artifact: key, Version: 1, Content: diff.Bytes(), internal: true}, nil
+	b, err := repo.objects(ctx, 128, "merge-base", "--all", base, head)
+	mergeBase := strings.TrimSpace(string(b))
+	if err != nil || !commit.MatchString(mergeBase) {
+		return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s with one merge base", ref.Repo.Repo, base, head)
+	}
+	header := diffHeader(ref, base) + "merge base " + mergeBase + "\n"
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3"}
+	if legacy {
+		// Old passes used Git's rename and submodule defaults. Even an
+		// unchanged comparison can differ if we apply the new flags.
+		header = ref.URL + "\n" + head + "\n"
+		args = append(args, base+"..."+head, "--")
+	} else {
+		args = append(args, "--no-renames", "--ignore-submodules=none", "--submodule=short", mergeBase, head, "--")
+	}
+	diff, err := repo.objects(ctx, maxContext-len(header), args...)
+	if err != nil {
+		return repository{}, Pin{}, "", fmt.Errorf("review diff for %s: %w", ref.Repo.Repo, err)
+	}
+	if len(diff) == 0 || !utf8.Valid(diff) || bytes.IndexByte(diff, 0) >= 0 {
+		return repository{}, Pin{}, "", selectionError("review requires a nonempty UTF-8 diff")
+	}
+	return repo, Pin{Session: p.owner.Run.Root, Artifact: key, Version: 1, Content: append([]byte(header), diff...), internal: true}, mergeBase, nil
+}
+
+// Check the provider immediately before a new inference. Recovery of an
+// already dispatched reader remains lookup-only, even on a retired head.
+func (p publicationTarget) checkReader(ctx context.Context, run domain.ReviewRun, e flow.Effect) error {
+	ref, ok := e.Inputs["diff"].(flow.Ref)
+	if !ok || ref.Kind != "Artifact" {
+		return ErrStale
+	}
+	b, err := p.owner.Coordinator.Artifact(ctx, p.owner.Run, ref.ID)
+	if err != nil {
+		return err
+	}
+	target, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	if err != nil {
+		return err
+	}
+	if bytes.HasPrefix(b, []byte(diffHeader(target, base))) {
+		return nil
+	}
+	if !legacyDiff(target, b) {
+		return errComparisonChanged
+	}
+	// Legacy pins omit the base. Rebuild the original comparison before
+	// every new inference, even for roles without a source grant.
+	repo, err := p.verifyComparison(ctx, run.ID, target, base, ref.ID, b)
+	if err != nil || e.Inputs["source"] == nil {
+		return err
+	}
+	head, ok := e.Inputs["head"].(flow.Ref)
+	if !ok || head.Kind != "Head" || head.ID != flow.Identity(run.ID, run.PRURL, run.TargetSHA) {
+		return ErrStale
+	}
+	source, ok := e.Inputs["source"].(flow.Ref)
+	if !ok || source.Kind != "Snapshot" || source.ID != run.TargetSHA || len(p.owner.Plan.ReviewSource().Required) != 0 {
+		return ErrStale
+	}
+	key := legacyReviewKey(run.ID, ref.ID, run.TargetSHA)
+	_, err = p.owner.legacyPin(ctx, key, run.TargetSHA, func() (repository, error) { return repo, nil })
+	return err
 }
 
 // Retargeting can change the three-dot diff without changing the head.
@@ -66,26 +131,36 @@ func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewR
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	diff, err := p.comparison(ctx, run.ID, ref, base)
+	pinned, err := p.owner.Coordinator.Artifact(ctx, p.owner.Run, s.DiffID)
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	if len(diff.Content) == 0 || diff.Ref().ID != s.DiffID {
-		return ports.SCMPRRef{}, nil, errComparisonChanged
+	if _, err = p.verifyComparison(ctx, run.ID, ref, base, s.DiffID, pinned); err != nil {
+		return ports.SCMPRRef{}, nil, err
 	}
-	return ref, diff.Content, nil
+	return ref, pinned, nil
 }
 
-type boundedBuffer struct{ buf bytes.Buffer }
-
-func (b *boundedBuffer) Write(v []byte) (int, error) {
-	if b.buf.Len()+len(v) > maxContext {
-		return 0, errors.New("diff exceeds context limit")
-	}
-	return b.buf.Write(v)
+func legacyDiff(ref ports.SCMPRRef, pinned []byte) bool {
+	return bytes.HasPrefix(pinned, []byte(ref.URL+"\n"+ref.ReviewTargetSHA+"\n"))
 }
-func (b *boundedBuffer) Bytes() []byte { return b.buf.Bytes() }
-func (b *boundedBuffer) Len() int      { return b.buf.Len() }
+
+func (p publicationTarget) verifyComparison(ctx context.Context, pass string, ref ports.SCMPRRef, base, diffID string, pinned []byte) (repository, error) {
+	legacy := legacyDiff(ref, pinned)
+	repo, diff, _, err := p.comparison(ctx, pass, ref, base, legacy)
+	if err != nil {
+		return repository{}, err
+	}
+	if !bytes.Equal(pinned, diff.Content) || diff.Ref().ID != diffID {
+		if legacy {
+			// A pre-upgrade POST may already have succeeded. A mismatch
+			// cannot release its publication barrier for a replacement.
+			return repository{}, errors.New("cannot verify the original legacy review comparison")
+		}
+		return repository{}, errComparisonChanged
+	}
+	return repo, nil
+}
 
 func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
 	return ":robot: " + s.Body + "\n\n<!-- " + run.ID + " -->"
@@ -170,9 +245,11 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 	if err != nil {
 		return err
 	}
+	a.repositories = github.NewRepoResolver(h.GitHub)
 	pub := publicationTarget{h.GitHub, login, a}
 	panel := &Panel{Roster: roster, Materials: pub.materials, Publisher: pub}
 	panel.Roles = a.Plan.PanelRoles()
+	panel.checkReader = pub.checkReader
 	receipt := func(pass string, e flow.Effect, out Result) (ReaderReceipt, error) {
 		if out.Failure != "" {
 			return ReaderReceipt{}, &readerFailure{out}

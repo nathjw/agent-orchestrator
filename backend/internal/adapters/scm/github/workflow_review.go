@@ -44,13 +44,22 @@ func (p *Provider) WorkflowTarget(ctx context.Context, url, sha, login string) (
 		return ports.SCMPRRef{}, "", err
 	}
 	var pr struct {
-		Head, Base struct{ SHA string }
-		State      string
-		Draft      bool
-		URL        string `json:"html_url"`
+		Head struct{ SHA string }
+		Base struct {
+			SHA  string
+			Repo struct {
+				FullName string `json:"full_name"`
+			}
+		}
+		State string
+		Draft bool
+		URL   string `json:"html_url"`
 	}
 	if json.Unmarshal(resp.Body, &pr) != nil || pr.Head.SHA != sha || pr.State != "open" || pr.Draft || pr.URL != url || !mergeHeadSHAPattern.MatchString(pr.Base.SHA) {
 		return ports.SCMPRRef{}, "", errors.New("workflow review target changed")
+	}
+	if !strings.EqualFold(pr.Base.Repo.FullName, ref.Repo.Repo) {
+		return ports.SCMPRRef{}, "", errors.New("workflow PR base repository missing or mismatched")
 	}
 	return ref, pr.Base.SHA, nil
 }

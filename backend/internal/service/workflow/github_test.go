@@ -25,7 +25,7 @@ type comparisonFixture struct {
 	changed                atomic.Bool
 	missing                atomic.Bool
 	posts, queries         atomic.Int32
-	nextHead               string
+	nextHead, parentBase   string
 	advanced, wrongReceipt atomic.Bool
 }
 
@@ -40,20 +40,33 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		return strings.TrimSpace(string(out))
 	}
 	git("init", "-q")
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: dir, RepoOriginURL: "git@github.com:org/repo.git", RegisteredAt: h.now}))
 	commitFile := func(text string) string {
 		must(t, os.WriteFile(filepath.Join(dir, "file"), []byte(text+"\n2\n3\n4\n5\n6\n7\n8\n"), 0600))
 		git("add", "file")
 		git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", text)
 		return git("rev-parse", "HEAD")
 	}
-	original, other := commitFile("original"), commitFile("other")
+	if scenario == "legacy readers" {
+		must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("unchanged"), 0600))
+		git("add", "policy")
+	}
+	original := commitFile("original")
+	if scenario == "stacked" {
+		for i := range flow.MaxSourcePaths {
+			must(t, os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("parent"), 0600))
+		}
+		git("add", ".")
+		pr.BaseSHA = original
+	}
+	other := commitFile("other")
 	pr.HeadSHA = commitFile("head")
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(rec *domain.SessionRecord) (bool, error) {
 		rec.Metadata.WorkspacePath = dir
 		return true, nil
 	})
 	must(t, err)
-	f := &comparisonFixture{}
+	f := &comparisonFixture{parentBase: other}
 	originalHead, url := pr.HeadSHA, pr.URL
 	if strings.HasPrefix(scenario, "lost response ") || scenario == "accepted before crash" {
 		f.nextHead = commitFile("replacement")
@@ -74,7 +87,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			if f.advanced.Load() {
 				head = f.nextHead
 			}
-			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q}}`, url, head, base)
+			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q,"repo":{"full_name":"org/repo"}}}`, url, head, base)
 		case "/repos/org/repo/pulls/1/reviews":
 			f.posts.Add(1)
 			var posted struct {

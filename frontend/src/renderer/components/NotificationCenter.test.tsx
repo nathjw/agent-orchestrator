@@ -690,7 +690,9 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await clickOpen();
 
-		await userEvent.click(screen.getByRole("link", { name: "Open PR #67" }));
+		// Hover and focus together start two Radix preview timers. Only the
+		// last is cleared on unmount, so skip hover for this routing check.
+		await userEvent.click(screen.getByRole("link", { name: "Open PR #67" }), { skipHover: true });
 
 		expect(openExternal).toHaveBeenCalledWith("https://github.com/acme/app/pull/67");
 		expect(navigateMock).not.toHaveBeenCalled();
