@@ -392,6 +392,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	case "transform":
 		n.inputs = b.bind(path, value, env, nil)
 		n.result = record(n.inputs.shape())
+		n.result.projections = n.inputs
 	case "if":
 		n.expr = b.expr(path, value, env)
 		if !boolType.same(n.expr.typ) {

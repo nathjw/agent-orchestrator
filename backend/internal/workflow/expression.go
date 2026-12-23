@@ -7,11 +7,12 @@ import (
 
 // The compiler resolves all projections and operator signatures before replay.
 type expression struct {
-	typ     *schema
-	op      string
-	literal any
-	path    []string
-	args    []*expression
+	typ       *schema
+	op        string
+	literal   any
+	path      []string
+	inputPort string // workflow input preserved by this reference, if any
+	args      []*expression
 }
 type bindings map[string]*expression
 type expansionError string
@@ -94,6 +95,15 @@ func (d Document) expr(p string, v any, env scope) *expression {
 		}
 		if project {
 			e.typ = list(e.typ)
+		} else if len(e.path) == 2 {
+			// Only a direct input or an unchanged field in a transform
+			// in this lexical scope can establish evidence identity.
+			root, field := e.path[0], e.path[1]
+			if root == "in" {
+				e.inputPort = field
+			} else if source := env[root].projections[field]; source != nil {
+				e.inputPort = source.inputPort
+			}
 		}
 	case Record:
 		if len(x) != 1 {

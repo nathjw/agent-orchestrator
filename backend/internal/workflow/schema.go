@@ -15,15 +15,16 @@ type Ref struct {
 }
 
 type schema struct {
-	name     string
-	producer string
-	kind     string
-	fields   scope
-	elem     *schema
-	optional bool
-	enum     []string
-	rule     string
-	check    *expression
+	name        string
+	producer    string
+	projections bindings // identity sources for fields of a local transform
+	kind        string
+	fields      scope
+	elem        *schema
+	optional    bool
+	enum        []string
+	rule        string
+	check       *expression
 }
 type scope map[string]*schema
 

@@ -276,12 +276,10 @@ func pureAggregation(nodes []*node) bool {
 
 func (b block) checkPanel(path string, call *node, m Record) {
 	var readers []string
-	aliases := map[string]bindings{}
 	custom := false
 	expected := b.contracts.resolve(path, "ReviewResult", 0)
 	for i, step := range call.child.steps {
 		if step.kind == "transform" {
-			aliases[step.id] = step.inputs
 			continue
 		}
 		if step.kind != "parallel" {
@@ -306,16 +304,7 @@ func (b block) checkPanel(path string, call *node, m Record) {
 			// cannot smuggle additional context under a different port name.
 			for _, key := range keys(branch.inputs) {
 				source := map[string]string{"head": "head", "diff": "diff", "source": "source", "brief": "prompt", "files": "files", "spec": "spec"}[key]
-				origin := branch.inputs[key].path
-				// Trace only identity projections through earlier pure transforms.
-				for len(origin) == 2 && aliases[origin[0]] != nil {
-					e := aliases[origin[0]][origin[1]]
-					if e == nil {
-						break
-					}
-					origin = e.path
-				}
-				if source == "" || !slices.Equal(origin, []string{"in", source}) {
+				if source == "" || branch.inputs[key].inputPort != source {
 					b.fail(path, branch.name+" requires direct panel evidence for "+key)
 				}
 			}
@@ -333,9 +322,8 @@ func (b block) checkPanel(path string, call *node, m Record) {
 	b.panel = readers
 }
 
-// A local input may have a different name in a pinned caller. Follow only
-// direct references to the same input as the lead, never an arbitrary
-// expression of the same type or a reference from a different invocation.
+// A pinned caller may rename or forward inputs. Use the default port
+// only when the lead has no corresponding binding.
 func (b block) checkPanelInputs(path string, call *node) {
 	for _, port := range []struct{ panel, lead, defaultInput string }{
 		{"prompt", "brief", "prompt"}, {"files", "files", "files"}, {"spec", "plan", "plan"},
@@ -345,10 +333,13 @@ func (b block) checkPanelInputs(path string, call *node) {
 			continue
 		}
 		source := port.defaultInput
-		if lead := b.fn.leadInputs[port.lead]; lead != nil && len(lead.path) == 2 && lead.path[0] == "in" {
-			source = lead.path[1]
+		if lead := b.fn.leadInputs[port.lead]; lead != nil {
+			source = lead.inputPort
+			if source == "" {
+				b.fail(path+".with."+port.panel, "cannot verify lead "+port.lead+" evidence, use the same workflow input or identity projection")
+			}
 		}
-		if !slices.Equal(e.path, []string{"in", source}) {
+		if e.inputPort != source {
 			b.fail(path+".with."+port.panel, "expected $in."+source)
 		}
 	}

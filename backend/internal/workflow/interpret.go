@@ -109,9 +109,9 @@ func (f invocation) run(fn *program, inputs Record) result {
 				f.State.WaitSubjects[path] = res.waits
 			}
 			if res.end != "" {
-				// A rejected/exhausted child blocks this occurrence and its caller,
-				// while unrelated subscriptions remain live.
-				handler.block(path, res.end)
+				// Version 1 tracks only the child's waits for terminal outcomes.
+				// Attribute the failure for cleanup without adding event waits.
+				handler.recordFailure(path, res.end)
 				active = true
 				continue
 			}
@@ -199,8 +199,14 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 func (f invocation) block(path, reason string) result {
 	// Drop a failed handler step with the evidence that made it live.
 	if f.event != nil {
-		f.HandlerFailures = append(f.HandlerFailures, HandlerFailure{Path: path, Occurrence: f.event.Key()})
 		f.State.WaitSubjects[path] = unionSubjects(f.State.WaitSubjects[path], f.event.Subjects)
+	}
+	return f.recordFailure(path, reason)
+}
+
+func (f invocation) recordFailure(path, reason string) result {
+	if f.event != nil {
+		f.HandlerFailures = append(f.HandlerFailures, HandlerFailure{Path: path, Occurrence: f.event.Key()})
 	}
 	f.State.Failures[path] = reason
 	f.change(path, reason, "")

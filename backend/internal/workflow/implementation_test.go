@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -171,5 +172,80 @@ func TestPanelRejectsDifferentSpecInput(t *testing.T) {
 	src[custom] = strings.Replace(src[custom], "spec: $in.plan", "spec: $in.other", 1)
 	if _, err := Compile(custom, src, projectRegistry()); err == nil || !strings.Contains(err.Error(), "with.spec: expected $in.plan") {
 		t.Fatal(err)
+	}
+}
+
+func TestPanelTransformedEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, leadSource, leadBinding, panelSource string
+		wantError                                  bool
+	}{
+		{"same plan", "$in.plan", "$chosen.doc", "$in.plan", false},
+		{"different plan", "$in.other", "$chosen.doc", "$in.plan", true},
+		{"forwarded plan", "$in.other", "$forwarded.plan", "$in.other", false},
+		{"same local name and input", "$in.other", "$forwarded.plan", "$chosen.doc", false},
+		{"same local name but different input", "$in.plan", "$forwarded.plan", "$chosen.doc", true},
+		{"unproven plan", "$draft", "$forwarded.plan", "$in.plan", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := catalogue(t)
+			prepare := `      - id: chosen
+        transform: {doc: ` + tc.leadSource + `}
+      - id: forwarded
+        transform: {plan: $chosen.doc}
+      - id: work`
+			if tc.leadSource == "$draft" {
+				prepare = `      - id: draft
+        agent: specification-writer
+        session: fresh
+        prompt: Write a document.
+        with: {brief: $in.prompt, files: $in.files, changes: ""}
+        returns: Artifact
+` + prepare
+			}
+			src[custom] = strings.NewReplacer(
+				"  plan:", "  other: Artifact\n  plan:",
+				"      - id: work", prepare,
+				"plan: $in.plan", "plan: "+tc.leadBinding,
+				"      - id: panel", "      - id: chosen\n        transform: {doc: $in.other}\n      - id: panel",
+				"spec: $in.plan", "spec: "+tc.panelSource,
+			).Replace(src[custom])
+			_, err := Compile(custom, src, projectRegistry())
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "with.spec") {
+					t.Fatalf("expected spec provenance error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPresetPanelRejectionReplayV1(t *testing.T) {
+	src := catalogue(t)
+	src[panel] = strings.Replace(src[panel], "end: {report: $combined}", "end: rejected", 1)
+	in := brief()
+	in["plan"] = ref("Artifact", "plan")
+	x := start(t, compileFixture(t, custom, src), in, false)
+	reserve := x.expect(x.step(facts(a, "reviewTarget")), "ao.reserveReview")[0]
+	pass := Ref{"ReviewPass", "pass", Record{"head": ref("Head", "A"), "diff": ref("Artifact", "diff-A"), "source": ref("Snapshot", "source-A")}}
+	agents := x.expect(x.send(reply(reserve, pass)), readers...)
+	replies := make([]Response, len(agents))
+	for i, e := range agents {
+		replies[i] = reply(e, review(i, true))
+	}
+	rejected := x.send(replies...)
+	replaced := x.step(facts(bHead, "reviewTarget"))
+	x.expect(replaced, "ao.reserveReview")
+	// Original transitions and waits recorded with 416474185a, in the
+	// same JSON representation compared by Coordinator.Replay.
+	want, err := os.ReadFile("testdata/panel-rejection-v1.trace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join([]string{canonical(rejected.Transitions), canonical(rejected.Waits), canonical(replaced.Transitions), canonical(replaced.Waits), ""}, "\n")
+	if got != string(want) {
+		t.Fatalf("version-1 panel replay diverged on rejection or replacement: %v / %v", rejected.Transitions, replaced.Transitions)
 	}
 }
