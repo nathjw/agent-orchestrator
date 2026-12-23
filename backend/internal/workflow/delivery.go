@@ -181,7 +181,7 @@ func (f DeliveryFacts) readiness(p DeliveryPolicy, targets []Target) Check {
 			}
 			approved := false
 			for _, run := range f.Reviews {
-				if run.PRURL == pr.URL && run.TargetSHA == pr.HeadSHA && run.Harness == p.Reviewer && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
+				if run.Approves(pr.URL, pr.HeadSHA, p.Reviewer) {
 					targets[n].ApprovalID = run.ID
 					approved = true
 					break

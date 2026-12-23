@@ -68,9 +68,8 @@ type ProjectConfig struct {
 	Worker       RoleOverride `json:"worker,omitempty"`
 	Orchestrator RoleOverride `json:"orchestrator,omitempty"`
 
-	// Reviewers names the agent(s) that review a worker's PR when a review is
-	// triggered. It is configured independently of the Worker override; an empty
-	// list falls back to claude-code (see ResolveReviewerHarness).
+	// Reviewers names the agents that review a worker's PR. An empty list
+	// inherits the project or task worker as described by ResolveReviewer.
 	Reviewers []ReviewerConfig `json:"reviewers,omitempty"`
 	// AdditionalReviewers independently report to the main reviewer before it publishes.
 	AdditionalReviewers []ReviewerConfig `json:"additionalReviewers,omitempty"`
@@ -123,14 +122,27 @@ type ReviewerConfig struct {
 // and the worker's harness is not itself a supported reviewer.
 const FallbackReviewerHarness = ReviewerClaudeCode
 
-// ResolveReviewerHarness picks the reviewer harness for a worker. A configured
-// reviewer wins. Otherwise only the original, unattended-safe reviewer set is
-// inherited from the worker. Every other reviewer requires explicit selection,
-// so adding an experimental adapter never silently changes an existing project.
-func (c ProjectConfig) ResolveReviewerHarness(worker AgentHarness) ReviewerHarness {
+// ResolveReviewer selects the project reviewer for a task without an
+// explicit preference. A supported project worker takes precedence over
+// the task's own harness, even when they differ.
+func (c ProjectConfig) ResolveReviewer(worker AgentHarness) ReviewerConfig {
 	if len(c.Reviewers) > 0 {
-		return c.Reviewers[0].Harness
+		return c.Reviewers[0]
 	}
+	if harness, config := c.DefaultWorkerReviewer(); harness != "" {
+		return ReviewerConfig{Harness: harness, AgentConfig: config}
+	}
+	return ReviewerConfig{Harness: workerReviewerHarness(worker)}
+}
+
+// ResolveReviewerHarness uses the same selection as a reviewer launch.
+func (c ProjectConfig) ResolveReviewerHarness(worker AgentHarness) ReviewerHarness {
+	return c.ResolveReviewer(worker).Harness
+}
+
+// Only the original unattended-safe reviewers can be inherited. Other
+// adapters require explicit selection.
+func workerReviewerHarness(worker AgentHarness) ReviewerHarness {
 	switch worker {
 	case HarnessClaudeCode:
 		return ReviewerClaudeCode
@@ -143,8 +155,7 @@ func (c ProjectConfig) ResolveReviewerHarness(worker AgentHarness) ReviewerHarne
 // DefaultWorkerReviewer is the reviewer a project gets when it configures no
 // reviewer: the project's default worker agent, with that worker's model and
 // effort. It returns an empty harness when the project pins no worker agent,
-// or when that agent has no unattended-safe reviewer (see
-// ResolveReviewerHarness), so callers keep their existing fallback.
+// or when that agent has no unattended-safe reviewer.
 //
 // Only model and effort carry over. Permissions and mode are worker settings;
 // a reviewer's sandbox is owned by its adapter and must never inherit a
@@ -154,7 +165,7 @@ func (c ProjectConfig) DefaultWorkerReviewer() (ReviewerHarness, AgentConfig) {
 	if worker == "" {
 		return "", AgentConfig{}
 	}
-	harness := c.ResolveReviewerHarness(worker)
+	harness := workerReviewerHarness(worker)
 	if string(harness) != string(worker) {
 		return "", AgentConfig{}
 	}

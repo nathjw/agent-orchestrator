@@ -1373,6 +1373,43 @@ func (s *Store) drainSessionRows(ctx context.Context, query string, id domain.Se
 	}
 }
 
+// Clearing a preference restores the launch choice. Auto Review enabled
+// later follows the current project config without saving an override.
+func inheritedQueueReviewer(settings domain.WorkQueueSettings, enabled bool, harness domain.AgentHarness, project domain.ProjectConfig) domain.ReviewerConfig {
+	if settings.AutoReview {
+		return settings.Reviewer
+	}
+	if enabled {
+		return project.ResolveReviewer(harness)
+	}
+	return domain.ReviewerConfig{}
+}
+
+// ListInheritedQueueReviewers resolves defaults for a page of queue leads
+// without reading each lead's full queue state and relations.
+func (s *Store) ListInheritedQueueReviewers(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReviewerConfig, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.qr.ListInheritedQueueReviewers(ctx, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[domain.SessionID]domain.ReviewerConfig, len(rows))
+	for _, row := range rows {
+		var settings domain.WorkQueueSettings
+		if err := json.Unmarshal([]byte(row.SettingsJson), &settings); err != nil {
+			return nil, fmt.Errorf("decode queue settings for %s: %w", row.ID, err)
+		}
+		out[row.ID] = inheritedQueueReviewer(settings, row.AutoReviewEnabled, row.Harness, unmarshalProjectConfig(row.Config))
+	}
+	return out, nil
+}
+
 // GetSession returns the full record for a session, or ok=false if absent.
 func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 	row, err := s.qr.GetSession(ctx, id)
@@ -1390,6 +1427,20 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 		}
 		if found {
 			rec.WorkQueueOwned = true
+			if rec.TaskParentID == "" && rec.ReviewerHarness == "" {
+				var config domain.ProjectConfig
+				if !item.Settings.AutoReview && rec.AutoReviewEnabled {
+					project, ok, err := s.GetProject(ctx, string(rec.ProjectID))
+					if err != nil {
+						return domain.SessionRecord{}, false, err
+					}
+					if !ok {
+						return domain.SessionRecord{}, false, sql.ErrNoRows
+					}
+					config = project.Config
+				}
+				rec.WorkQueueInheritedReviewer = inheritedQueueReviewer(item.Settings, rec.AutoReviewEnabled, rec.Harness, config)
+			}
 			rec.WorkQueueCancelled = item.CancelRequested && item.State == "completed" && item.Phase == "completed" &&
 				item.Outcome == "cancelled" && item.LeadSessionID == rec.ID
 			queue, _, err := s.GetWorkQueue(ctx, item.ProjectID)

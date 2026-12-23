@@ -342,8 +342,8 @@ func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string
 }
 
 func EffectiveReviewerHarness(session domain.SessionRecord, config domain.ProjectConfig) domain.ReviewerHarness {
-	if session.ReviewerHarness != "" {
-		return session.ReviewerHarness
+	if preferred := session.PreferredReviewerHarness(); preferred != "" {
+		return preferred
 	}
 	return config.ResolveReviewerHarness(session.Harness)
 }

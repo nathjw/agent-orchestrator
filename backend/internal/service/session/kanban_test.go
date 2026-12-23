@@ -102,6 +102,32 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 	}
 }
 
+func TestSessionKanbanQueueReviewerCancellation(t *testing.T) {
+	prs := []domain.PRFacts{{URL: "pr", HeadSHA: "head", Mergeability: domain.MergeMergeable}}
+	runs := []domain.CurrentHeadReviewRun{
+		{PRURL: "pr", TargetSHA: "head", Harness: domain.ReviewerDeepSeek, Status: domain.ReviewRunCancelled},
+		{PRURL: "pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunDelivered, Verdict: domain.VerdictApproved},
+	}
+	lead := domain.SessionRecord{AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerCodex}
+	check := func(want contract.KanbanColumn) {
+		t.Helper()
+		got := deriveKanbanPresentation(lead, prs, runs, false, time.Now(), false)
+		if got.Column != want {
+			t.Fatalf("column = %s, want %s", got.Column, want)
+		}
+	}
+	check(contract.KanbanValidating) // Non-queue reviews retain cancellation.
+	lead.ClientRequestID = "work:" + domain.WorkQueueLeadRequestID("item")
+	check(contract.KanbanReady)
+	lead.ReviewerHarness = domain.ReviewerDeepSeek
+	check(contract.KanbanValidating)
+	lead.ReviewerHarness = domain.ReviewerCodex
+	runs = append(runs, domain.CurrentHeadReviewRun{PRURL: "pr", TargetSHA: "head", Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunRunning})
+	check(contract.KanbanValidating)
+	runs[2].Status, runs[2].Verdict = domain.ReviewRunDelivered, domain.VerdictChangesRequested
+	check(contract.KanbanValidating)
+}
+
 // A review pass recorded against an older commit is filtered out in SQL, so the
 // service must not treat it as current-head validation work.
 func TestSessionKanbanIgnoresPassesForAnEarlierHead(t *testing.T) {

@@ -183,7 +183,7 @@ func TestDeliveryReviewHeadChangedBetweenReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := workflow.DeliveryFacts{Lead: rec.ID, Kanban: snapshot.KanbanColumn, PRs: snapshot.PRs}
-	p := workflow.DeliveryPolicy{Owner: workflow.Queue, AutoMerge: true, RequireReview: true}
+	p := workflow.DeliveryPolicy{Owner: workflow.Queue, AutoMerge: true, RequireReview: true, Reviewer: domain.ReviewerCodex}
 	if err := checks.collectDelivery(ctx, item, false, &f, &p); err != nil {
 		t.Fatal(err)
 	}

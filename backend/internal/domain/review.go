@@ -154,11 +154,17 @@ type CurrentHeadReviewRun struct {
 	Verdict   ReviewVerdict
 	ID        string
 	CreatedAt time.Time
-	// FailedAutoRuns counts every failed auto review pass on this PR head.
+	// FailedAutoRuns counts failed auto passes for this reviewer on this PR head.
 	FailedAutoRuns int
 	// AutoRetryBlocked reports a cancelled pass or a verdict on this PR head for
 	// this harness, either of which stops auto review from retrying the head.
 	AutoRetryBlocked bool
+}
+
+// Approves matches the primary review to the exact pull request and commit.
+func (r CurrentHeadReviewRun) Approves(url, sha string, reviewer ReviewerHarness) bool {
+	return r.PRURL == url && r.TargetSHA == sha && r.Harness == reviewer &&
+		r.Verdict == VerdictApproved && (r.Status == ReviewRunComplete || r.Status == ReviewRunDelivered)
 }
 
 // AutoReviewFailedRetryLimit is how many failed auto review passes one PR head

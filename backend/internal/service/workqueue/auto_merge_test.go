@@ -14,6 +14,7 @@ import (
 )
 
 type mergeStore struct {
+	sessions *readySessions
 	readyStore
 	queue    domain.ProjectWorkQueue
 	item     domain.WorkQueueItem
@@ -21,6 +22,9 @@ type mergeStore struct {
 	archived bool
 }
 
+func (s *mergeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	return s.sessions.task.SessionRecord, id == s.sessions.task.ID, nil
+}
 func (s *mergeStore) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
 	p := domain.ProjectRecord{ID: "p"}
 	if s.archived {
@@ -103,6 +107,7 @@ func autoMergeFixture(t *testing.T) (SessionRuntime, *mergeStore, *readySessions
 	url := "https://github.com/example/repo/pull/1"
 	sessions := &readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: url, Number: 1, HeadSHA: strings.Repeat("a", 40)}}}}
 	store := &mergeStore{readyStore: readyStore{requests: []domain.CoordinationWork{{ID: "work", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: url, TargetSHA: sessions.task.PRs[0].HeadSHA, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}, settled: true}, queue: domain.ProjectWorkQueue{ProjectID: "p", Running: true, Generation: 7}, item: domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", State: "in_progress", Phase: "running", Revision: 2, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}}}, prs: map[string]domain.PullRequest{url: {URL: url, Number: 1, SessionID: "lead", HeadSHA: strings.Repeat("a", 40), Provider: "github", Host: "github.com", Repo: "example/repo"}}}
+	store.sessions = sessions
 	scm := &queueSCM{store: store, sessions: sessions, confirm: true, remoteMerged: map[string]bool{}}
 	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm, HeadChecks: scm})
 	return SessionRuntime{Store: store, Sessions: sessions, Merger: merger}, store, sessions, scm

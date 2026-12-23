@@ -597,6 +597,10 @@ func (f *fakeStore) ListCurrentHeadReviewRunsForSessions(_ context.Context, ids 
 	return out, nil
 }
 
+func (f *fakeStore) ListInheritedQueueReviewers(context.Context, []domain.SessionID) (map[domain.SessionID]domain.ReviewerConfig, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) ListInterruptedSessions(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error) {
 	out := make(map[domain.SessionID]bool, len(ids))
 	for _, id := range ids {

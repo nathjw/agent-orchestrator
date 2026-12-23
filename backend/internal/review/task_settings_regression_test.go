@@ -183,3 +183,87 @@ func TestTaskReviewerSettingsFailedTerminalReplacementKeepsLaunchConfig(t *testi
 		t.Fatalf("failed replacement overwrote previous launch: %+v error=%v", row, err)
 	}
 }
+
+func queueReviewerFixture(t *testing.T) (*Engine, *fakeLauncher, domain.SessionRecord) {
+	t.Helper()
+	ctx := t.Context()
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	worker.ClientRequestID = "work:queue-lead-item"
+	worker.ReviewerHarness = domain.ReviewerDeepSeek
+	enabled := true
+	worker.ReviewerConfig = domain.AgentConfig{Model: "queue-model", UseMemories: &enabled}
+	seedReviewWorker(t, st, worker)
+	now := time.Now()
+	if err := st.EnsureWorkQueue(ctx, worker.ProjectID, "lane", now); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
+		ID: "item", ProjectID: worker.ProjectID, LaneID: "lane", Prompt: "Implement", CreationHash: "item", CreatedAt: now,
+		Settings: domain.WorkQueueSettings{
+			Lead: domain.RoleOverride{Harness: worker.Harness, AgentConfig: domain.AgentConfig{Model: "lead-model", Permissions: domain.PermissionModeAuto}},
+			Mode: domain.SessionModeChat, AutoReview: true, AutoMerge: true,
+			Reviewer: domain.ReviewerConfig{Harness: worker.ReviewerHarness, AgentConfig: worker.ReviewerConfig},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}}
+	launcher := &fakeLauncher{handle: "deepseek-pane", alive: true}
+	e := New(Deps{Store: st, Sessions: st, Projects: projects, PRs: prAt("sha1"), Launcher: launcher})
+	return e, launcher, worker
+}
+
+func TestSwitchReviewerClearKeepsLiveQueuePrimary(t *testing.T) {
+	ctx := t.Context()
+	e, launcher, worker := queueReviewerFixture(t)
+	started, err := e.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+	if err != nil || !started.Created || started.Run.Harness != domain.ReviewerDeepSeek {
+		t.Fatal(started, err)
+	}
+	got, err := e.SwitchReviewer(ctx, worker.ID, "", domain.AgentConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launcher.destroyed || got.ReviewerHandleID != launcher.handle || got.ReviewerHarness != domain.ReviewerDeepSeek {
+		t.Fatalf("destroyed=%t handle=%s reviewer=%s", launcher.destroyed, got.ReviewerHandleID, got.ReviewerHarness)
+	}
+	if len(got.Runs) != 1 || got.Runs[0].Status != domain.ReviewRunRunning || got.Runs[0].ID != started.Run.ID {
+		t.Fatalf("running review was replaced or cancelled: %+v", got.Runs)
+	}
+}
+
+func TestQueueReviewerConfigOnlyOverrideAndClear(t *testing.T) {
+	for _, setter := range []string{"session", "switch"} {
+		t.Run(setter, func(t *testing.T) {
+			ctx := t.Context()
+			e, launcher, worker := queueReviewerFixture(t)
+			save := func(config domain.AgentConfig) {
+				t.Helper()
+				if setter == "switch" {
+					if _, err := e.SwitchReviewer(ctx, worker.ID, "", config); err != nil {
+						t.Fatal(err)
+					}
+				} else if ok, err := e.store.SetSessionReviewerConfig(ctx, worker.ID, "", config, time.Now()); err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+			}
+			disabled := false
+			save(domain.AgentConfig{UseMemories: &disabled})
+			if _, err := e.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
+				t.Fatal(err)
+			}
+			want := worker.ReviewerConfig
+			want.UseMemories = &disabled
+			if launcher.gotSpec.Harness != worker.ReviewerHarness || !launcher.gotSpec.AgentConfig.Equal(want) {
+				t.Fatalf("config-only launch ignored opt-out: %+v", launcher.gotSpec.AgentConfig)
+			}
+			save(domain.AgentConfig{})
+			roster, err := e.TaskReviewerSettings(ctx, worker.ID)
+			if err != nil || len(roster.Reviewers) == 0 || !roster.Reviewers[0].AgentConfig.Equal(worker.ReviewerConfig) {
+				t.Fatalf("empty clear failed: %+v %v", roster, err)
+			}
+		})
+	}
+}

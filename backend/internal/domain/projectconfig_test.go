@@ -179,6 +179,22 @@ func TestResolveReviewerHarness(t *testing.T) {
 	}
 }
 
+func TestResolveReviewerWorkerPrecedence(t *testing.T) {
+	cfg := ProjectConfig{Worker: RoleOverride{Harness: HarnessClaudeCode, AgentConfig: AgentConfig{Model: "worker-model"}}}
+	if got := cfg.ResolveReviewer(HarnessCodex); got.Harness != ReviewerClaudeCode || got.AgentConfig.Model != "worker-model" {
+		t.Fatalf("project worker did not take precedence over lead: %+v", got)
+	}
+	cfg.Reviewers = []ReviewerConfig{{Harness: ReviewerDeepSeek}}
+	if got := cfg.ResolveReviewer(HarnessCodex); got != cfg.Reviewers[0] {
+		t.Fatalf("project worker overrode explicit reviewer: %+v", got)
+	}
+	cfg.Reviewers = nil
+	cfg.Worker.Harness = HarnessDeepSeek
+	if got := cfg.ResolveReviewer(HarnessCodex); got.Harness != ReviewerCodex || !got.AgentConfig.IsZero() {
+		t.Fatalf("unsupported project worker leaked into reviewer selection: %+v", got)
+	}
+}
+
 func TestProjectConfigIsZero(t *testing.T) {
 	if !(ProjectConfig{}).IsZero() {
 		t.Fatal("empty config should be zero")

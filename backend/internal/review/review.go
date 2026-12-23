@@ -1225,8 +1225,20 @@ func (e *Engine) SwitchReviewer(
 	} else if !ok {
 		return SessionReviews{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
-	worker.ReviewerHarness = harness
-	worker.ReviewerConfig = config
+	if worker.WorkQueueOwned {
+		// A cleared queue preference may still select the running reviewer.
+		// Resolve the saved choice before releasing any reviewer handles.
+		worker, ok, err = e.sessions.GetSession(ctx, workerID)
+		if err != nil {
+			return SessionReviews{}, err
+		}
+		if !ok {
+			return SessionReviews{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
+		}
+	} else {
+		worker.ReviewerHarness = harness
+		worker.ReviewerConfig = config
+	}
 	selected, selectedConfig, err := e.reviewerSelection(ctx, worker)
 	if err != nil {
 		return SessionReviews{}, err
@@ -2520,8 +2532,13 @@ func (e *Engine) projectReviewerSelection(
 	ctx stdctx.Context,
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {
-	if worker.WorkQueueOwned && worker.ReviewerHarness != "" {
-		return worker.ReviewerHarness, worker.ReviewerConfig, nil
+	if worker.WorkQueueOwned {
+		if worker.ReviewerHarness != "" {
+			return worker.ReviewerHarness, worker.ReviewerConfig, nil
+		}
+		if inherited := worker.WorkQueueInheritedReviewer; inherited.Harness != "" {
+			return inherited.Harness, inherited.AgentConfig, nil
+		}
 	}
 	var cfg domain.ProjectConfig
 	if e.projects != nil {
@@ -2531,14 +2548,8 @@ func (e *Engine) projectReviewerSelection(
 			cfg = proj.Config
 		}
 	}
-	if len(cfg.Reviewers) > 0 {
-		return cfg.Reviewers[0].Harness, cfg.Reviewers[0].AgentConfig, nil
-	}
-	harness, config := cfg.DefaultWorkerReviewer()
-	if harness != "" {
-		return harness, config, nil
-	}
-	return cfg.ResolveReviewerHarness(worker.Harness), domain.AgentConfig{}, nil
+	reviewer := cfg.ResolveReviewer(worker.Harness)
+	return reviewer.Harness, reviewer.AgentConfig, nil
 }
 
 func (e *Engine) projectEnv(ctx stdctx.Context, id domain.ProjectID) (map[string]string, error) {

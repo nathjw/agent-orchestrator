@@ -908,6 +908,53 @@ func (q *Queries) ListFailedWorkQueueInputs(ctx context.Context, itemID string) 
 	return items, nil
 }
 
+const listInheritedQueueReviewers = `-- name: ListInheritedQueueReviewers :many
+SELECT s.id, s.harness, s.auto_review_enabled, i.settings_json, p.config
+FROM json_each(?) AS ids
+JOIN sessions s ON s.id = ids.value
+JOIN work_queue_items i ON i.id = substr(s.client_request_id, length('work:queue-lead-') + 1)
+JOIN projects p ON p.id = s.project_id
+WHERE s.client_request_id GLOB 'work:queue-lead-*' AND s.task_parent_id IS NULL
+`
+
+type ListInheritedQueueReviewersRow struct {
+	ID                domain.SessionID
+	Harness           domain.AgentHarness
+	AutoReviewEnabled bool
+	SettingsJson      string
+	Config            sql.NullString
+}
+
+// The launch request identifies the queue item even before its lead ID is saved.
+func (q *Queries) ListInheritedQueueReviewers(ctx context.Context, jsonEach interface{}) ([]ListInheritedQueueReviewersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInheritedQueueReviewers, jsonEach)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInheritedQueueReviewersRow{}
+	for rows.Next() {
+		var i ListInheritedQueueReviewersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Harness,
+			&i.AutoReviewEnabled,
+			&i.SettingsJson,
+			&i.Config,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingWorkQueueLaneItems = `-- name: ListPendingWorkQueueLaneItems :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id, parallelisable FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY position,created_at,id
 `
