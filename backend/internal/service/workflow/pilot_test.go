@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,14 +27,62 @@ func (s *pilotSink) SteerFeedback(ctx context.Context, id domain.SessionID, mess
 	return s.feedbackSink.SteerFeedback(ctx, id, message, key)
 }
 
-func TestImplementationPilotReview(t *testing.T) {
-	t.Run("manual", func(t *testing.T) { pilotReview(t, false) })
-	t.Run("auto", func(t *testing.T) { pilotReview(t, true) })
+const (
+	pilotCopy     = "team.same@1"
+	pilotGate     = "team.check@1"
+	mergeQuestion = "Allow merge of this head?"
+)
+
+// Go through the project catalogue, including draft revision checks. The
+// second copy inserts one decision in the merge handler alone.
+func publishPilotCopy(h *harness, ref string) {
+	h.Helper()
+	edit := func(op string, d flow.Definition) flow.Definition {
+		v, err := h.Store.EditWorkflow(h.ctx, "project", op, implementation, d)
+		must(h.T, err)
+		require.Empty(h.T, v.Issues)
+		return v.Definition
+	}
+	d := edit("copy", flow.Definition{Ref: ref})
+	if ref == pilotGate {
+		doc, err := flow.Import(d.Source)
+		must(h.T, err)
+		for _, raw := range doc.Fields["watch"].([]any) {
+			handler := raw.(flow.Record)
+			if handler["event"] == "ao.mergeEligible" {
+				gate := flow.Record{"id": "permission", "human": mergeQuestion, "choices": []any{"approve"}, "with": flow.Record{"target": "$event"}}
+				handler["steps"] = append([]any{gate}, handler["steps"].([]any)...)
+			}
+		}
+		d.Source = doc.Canonical()
+		d = edit("draft", d)
+	}
+	edit("preview", d)
+	edit("publish", d)
 }
 
-func pilotReview(t *testing.T, auto bool) {
-	q := launchQueueWithReviewer(t, auto, uninterrupted, implementation, domain.TaskImplementation, domain.ReviewerClaudeCode)
-	h, root := q.h, q.item.LeadSessionID
+func TestImplementationPilotReview(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		mode := map[bool]string{false: "manual", true: "auto"}[auto]
+		t.Run(mode, func(t *testing.T) {
+			baseline := pilotReview(t, auto, implementation)
+			for _, ref := range []string{pilotCopy, pilotGate} {
+				t.Run(ref, func(t *testing.T) {
+					trace := pilotReview(t, auto, ref)
+					require.Equal(t, baseline, trace)
+				})
+			}
+		})
+	}
+}
+
+func pilotReview(t *testing.T, auto bool, ref string) []string {
+	h := fixture(t, implementation, false)
+	if ref != implementation {
+		publishPilotCopy(h, ref)
+	}
+	q := launchQueueOn(h, auto, uninterrupted, ref, domain.TaskImplementation, domain.ReviewerClaudeCode)
+	root := q.item.LeadSessionID
 	original := h.id
 	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(q.item.ID), "completed", "", "", h.now))
 	runLiveTaskCommand(t, h, domain.TaskHold, "")
@@ -51,7 +102,9 @@ func pilotReview(t *testing.T, auto bool) {
 	owner, err := h.Store.WorkflowOwner(h.ctx, root)
 	must(t, err)
 	require.Equal(t, original, h.id)
-	require.Equal(t, implementation, owner.WorkflowRef)
+	require.Equal(t, "engine", owner.Executor)
+	require.Equal(t, ref, owner.WorkflowRef)
+	h.Reviewers = host.Review.TaskReviewerSettings
 	require.Equal(t, q.item.Settings.WorkflowSnapshot, owner.Snapshot)
 	runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
 	idle := func() {
@@ -171,6 +224,21 @@ func pilotReview(t *testing.T, auto bool) {
 	reports = append(reports, domain.PullRequestReview{ID: "102", TargetSHA: "B", State: domain.ReviewApproved, SubmittedAt: h.now})
 	observe()
 	observe()
+	if auto && ref == pilotGate {
+		delivery(0)
+		require.Zero(t, provider.calls)
+		require.Zero(t, calls)
+		choice := gateChoice(h, pr.URL+" B")
+		bad := choice
+		bad.Evidence = "different"
+		_, err = h.InspectRun(h.ctx, root, &bad)
+		require.ErrorIs(t, err, ErrStale)
+		for range 2 {
+			_, err = h.InspectRun(h.ctx, root, &choice)
+			must(t, err)
+			observe()
+		}
+	}
 	if auto {
 		require.Equal(t, 1, provider.calls)
 		delivery(0)
@@ -189,11 +257,17 @@ func pilotReview(t *testing.T, auto bool) {
 	inspection, err := h.InspectRun(h.ctx, root, nil)
 	must(t, err)
 	require.Equal(t, 2, launcher.launches)
+	require.Equal(t, ref, inspection.WorkflowRef)
+	require.Contains(t, inspection.Selection, "Native review")
+	require.Contains(t, inspection.Selection, "Auto Review on · Auto Merge "+map[bool]string{true: "on", false: "off"}[auto])
+	require.Contains(t, strings.Join(inspection.Selection, " "), "Primary reviewer · claude-code")
+	require.Empty(t, inspection.Blockers)
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
 	if auto {
-		verifyPilotSteps(t, inspection, pr.URL, "A", "B", "auto")
-		return
+		return verifyPilotSteps(t, inspection, pr.URL, "A", "B", "auto")
 	}
-	verifyPilotSteps(t, inspection, pr.URL, "A", "B", "manual")
+	trace := verifyPilotSteps(t, inspection, pr.URL, "A", "B", "manual")
 	comments = []domain.PullRequestComment{{ID: "three", Body: "late finding", AutoInjectReview: true}}
 	observe()
 	observe()
@@ -203,6 +277,7 @@ func pilotReview(t *testing.T, auto bool) {
 	require.Equal(t, 2, launcher.launches)
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
+	return trace
 }
 
 func TestImplementationPilotNoPR(t *testing.T) {
@@ -268,7 +343,7 @@ func TestImplementationPilotAllMerged(t *testing.T) {
 
 // One PR and a single primary. Check the command receipts separately from
 // the review verdicts. A declined preflight may have a retired attempt.
-func verifyPilotSteps(t *testing.T, run Inspection, url, a, b, mode string) {
+func verifyPilotSteps(t *testing.T, run Inspection, url, a, b, mode string) []string {
 	t.Helper()
 	var sequence []string
 	for _, step := range run.Steps {
@@ -280,13 +355,20 @@ func verifyPilotSteps(t *testing.T, run Inspection, url, a, b, mode string) {
 			continue
 		}
 		require.Equal(t, "settled", step.Status)
-		require.Zero(t, len(step.Detail))
+		if step.Name != mergeQuestion {
+			require.Zero(t, len(step.Detail))
+		}
 		// With a review in flight the host can reconcile its worker
 		// without launching a pass. Only pinned launches count below.
 		if step.Name == "ao.requestNativeReview" && step.Target == "" {
 			continue
 		}
 		switch step.Name {
+		case mergeQuestion:
+			require.True(t, step.Target == url+" "+b, "gate must target B")
+			require.NotNil(t, step.Decision)
+			require.Equal(t, "approve", step.Decision.Choice)
+			sequence = append(sequence, "gate/B")
 		case "ao.requestNativeReview", "ao.merge", "ao.sendFeedback":
 			switch step.Target {
 			case url + " " + a:
@@ -301,11 +383,123 @@ func verifyPilotSteps(t *testing.T, run Inspection, url, a, b, mode string) {
 		}
 	}
 	expected := []string{"task.lead", "ao.requestNativeReview/A", "ao.sendFeedback/A", "ao.requestNativeReview/B"}
-	if mode == "manual" {
+	if mode == "direct" {
+		require.Equal(t, expected, sequence)
+	} else if mode == "manual" {
 		require.Equal(t, append(expected, "delivery/ready"), sequence)
 	} else {
+		if run.WorkflowRef == pilotGate {
+			require.Len(t, sequence, 8)
+			require.Equal(t, "gate/B", sequence[4])
+			sequence = append(sequence[:4], sequence[5:]...)
+		}
 		require.Len(t, sequence, 7)
 		require.Equal(t, append(expected, "ao.merge/B"), sequence[:5])
 		require.ElementsMatch(t, append(expected, "ao.merge/B", "ao.requestCompletion", "delivery/merged"), sequence)
+		// The completion request and lane consumption may race.
+		slices.Sort(sequence[5:])
+	}
+	return sequence
+}
+
+// The same idle worker and claimed PR must reach the same native launcher
+// through exactly one selector. Exercise project inheritance and a task
+// override independently from the queue's saved primary.
+func TestImplementationPilotDirectOwnership(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for _, ref := range []string{"", implementation, pilotCopy} {
+			t.Run(string(mode)+"/"+ref, func(t *testing.T) {
+				h := fixture(t, implementation, false)
+				cfg := domain.ProjectConfig{
+					Reviewers:           []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}},
+					AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}},
+				}
+				must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RegisteredAt: h.now, Config: cfg}))
+				worker := domain.SessionRecord{
+					ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: mode,
+					AutoReviewEnabled: true, WorkflowRef: ref, Metadata: domain.SessionMetadata{WorkspacePath: h.dir},
+					Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now,
+				}
+				primary := domain.ReviewerClaudeCode
+				if mode == domain.SessionModeTUI {
+					primary = domain.ReviewerCodex
+					worker.ReviewerHarness = primary
+				}
+				if ref == pilotCopy {
+					publishPilotCopy(h, ref)
+				}
+				if ref != "" {
+					launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})
+					must(t, err)
+					worker.WorkflowLaunch = launch
+				}
+				rec, err := h.Store.CreateSession(h.ctx, worker)
+				must(t, err)
+				h.id.Root = rec.ID
+				pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", UpdatedAt: h.now}
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+				if ref != "" {
+					must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "", false))
+				}
+				launcher := &nativeLauncher{alive: true}
+				sessions := &observedSessions{current: domain.Session{SessionRecord: rec, PRs: []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A"}}}}
+				for i, elapsed := range []time.Duration{59 * time.Second, time.Second, 2 * time.Second} {
+					h.now = h.now.Add(elapsed)
+					if i == 2 {
+						h.restart()
+					}
+					host := liveHost(h, sessions, &feedbackSink{}, launcher)
+					h.Reviewers = host.Review.TaskReviewerSettings
+					decision, err := host.Auto.EvaluateSession(h.ctx, rec.ID)
+					must(t, err)
+					if ref != "" {
+						require.Equal(t, "workflow_owned", decision.Reason)
+						advanceLive(h, host)
+						run, err := h.InspectRun(h.ctx, rec.ID, nil)
+						must(t, err)
+						require.Equal(t, ref, run.WorkflowRef)
+						require.Contains(t, run.Selection, "Native review")
+						require.Contains(t, run.Selection, "Primary reviewer · "+string(primary))
+						require.Contains(t, run.Selection, "Additional reviewer · codex")
+						for _, step := range run.Steps {
+							require.NotEqual(t, "task.lead", step.Name)
+						}
+					} else {
+						owner, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+						must(t, err)
+						require.Equal(t, "legacy", owner.Executor)
+						require.Empty(t, owner.RunID)
+					}
+					if i == 0 {
+						require.Zero(t, launcher.launches)
+						continue
+					}
+					require.Equal(t, 2, launcher.launches)
+					runs, err := h.Store.ListReviewRunsBySession(h.ctx, rec.ID)
+					must(t, err)
+					// The primary draft and supporting report share one synthesis parent.
+					require.Len(t, runs, 3)
+					var reports []domain.ReviewerHarness
+					var parent string
+					for _, run := range runs {
+						require.Equal(t, "A", run.TargetSHA)
+						require.Equal(t, domain.ReviewTriggerAuto, run.TriggerSource)
+						if run.ParentRunID == "" {
+							require.Equal(t, primary, run.Harness)
+							parent = run.ID
+						} else {
+							reports = append(reports, run.Harness)
+						}
+					}
+					require.NotEmpty(t, parent)
+					require.ElementsMatch(t, []domain.ReviewerHarness{primary, domain.ReviewerCodex}, reports)
+					for _, run := range runs {
+						if run.ID != parent {
+							require.Equal(t, parent, run.ParentRunID)
+						}
+					}
+				}
+			})
+		}
 	}
 }

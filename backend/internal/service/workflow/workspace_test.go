@@ -195,7 +195,11 @@ func TestSharedWorkspaceReview(t *testing.T) {
 		if role == "security-reviewer" {
 			assert.Contains(t, prompt, "related source")
 		}
-		assert.Equal(t, "org/alpha", data.Inputs["pr"].(flow.Record)["repository"])
+		assert.Equal(t, flow.Record{
+			"url": "https://github.com/org/alpha/pull/1", "repository": "org/alpha",
+			"head": w.head["alpha"], "base": w.base["alpha"],
+		}, data.Inputs["pr"])
+		assert.Len(t, data.Inputs, map[string]int{"general-reviewer": 1, "context-reviewer": 3, "spec-reviewer": 2, "security-reviewer": 1}[role])
 		return `{"approved":true,"summary":"checked","requiredChanges":[],"suggestions":[]}`
 	})
 	a, pr := reserveWorkspacePanel(h, w)
@@ -241,6 +245,10 @@ func TestSharedWorkspaceReview(t *testing.T) {
 			}
 			assert.Equal(t, w.root, child.WorkspacePath)
 			assert.True(t, work.WakeSuppressed)
+			// Use ordinary Git against the assigned child checkout.
+			repo := filepath.Join(child.WorkspacePath, "alpha")
+			assert.Equal(t, "private-alpha", sourceGit(t, repo, "show", w.head["alpha"]+":policy"))
+			assert.Equal(t, "D\tbinary", sourceGit(t, repo, "diff", "--name-status", w.base["alpha"], w.head["alpha"], "--", "binary"))
 			assert.NotEmpty(t, cmd.ResultTurn)
 			sessions[work.TargetSessionID], turns[cmd.ResultTurn] = true, true
 		}
@@ -478,4 +486,123 @@ func TestConcurrentWorkspaceComparisons(t *testing.T) {
 		require.Equal(t, w.head[r.name], r.m["head"])
 		require.Equal(t, w.base[r.name], r.m["base"])
 	}
+}
+
+// Exercise the published caller, including the transition from unreserved
+// analysis agents to four agents bound to the private comparison.
+func TestWorkflowDesignPanel(t *testing.T) {
+	h := fixture(t, implementation, false)
+	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "owner")
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now}))
+	const custom = "team.implementation@1"
+	const caller = "team.design-first@2"
+	roles := []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"}
+	harnesses := []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerDeepSeek, domain.ReviewerOpenCodeV2}
+	enabled := true
+	review := &flow.ReviewerSelection{AutoReview: &enabled}
+	for _, name := range harnesses {
+		review.Reviewers = append(review.Reviewers, domain.ReviewerConfig{Harness: name})
+	}
+	publish := func(d flow.Definition) {
+		t.Helper()
+		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+		must(t, err)
+	}
+	for _, d := range flow.ExampleDefinitions() {
+		switch d.Ref {
+		case "team.review-panel@1":
+			for i, role := range roles {
+				d.Presets = append(d.Presets, flow.Preset{Role: role, Harness: string(harnesses[i]), Model: "default", Effort: "default", Instructions: role})
+			}
+			publish(d)
+			publish(flow.Definition{Ref: custom, Source: panelSources(t)[custom]})
+		case design:
+			d.Ref = caller
+			d.Source = strings.NewReplacer(design, caller, implementation, custom).Replace(d.Source)
+			publish(d)
+		case "team.specification@1":
+			publish(d)
+		}
+	}
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: caller, Harness: "codex", Review: review})
+	must(t, err)
+	launch.Files = []domain.WorkflowInput{{Path: "request", Content: []byte("attachment")}}
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: caller, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, ReviewerHarness: harnesses[0], Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	h.id.Root = rec.ID
+	w := workspaceFixture(h)
+	rec.Metadata.WorkspacePath = w.root
+	sessions := &observedSessions{current: domain.Session{SessionRecord: rec}}
+	launcher, sink, lead := &nativeLauncher{}, &feedbackSink{}, &designLead{}
+	host := liveHost(h, sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+		if run.TargetSHA != w.head["alpha"] || run.WorkflowBaseSHA != w.base["alpha"] || id != "42" {
+			return ErrStale
+		}
+		return nil
+	}))
+	host.GitHub, host.Sessions = w.provider, lead
+	h.Reviewers, h.ReviewProvider = host.Review.TaskReviewerSettings, w.provider
+	roster, err := host.Review.TaskReviewerSettings(h.ctx, rec.ID)
+	must(t, err)
+	for i, name := range harnesses[1:] {
+		roster.Reviewers = append(roster.Reviewers, domain.TaskReviewer{ID: roles[i+1], Harness: name})
+	}
+	_, err = host.Review.SaveTaskReviewerSettings(h.ctx, rec.ID, roster)
+	must(t, err)
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "original brief", true))
+	pr := domain.PullRequest{SessionID: rec.ID, Number: 1, URL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"], BaseSHA: w.base["alpha"]}
+	testReaders(t, func(prompt string, data assignment) string {
+		if data.Inputs["pr"] == nil {
+			if strings.Contains(prompt, "specification") {
+				return `{"content":"approved spec"}`
+			}
+			return `{"content":"analysis"}`
+		}
+		assert.Equal(t, flow.Record{"url": pr.URL, "repository": "org/alpha", "head": pr.HeadSHA, "base": pr.BaseSHA}, data.Inputs["pr"])
+		b, _ := json.Marshal(data)
+		for marker, role := range map[string]string{"original brief": roles[1], "attachment": roles[1], "approved spec": roles[2]} {
+			assert.Equal(t, strings.HasPrefix(prompt, role), strings.Contains(string(b), marker), role)
+		}
+		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+	})
+	for range 3 {
+		advanceLive(h, host)
+	}
+	require.Empty(t, lead.inputs)
+	must(t, h.Decide(h.ctx, h.id, h.gate("approve")))
+	advanceLive(h, host)
+	require.Len(t, lead.inputs, 1)
+	require.Contains(t, lead.inputs[0], "approved spec")
+	h.now = h.now.Add(2 * time.Minute)
+	pr.UpdatedAt, pr.ReviewObservedAt = h.now, h.now
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: pr.HeadSHA}}
+	for range 6 {
+		advanceLive(h, host)
+	}
+	view, err := h.InspectRun(h.ctx, rec.ID, nil)
+	must(t, err)
+	require.Empty(t, view.Blockers)
+	require.Equal(t, int32(1), w.posts.Load(), "%+v", view.Steps)
+	require.Zero(t, launcher.launches)
+	require.Empty(t, sink.inputs)
+	require.Len(t, lead.inputs, 1)
+	seen := map[string]domain.AgentHarness{}
+	for _, step := range view.Steps {
+		if step.AgentSession == "" {
+			continue
+		}
+		child, ok, err := h.Store.GetSession(h.ctx, domain.SessionID(step.AgentSession))
+		must(t, err)
+		require.True(t, ok)
+		require.Equal(t, w.root, child.Metadata.WorkspacePath)
+		require.Equal(t, rec.ID, child.TaskParentID)
+		seen[step.Name] = child.Harness
+	}
+	require.Len(t, seen, 7)
+	for i, role := range roles {
+		require.Equal(t, domain.AgentHarness(harnesses[i]), seen[role])
+	}
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
 }

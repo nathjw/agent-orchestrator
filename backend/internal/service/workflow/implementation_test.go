@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -849,6 +850,7 @@ func TestImplementationDurableSCM(t *testing.T) {
 }
 
 type nativeLauncher struct {
+	mu sync.Mutex
 	core.Launcher
 	launches int
 	alive    bool
@@ -863,6 +865,8 @@ func (*nativeLauncher) Preflight(context.Context, domain.ReviewerHarness, string
 	return nil
 }
 func (l *nativeLauncher) Spawn(context.Context, core.LaunchSpec) (core.LaunchResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.launches++
 	return core.LaunchResult{HandleID: "controlled", LaunchID: "test"}, nil
 }
