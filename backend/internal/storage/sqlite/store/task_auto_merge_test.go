@@ -51,6 +51,37 @@ func TestTaskAutoMergePolicyPersistsAndFencesStaleObservations(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+func TestTaskAutoMergeRevocationSurvivesBriefContention(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "merge")
+	rec := sampleRecord("merge")
+	rec.AutoMergeEnabled = true
+	lead, err := s.CreateSession(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := s.TaskAutoMerge(t.Context(), lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the delay observed in CI, longer than the background scan's
+	// per-task slice. No durable operation owns the task.
+	_, release, err := s.AcquireTaskMutation(t.Context(), lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(150*time.Millisecond, release)
+	defer func() {
+		if timer.Stop() {
+			release()
+		}
+	}()
+	off, err := s.SetTaskAutoMerge(t.Context(), lead.ID, false, policy.Revision)
+	if err != nil || off.Enabled {
+		t.Fatal("revocation timed out", err)
+	}
+}
+
 func TestTaskAutoMergeCreationAndQueueOwnership(t *testing.T) {
 	s, p := queueFixture(t)
 	rec := sampleRecord(string(p))
