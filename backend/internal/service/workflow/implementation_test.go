@@ -95,6 +95,7 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
 		"clean", "objections", "replaced", "unchanged comparison",
+		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
@@ -110,7 +111,9 @@ func TestImplementationPanel(t *testing.T) {
 			must(t, err)
 			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", ReviewObservedAt: h.now, UpdatedAt: h.now}
 			var target *comparisonFixture
-			if queued || scenario == "accepted before crash" || strings.HasPrefix(scenario, "retarget") || scenario == "unchanged comparison" || strings.HasPrefix(scenario, "lost response") || strings.HasPrefix(scenario, "preflight") {
+			if queued || scenario == "accepted before crash" || scenario == "unchanged comparison" ||
+				strings.HasPrefix(scenario, "publication ") || strings.HasPrefix(scenario, "retarget") ||
+				strings.HasPrefix(scenario, "lost response") || strings.HasPrefix(scenario, "preflight") {
 				target = newComparisonFixture(h, &pr, scenario)
 			}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
@@ -131,8 +134,15 @@ func TestImplementationPanel(t *testing.T) {
 					finding := func(line int) flow.Record {
 						return flow.Record{"line": line, "severity": "high", "file": "main.go", "description": e.Name, "recommendation": "fix"}
 					}
-					if scenario == "lost response resolved" && e.Name == "spec-reviewer" {
-						changes = append(changes, finding(7))
+					if e.Name == "spec-reviewer" {
+						inline, outside := finding(1), finding(8)
+						inline["file"], outside["file"] = "file", "file"
+						switch scenario {
+						case "lost response resolved":
+							changes = append(changes, inline)
+						case "publication anchors", "publication invalid":
+							changes = append(changes, inline, outside)
+						}
 					}
 					if scenario == "objections" {
 						switch e.Name {

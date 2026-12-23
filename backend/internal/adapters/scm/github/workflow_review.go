@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,9 +63,27 @@ type WorkflowComment struct {
 	Subject string `json:"subject_type,omitempty"`
 }
 
+// ErrWorkflowReviewRefused means the POST was definitively rejected. A
+// missing or ambiguous acknowledgement must still be recovered by lookup.
+var ErrWorkflowReviewRefused = errors.New("GitHub refused the review")
+
 // The provider gets one review. The internal verdict is never substituted
 // for a required GitHub approval.
 func (p *Provider) PostWorkflowReview(ctx context.Context, ref ports.SCMPRRef, body string, comments []WorkflowComment) error {
-	_, err := p.client.doREST(ctx, http.MethodPost, repoPath(ref.Repo.Owner, ref.Repo.Name, "pulls", strconv.Itoa(ref.Number), "reviews"), nil, map[string]any{"body": body, "commit_id": ref.ReviewTargetSHA, "event": "COMMENT", "comments": comments})
+	resp, err := p.client.doREST(ctx, http.MethodPost, repoPath(ref.Repo.Owner, ref.Repo.Name, "pulls", strconv.Itoa(ref.Number), "reviews"), nil, map[string]any{"body": body, "commit_id": ref.ReviewTargetSHA, "event": "COMMENT", "comments": comments})
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
+		return fmt.Errorf("%w (HTTP %d). Check the publishing account’s access and rate limits", ErrWorkflowReviewRefused, resp.StatusCode)
+	case http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusConflict, http.StatusGone, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return fmt.Errorf("%w (HTTP %d). Check the target, review size, comment paths and support for file-level comments", ErrWorkflowReviewRefused, resp.StatusCode)
+	}
 	return err
+}
+
+// FetchWorkflowReview retrieves only summaries matching this immutable
+// submission, together with all threads for receipt verification.
+func (p *Provider) FetchWorkflowReview(ctx context.Context, ref ports.SCMPRRef, login, body string) (ports.SCMReviewObservation, error) {
+	return p.fetchCompleteReviewThreads(ctx, ref, func(r ports.SCMReviewSummaryObservation) bool {
+		return r.TargetSHA == ref.ReviewTargetSHA && strings.EqualFold(r.Author, login) && r.Body == body
+	})
 }

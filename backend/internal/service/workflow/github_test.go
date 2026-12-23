@@ -41,7 +41,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 	}
 	git("init", "-q")
 	commitFile := func(text string) string {
-		must(t, os.WriteFile(filepath.Join(dir, "file"), []byte(text), 0600))
+		must(t, os.WriteFile(filepath.Join(dir, "file"), []byte(text+"\n2\n3\n4\n5\n6\n7\n8\n"), 0600))
 		git("add", "file")
 		git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", text)
 		return git("rev-parse", "HEAD")
@@ -58,7 +58,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 	if strings.HasPrefix(scenario, "lost response ") || scenario == "accepted before crash" {
 		f.nextHead = commitFile("replacement")
 	}
-	var report, comment atomic.Value
+	var report, comments atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/user":
@@ -85,14 +85,24 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 				t.Error(err)
 			}
 			report.Store(posted.Body)
-			if scenario == "lost response resolved" {
-				if len(posted.Comments) != 1 {
-					t.Error("missing required comment")
+			comments.Store(posted.Comments)
+			switch scenario {
+			case "publication denied":
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			case "publication anchors", "publication invalid":
+				c := posted.Comments
+				if len(c) != 2 ||
+					c[0].Path != "file" || c[0].Line != 1 || c[0].Side != "RIGHT" || c[0].Subject != "" ||
+					c[1].Path != "file" || c[1].Line != 0 || c[1].Side != "" || c[1].Subject != "file" || !strings.Contains(c[1].Body, "file:8") {
+					t.Errorf("invalid review anchors: %+v", c)
+				}
+				if scenario == "publication invalid" {
+					http.Error(w, "validation failed", http.StatusUnprocessableEntity)
 					return
 				}
-				comment.Store(posted.Comments[0].Body)
 			}
-			if scenario == "retarget during recovery" || strings.HasPrefix(scenario, "lost response") {
+			if scenario == "publication older" || scenario == "retarget during recovery" || strings.HasPrefix(scenario, "lost response") {
 				http.Error(w, "lost acknowledgement", http.StatusBadGateway)
 				return
 			}
@@ -102,15 +112,33 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			fmt.Fprint(w, `{"id":42}`)
 		case "/graphql":
 			f.queries.Add(1)
-			threads := "[]"
-			if scenario == "lost response resolved" {
-				threads = fmt.Sprintf(`[{"id":"PRRT_a","path":"main.go","line":7,"isResolved":true,"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRC_a","pullRequestReview":{"databaseId":42},"author":{"login":"owner"},"body":%q}]}}]`, comment.Load())
+			if scenario == "publication denied" || scenario == "publication invalid" {
+				fmt.Fprint(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"nodes":[]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`)
+				return
+			}
+			if scenario == "publication older" {
+				var request struct{ Query string }
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+				}
+				if !strings.Contains(request.Query, `before:"earlier"`) {
+					newer := make([]string, 20)
+					for i := range newer {
+						newer[i] = fmt.Sprintf(`{"id":"PRR_%d","url":"%s#pullrequestreview-%d","body":%q,"author":{"login":"other"},"commit":{"oid":%q}}`, i, url, 43+i, report.Load(), originalHead)
+					}
+					fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"pageInfo":{"hasPreviousPage":true,"startCursor":"earlier"},"nodes":[%s]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`, strings.Join(newer, ","))
+					return
+				}
+			}
+			var threads []string
+			for i, c := range comments.Load().([]github.WorkflowComment) {
+				threads = append(threads, fmt.Sprintf(`{"id":"PRRT_%d","path":%q,"line":%d,"isResolved":%t,"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"PRRC_%d","pullRequestReview":{"databaseId":42},"author":{"login":"owner"},"body":%q}]}}`, i, c.Path, c.Line, scenario == "lost response resolved", i, c.Body))
 			}
 			receiptHead := originalHead
 			if f.wrongReceipt.Load() {
 				receiptHead = f.nextHead
 			}
-			fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"%s#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":%s}}}}}`, url, report.Load(), receiptHead, threads)
+			fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"pageInfo":{"hasPreviousPage":false},"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"%s#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[%s]}}}}}`, url, report.Load(), receiptHead, strings.Join(threads, ","))
 		default:
 			t.Error(r.URL.Path)
 		}
@@ -162,6 +190,16 @@ func (target *comparisonFixture) checkSubmission(h *harness, a *Implementation, 
 		target.changed.Store(true)
 		wantPosts = 0
 	}
+	if scenario == "publication older" {
+		h.dispatch(a)
+		h.now = h.now.Add(lease + time.Second)
+		h.dispatch(a)
+		target.assertApproval(h, pr.HeadSHA, 1)
+		if target.queries.Load() != 2 || len(h.view().Commands) != 0 {
+			t.Fatal("expected recovery from second review page")
+		}
+		return
+	}
 	if scenario == "lost response" {
 		h.dispatch(a)
 		h.now = h.now.Add(lease + time.Second)
@@ -185,10 +223,29 @@ func (target *comparisonFixture) checkSubmission(h *harness, a *Implementation, 
 	must(t, err)
 	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)
+	if scenario == "publication denied" || scenario == "publication invalid" {
+		h.now = h.now.Add(lease + time.Second)
+		inspected, err := (&Host{Coordinator: h.Coordinator}).inspectReceipt(h.ctx, a, h.view())
+		must(t, err)
+		failures := h.view().State.Failures
+		if inspected || target.queries.Load() != 0 || len(failures) != 1 {
+			t.Fatalf("refusal still under inspection: inspected=%v queries=%d failures=%v", inspected, target.queries.Load(), failures)
+		}
+		for _, msg := range failures {
+			if scenario == "publication denied" && !strings.Contains(msg, "403") ||
+				scenario == "publication invalid" && (!strings.Contains(msg, "422") || !strings.Contains(msg, "file-level")) {
+				t.Fatal("missing provider refusal details", msg)
+			}
+		}
+	}
 	if !ok || len(runs) != 1 || target.posts.Load() != wantPosts || len(h.view().Commands) != 0 {
 		t.Fatalf("dispatched %v, passes %d, posts %d, commands %d", ok, len(runs), target.posts.Load(), len(h.view().Commands))
 	}
-	if scenario == "unchanged comparison" || scenario == "preflight" {
+	if scenario == "publication anchors" {
+		if runs[0].Status != domain.ReviewRunComplete || runs[0].Verdict != domain.VerdictChangesRequested || runs[0].GithubReviewID != "42" {
+			t.Fatal("missing changes-requested publication", runs[0])
+		}
+	} else if scenario == "unchanged comparison" || scenario == "preflight" {
 		if runs[0].Status != domain.ReviewRunComplete || runs[0].Verdict != domain.VerdictApproved || runs[0].GithubReviewID != "42" {
 			t.Fatal("unchanged comparison did not complete", runs[0])
 		}

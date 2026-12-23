@@ -199,6 +199,14 @@ on the current head. Required findings use provider threads. AO verifies
 the account, head, roster, review and complete feedback before accepting
 a receipt. Provider-required approvals remain separate.
 
+Inline comments use the right side of the pinned diff. For an unavailable
+line the publisher requests a file-level thread on the same path and keeps
+the requested location in the text. A confirmed GitHub refusal such as
+HTTP 403 or 422 fails the pass and releases its reservation. Check access,
+rate limits and support for file-level comments before another pass.
+If the acknowledgement is uncertain, AO searches review pages for the
+original account, commit and marked body without repeating the POST.
+
 ## Reproduce the controlled checks
 
 Run from the repository root with Bash.
@@ -234,6 +242,9 @@ compare the run IDs, release the hold and accept local work. In a running
 test queue, compare the initial lead, coordination acceptance and lane
 receipt. Check each PR head, native review, complete feedback, correction,
 new head and provider confirmation before accepting delivery evidence.
+For the composable panel, include a finding inside a hunk and one outside
+it on the same file. Verify both threads on the single review and confirm
+that each required finding enters the feedback barrier.
 Keep simulated and provider-backed results separate.
 
 

@@ -14,11 +14,15 @@ import (
 // FetchCompleteReviewThreads follows every thread page for feedback delivery and
 // admission. The regular bounded polling API remains available to other callers.
 func (p *Provider) FetchCompleteReviewThreads(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	return p.fetchCompleteReviewThreads(ctx, ref, nil)
+}
+
+func (p *Provider) fetchCompleteReviewThreads(ctx context.Context, ref ports.SCMPRRef, match func(ports.SCMReviewSummaryObservation) bool) (ports.SCMReviewObservation, error) {
 	var result ports.SCMReviewObservation
 	cursor := ""
 	seen := map[string]bool{}
 	for {
-		threads, reviews, decision, pi, err := p.fetchReviewThreadPageWithComments(ctx, ref, cursor, cursor == "", true)
+		threads, reviews, decision, pi, err := p.fetchReviewThreadPageWithComments(ctx, ref, cursor, cursor == "", true, match)
 		if err != nil {
 			return ports.SCMReviewObservation{}, err
 		}

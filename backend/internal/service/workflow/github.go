@@ -44,7 +44,7 @@ func (p publicationTarget) comparison(ctx context.Context, key string, ref ports
 	if !ok || err != nil || rec.Metadata.WorkspacePath == "" {
 		return Pin{}, ErrStale
 	}
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", base+"..."+ref.ReviewTargetSHA, "--")
+	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", base+"..."+ref.ReviewTargetSHA, "--")
 	cmd.Dir = rec.Metadata.WorkspacePath
 	var diff boundedBuffer
 	fmt.Fprintf(&diff, "%s\n%s\n", ref.URL, ref.ReviewTargetSHA)
@@ -61,19 +61,19 @@ func (p publicationTarget) comparison(ctx context.Context, key string, ref ports
 
 // Retargeting can change the three-dot diff without changing the head.
 // Compare the exact bytes shown to readers, including on receipt recovery.
-func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (ports.SCMPRRef, error) {
+func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (ports.SCMPRRef, []byte, error) {
 	ref, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
 	if err != nil {
-		return ports.SCMPRRef{}, err
+		return ports.SCMPRRef{}, nil, err
 	}
 	diff, err := p.comparison(ctx, run.ID, ref, base)
 	if err != nil {
-		return ports.SCMPRRef{}, err
+		return ports.SCMPRRef{}, nil, err
 	}
 	if len(diff.Content) == 0 || diff.Ref().ID != s.DiffID {
-		return ports.SCMPRRef{}, errComparisonChanged
+		return ports.SCMPRRef{}, nil, errComparisonChanged
 	}
-	return ref, nil
+	return ref, diff.Content, nil
 }
 
 type boundedBuffer struct{ buf bytes.Buffer }
@@ -91,19 +91,11 @@ func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
 	return ":robot: " + s.Body + "\n\n<!-- " + run.ID + " -->"
 }
 func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s PanelSubmission, recheck func() error) (PublicationReceipt, error) {
-	ref, err := p.checkedTarget(ctx, run, s)
+	ref, diff, err := p.checkedTarget(ctx, run, s)
 	if err != nil {
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
-	comments := []github.WorkflowComment{}
-	for _, c := range s.Required {
-		comment := github.WorkflowComment{Path: c.File, Body: ":robot: " + c.Body, Line: c.Line, Side: "RIGHT"}
-		if c.Line == 0 {
-			comment.Side = ""
-			comment.Subject = "file"
-		}
-		comments = append(comments, comment)
-	}
+	comments := reviewComments(diff, s.Required)
 	if current, err := p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster); err != nil {
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	} else if current.Status != domain.ReviewRunRunning {
@@ -113,6 +105,9 @@ func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s 
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
 	if err = p.provider.PostWorkflowReview(ctx, ref, reviewBody(run, s), comments); err != nil {
+		if errors.Is(err, github.ErrWorkflowReviewRefused) {
+			return PublicationReceipt{}, fmt.Errorf("%w: %w", errPublicationRefused, err)
+		}
 		return PublicationReceipt{}, err
 	}
 	return p.Lookup(ctx, run, s)
@@ -125,22 +120,22 @@ func (p publicationTarget) Lookup(ctx context.Context, run domain.ReviewRun, s P
 		}
 		return p.receipt(ctx, ref, run, s)
 	}
-	ref, err := p.checkedTarget(ctx, run, s)
+	ref, _, err := p.checkedTarget(ctx, run, s)
 	if err != nil {
 		return PublicationReceipt{}, err
 	}
 	return p.receipt(ctx, ref, run, s)
 }
 func (p publicationTarget) receipt(ctx context.Context, ref ports.SCMPRRef, run domain.ReviewRun, s PanelSubmission) (PublicationReceipt, error) {
-	v, err := p.provider.FetchCompleteReviewThreads(ctx, ref)
+	// Receipt identity comes from the original pass even when looking up
+	// a retired review against a PR that has since advanced.
+	ref.ReviewTargetSHA = run.TargetSHA
+	v, err := p.provider.FetchWorkflowReview(ctx, ref, p.login, reviewBody(run, s))
 	if err != nil {
 		return PublicationReceipt{}, err
 	}
 	var out PublicationReceipt
 	for _, r := range v.Reviews {
-		if r.TargetSHA != run.TargetSHA || !strings.EqualFold(r.Author, p.login) || r.Body != reviewBody(run, s) {
-			continue
-		}
 		u, err := url.Parse(r.URL)
 		if err != nil || out.ID != "" {
 			return PublicationReceipt{}, ErrStale

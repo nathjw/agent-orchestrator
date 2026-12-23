@@ -33,6 +33,7 @@ type RequiredComment struct {
 
 // Only a publisher that has not attempted a write can return this error.
 var errPublicationPreflight = errors.New("review publication preflight failed")
+var errPublicationRefused = errors.New("review publication rejected")
 var errComparisonChanged = errors.New("review comparison changed since the panel read it")
 
 type PanelSubmission struct {
@@ -365,6 +366,9 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		if err := a.Review.InvalidateWorkflowComparison(ctx, run); err != nil {
 			return Result{Unknown: true, Failure: err.Error()}
 		}
+		return Result{Failure: err.Error()}
+	}
+	if !c.Reconcile && errors.Is(err, errPublicationRefused) {
 		return Result{Failure: err.Error()}
 	}
 	if !c.Reconcile && errors.Is(err, errPublicationPreflight) {
