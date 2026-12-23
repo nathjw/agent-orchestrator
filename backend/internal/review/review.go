@@ -2543,14 +2543,8 @@ func (e *Engine) projectReviewerSelection(
 			cfg = proj.Config
 		}
 	}
-	if len(cfg.Reviewers) > 0 {
-		return cfg.Reviewers[0].Harness, cfg.Reviewers[0].AgentConfig, nil
-	}
-	harness, config := cfg.DefaultWorkerReviewer()
-	if harness != "" {
-		return harness, config, nil
-	}
-	return cfg.ResolveReviewerHarness(worker.Harness), domain.AgentConfig{}, nil
+	reviewer := cfg.ResolveReviewer(worker.Harness)
+	return reviewer.Harness, reviewer.AgentConfig, nil
 }
 
 func (e *Engine) projectEnv(ctx stdctx.Context, id domain.ProjectID) (map[string]string, error) {

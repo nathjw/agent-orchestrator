@@ -1,6 +1,7 @@
 package workqueue
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/review"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 )
 
 func TestQueuePrimaryReviewer(t *testing.T) {
@@ -25,6 +27,8 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 		{"cleared preference", "clear", domain.ReviewerDeepSeek, "16ce038", true},
 		{"enabled after launch", "enable", domain.ReviewerClaudeCode, "16ce038", true},
 		{"enabled after launch with unrelated approval", "enable", domain.ReviewerCodex, "16ce038", false},
+		{"project worker approval", "worker", domain.ReviewerClaudeCode, "16ce038", true},
+		{"project worker rejects lead approval", "worker", domain.ReviewerCodex, "16ce038", false},
 		{"unchanged", "", domain.ReviewerDeepSeek, "16ce038", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,10 +37,14 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			settings := settingsFixture()
 			settings.AutoReview, settings.AutoMerge = true, true
 			settings.Reviewer.Harness = domain.ReviewerDeepSeek
-			if tc.edit == "enable" {
+			lateReview := tc.edit == "enable" || tc.edit == "worker"
+			if lateReview {
 				settings.AutoReview = false
 				settings.Reviewer.Harness = ""
 				config := domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}}
+				if tc.edit == "worker" {
+					config = domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode}}
+				}
 				if ok, err := st.UpdateProjectSettings(ctx, "p", "", config); err != nil || !ok {
 					t.Fatal(ok, err)
 				}
@@ -60,7 +68,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 				t.Fatal(err)
 			}
 			item = read(t, s, item.ID)
-			if tc.edit == "enable" {
+			if lateReview {
 				if ok, err := st.SetSessionAutoReview(ctx, lead.ID, true, now); err != nil || !ok {
 					t.Fatal(ok, err)
 				}
@@ -100,8 +108,12 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			if tc.edit == "before" || tc.edit == "after" {
 				want = domain.ReviewerCodex
 			}
-			if tc.edit == "enable" {
+			if lateReview {
 				want = domain.ReviewerClaudeCode
+			}
+			roster, err := engine.TaskReviewerSettings(ctx, lead.ID)
+			if err != nil || len(roster.Reviewers) == 0 || roster.Reviewers[0].Harness != want {
+				t.Fatalf("roster %+v err=%v, want primary %s", roster, err, want)
 			}
 			planner := autoreview.New(st, nil, autoreview.Config{Clock: func() time.Time { return now.Add(time.Hour) }})
 			plan, err := planner.Collect(ctx, lead.ID)
@@ -110,7 +122,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 				wantDecision = "already_approved"
 			}
 			if err != nil || plan.Harness != want || plan.Decision.Reason != wantDecision {
-				t.Fatalf("auto review %s %+v %v", plan.Harness, plan.Decision, err)
+				t.Errorf("auto review %s %+v %v", plan.Harness, plan.Decision, err)
 			}
 			lead, found, err := st.GetSession(ctx, lead.ID)
 			if err != nil || !found {
@@ -118,7 +130,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			}
 			task := domain.Session{SessionRecord: lead, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: pr.URL, HeadSHA: pr.HeadSHA, Number: pr.Number}}}
 			rt := SessionRuntime{Store: st, Sessions: readySessions{task: task}}
-			if tc.edit == "enable" {
+			if lateReview {
 				runs := []domain.CurrentHeadReviewRun{
 					{ID: "other", Harness: domain.ReviewerCodex, Status: domain.ReviewRunCancelled},
 					{ID: "primary", Harness: want, Status: domain.ReviewRunRunning},
@@ -142,11 +154,11 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			if status.Reason != wantReason {
 				t.Errorf("got %q, want %q", status.Reason, wantReason)
 			}
-			if tc.edit == "enable" && tc.wantReady {
-				generation := view(t, s).Queue.Generation
-				if err := rt.queueGuard(ctx, item, generation, task.PRs[0]); err != nil {
-					t.Fatalf("inherited approval failed the final merge guard: %v", err)
-				}
+			guardErr := rt.queueGuard(ctx, item, view(t, s).Queue.Generation, task.PRs[0])
+			if tc.wantReady && guardErr != nil || !tc.wantReady && !errors.Is(guardErr, prsvc.ErrPRPreconditions) {
+				t.Fatalf("final merge guard returned %v, want ready=%t", guardErr, tc.wantReady)
+			}
+			if lateReview && tc.wantReady {
 				// The inherited harness must follow later project edits without
 				// persisting a preference on the lead.
 				config := domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}
