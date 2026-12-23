@@ -2,7 +2,7 @@ import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -1128,6 +1128,16 @@ function WorkflowAgentFields({
 }: AgentChoice & { hostId: string; name: string; onChange: (value: AgentChoice) => void }) {
 	const agents = useAgentReadinessQuery(true, hostId);
 	const id = useId();
+	// The task picker reports model and effort synchronously in one event.
+	// Compose both edits before React renders the updated document.
+	const choice = useRef({ harness, model, effort });
+	useLayoutEffect(() => {
+		choice.current = { harness, model, effort };
+	}, [harness, model, effort]);
+	function updateChoice(patch: Partial<AgentChoice>) {
+		choice.current = { ...choice.current, ...patch };
+		onChange(choice.current);
+	}
 	return (
 		<div className="flex flex-wrap items-center gap-2">
 			<RequiredAgentField
@@ -1139,7 +1149,7 @@ function WorkflowAgentFields({
 				hostId={hostId}
 				agents={agents.data?.agents.filter(isLaunchableAgent)}
 				disabled={!agents.data}
-				onChange={(next) => onChange({ harness: next, model: "default", effort: "default" })}
+				onChange={(next) => updateChoice({ harness: next, model: "default", effort: "default" })}
 			/>
 			{harness && (
 				<AgentModelField
@@ -1152,9 +1162,9 @@ function WorkflowAgentFields({
 					mode=""
 					effort={effort === "default" ? "" : effort}
 					keepDefaultSelection
-					onModelChange={(next) => onChange({ harness, model: next || "default", effort: "default" })}
+					onModelChange={(next) => updateChoice({ model: next || "default", effort: "default" })}
 					onModeChange={() => {}}
-					onEffortChange={(next) => onChange({ harness, model, effort: next || "default" })}
+					onEffortChange={(next) => updateChoice({ effort: next || "default" })}
 					onPresetDefault={() => {}}
 					onValidityChange={() => {}}
 				/>
