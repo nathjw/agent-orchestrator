@@ -162,17 +162,25 @@ func (f invocation) sequence(steps []*node, path string, env Record) result {
 	return result{waits: f.waits}
 }
 
-// Keep the watch head with cached decisions and their enclosing control
-// flow. Never turn a head change into a replay of an issued effect.
+func (f invocation) openedReader(n *node) bool {
+	return f.bindOpenedReaders && n.session == "fresh" && f.event != nil && f.event.Name == "ao.prOpened" && f.event.Check.PRURL != ""
+}
+
+// Rebuild control flow on head changes. Readers can recover an earlier
+// receipt only after evaluating the inputs chosen by the new decisions.
 func (f invocation) watchHead(n *node) Subject {
-	if f.bindOpenedDecisions && f.event != nil {
-		switch n.kind {
-		case "human", "call", "if", "repeat", "parallel", "transform":
-			head, _ := f.openedHead(*f.event)
-			return head
+	if !f.bindOpenedDecisions || f.event == nil {
+		return Subject{}
+	}
+	switch n.kind {
+	case "human", "call", "if", "repeat", "parallel", "transform":
+	default:
+		if !f.openedReader(n) {
+			return Subject{}
 		}
 	}
-	return Subject{}
+	head, _ := f.openedHead(*f.event)
+	return head
 }
 
 func (f invocation) remember(path string, waits []Subject, watchHead Subject) {
@@ -226,13 +234,9 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 		}
 		// Rebuild the old wait and its cached projections, including calls
 		// and joins. A settled effect must never run again on upgrade.
-		switch n.kind {
-		case "action", "agent", "emit":
+		if n.kind == "action" || n.kind == "emit" || n.kind == "agent" && !f.openedReader(n) ||
+			n.kind == "human" && !f.bindOpenedDecisions {
 			return result{value: v, waits: unionSubjects(f.waits, waits)}
-		case "human":
-			if !f.bindOpenedDecisions {
-				return result{value: v, waits: unionSubjects(f.waits, waits)}
-			}
 		}
 		delete(s.Results, path)
 		delete(s.WaitSubjects, path)
@@ -449,7 +453,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 	}
 	if e, ok := s.Pending[path]; ok {
 		reply, received := s.Replies[e.Key]
-		timedOut := e.Deadline != 0 && s.Now >= e.Deadline && (!received || reply.Received >= e.Deadline)
+		timedOut := e.timedOut(s.Now, reply, received)
 		if !received && !timedOut {
 			f.wait(path, "awaiting_response", e.Key)
 			return waiting
@@ -527,7 +531,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 			}
 		}
 	}
-	e.Key = digest([]any{s.Run, path, n.kind, n.name, e.Attempt, e.Evidence})
+	var gateHead Subject
 	if n.kind == "human" && f.event != nil {
 		head, current := f.openedHead(*f.event)
 		if !current {
@@ -535,13 +539,17 @@ func (f invocation) external(n *node, path string, env Record) result {
 			return waiting
 		}
 		if head.Version > 0 {
+			gateHead = head
 			e.Subjects = unionSubjects(e.Subjects, []Subject{head})
-			e.Key = digest([]any{e.Key, []Subject{head}})
 		}
 	}
-	if len(f.waits) > 0 {
-		e.Subjects = unionSubjects(e.Subjects, f.waits)
-		e.Key = digest([]any{e.Key, f.waits})
+	e.Subjects = unionSubjects(e.Subjects, f.waits)
+	if f.openedReader(n) {
+		if cached, found := f.readerReceipt(n, &e); found {
+			return cached
+		}
+	} else {
+		e.Key = f.requestKey(e, gateHead)
 	}
 	f.remember(path, f.waits, f.watchHead(n))
 	if f.bindOpenedDecisions && e.Kind == "human" && hasCycle(e.Subjects) {
@@ -552,6 +560,47 @@ func (f invocation) external(n *node, path string, env Record) result {
 	}
 	f.queue = append(f.queue, candidate{effect: e, gated: n.steady, sequence: f.observed()})
 	return waiting
+}
+
+func (f invocation) requestKey(e Effect, gateHead Subject) string {
+	key := digest([]any{f.State.Run, e.Path, e.Kind, e.Name, e.Attempt, e.Evidence})
+	if gateHead.Version > 0 {
+		key = digest([]any{key, []Subject{gateHead}})
+	}
+	if len(f.waits) > 0 {
+		key = digest([]any{key, f.waits})
+	}
+	return key
+}
+
+// Reconstruct the attempt for these inputs from the receipt history.
+// Only a confirmed refusal permits the second attempt. A cache miss
+// leaves the exact request to be considered by ordinary dispatch.
+func (f invocation) readerReceipt(n *node, e *Effect) (result, bool) {
+	s := &f.State
+	delete(s.Attempts, e.Path)
+	for e.Attempt = 1; ; e.Attempt++ {
+		e.Key = f.requestKey(*e, Subject{})
+		if s.ReaderTimeouts[e.Key] {
+			return f.block(e.Path, "timeout"), true
+		}
+		reply, ok := s.Replies[e.Key]
+		if !ok {
+			return result{}, false
+		}
+		if reply.Failure != "" {
+			if !reply.Retryable || e.Attempt >= 2 {
+				return f.block(e.Path, reply.Failure), true
+			}
+			s.Attempts[e.Path] = e.Attempt
+			continue
+		}
+		if err := validateReply(n, *e, reply); err != nil {
+			return f.block(e.Path, err.Error()), true
+		}
+		f.change(e.Path, "reused", e.Key)
+		return result{value: reply.Result}, true
+	}
 }
 
 func validateReply(n *node, e Effect, r Response) error {

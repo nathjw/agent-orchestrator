@@ -498,25 +498,138 @@ func TestOpenedWaitSwitchesToOpenSibling(t *testing.T) {
 	}
 }
 
-func TestClosedOpenedWatchDrainsIssuedReader(t *testing.T) {
+const specificationGate = "Is this specification ready to use?"
+
+func openDraft(t *testing.T) (*simulation, Effect) {
+	t.Helper()
 	src := catalogue(t)
 	src[watcher] = watching(`{id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}`)
 	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	return x, x.expect(x.step(draftHead(x, "A")), "specification-writer")[0]
+}
+
+func draftHead(x *simulation, sha string) RecordedInput {
 	cycle := Revision(nil, "cycle", "run")
-	head := HeadSubject(nil, "url", "A")
-	draft := x.expect(x.step(RecordedInput{
-		Subjects: []Subject{cycle, head},
-		Facts:    []Fact{Opened(cycle, "url", "A")},
-	}), "specification-writer")[0]
-	done := facts(Subject{"task", 1, "done"}, "taskCompleted")
-	done.Subjects = append(done.Subjects, Revision(x.s.Subjects, head.Scope, "closed/A"))
-	x.expect(x.step(done))
-	if x.s.Outcome != "" || len(x.s.Pending) != 1 {
-		t.Fatal("lost the outstanding reader")
+	return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha)}}
+}
+
+func reviseDraft(t *testing.T) (*simulation, Effect) {
+	t.Helper()
+	x, draft := openDraft(t)
+	gate := x.expect(x.send(reply(draft, ref("Artifact", "original"))), specificationGate)[0]
+	return x, x.expect(x.send(x.gate(gate, "revise", "X")), "specification-writer")[0]
+}
+
+func TestClosedOpenedWatchDrainsIssuedReader(t *testing.T) {
+	for _, tc := range []string{"first", "revised", "skipped", "timeout"} {
+		t.Run(tc, func(t *testing.T) {
+			startDraft := reviseDraft
+			if tc == "first" {
+				startDraft = openDraft
+			}
+			x, draft := startDraft(t)
+			done := facts(Subject{"task", 1, "done"}, "taskCompleted")
+			if tc == "skipped" {
+				gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
+				done.Responses = []Response{x.gate(gate, "approve", "")}
+			} else {
+				done.Subjects = append(done.Subjects, Revision(x.s.Subjects, "pr/url", "closed/A"))
+			}
+			x.expect(x.step(done))
+			if x.s.Outcome != "" || len(x.s.Pending) != 1 || x.s.Pending[draft.Path].Key != draft.Key {
+				t.Fatal("lost the outstanding reader")
+			}
+			if tc == "timeout" {
+				x.expect(x.step(RecordedInput{Now: draft.Deadline}))
+			} else {
+				x.expect(x.send(reply(draft, ref("Artifact", "issued"))))
+				if x.s.Replies[draft.Key].Key != draft.Key {
+					t.Fatal("lost the reader receipt")
+				}
+			}
+			if x.s.Outcome != "success" || len(x.s.Pending) != 0 {
+				t.Fatal("reader should settle without a new gate", x.s.Outcome, len(x.s.Pending))
+			}
+		})
 	}
-	x.expect(x.send(reply(draft, ref("Artifact", "original"))))
-	if x.s.Outcome != "success" || len(x.s.Pending) != 0 {
-		t.Fatal("reader should settle without a new gate", x.s.Outcome, x.s.Pending)
+}
+
+func TestOpenedWatchRebuildsReaderInputs(t *testing.T) {
+	for _, tc := range []string{"changed", "unchanged", "in-flight", "returned-early"} {
+		t.Run(tc, func(t *testing.T) {
+			x, draft := reviseDraft(t)
+			old := reply(draft, ref("Artifact", "draft-X"))
+			if tc == "changed" || tc == "unchanged" {
+				x.expect(x.send(old), specificationGate)
+			}
+			gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
+			if gate.Inputs["candidate"].(Ref).ID != "original" {
+				t.Fatal("first draft changed")
+			}
+			if tc == "returned-early" {
+				x.expect(x.send(old))
+				if _, ok := x.s.Pending[draft.Path]; ok {
+					t.Fatal("reply stranded behind the refreshed gate")
+				}
+			}
+			if tc == "unchanged" {
+				next := x.expect(x.send(x.gate(gate, "revise", "X")), specificationGate)[0]
+				if next.Inputs["candidate"].(Ref).ID != "draft-X" {
+					t.Fatal(next.Inputs)
+				}
+				return
+			}
+			d := x.send(x.gate(gate, "revise", "Y"))
+			if tc == "in-flight" {
+				x.expect(d)
+				d = x.send(old)
+			}
+			writer := x.expect(d, "specification-writer")[0]
+			if writer.Path != draft.Path || writer.Key == draft.Key || writer.Inputs["changes"] != "Y" || writer.Inputs["previous"].(Ref).ID != "original" {
+				t.Fatal(writer)
+			}
+			next := x.expect(x.send(reply(writer, ref("Artifact", "draft-Y"))), specificationGate)[0]
+			if next.Inputs["candidate"].(Ref).ID != "draft-Y" || x.s.Replies[draft.Key].Result.(Ref).ID != "draft-X" {
+				t.Fatal("draft or history mismatch", next.Inputs)
+			}
+		})
+	}
+}
+
+func TestOpenedWatchReaderReceiptFences(t *testing.T) {
+	for _, tc := range []string{"late", "unverified", "retry"} {
+		t.Run(tc, func(t *testing.T) {
+			x, draft := reviseDraft(t)
+			gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
+			response := reply(draft, ref("Artifact", "obsolete"))
+			switch tc {
+			case "late":
+				response.Received = draft.Deadline
+			case "unverified":
+				response.Issued = nil
+			case "retry":
+				response = Response{Key: draft.Key, Failure: "not accepted", Retryable: true}
+			}
+			d := x.step(RecordedInput{Responses: []Response{response}, Now: response.Received})
+			x.expect(d)
+			if tc == "late" && len(d.Late) != 1 {
+				t.Fatal("lost late receipt")
+			}
+			d = x.send(x.gate(gate, "revise", "X"))
+			if tc == "retry" {
+				retry := x.expect(d, "specification-writer")[0]
+				if retry.Key == draft.Key || retry.Attempt != 2 {
+					t.Fatal(retry)
+				}
+				gate = x.expect(x.step(draftHead(x, "C")), specificationGate)[0]
+				x.expect(x.send(Response{Key: retry.Key, Failure: "not accepted", Retryable: true}))
+				d = x.send(x.gate(gate, "revise", "X"))
+			}
+			x.expect(d)
+			if x.s.Failures[draft.Path] == "" || len(x.s.Pending) != 0 {
+				t.Fatal("invalid receipt reused or reader reissued", x.s.Pending)
+			}
+		})
 	}
 }
 

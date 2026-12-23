@@ -58,6 +58,7 @@ type RecordedInput struct {
 	// opened waits and decision keys until the first upgraded observation.
 	PinOpenedHeads      bool
 	BindOpenedDecisions bool
+	BindOpenedReaders   bool
 	Sequence, Now       int64
 	Stop, Hold          string
 	// A policy or admission change requires newly observed settlement evidence.
@@ -109,6 +110,9 @@ type RunState struct {
 	// Only waits reconstructed from a selected opened fact can attest to
 	// its head. A different wait can contribute an unrelated PR subject.
 	OpenedBindings map[string]openedBinding `json:",omitempty"`
+	// An abandoned reader can time out without a response. Keep its key
+	// fenced if a later decision returns to the same inputs.
+	ReaderTimeouts map[string]bool `json:",omitempty"`
 	Failures       map[string]string
 	Outcome        string
 	Outputs        Record
@@ -168,6 +172,7 @@ func (s RunState) clone() RunState {
 	s.Results = maps.Clone(s.Results)
 	s.WaitSubjects = maps.Clone(s.WaitSubjects)
 	s.OpenedBindings = maps.Clone(s.OpenedBindings)
+	s.ReaderTimeouts = maps.Clone(s.ReaderTimeouts)
 	s.Failures = maps.Clone(s.Failures)
 	return s
 }
@@ -183,6 +188,7 @@ type round struct {
 	Decision
 	pinOpenedHeads      bool
 	bindOpenedDecisions bool
+	bindOpenedReaders   bool
 	plan                Plan
 	queue               []candidate
 	reserved            map[string]bool
@@ -225,17 +231,28 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 	return index
 }
 
+// WithCurrentSemantics marks new observations and continuations before
+// journaling. Replay must retain the flags stored with each input.
+func (in RecordedInput) WithCurrentSemantics() RecordedInput {
+	in.PinOpenedHeads = true
+	in.BindOpenedDecisions = true
+	in.BindOpenedReaders = true
+	return in
+}
+
 // Decide consumes recorded evidence only. Values reachable through input and
 // state are immutable. A yielded continuation uses the same sequence and clock.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
-	in.PinOpenedHeads = true
-	in.BindOpenedDecisions = true
-	return DecideRecorded(p, state, in)
+	return DecideRecorded(p, state, in.WithCurrentSemantics())
 }
 
 // DecideRecorded applies the semantics recorded for this journal entry.
 func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
-	r := round{Decision: Decision{State: state}, plan: p, budget: 64, pinOpenedHeads: in.PinOpenedHeads, bindOpenedDecisions: in.BindOpenedDecisions}
+	r := round{
+		Decision: Decision{State: state}, plan: p, budget: 64,
+		pinOpenedHeads: in.PinOpenedHeads, bindOpenedDecisions: in.BindOpenedDecisions,
+		bindOpenedReaders: in.BindOpenedReaders,
+	}
 	if in.RecheckOffer {
 		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||
 			in.Hold != "" || in.Stop != "" || !r.current(in.Subjects) || !state.Facts[in.Facts[0].Key()].HasValue {
@@ -288,6 +305,9 @@ func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 		r.wait("$", s.Hold, "")
 		return r.Decision
 	}
+	if r.bindOpenedReaders {
+		r.drainOpenedReaders()
+	}
 	// A failure can outlive its reservation. Index both after invalidation
 	// so only the current occurrence can block its enclosing invocation.
 	r.reserved = pathAncestors(s.Pending)
@@ -323,6 +343,47 @@ func DecideRecorded(p Plan, state RunState, in RecordedInput) Decision {
 		r.change("$", out.end, "")
 	}
 	return r.Decision
+}
+
+// A new decision may skip the branch that issued a reader, or pause
+// before reaching it. Settle the old reservation independently. The reply
+// stays keyed by its original inputs and is validated only if used.
+func (r *round) drainOpenedReaders() {
+	s := &r.State
+	for _, path := range keys(s.Pending) {
+		e := s.Pending[path]
+		if e.Session != "fresh" {
+			continue
+		}
+		head, current := r.openedHead(s.Facts[e.Occurrence])
+		if head.Version == 0 || current && s.OpenedBindings[path].WatchHead == head {
+			continue
+		}
+		reply, received := s.Replies[e.Key]
+		if e.timedOut(s.Now, reply, received) {
+			if received {
+				r.Late = append(r.Late, reply)
+			}
+			if s.ReaderTimeouts == nil {
+				s.ReaderTimeouts = map[string]bool{}
+			}
+			s.ReaderTimeouts[e.Key] = true
+			r.change(path, "timeout", e.Key)
+		} else if received {
+			r.change(path, "drained", e.Key)
+			if reply.Failure == "" {
+				s.Barrier = s.Sequence - 1
+				s.OfferBarrier = s.Barrier
+			}
+		} else {
+			continue
+		}
+		delete(s.Pending, path)
+	}
+}
+
+func (e Effect) timedOut(now int64, reply Response, received bool) bool {
+	return e.Deadline != 0 && now >= e.Deadline && (!received || reply.Received >= e.Deadline)
 }
 
 // Cycle signals do not need a head. Waits and decisions do, and an

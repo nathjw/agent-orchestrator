@@ -293,12 +293,11 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 		policy = o.NextPolicy
 	}
 	in := flow.RecordedInput{
-		PinOpenedHeads: true, BindOpenedDecisions: true,
 		RecheckOffer:      !r.Active,
 		RefreshSettlement: o.RefreshQueue != nil || policy != r.Policy,
 		Sequence:          s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop,
 		Subjects: o.Subjects, Facts: o.Facts, Responses: responses,
-	}
+	}.WithCurrentSemantics()
 	values := []any{}
 	for _, f := range in.Facts {
 		values = append(values, f.Value)

@@ -58,7 +58,7 @@ func (c *Coordinator) tick(ctx context.Context, id Run) error {
 		if err != nil {
 			return err
 		}
-		in := flow.RecordedInput{PinOpenedHeads: true, BindOpenedDecisions: true, Sequence: s.Sequence, Now: s.Now}
+		in := flow.RecordedInput{Sequence: s.Sequence, Now: s.Now}.WithCurrentSemantics()
 		if !r.Continuation {
 			in.Sequence++
 			in.Now = max(now, s.Now)
