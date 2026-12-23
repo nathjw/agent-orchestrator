@@ -76,7 +76,9 @@ describe("release workflow", () => {
     expect(prepare).toContain("github.repository == 'nathjw/agent-orchestrator'");
     expect(prepare).toContain("inputs.tag || github.ref_name");
     expect(prepare).toContain("if: github.event_name == 'workflow_dispatch'");
-    expect(prepare).toContain('matrix --tag "$RELEASE_TAG" --targets all');
+    expect(prepare).toMatch(/skip_macos:\s+(?:description: [^\n]+\s+)?type: boolean\s+default: false/);
+    expect(prepare).toContain("RELEASE_TARGETS: ${{ inputs.skip_macos && 'no-macos' || 'all' }}");
+    expect(prepare).toContain('matrix --tag "$RELEASE_TAG" --targets "$RELEASE_TARGETS"');
     expect(prepare).toContain('-f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"');
     expect(build).toContain("needs: prepare");
     expect(build).toContain("python -m unittest discover");
@@ -93,9 +95,9 @@ describe("release workflow", () => {
     expect(publish).not.toContain("gh release download");
     expect(publish).toContain("needs: build");
     expect(publish).toContain("ref: refs/heads/main");
-    expect(publish).toContain('--targets all');
-    expect(publish).toContain('scripts/release.py upload "${args[@]}"');
-    expect(publish).toContain('scripts/release.py publish "${args[@]}"');
+    const commands = publish.replace(/\s+/g, " ");
+    expect(commands).toContain('--targets "$RELEASE_TARGETS") python scripts/release.py upload "${args[@]}"');
+    expect(commands).toContain('--targets "$RELEASE_TARGETS") python scripts/release.py publish "${args[@]}"');
   });
 
   it("checks shared archive sizes and hashes with Node crypto", async () => {

@@ -1,4 +1,7 @@
-# Project workflows and increment 07 handoff
+# Project workflows and opt-in verification
+
+See [Pilot 01](pilot.md) for the built-in Implementation scenario, isolated
+daemon restart and provider checklist. The default switch remains deferred.
 
 ## Launch and inspect
 
@@ -248,7 +251,7 @@ that each required finding enters the feedback barrier.
 Keep simulated and provider-backed results separate.
 
 
-## Before switching defaults in 07
+## Remaining verification before any default change
 
 The Electron journey uses a fixture server. The reader tests use real
 SQLite, a local HTTP double, disposable Git and controlled session

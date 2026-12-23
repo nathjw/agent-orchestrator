@@ -72,11 +72,12 @@ func TestImplementationCompletionAdmission(t *testing.T) {
 			} else {
 				calls := 0
 				a.Sessions = completionReceiver{calls: &calls, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+				h.candidates(a, "merged")
+				c := h.claim("ao.requestCompletion")
+				// Work arriving after selection must still veto lifecycle admission.
 				svc := coordination.New(coordination.Deps{Store: h.Store})
 				w, err := svc.TrackQueueInput(h.ctx, "outstanding", h.id.Root, "pending")
 				must(t, err)
-				h.candidates(a, "merged")
-				c := h.claim("ao.requestCompletion")
 				res := a.Execute(h.ctx, c)
 				must(t, h.finish(h.ctx, c, res))
 				if !res.NotAccepted || len(h.view().Commands) != 0 {

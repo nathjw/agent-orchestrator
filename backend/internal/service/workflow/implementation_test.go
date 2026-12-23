@@ -647,7 +647,10 @@ func TestImplementationDurableSCM(t *testing.T) {
 type nativeLauncher struct {
 	core.Launcher
 	launches int
+	alive    bool
 }
+
+func (l *nativeLauncher) Alive(context.Context, string, string) (bool, error) { return l.alive, nil }
 
 func (*nativeLauncher) InterfaceMode(domain.ReviewerHarness) domain.ReviewerInterfaceMode {
 	return domain.ReviewerInterfaceTUI
