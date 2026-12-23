@@ -40,8 +40,8 @@ func (c *compiler) declareReaders(s *schemas, id string) {
 		}
 		ports := s.fields(path+".inputs", r.Inputs, 0)
 		for _, k := range keys(ports) {
-			if !readerSafe(ports[k], true) {
-				s.fail(path+".inputs."+k, "use data, artifacts, Head or Snapshot only")
+			if !modelSafe(ports[k]) {
+				s.fail(path+".inputs."+k, "use data or artifacts only")
 			}
 		}
 		r.output = s.resolve(path+".returns", r.Result, 0)

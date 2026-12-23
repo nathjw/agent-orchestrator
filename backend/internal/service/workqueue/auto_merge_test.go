@@ -390,3 +390,44 @@ func TestAutoMergeAllowsOnlyProviderConfirmedSettledAbsenceOfChecks(t *testing.T
 		})
 	}
 }
+
+type unstackedPR struct{ ports.SCMStacker }
+
+func (unstackedPR) PullRequestStack(context.Context, ports.SCMPRRef) (ports.SCMStack, bool, error) {
+	return ports.SCMStack{}, false, nil
+}
+
+func TestImplementationMergeOneProviderBase(t *testing.T) {
+	base := strings.Repeat("b", 40)
+	for _, tc := range []struct {
+		name, approved, fresh string
+		merge                 bool
+	}{
+		{"same", base, base, true}, {"retarget", base, strings.Repeat("c", 40), false}, {"missing", base, "", false}, {"native", "", strings.Repeat("c", 40), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, st, sessions, scm := autoMergeFixture(t)
+			sessions.task.StatusReadiness = "ready"
+			st.reviews[0].WorkflowBaseSHA = tc.approved
+			st.runtimeStore = &directMergeStore{}
+			url := st.reviews[0].PRURL
+			pr := st.prs[url]
+			pr.BaseSHA = base
+			st.prs[url] = pr
+			scm.adjust = func(o *ports.SCMObservation) { o.PR.BaseSHA = tc.fresh }
+			r.FeedbackReady = func(context.Context, domain.SessionID, string) (bool, error) { return true, nil }
+			r.Merger = prsvc.NewActionService(prsvc.ActionDeps{Store: st, Reader: scm, Merger: scm, Stacker: unstackedPR{}})
+			d, err := r.Delivery(t.Context(), st.item)
+			if err != nil || !d.Readiness.OK() {
+				t.Fatal(d, err)
+			}
+			check := d.Targets[0].Eligibility
+			check.PRURL, check.HeadSHA = url, pr.HeadSHA
+			svc := TaskMergeService{Runtime: r}
+			err = svc.MergeOne(t.Context(), st.item, 7, check, func(context.Context) error { return nil })
+			if scm.reads != 1 || (err == nil) != tc.merge || (scm.merges == 1) != tc.merge || !tc.merge && !errors.Is(err, ErrMergeNotSubmitted) {
+				t.Fatalf("reads %d, merges %d, error %v", scm.reads, scm.merges, err)
+			}
+		})
+	}
+}

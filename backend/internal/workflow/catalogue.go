@@ -99,7 +99,6 @@ func Presets() []Preset {
 	return out
 }
 func (p Plan) Role(name string) Role { return p.snapshot.Registry.Roles[name] }
-func (p Plan) NeedsSource() bool     { return p.needsSource }
 func (p Plan) Planning() bool {
 	return p.root != nil && p.root.signals["planAccepted"] != nil && p.root.signals["planAccepted"].kind == "Acceptance"
 }
@@ -149,40 +148,11 @@ func (p Plan) describe() Preview {
 		}
 	}
 	visit(p.root, 1, false)
-	for _, entry := range []struct {
-		label string
-		scope SourceSelection
-	}{
-		{"Design", p.source.design}, {"Review", p.source.review},
-	} {
-		s := entry.scope
-		if len(s.Required) == 0 && (entry.label == "Design" && p.NeedsSource() || entry.label == "Review" && slices.Contains(v.Actions, "ao.submitReview")) {
-			scope := "all tracked files"
-			if entry.label == "Review" {
-				scope = "changed files present at the PR head"
-			}
-			v.Bindings = append(v.Bindings, entry.label+" source · "+scope+" within host limits. Set sourceScope to restrict access.")
-		}
-		if len(s.Required) > 0 {
-			repo := s.Repository
-			if repo == "" {
-				repo = "single repository"
-				if entry.label == "Review" {
-					repo = "PR repository"
-				}
-			}
-			line := entry.label + " source · " + repo + " · required " + strings.Join(s.Required, ", ")
-			if len(s.Optional) > 0 {
-				line += " · optional " + strings.Join(s.Optional, ", ")
-			}
-			v.Bindings = append(v.Bindings, line)
-		}
-	}
 	return v
 }
 func (p Plan) Readers() []Preset { return p.describe().Readers }
 func (p Plan) binding() string {
-	if _, err := Start(p, "preview", Record{"prompt": "brief", "files": []any{}}, Record{"assign": true, "source": Ref{Kind: "Snapshot", ID: "preview"}}, 0); err != nil {
+	if _, err := Start(p, "preview", Record{"prompt": "brief", "files": []any{}}, Record{"assign": true}, 0); err != nil {
 		return ""
 	}
 	if _, err := p.ImplementationRoute(); err == nil && !p.Planning() {
@@ -292,10 +262,6 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				child := "ao.output@1"
 				inner, _ := Import(def.Source)
 				inner.Fields["id"] = child
-				if scope, ok := inner.Fields["sourceScope"]; ok {
-					wrapper.Fields["sourceScope"] = scope
-					delete(inner.Fields, "sourceScope")
-				}
 				sources[child] = inner.Canonical()
 				var port string
 				for _, k := range keys(first.root.outputs) {
@@ -395,9 +361,10 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 }
 
 type ReviewerSelection struct {
-	Worker    string                  `json:"worker,omitempty"`
-	Reviewers []domain.ReviewerConfig `json:"reviewers,omitempty"`
-	Override  *domain.ReviewerConfig  `json:"-"`
+	AutoReview *bool                   `json:"autoReview,omitempty"`
+	Worker     string                  `json:"worker,omitempty"`
+	Reviewers  []domain.ReviewerConfig `json:"reviewers,omitempty"`
+	Override   *domain.ReviewerConfig  `json:"-"`
 }
 type Selection struct {
 	Review                              *ReviewerSelection
@@ -473,6 +440,27 @@ type NodeContract struct {
 	Kind   string            `json:"kind"`
 	Inputs map[string]string `json:"inputs,omitempty"`
 	Result string            `json:"result"`
+}
+
+// RecordContracts exposes ordinary field types for editor projections.
+func RecordContracts() map[string]map[string]string {
+	records := map[string]map[string]string{}
+	for name, raw := range projectRegistry().Types {
+		fields, ok := raw.(Record)
+		if !ok {
+			continue
+		}
+		ports := map[string]string{}
+		for k, v := range fields {
+			if t, ok := v.(string); ok {
+				ports[k] = t
+			} else {
+				ports[k] = canonical(v)
+			}
+		}
+		records[name] = ports
+	}
+	return records
 }
 
 func Contracts() []NodeContract {

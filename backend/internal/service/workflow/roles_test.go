@@ -101,7 +101,7 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	docs := architectureDocs(t)
 	var requested, recovery, writer atomic.Int32
 	testReaders(t, func(system string, data assignment) string {
-		if len(data.Source) != 0 || len(data.Files) != 1 {
+		if len(data.Files) != 1 {
 			t.Error("unexpected context", data)
 		}
 		var id string
@@ -170,16 +170,16 @@ func performancePanel(t *testing.T) map[string]string {
     model: performance-model
     effort: default
     instructions: Check the diff for performance regressions.
-    inputs: {head: Head, diff: Artifact}
+    inputs: {pr: PullRequest}
     returns: ReviewResult
 steps:
   - id: prepared
-    transform: {target: $in.head, patch: $in.diff}`,
+    transform: {target: $in.pr}`,
 		"    join: all", `      - id: performance
         agent: performance-reviewer
         session: fresh
         prompt: Check for quadratic work.
-        with: {head: $prepared.target, diff: $prepared.patch}
+        with: {pr: $prepared.target}
         returns: ReviewResult
     join: all`).Replace(sources[panel])
 	return sources
@@ -189,11 +189,11 @@ func TestPerformancePanelAuthority(t *testing.T) {
 	const caller = "team.implementation@1"
 	const panel = "team.review-panel@1"
 	for _, tc := range []struct{ id, from, to string }{
-		{caller, "diff: $pass.diff", "diff: $in.plan"},
+		{caller, "pr: $pr", "pr: $in.plan"},
 		{caller, ", performance-reviewer", ""},
 		{caller, "performance-reviewer", "rogue"},
-		{panel, "patch: $in.diff", "patch: $in.spec"},
-		{panel, "diff: $prepared.patch", "diff: $in.spec"},
+		{panel, "target: $in.pr", "target: $in.spec"},
+		{panel, "pr: $prepared.target", "pr: $in.spec"},
 		{panel, "agent: performance-reviewer", "agent: general-reviewer"},
 	} {
 		src := performancePanel(t)

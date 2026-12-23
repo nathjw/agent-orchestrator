@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
@@ -52,8 +53,9 @@ type Observation struct {
 	NextPolicy        int64
 }
 type Coordinator struct {
-	Agents    AgentLauncher
-	Reviewers func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)
+	Agents         AgentLauncher
+	ReviewProvider *github.Provider
+	Reviewers      func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)
 	// A local reader still owns its result while the adapter is running.
 	// After restart the durable lease and authenticated lookup take over.
 	readers sync.Map
@@ -192,16 +194,11 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 			return err
 		}
 		if l.Live {
-			if l.Plan.NeedsSource() {
-				if err = q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: string(l.Root), RunID: l.ID}); err != nil {
-					return err
-				}
-			}
 			if err = q.PinWorkflowInputs(ctx, gen.PinWorkflowInputsParams{Root: string(l.Root), RunID: l.ID}); err != nil {
 				return err
 			}
 		}
-		if len(s.Preparation) > 0 || prior != "" && l.Plan.NeedsSource() {
+		if len(s.Preparation) > 0 {
 			if err = q.InheritWorkflowPins(ctx, gen.InheritWorkflowPinsParams{NextRun: r.ID, PreviousRun: prior}); err != nil {
 				return err
 			}
@@ -299,7 +296,7 @@ func (c *Coordinator) observe(ctx context.Context, q *gen.Queries, r gen.Workflo
 		RefreshSettlement: o.RefreshQueue != nil || policy != r.Policy,
 		Sequence:          s.Sequence + 1, Now: max(s.Now, c.now()), Hold: o.Hold, Stop: o.Stop,
 		Subjects: o.Subjects, Facts: o.Facts, Responses: responses,
-	}.WithCurrentSemantics()
+	}
 	values := []any{}
 	for _, f := range in.Facts {
 		values = append(values, f.Value)
@@ -332,7 +329,7 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 			in.UnsentReaders[e.Key] = true
 		}
 	}
-	d := flow.DecideRecorded(p, s, in)
+	d := flow.Decide(p, s, in)
 	next := d.State
 	if next.Sequence != in.Sequence && in.Stop == "" {
 		return fmt.Errorf("invalid observation: %v", d.Waits)

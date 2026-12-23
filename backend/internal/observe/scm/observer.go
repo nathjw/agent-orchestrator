@@ -777,7 +777,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 				lifecycleCtx, cancel = context.WithTimeout(ctx, o.lifecycleTimeout)
 			}
 			if !pr.Closed && !pr.Merged && local.URL == "" {
-				f := workflow.Opened(workflow.Revision(nil, "cycle", string(subj.session.ID)), pr.URL, pr.HeadSHA)
+				f := workflow.Opened(workflow.Revision(nil, "cycle", string(subj.session.ID)), pr.URL, pr.HeadSHA, pr.BaseSHA)
 				shadow.Compare(f, "opened", f.Check)
 			}
 			err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared)

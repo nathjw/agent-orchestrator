@@ -18,17 +18,21 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type sourceWorkspace struct {
+type reviewWorkspace struct {
 	root       string
 	base, head map[string]string
 	provider   *github.Provider
 	moved      atomic.Bool
 	conflict   atomic.Bool
+	posts      atomic.Int32
+	body       atomic.Value
 }
 
 func sourceGit(t *testing.T, dir string, args ...string) string {
@@ -40,10 +44,10 @@ func sourceGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func sourceFixture(h *harness) *sourceWorkspace {
+func workspaceFixture(h *harness) *reviewWorkspace {
 	t := h.T
 	project := domain.ProjectRecord{ID: "project", Path: t.TempDir(), Kind: domain.ProjectKindWorkspace, RegisteredAt: h.now}
-	w := &sourceWorkspace{root: filepath.Join(t.TempDir(), "task"), base: map[string]string{}, head: map[string]string{}}
+	w := &reviewWorkspace{root: filepath.Join(t.TempDir(), "task"), base: map[string]string{}, head: map[string]string{}}
 	var children []domain.WorkspaceRepoRecord
 	for _, name := range []string{domain.RootWorkspaceRepoName, "alpha", "beta"} {
 		dir, wt := project.Path, w.root
@@ -64,8 +68,8 @@ func sourceFixture(h *harness) *sourceWorkspace {
 			write("huge", strings.Repeat("x", maxContext+1))
 			write("binary", "a\x00b")
 			must(t, os.Symlink("secret", filepath.Join(dir, "link")))
-			for i := range 4 {
-				write(fmt.Sprint("part", i), strings.Repeat("a", maxSourceFile))
+			for i := range 100 {
+				write(fmt.Sprint("part", i), "tracked")
 			}
 		}
 		git("add", ".")
@@ -77,9 +81,13 @@ func sourceFixture(h *harness) *sourceWorkspace {
 			w.base[name] = git("rev-parse", "HEAD")
 		}
 		write("file", "new-"+name+"\n")
+		if name == "alpha" {
+			write("huge", strings.Repeat("b", maxContext+10))
+			git("rm", "binary")
+		}
 		git("commit", "-qam", "head")
 		w.head[name] = git("rev-parse", "HEAD")
-		git("worktree", "add", "-q", "--detach", wt, "HEAD")
+		git("worktree", "add", "-q", "-b", "task", wt, "HEAD")
 		must(t, h.Store.UpsertSessionWorktree(h.ctx, domain.SessionWorktreeRecord{SessionID: h.id.Root, RepoName: name, WorktreePath: wt, Branch: "task"}))
 	}
 	must(t, h.Store.UpsertWorkspaceProject(h.ctx, project, children))
@@ -91,6 +99,19 @@ func sourceFixture(h *harness) *sourceWorkspace {
 			return
 		}
 		switch r.URL.Path {
+		case "/repos/org/alpha/pulls/1/reviews":
+			var posted map[string]any
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&posted))
+			assert.Equal(t, w.head["alpha"], posted["commit_id"])
+			assert.Equal(t, "COMMENT", posted["event"])
+			w.body.Store(posted["body"])
+			w.posts.Add(1)
+			fmt.Fprint(rw, `{"id":42}`)
+			return
+		case "/graphql":
+			fmt.Fprintf(rw, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"pageInfo":{"hasPreviousPage":false},"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"https://github.com/org/alpha/pull/1#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`, w.body.Load(), w.head["alpha"])
+			return
 		case "/repos/org/alpha", "/repos/former/alpha":
 			id := 42
 			if r.URL.Path == "/repos/former/alpha" && w.conflict.Load() {
@@ -120,12 +141,9 @@ func sourceFixture(h *harness) *sourceWorkspace {
 	return w
 }
 
-func scopedPlan(t *testing.T, scope string) flow.Plan {
+func workspacePlan(t *testing.T) flow.Plan {
 	const id = "team.implementation@1"
 	src := panelSources(t)
-	if scope != "" {
-		src[id] += "\nsourceScope:\n" + scope + "\n"
-	}
 	reg := flow.SimulationRegistry()
 	for _, name := range panelPlan(t, reg).PanelRoles() {
 		r := reg.Roles[name]
@@ -137,9 +155,9 @@ func scopedPlan(t *testing.T, scope string) flow.Plan {
 	return p
 }
 
-func TestScopedWorkspaceReview(t *testing.T) {
+func TestSharedWorkspaceReview(t *testing.T) {
 	h := fixture(t, implementation, false)
-	w := sourceFixture(h)
+	w := workspaceFixture(h)
 	// The workspace keeps its pre-transfer URL, but the claimed PR has
 	// already been canonicalised by GitHub.
 	project, _, err := h.Store.GetProject(h.ctx, "project")
@@ -155,7 +173,7 @@ func TestScopedWorkspaceReview(t *testing.T) {
 	w.conflict.Store(true)
 	probe := bindPanel(h, nil)
 	probe.repositories = github.NewRepoResolver(w.provider)
-	_, err = probe.repository(h.ctx, "", "org/alpha")
+	_, err = probe.repository(h.ctx, "org/alpha")
 	require.ErrorContains(t, err, "does not match")
 	w.conflict.Store(false)
 	var calls atomic.Int32
@@ -163,32 +181,29 @@ func TestScopedWorkspaceReview(t *testing.T) {
 		calls.Add(1)
 		raw, _ := json.Marshal(data)
 		role, _, _ := strings.Cut(prompt, "\n")
-		for marker, allowed := range map[string]string{"private-alpha": "security-reviewer", "original brief": "context-reviewer", "authorised attachment": "context-reviewer", "approved spec": "spec-reviewer"} {
+		for marker, allowed := range map[string]string{"original brief": "context-reviewer", "authorised attachment": "context-reviewer", "approved spec": "spec-reviewer"} {
 			assert.Equal(t, allowed == role, strings.Contains(string(raw), marker), "%s received wrong evidence for %s", role, marker)
 		}
-		assert.Contains(t, string(raw), "+new-alpha")
-		assert.Contains(t, string(raw), "-old-alpha")
+		assert.NotContains(t, string(raw), "+new-alpha")
+		assert.NotContains(t, string(raw), "-old-alpha")
 		assert.Contains(t, string(raw), w.head["alpha"])
 		assert.Contains(t, string(raw), w.base["alpha"])
 		for _, bad := range []string{"beta", "__root__", "not granted", "untracked", "local edit"} {
 			assert.NotContains(t, string(raw), bad)
 		}
+		assert.Contains(t, prompt, "shared checkout")
 		if role == "security-reviewer" {
-			assert.Equal(t, map[string]string{"file": "new-alpha\n", "policy": "private-alpha"}, data.Source)
-			assert.Equal(t, "alpha", data.Evidence.Repository)
-			assert.Contains(t, data.Evidence.Omitted["huge"], "byte limit")
-		} else {
-			assert.Nil(t, data.Evidence)
-			assert.Nil(t, data.Source)
+			assert.Contains(t, prompt, "related source")
 		}
+		assert.Equal(t, "org/alpha", data.Inputs["pr"].(flow.Record)["repository"])
 		return `{"approved":true,"summary":"checked","requiredChanges":[],"suggestions":[]}`
 	})
-	a, pr := reserveScopedPanel(h, w)
+	a, pr := reserveWorkspacePanel(h, w)
 	// A changed provider head must refuse a reader even before the
 	// background SCM observation has caught up.
 	w.moved.Store(true)
 	for _, e := range h.view().State.Pending {
-		err := a.Panel.checkReader(h.ctx, domain.ReviewRun{PRURL: pr.URL, TargetSHA: pr.HeadSHA}, e)
+		err := a.Panel.checkAgent(h.ctx, domain.ReviewRun{PRURL: pr.URL, TargetSHA: pr.HeadSHA}, e)
 		require.ErrorContains(t, err, "target changed")
 	}
 	w.moved.Store(false)
@@ -196,33 +211,83 @@ func TestScopedWorkspaceReview(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("local edit"), 0600))
 	must(t, os.WriteFile(filepath.Join(dir, "scratch"), []byte("untracked"), 0600))
 	h.restart()
-	a = bindScopedPanel(h, w)
-	// Remove the checkout altogether. Pending readers must need only pins.
-	must(t, os.Rename(dir, dir+"-unavailable"))
+	a = bindWorkspacePanel(h, w)
+	h.Reviewers = a.Review.TaskReviewerSettings
+	h.ReviewProvider = w.provider
+	h.Store.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		return flow.TaskAgentSettings{}, nil
+	})
 	for range 4 {
 		h.dispatch(a)
 	}
 	require.Equal(t, int32(4), calls.Load())
+	sessions, turns := map[string]bool{}, map[string]bool{}
+	must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+		cmds, err := q.WorkflowTimeline(h.ctx, h.id.ID)
+		if err != nil {
+			return err
+		}
+		for _, cmd := range cmds {
+			if cmd.AgentRequest == "" {
+				continue
+			}
+			work, err := q.GetCoordinationWork(h.ctx, cmd.AgentRequest)
+			if err != nil {
+				return err
+			}
+			child, err := q.GetSession(h.ctx, domain.SessionID(work.TargetSessionID))
+			if err != nil {
+				return err
+			}
+			assert.Equal(t, w.root, child.WorkspacePath)
+			assert.True(t, work.WakeSuppressed)
+			assert.NotEmpty(t, cmd.ResultTurn)
+			sessions[work.TargetSessionID], turns[cmd.ResultTurn] = true, true
+		}
+		return nil
+	}))
+	require.Len(t, sessions, 4)
+	require.Len(t, turns, 4)
+	require.Equal(t, "task", sourceGit(t, dir, "branch", "--show-current"))
+	contents, err := os.ReadFile(filepath.Join(dir, "policy"))
+	must(t, err)
+	require.Equal(t, "local edit", string(contents))
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
 	w.moved.Store(true)
 	claim := h.claim("ao.submitReview")
+	b, err := a.check(h.ctx, claim)
+	must(t, err)
+	pass, rows, err := a.reports(h.ctx, claim, b)
+	must(t, err)
+	require.Len(t, rows, 4)
+	impostor := claim
+	impostor.Effect.Occurrence = "another pass at identical commits"
+	_, _, err = a.reports(h.ctx, impostor, b)
+	require.ErrorIs(t, err, ErrStale)
+	impostor = claim
+	impostor.Effect.Inputs = flow.Record{"pr": flow.Record{"url": pr.URL, "head": pr.HeadSHA, "base": pr.BaseSHA, "repository": "org/beta"}}
+	_, _, err = a.reports(h.ctx, impostor, b)
+	require.ErrorIs(t, err, ErrStale)
+	delete(b.state.Replies, strings.TrimPrefix(pass.ID, "workflow-"))
+	_, _, err = a.reports(h.ctx, claim, b)
+	require.ErrorIs(t, err, ErrStale)
 	out := a.Execute(h.ctx, claim)
 	require.Contains(t, out.Failure, "target changed")
 }
 
-func bindScopedPanel(h *harness, w *sourceWorkspace) *Implementation {
+func bindWorkspacePanel(h *harness, w *reviewWorkspace) *Implementation {
 	h.Helper()
 	a := bindPanel(h, nil)
 	must(h.T, (&Host{GitHub: w.provider, Review: a.Review}).bindReview(h.ctx, a))
 	return a
 }
 
-func reserveScopedPanel(h *harness, w *sourceWorkspace) (*Implementation, domain.PullRequest) {
+func reserveWorkspacePanel(h *harness, w *reviewWorkspace) (*Implementation, domain.PullRequest) {
 	h.Helper()
 	t := h.T
 	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "owner")
-	p, err := bindTestAgents(scopedPlan(t, "  review: {required: [file, policy], optional: [huge]}"))
+	p, err := bindTestAgents(workspacePlan(t))
 	must(t, err)
 	h.launch.Plan = p
 	spec, file := h.pin("approved spec"), h.pin("authorised attachment")
@@ -231,7 +296,7 @@ func reserveScopedPanel(h *harness, w *sourceWorkspace) (*Implementation, domain
 	h.now = h.now.Add(2 * time.Minute)
 	_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
 	must(t, err)
-	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"], ReviewObservedAt: h.now, UpdatedAt: h.now}
+	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"], BaseSHA: w.base["alpha"], ReviewObservedAt: h.now, UpdatedAt: h.now}
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	a := bindPanel(h, nil)
 	roster, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
@@ -241,7 +306,7 @@ func reserveScopedPanel(h *harness, w *sourceWorkspace) (*Implementation, domain
 	}
 	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, roster)
 	must(t, err)
-	a = bindScopedPanel(h, w)
+	a = bindWorkspacePanel(h, w)
 	snap, err := a.Auto.Collect(h.ctx, h.id.Root)
 	must(t, err)
 	facts := snap.ReviewEvidence(nil, true)
@@ -253,11 +318,46 @@ func reserveScopedPanel(h *harness, w *sourceWorkspace) (*Implementation, domain
 	return a, pr
 }
 
+func TestSharedWorkspacePublication(t *testing.T) {
+	h := fixture(t, implementation, false)
+	w := workspaceFixture(h)
+	a, pr := reserveWorkspacePanel(h, w)
+	testReaders(t, func(string, assignment) string {
+		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+	})
+	for range 4 {
+		h.dispatch(a)
+	}
+	reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+		if run.PRURL != pr.URL || run.TargetSHA != pr.HeadSHA || run.WorkflowBaseSHA != pr.BaseSHA || id != "42" {
+			return ErrStale
+		}
+		return nil
+	})(a.Review)
+	claim := h.claim("ao.submitReview")
+	result := a.Execute(h.ctx, claim)
+	require.Empty(t, result.Failure)
+	require.False(t, result.Unknown)
+	// Stop after provider acceptance and before the command receipt.
+	h.restart()
+	h.now = h.now.Add(lease + time.Second)
+	a = bindWorkspacePanel(h, w)
+	h.dispatch(a)
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, domain.VerdictApproved, runs[0].Verdict)
+	require.Equal(t, "42", runs[0].GithubReviewID)
+	require.Equal(t, int32(1), w.posts.Load())
+	require.Empty(t, h.view().Commands)
+}
+
 func TestWorkflowPanelAgentRecovery(t *testing.T) {
-	for _, scenario := range []string{"closed", "new-head", "review-off", "ended-pass", "accepted"} {
+	for _, scenario := range []string{"closed", "new-head", "new-base", "resolver retry", "roster", "review-off", "ended-pass", "accepted"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := fixture(t, implementation, false)
-			a, pr := reserveScopedPanel(h, sourceFixture(h))
+			w := workspaceFixture(h)
+			a, pr := reserveWorkspacePanel(h, w)
 			c, ok, err := h.claimOne()
 			must(t, err)
 			require.True(t, ok)
@@ -292,6 +392,24 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 			}
 			h.restart()
 			switch scenario {
+			case "resolver retry":
+				h.ReviewProvider = w.provider
+				h.Reviewers = bindPanel(h, nil).Review.TaskReviewerSettings
+				failed := false
+				h.Store.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+					if !failed {
+						failed = true
+						return flow.TaskAgentSettings{}, fmt.Errorf("temporary account lookup failure")
+					}
+					return flow.TaskAgentSettings{}, nil
+				})
+			case "roster":
+				h.ReviewProvider = w.provider
+				h.Reviewers = func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error) {
+					roster := a.Panel.Roster
+					roster.Reviewers = roster.Reviewers[:1]
+					return roster, nil
+				}
 			case "review-off":
 				_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
 				must(t, err)
@@ -302,6 +420,8 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 			default:
 				if scenario == "new-head" {
 					pr.HeadSHA = strings.Repeat("b", 40)
+				} else if scenario == "new-base" {
+					pr.BaseSHA = strings.Repeat("a", 40)
 				} else {
 					pr.Closed = true
 				}
@@ -312,7 +432,15 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 			svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent, Spawner: agents, Messenger: agents})
 			must(t, svc.Process(h.ctx, id))
 			got := work()
-			if scenario == "accepted" {
+			if scenario == "resolver retry" {
+				require.Equal(t, "pending", got.Phase)
+				require.Empty(t, got.TargetSessionID)
+				must(t, svc.Process(h.ctx, id))
+				got = work()
+				require.Equal(t, "running", got.Phase)
+				require.NotEmpty(t, got.TargetSessionID)
+				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), got.TargetTurnID)
+			} else if scenario == "accepted" {
 				require.Equal(t, "running", got.Phase)
 				require.Equal(t, before.TargetSessionID, got.TargetSessionID)
 				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), got.TargetTurnID)
@@ -327,127 +455,27 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 	}
 }
 
-func TestWorkspaceSourceBoundaries(t *testing.T) {
-	h := fixture(t, implementation, false)
-	w := sourceFixture(h)
-	a := bindPanel(h, nil)
-	_, err := a.designSource(h.ctx)
-	require.ErrorContains(t, err, "sourceScope.design.repository")
-	_, err = a.repository(h.ctx, "alpha", "org/beta")
-	require.ErrorContains(t, err, "does not match")
-	_, err = a.repository(h.ctx, "", "org/missing")
-	require.ErrorContains(t, err, "does not match")
-	dir := filepath.Join(w.root, "alpha")
-	must(t, os.WriteFile(filepath.Join(dir, "file"), []byte("local edit"), 0600))
-	must(t, os.WriteFile(filepath.Join(dir, "untracked"), []byte("private"), 0600))
-	a.Plan = scopedPlan(t, "  design: {repository: alpha, required: [file], optional: [part0, part1, part2, part3, untracked]}")
-	pin, err := a.designSource(h.ctx)
-	must(t, err)
-	var data sourceBundle
-	must(t, json.Unmarshal(pin.Content, &data))
-	require.Equal(t, w.head["alpha"], data.Commit)
-	require.Equal(t, "new-alpha\n", data.Files["file"])
-	require.Len(t, data.Files, 4)
-	require.Contains(t, data.Omitted["part3"], "budget")
-	require.Contains(t, data.Omitted["untracked"], "missing")
-	repo, err := a.repository(h.ctx, "alpha", "org/alpha")
-	must(t, err)
-	for _, name := range []string{"../beta/file", "/etc/passwd", ".git/config", ":(glob)*", "link", "link/secret", "module", "module/file", "untracked", "binary", "huge"} {
-		_, err = a.selectSource(h.ctx, repo, flow.SourceSelection{Required: []string{name}}, "key", w.head["alpha"], "", Pin{})
-		require.ErrorContains(t, err, "required source", name)
-	}
-	root, err := a.repository(h.ctx, "__root__", "")
-	must(t, err)
-	_, err = root.file(h.ctx, w.head["__root__"], "alpha/file")
-	require.ErrorContains(t, err, "boundary")
-	pub := publicationTarget{w.provider, "owner", a}
-	_, _, _, err = pub.comparison(h.ctx, "missing", ports.SCMPRRef{Repo: ports.SCMRepo{Repo: "org/alpha"}, ReviewTargetSHA: w.head["beta"]}, w.base["alpha"])
-	require.ErrorContains(t, err, "requires local commits")
-	a.Plan = scopedPlan(t, "  review: {required: [untracked]}")
-	_, err = pub.materials(h.ctx, "missing", flow.Check{PRURL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"]})
-	require.ErrorContains(t, err, "required source")
-	must(t, h.Store.UpsertSessionWorktree(h.ctx, domain.SessionWorktreeRecord{SessionID: h.id.Root, RepoName: "alpha", WorktreePath: filepath.Join(w.root, "beta")}))
-	_, err = a.repository(h.ctx, "", "org/alpha")
-	require.ErrorContains(t, err, "mismatched")
-	must(t, h.Store.DeleteSessionWorktrees(h.ctx, h.id.Root))
-	_, err = a.repository(h.ctx, "", "org/alpha")
-	require.ErrorContains(t, err, "missing session worktree")
-	project, _, err := h.Store.GetProject(h.ctx, "project")
-	must(t, err)
-	_, err = h.Store.AddWorkspaceRepo(h.ctx, project.Path, domain.WorkspaceRepoRecord{ProjectID: "project", Name: "duplicate", RelativePath: "duplicate", RepoOriginURL: "https://github.com/ORG/alpha", RegisteredAt: h.now})
-	must(t, err)
-	_, err = a.repository(h.ctx, "", "org/alpha")
-	require.ErrorContains(t, err, "ambiguous")
-}
-
 func TestConcurrentWorkspaceComparisons(t *testing.T) {
 	h := fixture(t, implementation, false)
-	w := sourceFixture(h)
+	w := workspaceFixture(h)
 	pub := publicationTarget{w.provider, "owner", bindPanel(h, nil)}
 	type result struct {
-		m    Materials
+		m    flow.Record
 		name string
 		err  error
 	}
 	results := make(chan result, 2)
 	for _, name := range []string{"alpha", "beta"} {
 		go func() {
-			m, err := pub.materials(h.ctx, name, flow.Check{PRURL: "https://github.com/org/" + name + "/pull/1", HeadSHA: w.head[name]})
+			m, err := pub.comparison(h.ctx, flow.Check{PRURL: "https://github.com/org/" + name + "/pull/1", HeadSHA: w.head[name]})
 			results <- result{m, name, err}
 		}()
 	}
 	for range 2 {
 		r := <-results
 		must(t, r.err)
-		require.Contains(t, string(r.m.Diff.Content), "+new-"+r.name)
-		var data sourceBundle
-		must(t, json.Unmarshal(r.m.Source.Content, &data))
-		require.Equal(t, map[string]string{"file": "new-" + r.name + "\n"}, data.Files)
-		require.Equal(t, r.m.Diff.Ref().ID, data.Diff)
-		require.Equal(t, w.head[r.name], data.Commit)
+		require.Equal(t, "org/"+r.name, r.m["repository"])
+		require.Equal(t, w.head[r.name], r.m["head"])
+		require.Equal(t, w.base[r.name], r.m["base"])
 	}
-}
-
-func TestWorkspaceDesignPinsAcrossRestart(t *testing.T) {
-	h := fixture(t, design, false)
-	w := sourceFixture(h)
-	sources := map[string]string{implementation: flow.Implementation}
-	for _, d := range flow.ExampleDefinitions() {
-		sources[d.Ref] = d.Source
-	}
-	sources[design] += "\nsourceScope:\n  design: {repository: alpha, required: [file, policy]}\n"
-	p, err := flow.Compile(design, sources, flow.SimulationRegistry())
-	must(t, err)
-	h.launch.Plan = p
-	h.launch.Context = flow.Record{"assign": true}
-	a := bindPanel(h, nil)
-	must(t, a.bindDesignSource(h.ctx, &h.launch))
-	h.start()
-	impact := h.claim("impact-reader")
-	before, err := a.render(h.ctx, impact.Effect, "")
-	must(t, err)
-	require.Equal(t, w.head["alpha"], before.Evidence.Commit)
-	require.Equal(t, map[string]string{"file": "new-alpha\n", "policy": "private-alpha"}, before.Source)
-	h.write(impact, "impact")
-	dir := filepath.Join(w.root, "alpha")
-	sourceGit(t, dir, "checkout", "-q", w.base["alpha"])
-	must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("local edit"), 0600))
-	h.restart()
-	a = bindPanel(h, nil)
-	tests := h.claim("test-reader")
-	after, err := a.render(h.ctx, tests.Effect, "")
-	must(t, err)
-	require.Equal(t, before, after)
-	h.write(tests, "tests")
-	writer := h.claim("specification-writer")
-	data, err := a.render(h.ctx, writer.Effect, "")
-	must(t, err)
-	require.Nil(t, data.Source)
-	require.Nil(t, data.Evidence)
-	next := Launch{Run: h.id, Plan: p, Epoch: 2, Context: flow.Record{"assign": false}}
-	must(t, a.bindDesignSource(h.ctx, &next))
-	require.Equal(t, h.launch.Context["source"], next.Context["source"])
-	require.Empty(t, next.Pins)
-	_, err = h.Replay(h.ctx, h.id)
-	must(t, err)
 }

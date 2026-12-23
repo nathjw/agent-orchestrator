@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"strings"
 
 	sqlitedriver "modernc.org/sqlite"
 
@@ -25,13 +26,56 @@ func init() {
 			// Only executable positions have workflow semantics. A record
 			// in a prompt, type or input can also have a field named call.
 			var refs struct {
-				Fresh bool     `json:"fresh"`
-				Calls []string `json:"calls"`
+				Obsolete bool     `json:"obsolete"`
+				Fresh    bool     `json:"fresh"`
+				Calls    []string `json:"calls"`
+			}
+			_, refs.Obsolete = doc.Fields["sourceScope"]
+			// Match typed ports and expressions, not prose or unrelated keys.
+			var scan func(any, bool)
+			scan = func(v any, types bool) {
+				switch x := v.(type) {
+				case workflow.Record:
+					for k, val := range x {
+						if _, list := val.([]any); types && k == "enum" && list {
+							continue
+						}
+						scan(val, types)
+					}
+				case []any:
+					for _, val := range x {
+						scan(val, types)
+					}
+				case string:
+					if types {
+						switch strings.TrimRight(x, "[]?") {
+						case "Head", "Snapshot", "ReviewPass":
+							refs.Obsolete = true
+						}
+					} else if x == "$ctx.source" || strings.HasPrefix(x, "$ctx.source.") {
+						refs.Obsolete = true
+					}
+				}
+			}
+			for _, k := range []string{"inputs", "outputs", "types", "signals"} {
+				scan(doc.Fields[k], true)
 			}
 			roles, _ := doc.Fields["roles"].(workflow.Record)
 			refs.Fresh = len(roles) > 0
+			for _, raw := range roles {
+				role, _ := raw.(workflow.Record)
+				scan(role["inputs"], true)
+				scan(role["returns"], true)
+			}
 			var visit func(workflow.Record)
 			visit = func(node workflow.Record) {
+				for _, k := range []string{"with", "transform", "initial", "next", "if", "value", "end"} {
+					scan(node[k], false)
+				}
+				scan(node["returns"], true)
+				if node["action"] == "ao.reserveReview" || node["action"] == "ao.submitReview" || node["event"] == "ao.prOpened" || node["wait"] == "ao.prOpened" {
+					refs.Obsolete = true
+				}
 				if node["session"] == "fresh" {
 					refs.Fresh = true
 				}

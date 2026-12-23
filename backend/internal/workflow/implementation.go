@@ -85,10 +85,11 @@ func reviewEffects(steps []*node) error {
 	if len(effects) != 3 || effects[0].kind != "action" || effects[0].name != "ao.reserveReview" || effects[1].kind != "call" || effects[2].kind != "action" || effects[2].name != "ao.submitReview" {
 		return fmt.Errorf("expected reserveReview, a panel call and submitReview")
 	}
-	for _, k := range []string{"head", "diff", "source"} {
-		if e := effects[1].inputs[k]; e == nil || !slices.Equal(e.path, []string{effects[0].id, k}) {
-			return fmt.Errorf("review panel requires reserved %s", k)
-		}
+	if e := effects[1].inputs["pr"]; e == nil || !slices.Equal(e.path, []string{effects[0].id}) {
+		return fmt.Errorf("review panel requires reserved pr")
+	}
+	if !slices.Equal(effects[2].inputs["pr"].path, []string{effects[0].id}) || !slices.Equal(effects[2].inputs["report"].path, []string{effects[1].id, "report"}) {
+		return fmt.Errorf("submit the reserved pr and panel report")
 	}
 	return nil
 }
@@ -124,8 +125,9 @@ func HeadSubject(prev map[string]Subject, url, sha string) Subject {
 	return Revision(prev, "pr/"+url, sha)
 }
 
-func Opened(cycle Subject, url, sha string) Fact {
-	return Evidence("ao.prOpened", Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: sha}, url, cycle)
+func Opened(cycle Subject, url, head, base string) Fact {
+	repository, _, _ := strings.Cut(strings.TrimPrefix(url, "https://github.com/"), "/pull/")
+	return Fact{Name: "ao.prOpened", Check: Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: head, BaseSHA: base}, Occurrence: url, Subjects: []Subject{cycle}, Value: Record{"url": url, "repository": repository, "head": head, "base": base}}
 }
 
 // Subject is the same versioned identity for delivery and operator decisions.
@@ -215,10 +217,11 @@ func (p Plan) MatchesReader(name string, member domain.TaskReviewer) bool {
 		return false
 	}
 	model, effort := member.AgentConfig.Model, member.AgentConfig.Effort
-	if role.Owner != "" {
-		return role.Model == cmp.Or(model, "default") && role.Effort == cmp.Or(effort, "default")
+	if role.Agent != nil {
+		modelPinned, effortPinned := role.Agent.Model, role.Agent.Effort
+		return (model == "" || model == modelPinned) && (effort == "" || effort == effortPinned)
 	}
-	return (model == "" || role.Model == model) && (effort == "" || role.Effort == effort)
+	return (role.Model == "default" || model == "" || role.Model == model) && (role.Effort == "default" || effort == "" || role.Effort == effort)
 }
 
 // Parent order is a scheduling hint only. Provider stack membership and
@@ -296,15 +299,13 @@ func (b block) checkPanel(path string, call *node, m Record) {
 			}
 			readers = append(readers, branch.name)
 			custom = custom || role.Owner != ""
-			for _, key := range []string{"head", "diff"} {
-				if branch.inputs[key] == nil {
-					b.fail(path, branch.name+" requires "+key)
-				}
+			if branch.inputs["pr"] == nil {
+				b.fail(path, branch.name+" requires pr")
 			}
 			// Match the same evidence ports as preset reviewers. A custom role
 			// cannot smuggle additional context under a different port name.
 			for _, key := range keys(branch.inputs) {
-				source := map[string]string{"head": "head", "diff": "diff", "source": "source", "brief": "prompt", "files": "files", "spec": "spec"}[key]
+				source := map[string]string{"pr": "pr", "brief": "prompt", "files": "files", "spec": "spec"}[key]
 				if source == "" || branch.inputs[key].inputPort != source {
 					b.fail(path, branch.name+" requires direct panel evidence for "+key)
 				}
@@ -350,6 +351,9 @@ func (b block) checkPanelInputs(path string, call *node) {
 func (p Plan) CheckReviewers(members []domain.TaskReviewer) error {
 	if len(p.panel) == 0 {
 		return nil
+	}
+	if len(members) > 0 && members[0].Disabled {
+		return fmt.Errorf("reviewers: enable the primary reviewer")
 	}
 	i := 0
 	for _, m := range members {

@@ -1,6 +1,7 @@
 apiVersion: ao/v1
 id: team.review-panel@1
 types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
   Finding:
     file: Text
     line: "Int?"
@@ -20,9 +21,7 @@ types:
 validate:
   ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
 inputs:
-  head: Head
-  diff: Artifact
-  source: Snapshot
+  pr: PullRequest
   prompt: Text
   files: "Artifact[]"
   spec: Artifact
@@ -33,26 +32,26 @@ steps:
       - id: general
         agent: general-reviewer
         session: fresh
-        prompt: "Check the PR for bugs and regressions. Cite the changed lines."
-        with: {head: $in.head, diff: $in.diff}
+        prompt: "Review only the assigned PR diff for bugs and regressions. Cite the changed lines."
+        with: {pr: $in.pr}
         returns: ReviewResult
       - id: intent
         agent: context-reviewer
         session: fresh
         prompt: "Compare the change with the user's request and supporting files."
-        with: {head: $in.head, diff: $in.diff, brief: $in.prompt, files: $in.files}
+        with: {pr: $in.pr, brief: $in.prompt, files: $in.files}
         returns: ReviewResult
       - id: compliance
         agent: spec-reviewer
         session: fresh
         prompt: "Check each acceptance criterion. Cite concrete gaps in the change."
-        with: {head: $in.head, diff: $in.diff, spec: $in.spec}
+        with: {pr: $in.pr, spec: $in.spec}
         returns: ReviewResult
       - id: security
         agent: security-reviewer
         session: fresh
-        prompt: "Check permissions, input handling and trust boundaries in the changed code."
-        with: {head: $in.head, diff: $in.diff, source: $in.source}
+        prompt: "Inspect the assigned change and related source in the worktree. Check permissions, input handling and trust boundaries."
+        with: {pr: $in.pr}
         returns: ReviewResult
     join: all
   - id: combined

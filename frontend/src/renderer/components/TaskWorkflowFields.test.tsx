@@ -5,8 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { TaskWorkflowFields } from "./TaskWorkflowFields";
 import { workflowFields, type WorkflowDraft } from "../hooks/useTaskTypes";
-const api=vi.hoisted(()=>({get:vi.fn()}));
-vi.mock("../lib/host-clients",()=>({clientForSessionHost:(host:string)=>({GET:()=>api.get(host)})}));
+const api=vi.hoisted(()=>({get:vi.fn(),post:vi.fn()}));
+vi.mock("../lib/host-clients",()=>({clientForSessionHost:(host:string)=>({GET:()=>api.get(host),POST:api.post})}));
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 it("scopes workflow capabilities to the selected host and retains unsupported selection visibly",async()=>{
  api.get.mockImplementation(async(host:string)=>host==="new"?{data:{types:[{type:"implementation",eligibility:{}},{type:"planning",eligibility:{}},{type:"pr_review",eligibility:{}}]}}:{error:{message:"not found"}});
@@ -65,4 +65,32 @@ it("keeps a saved PR Review draft visible but unavailable when the catalogue omi
  expect(screen.getByRole("option",{name:"PR Review"})).toBeDisabled();
  expect(screen.getByRole("alert")).toHaveTextContent("PR Review is temporarily unavailable");
  expect(screen.getByRole("textbox",{name:"Target PR"})).toHaveValue("7");
+});
+
+it("previews inherited direct settings and the saved queue roster independently after reconnect", async () => {
+	const ref = "team.implementation@2";
+	api.get.mockResolvedValue({ data: {
+		types: [{ type: "implementation", workflowRefs: [ref] }],
+		definitions: [{ ref, source: "{}", published: true, revision: 1 }],
+		contracts: [], examples: [], presets: [], replacement: "{}",
+	} });
+	api.post.mockResolvedValue({ data: { panelRoles: ["primary", "support"], maxTurns: 2, width: 2 } });
+	const direct = { worker: "codex", autoReview: false };
+	const queued = {
+		worker: "claude-code", autoReview: true,
+		reviewers: [{ harness: "codex" as const }, { harness: "claude-code" as const, agentConfig: { model: "saved" } }],
+	};
+	const view = (review: typeof direct) => (
+		<QueryClientProvider client={new QueryClient()}>
+			<TaskWorkflowFields hostId="h" projectId="p" review={review} value={{ workflowRef: ref }} onChange={vi.fn()} />
+		</QueryClientProvider>
+	);
+	const initial = render(view(direct));
+	await screen.findByText(/Auto Review off/);
+	expect(api.post.mock.calls.at(-1)?.[1].body.review).toEqual(direct);
+	initial.unmount();
+	render(view(queued));
+	await screen.findByText(/Shared worktree/);
+	expect(api.post.mock.calls.at(-1)?.[1].body.review).toEqual(queued);
+	expect(screen.queryByText(/Auto Review off/)).toBeNull();
 });

@@ -8,6 +8,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 func TestCurrentHeadReviewIndexUpgrade(t *testing.T) {
@@ -24,18 +25,38 @@ func TestCurrentHeadReviewIndexUpgrade(t *testing.T) {
  ('a','review','lead','codex','pr','current','failed','','auto',CURRENT_TIMESTAMP),
  ('b','review','lead','codex','pr','current','completed','approved','auto',CURRENT_TIMESTAMP),
  ('c','review','lead','codex','pr','previous','failed','','auto',CURRENT_TIMESTAMP)`)
+	// The current query also needs the later comparison column. Compare
+	// both plans on that schema, keeping the historical native rows.
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	var index string
+	if err := db.QueryRow("SELECT sql FROM sqlite_master WHERE name='review_run_current_head'").Scan(&index); err != nil {
+		t.Fatal(err)
+	}
+	idleExec(t, db, "DROP INDEX review_run_current_head")
 	q := gen.New(db)
 	const ids = `["lead"]`
 	before, err := q.ListCurrentHeadReviewRunsBySessions(t.Context(), ids)
 	if err != nil || len(before) != 1 || before[0].ID != "b" || before[0].FailedAutoRuns != 1 || before[0].AutoRetryBlocked != 1 {
 		t.Fatalf("before: %+v %v", before, err)
 	}
-	if err := goose.Up(db, "migrations"); err != nil {
-		t.Fatal(err)
-	}
+	idleExec(t, db, index)
 	after, err := q.ListCurrentHeadReviewRunsBySessions(t.Context(), ids)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("after: %+v %v", after, err)
+	}
+	idleExec(t, db, "UPDATE review_run SET workflow_base_sha='base' WHERE id='b'")
+	idleExec(t, db, "UPDATE pr SET base_sha='base' WHERE url='pr'")
+	s := store.NewStore(db, db)
+	current, err := s.ListCurrentHeadReviewRunsForSession(t.Context(), "lead")
+	if err != nil || len(current) != 1 || current[0].WorkflowBaseSHA != "base" {
+		t.Fatalf("lost approved base: %+v %v", current, err)
+	}
+	idleExec(t, db, "UPDATE pr SET base_sha='replacement' WHERE url='pr'")
+	retargeted, err := q.ListCurrentHeadReviewRunsBySessions(t.Context(), ids)
+	if err != nil || len(retargeted) != 1 || retargeted[0].ID != "a" {
+		t.Fatalf("stale approval after retarget: %+v %v", retargeted, err)
 	}
 	for name, arg := range map[string]string{"ListCurrentHeadReviewRunsBySession": "lead", "ListCurrentHeadReviewRunsBySessions": ids} {
 		plan := idlePlan(t, db, idleQuery(t, "review.sql", name), arg)

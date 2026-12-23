@@ -91,7 +91,7 @@ export function TaskWorkflowFields({
 	const definition = catalogue.data?.definitions.find((d) => d.published && d.ref === value.workflowRef);
 	const check = useQuery({
 		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review],
-		enabled: !!hostId && !!projectId && !!definition && !definition.ref.startsWith("ao."),
+		enabled: !!hostId && !!projectId && !!definition,
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).POST(
@@ -184,8 +184,9 @@ export function TaskWorkflowFields({
 							</summary>
 							{!!check.data.panelRoles?.length && (
 								<p>
-									Primary then supporting reviewers · {check.data.panelRoles.join(" → ")}. Each pass can incur
-									new charges.
+									{review?.autoReview === false && "Auto Review off · Manual review available. "}
+									Shared worktree · Primary then supporting reviewers · {check.data.panelRoles.join(" → ")}.
+									Each pass can incur new charges.
 								</p>
 							)}
 							{check.data.bindings?.map((line, i) => <p key={i}>{line}</p>)}

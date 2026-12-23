@@ -21460,6 +21460,12 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowPreset'
           type: array
+        records:
+          additionalProperties:
+            additionalProperties:
+              type: string
+            type: object
+          type: object
         replacement:
           type: string
       required:
@@ -31602,6 +31608,10 @@ components:
       type: object
     WorkflowReviewerSelection:
       properties:
+        autoReview:
+          type:
+          - "null"
+          - boolean
         reviewers:
           items:
             $ref: '#/components/schemas/DomainReviewerConfig'

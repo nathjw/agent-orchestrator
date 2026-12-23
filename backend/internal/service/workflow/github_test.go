@@ -27,6 +27,7 @@ type comparisonFixture struct {
 	posts, queries         atomic.Int32
 	nextHead, parentBase   string
 	advanced, wrongReceipt atomic.Bool
+	wrongAccount           atomic.Bool
 }
 
 func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *comparisonFixture {
@@ -47,19 +48,9 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", text)
 		return git("rev-parse", "HEAD")
 	}
-	if scenario == "legacy readers" {
-		must(t, os.WriteFile(filepath.Join(dir, "policy"), []byte("unchanged"), 0600))
-		git("add", "policy")
-	}
 	original := commitFile("original")
-	if scenario == "stacked" {
-		for i := range flow.MaxSourcePaths {
-			must(t, os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("parent"), 0600))
-		}
-		git("add", ".")
-		pr.BaseSHA = original
-	}
 	other := commitFile("other")
+	pr.BaseSHA = original
 	pr.HeadSHA = commitFile("head")
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(rec *domain.SessionRecord) (bool, error) {
 		rec.Metadata.WorkspacePath = dir
@@ -75,11 +66,16 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/user":
+			if f.wrongAccount.Load() {
+				fmt.Fprint(w, `{"login":"other"}`)
+				return
+			}
 			fmt.Fprint(w, `{"login":"owner"}`)
 		case "/repos/org/repo/pulls/1":
 			base := original
 			if f.missing.Load() {
-				base = strings.Repeat("f", 40)
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
 			} else if f.changed.Load() {
 				base = other
 			}
@@ -281,6 +277,10 @@ func (target *comparisonFixture) assertApproval(h *harness, head string, count i
 func (target *comparisonFixture) checkReplacement(h *harness, a *Implementation, pr domain.PullRequest) {
 	t := h.T
 	target.missing.Store(false)
+	if target.changed.Load() {
+		pr.BaseSHA = target.parentBase
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	}
 	next, err := a.Candidates(h.ctx, h.view(), "replacement")
 	must(t, err)
 	h.observe(next)
@@ -331,9 +331,26 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 		h.restart()
 		a = bindPanel(h, a.Panel)
 		pub := publicationTarget{target.provider, "owner", a}
-		a.Panel.Materials, a.Panel.Publisher = pub.materials, pub
+		a.Panel.Comparison, a.Panel.Publish, a.Panel.Lookup = pub.comparison, pub.Publish, pub.Lookup
 	}
 	host := &Host{Coordinator: h.Coordinator}
+	disabled := scenario == "lost response disabled"
+	if disabled {
+		_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
+		must(t, err)
+		h.restart()
+		a = bindPanel(h, nil)
+		host = &Host{Coordinator: h.Coordinator, Review: a.Review, Auto: a.Auto, GitHub: target.provider}
+		owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+		must(t, err)
+		owner.Executor, owner.Provisioned = "engine", true
+		owner.WorkflowRef, owner.Snapshot = "team.implementation@1", h.launch.Plan.Digest()
+		a, err = host.receiver(h.ctx, owner)
+		must(t, err)
+		if a.Panel == nil || a.Panel.Publish != nil || a.Panel.valid(a.Plan) {
+			t.Fatal("disabled panel lost route ownership or can dispatch")
+		}
+	}
 	must(t, a.retireObsolete(h.ctx))
 	inspect := func() {
 		ok, err := host.inspectReceipt(h.ctx, a, h.view())
@@ -341,6 +358,15 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 		if !ok {
 			t.Fatal("missing publication inspection")
 		}
+	}
+	if disabled {
+		target.wrongAccount.Store(true)
+		queries := target.queries.Load()
+		inspect()
+		if target.queries.Load() != queries || len(h.view().Commands) != 1 {
+			t.Fatal("looked up or settled a receipt under a different account")
+		}
+		target.wrongAccount.Store(false)
 	}
 	if !committed {
 		target.wrongReceipt.Store(true)
@@ -361,6 +387,14 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 	next, err := a.Candidates(h.ctx, h.view(), "replacement")
 	must(t, err)
 	h.observe(next)
+	if disabled {
+		runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+		must(t, err)
+		if len(runs) != 1 || runs[0].Status != domain.ReviewRunFailed || len(h.view().Commands) != 0 || target.posts.Load() != 1 || target.queries.Load() <= queries {
+			t.Fatal("receipt lookup failed or disabled panel restarted")
+		}
+		return
+	}
 	h.dispatch(a)
 	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)

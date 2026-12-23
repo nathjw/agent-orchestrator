@@ -1,22 +1,24 @@
 apiVersion: ao/v1
 id: team.design-first@1
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
 inputs: {prompt: Text, files: "Artifact[]"}
 outputs: {plan: Artifact, result: Settlement}
-signals: {opened: Head, ready: ReadyProof, merged: MergeProof}
+signals: {opened: PullRequest, ready: ReadyProof, merged: MergeProof}
 steps:
   - id: analysis
     parallel:
       - id: impact
         agent: impact-reader
         session: fresh
-        prompt: "Map affected components, existing behaviour and integration risks."
-        with: {brief: $in.prompt, files: $in.files, source: $ctx.source}
+        prompt: "Inspect the shared worktree without editing it. Map affected components, existing behaviour and integration risks."
+        with: {brief: $in.prompt, files: $in.files}
         returns: Artifact
       - id: tests
         agent: test-reader
         session: fresh
-        prompt: "Propose acceptance checks and identify missing regression coverage."
-        with: {brief: $in.prompt, files: $in.files, source: $ctx.source}
+        prompt: "Inspect relevant tests in the shared worktree without editing it. Propose acceptance checks and identify missing regression coverage."
+        with: {brief: $in.prompt, files: $in.files}
         returns: Artifact
     join: all
   - id: context

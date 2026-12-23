@@ -153,8 +153,8 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil {
 		t.Fatal("unconfigured profile accepted")
 	}
-	db.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
-		return flow.TaskAgentSettings{}, nil
+	db.SetWorkflowAgentResolver(func(_ context.Context, _ domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		return flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort, AccountID: "host-account"}, nil
 	})
 	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "operator")
 	launch, err := db.ResolveWorkflow(ctx, "demo", selection)
@@ -171,7 +171,8 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if p.Primary() != "operator" || len(p.Readers()) != 7 {
 		t.Fatal(p.Readers())
 	}
-	selection.Review = &flow.ReviewerSelection{Worker: "codex"}
+	enabled := true
+	selection.Review = &flow.ReviewerSelection{Worker: "codex", AutoReview: &enabled}
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil || !strings.Contains(err.Error(), "reviewers[0]") {
 		t.Fatal("incompatible roster admitted", err)
 	}
@@ -179,16 +180,39 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if err != nil || len(v.Issues) == 0 || !strings.Contains(v.Issues[0], "general-reviewer") {
 		t.Fatal(v.Issues, err)
 	}
+	enabled = false
+	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err != nil {
+		t.Fatal("Auto Merge enabled review", err)
+	}
+	enabled = true
 	for _, role := range p.PanelRoles() {
 		selection.Review.Reviewers = append(selection.Review.Reviewers, domain.ReviewerConfig{Harness: domain.ReviewerHarness(p.Role(role).Harness)})
 	}
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err != nil {
 		t.Fatal(err)
 	}
+	selection.Merge = false
+	selection.Review.Reviewers[1].AgentConfig = domain.AgentConfig{Model: "support-model", Effort: "high"}
+	saved, err := db.ResolveWorkflow(ctx, "demo", selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := flow.Recompile(saved.Graph, saved.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent := bound.Role(p.PanelRoles()[1]).Agent; agent == nil || agent.Model != "support-model" || agent.Effort != "high" || agent.AccountID != "host-account" {
+		t.Fatalf("lost reviewer settings: %+v", agent)
+	}
+	selection.Review.Reviewers = selection.Review.Reviewers[:1]
+	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil || !strings.Contains(err.Error(), "reviewers[1]") {
+		t.Fatal("missing support accepted", err)
+	}
 	loc := p.Location("$/3/call/watch/review/occurrence/1/call/0/security")
 	if len(loc.Calls) != 2 || loc.Branch != "security" || strings.Join(loc.Members, ",") != "general,intent,compliance,security" {
 		t.Fatal(loc)
 	}
+	selection.Merge = true
 	selection.Ref = "team.design-first@1"
 	old, err := db.ResolveWorkflow(ctx, "demo", selection)
 	if err != nil {

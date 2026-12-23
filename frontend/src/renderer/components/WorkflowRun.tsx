@@ -283,7 +283,9 @@ export function WorkflowRun({
 			<h4>Run · {run.outcome === "success" ? "Settled" : run.outcome || "Active"}</h4>
 			{run.workflowRef && (
 				<details>
-					<summary>{run.workflowRef}</summary>
+					<summary>
+						<span>{run.workflowRef}</span> · Run revision {run.revision}
+					</summary>
 					{run.selection?.map((setting, index) => <p key={index}>{setting}</p>)}
 				</details>
 			)}

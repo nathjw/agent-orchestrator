@@ -167,7 +167,7 @@ func TestGateAndHeadChange(t *testing.T) {
 func TestStalePanel(t *testing.T) {
 	x := start(t, compileFixture(t, custom, catalogue(t)), func() Record { m := brief(); m["plan"] = file; return m }(), false)
 	e := x.expect(x.step(facts(a, "reviewTarget")), "ao.reserveReview")[0]
-	pass := Ref{"ReviewPass", "pass-A", Record{"head": ref("Head", "A"), "diff": file, "source": source}}
+	pass := testPR("A")
 	es := x.expect(x.send(reply(e, pass)), readers...)
 	for i := range 3 {
 		x.expect(x.send(reply(es[i], review(i, true))))
@@ -257,8 +257,8 @@ func TestLaunchAndImportBoundaries(t *testing.T) {
 	}
 	src := catalogue(t)
 	p := compileFixture(t, design, src)
-	if _, err := Start(p, "run", brief(), Record{"assign": true}, 0); err == nil {
-		t.Fatal("missing source")
+	if _, err := Start(p, "run", brief(), Record{"assign": true, "source": "obsolete"}, 0); err == nil {
+		t.Fatal("accepted obsolete source")
 	}
 	p = compileFixture(t, implementation, src)
 	for _, in := range []Record{

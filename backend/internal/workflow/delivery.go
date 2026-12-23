@@ -19,6 +19,7 @@ type Check struct {
 	Reason         string
 	Evidence       string
 	PRURL, HeadSHA string
+	BaseSHA        string `json:",omitempty"`
 }
 
 func (c Check) OK() bool { return c.State == Ready }
@@ -53,12 +54,13 @@ type DeliveryFacts struct {
 }
 
 type Target struct {
-	URL, HeadSHA string
-	Terminal     bool
-	Order        int
-	Number       int
-	Eligibility  Check
-	ApprovalID   string
+	URL, HeadSHA    string
+	Terminal        bool
+	Order           int
+	Number          int
+	Eligibility     Check
+	ApprovalID      string
+	ApprovalBaseSHA string `json:",omitempty"`
 }
 
 type Delivery struct {
@@ -183,6 +185,7 @@ func (f DeliveryFacts) readiness(p DeliveryPolicy, targets []Target) Check {
 			for _, run := range f.Reviews {
 				if run.Approves(pr.URL, pr.HeadSHA, p.Reviewer) {
 					targets[n].ApprovalID = run.ID
+					targets[n].ApprovalBaseSHA = run.WorkflowBaseSHA
 					approved = true
 					break
 				}
@@ -218,6 +221,7 @@ func EvaluateDelivery(f DeliveryFacts, p DeliveryPolicy) Delivery {
 		t.Eligibility = MergeEligibility(pr, p.AutoMerge)
 		if t.Eligibility.OK() {
 			t.Eligibility = d.Readiness
+			t.Eligibility.BaseSHA = t.ApprovalBaseSHA
 		}
 	}
 	rankTargets(f.PRs, d.Targets)

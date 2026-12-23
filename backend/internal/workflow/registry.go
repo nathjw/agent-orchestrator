@@ -48,11 +48,11 @@ type Role struct {
 func ImplementationRegistry() Registry {
 	r := Registry{Version: 1, Limit: maxNodes, Facts: map[string]FactSpec{}, Actions: map[string]Action{}, Roles: map[string]Role{},
 		Opaque: map[string]Record{
-			"Artifact": nil, "Head": nil, "Snapshot": nil, "Receipt": nil, "Settlement": nil,
-			"Decision":   {"choice": "Text", "notes": "Text", "actor": "Text", "evidence": "Text"},
-			"ReviewPass": {"head": "Head", "diff": "Artifact", "source": "Snapshot"},
+			"Artifact": nil, "Receipt": nil, "Settlement": nil,
+			"Decision": {"choice": "Text", "notes": "Text", "actor": "Text", "evidence": "Text"},
 		},
 		Types: Record{
+			"PullRequest":  Record{"url": "Text", "repository": "Text", "head": "Text", "base": "Text"},
 			"Finding":      Record{"file": "Text", "line": "Int?", "severity": Record{"enum": []any{"low", "medium", "high", "critical"}}, "description": "Text", "recommendation": "Text"},
 			"ReviewResult": Record{"approved": "Bool", "summary": "Text", "requiredChanges": "Finding[]", "suggestions": "Finding[]"},
 			"PanelReport":  Record{"approved": "Bool", "requiredChanges": "Finding[]", "suggestions": "Finding[]", "reports": "ReviewResult[]"},
@@ -69,7 +69,7 @@ func ImplementationRegistry() Registry {
 		{"stackConflict", "Conflict", "head", "episode", "sendConflict", "conflict", "lead"},
 		{"queueAttention", "Notice", "item", "boundary", "notifySupervisor", "notice", "supervisor"},
 		{"mergeEligible", "MergeTarget", "head", "consent", "merge", "target", "provider"},
-		{"prOpened", "Head", "cycle", "pr", "", "", ""},
+		{"prOpened", "PullRequest", "cycle", "pr", "", "", ""},
 		{"readyForHuman", "ReadyProof", "cycle", "readiness", "", "", ""},
 		{"allMerged", "MergeProof", "cycle", "settled", "", "", ""},
 		{"completionCandidate", "CompletionCandidate", "epoch", "candidate", "requestCompletion", "candidate", "lifecycle"},
@@ -81,18 +81,20 @@ func ImplementationRegistry() Registry {
 			f.Exclusive = "review"
 		}
 		r.Facts[event] = f
-		r.Opaque[row.result] = nil
+		if r.Types[row.result] == nil {
+			r.Opaque[row.result] = nil
+		}
 		if row.action == "" {
 			continue
 		}
 		name := "ao." + row.action
 		a := Action{Version: 1, Inputs: Record{row.input: row.result}, Result: "Receipt", Event: event, Authority: name, Admission: event, Resource: row.resource, Cancel: "fence", RetryOwner: "service", Reconcile: name, Exclusive: row.resource == "provider" || row.resource == "lifecycle", Final: row.resource == "lifecycle"}
 		if row.action == "reserveReview" {
-			a.Result = "ReviewPass"
+			a.Result = "PullRequest"
 		}
 		r.Actions[name] = a
 	}
-	r.Actions["ao.submitReview"] = Action{Producers: map[string]string{"pass": "ao.reserveReview", "report": "call"}, Version: 1, Inputs: Record{"pass": "ReviewPass", "report": "PanelReport"}, Result: "Receipt", Event: "ao.reviewTarget", Authority: "ao.submitReview", Admission: "current-pass", Resource: "review", Cancel: "fence", RetryOwner: "service", Reconcile: "publication"}
+	r.Actions["ao.submitReview"] = Action{Producers: map[string]string{"pr": "ao.reserveReview", "report": "call"}, Version: 1, Inputs: Record{"pr": "PullRequest", "report": "PanelReport"}, Result: "Receipt", Event: "ao.reviewTarget", Authority: "ao.submitReview", Admission: "current-pass", Resource: "review", Cancel: "fence", RetryOwner: "service", Reconcile: "publication"}
 	return r
 }
 
@@ -127,14 +129,14 @@ func roleContracts(harness, model string) Registry {
 		}
 	}
 	role("task.lead", "Receipt", nil)
-	role("impact-reader test-reader", "Artifact", Record{"brief": "Text", "files": "Artifact[]", "source": "Snapshot"})
+	role("impact-reader test-reader", "Artifact", Record{"brief": "Text", "files": "Artifact[]"})
 	role("specification-writer", "Artifact", Record{"brief": "Text", "files": "Artifact[]", "previous": "Artifact?", "changes": "Text"})
 	role("evidence-reader critical-reader", "Evidence", Record{"question": "Text", "sources": "Artifact[]"})
 	role("research-writer", "Artifact", Record{"question": "Text", "sources": "Artifact[]", "evidence": "Evidence"})
-	role("general-reviewer", "ReviewResult", Record{"head": "Head", "diff": "Artifact"})
-	role("context-reviewer", "ReviewResult", Record{"head": "Head", "diff": "Artifact", "brief": "Text", "files": "Artifact[]"})
-	role("spec-reviewer", "ReviewResult", Record{"head": "Head", "diff": "Artifact", "spec": "Artifact"})
-	role("security-reviewer", "ReviewResult", Record{"head": "Head", "diff": "Artifact", "source": "Snapshot"})
+	role("general-reviewer", "ReviewResult", Record{"pr": "PullRequest"})
+	role("context-reviewer", "ReviewResult", Record{"pr": "PullRequest", "brief": "Text", "files": "Artifact[]"})
+	role("spec-reviewer", "ReviewResult", Record{"pr": "PullRequest", "spec": "Artifact"})
+	role("security-reviewer", "ReviewResult", Record{"pr": "PullRequest"})
 	return r
 }
 
@@ -153,17 +155,14 @@ func (r Registry) schemas() (scope, *schemas) {
 }
 
 func modelSafe(t *schema) bool {
-	return readerSafe(t, false)
-}
-func readerSafe(t *schema, input bool) bool {
 	if t.elem != nil {
-		return readerSafe(t.elem, input)
+		return modelSafe(t.elem)
 	}
 	if t.kind != "record" {
-		return input && (t.kind == "Head" || t.kind == "Snapshot") || slices.Contains([]string{"Artifact", "Bool", "Int", "Text"}, t.kind)
+		return slices.Contains([]string{"Artifact", "Bool", "Int", "Text"}, t.kind)
 	}
 	for _, v := range t.fields {
-		if !readerSafe(v, input) {
+		if !modelSafe(v) {
 			return false
 		}
 	}

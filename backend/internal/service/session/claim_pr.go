@@ -156,7 +156,7 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		s.recordClaimed(ctx, id, pr, actionStatusForError(err), err)
 		return ClaimPRResult{}, err
 	}
-	f := workflow.Opened(workflow.Revision(nil, "cycle", string(id)), pr.URL, pr.HeadSHA)
+	f := workflow.Opened(workflow.Revision(nil, "cycle", string(id)), pr.URL, pr.HeadSHA, pr.BaseSHA)
 	shadow.Compare(f, "opened", f.Check)
 	s.recordClaimed(ctx, id, pr, domain.ActivityStatusCompleted, nil)
 	// The PR has changed hands: tell the previous owner now, so a later read

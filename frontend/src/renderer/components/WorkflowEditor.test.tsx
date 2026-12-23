@@ -181,14 +181,24 @@ it("copies Implementation and replaces only its review handler with the selected
 		inputs: { prompt: "Text" },
 		watch: [other, { event: "ao.reviewBatch", steps: [{ action: "ao.nativeReview" }] }],
 	};
-	const panel = { id: "team.panel@2", outputs: { report: "PanelReport" } };
+	const roster = ["general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer", "performance"];
+	const panel = {
+		id: "team.panel@2", outputs: { report: "PanelReport" },
+		roles: { performance: { inputs: { pr: "Comparison" } } },
+		steps: [{ parallel: roster.map((agent) => ({ agent })) }],
+	};
 	const definitions = [original, panel].map((doc) => ({
 		ref: doc.id,
 		revision: 1,
 		published: true,
 		source: JSON.stringify(doc),
 	}));
-	const replacement = JSON.stringify({ event: "ao.reviewBatch", steps: [{ call: "team.review-panel@1" }] });
+	const steps = [
+		{ id: "pr", action: "ao.reserveReview", with: { target: "$event" } },
+		{ id: "panel", call: "team.review-panel@1", with: { pr: "$pr" } },
+		{ action: "ao.submitReview", with: { pr: "$pr", report: "$panel.report" } },
+	];
+	const replacement = JSON.stringify({ event: "ao.reviewTarget", steps });
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor
@@ -208,27 +218,32 @@ it("copies Implementation and replaces only its review handler with the selected
 	expect(JSON.parse(source)).toEqual({
 		id: "team.implementation@1",
 		inputs: { prompt: "Text", plan: "Artifact" },
-		watch: [other, { event: "ao.reviewBatch", steps: [{ call: panel.id }] }],
+		watch: [other, { event: "ao.reviewTarget", steps: [steps[0], { ...steps[1], call: panel.id, roster }, steps[2]] }],
 	});
 	expect(host.POST).not.toHaveBeenCalled();
 });
 
-it.each(["design", "review"])("keeps a required-only %s source scope valid after removing the last optional path", async (key) => {
-	const user = await openDraft();
-	await user.click(screen.getByText("sourceScope"));
-	await user.click(screen.getByRole("button", { name: "Scope " + key + " files" }));
-	fireEvent.change(screen.getByLabelText("1"), { target: { value: "src/main.go" } });
-	const checkScope = async () => {
-		await user.click(screen.getByRole("button", { name: "YAML" }));
-		const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
-		expect(JSON.parse(source).sourceScope).toEqual({ [key]: { required: ["src/main.go"] } });
-		await user.click(screen.getByRole("button", { name: "Rows" }));
+it("binds a differently named record to an ordinary reviewer input by shape", async () => {
+	const user = userEvent.setup();
+	const doc = {
+		id: "team.check@1",
+		types: { Comparison: { head: "Text", base: "Text", repository: "Text", url: "Text" } },
+		inputs: { pr: "Comparison" },
+		steps: [{ id: "general", agent: "general-reviewer", session: "fresh", with: { pr: "$in.pr" }, returns: "ReviewResult" }],
 	};
-	await checkScope();
-	await user.click(screen.getByRole("button", { name: "Add optional path" }));
-	fireEvent.change(screen.getAllByLabelText("1")[1], { target: { value: "README.md" } });
-	await user.click(screen.getAllByRole("button", { name: "Remove 1" })[1]);
-	await checkScope();
+	const d = { ref: doc.id, revision: 1, published: false, source: JSON.stringify(doc) };
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowEditor hostId="h" projectId="p" catalogue={{
+				definitions: [d],
+				contracts: [{ name: "general-reviewer", kind: "agent", inputs: { pr: "PullRequest" }, result: "ReviewResult" }],
+				records: { PullRequest: { url: "Text", repository: "Text", head: "Text", base: "Text" } },
+				examples: [], presets: [], replacement: "{}",
+			}} />
+		</QueryClientProvider>,
+	);
+	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
+	expect(screen.getByLabelText("Bind pr").querySelector('option[value="$in.pr"]')).toBeTruthy();
 });
 
 it.each(["preset", "inline"])("saves the chosen model and its effort for the %s role", async (kind) => {

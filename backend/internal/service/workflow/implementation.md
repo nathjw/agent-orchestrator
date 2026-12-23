@@ -54,9 +54,13 @@ go build ./... && go vet ./...
    definition uses the same compiler and receiver. Allow one route. Only
    grant reader roles when the host can provide the matching approved roster,
    shared task agents, authenticated result intake and primary publisher.
-   Keep active reader ownership through the execution timeout. On restart
-   use `Panel.LookupReader` with the original pass, key, role and attempt.
-   `Publisher` must return a `PublicationReceipt` with a matching summary and
+   On restart reconcile the original assignment, agent session,
+   turn, attempt and submitted result against the private reservation.
+   Inspect a lost reservation acknowledgement against the original command
+   and keyed pass even if a new head or closure already superseded it.
+   With Auto Review off, the pinned GitHub account can still look up a
+   retired publication. This lookup cannot dispatch agents or post reviews.
+   `Publish` must return a `PublicationReceipt` with a matching summary and
    one actionable thread per required change. Use file-level comments for
    unavailable line positions. Require manual recovery if unsupported.
 2. Provision through the deferred-input branch of `Manager.spawn` (direct) or

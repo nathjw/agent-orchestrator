@@ -69,9 +69,6 @@ func (d Document) expr(p string, v any, env scope) *expression {
 		if !strings.HasPrefix(x, "$") {
 			return e
 		}
-		if d.needsSource != nil && (x == "$ctx.source" || x == "$ctx") {
-			*d.needsSource = true
-		}
 		e.op = "ref"
 		e.path = strings.Split(x[1:], ".")
 		fields := env

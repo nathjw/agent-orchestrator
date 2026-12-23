@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -78,10 +79,15 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 			return flow.Preview{Definition: d}, nil
 		}
 		if op != "draft" {
-			v, err := flow.InspectWithChecks(d, docs, base, func(p flow.Plan) error { return s.workflowAccess(ctx, id, p, review) })
+			agents := map[string]flow.TaskAgentSettings{}
+			v, err := flow.InspectWithChecks(d, docs, base, func(p flow.Plan) error { return s.workflowAccess(ctx, id, p, review, agents) })
 			if err == nil {
 				for i, agent := range v.Readers {
-					cfg, e := s.resolveAgent(ctx, id, flow.Role{Harness: agent.Harness, Model: agent.Model, Effort: agent.Effort})
+					cfg, bound := agents[agent.Role]
+					var e error
+					if !bound {
+						cfg, e = s.resolveAgent(ctx, id, flow.Role{Harness: agent.Harness, Model: agent.Model, Effort: agent.Effort})
+					}
 					if e != nil {
 						v.Issues = append(v.Issues, agent.Role+": "+e.Error())
 						continue
@@ -94,7 +100,7 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 					}
 					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
 				}
-				if len(v.PanelRoles) > 0 && os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") == "" {
+				if len(v.PanelRoles) > 0 && (review == nil || review.AutoReview == nil || *review.AutoReview) && os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") == "" {
 					v.Issues = append(v.Issues, "reviewers: configure the GitHub publication identity")
 				}
 			}
@@ -139,13 +145,31 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	if selection.Review != nil {
-		if err := s.workflowAccess(ctx, id, plan, selection.Review); err != nil {
-			return domain.WorkflowLaunch{}, err
+	automatic := true
+	if len(plan.PanelRoles()) > 0 {
+		if selection.Review == nil {
+			selection.Review = &flow.ReviewerSelection{Worker: selection.Harness}
+		}
+		if selection.Review.AutoReview != nil {
+			automatic = *selection.Review.AutoReview
+		} else {
+			project, found, err := s.GetProject(ctx, string(id))
+			if err != nil || !found {
+				return domain.WorkflowLaunch{}, errors.Join(err, errors.New("review project unavailable"))
+			}
+			automatic = project.Config.AutoReview
 		}
 	}
 	agents := map[string]flow.TaskAgentSettings{}
+	if automatic && selection.Review != nil {
+		if err := s.workflowAccess(ctx, id, plan, selection.Review, agents); err != nil {
+			return domain.WorkflowLaunch{}, err
+		}
+	}
 	for _, preset := range plan.Readers() {
+		if _, bound := agents[preset.Role]; bound {
+			continue
+		}
 		cfg, err := s.resolveAgent(ctx, id, plan.Role(preset.Role))
 		if err != nil {
 			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", preset.Role, err)
@@ -155,7 +179,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	primary := ""
 	if len(plan.PanelRoles()) > 0 {
 		primary = os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY")
-		if primary == "" {
+		if automatic && primary == "" {
 			return domain.WorkflowLaunch{}, errors.New("configure the GitHub publication identity")
 		}
 	}
@@ -168,9 +192,9 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 
 // Validate registered access without opening a checkout. File contents and
 // GitHub comparison identity can only be checked at the pinned commit.
-func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.Plan, selection *flow.ReviewerSelection) error {
+func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.Plan, selection *flow.ReviewerSelection, agents map[string]flow.TaskAgentSettings) error {
 	panel := len(p.PanelRoles()) > 0
-	if !panel && !p.NeedsSource() {
+	if !panel || selection != nil && selection.AutoReview != nil && !*selection.AutoReview {
 		return nil
 	}
 	project, ok, err := s.GetProject(ctx, string(id))
@@ -178,7 +202,7 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 		return err
 	}
 	if !ok || project.Kind == domain.ProjectKindScratch {
-		return errors.New("sourceScope: choose a registered Git project")
+		return errors.New("reviewers: choose a registered Git project")
 	}
 	var repos []domain.WorkspaceRepoRecord
 	if project.Kind == domain.ProjectKindWorkspace {
@@ -186,30 +210,16 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 		if err != nil {
 			return err
 		}
-		if p.NeedsSource() && p.DesignSource().Repository == "" {
-			return errors.New("sourceScope.design.repository: select a workspace repository")
-		}
-	}
-	for _, scope := range []struct{ name, repo string }{{"design", p.DesignSource().Repository}, {"review", p.ReviewSource().Repository}} {
-		if scope.repo != "" && scope.repo != domain.RootWorkspaceRepoName && !slices.ContainsFunc(repos, func(r domain.WorkspaceRepoRecord) bool {
-			return r.Name == scope.repo && r.GitStatus.WithDefault() == domain.GitStatusReady
-		}) {
-			return fmt.Errorf("sourceScope.%s.repository: %s is not a ready registered repository", scope.name, scope.repo)
-		}
-	}
-	if !panel {
-		return nil
 	}
 	github := func(origin string) bool {
 		repo, err := domain.ParseRepositoryIdentity(origin)
 		return err == nil && repo.Host == "github.com"
 	}
-	selected := p.ReviewSource().Repository
-	root := (selected == "" || selected == domain.RootWorkspaceRepoName) && (github(project.RepoOriginURL) || github(project.Config.CanonicalRepoURL))
+	root := (github(project.RepoOriginURL) || github(project.Config.CanonicalRepoURL))
 	if !root && !slices.ContainsFunc(repos, func(r domain.WorkspaceRepoRecord) bool {
-		return (selected == "" || r.Name == selected) && r.GitStatus.WithDefault() == domain.GitStatusReady && github(r.RepoOriginURL)
+		return r.GitStatus.WithDefault() == domain.GitStatusReady && github(r.RepoOriginURL)
 	}) {
-		return errors.New("sourceScope.review.repository: select a registered GitHub repository for panel comparisons")
+		return errors.New("reviewers: select a registered GitHub repository for panel comparisons")
 	}
 	if selection == nil {
 		selection = &flow.ReviewerSelection{}
@@ -235,7 +245,7 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 	for _, v := range roster {
 		members = append(members, domain.TaskReviewer{Harness: v.Harness, AgentConfig: v.AgentConfig})
 	}
-	return p.CheckReviewers(members)
+	return s.bindPanel(ctx, id, p, members, agents)
 }
 
 type WorkflowAgentResolver func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error)
@@ -263,8 +273,63 @@ func (s *Store) CheckPinnedAgent(ctx context.Context, id domain.ProjectID, r flo
 	return nil
 }
 
-func (s *Store) CheckWorkflowAgents(ctx context.Context, p flow.Plan) error {
-	if len(p.PanelRoles()) > 0 && (p.Primary() == "" || os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary()) {
+// An inconclusive host lookup cannot revoke a durable agent assignment.
+var ErrPanelLookup = errors.New("reviewer settings unavailable")
+
+// CheckPanel compares effective host settings, including defaults. Neither
+// a blank model nor a blank effort grants a role permission to choose one.
+func (s *Store) CheckPanel(ctx context.Context, id domain.ProjectID, p flow.Plan, members []domain.TaskReviewer) error {
+	return s.bindPanel(ctx, id, p, members, nil)
+}
+
+func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan, members []domain.TaskReviewer, agents map[string]flow.TaskAgentSettings) error {
+	if err := p.CheckReviewers(members); err != nil {
+		return err
+	}
+	roles := p.PanelRoles()
+	if len(roles) == 0 {
+		return nil
+	}
+	i := 0
+	for _, member := range members {
+		if member.Disabled {
+			continue
+		}
+		name := roles[i]
+		i++
+		role := p.Role(name)
+		want := flow.Role{Harness: string(member.Harness), Model: cmp.Or(member.AgentConfig.Model, "default"), Effort: cmp.Or(member.AgentConfig.Effort, "default")}
+		saved, err := s.resolveAgent(ctx, id, want)
+		if err != nil {
+			return fmt.Errorf("reviewers[%d]: %s: %w: %w", i-1, name, ErrPanelLookup, err)
+		}
+		// An unspecified role constraint inherits this reviewer's effective
+		// selection. Explicit constraints must resolve to that same agent.
+		if role.Model == "default" {
+			role.Model = want.Model
+		}
+		if role.Effort == "default" {
+			role.Effort = want.Effort
+		}
+		actual := saved
+		if role.Model != want.Model || role.Effort != want.Effort {
+			actual, err = s.resolveAgent(ctx, id, role)
+			if err != nil {
+				return fmt.Errorf("%s: %w: %w", name, ErrPanelLookup, err)
+			}
+		}
+		if actual != saved || role.Agent != nil && *role.Agent != actual {
+			return fmt.Errorf("reviewers[%d]: match %s to %s · %s · %s and the approved host account", i-1, name, want.Harness, saved.Model, saved.Effort)
+		}
+		if agents != nil {
+			agents[name] = actual
+		}
+	}
+	return nil
+}
+
+func (s *Store) CheckWorkflowAgents(ctx context.Context, p flow.Plan, automatic bool) error {
+	if automatic && len(p.PanelRoles()) > 0 && (p.Primary() == "" || os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary()) {
 		return errors.New("restore the approved GitHub primary")
 	}
 	for _, agent := range p.Readers() {

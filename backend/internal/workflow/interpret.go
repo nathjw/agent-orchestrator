@@ -163,14 +163,14 @@ func (f invocation) sequence(steps []*node, path string, env Record) result {
 }
 
 func (f invocation) openedReader(n *node) bool {
-	return f.bindOpenedReaders && n.session == "fresh" &&
-		(f.readerVersion >= readerWaitVersion && hasCycle(f.waits) || f.event != nil && f.event.Name == "ao.prOpened" && f.event.Check.PRURL != "")
+	return n.session == "fresh" &&
+		(hasCycle(f.waits) || f.event != nil && f.event.Name == "ao.prOpened" && f.event.Check.PRURL != "")
 }
 
 // Rebuild control flow on head changes. Readers can recover an earlier
 // receipt only after evaluating the inputs chosen by the new decisions.
 func (f invocation) watchHead(n *node) Subject {
-	if !f.bindOpenedDecisions || f.event == nil {
+	if f.event == nil {
 		return Subject{}
 	}
 	switch n.kind {
@@ -188,10 +188,8 @@ func (f invocation) remember(path string, waits []Subject, watchHead Subject) {
 	if len(waits) > 0 {
 		f.State.WaitSubjects[path] = waits
 	}
-	if !f.bindOpenedDecisions {
-		return
-	}
-	binding := openedBinding{BoundWait: hasCycle(waits), WatchHead: watchHead}
+
+	binding := openedBinding{BoundWait: hasCycle(waits), WatchHead: watchHead, WatchBase: f.State.openedBase(watchHead)}
 	if binding != (openedBinding{}) {
 		f.State.bindOpened(path, binding)
 	}
@@ -217,39 +215,19 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	s := &f.State
 	if v, done := s.Results[path]; done {
 		waits := s.WaitSubjects[path]
-		stale := f.pinOpenedHeads && unpinnedCycle(waits)
-		if f.bindOpenedDecisions {
-			binding := s.OpenedBindings[path]
-			stale = hasCycle(waits) && !binding.BoundWait || f.watchHead(n) != binding.WatchHead
-		}
+		head, binding := f.watchHead(n), s.OpenedBindings[path]
+		stale := head != binding.WatchHead || s.openedBase(head) != binding.WatchBase
 		if !stale {
 			return result{value: v, waits: waits}
 		}
-		// Rebind the selected occurrence before considering other ready PRs.
-		// The legacy Head reference identifies its URL but not its revision.
-		if f.bindOpenedDecisions && n.kind == "wait" && n.name == "ao.prOpened" {
-			if ref, ok := v.(Ref); ok && ref.Kind == "Head" {
-				obs := s.Facts[ref.ID]
-				if head, current := f.openedHead(obs); current && head.Version > 0 && obs.Check.OK() {
-					waits = unionSubjects(f.waits, unionSubjects(obs.Subjects, []Subject{head}))
-					f.remember(path, waits, Subject{})
-					return result{value: v, waits: waits}
-				}
-			}
-		}
 		// Rebuild the old wait and its cached projections, including calls
-		// and joins. A settled effect must never run again on upgrade.
-		if n.kind == "action" || n.kind == "emit" || n.kind == "agent" && !f.openedReader(n) ||
-			n.kind == "human" && !f.bindOpenedDecisions {
+		// and joins. A settled effect must never run again after a head change.
+		if n.kind == "action" || n.kind == "emit" || n.kind == "agent" && !f.openedReader(n) {
 			return result{value: v, waits: unionSubjects(f.waits, waits)}
 		}
 		delete(s.Results, path)
-		// Leave legacy wait dependencies available for receipt lookup
-		// until the reader has evaluated the refreshed inputs.
-		if f.readerVersion < readerWaitVersion || !f.openedReader(n) {
-			delete(s.WaitSubjects, path)
-			delete(s.OpenedBindings, path)
-		}
+		delete(s.WaitSubjects, path)
+		delete(s.OpenedBindings, path)
 		f.change(path, "wait_superseded", "")
 	}
 	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] && !f.failed[path] {
@@ -267,12 +245,12 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 		return waiting
 	}
 	res := f.execute(n, path, env)
-	if f.readerVersion >= readerWaitVersion && f.openedReader(n) && s.Failures[path] != "" {
+	if f.openedReader(n) && s.Failures[path] != "" {
 		// The failure displayed at this path belongs to the current
 		// decision. Its receipt or timeout stays fenced by request key.
 		waits := f.waits
 		if head := f.watchHead(n); head.Version > 0 {
-			waits = unionSubjects(waits, []Subject{head})
+			waits = unionSubjects(waits, f.State.comparison(head))
 		}
 		s.WaitSubjects[path] = unionSubjects(s.WaitSubjects[path], waits)
 	}
@@ -389,7 +367,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			if obs.Check.OK() {
 				waits := obs.Subjects
 				if head, _ := f.openedHead(obs); head.Version > 0 {
-					waits = unionSubjects(waits, []Subject{head})
+					waits = unionSubjects(waits, f.State.comparison(head))
 				}
 				return result{value: obs.Value, waits: waits}
 			}
@@ -478,7 +456,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 		delete(s.Pending, path)
 		if timedOut {
-			if f.readerVersion >= readerWaitVersion && f.openedReader(n) {
+			if f.openedReader(n) {
 				s.recordReaderTimeout(e.Key)
 			}
 			if received {
@@ -553,7 +531,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 	}
 	var gateHead Subject
-	if f.event != nil && (n.kind == "human" || f.readerVersion >= readerWaitVersion && f.openedReader(n)) {
+	if f.event != nil && (n.kind == "human" || f.openedReader(n)) {
 		head, current := f.openedHead(*f.event)
 		if !current {
 			f.wait(path, "awaiting ao.prOpened", f.event.Key())
@@ -561,7 +539,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 		if n.kind == "human" && head.Version > 0 {
 			gateHead = head
-			e.Subjects = unionSubjects(e.Subjects, []Subject{head})
+			e.Subjects = unionSubjects(e.Subjects, f.State.comparison(head))
 		}
 	}
 	e.Subjects = unionSubjects(e.Subjects, f.waits)
@@ -573,7 +551,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 		e.Key = f.requestKey(e, gateHead)
 	}
 	f.remember(path, f.waits, f.watchHead(n))
-	if f.bindOpenedDecisions && e.Kind == "human" && hasCycle(e.Subjects) {
+	if e.Kind == "human" && hasCycle(e.Subjects) {
 		e.Key = digest([]any{e.Key, "opened-decision"})
 	}
 	if !n.steady && e.Resource == "" {
@@ -586,7 +564,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 func (f invocation) requestKey(e Effect, gateHead Subject) string {
 	key := digest([]any{f.State.Run, e.Path, e.Kind, e.Name, e.Attempt, e.Evidence})
 	if gateHead.Version > 0 {
-		key = digest([]any{key, []Subject{gateHead}})
+		key = digest([]any{key, f.State.comparison(gateHead)})
 	}
 	if len(f.waits) > 0 {
 		key = digest([]any{key, f.waits})
@@ -596,20 +574,7 @@ func (f invocation) requestKey(e Effect, gateHead Subject) string {
 
 func (f invocation) readerKey(e Effect) string {
 	key := f.requestKey(e, Subject{})
-	if f.readerVersion < readerWaitVersion {
-		return key
-	}
-	// Recompute the v1 key with the original waits and the newly
-	// evaluated inputs before reusing a draft, refusal or timeout.
 	s := &f.State
-	if prior := s.WaitSubjects[e.Path]; hasCycle(prior) && !s.OpenedBindings[e.Path].BoundWait {
-		legacy := f
-		legacy.waits = prior
-		old := legacy.requestKey(e, Subject{})
-		if _, ok := s.Replies[old]; ok || s.ReaderTimeouts[old] {
-			return old
-		}
-	}
 	// Retired unsent commands remain in the journal. A fresh reservation
 	// needs a distinct key without consuming a retry.
 	for s.RetiredReaders[key] {

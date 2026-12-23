@@ -30,9 +30,8 @@ const (
 type Record = map[string]any
 
 type Document struct {
-	needsSource *bool
-	Fields      Record
-	locations   map[string]int
+	Fields    Record
+	locations map[string]int
 }
 
 func keys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

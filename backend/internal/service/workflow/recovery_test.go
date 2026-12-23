@@ -71,7 +71,7 @@ func fixture(t *testing.T, root string, queued bool) *harness {
 		src[name] = string(data)
 	}
 	reg := flow.SimulationRegistry()
-	l := Launch{Run: h.id, Epoch: task.Epoch, Policy: 1, Timeout: time.Minute, Inputs: flow.Record{"prompt": "test", "files": []any{}}, Context: flow.Record{"assign": root == design, "source": ref("Snapshot", "checkout")}}
+	l := Launch{Run: h.id, Epoch: task.Epoch, Policy: 1, Timeout: time.Minute, Inputs: flow.Record{"prompt": "test", "files": []any{}}, Context: flow.Record{"assign": root == design}}
 	if queued {
 		reg.RequiredSignal = "ready"
 		reg.RequiredType = "ReadyProof"
@@ -115,7 +115,11 @@ func (h *harness) observe(o Observation) {
 func fact(name, kind string, version int64) Observation {
 	key := fmt.Sprint(version)
 	subs := []flow.Subject{{Scope: "head", Version: version, Identity: key}}
-	return Observation{Source: name + key, Subjects: subs, Facts: []flow.Fact{{Name: "ao." + name, Occurrence: key, Subjects: subs, Value: ref(kind, key), Check: flow.Check{State: flow.Ready}}}}
+	var value any = ref(kind, key)
+	if kind == "PullRequest" {
+		value = flow.Record{"url": "url", "head": key, "base": "base", "repository": "org/repo"}
+	}
+	return Observation{Source: name + key, Subjects: subs, Facts: []flow.Fact{{Name: "ao." + name, Occurrence: key, Subjects: subs, Value: value, Check: flow.Check{State: flow.Ready}}}}
 }
 func (h *harness) pin(value string) Pin {
 	h.Helper()
@@ -325,9 +329,8 @@ func TestRecoveryReviewPanel(t *testing.T) {
 	h.start()
 	h.observe(fact("reviewTarget", "ReviewTarget", 1))
 	reserve := h.claim("ao.reserveReview")
-	diff := h.pin("diff")
-	pass := flow.Ref{Kind: "ReviewPass", ID: "pass", Fields: flow.Record{"head": ref("Head", "A"), "diff": diff.Ref(), "source": ref("Snapshot", "A")}}
-	must(t, h.finish(h.ctx, reserve, Result{Value: pass, Pins: []Pin{diff}}))
+	pass := flow.Record{"url": "url", "head": "A", "base": "base", "repository": "org/repo"}
+	must(t, h.finish(h.ctx, reserve, Result{Value: pass}))
 	var calls []Claim
 	for _, role := range []string{"general", "context", "spec", "security"} {
 		calls = append(calls, h.claim(role+"-reviewer"))
@@ -503,7 +506,7 @@ func TestRecoveryStaleOffer(t *testing.T) {
 	h.observe(fact("readyForHuman", "ReadyProof", 1))
 	must(t, h.Sweep(h.ctx, nil))
 	sig := h.view().Signals[0]
-	h.observe(fact("prOpened", "Head", 2))
+	h.observe(fact("prOpened", "PullRequest", 2))
 	must(t, h.Sweep(h.ctx, nil))
 	item, _, err := h.Store.GetWorkQueueItem(h.ctx, "item")
 	must(t, err)

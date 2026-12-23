@@ -47,7 +47,7 @@ func TestWorkflowResearchReaders(t *testing.T) {
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	var support, challenge, writer atomic.Int32
 	testReaders(t, func(prompt string, data assignment) string {
-		if len(data.Source) > 0 || len(data.Files) != 1 {
+		if len(data.Files) != 1 {
 			t.Error("unexpected reader context", prompt)
 		}
 		if strings.HasPrefix(prompt, "research-writer") {
@@ -166,13 +166,13 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	h := fixture(t, implementation, false)
 	testReaders(t, func(prompt string, data assignment) string {
 		if strings.HasPrefix(prompt, "specification-writer") {
-			if data.Source != nil || len(data.Files) != 2 {
+			if len(data.Files) != 2 {
 				t.Error("unexpected planner scope", data)
 			}
 			return `{"content":"approved version"}`
 		}
-		if data.Source["source.txt"] != "committed" {
-			t.Error("wrong snapshot", data)
+		if len(data.Files) != 0 || !strings.Contains(prompt, "shared worktree") {
+			t.Error("wrong shared workspace assignment", data)
 		}
 		return `{"content":"private analysis"}`
 	})
@@ -250,7 +250,7 @@ func TestWorkflowPublishedHandlerReader(t *testing.T) {
 	var calls atomic.Int32
 	testReaders(t, func(_ string, data assignment) string {
 		calls.Add(1)
-		if data.Inputs["brief"] != "task" || len(data.Source) != 0 || len(data.Files) != 0 {
+		if data.Inputs["brief"] != "task" || len(data.Files) != 0 {
 			t.Error("unexpected handler inputs", data)
 		}
 		return `{"content":"draft"}`
@@ -287,7 +287,7 @@ func publishedHandlerReader(h *harness) (*Host, domain.PullRequest) {
 	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "task", false))
 	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
 	advanceLive(h, host)
-	pr := domain.PullRequest{URL: "https://github.com/org/repo/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", UpdatedAt: h.now}
+	pr := domain.PullRequest{URL: "https://github.com/org/repo/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", BaseSHA: "base", UpdatedAt: h.now}
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	return host, pr
 }

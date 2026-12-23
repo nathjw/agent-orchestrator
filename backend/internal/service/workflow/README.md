@@ -80,6 +80,4 @@ change-log notifications. The pure golden trace remains in
 The checkpoint and input journal are private, trusted Go data. The snapshot
 pins reachable canonical documents and role and action contracts. Recovery
 recompiles with a reducer version and digest check. Retain all simulation
-history and sealed copies for the store lifetime. History compaction, production
-session isolation, authenticated result intake, live admission adapters and
-follow-up cycle provisioning remain outside this harness.
+history and sealed copies for the store lifetime. History compaction and follow-up cycle provisioning remain outside this harness.

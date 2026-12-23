@@ -95,13 +95,9 @@ function bindings(node: Fields, options: Options) {
 			for (const k of Object.keys(node.transform)) result["$" + node.id + "." + k] = "Field";
 		if (node.human)
 			for (const k of ["choice", "notes", "actor", "evidence"]) result["$" + node.id + "." + k] = "Text";
-		const fields =
-			options.outputs[String(node.call)] ??
-			(node.action === "ao.reserveReview"
-				? { head: "Head", diff: "Artifact", source: "Snapshot" }
-				: undefined);
+		const fields = options.outputs[String(node.call)];
 		if (fields) for (const [key, t] of Object.entries(fields)) result["$" + node.id + "." + key] = String(t);
-		const schema = options.schemas[String(isRecord(branch) ? branch.returns : node.returns)];
+		const schema = options.schemas[String(isRecord(branch) ? branch.returns : result["$" + node.id])];
 		if (isRecord(schema))
 			for (const [k, t] of Object.entries(schema))
 				result["$" + node.id + (branch ? "[]." : ".") + k] = String(t);
@@ -134,7 +130,15 @@ function Add({
 	);
 }
 
-function compatible(type: string, expected: string) {
+function sameRecord(a: Value | undefined, b: Value | undefined) {
+	if (!isRecord(a) || !isRecord(b)) return false;
+	const shape = (record: Fields) =>
+		JSON.stringify(Object.entries(record).sort(([left], [right]) => left.localeCompare(right)));
+	return shape(a) === shape(b);
+}
+
+function compatible(type: string, expected: string, schemas: Fields) {
+	if (sameRecord(schemas[type], schemas[expected.replace(/\?$/, "")])) return true;
 	return !expected || type === "State" || type === "Field" || type === expected || type + "?" === expected;
 }
 function describe(fields?: Fields) {
@@ -262,7 +266,6 @@ function Field({
 	}
 	if (isRecord(value)) {
 		const agentRole = /^\$\.roles\.[^.]+$/.test(options.path);
-		const source = options.path === "$.sourceScope.design" || options.path === "$.sourceScope.review";
 		const contract = options.inputs[String(value.agent ?? value.call ?? value.action)];
 		const child = { ...options, ports: { ...options.ports } };
 		if (value.event)
@@ -324,19 +327,13 @@ function Field({
 												: undefined,
 								}}
 								change={(next) => {
-									if (source && k === "optional" && Array.isArray(next) && !next.length) {
-										const scope = { ...value };
-										delete scope.optional;
-										change(scope);
-										return;
-									}
 									if (k === "call" && typeof next === "string" && options.calls.includes(next)) {
 										const prior = isRecord(value.with) ? value.with : {};
 										const ports: Fields = {};
 										for (const [port, t] of Object.entries(options.inputs[next] ?? {})) {
 											const ref = "$in." + port;
 											if (prior[port] != null) ports[port] = prior[port];
-											else if (options.ports[ref] && compatible(options.ports[ref], String(t)))
+											else if (options.ports[ref] && compatible(options.ports[ref], String(t), options.schemas))
 												ports[port] = ref;
 											else if (!String(t).endsWith("?")) ports[port] = "";
 										}
@@ -374,11 +371,6 @@ function Field({
 									.map((issue) => <p key={issue}>{issue}</p>)}
 						</div>
 					))}
-				{source && !Object.hasOwn(value, "optional") && (
-					<button type="button" className={button} onClick={() => change({ ...value, optional: [""] })}>
-						Add optional path
-					</button>
-				)}
 				{name === "with" &&
 					Object.entries(options.expected ?? {})
 						.filter(([port]) => !Object.hasOwn(value, port))
@@ -415,7 +407,7 @@ function Field({
 							}}
 							onAdd={(v) => {
 								if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key)) {
-									change({ ...value, [key]: source && key === "optional" && Array.isArray(v) ? [""] : v });
+									change({ ...value, [key]: v });
 									setKey("");
 								}
 							}}
@@ -457,9 +449,9 @@ function Field({
 	const actual = options.ports[String(value)];
 	const invalid =
 		!!expected &&
-		((String(value).startsWith("$") && (!actual || !compatible(actual, expected))) ||
+		((String(value).startsWith("$") && (!actual || !compatible(actual, expected, options.schemas))) ||
 			(!String(value).startsWith("$") && !["Text", "Int", "Bool"].includes(expected.replace(/\?$/, ""))));
-	const choicesForInput = Object.entries(options.ports).filter(([, t]) => compatible(t, expected));
+	const choicesForInput = Object.entries(options.ports).filter(([, t]) => compatible(t, expected, options.schemas));
 	return (
 		<>
 			<input
@@ -506,11 +498,25 @@ function Field({
 	);
 }
 
-function panelHandler(source: string, panel: string): Fields {
-	const handler = JSON.parse(source) as Fields;
-	if (Array.isArray(handler.steps))
-		for (const step of handler.steps)
-			if (isRecord(step) && step.call === "team.review-panel@1") step.call = panel;
+function panelCall(handler?: Fields) {
+	if (!Array.isArray(handler?.steps)) return;
+	return handler.steps.find((step): step is Fields => isRecord(step) && typeof step.call === "string");
+}
+
+function panelHandler(catalogue: Catalogue, panel: string): Fields {
+	const handler = JSON.parse(catalogue.replacement) as Fields;
+	const call = panelCall(handler);
+	if (!call) return handler;
+	call.call = panel;
+	const selected = catalogue.definitions.find((d) => d.published && d.ref === panel);
+	const doc = selected && parse(selected.document ?? selected.source);
+	if (isRecord(doc?.roles) && Array.isArray(doc.steps)) {
+		const group = doc.steps.find((step) => isRecord(step) && Array.isArray(step.parallel));
+		if (isRecord(group) && Array.isArray(group.parallel)) {
+			const roster = group.parallel.filter(isRecord).map((branch) => branch.agent);
+			if (roster.every((role) => typeof role === "string")) call.roster = roster;
+		}
+	}
 	return handler;
 }
 
@@ -551,7 +557,7 @@ export function WorkflowEditor({
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [roleName, setRoleName] = useState("");
-	const [panel, setPanel] = useState("team.review-panel@1");
+	const [panel, setPanel] = useState(() => String(panelCall(parse(catalogue.replacement))?.call ?? ""));
 	const [yaml, setYaml] = useState(!parse(initial.document ?? initial.source));
 	const remember = (next?: Definition, retain = false) => {
 		const others = local.filter((d) => retain || d !== draft);
@@ -642,11 +648,11 @@ export function WorkflowEditor({
 		contracts: catalogue.contracts ?? [],
 		inputs: Object.fromEntries((catalogue.contracts ?? []).map((c) => [c.name, c.inputs ?? {}])),
 		outputs: {},
-		schemas: isRecord(doc?.types) ? doc.types : {},
+		schemas: { ...catalogue.records, ...(isRecord(doc?.types) ? doc.types : {}) },
 		calls: catalogue.definitions.filter((d) => d.published).map((d) => d.ref),
 		roles: ["task.lead", ...catalogue.presets.map((p) => p.role)],
 		localRoles: isRecord(doc?.roles) ? doc.roles : {},
-		ports: { "$ctx.assign": "Bool", "$ctx.source": "Snapshot" },
+		ports: { "$ctx.assign": "Bool" },
 	};
 	for (const [name, role] of Object.entries(options.localRoles)) {
 		options.roles.push(name);
@@ -655,7 +661,18 @@ export function WorkflowEditor({
 	for (const d of catalogue.definitions) {
 		const call = parse(d.document ?? d.source);
 		const outputs = call?.outputs;
-		if (d.published && isRecord(call?.inputs)) options.inputs[d.ref] = call.inputs;
+		if (d.published && isRecord(call?.inputs)) {
+			const types = call.types;
+			options.inputs[d.ref] = Object.fromEntries(
+				Object.entries(call.inputs).map(([key, t]) => {
+					if (isRecord(types) && typeof t === "string" && isRecord(types[t])) {
+						const alias = Object.keys(options.schemas).find((name) => sameRecord(options.schemas[name], types[t]));
+						if (alias) return [key, alias];
+					}
+					return [key, t];
+				}),
+			);
+		}
 		if (d.published && isRecord(outputs)) options.outputs[d.ref] = outputs;
 	}
 	if (isRecord(doc?.inputs))
@@ -791,7 +808,6 @@ export function WorkflowEditor({
 									"types",
 									"validate",
 									"roles",
-									"sourceScope",
 									"steps",
 									"watch",
 								].map((k) => (
@@ -805,33 +821,6 @@ export function WorkflowEditor({
 														? "Custom fresh roles"
 														: k}
 										</summary>
-										{k === "sourceScope" && (
-											<div className="space-y-1">
-												<p>
-													Select files on the root workflow. Use a registered repository name for workspace
-													designs and literal relative paths. Review uses the PR head.
-												</p>
-												{["design", "review"].map((key) => (
-													<button
-														type="button"
-														className={button}
-														key={key}
-														disabled={isRecord(doc.sourceScope) && !!doc.sourceScope[key]}
-														onClick={() =>
-															edit({
-																...doc,
-																sourceScope: {
-																	...(isRecord(doc.sourceScope) ? doc.sourceScope : {}),
-																	[key]: { required: [""] },
-																},
-															})
-														}
-													>
-														Scope {key} files
-													</button>
-												))}
-											</div>
-										)}
 										{k === "roles" && (
 											<div className="space-y-2 py-2">
 												<p>
@@ -909,7 +898,7 @@ export function WorkflowEditor({
 																inputs: { ...(isRecord(doc.inputs) ? doc.inputs : {}), plan: "Artifact" },
 																watch: (doc.watch as Value[]).map((h) =>
 																	isRecord(h) && h.event === "ao.reviewBatch"
-																		? panelHandler(catalogue.replacement, panel)
+																		? panelHandler(catalogue, panel)
 																		: h,
 																),
 															})
@@ -926,8 +915,6 @@ export function WorkflowEditor({
 											change={(v) => {
 												const next = { ...doc, [k]: v };
 												if (k === "watch" && Array.isArray(v) && !v.length) delete next.watch;
-												if (k === "sourceScope" && isRecord(v) && !Object.keys(v).length)
-													delete next.sourceScope;
 												edit(next);
 											}}
 										/>
@@ -1046,7 +1033,7 @@ export function WorkflowEditor({
 							{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}</p>}
 							{preview.actions?.includes("ao.submitReview") && (
 								<p>
-									Only the authorised primary can publish the combined review to GitHub. Each pass can start{" "}
+									Agents share the checkout and have separate conversations. Only the authorised primary can publish the combined review to GitHub. Each pass can start{" "}
 									{preview.panelRoles?.length} task agents, plus permitted retries.
 								</p>
 							)}

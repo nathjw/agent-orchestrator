@@ -265,6 +265,7 @@ func PlanReview(prs []domain.PullRequest, runs []domain.ReviewRun, harness domai
 		}
 	}
 	states := reviewcore.Plan(prs, harnessRuns)
+	harnessRuns = reviewcore.CurrentComparisons(prs, harnessRuns)
 	if len(states) == 0 {
 		return ReviewDecision{Reason: "no_pr"}
 	}

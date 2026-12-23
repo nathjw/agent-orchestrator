@@ -34,11 +34,29 @@ type PRReviewState struct {
 	PreviousRun *domain.ReviewRun `json:"previousRun,omitempty"`
 }
 
+// CurrentComparisons excludes votes from an earlier base at the same
+// head. Native reviews have no workflow comparison and remain unchanged.
+func CurrentComparisons(prs []domain.PullRequest, runs []domain.ReviewRun) []domain.ReviewRun {
+	bases := map[string]string{}
+	for _, pr := range prs {
+		bases[pr.URL] = pr.BaseSHA
+	}
+	out := make([]domain.ReviewRun, 0, len(runs))
+	for _, run := range runs {
+		if base := bases[run.PRURL]; base != "" && run.WorkflowBaseSHA != "" && base != run.WorkflowBaseSHA {
+			continue
+		}
+		out = append(out, run)
+	}
+	return out
+}
+
 // Plan computes per-PR review work from the currently observed PRs and existing
 // review runs. It is pure so the trigger path and API list path share exactly
 // the same eligibility/status rules.
 func Plan(prs []domain.PullRequest, runs []domain.ReviewRun) []PRReviewState {
-	mainRuns := make([]domain.ReviewRun, 0, len(runs))
+	runs = CurrentComparisons(prs, runs)
+	mainRuns := runs[:0]
 	for _, run := range runs {
 		if run.ParentRunID == "" {
 			mainRuns = append(mainRuns, run)
