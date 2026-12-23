@@ -48,7 +48,7 @@ type PublicationReceipt struct {
 // is unsupported, return an error for manual recovery. Never invent a line,
 // drop a finding or publish during Lookup.
 type Publisher interface {
-	Publish(context.Context, domain.ReviewRun, PanelSubmission) (PublicationReceipt, error)
+	Publish(context.Context, domain.ReviewRun, PanelSubmission, func() error) (PublicationReceipt, error)
 	Lookup(context.Context, domain.ReviewRun, PanelSubmission) (PublicationReceipt, error)
 }
 
@@ -233,6 +233,9 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 			read = p.LookupReader
 		}
 		r, err := read(ctx, pass.ID, e)
+		if problem, ok := err.(*readerFailure); ok {
+			return problem.result
+		}
 		if err != nil {
 			return result(e.Key, err)
 		}
@@ -286,11 +289,12 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		body := fmt.Sprintf("[%s] %s — %s\n\n%s", finding["severity"], location, finding["description"], finding["recommendation"])
 		request.Required = append(request.Required, RequiredComment{File: file, Line: line, Body: body})
 	}
-	publish := p.Publisher.Publish
+	var receipt PublicationReceipt
 	if c.Reconcile {
-		publish = p.Publisher.Lookup
+		receipt, err = p.Publisher.Lookup(ctx, run, request)
+	} else {
+		receipt, err = p.Publisher.Publish(ctx, run, request, func() error { _, err := a.check(ctx, c); return err })
 	}
-	receipt, err := publish(ctx, run, request)
 	if err != nil {
 		return Result{Unknown: true, Failure: err.Error()}
 	}

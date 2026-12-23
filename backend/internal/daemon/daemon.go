@@ -1010,7 +1010,8 @@ func Run(version, commit string) (retErr error) {
 	if !ok {
 		return errors.New("workflow review receiver unavailable")
 	}
-	live := workflowsvc.Host{Coordinator: &workflowsvc.Coordinator{Store: store}, Sessions: workflowSessions, DrainChatQueue: chatSvc.DrainQueued, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
+	workflowGitHub, _ := newGitHubSCMProvider(log)
+	live := workflowsvc.Host{GitHub: workflowGitHub, Versions: lcStack.ArtifactVersions, Coordinator: &workflowsvc.Coordinator{Store: store}, Sessions: workflowSessions, DrainChatQueue: chatSvc.DrainQueued, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
 	workflowDone := live.Start(ctx, log)
 	defer func() { stop(); <-workflowDone }()
 	bs.HostID = hostIdentity.HostID
@@ -1037,6 +1038,7 @@ func Run(version, commit string) (retErr error) {
 	activity.chat, activity.jobs, activity.runtime = chatSvc, systemInstall, runtimeAdapter
 	activity.auth = agentAuthSvc
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		Workflows:           live.Coordinator,
 		DaemonUpdate:        updates,
 		DispatchGate:        gate,
 		SessionForks:        sessionForkSvc,

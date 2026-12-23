@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -33,6 +34,7 @@ type Sessions interface {
 
 // Implementation is bound by the host to one admitted snapshot.
 type Implementation struct {
+	Versions          *artifactversions.Capturer
 	AssignmentRequest string
 	Coordinator       *Coordinator
 	Run               Run
@@ -44,13 +46,30 @@ type Implementation struct {
 	Merge             *workqueue.TaskMergeService
 	Panel             *Panel
 	// Mandatory host authority, including the policy revision and capabilities.
-	Authorize    func(context.Context, Claim) error
-	blockGuarded bool
-	parkLead     bool
+	Authorize     func(context.Context, Claim) error
+	blockGuarded  bool
+	reactionsOnly bool
+	parkLead      bool
 }
 
 func (a *Implementation) Admit(c Claim) error {
 	if a.Run != c.Run || a.Authorize == nil || c.Effect.Key == "" || a.blockGuarded && c.Effect.Guarded {
+		return ErrStale
+	}
+	if a.reactionsOnly {
+		switch c.Effect.Name {
+		case "ao.sendCI", "ao.sendConflict":
+			return nil
+		}
+		return ErrStale
+	}
+	if c.Effect.Session == "fresh" && c.Effect.Occurrence == "" && a.Plan.Role(c.Effect.Name).Session == "fresh" {
+		return nil
+	}
+	if a.Plan.Planning() {
+		if c.Effect.Name == "ao.present" || c.Effect.Name == "task.lead" && !a.parkLead {
+			return nil
+		}
 		return ErrStale
 	}
 	route, err := a.Plan.ImplementationRoute()
@@ -196,7 +215,12 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		return refused(err)
 	}
 	e := c.Effect
+	if e.Session == "fresh" && e.Occurrence == "" {
+		return a.read(ctx, e)
+	}
 	switch e.Name {
+	case "ao.present":
+		return a.present(ctx, c)
 	case "task.lead":
 		return a.assign(ctx, c, b.item)
 	case "ao.requestNativeReview":
@@ -295,17 +319,28 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 	if err != nil || !found || rec.Kind != domain.KindWorker || rec.IsTerminated || rec.ExecutionBlocked() || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed || rec.TaskParentID != "" {
 		return result(key, ErrStale)
 	}
+	extra := ""
+	if c.Effect.Prompt != "" && c.Effect.Prompt != "Carry out the brief within the saved task instructions and authorised scope." {
+		extra = "\n\nWorkflow instructions\n" + c.Effect.Prompt
+	}
+	if plan, ok := c.Effect.Inputs["plan"].(flow.Ref); ok {
+		data, err := a.Coordinator.Artifact(ctx, c.Run, plan.ID)
+		if err != nil {
+			return result(key, err)
+		}
+		extra += "\n\nApproved plan " + plan.ID + "\n" + string(data)
+	}
 	if item.ID != "" {
 		if a.Merge == nil || a.Merge.Runtime.Coordination == nil {
 			return result(key, ErrStale)
 		}
-		if err := a.Merge.Runtime.Coordination.AssignProvisioned(ctx, item); err != nil {
+		if err := a.Merge.Runtime.Coordination.AssignWithInputs(ctx, domain.WorkQueueLeadRequestID(item.ID), item.OrchestratorID, c.Root, extra); err != nil {
 			return result(key, err)
 		}
 		return a.inspectAssignment(ctx, c, item.ID)
 	}
 	if a.AssignmentRequest != "" {
-		if err := a.Merge.Runtime.Coordination.AssignBound(ctx, a.AssignmentRequest, "", c.Root); err != nil && !errors.Is(err, domain.ErrCoordinationRequestConflict) {
+		if err := a.Merge.Runtime.Coordination.AssignWithInputs(ctx, a.AssignmentRequest, "", c.Root, extra); err != nil && !errors.Is(err, domain.ErrCoordinationRequestConflict) {
 			return result(key, err)
 		}
 		return a.inspectAssignment(ctx, c, "")
@@ -319,9 +354,7 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		return result(key, ErrStale)
 	}
 	// The normal composer has already staged the selected files in this checkout.
-	if plan, ok := c.Effect.Inputs["plan"].(flow.Ref); ok {
-		brief += "\n\nApproved plan: " + plan.ID
-	}
+	brief += extra
 	err = a.Sessions.SendWorkflowBrief(ctx, c.Root, brief, key)
 	if errors.Is(err, ports.ErrWorkflowOpeningDeferred) || errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return refused(err)
@@ -461,7 +494,13 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	if err != nil {
 		return Result{Unknown: true}
 	}
+	if c.Effect.Name == "ao.present" {
+		return a.present(ctx, c)
+	}
 	if c.Effect.Session == "fresh" {
+		if c.Effect.Occurrence == "" {
+			return Result{Unknown: true}
+		}
 		return a.panel(ctx, c, b)
 	}
 	switch c.Effect.Name {

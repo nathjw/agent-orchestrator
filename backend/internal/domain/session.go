@@ -415,7 +415,7 @@ type SessionMetadata struct {
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
 	WorkflowLaunch    WorkflowLaunch   `json:"-"`
-	WorkflowRef       string           `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef       string           `json:"workflowRef,omitempty"`
 	TaskGroupID       string           `json:"taskGroupId,omitempty"`
 	TaskGroupRevision int64            `json:"taskGroupRevision,omitempty"`
 	InitialTaskGroup  *TaskGroupLaunch `json:"-"`

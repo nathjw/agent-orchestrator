@@ -180,7 +180,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
 	const [workflow, setWorkflow] = useState<WorkflowDraft>({});
- const types = useTaskTypes(hostId, hostConnected && !taskParentId);
+ const types = useTaskTypes(hostId, hostConnected && !taskParentId, projectId===STANDALONE_WORKSPACE_ID?undefined:projectId);
  const type = workflow.taskType ?? "implementation";
  const eligibility = types.data?.find(option=>option.type===type)?.eligibility;
  const [reviewerValid,setReviewerValid] = useState(true);
@@ -968,7 +968,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	};
 
 	return {
-		workflowControl: taskParentId ? undefined : {value:workflow, hostId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType)setAutoMerge(false);setError(undefined);}},
+		workflowControl: taskParentId ? undefined : {value:workflow, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType)setAutoMerge(false);setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
    compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
    value={requestedReviewer} onValidityChange={setReviewerValid}

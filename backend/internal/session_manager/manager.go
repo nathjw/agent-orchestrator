@@ -1335,7 +1335,13 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 				effective = cfg.AgentConfig
 			}
 			saved := cfg.WorkflowLaunch
-			cfg.WorkflowLaunch, err = flow.ResolveImplementation(cfg.WorkflowRef, string(cfg.Harness), effective.Model, effective.Effort, string(effective.Permissions), false, cfg.AutoMergeEnabled)
+			resolver, ok := m.store.(interface {
+				ResolveWorkflow(context.Context, domain.ProjectID, flow.Selection) (domain.WorkflowLaunch, error)
+			})
+			if !ok {
+				return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+			}
+			cfg.WorkflowLaunch, err = resolver.ResolveWorkflow(ctx, cfg.ProjectID, flow.Selection{Ref: cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness), Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions), Merge: cfg.AutoMergeEnabled})
 			cfg.WorkflowLaunch.RequestID, cfg.WorkflowLaunch.Brief = saved.RequestID, saved.Brief
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, err

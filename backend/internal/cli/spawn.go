@@ -121,7 +121,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return usageError{err}
 			}
 			if opts.workflowRef != "" && opts.kind == "orchestrator" {
-				return usageError{fmt.Errorf("--workflow requires an Implementation worker")}
+				return usageError{fmt.Errorf("--workflow requires a worker")}
 			}
 			if err := domain.TaskType(opts.taskType).ValidateCreation(); err != nil {
 				return usageError{err}
@@ -347,7 +347,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
-	f.StringVar(&opts.workflowRef, "workflow", "", "Opt in to ao.implementation@1 for this task")
+	f.StringVar(&opts.workflowRef, "workflow", "", "Select a published workflow revision for this task")
 	f.StringVar(&opts.taskType, "task-type", "", "Saved task workflow: implementation (default), planning or pr_review")
 	f.StringVar(&opts.output, "output", "", "Output preference: artifact, plan, exploration or work_proposals")
 	f.StringVar(&opts.account, "account", "", "Claude Code or Codex account id to start on, from ao account ls; empty uses the agent's default account")

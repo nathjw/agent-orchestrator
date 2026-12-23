@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type recordingBrowserAuthority struct {
@@ -2138,4 +2139,8 @@ func TestImplementationProvisionUsesSavedComposerWithoutAssignment(t *testing.T)
 	if err != nil || rec.ID == "" || brief != buildPrompt(cfg) || len(launch.started) != 1 || len(launch.turns)+len(launch.queued) != 0 {
 		t.Fatal(rec.ID, brief, err, launch.turns, launch.queued)
 	}
+}
+
+func (s *workflowStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
+	return selection.Resolve(flow.Builtins())
 }

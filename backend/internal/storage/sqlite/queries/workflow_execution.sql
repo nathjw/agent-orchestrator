@@ -307,3 +307,32 @@ SELECT EXISTS(
  WHERE o.root=sqlc.arg(root) AND o.executor='engine' AND w.id=sqlc.arg(request_id)
   AND w.operation='spawn' AND w.target_mode='chat' AND w.phase='finished' AND w.outcome='interrupted'
 );
+
+-- name: WorkflowCatalogue :many
+SELECT * FROM workflow_catalogue WHERE project_id=? ORDER BY ref;
+
+-- name: WriteWorkflowDefinition :execrows
+INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
+SELECT sqlc.arg(project_id),sqlc.arg(ref),sqlc.arg(expected)+1,sqlc.arg(published),sqlc.arg(source),sqlc.arg(presets)
+WHERE sqlc.arg(expected)=0 OR EXISTS(SELECT 1 FROM workflow_catalogue WHERE project_id=sqlc.arg(project_id) AND ref=sqlc.arg(ref))
+ON CONFLICT(project_id,ref) DO UPDATE SET revision=excluded.revision,published=excluded.published,source=excluded.source,presets=excluded.presets
+WHERE workflow_catalogue.published=0 AND workflow_catalogue.revision=excluded.revision-1;
+
+-- name: PinWorkflowOutput :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+VALUES(?,?,?,?,?,?,?,?);
+
+-- name: WorkflowTimeline :many
+SELECT * FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid;
+
+-- name: ResetPlanningOwner :exec
+UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
+WHERE root=? AND run_id='' AND item='';
+
+-- name: PriorWorkflowRun :one
+SELECT id FROM workflow_runs WHERE root=? AND snapshot=? ORDER BY epoch DESC,cycle DESC LIMIT 1;
+
+-- name: InheritWorkflowPins :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT sqlc.arg(next_run),ref,artifact,session,path,version,sha,content FROM workflow_pins AS old
+WHERE old.run_id=sqlc.arg(previous_run) AND old.ref NOT LIKE 'input/%';

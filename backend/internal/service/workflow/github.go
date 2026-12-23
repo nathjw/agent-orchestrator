@@ -1,0 +1,187 @@
+package workflow
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+)
+
+type publicationTarget struct {
+	provider *github.Provider
+	login    string
+	owner    *Implementation
+}
+
+func (p publicationTarget) materials(ctx context.Context, key string, target flow.Check) (Materials, error) {
+	ref, base, err := p.provider.WorkflowTarget(ctx, target.PRURL, target.HeadSHA, p.login)
+	if err != nil {
+		return Materials{}, err
+	}
+	rec, ok, err := p.owner.Coordinator.Store.GetSession(ctx, p.owner.Run.Root)
+	if !ok || err != nil || rec.Metadata.WorkspacePath == "" {
+		return Materials{}, ErrStale
+	}
+	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", base+"..."+target.HeadSHA, "--")
+	cmd.Dir = rec.Metadata.WorkspacePath
+	var diff boundedBuffer
+	fmt.Fprintf(&diff, "%s\n%s\n", ref.URL, ref.ReviewTargetSHA)
+	start := diff.Len()
+	cmd.Stdout = &diff
+	if err = cmd.Run(); err != nil || diff.Len() == start {
+		return Materials{}, errors.New("review requires a bounded local diff at the provider commits")
+	}
+	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: target.HeadSHA, Diff: Pin{Session: rec.ID, Artifact: key, Version: 1, Content: diff.Bytes(), internal: true}}, nil
+}
+
+type boundedBuffer struct{ buf bytes.Buffer }
+
+func (b *boundedBuffer) Write(v []byte) (int, error) {
+	if b.buf.Len()+len(v) > maxContext {
+		return 0, errors.New("diff exceeds context limit")
+	}
+	return b.buf.Write(v)
+}
+func (b *boundedBuffer) Bytes() []byte { return b.buf.Bytes() }
+func (b *boundedBuffer) Len() int      { return b.buf.Len() }
+
+func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
+	return ":robot: " + s.Body + "\n\n<!-- " + run.ID + " -->"
+}
+func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s PanelSubmission, recheck func() error) (PublicationReceipt, error) {
+	ref, _, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	if err != nil {
+		return PublicationReceipt{}, err
+	}
+	comments := []github.WorkflowComment{}
+	for _, c := range s.Required {
+		comment := github.WorkflowComment{Path: c.File, Body: ":robot: " + c.Body, Line: c.Line, Side: "RIGHT"}
+		if c.Line == 0 {
+			comment.Side = ""
+			comment.Subject = "file"
+		}
+		comments = append(comments, comment)
+	}
+	if _, err = p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster); err != nil {
+		return PublicationReceipt{}, err
+	}
+	if err = recheck(); err != nil {
+		return PublicationReceipt{}, err
+	}
+	if err = p.provider.PostWorkflowReview(ctx, ref, reviewBody(run, s), comments); err != nil {
+		return PublicationReceipt{}, err
+	}
+	return p.receipt(ctx, ref, run, s)
+}
+func (p publicationTarget) Lookup(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (PublicationReceipt, error) {
+	ref, _, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	if err != nil {
+		return PublicationReceipt{}, err
+	}
+	return p.receipt(ctx, ref, run, s)
+}
+func (p publicationTarget) receipt(ctx context.Context, ref ports.SCMPRRef, run domain.ReviewRun, s PanelSubmission) (PublicationReceipt, error) {
+	v, err := p.provider.FetchCompleteReviewThreads(ctx, ref)
+	if err != nil {
+		return PublicationReceipt{}, err
+	}
+	var out PublicationReceipt
+	for _, r := range v.Reviews {
+		if r.TargetSHA != run.TargetSHA || !strings.EqualFold(r.Author, p.login) || r.Body != reviewBody(run, s) {
+			continue
+		}
+		u, err := url.Parse(r.URL)
+		if err != nil || out.ID != "" {
+			return PublicationReceipt{}, ErrStale
+		}
+		out.ID = strings.TrimPrefix(u.Fragment, "pullrequestreview-")
+		if n, err := strconv.ParseUint(out.ID, 10, 64); err != nil || n == 0 {
+			return PublicationReceipt{}, ErrStale
+		}
+		out.Summary = domain.PullRequestReview{ID: r.ID, Author: r.Author, State: domain.ReviewDecision(r.State), Body: s.Body, URL: r.URL, TargetSHA: r.TargetSHA}
+		for _, thread := range v.Threads {
+			for _, c := range thread.Comments {
+				if c.ReviewID == r.ID && strings.HasPrefix(c.Body, ":robot: ") {
+					out.Comments = append(out.Comments, domain.PullRequestComment{ID: c.ID, Author: c.Author, ReviewID: c.ReviewID, ThreadID: thread.ID, File: thread.Path, Line: thread.Line, Body: strings.TrimPrefix(c.Body, ":robot: "), IsBot: c.IsBot, Resolved: thread.Resolved})
+				}
+			}
+		}
+	}
+	if v.Partial || !out.matches(run, s) {
+		return PublicationReceipt{}, ErrStale
+	}
+	return out, nil
+}
+
+func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
+	login := os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY")
+	if h.GitHub == nil || h.Review == nil || login == "" || login != a.Plan.Primary() {
+		return errors.New("set the approved workflow GitHub primary")
+	}
+	roster, err := h.Review.TaskReviewerSettings(ctx, a.Run.Root)
+	if err != nil {
+		return err
+	}
+	pub := publicationTarget{h.GitHub, login, a}
+	panel := &Panel{Roster: roster, Materials: pub.materials, Publisher: pub}
+	for _, reader := range a.Plan.Readers() {
+		if a.Plan.Role(reader.Role).Result == "ReviewResult" {
+			panel.Roles = append(panel.Roles, reader.Role)
+		}
+	}
+	panel.Read = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+		out := a.read(ctx, e)
+		if out.Failure != "" {
+			return ReaderReceipt{}, &readerFailure{out}
+		}
+		return ReaderReceipt{Key: e.Key, Pass: pass, Role: e.Name, Attempt: e.Attempt, Report: out.Value.(flow.Record)}, nil
+	}
+	// A lost inference exchange does not prove non-acceptance.
+	panel.LookupReader = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
+		return ReaderReceipt{}, errors.New("reader receipt unavailable")
+	}
+	if !panel.valid(a.Plan) {
+		return errors.New("match the enabled primary and supporting reviewer settings to the pinned panel order")
+	}
+	a.Panel = panel
+	return nil
+}
+
+type readerFailure struct{ result Result }
+
+func (e *readerFailure) Error() string { return e.result.Failure }
+
+func (a *Implementation) retireObsolete(ctx context.Context) error {
+	runs, err := a.Coordinator.Store.ListReviewRunsBySession(ctx, a.Run.Root)
+	if err != nil {
+		return err
+	}
+	prs, err := a.Coordinator.Store.ListPRsBySession(ctx, a.Run.Root)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if !strings.HasPrefix(run.ID, core.WorkflowPrefix) || run.Status != domain.ReviewRunRunning {
+			continue
+		}
+		for _, pr := range prs {
+			if pr.URL == run.PRURL && (pr.Closed || pr.Merged || pr.HeadSHA != "" && pr.HeadSHA != run.TargetSHA) {
+				if err = a.Review.RetireWorkflowPass(ctx, a.Run.Root, run.ID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}

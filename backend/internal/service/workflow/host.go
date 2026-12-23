@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -23,6 +25,12 @@ import (
 // Host only visits explicitly admitted owners. It never installs a receiver
 // on simulation runs. A late wake always resolves the current epoch and cycle.
 type Host struct {
+	// The live host joins outstanding reads on shutdown. Single-step
+	// callers without a scheduler wait for the current slice instead.
+	scheduleReader func(func() error)
+
+	GitHub   *github.Provider
+	Versions *artifactversions.Capturer
 	*Coordinator
 	Sessions       Sessions
 	DrainChatQueue func(context.Context, domain.SessionID) error
@@ -42,6 +50,17 @@ func (h *Host) Start(ctx context.Context, log *slog.Logger) <-chan struct{} {
 		defer ticker.Stop()
 		var workers sync.WaitGroup
 		defer workers.Wait()
+		live := *h
+		readers := make(chan struct{}, 32)
+		live.scheduleReader = func(work func() error) {
+			readers <- struct{}{}
+			workers.Go(func() {
+				defer func() { <-readers }()
+				if err := work(); err != nil && !errors.Is(err, ErrStale) && ctx.Err() == nil {
+					log.WarnContext(ctx, "workflow reader", "error", err)
+				}
+			})
+		}
 		var busy sync.Map
 		slots := make(chan struct{}, 8)
 		for ctx.Err() == nil {
@@ -60,7 +79,7 @@ func (h *Host) Start(ctx context.Context, log *slog.Logger) <-chan struct{} {
 				}
 				workers.Go(func() {
 					defer func() { busy.Delete(o.Root); <-slots }()
-					if err := h.advance(ctx, o); err != nil && !errors.Is(err, ErrStale) && ctx.Err() == nil {
+					if err := live.advance(ctx, o); err != nil && !errors.Is(err, ErrStale) && ctx.Err() == nil {
 						log.WarnContext(ctx, "advance workflow", "root", o.Root, "error", err)
 					}
 				})
@@ -84,9 +103,31 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 		return nil, err
 	}
 	p, err := flow.PinnedImplementation(raw, o.Snapshot, o.WorkflowRef, false, false)
+	a := &Implementation{Versions: h.Versions, AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
 	problem := ""
 	if err != nil {
 		problem = "Unsupported or damaged workflow snapshot"
+	} else {
+		if route, _ := p.ImplementationRoute(); route == "ao.reviewTarget" {
+			err = h.bindReview(ctx, a)
+		}
+		if err == nil {
+			for _, preset := range p.Readers() {
+				if _, err = readerPort(p.Role(preset.Role)); err != nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			problem = err.Error()
+			// Preserve independent reactions on a running Implementation
+			// when a reviewer or profile becomes unavailable. Never fall
+			// back to native review or release the lane in this state.
+			if _, routeErr := p.ImplementationRoute(); routeErr == nil && o.RunID != "" {
+				a.reactionsOnly = true
+				err = nil
+			}
+		}
 	}
 	if problem != o.Problem {
 		if update := h.Store.WorkflowWrite(ctx, domain.SessionID(o.Root), func(q *gen.Queries) error {
@@ -98,7 +139,6 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 	if err != nil {
 		return nil, err
 	}
-	a := &Implementation{AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
 	a.Authorize = func(ctx context.Context, c Claim) error {
 		current, err := h.Store.WorkflowOwner(ctx, c.Root)
 		if err != nil {
@@ -245,6 +285,11 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	}
 	// Leave the direct opening pending while observation and receipt
 	// inspection continue on a stopped task.
+	if a.Panel != nil {
+		if err := a.retireObsolete(ctx); err != nil {
+			return err
+		}
+	}
 	a.parkLead = o.RequestID == "" && openingAwaitsResume(rec)
 	task, found, err := h.Store.GetTaskWorkflow(ctx, id)
 	if err != nil || !found || task.WorkflowRun != o.RunID {
@@ -346,6 +391,13 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		}
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
 			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": assign}}
+		if a.Plan.NeedsSource() {
+			snapshot, err := sourceRef(ctx, launch.Checkout)
+			if err != nil {
+				return err
+			}
+			launch.Context["source"] = snapshot
+		}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err
 		}
@@ -358,6 +410,16 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if err != nil {
 		return err
 	}
+	if a.reactionsOnly {
+		if !r.Active || task.CompletedAt != nil || task.Operation != nil || rec.IsTerminated {
+			return nil
+		}
+		if err := h.reactions(ctx, a, &v); err != nil {
+			return err
+		}
+		_, err = h.DispatchOne(ctx, a.Run, a)
+		return err
+	}
 	if inspecting, err := h.inspectReceipt(ctx, a, v); inspecting || err != nil {
 		return err
 	}
@@ -367,6 +429,15 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	var binding *QueueBinding
 	if item.Phase == "running" && (r.Generation != generation || r.ItemRevision != item.Revision) {
 		binding = &QueueBinding{Generation: generation, ItemRevision: item.Revision}
+	}
+	if a.Plan.Planning() {
+		if !r.Active {
+			return nil
+		}
+		if task.CompletedAt == nil && rec.IsTerminated {
+			return nil
+		}
+		return h.planning(ctx, a, v, task, item, binding)
 	}
 	// The task can complete before the last queue callback. Keep the
 	// graph subscribed to delivery evidence until its lane is released.
@@ -465,14 +536,16 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if err = deliver(ctx, a, item, v); err != nil {
 		return err
 	}
-	_, err = h.DispatchOne(ctx, a.Run, a)
-	return err
+	return h.dispatchReady(ctx, a)
 }
 
 func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (bool, error) {
 	for _, cmd := range v.Commands {
 		switch cmd.Status {
 		case "checking", "claimed":
+			if _, active := h.readers.Load(cmd.EffectKey); active {
+				continue
+			}
 			if cmd.Expires > h.now() {
 				return true, nil
 			}
@@ -557,4 +630,36 @@ func (h *Host) reactions(ctx context.Context, a *Implementation, v *View) error 
 		}
 	}
 	return nil
+}
+
+// Reserve independent branches under the mutation boundary. Actions and
+// the writing lead still dispatch singly after fresh admission.
+func (h *Host) dispatchReady(ctx context.Context, a *Implementation) error {
+	var group sync.WaitGroup
+	var mu sync.Mutex
+	var failures error
+	for range 8 {
+		c, ok, err := h.claim(ctx, a.Run, a)
+		if err != nil || !ok {
+			group.Wait()
+			return errors.Join(err, failures)
+		}
+		if c.Effect.Session != "fresh" {
+			group.Wait()
+			return errors.Join(failures, h.perform(ctx, c, a))
+		}
+		if h.scheduleReader != nil {
+			h.scheduleReader(func() error { return h.perform(ctx, c, a) })
+			continue
+		}
+		group.Go(func() {
+			if err := h.perform(ctx, c, a); err != nil {
+				mu.Lock()
+				failures = errors.Join(failures, err)
+				mu.Unlock()
+			}
+		})
+	}
+	group.Wait()
+	return failures
 }

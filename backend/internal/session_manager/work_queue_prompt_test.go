@@ -83,17 +83,27 @@ func (s queuePromptStore) GetWorkQueueItem(context.Context, string) (domain.Work
 func TestQueueSpawnAttachmentBytesAndLaunchFences(t *testing.T) {
 	m, st, _, _ := newManager()
 	m.attachments = attachmentstore.New(t.TempDir())
-	const name = "attachment-saved.txt"
+	name := domain.WorkQueueAttachmentPath([]byte("spec"), "spec.txt", "", ".txt")
 	if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
 		t.Fatal(err)
 	}
 	item := domain.WorkQueueItem{ID: "wq-files", ProjectID: "p", OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4, Name: "spec.txt"}}}
 	m.store = queuePromptStore{fakeStore: st, found: true, item: item}
 	cfg := ports.SpawnConfig{ClientRequestID: "work:queue-lead-wq-files", ProjectID: "p", ParentSessionID: "orchestrator", Kind: domain.KindWorker}
+	cfg.WorkflowRef = "team.research@1"
 	files, err := m.queueSpawnAttachments(t.Context(), cfg)
 	if err != nil || len(files) != 1 || string(files[0].Data) != "spec" {
 		t.Fatal(files, err)
 	}
+	changed := domain.WorkQueueAttachmentPath([]byte("edit"), "spec.txt", "", ".txt")
+	if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", changed, []byte("spec")); err != nil {
+		t.Fatal(err)
+	}
+	item.Attachments[0].Path = changed
+	if _, err := m.queueSpawnAttachments(t.Context(), cfg); err == nil {
+		t.Fatal("accepted same-length replacement")
+	}
+	item.Attachments[0].Path = name
 	workspace := t.TempDir()
 	refs, err := m.writeSpawnAttachments(t.Context(), "lead", workspace, files)
 	if err != nil {

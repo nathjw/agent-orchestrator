@@ -80,3 +80,19 @@ func TestWorkflowOpeningWithdrawalUpgrade(t *testing.T) {
 	forkExec(t, db, `UPDATE coordination_work_requests SET phase='finished',completed_at=CURRENT_TIMESTAMP,outcome='interrupted' WHERE id='bound'`)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 0)
 }
+
+func TestWorkflowCatalogueUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	if err := goose.UpTo(db, "migrations", 20261223025829468); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, "SELECT COUNT(*) FROM workflow_catalogue", 0)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.first@1',1,1,'source','[]')`)
+	if _, err := db.Exec("UPDATE workflow_catalogue SET source='changed'"); err == nil {
+		t.Fatal("mutable publication")
+	}
+}

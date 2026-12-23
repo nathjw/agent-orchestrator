@@ -6755,6 +6755,61 @@ paths:
       summary: Raise a draft from a project agent using project defaults
       tags:
       - projects
+  /api/v1/projects/{projectId}/workflows:
+    get:
+      operationId: getWorkflowCatalogue
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersWorkflowCatalogue'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: getWorkflowCatalogue
+      tags:
+      - sessions
+    post:
+      operationId: editWorkflow
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersWorkflowEdit'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowPreview'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: editWorkflow
+      tags:
+      - sessions
   /api/v1/projects/archived:
     get:
       operationId: listArchivedProjects
@@ -14686,6 +14741,65 @@ paths:
       summary: setReviewSettings
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/workflow/run:
+    get:
+      operationId: getWorkflowRun
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowInspection'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: getWorkflowRun
+      tags:
+      - sessions
+    post:
+      operationId: decideWorkflowGate
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowGateInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowInspection'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: decideWorkflowGate
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -21155,8 +21269,6 @@ components:
         useMemories:
           type: boolean
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
         workspaceCleanup:
           enum:
@@ -21230,8 +21342,6 @@ components:
           minimum: 1
           type: integer
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
       required:
       - expectedRevision
@@ -21281,6 +21391,51 @@ components:
           $ref: '#/components/schemas/DomainTaskWorkflow'
       required:
       - task
+      type: object
+    ControllersWorkflowCatalogue:
+      properties:
+        contracts:
+          items:
+            $ref: '#/components/schemas/WorkflowNodeContract'
+          type: array
+        definitions:
+          items:
+            $ref: '#/components/schemas/WorkflowDefinition'
+          type: array
+        examples:
+          items:
+            $ref: '#/components/schemas/WorkflowDefinition'
+          type: array
+        presets:
+          items:
+            $ref: '#/components/schemas/WorkflowPreset'
+          type: array
+        replacement:
+          type: string
+      required:
+      - contracts
+      - definitions
+      - examples
+      - replacement
+      - presets
+      type: object
+    ControllersWorkflowEdit:
+      properties:
+        base:
+          type: string
+        definition:
+          $ref: '#/components/schemas/WorkflowDefinition'
+        operation:
+          enum:
+          - copy
+          - draft
+          - preview
+          - validate
+          - publish
+          type: string
+      required:
+      - operation
+      - definition
       type: object
     ControllersWorkspaceRepoCandidatesResponse:
       properties:
@@ -22527,8 +22682,6 @@ components:
           - "null"
           - boolean
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
       required:
       - displayName
@@ -23117,8 +23270,6 @@ components:
         useMemories:
           type: boolean
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
       required:
       - projectId
@@ -23528,8 +23679,6 @@ components:
         waitReason:
           type: string
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
         workflowRun:
           type: string
@@ -28848,8 +28997,6 @@ components:
           - "null"
           - boolean
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
       type: object
     SpawnSessionResponse:
@@ -30884,8 +31031,6 @@ components:
           format: date-time
           type: string
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
       required:
       - taskType
@@ -31151,8 +31296,6 @@ components:
         useMemories:
           type: boolean
         workflowRef:
-          enum:
-          - ao.implementation@1
           type: string
         workflowSnapshot:
           type: string
@@ -31169,6 +31312,188 @@ components:
           $ref: '#/components/schemas/ProjectWorkQueue'
       required:
       - queue
+      type: object
+    WorkflowDefinition:
+      properties:
+        document:
+          type: string
+        presets:
+          items:
+            $ref: '#/components/schemas/WorkflowPreset'
+          type: array
+        published:
+          type: boolean
+        ref:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        source:
+          type: string
+        taskType:
+          type: string
+      required:
+      - ref
+      - source
+      - revision
+      - published
+      type: object
+    WorkflowGateInput:
+      properties:
+        choice:
+          type: string
+        evidence:
+          type: string
+        key:
+          type: string
+        notes:
+          type: string
+        requestId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        run:
+          type: string
+      required:
+      - run
+      - revision
+      - key
+      - evidence
+      - requestId
+      - choice
+      type: object
+    WorkflowInspection:
+      properties:
+        blockers:
+          items:
+            type: string
+          type: array
+        outcome:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        run:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/WorkflowStepView'
+          type: array
+      required:
+      - run
+      - revision
+      - steps
+      type: object
+    WorkflowNodeContract:
+      properties:
+        inputs:
+          additionalProperties:
+            type: string
+          type: object
+        kind:
+          type: string
+        name:
+          type: string
+        result:
+          type: string
+      required:
+      - name
+      - kind
+      - result
+      type: object
+    WorkflowPreset:
+      properties:
+        effort:
+          type: string
+        harness:
+          type: string
+        instructions:
+          type: string
+        model:
+          type: string
+        role:
+          type: string
+      required:
+      - role
+      - harness
+      - model
+      - effort
+      - instructions
+      type: object
+    WorkflowPreview:
+      properties:
+        actions:
+          items:
+            type: string
+          type: array
+        bindings:
+          items:
+            type: string
+          type: array
+        calls:
+          items:
+            type: string
+          type: array
+        changes:
+          items:
+            type: string
+          type: array
+        definition:
+          $ref: '#/components/schemas/WorkflowDefinition'
+        digest:
+          type: string
+        maxTurns:
+          type: integer
+        reactive:
+          type: boolean
+        readers:
+          items:
+            $ref: '#/components/schemas/WorkflowPreset'
+          type: array
+        width:
+          type: integer
+      required:
+      - definition
+      - maxTurns
+      - width
+      - reactive
+      type: object
+    WorkflowStepView:
+      properties:
+        attempt:
+          type: integer
+        choices:
+          items:
+            type: string
+          type: array
+        detail:
+          type: string
+        evidence:
+          type: string
+        key:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+        requireNotes:
+          items:
+            type: string
+          type: array
+        revision:
+          format: int64
+          type: integer
+        status:
+          type: string
+        target:
+          type: string
+      required:
+      - path
+      - name
+      - status
+      - attempt
+      - revision
       type: object
     WorkspaceBranchResponse:
       properties:

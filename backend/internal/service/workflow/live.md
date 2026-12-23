@@ -1,4 +1,4 @@
-# Implementation preview and increment 06 handoff
+# Project workflows and increment 07 handoff
 
 ## Launch and inspect
 
@@ -102,13 +102,102 @@ guards against dropping live ownership during a downgrade.
    a callback is pending, a completed task still collects delivery evidence.
    Deleting an archived root removes its journal and pins in the session
    deletion transaction.
-5. For increment 06, extend catalogue resolution and host authorisation
-   before compilation. Preserve the graph's callable node contract. At
-   `Host.receiver` bind the matching approved `Panel` for the callable
-   review route. Supply immutable `Materials`, scoped readers, original
-   attempt lookup and a `Publisher` with verified per-thread receipts.
-   The preview exposes only the built-in native route. Use the replacement
-   and panel fixtures with the same reducer and journal.
+5. `Store.ResolveWorkflow` resolves published project revisions and pins
+   role profiles. `workflow.Selection.Resolve` checks the task type and
+   delivery signal against the expanded calls. `Host.receiver` restores
+   the snapshot and rechecks host profiles. The built-in native path
+   retains the existing snapshot format. Copies use the same compiler,
+   reducer, journal, lifecycle and delivery services.
+6. A standalone document workflow runs inside a Planning caller that
+   presents the first required Artifact output in sorted port order.
+   A nested call returns its outputs to its caller. Only the task lifecycle
+   can provide the accepted fact. The queue also checks settled owned work.
+   The lead's saved Planning prompt controls the requested output choice.
+
+## Catalogue and decisions
+
+Use the operator connection. The agent transport cannot publish or decide.
+The catalogue is keyed by project in the selected daemon's SQLite database.
+`GET /api/v1/projects/{projectId}/workflows` returns definitions, examples,
+the replacement handler, editable presets and typed input contracts.
+POST to the same URL with `operation`, optional `base` and `definition`.
+The definition carries `ref`, `source`, optional `presets` and the last
+saved numeric `revision` for compare-and-swap. Use zero for a new draft.
+Publish validates all calls against published revisions. Preview needs no
+inference service. It describes static structure and initial logical turns.
+Retries and future event occurrences can add work.
+
+From the repository root with a scratch host selected, for example,
+
+```sh
+ao workflows list --project demo
+ao workflows copy --project demo --base ao.implementation@1 --ref team.build@1
+file=backend/internal/workflow/testdata/research.yaml
+ao workflows validate --project demo --file "$file"
+ao workflows draft --project demo --file "$file"
+ao workflows preview --project demo --file "$file" --revision 1
+ao workflows publish --project demo --file "$file" --revision 1
+ao workflows run "$SESSION"
+ao workflows decide "$SESSION" --file decision.json
+```
+
+Supply the same `--presets` JSON array on edits when overriding a reader.
+Each element has `role`, `harness`, `model`, `effort` and `instructions`.
+Preview with `--base team.build@1` to compare a new version. Replacing a
+call requires editing its caller. Queue approval and launch store a digest
+of the resolved graph. Changes to a profile cannot silently rebind it.
+
+`GET /api/v1/sessions/{sessionId}/workflow/run` exposes ordered steps.
+For an active gate, POST `run`, the step's `key`, `revision` and `evidence`,
+a unique `requestId`, `choice` and optional `notes` to the same endpoint.
+Reuse the exact payload for a lost acknowledgement. Changed evidence,
+incompatible decisions and missing revision notes are rejected. The
+recorded actor is the authenticated daemon control channel.
+
+## Reader profiles and review permissions
+
+A fresh reader uses a trusted, stateless, tool-free inference service
+provided by the host operator. Configure the daemon environment before
+launch or queue approval. The example presets use `deepseek-harness`
+with model `default`. Map that name to a real model at the service or
+select an explicit model in the preset. Supported harness keys are
+
+| Preset | Loopback port variable |
+| --- | --- |
+| deepseek-harness | AO_WORKFLOW_DEEPSEEK_HARNESS_PORT |
+| codex | AO_WORKFLOW_CODEX_PORT |
+| claude-code | AO_WORKFLOW_CLAUDE_CODE_PORT |
+| opencode-v2 | AO_WORKFLOW_OPENCODE_V2_PORT |
+
+These bindings select an inference endpoint. AO does not launch a native
+CLI for a fresh reader. Only enable a port on a trusted host where other
+users and task processes cannot replace the service. The port is pinned,
+but plain loopback HTTP cannot authenticate a replacement on that port.
+The endpoint must implement POST `/v1/chat/completions`, accept JSON object
+response format and any selected reasoning effort, and return one stopped
+choice. A request includes the fixed instructions and labelled selected
+inputs, with the effect key as its idempotency key. The service must
+provide isolation, enforce model and spending limits, and disable tools,
+memory and transcript retrieval. AO sends no credentials, follows no
+redirects and provides no filesystem access. There is no reader cost
+import or remote receipt lookup yet. A lost acknowledgement stays under
+inspection. A confirmed invalid submission can retry within the reducer
+bound. Unsupported or changed profiles block execution.
+
+Allow up to 4 MiB for the encoded reader input including supplied file
+bytes and source, and 1 MiB for the HTTP response. The document decoder
+also applies its own smaller limit. Source roles read regular UTF-8 files
+from a local Git archive at the selected commit. Large trees or unavailable
+objects can block a run. Review requires local base and head commits and
+a bounded diff. Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
+authorised provider account. Enable automatic review and match the enabled
+primary and three supporting reviewers to the ordered panel presets.
+The general reviewer sees head and diff. Intent also gets brief and files,
+compliance gets the approved spec, and security gets the committed source.
+After all four reports validate, the caller submits one COMMENT review
+on the current head. Required findings use provider threads. AO verifies
+the account, head, roster, review and complete feedback before accepting
+a receipt. Provider-required approvals remain separate.
 
 ## Reproduce the controlled checks
 
@@ -122,7 +211,12 @@ export AO_DATA_DIR="$(mktemp -d)"
   go test -count=1 ./internal/{cli,session_manager,service/{sessionfork,workqueue,coordination},storage/sqlite,storage/sqlite/store} -run 'Workflow|Implementation|RootForkPreservesTaskType|SpawnClaimPRWiring|QueueStop|Followup'
 )
 npm --prefix frontend run typecheck
-npm --prefix frontend test -- src/renderer/components/TaskComposer.test.tsx src/thin-client/renderer/WorkQueue.model-selection.test.tsx
+npm --prefix frontend test -- src/renderer/components/{TaskComposer,TaskWorkflowFields,WorkflowRun}.test.tsx src/thin-client/renderer/{WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
+npm --prefix frontend run thin:package
+AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY=1 AO_THIN_SMOKE_CATALOGUE_ONLY=1 node frontend/scripts/smoke-thin-desktop.mjs
+(cd backend && go test ./internal/{httpd/controllers,adapters/scm/github} -run Workflow -count=1)
+npm run api
+npm run sqlc
 ```
 
 `TestLiveImplementationDirect` uses SQLite restart, a controlled messenger
@@ -141,3 +235,23 @@ test queue, compare the initial lead, coordination acceptance and lane
 receipt. Check each PR head, native review, complete feedback, correction,
 new head and provider confirmation before accepting delivery evidence.
 Keep simulated and provider-backed results separate.
+
+
+## Before switching defaults in 07
+
+The Electron journey uses a fixture server. The reader tests use real
+SQLite, a local HTTP double, disposable Git and controlled session
+services. The GitHub request tests use a fake provider. None proves a
+live provider, a native harness or end-to-end desktop delivery.
+
+Repeat the five examples on an isolated daemon with a trusted inference
+service. Reconnect and restart at a decision, try a stale decision, exhaust
+the third revision, replace a file and verify the original approved bytes.
+Check contradictory documents on a project without Git. Compare direct
+and queued Planning acceptance with nested design approval. Run the
+alternate Design revision on a disposable PR. Inspect all four actual
+requests, change the head mid-pass, interrupt publication, and check
+one verified receipt, one corrective batch, no wake on a clean review,
+independent CI and conflict notifications, exact-head QA and lane release.
+Verify endpoint isolation and billing before enabling reader profiles on
+a shared host. Keep the default unchanged until these checks pass.

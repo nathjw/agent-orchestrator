@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,7 +19,7 @@ var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a n
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
 	WorkflowSnapshot    string           `json:"workflowSnapshot,omitempty"`
-	WorkflowRef         string           `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef         string           `json:"workflowRef,omitempty"`
 	UseMemories         bool             `json:"useMemories,omitempty"`
 	Review              *ReviewLaunch    `json:"review,omitempty"`
 	RequestedOutput     RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
@@ -133,6 +134,13 @@ type WorkQueueAttachment struct {
 	Bytes    int64  `json:"bytes"`
 }
 
+// WorkQueueAttachmentPath binds both bytes and the approved file metadata.
+func WorkQueueAttachmentPath(content []byte, name, mime, ext string) string {
+	hash := sha256.Sum256(content)
+	identity := sha256.Sum256([]byte(fmt.Sprintf("%x:%s:%s", hash, name, strings.ToLower(strings.TrimSpace(mime)))))
+	return fmt.Sprintf("attachment-%x%s", identity, ext)
+}
+
 // WorkQueueAgent preserves the submitting agent's identity even after it is removed.
 type WorkQueueAgent struct {
 	SessionID SessionID `json:"sessionId"`
@@ -214,7 +222,7 @@ type WorkQueueView struct {
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
-	WorkflowRef     string                `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef     string                `json:"workflowRef,omitempty"`
 	TaskGroupID     string                `json:"taskGroupId,omitempty"`
 	Dependencies    []WorkQueueDependency `json:"dependencies,omitempty"`
 	Dependents      []WorkQueueDependency `json:"dependents,omitempty"`

@@ -1,64 +1,183 @@
 import { join } from "node:path";
 import assert from "node:assert/strict";
-export const taskWorkflowTypes = ["implementation", "planning", "pr_review"].map(type => ({type, eligibility:{implementationReview:type==="implementation",autoMerge:type==="implementation",autoFixCI:type==="implementation",autoFixConflicts:type==="implementation",autoFixReviewComments:type==="implementation",requestedPrReview:type==="pr_review",requiresPr:type!=="planning"}}));
-export async function verifyTaskWorkflows({page,expect,evidence,launches,baseline}) {
- const shot=async name=>{
-  await expect(page.locator('[role="menu"]')).toHaveCount(0);
-  await page.screenshot({path:join(evidence,`workflow-${baseline?"before":"after"}-${name}.png`)});
- };
- await page.evaluate(()=>{window.location.hash='/new?host=smoke-asb&project=smoke-project';});
- await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
- await shot("creation");
- if(!baseline){
-  const picker=page.getByRole("button",{name:"Task type",exact:true});
-  await expect(picker).toBeVisible();
-  await picker.focus();await page.keyboard.press("Enter");
-  await page.getByRole("menuitem",{name:"Planning",exact:true}).focus();await page.keyboard.press("Enter");
-  await expect(page.getByRole("button",{name:"Expected output"})).toBeVisible();
-  await page.getByRole("button",{name:"Expected output"}).click();
-  await page.getByRole("menuitem",{name:"Plan",exact:true}).click();await shot("planning");
-  await picker.click();await page.getByRole("menuitem",{name:"PR Review",exact:true}).click();
-  await page.getByRole("textbox",{name:"Target PR"}).fill("https://github.com/fixture/repo/pull/1");
-  await expect(page.getByRole("checkbox",{name:"Auto-archive on merge"})).toBeChecked();
-  await expect(page.getByRole("checkbox",{name:"Auto Merge PRs"})).toHaveCount(0);
-  await shot("review");
-  await page.getByRole("button",{name:"Settings",exact:true}).click();
-  const appearance=page.getByRole("dialog",{name:"Appearance",exact:true});
-  await appearance.getByRole("button",{name:"dark",exact:true}).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
-  await expect(page.locator("html")).not.toHaveAttribute("data-theme-transition","active");
-  await appearance.getByRole("button",{name:"Close settings",exact:true}).click();
-  await expect(appearance).toHaveCount(0);
-  await shot("review-dark");
-  const viewport=await page.evaluate(()=>({width:window.innerWidth,height:window.innerHeight}));
-  await page.setViewportSize({width:900,height:900});
-  await expect(page.getByRole("button",{name:"Requested reviewer approval"})).toBeInViewport();
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
-  await shot("review-narrow");
-  await page.setViewportSize(viewport);
-  await page.getByRole("combobox",{name:"Message the agent",exact:true}).fill("Review cancellation races");
-  await page.getByRole("combobox",{name:"Message the agent",exact:true}).press("Enter");
-  await expect.poll(()=>launches.length).toBeGreaterThan(0);
-  assert.equal(launches.at(-1).body.taskType,"pr_review");
-  assert.equal(launches.at(-1).body.review.autoArchiveOnMerge,true);
- }
- await page.evaluate(()=>{window.location.hash='/host/smoke-asb/project/smoke-project/queue';});
- await page.getByRole("button",{name:"Work item",exact:true}).click();
- const editor=page.getByRole("dialog",{name:"New work item"});
- await expect(editor).toBeVisible();
- await shot("queue");
- if(!baseline){
-  await editor.getByRole("combobox",{name:"Task type"}).selectOption("planning");
-  await editor.getByRole("combobox",{name:"Expected output"}).selectOption("work_proposals");await shot("queue-planning");
-  await editor.getByRole("combobox",{name:"Task type"}).selectOption("pr_review");
-  await editor.getByRole("textbox",{name:"Target PR"}).fill("7");
-  await editor.getByRole("textbox",{name:"Work item title"}).fill("Review races");
-  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review races");
-  await editor.getByRole("checkbox",{name:"Draft",exact:true}).check();
-  await expect(editor.getByRole("checkbox",{name:"Auto merge",exact:true})).toHaveCount(0);
-  await editor.getByRole("combobox",{name:"Task type"}).scrollIntoViewIfNeeded();
-  await shot("queue-review");
-  await editor.getByRole("button",{name:"Save draft",exact:true}).click();
-  await expect(editor).toHaveCount(0);
- }
+export const taskWorkflowTypes = ["implementation", "planning", "pr_review"].map((type) => ({
+	type,
+	eligibility: {
+		implementationReview: type === "implementation",
+		autoMerge: type === "implementation",
+		autoFixCI: type === "implementation",
+		autoFixConflicts: type === "implementation",
+		autoFixReviewComments: type === "implementation",
+		requestedPrReview: type === "pr_review",
+		requiresPr: type !== "planning",
+	},
+}));
+const ref = "ao.implementation@1";
+import { readFileSync } from "node:fs";
+import { load, dump } from "js-yaml";
+function source(name) {
+	return readFileSync(new URL(`../../backend/internal/workflow/${name}.yaml`, import.meta.url), "utf8");
+}
+function definition(name, published = false) {
+	const yaml = source(name);
+	const document = load(yaml);
+	return { ref: document.id, source: yaml, document: JSON.stringify(document), published, revision: 0 };
+}
+const examples = ["specification", "research", "panel", "design"].map((name) => definition("testdata/" + name));
+const implementation = definition("implementation", true);
+const replacement = load(source("testdata/replacement"));
+const catalogue = {
+	definitions: [
+		{ ...implementation, taskType: "implementation" },
+		{ ...definition("planning", true), taskType: "planning" },
+	],
+	examples,
+	presets: [],
+	replacement: JSON.stringify(replacement),
+};
+// Exercise the real renderer and generated request shape. Compiler and
+// persistence tests exercise these same documents against the daemon.
+export function workflowCatalogueFixture(input) {
+	if (!input) return catalogue;
+	const { operation, definition } = input;
+	const doc = load(definition.source);
+	const publishing = operation === "publish";
+	const saved = {
+		...definition,
+		document: JSON.stringify(doc),
+		source: dump(doc),
+		published: publishing,
+		revision: publishing ? 1 : 0,
+	};
+	if (publishing) {
+		if (doc.id === "team.implementation@1") {
+			assert.deepEqual(
+				doc.watch.find((h) => h.id === "review"),
+				replacement,
+			);
+			assert.equal(doc.inputs.plan, "Artifact");
+		} else if (doc.id === "team.design-first@2") {
+			assert.equal(doc.steps[3].call, "team.implementation@1");
+			assert.deepEqual(doc.steps[3].forward, ["opened", "ready", "merged"]);
+			saved.taskType = "implementation";
+		} else {
+			const example = examples.find((d) => d.ref === doc.id);
+			assert.deepEqual(doc, JSON.parse(example.document));
+		}
+		catalogue.definitions.push(saved);
+	}
+	return { definition: saved, width: 0, maxTurns: 0, reactive: !!doc.watch };
+}
+export async function verifyTaskWorkflows({ page, expect, evidence, launches, baseline }) {
+	const shot = async (name) => {
+		await expect(page.locator('[role="menu"]')).toHaveCount(0);
+		await page.screenshot({ path: join(evidence, `workflow-${baseline ? "before" : "after"}-${name}.png`) });
+	};
+	await page.evaluate(() => {
+		window.location.hash = "/new?host=smoke-asb&project=smoke-project";
+	});
+	await expect(page.getByRole("combobox", { name: "Message the agent", exact: true })).toBeVisible();
+	await shot("creation");
+	if (!baseline) {
+		await page.getByRole("button", { name: "Edit workflows" }).click();
+		const workflows = page.getByRole("dialog", { name: "Project workflows" });
+		const select = workflows.getByLabel("Definition", { exact: true });
+		async function publish() {
+			await workflows.getByRole("button", { name: "Validate and preview" }).click();
+			await workflows.getByRole("button", { name: "Publish", exact: true }).click();
+			await expect(workflows.getByRole("status")).toHaveText(/Published/);
+		}
+		for (const example of examples) {
+			await select.selectOption({ label: example.ref + " · example" });
+			await expect(workflows.getByLabel("Revision", { exact: true })).toHaveValue(example.ref);
+			await workflows.getByRole("button", { name: "YAML", exact: true }).click();
+			await expect(workflows.getByLabel("Workflow YAML")).toHaveValue(example.source);
+			await publish();
+			await expect(select.getByRole("option", { name: example.ref, exact: true })).toHaveCount(1);
+		}
+		await select.selectOption({ label: ref });
+		await workflows.getByRole("button", { name: "Make a copy" }).click();
+		await expect(workflows.getByLabel("Revision")).toHaveValue("team.implementation@1");
+		await workflows.getByText("While running", { exact: true }).click();
+		await workflows.getByRole("button", { name: "Replace native review with panel" }).click();
+		await expect(workflows.getByText(/ao.reviewTarget/).first()).toBeVisible();
+		await shot("editor");
+		await publish();
+		await select.selectOption({label:"team.design-first@1"});
+		await workflows.getByRole("button",{name:"Make a copy"}).click();
+		await workflows.locator("summary").filter({hasText:/build · call ao.implementation/}).click();
+		await workflows.getByRole("combobox",{name:"call",exact:true}).fill("team.implementation@1");
+		await publish();
+		assert.equal(catalogue.definitions.length, 8);
+		await page.keyboard.press("Escape");
+		await expect(workflows).toHaveCount(0);
+		const picker = page.getByRole("button", { name: "Task type", exact: true });
+		await expect(picker).toBeVisible();
+		await picker.focus();
+		await page.keyboard.press("Enter");
+		await page.getByRole("menuitem", { name: "Planning", exact: true }).focus();
+		await page.keyboard.press("Enter");
+		await expect(page.getByRole("button", { name: "Expected output" })).toBeVisible();
+		await page.getByRole("button", { name: "Expected output" }).click();
+		await page.getByRole("menuitem", { name: "Plan", exact: true }).click();
+		await shot("planning");
+		if (process.env.AO_THIN_SMOKE_CATALOGUE_ONLY === "1") {
+			await page.evaluate(() => {
+				window.location.hash = "/host/smoke-asb/project/smoke-project/queue";
+			});
+			await page.getByRole("button", { name: "Work item", exact: true }).click();
+			const editor = page.getByRole("dialog", { name: "New work item" });
+			await editor.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("team.design-first@2");
+			await expect(editor.getByRole("combobox", { name: "Workflow", exact: true })).toHaveValue("team.design-first@2");
+			await shot("queue-selector");
+			return;
+		}
+		await picker.click();
+		await page.getByRole("menuitem", { name: "PR Review", exact: true }).click();
+		await page.getByRole("textbox", { name: "Target PR" }).fill("https://github.com/fixture/repo/pull/1");
+		await expect(page.getByRole("checkbox", { name: "Auto-archive on merge" })).toBeChecked();
+		await expect(page.getByRole("checkbox", { name: "Auto Merge PRs" })).toHaveCount(0);
+		await shot("review");
+		await page.getByRole("button", { name: "Settings", exact: true }).click();
+		const appearance = page.getByRole("dialog", { name: "Appearance", exact: true });
+		await appearance.getByRole("button", { name: "dark", exact: true }).click();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+		await expect(page.locator("html")).not.toHaveAttribute("data-theme-transition", "active");
+		await appearance.getByRole("button", { name: "Close settings", exact: true }).click();
+		await expect(appearance).toHaveCount(0);
+		await shot("review-dark");
+		const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+		await page.setViewportSize({ width: 900, height: 900 });
+		await expect(page.getByRole("button", { name: "Requested reviewer approval" })).toBeInViewport();
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+		await shot("review-narrow");
+		await page.setViewportSize(viewport);
+		await page.getByRole("combobox", { name: "Message the agent", exact: true }).fill("Review cancellation races");
+		await page.getByRole("combobox", { name: "Message the agent", exact: true }).press("Enter");
+		await expect.poll(() => launches.length).toBeGreaterThan(0);
+		assert.equal(launches.at(-1).body.taskType, "pr_review");
+		assert.equal(launches.at(-1).body.review.autoArchiveOnMerge, true);
+	}
+	await page.evaluate(() => {
+		window.location.hash = "/host/smoke-asb/project/smoke-project/queue";
+	});
+	await page.getByRole("button", { name: "Work item", exact: true }).click();
+	const editor = page.getByRole("dialog", { name: "New work item" });
+	await expect(editor).toBeVisible();
+	await shot("queue");
+	if (!baseline) {
+		await editor.getByRole("combobox", { name: "Task type" }).selectOption("planning");
+		await editor.getByRole("combobox", { name: "Expected output" }).selectOption("work_proposals");
+		await shot("queue-planning");
+		await editor.getByRole("combobox", { name: "Task type" }).selectOption("pr_review");
+		await editor.getByRole("textbox", { name: "Target PR" }).fill("7");
+		await editor.getByRole("textbox", { name: "Work item title" }).fill("Review races");
+		await editor.getByRole("textbox", { name: "Work item prompt" }).fill("Review races");
+		await editor.getByRole("checkbox", { name: "Draft", exact: true }).check();
+		await expect(editor.getByRole("checkbox", { name: "Auto merge", exact: true })).toHaveCount(0);
+		await editor.getByRole("combobox", { name: "Task type" }).scrollIntoViewIfNeeded();
+		await shot("queue-review");
+		await editor.getByRole("button", { name: "Save draft", exact: true }).click();
+		await expect(editor).toHaveCount(0);
+	}
 }

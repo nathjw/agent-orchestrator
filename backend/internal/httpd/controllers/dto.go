@@ -41,7 +41,7 @@ type SubmitCoordinationRequest struct {
 
 // CoordinationSpawnRequest deliberately excludes internal queue launch flags.
 type CoordinationSpawnRequest struct {
-	WorkflowRef         string                 `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef         string                 `json:"workflowRef,omitempty"`
 	UseMemories         *bool                  `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when configured; explicit false opts out."`
 	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
 	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
@@ -739,7 +739,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	WorkflowRef        string                  `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef        string                  `json:"workflowRef,omitempty"`
 	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
 	Review             *domain.ReviewLaunch    `json:"review,omitempty"`
 	TaskType           domain.TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
@@ -1470,7 +1470,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
-	WorkflowRef     string                  `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef     string                  `json:"workflowRef,omitempty"`
 	UseMemories     bool                    `json:"useMemories,omitempty"`
 	RequestedOutput domain.RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
 	Review          *domain.ReviewLaunch    `json:"review,omitempty"`
@@ -4718,7 +4718,7 @@ type DeliverPlanningResultRequest = domain.PlanningDelivery
 
 // SwitchToImplementationRequest promotes an open Planning task once.
 type SwitchToImplementationRequest struct {
-	WorkflowRef      string `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef      string `json:"workflowRef,omitempty"`
 	ExpectedRevision int64  `json:"expectedRevision" minimum:"1"`
 }
 

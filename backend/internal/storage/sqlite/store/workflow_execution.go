@@ -101,7 +101,12 @@ func CheckWorkflowContract(ctx context.Context, q *gen.Queries, id, result, snap
 	if item.Settings.AutoMerge {
 		expected = "MergeProof"
 	}
-	if item.Settings.TaskType.WithDefault() != domain.TaskImplementation || result != expected {
+	if item.Settings.TaskType == domain.TaskPlanning && !item.Settings.AutoMerge {
+		expected = "Acceptance"
+	} else if item.Settings.TaskType.WithDefault() != domain.TaskImplementation {
+		return domain.ErrWorkQueueConflict
+	}
+	if result != expected {
 		return domain.ErrWorkQueueConflict
 	}
 	return nil

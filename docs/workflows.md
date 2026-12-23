@@ -19,7 +19,20 @@ One-off model and effort choices apply only to the current draft.
 
 ### Try the Implementation workflow engine
 
-In **New task** or a queue item’s settings, select **Implementation** and check **Use workflow engine (preview)**. The option appears on hosts that advertise `ao.implementation@1`. Choose review and Auto Merge separately. Leave the box clear for the usual executor. This choice applies to the new task or saved item. It does not migrate running tasks or other approved items.
+In **New task** or a queue item’s settings, select **Implementation** and choose `ao.implementation@1` under **Workflow**. Choose review and Auto Merge separately. **Default** keeps the usual executor. Hosts without the project catalogue may show **Use workflow engine (preview)**. A selection applies to the new task or saved item. Running tasks and other approved items retain their revisions.
+
+#### Create and use a project workflow
+
+1. Select the host and project, then **Edit workflows**. Choose **New**, an example, or a published revision and **Make a copy**. Use a new ID such as `team.build@1`. The number after `@` identifies the immutable version. **Save draft** stores work in progress on that host.
+2. Expand **Steps** to add, edit or move rows. A parallel group joins results in row order. Use the input suggestions to reference earlier outputs. Expand **While running** for event handlers. **Agent presets** configures fresh readers in this definition. The lead keeps the saved task settings.
+3. Select **Validate and preview**. Review the changed fields, calls, roles, inputs, actions and lane rule. **YAML** and the rows edit the same document. Validation normalises YAML and discards comments. **Publish** stores a revision without starting a run. For an upgrade, copy the caller and change its call to the new revision.
+4. Select the published revision under the matching task type. Callable-only definitions appear in the call picker. Open **Run** in the session inspector to check the current evidence, attempt and blockers. A request for revision needs notes. If the selected host lacks a revision, return to the original host or explicitly select a replacement.
+
+For the examples, publish `team.specification@1` before **Design first**. Publish `team.review-panel@1`, copy `ao.implementation@1` to `team.implementation@1`, then choose **While running → Replace native review with panel**. The copy needs a plan. Copy `team.design-first@1` to `team.design-first@2` and change the **build** call to the copy. Keep its plan mapping and forwarded signals. Select this Design revision under **Implementation**. Approval of the design releases the reserved lead. It leaves the task open.
+
+Choose **Planning** for `ao.planning@1`, the standalone specification or `team.research@1`. Attach UTF-8 documents for research. Research readers need no Git source. The Planning lead supports the existing output choices. A finite document workflow presents its file for acceptance. Accepting a presented result and **Switch to Implementation** remain separate manual actions. Standalone PR Review remains disabled.
+
+Fresh roles and the alternate panel require [host configuration and verification](../backend/internal/service/workflow/live.md#reader-profiles-and-review-permissions).
 
 For a project task from the CLI, substitute your project and brief.
 

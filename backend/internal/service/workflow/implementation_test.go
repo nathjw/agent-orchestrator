@@ -33,7 +33,10 @@ type publication struct {
 	receipt         PublicationReceipt
 }
 
-func (p *publication) Publish(_ context.Context, run domain.ReviewRun, r PanelSubmission) (PublicationReceipt, error) {
+func (p *publication) Publish(_ context.Context, run domain.ReviewRun, r PanelSubmission, recheck func() error) (PublicationReceipt, error) {
+	if err := recheck(); err != nil {
+		return PublicationReceipt{}, err
+	}
 	p.writes++
 	p.saved = r
 	p.receipt = PublicationReceipt{ID: "42", Summary: domain.PullRequestReview{ID: "graph-id", URL: run.PRURL + "#pullrequestreview-42", Author: "owner", State: domain.ReviewNone, Body: r.Body, AutoInjectReview: true, TargetSHA: run.TargetSHA}}
@@ -791,7 +794,7 @@ func TestImplementationPublicationRequiresThreads(t *testing.T) {
 	p := &publication{}
 	run := domain.ReviewRun{ID: "pass", TargetSHA: "A", PRURL: "https://github.com/o/a/pull/1"}
 	req := PanelSubmission{SubmittedReview: reviews.SubmittedReview{RunID: run.ID, Verdict: domain.VerdictChangesRequested, Body: "report"}, Required: []RequiredComment{{File: "main.go", Body: "fix"}}}
-	_, _ = p.Publish(t.Context(), run, req)
+	_, _ = p.Publish(t.Context(), run, req, func() error { return nil })
 	if !p.receipt.matches(run, req) {
 		t.Fatal("numeric parent of opaque GraphQL summary refused")
 	}

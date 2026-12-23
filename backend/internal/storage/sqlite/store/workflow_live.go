@@ -16,7 +16,7 @@ import (
 
 // The digest in a submitted settings object is never trusted. Resolve again
 // when a draft becomes executable or its inputs are edited.
-func queueSnapshot(settings *domain.WorkQueueSettings) (domain.WorkflowLaunch, error) {
+func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings) (domain.WorkflowLaunch, error) {
 	settings.WorkflowSnapshot = ""
 	if settings.WorkflowRef == "" {
 		return domain.WorkflowLaunch{}, nil
@@ -26,7 +26,7 @@ func queueSnapshot(settings *domain.WorkQueueSettings) (domain.WorkflowLaunch, e
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := workflow.ResolveImplementation(settings.WorkflowRef, string(lead.Harness), cfg.Model, cfg.Effort, string(cfg.Permissions), true, settings.AutoMerge)
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	settings.WorkflowSnapshot = l.Snapshot
 	return l, err
 }

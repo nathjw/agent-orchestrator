@@ -73,7 +73,7 @@ type TaskWorkflow struct {
 	WorkflowRun              string           `json:"workflowRun,omitempty"`
 	WaitReason               string           `json:"waitReason,omitempty"`
 	NextAction               string           `json:"nextAction,omitempty"`
-	WorkflowRef              string           `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
+	WorkflowRef              string           `json:"workflowRef,omitempty"`
 	ReviewAutoArchiveOnMerge bool             `json:"reviewAutoArchiveOnMerge"`
 	ReviewTarget             *ReviewTarget    `json:"reviewTarget,omitempty"`
 	ReviewRequests           []ReviewRequest  `json:"reviewRequests,omitempty"`

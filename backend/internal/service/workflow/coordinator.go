@@ -151,6 +151,30 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 				return err
 			}
 		}
+		prior := ""
+		if l.Live && !l.Plan.Planning() && l.Context["assign"] == false && (l.Epoch > 1 || l.Cycle > 0) {
+			prior, err = q.PriorWorkflowRun(ctx, gen.PriorWorkflowRunParams{Root: string(l.Root), Snapshot: s.Plan})
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if prior != "" {
+				row, err := q.GetWorkflowRun(ctx, prior)
+				if err != nil {
+					return err
+				}
+				previous, err := checkpoint(row)
+				if err != nil {
+					return err
+				}
+				s.Preparation, err = l.Plan.Preparation(previous)
+				if err != nil {
+					return err
+				}
+				for path, v := range s.Preparation {
+					s.Results[path] = v
+				}
+			}
+		}
 		initial, err := encode(s)
 		if err != nil {
 			return err
@@ -170,7 +194,12 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 				return err
 			}
 		}
-		if err = seal(ctx, q, r, l.Pins, l.Inputs); err != nil {
+		if len(s.Preparation) > 0 {
+			if err = q.InheritWorkflowPins(ctx, gen.InheritWorkflowPinsParams{NextRun: r.ID, PreviousRun: prior}); err != nil {
+				return err
+			}
+		}
+		if err = seal(ctx, q, r, l.Pins, l.Inputs, s.Preparation); err != nil {
 			return err
 		}
 		return c.observe(ctx, q, r, s, l.Plan, l.Baseline, "start", nil)

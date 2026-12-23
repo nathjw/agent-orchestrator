@@ -61,6 +61,12 @@ func PinnedImplementation(raw, digest, ref string, queued, merge bool) (Plan, er
 	if p.snapshot.Root != ref || ref == "" {
 		return Plan{}, errors.New("workflow reference mismatch")
 	}
+	if p.Planning() {
+		if queued && (merge || p.snapshot.Registry.RequiredType != "Acceptance") {
+			return Plan{}, errors.New("invalid Planning policy")
+		}
+		return p, nil
+	}
 	if _, err = p.ImplementationRoute(); err != nil {
 		return Plan{}, err
 	}

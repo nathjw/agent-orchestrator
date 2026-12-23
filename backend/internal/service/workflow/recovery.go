@@ -207,6 +207,10 @@ func (c *Coordinator) Replay(ctx context.Context, id Run) ([]flow.Decision, erro
 	if err != nil {
 		return nil, err
 	}
+	s.Preparation = state.Preparation
+	for path, v := range state.Preparation {
+		s.Results[path] = v
+	}
 	var decisions []flow.Decision
 	for _, row := range rows {
 		var in flow.RecordedInput
