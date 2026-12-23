@@ -83,6 +83,8 @@ type Result struct {
 	Failure     string
 	NotAccepted bool
 	Unknown     bool
+	// The adapter proved dispatch never started. Re-admit the original key once.
+	retryUnsent bool
 	// Consume single-use evidence in the same transaction as its receipt.
 	// A missing proof leaves the command under inspection.
 	confirm func(context.Context, *gen.Queries) (bool, error)
@@ -275,7 +277,15 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 				result = Result{Unknown: true}
 			}
 		}
+		if claim.Effect.Name == "ao.present" && result.Failure == "" && !result.Unknown && r.Active && !cmd.Superseded {
+			if err := settleOpening(ctx, q, r, c.now(), "completed", "Planning output presented for acceptance"); err != nil {
+				return err
+			}
+		}
 		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted}
+		if result.retryUnsent && !result.Unknown && !claim.Reconcile && cmd.Generation == 1 && r.Active && !cmd.Superseded {
+			return settle(ctx, q, cmd, "pending", "", reply)
+		}
 		if result.Unknown || result.NotAccepted && result.Failure == "" {
 			status := "inspection"
 			if cmd.Status == "claimed" {

@@ -77,6 +77,7 @@ type runtimeStore interface {
 	MarkWorkQueuePauseResuming(context.Context, string, int64) error
 	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
 	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
+	HasConversationTurns(context.Context, string) (bool, error)
 	LatestConversationTurn(context.Context, string) (domain.ConversationTurn, error)
 	ListInterruptedSessions(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error)
 }
@@ -850,6 +851,13 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 				return work, err
 			}
 			settled, err := r.Store.LatestVisibleUserTurnSettled(ctx, conv.ID, rec.ID)
+			if err == nil && !settled && rec.ID == i.LeadSessionID && documentSpawnCompleted(i, requests) {
+				// A presented document can complete its spawn without ever
+				// sending a lead prompt. Hidden or queued turns still count.
+				var started bool
+				started, err = r.Store.HasConversationTurns(ctx, conv.ID)
+				settled = err == nil && !started
+			}
 			member.TurnPending = !settled
 			if err != nil || !settled {
 				return work, err
@@ -857,6 +865,20 @@ func (r SessionRuntime) ownedWork(ctx context.Context, i domain.WorkQueueItem) (
 		}
 	}
 	return work, nil
+}
+
+// The no-turn exception belongs only to the exact Planning spawn whose
+// presentation settled without dispatching a prompt. RequestSettlement
+// has already verified all owned work, including outstanding callbacks.
+func documentSpawnCompleted(i domain.WorkQueueItem, requests []domain.CoordinationWork) bool {
+	if i.ID == "" || i.Settings.TaskType != domain.TaskPlanning || i.Settings.WorkflowRef == "" {
+		return false
+	}
+	return slices.ContainsFunc(requests, func(w domain.CoordinationWork) bool {
+		return w.ID == domain.WorkQueueLeadRequestID(i.ID) && w.Operation == "spawn" &&
+			w.TargetSessionID == i.LeadSessionID && w.CallerSessionID == i.OrchestratorID &&
+			w.Phase == "finished" && w.Outcome == "completed" && w.AcceptedAt == nil && w.DispatchStartedAt == nil
+	})
 }
 
 // Merge applies the item's explicit permission through the ordinary guarded PR

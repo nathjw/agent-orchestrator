@@ -107,3 +107,27 @@ func TestSessionWorkflowImplement(t *testing.T) {
 		t.Fatal(posted, err)
 	}
 }
+
+func TestWorkflowsCLI(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/projects/demo/workflows" || r.Method != "POST" {
+			t.Errorf("unexpected request %v", r.URL)
+		}
+		var in struct {
+			Operation, Base string
+			Definition      struct{ Ref string }
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Operation != "copy" || in.Base != "ao.implementation@1" || in.Definition.Ref != "team.work@1" {
+			t.Errorf("%+v", in)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"definition":{"ref":"team.work@1","revision":1}}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "workflows", "copy", "--project", "demo", "--base", "ao.implementation@1", "--ref", "team.work@1")
+	if err != nil || !strings.Contains(out, "team.work@1") {
+		t.Fatal(out, err)
+	}
+}

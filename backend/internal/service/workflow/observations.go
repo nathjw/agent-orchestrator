@@ -189,15 +189,27 @@ func (a *Implementation) Deliver(ctx context.Context, itemID, key string) error 
 	if err != nil {
 		return err
 	}
-	delivery, err := a.Merge.Runtime.Delivery(ctx, item)
-	if err != nil {
-		return err
+	var proof flow.Fact
+	if a.Plan.Planning() {
+		task, found, err := db.GetTaskWorkflow(ctx, a.Run.Root)
+		if err != nil || !found || task.CompletionReason != "accepted" || task.CompletedAt == nil {
+			return ErrStale
+		}
+		if ok, err := a.Merge.Runtime.Ready(ctx, item); err != nil || !ok {
+			return errors.Join(err, ErrStale)
+		}
+		proof = acceptance(task)
+	} else {
+		delivery, err := a.Merge.Runtime.Delivery(ctx, item)
+		if err != nil {
+			return err
+		}
+		if !delivery.Assignment.OK() {
+			return ErrStale
+		}
+		proofs := flow.DeliveryEvidence(v.State.Subjects, delivery)
+		proof = proofs[len(proofs)-1]
 	}
-	if !delivery.Assignment.OK() {
-		return ErrStale
-	}
-	proofs := flow.DeliveryEvidence(v.State.Subjects, delivery)
-	proof := proofs[len(proofs)-1]
 	name, kind := a.Plan.GuardedSignal()
 	for _, row := range v.Signals {
 		if row.SignalKey != key || !row.Offered || row.Name != name {

@@ -285,6 +285,22 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, e
 	return i, err
 }
 
+const inheritWorkflowPins = `-- name: InheritWorkflowPins :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT ?1,ref,artifact,session,path,version,sha,content FROM workflow_pins AS old
+WHERE old.run_id=?2 AND old.ref NOT LIKE 'input/%'
+`
+
+type InheritWorkflowPinsParams struct {
+	NextRun     string
+	PreviousRun string
+}
+
+func (q *Queries) InheritWorkflowPins(ctx context.Context, arg InheritWorkflowPinsParams) error {
+	_, err := q.db.ExecContext(ctx, inheritWorkflowPins, arg.NextRun, arg.PreviousRun)
+	return err
+}
+
 const insertWorkflowRun = `-- name: InsertWorkflowRun :exec
 INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -331,7 +347,14 @@ LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
  (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
   SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
- )) ORDER BY o.root
+ ) OR (r.active=0 AND r.blocked=1 AND EXISTS(
+  -- Terminal pre-assignment outcomes have no lead turn to wake queued Chat.
+  SELECT 1 FROM conversations v JOIN conversation_turns u ON u.conversation_id=v.id
+  WHERE v.current_session_id=o.root AND v.scope='session' AND u.handled_by_session_id=o.root
+   AND u.state='queued' AND u.promotion_started_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
+                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
+ ))) ORDER BY o.root
 `
 
 func (q *Queries) LiveWorkflows(ctx context.Context) ([]WorkflowOwner, error) {
@@ -479,6 +502,36 @@ func (q *Queries) PinWorkflowInputs(ctx context.Context, arg PinWorkflowInputsPa
 	return err
 }
 
+const pinWorkflowOutput = `-- name: PinWorkflowOutput :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+VALUES(?,?,?,?,?,?,?,?)
+`
+
+type PinWorkflowOutputParams struct {
+	RunID    string
+	Ref      string
+	Artifact string
+	Session  string
+	Path     string
+	Version  int64
+	Sha      string
+	Content  []byte
+}
+
+func (q *Queries) PinWorkflowOutput(ctx context.Context, arg PinWorkflowOutputParams) error {
+	_, err := q.db.ExecContext(ctx, pinWorkflowOutput,
+		arg.RunID,
+		arg.Ref,
+		arg.Artifact,
+		arg.Session,
+		arg.Path,
+		arg.Version,
+		arg.Sha,
+		arg.Content,
+	)
+	return err
+}
+
 const priorWorkflowReceipt = `-- name: PriorWorkflowReceipt :one
 SELECT r.id FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
 JOIN task_workflows t ON t.task_id=r.root AND t.epoch>r.epoch
@@ -489,6 +542,22 @@ ORDER BY r.epoch,c.revision LIMIT 1
 
 func (q *Queries) PriorWorkflowReceipt(ctx context.Context, root string) (string, error) {
 	row := q.db.QueryRowContext(ctx, priorWorkflowReceipt, root)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const priorWorkflowRun = `-- name: PriorWorkflowRun :one
+SELECT id FROM workflow_runs WHERE root=? AND snapshot=? ORDER BY epoch DESC,cycle DESC LIMIT 1
+`
+
+type PriorWorkflowRunParams struct {
+	Root     string
+	Snapshot string
+}
+
+func (q *Queries) PriorWorkflowRun(ctx context.Context, arg PriorWorkflowRunParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, priorWorkflowRun, arg.Root, arg.Snapshot)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -720,6 +789,16 @@ func (q *Queries) ReserveWorkflowCommand(ctx context.Context, arg ReserveWorkflo
 	return err
 }
 
+const resetPlanningOwner = `-- name: ResetPlanningOwner :exec
+UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
+WHERE root=? AND run_id='' AND item=''
+`
+
+func (q *Queries) ResetPlanningOwner(ctx context.Context, root string) error {
+	_, err := q.db.ExecContext(ctx, resetPlanningOwner, root)
+	return err
+}
+
 const retireWorkflowCommand = `-- name: RetireWorkflowCommand :exec
 UPDATE workflow_commands SET superseded=1, status=CASE WHEN status IN ('pending','gate') THEN 'retired' ELSE status END
 WHERE effect_key=? AND superseded=0
@@ -910,26 +989,70 @@ func (q *Queries) WithdrawInterruptedWorkflowOpening(ctx context.Context, arg Wi
 	return result.RowsAffected()
 }
 
+const workflowCatalogue = `-- name: WorkflowCatalogue :many
+SELECT project_id, ref, revision, published, source, presets FROM workflow_catalogue WHERE project_id=? ORDER BY ref
+`
+
+func (q *Queries) WorkflowCatalogue(ctx context.Context, projectID string) ([]WorkflowCatalogue, error) {
+	rows, err := q.db.QueryContext(ctx, workflowCatalogue, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowCatalogue{}
+	for rows.Next() {
+		var i WorkflowCatalogue
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.Ref,
+			&i.Revision,
+			&i.Published,
+			&i.Source,
+			&i.Presets,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowChatDrainPending = `-- name: WorkflowChatDrainPending :one
 SELECT EXISTS(
  SELECT 1 FROM workflow_owners o
  JOIN task_workflows t ON t.task_id=o.root AND t.epoch=1
- JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ LEFT JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
  JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
- WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
+ WHERE o.root=? AND o.executor='engine'
+  AND ((EXISTS(
+    SELECT 1 FROM workflow_commands c JOIN planning_results d ON d.request_id=c.effect_key
+    WHERE c.run_id=o.run_id AND c.status='settled' AND c.superseded=0
+     AND d.task_id=o.root AND d.epoch=t.epoch
+  ) AND (o.request_id='' OR (w.operation='spawn' AND w.target_mode='chat'
+    AND w.phase='finished' AND w.outcome='completed'
+    AND w.accepted_at IS NULL AND w.dispatch_started_at IS NULL)))
+  OR (o.request_id='' AND EXISTS(
+    SELECT 1 FROM workflow_runs r WHERE r.id=o.run_id AND r.active=0 AND r.blocked=1
+  )) OR (w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
   AND w.accepted_at IS NULL
   AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
     SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
-     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))))
   AND u.state='queued' AND u.promotion_started_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
 )
 `
 
-// A withdrawn opening has no provider turn whose completion can drain the
+// A withdrawn or presentation-only opening has no lead turn to drain the
 // setup queue. Wake it only until the first turn starts. Different writers
 // can timestamp queued input and withdrawal in the opposite order.
 func (q *Queries) WorkflowChatDrainPending(ctx context.Context, root string) (bool, error) {
@@ -1327,6 +1450,48 @@ func (q *Queries) WorkflowStatus(ctx context.Context, runID string) (string, err
 	return waits, err
 }
 
+const workflowTimeline = `-- name: WorkflowTimeline :many
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid
+`
+
+func (q *Queries) WorkflowTimeline(ctx context.Context, runID string) ([]WorkflowCommand, error) {
+	rows, err := q.db.QueryContext(ctx, workflowTimeline, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowCommand{}
+	for rows.Next() {
+		var i WorkflowCommand
+		if err := rows.Scan(
+			&i.EffectKey,
+			&i.RunID,
+			&i.Revision,
+			&i.Superseded,
+			&i.Path,
+			&i.Request,
+			&i.RequestHash,
+			&i.Resource,
+			&i.Final,
+			&i.Status,
+			&i.Generation,
+			&i.Expires,
+			&i.DecisionID,
+			&i.Receipt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowTimer = `-- name: WorkflowTimer :one
 SELECT CAST(COALESCE(MIN(due),0) AS INTEGER) FROM (
  SELECT deadline AS due FROM workflow_runs WHERE deadline>0 UNION ALL
@@ -1338,4 +1503,36 @@ func (q *Queries) WorkflowTimer(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const writeWorkflowDefinition = `-- name: WriteWorkflowDefinition :execrows
+INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
+SELECT ?1,?2,?3+1,?4,?5,?6
+WHERE ?3=0 OR EXISTS(SELECT 1 FROM workflow_catalogue WHERE project_id=?1 AND ref=?2)
+ON CONFLICT(project_id,ref) DO UPDATE SET revision=excluded.revision,published=excluded.published,source=excluded.source,presets=excluded.presets
+WHERE workflow_catalogue.published=0 AND workflow_catalogue.revision=excluded.revision-1
+`
+
+type WriteWorkflowDefinitionParams struct {
+	ProjectID string
+	Ref       string
+	Expected  interface{}
+	Published bool
+	Source    string
+	Presets   string
+}
+
+func (q *Queries) WriteWorkflowDefinition(ctx context.Context, arg WriteWorkflowDefinitionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, writeWorkflowDefinition,
+		arg.ProjectID,
+		arg.Ref,
+		arg.Expected,
+		arg.Published,
+		arg.Source,
+		arg.Presets,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

@@ -77,6 +77,7 @@ type Subscription struct {
 	ParentWaits            []Subject
 }
 type RunState struct {
+	Preparation            Record `json:",omitempty"`
 	Watches                map[string]Subscription
 	Frames                 map[string]Record
 	Run, Plan, Hold        string

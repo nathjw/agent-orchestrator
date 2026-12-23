@@ -162,8 +162,16 @@ type liveSpawner struct {
 
 func (s liveSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	h := s.h
-	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{WorkflowRef: cfg.WorkflowRef, WorkflowLaunch: cfg.WorkflowLaunch, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	document := cfg.TaskType == domain.TaskPlanning && cfg.WorkflowRef != domain.PlanningWorkflow
+	if document {
+		cfg.WorkflowLaunch.ReserveChatOpening = true
+	}
+	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{Mode: cfg.RequestedMode, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, TaskType: cfg.TaskType, WorkflowRef: cfg.WorkflowRef, WorkflowLaunch: cfg.WorkflowLaunch, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ProjectID: cfg.ProjectID, Kind: cfg.Kind, Harness: cfg.Harness, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(h.T, err)
+	if document {
+		_, err = h.Store.CreateConversation(ctx, "empty-chat", domain.ConversationScopeSession, rec.ProjectID, rec.ID, h.now)
+		must(h.T, err)
+	}
 	s.lead.target = rec.ID
 	must(h.T, h.Store.ProvisionWorkflow(ctx, rec.ID, cfg.WorkflowLaunch.Brief, true))
 	return domain.Session{SessionRecord: rec}, 0, 0, nil
@@ -203,14 +211,24 @@ const (
 
 func newLiveQueue(t *testing.T, merge bool, interrupt launchInterruption) liveQueue {
 	t.Helper()
+	return launchQueueDefinition(t, merge, interrupt, implementation, domain.TaskImplementation)
+}
+func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType) liveQueue {
+	t.Helper()
 	h := fixture(t, implementation, false)
 	caller := h.id.Root
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == ref {
+			_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+			must(t, err)
+		}
+	}
 	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
 	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
 	must(t, err)
 	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
 	must(t, err)
-	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now, Settings: domain.WorkQueueSettings{WorkflowRef: implementation, WorkflowSnapshot: "forged", AutoMerge: merge, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
+	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now, Settings: domain.WorkQueueSettings{TaskType: task, WorkflowRef: ref, WorkflowSnapshot: "forged", AutoMerge: merge, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
 	must(t, err)
 	item, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
 	must(t, err)

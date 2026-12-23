@@ -1,3 +1,4 @@
+import { WorkflowRun } from "./WorkflowRun";
 import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
 import { useResultWorkflow } from "./TaskResults";
 import { PlanningResults } from "./PlanningResults";
@@ -2523,5 +2524,6 @@ function WorkflowStatus({ hostId, id }: { hostId?: string; id: string }) {
   <h4 className="font-medium">Workflow engine · {data.workflowRef}</h4>
   <p>{data.waitReason}</p>
   <p className="text-muted-foreground">{data.nextAction}</p>
+  {data.workflowRun&&<WorkflowRun hostId={hostId} id={id}/>}
  </section>;
 }

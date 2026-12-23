@@ -23,8 +23,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -36,8 +34,10 @@ import (
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
+	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
+	"github.com/go-chi/chi/v5"
 )
 
 const (
@@ -170,6 +170,7 @@ type UsageHookRecorder interface {
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
+	Workflows      *workflowsvc.Coordinator
 	TaskGroups     TaskGroupStore
 	MemorySettings SettingsService
 	AutoMerge      TaskAutoMergeStore
@@ -273,6 +274,10 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
 	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
 	r.Get("/task-types", c.taskTypes)
+	r.Get("/projects/{projectId}/workflows", c.workflowAPI)
+	r.Post("/projects/{projectId}/workflows", c.workflowAPI)
+	r.Get("/sessions/{sessionId}/workflow/run", c.workflowAPI)
+	r.Post("/sessions/{sessionId}/workflow/run", c.workflowAPI)
 	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
 	r.Patch("/sessions/{sessionId}/workflow/review-settings", c.reviewSettings)
 	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)

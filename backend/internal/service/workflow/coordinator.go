@@ -151,6 +151,30 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 				return err
 			}
 		}
+		prior := ""
+		if l.Live && !l.Plan.Planning() && l.Context["assign"] == false && (l.Epoch > 1 || l.Cycle > 0) {
+			prior, err = q.PriorWorkflowRun(ctx, gen.PriorWorkflowRunParams{Root: string(l.Root), Snapshot: s.Plan})
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if prior != "" {
+				row, err := q.GetWorkflowRun(ctx, prior)
+				if err != nil {
+					return err
+				}
+				previous, err := checkpoint(row)
+				if err != nil {
+					return err
+				}
+				s.Preparation, err = l.Plan.Preparation(previous)
+				if err != nil {
+					return err
+				}
+				for path, v := range s.Preparation {
+					s.Results[path] = v
+				}
+			}
+		}
 		initial, err := encode(s)
 		if err != nil {
 			return err
@@ -170,7 +194,12 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 				return err
 			}
 		}
-		if err = seal(ctx, q, r, l.Pins, l.Inputs); err != nil {
+		if len(s.Preparation) > 0 {
+			if err = q.InheritWorkflowPins(ctx, gen.InheritWorkflowPinsParams{NextRun: r.ID, PreviousRun: prior}); err != nil {
+				return err
+			}
+		}
+		if err = seal(ctx, q, r, l.Pins, l.Inputs, s.Preparation); err != nil {
 			return err
 		}
 		return c.observe(ctx, q, r, s, l.Plan, l.Baseline, "start", nil)
@@ -285,6 +314,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	if next.Sequence != in.Sequence && in.Stop == "" {
 		return fmt.Errorf("invalid observation: %v", d.Waits)
 	}
+	if len(next.Failures) != 0 {
+		if err := failUnpublishedPanels(ctx, q, r, s, next); err != nil {
+			return err
+		}
+	}
 	revision := r.Revision + 1
 	open, err := q.OpenWorkflowCommands(ctx, r.ID)
 	if err != nil {
@@ -314,6 +348,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 			}
 		}
 		if err = q.ReserveWorkflowCommand(ctx, gen.ReserveWorkflowCommandParams{RunID: r.ID, EffectKey: e.Key, Path: e.Path, Revision: revision, Request: body, RequestHash: hash(body), Resource: resource, Final: e.Final, Status: status}); err != nil {
+			return err
+		}
+	}
+	if r.Executor == "engine" && r.Active && in.Stop == "" && next.Outcome != "" && next.Outcome != "success" {
+		if err := settleOpening(ctx, q, r, in.Now, "failed", "Workflow ended before assignment: "+next.Outcome); err != nil {
 			return err
 		}
 	}

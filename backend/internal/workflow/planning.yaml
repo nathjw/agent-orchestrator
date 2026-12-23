@@ -1,0 +1,22 @@
+apiVersion: ao/v1
+id: ao.planning@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+signals: {planAccepted: Acceptance}
+watch:
+  - id: accepted
+    event: ao.planAccepted
+    steps:
+      - {emit: planAccepted, value: $event}
+steps:
+  - if: $ctx.assign
+    then:
+      - id: plan
+        agent: task.lead
+        session: lead
+        prompt: "Follow the saved Planning instructions and present the requested output for explicit acceptance."
+        with: {brief: $in.prompt, files: $in.files}
+        returns: Receipt
+  - id: closed
+    wait: ao.taskCompleted
+  - end: {result: $closed}

@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -181,9 +182,16 @@ type WorkflowLaunch struct {
 	Snapshot, Graph, Item, Brief, RequestID string
 }
 
+const PlanningWorkflow = "ao.planning@1"
+
+var workflowRevision = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@[1-9][0-9]{0,8}$`)
+
 func (t TaskType) ValidateWorkflow(ref string) error {
-	if ref != "" && (ref != ImplementationWorkflow || t.WithDefault() != TaskImplementation) {
-		return fmt.Errorf("%w: unsupported Implementation workflow %q", ErrTaskTypeIneligible, ref)
+	if ref == "" {
+		return nil
+	}
+	if !workflowRevision.MatchString(ref) || t.WithDefault() != TaskImplementation && t != TaskPlanning || strings.HasPrefix(ref, "ao.") && !(ref == ImplementationWorkflow && t.WithDefault() == TaskImplementation || ref == PlanningWorkflow && t == TaskPlanning) {
+		return fmt.Errorf("%w: unsupported workflow %q", ErrTaskTypeIneligible, ref)
 	}
 	return nil
 }

@@ -111,3 +111,13 @@ func validateModel(e Effect, r Response) error {
 	}
 	return visit("result", r.Result)
 }
+
+// CheckSubmission lets the isolated reader return a diagnostic before
+// committing a vote. The reducer independently validates the receipt.
+func CheckSubmission(e Effect, kind string, value Record) error {
+	_, types := contracts().schemas()
+	if err := checked(types.resolve("result", kind, 0), "result", value); err != nil {
+		return err
+	}
+	return validateModel(e, Response{Result: value})
+}

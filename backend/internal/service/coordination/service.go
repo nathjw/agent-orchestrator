@@ -225,7 +225,7 @@ type launchEnvelope struct {
 
 func provisionable(in Input) bool {
 	p := in.Spawn
-	if p == nil || !p.DeferInitialPrompt || p.TaskType.WithDefault() != domain.TaskImplementation {
+	if p == nil || !p.DeferInitialPrompt || p.TaskType.WithDefault() != domain.TaskImplementation && !(p.TaskType == domain.TaskPlanning && p.WorkflowRef != "") {
 		return false
 	}
 	if p.WorkflowRef != "" {
@@ -551,7 +551,7 @@ func (s *Service) RunOnce(ctx context.Context) error {
 func (s *Service) Process(ctx context.Context, id string) error {
 	return s.process(ctx, id, nil, false)
 }
-func (s *Service) process(ctx context.Context, id string, assignment *domain.CoordinationWork, provisionOnly bool) error {
+func (s *Service) process(ctx context.Context, id string, assignment *domain.CoordinationWork, provisionOnly bool, extra ...string) error {
 	if !s.DispatchGate.Enter() {
 		return dispatch.ErrPaused
 	}
@@ -753,6 +753,9 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		if err != nil || held {
 			return err
 		}
+	}
+	if assignment != nil && len(extra) == 1 {
+		input.Message += extra[0]
 	}
 	return s.dispatch(ctx, w, input)
 }
@@ -1062,6 +1065,9 @@ func (s *Service) AssignProvisioned(ctx context.Context, item domain.WorkQueueIt
 	return s.AssignBound(ctx, domain.WorkQueueLeadRequestID(item.ID), item.OrchestratorID, item.LeadSessionID)
 }
 func (s *Service) AssignBound(ctx context.Context, key string, caller, lead domain.SessionID) error {
+	return s.AssignWithInputs(ctx, key, caller, lead, "")
+}
+func (s *Service) AssignWithInputs(ctx context.Context, key string, caller, lead domain.SessionID, extra string) error {
 	work, err := s.Get(ctx, key)
 	if err != nil {
 		return err
@@ -1069,7 +1075,7 @@ func (s *Service) AssignBound(ctx context.Context, key string, caller, lead doma
 	if work.Operation != "spawn" || caller != "" && work.CallerSessionID != caller || work.TargetSessionID == "" || work.TargetSessionID != lead || work.Phase != "pending" {
 		return domain.ErrCoordinationRequestConflict
 	}
-	return s.process(ctx, key, &work, false)
+	return s.process(ctx, key, &work, false, extra)
 }
 
 // ProvisionLead stops at the durable target binding. It never acknowledges

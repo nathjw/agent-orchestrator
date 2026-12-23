@@ -55,9 +55,7 @@ func (s *Service) saveAttachments(ctx context.Context, id string, saved []domain
 			if len(a.Content) == 0 || len(a.Content) > attachmentstore.MaxFileBytes || a.Ext == "" || len(a.Name) > 255 || len(a.MimeType) > 255 {
 				return nil, invalid(fmt.Errorf("invalid work item attachment"))
 			}
-			hash := sha256.Sum256(a.Content)
-			identity := sha256.Sum256([]byte(fmt.Sprintf("%x:%s:%s", hash, a.Name, a.MimeType)))
-			name := fmt.Sprintf("attachment-%x%s", identity, a.Ext)
+			name := domain.WorkQueueAttachmentPath(a.Content, a.Name, a.MimeType, a.Ext)
 			descriptor = domain.WorkQueueAttachment{Path: name, Name: a.Name, MimeType: strings.ToLower(strings.TrimSpace(a.MimeType)), Bytes: int64(len(a.Content))}
 			if descriptor.Name == "" {
 				descriptor.Name = name

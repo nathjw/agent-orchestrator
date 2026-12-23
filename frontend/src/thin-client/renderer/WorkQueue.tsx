@@ -293,7 +293,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
    <div className="mx-auto grid w-full max-w-6xl min-w-0 grid-cols-1 gap-6 @min-[56rem]:grid-cols-[minmax(0,1fr)_24rem] @min-[64rem]:gap-8">
     <div className="min-w-0 space-y-5">
      <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
-     <TaskWorkflowFields hostId={hostId} value={settings} disabled={readOnly||busy} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/>
+     <TaskWorkflowFields hostId={hostId} projectId={projectId} value={settings} disabled={readOnly||busy} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>
    <label className="block space-y-2 text-sm"><span className="flex items-center justify-between font-medium">Title<span className="text-xs font-normal text-muted-foreground">{initial?"Optional":"Required"}</span></span><Input aria-label="Work item title" required={!initial} autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
      <section aria-label="Work brief" className="space-y-2">
       <div className="flex items-center justify-between"><label htmlFor="work-item-prompt" className="text-sm font-medium">{settings.taskType==="pr_review"?"Review brief":"Brief"}</label><span className="text-xs text-muted-foreground">Required</span></div>

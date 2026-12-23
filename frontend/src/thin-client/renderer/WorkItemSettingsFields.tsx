@@ -31,7 +31,7 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
  const {settings:hostSettings}=useSettings(hostId);
  const project=useQuery({queryKey:["project",hostId,projectId],enabled:Boolean(projectId),queryFn:async()=>{const {data,error}=await clientForHost(hostId).GET("/api/v1/projects/{id}",{params:{path:{id:projectId!}}});if(error)throw error;if(data?.status!=="ok" || "resolveError" in data.project)throw new Error("Could not load project settings");return data.project;}});
  const memoryDirectory=projectId && !project.data ? undefined : project.data?.config?.memoryDirectory || hostSettings?.memoryDirectory;
- const types=useTaskTypes(hostId);
+ const types=useTaskTypes(hostId,true,projectId);
  const type=settings.taskType??"implementation";
  const eligibility=types.data?.find(option=>option.type===type)?.eligibility;
  const implementation=type==="implementation";
@@ -44,7 +44,7 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  const leadMemories = <MemoryOptIn value={Boolean(settings.useMemories)} onChange={value=>patch({useMemories:value})} harness={settings.lead.agent??""} directory={memoryDirectory}/>;
- const workflow = <TaskWorkflowFields hostId={hostId} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
+ const workflow = <TaskWorkflowFields hostId={hostId} projectId={projectId} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
  return <>
  {defaultsLayout && (
   <SettingsSection title="Task defaults" description={projectId ? "Applies to new work items. Saved items and open drafts keep their settings." : undefined} grouped>

@@ -12,17 +12,17 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
-
-	jsonschema "github.com/swaggest/jsonschema-go"
-	openapi "github.com/swaggest/openapi-go"
-	"github.com/swaggest/openapi-go/openapi31"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
+	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	jsonschema "github.com/swaggest/jsonschema-go"
+	openapi "github.com/swaggest/openapi-go"
+	"github.com/swaggest/openapi-go/openapi31"
 )
 
 // Build reflects the Go contract types and the operation registry below into
@@ -3854,6 +3854,10 @@ func sessionOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+		{method: http.MethodGet, path: "/api/v1/projects/{projectId}/workflows", id: "getWorkflowCatalogue", tag: "sessions", summary: "getWorkflowCatalogue", pathParams: []any{controllers.WorkQueueProjectIDParam{}}, resps: []respUnit{{http.StatusOK, controllers.WorkflowCatalogue{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/projects/{projectId}/workflows", id: "editWorkflow", tag: "sessions", summary: "editWorkflow", pathParams: []any{controllers.WorkQueueProjectIDParam{}}, reqBody: controllers.WorkflowEdit{}, resps: []respUnit{{http.StatusOK, flow.Preview{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow/run", id: "getWorkflowRun", tag: "sessions", summary: "getWorkflowRun", pathParams: []any{controllers.SessionIDParam{}}, resps: []respUnit{{http.StatusOK, workflowsvc.Inspection{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow/run", id: "decideWorkflowGate", tag: "sessions", summary: "decideWorkflowGate", pathParams: []any{controllers.SessionIDParam{}}, reqBody: workflowsvc.GateInput{}, resps: []respUnit{{http.StatusOK, workflowsvc.Inspection{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodGet, path: "/api/v1/task-types", id: "getTaskTypes", tag: "sessions", summary: "Supported task types and opt-in workflow revisions", resps: []respUnit{{http.StatusOK, controllers.TaskTypesResponse{}}}},
 		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow", id: "getTaskWorkflow", tag: "sessions", summary: "Get task lifecycle, results and independent review target evidence", pathParams: []any{controllers.SessionIDParam{}}, reqBody: nil, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow", id: "applyTaskCommand", tag: "sessions", summary: "Hold, release, complete, archive or restore a task", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.TaskCommandRequest{}, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},

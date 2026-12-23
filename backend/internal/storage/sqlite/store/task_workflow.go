@@ -717,9 +717,12 @@ func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revisio
 		if err != nil {
 			return err
 		}
+		if err := q.ResetPlanningOwner(ctx, string(id)); err != nil {
+			return err
+		}
 		if ref != "" {
 			record := rowToRecord(rec)
-			l, err := workflow.ResolveImplementation(ref, string(record.Harness), record.Metadata.Model, record.Metadata.Effort, string(record.Metadata.Permissions), false, false)
+			l, err := s.ResolveWorkflow(ctx, record.ProjectID, workflow.Selection{Ref: ref, Harness: string(record.Harness), Model: record.Metadata.Model, Effort: record.Metadata.Effort, Permissions: string(record.Metadata.Permissions)})
 			if err != nil {
 				return err
 			}

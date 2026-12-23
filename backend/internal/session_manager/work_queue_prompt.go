@@ -77,6 +77,15 @@ func (m *Manager) queueSpawnAttachments(ctx context.Context, cfg ports.SpawnConf
 		if int64(len(data)) != a.Bytes {
 			return nil, fmt.Errorf("saved attachment size changed")
 		}
+		if cfg.WorkflowRef != "" {
+			name := a.Name
+			if name == a.Path {
+				name = ""
+			}
+			if domain.WorkQueueAttachmentPath(data, name, a.MimeType, filepath.Ext(a.Path)) != a.Path {
+				return nil, fmt.Errorf("workflow attachment no longer matches the approved version")
+			}
+		}
 		out = append(out, ports.SpawnAttachment{Ext: filepath.Ext(a.Path), Data: data})
 	}
 	return out, nil

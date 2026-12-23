@@ -1,0 +1,74 @@
+package controllers
+
+import (
+	"net/http"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+)
+
+type WorkflowEdit struct {
+	Operation  string          `json:"operation" enum:"copy,draft,preview,validate,publish"`
+	Base       string          `json:"base,omitempty"`
+	Definition flow.Definition `json:"definition"`
+}
+type WorkflowCatalogue struct {
+	Contracts   []flow.NodeContract `json:"contracts"`
+	Definitions []flow.Definition   `json:"definitions"`
+	Examples    []flow.Definition   `json:"examples"`
+	Replacement string              `json:"replacement"`
+	Presets     []flow.Preset       `json:"presets"`
+}
+
+func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
+	if err != nil {
+		envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_CONFLICT", err.Error(), nil)
+		return
+	}
+	envelope.WriteJSON(w, 200, result)
+}
+func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if c.Workflows == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Workflow control requires an operator connection", nil)
+		return
+	}
+	if id := sessionID(r); id != "" {
+		var input *svc.GateInput
+		if r.Method == http.MethodPost {
+			input = &svc.GateInput{}
+			if err := decodeJSONStrict(r, input); err != nil {
+				envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_DECISION", "Invalid decision", nil)
+				return
+			}
+		}
+		v, err := c.Workflows.InspectRun(ctx, id, input)
+		c.workflowControl(w, r, v, err)
+		return
+	}
+	project := queueProject(r)
+	if r.Method == http.MethodPost {
+		var in WorkflowEdit
+		if err := decodeJSONStrict(r, &in); err != nil {
+			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid definition request", nil)
+			return
+		}
+		v, err := c.Workflows.Store.EditWorkflow(ctx, project, in.Operation, in.Base, in.Definition)
+		c.workflowControl(w, r, v, err)
+		return
+	}
+	docs, err := c.Workflows.Store.WorkflowDefinitions(ctx, project)
+	for i, d := range docs {
+		if doc, e := flow.Import(d.Source); e == nil {
+			docs[i].Document = doc.Canonical()
+		}
+		if d.Published {
+			if p, e := flow.InspectDefinition(d, docs, ""); e == nil {
+				docs[i] = p.Definition
+			}
+		}
+	}
+	c.workflowControl(w, r, WorkflowCatalogue{Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
+}

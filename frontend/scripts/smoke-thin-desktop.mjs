@@ -13,7 +13,7 @@ import { chatTimestampsConversation, verifyChatTimestamps } from "./chat-timesta
 import { taskGroupFixture, verifyTaskGroups } from "./task-groups-fixture.mjs";
 import { taskHoldFixture, verifyTaskHold } from "./task-hold-fixture.mjs";
 import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
-import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.mjs";
+import { taskWorkflowTypes, verifyTaskWorkflows, workflowCatalogueFixture } from "./task-workflow-fixture.mjs";
 import { presentationFiles, presentationConversation, servePresentationFixture, verifyArtifactPresentations } from "./artifact-presentation-fixture.mjs";
 import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
 import { handleTaskAutoMergeFixture, verifyTaskAutoMerge } from "./task-auto-merge-fixture.mjs";
@@ -484,7 +484,8 @@ const server = createServer(async (req, res) => {
 	};
 	if (taskHold && await taskHold.handle(req,path,send)) return;
 	if (taskPresentation?.handle(req,path,send)) return;
-	if (path === "/api/v1/task-types") return send({types:taskWorkflowTypes});
+	if (path === "/api/v1/projects/smoke-project/workflows" && process.env.AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY === "1") return send(workflowCatalogueFixture(req.method==="POST"?await readBody(req):undefined));
+ if (path === "/api/v1/task-types") return send({types:taskWorkflowTypes});
  if (path === "/api/v1/identity") return send({ hostId: "smoke-asb", apiVersion: 1 });
 	if (
 		path === "/api/v1/remote-host/devices" &&

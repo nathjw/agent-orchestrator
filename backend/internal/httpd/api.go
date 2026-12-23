@@ -5,9 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
@@ -23,10 +20,14 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
+	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
+	Workflows    *workflowsvc.Coordinator
 	DispatchGate *dispatch.Gate
 	DaemonUpdate *daemonupdate.Service
 	// SessionForks serves the experimental fork routes. Nil refuses them.
@@ -171,6 +172,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
 		sessions: &controllers.SessionsController{
+			Workflows:        deps.Workflows,
 			Svc:              deps.Sessions,
 			MemorySettings:   deps.Settings,
 			Insights:         deps.SessionInsights,

@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/spf13/cobra"
+)
+
+func newWorkflowsCommand(c *commandContext) *cobra.Command {
+	var project, ref, base, file, presets string
+	var revision int64
+	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) < 1 || len(args) > 2 {
+			return usageError{fmt.Errorf("provide an operation and optional session")}
+		}
+		return nil
+	}}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		op := args[0]
+		var result json.RawMessage
+		read := func() ([]byte, error) {
+			if file == "-" {
+				return io.ReadAll(io.LimitReader(cmd.InOrStdin(), (256<<10)+1))
+			}
+			return os.ReadFile(file)
+		}
+		var err error
+		if op == "run" || op == "decide" {
+			if len(args) != 2 {
+				return usageError{fmt.Errorf("provide the session ID")}
+			}
+			id, e := normalizeSessionID(args[1])
+			if e != nil {
+				return e
+			}
+			path := "sessions/" + url.PathEscape(id) + "/workflow/run"
+			if op == "run" {
+				err = c.getJSON(cmd.Context(), path, &result)
+			} else {
+				b, e := read()
+				if e != nil || !json.Valid(b) {
+					return usageError{fmt.Errorf("provide decision JSON with --file")}
+				}
+				err = c.postJSON(cmd.Context(), path, json.RawMessage(b), &result)
+			}
+		} else {
+			if len(args) != 1 || project == "" || project == "." || project == ".." {
+				return usageError{fmt.Errorf("provide --project")}
+			}
+			path := "projects/" + url.PathEscape(project) + "/workflows"
+			switch op {
+			case "list":
+				err = c.getJSON(cmd.Context(), path, &result)
+			case "copy", "draft", "validate", "preview", "publish":
+				d := flow.Definition{Ref: ref, Revision: revision}
+				if op != "copy" {
+					b, e := read()
+					if e != nil {
+						return usageError{fmt.Errorf("read --file: %w", e)}
+					}
+					d.Source = string(b)
+					if d.Ref == "" {
+						if doc, e := flow.Import(d.Source); e == nil {
+							d.Ref, _ = doc.Fields["id"].(string)
+						}
+					}
+				} else if base == "" || ref == "" {
+					return usageError{fmt.Errorf("provide --base and --ref")}
+				}
+				if presets != "" {
+					b, e := os.ReadFile(presets)
+					if e != nil || json.Unmarshal(b, &d.Presets) != nil {
+						return usageError{fmt.Errorf("provide a JSON array of presets")}
+					}
+				}
+				err = c.postJSON(cmd.Context(), path, map[string]any{"operation": op, "definition": d, "base": base}, &result)
+			default:
+				return usageError{fmt.Errorf("unknown workflow operation %q", op)}
+			}
+		}
+		if err != nil {
+			return err
+		}
+		return writeJSON(cmd.OutOrStdout(), result)
+	}
+	f := cmd.Flags()
+	f.StringVar(&project, "project", "", "Project ID")
+	f.StringVar(&ref, "ref", "", "Pinned workflow revision")
+	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
+	f.StringVar(&file, "file", "", "Workflow YAML or decision JSON, - for standard input")
+	f.StringVar(&presets, "presets", "", "Role preset JSON file")
+	f.Int64Var(&revision, "revision", 0, "Expected draft revision")
+	return cmd
+}

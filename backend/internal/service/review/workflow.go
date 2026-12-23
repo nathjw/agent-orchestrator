@@ -111,3 +111,19 @@ func (s *Service) RetireWorkflowPass(ctx context.Context, id domain.SessionID, k
 	_, err = s.store.UpdateReviewRunResult(ctx, key, domain.ReviewRunFailed, domain.VerdictNone, "Superseded by a changed review target", "", false)
 	return err
 }
+
+// InvalidateWorkflowComparison releases a running panel after the publisher
+// proved that its pinned diff no longer matches the same PR and head.
+func (s *Service) InvalidateWorkflowComparison(ctx context.Context, run domain.ReviewRun) error {
+	if !strings.HasPrefix(run.ID, core.WorkflowPrefix) || run.Status != domain.ReviewRunRunning || run.ParentRunID != "" {
+		return ErrConflict
+	}
+	updated, err := s.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "Superseded by a changed review comparison", "", false)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return ErrConflict
+	}
+	return nil
+}

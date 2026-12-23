@@ -152,7 +152,14 @@ LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
  (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
   SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
- )) ORDER BY o.root;
+ ) OR (r.active=0 AND r.blocked=1 AND EXISTS(
+  -- Terminal pre-assignment outcomes have no lead turn to wake queued Chat.
+  SELECT 1 FROM conversations v JOIN conversation_turns u ON u.conversation_id=v.id
+  WHERE v.current_session_id=o.root AND v.scope='session' AND u.handled_by_session_id=o.root
+   AND u.state='queued' AND u.promotion_started_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
+                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
+ ))) ORDER BY o.root;
 
 -- name: ReleasedWorkflowCycle :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r
@@ -258,21 +265,31 @@ WHERE coordination_work_requests.id=sqlc.arg(request_id) AND operation='spawn' A
  );
 
 -- name: WorkflowChatDrainPending :one
--- A withdrawn opening has no provider turn whose completion can drain the
+-- A withdrawn or presentation-only opening has no lead turn to drain the
 -- setup queue. Wake it only until the first turn starts. Different writers
 -- can timestamp queued input and withdrawal in the opposite order.
 SELECT EXISTS(
  SELECT 1 FROM workflow_owners o
  JOIN task_workflows t ON t.task_id=o.root AND t.epoch=1
- JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+ LEFT JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
  JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
- WHERE o.root=? AND o.executor='engine' AND w.operation='spawn' AND w.target_mode='chat'
+ WHERE o.root=? AND o.executor='engine'
+  AND ((EXISTS(
+    SELECT 1 FROM workflow_commands c JOIN planning_results d ON d.request_id=c.effect_key
+    WHERE c.run_id=o.run_id AND c.status='settled' AND c.superseded=0
+     AND d.task_id=o.root AND d.epoch=t.epoch
+  ) AND (o.request_id='' OR (w.operation='spawn' AND w.target_mode='chat'
+    AND w.phase='finished' AND w.outcome='completed'
+    AND w.accepted_at IS NULL AND w.dispatch_started_at IS NULL)))
+  OR (o.request_id='' AND EXISTS(
+    SELECT 1 FROM workflow_runs r WHERE r.id=o.run_id AND r.active=0 AND r.blocked=1
+  )) OR (w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
   AND w.accepted_at IS NULL
   AND (w.dispatch_started_at IS NULL OR (w.outcome='interrupted' AND EXISTS(
     SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch
-     AND p.sender=w.caller_session_id AND p.withdrawn=1)))
+     AND p.sender=w.caller_session_id AND p.withdrawn=1)))))
   AND u.state='queued' AND u.promotion_started_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
@@ -307,3 +324,32 @@ SELECT EXISTS(
  WHERE o.root=sqlc.arg(root) AND o.executor='engine' AND w.id=sqlc.arg(request_id)
   AND w.operation='spawn' AND w.target_mode='chat' AND w.phase='finished' AND w.outcome='interrupted'
 );
+
+-- name: WorkflowCatalogue :many
+SELECT * FROM workflow_catalogue WHERE project_id=? ORDER BY ref;
+
+-- name: WriteWorkflowDefinition :execrows
+INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
+SELECT sqlc.arg(project_id),sqlc.arg(ref),sqlc.arg(expected)+1,sqlc.arg(published),sqlc.arg(source),sqlc.arg(presets)
+WHERE sqlc.arg(expected)=0 OR EXISTS(SELECT 1 FROM workflow_catalogue WHERE project_id=sqlc.arg(project_id) AND ref=sqlc.arg(ref))
+ON CONFLICT(project_id,ref) DO UPDATE SET revision=excluded.revision,published=excluded.published,source=excluded.source,presets=excluded.presets
+WHERE workflow_catalogue.published=0 AND workflow_catalogue.revision=excluded.revision-1;
+
+-- name: PinWorkflowOutput :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+VALUES(?,?,?,?,?,?,?,?);
+
+-- name: WorkflowTimeline :many
+SELECT * FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid;
+
+-- name: ResetPlanningOwner :exec
+UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
+WHERE root=? AND run_id='' AND item='';
+
+-- name: PriorWorkflowRun :one
+SELECT id FROM workflow_runs WHERE root=? AND snapshot=? ORDER BY epoch DESC,cycle DESC LIMIT 1;
+
+-- name: InheritWorkflowPins :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT sqlc.arg(next_run),ref,artifact,session,path,version,sha,content FROM workflow_pins AS old
+WHERE old.run_id=sqlc.arg(previous_run) AND old.ref NOT LIKE 'input/%';

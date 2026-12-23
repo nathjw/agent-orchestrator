@@ -2304,6 +2304,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getWorkflowCatalogue */
+        get: operations["getWorkflowCatalogue"];
+        put?: never;
+        /** editWorkflow */
+        post: operations["editWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/archived": {
         parameters: {
             query?: never;
@@ -4753,6 +4771,24 @@ export interface paths {
         patch: operations["setReviewSettings"];
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/workflow/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getWorkflowRun */
+        get: operations["getWorkflowRun"];
+        put?: never;
+        /** decideWorkflowGate */
+        post: operations["decideWorkflowGate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -7049,8 +7085,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             useMemories?: boolean;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -7070,8 +7105,7 @@ export interface components {
         ControllersSwitchToImplementationRequest: {
             /** Format: int64 */
             expectedRevision: number;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
         };
         ControllersTaskCommandRequest: {
             /** @enum {string} */
@@ -7087,6 +7121,19 @@ export interface components {
         };
         ControllersTaskWorkflowResponse: {
             task: components["schemas"]["DomainTaskWorkflow"];
+        };
+        ControllersWorkflowCatalogue: {
+            contracts: components["schemas"]["WorkflowNodeContract"][];
+            definitions: components["schemas"]["WorkflowDefinition"][];
+            examples: components["schemas"]["WorkflowDefinition"][];
+            presets: components["schemas"]["WorkflowPreset"][];
+            replacement: string;
+        };
+        ControllersWorkflowEdit: {
+            base?: string;
+            definition: components["schemas"]["WorkflowDefinition"];
+            /** @enum {string} */
+            operation: "copy" | "draft" | "preview" | "validate" | "publish";
         };
         ControllersWorkspaceRepoCandidatesResponse: {
             names: string[];
@@ -7568,8 +7615,7 @@ export interface components {
             trackerProvider?: string;
             /** @description Use shared file memories. Task agents default on when configured; explicit false opts out. */
             useMemories?: null | boolean;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
         };
         CoordinationWork: {
             /** Format: date-time */
@@ -7794,8 +7840,7 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
         };
         DelegateTaskResponse: {
             ok: boolean;
@@ -7959,8 +8004,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             waitReason?: string;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
             workflowRun?: string;
         };
         EditConversationMessageRequest: {
@@ -10034,8 +10078,7 @@ export interface components {
             trackerProvider?: "github" | "gitlab";
             /** @description Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off. */
             useMemories?: null | boolean;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
         };
         SpawnSessionResponse: {
             promptBytes: number;
@@ -10806,8 +10849,7 @@ export interface components {
             title?: string;
             /** Format: date-time */
             updatedAt: string;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
         };
         WorkQueueLane: {
             /** Format: date-time */
@@ -10897,12 +10939,80 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
-            /** @enum {string} */
-            workflowRef?: "ao.implementation@1";
+            workflowRef?: string;
             workflowSnapshot?: string;
         };
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];
+        };
+        WorkflowDefinition: {
+            document?: string;
+            presets?: components["schemas"]["WorkflowPreset"][];
+            published: boolean;
+            ref: string;
+            /** Format: int64 */
+            revision: number;
+            source: string;
+            taskType?: string;
+        };
+        WorkflowGateInput: {
+            choice: string;
+            evidence: string;
+            key: string;
+            notes?: string;
+            requestId: string;
+            /** Format: int64 */
+            revision: number;
+            run: string;
+        };
+        WorkflowInspection: {
+            blockers?: string[];
+            outcome?: string;
+            /** Format: int64 */
+            revision: number;
+            run: string;
+            steps: components["schemas"]["WorkflowStepView"][];
+        };
+        WorkflowNodeContract: {
+            inputs?: {
+                [key: string]: string;
+            };
+            kind: string;
+            name: string;
+            result: string;
+        };
+        WorkflowPreset: {
+            effort: string;
+            harness: string;
+            instructions: string;
+            model: string;
+            role: string;
+        };
+        WorkflowPreview: {
+            actions?: string[];
+            bindings?: string[];
+            calls?: string[];
+            changes?: string[];
+            definition: components["schemas"]["WorkflowDefinition"];
+            digest?: string;
+            maxTurns: number;
+            reactive: boolean;
+            readers?: components["schemas"]["WorkflowPreset"][];
+            width: number;
+        };
+        WorkflowStepView: {
+            attempt: number;
+            choices?: string[];
+            detail?: string;
+            evidence?: string;
+            key?: string;
+            name: string;
+            path: string;
+            requireNotes?: string[];
+            /** Format: int64 */
+            revision: number;
+            status: string;
+            target?: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -19887,6 +19997,72 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkflowCatalogue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersWorkflowCatalogue"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    editWorkflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersWorkflowEdit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowPreview"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29254,6 +29430,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getWorkflowRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowInspection"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    decideWorkflowGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowGateInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowInspection"];
                 };
             };
             /** @description Conflict */

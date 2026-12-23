@@ -8,6 +8,7 @@ import (
 // Registry is trusted host configuration. Only granted capabilities should be
 // supplied. Versions bind the semantics of admission, cancellation and recovery.
 type Registry struct {
+	Primary                                      string `json:",omitempty"`
 	Version                                      int
 	Types, Validate                              Record
 	Opaque                                       map[string]Record
@@ -32,6 +33,7 @@ type Action struct {
 	Final                                                                 bool
 }
 type Role struct {
+	Profile                                                       string `json:",omitempty"`
 	Bindings                                                      map[string]string
 	Version                                                       int
 	Harness, Model, Effort, Instructions, Session, Context, Tools string
@@ -101,11 +103,11 @@ func (r Registry) BindLead(lead Role) {
 	r.Roles["task.lead"] = lead
 }
 
-func SimulationRegistry() Registry {
+func roleContracts(harness, model string) Registry {
 	r := ImplementationRegistry()
 	role := func(names, result string, ports Record) {
 		for _, name := range strings.Fields(names) {
-			v := Role{Version: 1, Harness: "fake", Model: "fake", Effort: "default", Instructions: name, Session: "fresh", Context: "selected", Tools: "read-only", Inputs: ports, Result: result, Isolated: true}
+			v := Role{Version: 1, Harness: harness, Model: model, Effort: "default", Instructions: name, Session: "fresh", Context: "selected", Tools: "read-only", Inputs: ports, Result: result, Isolated: true}
 			if strings.HasSuffix(name, "-reviewer") {
 				v.Bindings = map[string]string{}
 				for k := range ports {
@@ -162,3 +164,5 @@ func modelSafe(t *schema) bool {
 	}
 	return true
 }
+
+func SimulationRegistry() Registry { return roleContracts("fake", "fake") }

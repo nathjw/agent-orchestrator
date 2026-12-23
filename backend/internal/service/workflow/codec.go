@@ -67,6 +67,7 @@ func checkpoint(r gen.WorkflowRun) (flow.RunState, error) {
 		return s, ErrStale
 	}
 	restore(s.Inputs)
+	restore(s.Preparation)
 	restore(s.Context)
 	restore(s.Results)
 	restore(s.Outputs)
@@ -98,6 +99,7 @@ func plan(ctx context.Context, q *gen.Queries, digest string) (flow.Plan, error)
 // Pin is supplied by the trusted artifact reader. The store validates the
 // version and producing task in the transaction that first exposes the ref.
 type Pin struct {
+	internal bool
 	Artifact string
 	Session  domain.SessionID
 	Version  int64
@@ -112,6 +114,15 @@ func seal(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, pins []Pin, va
 	for _, p := range pins {
 		if len(p.Content) > attachmentstore.MaxFileBytes {
 			return errors.New("workflow artifact too large")
+		}
+		if p.internal {
+			if string(p.Session) != r.Root || p.Version != 1 {
+				return ErrStale
+			}
+			if err := q.PinWorkflowOutput(ctx, gen.PinWorkflowOutputParams{RunID: r.ID, Ref: p.Ref().ID, Artifact: p.Artifact, Session: r.Root, Path: p.Artifact, Version: p.Version, Sha: hash(p.Content), Content: p.Content}); err != nil {
+				return err
+			}
+			continue
 		}
 		n, err := q.PinWorkflowArtifact(ctx, gen.PinWorkflowArtifactParams{RunID: r.ID, Root: sql.NullString{String: r.Root, Valid: true}, Ref: p.Ref().ID, Artifact: p.Artifact, Session: p.Session, Version: p.Version, Sha: hash(p.Content), Size: int64(len(p.Content)), Content: p.Content})
 		if err != nil {

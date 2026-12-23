@@ -1365,6 +1365,15 @@ type WorkQueueUnretiredFailedInput struct {
 	RequestID string
 }
 
+type WorkflowCatalogue struct {
+	ProjectID string
+	Ref       string
+	Revision  int64
+	Published bool
+	Source    string
+	Presets   string
+}
+
 type WorkflowChatOpening struct {
 	Root       string
 	Epoch      int64

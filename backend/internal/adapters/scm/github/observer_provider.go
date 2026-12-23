@@ -810,10 +810,10 @@ func mergeabilityObservation(providerMergeable, providerMergeState, ci, review s
 }
 
 func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
-	return p.fetchReviewThreadPageWithComments(ctx, ref, beforeCursor, includeReviews, false)
+	return p.fetchReviewThreadPageWithComments(ctx, ref, beforeCursor, includeReviews, false, nil)
 }
 
-func (p *Provider) fetchReviewThreadPageWithComments(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews, complete bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
+func (p *Provider) fetchReviewThreadPageWithComments(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews, complete bool, match func(ports.SCMReviewSummaryObservation) bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
 	query := buildReviewThreadsQueryWithComments(ref, beforeCursor, includeReviews, complete)
 	data, err := p.client.doGraphQL(ctx, query, nil)
 	if err != nil {
@@ -825,14 +825,12 @@ func (p *Provider) fetchReviewThreadPageWithComments(ctx context.Context, ref po
 		return nil, nil, "", nil, fmt.Errorf("%w: pull request not found in review response", ErrNotFound)
 	}
 	decision := string(reviewDecisionFromGraphQL(pr))
-	reviewSummaries, _ := pr["reviewSummaries"].(map[string]any)
-	reviews := make([]ports.SCMReviewSummaryObservation, 0, len(nodes(reviewSummaries["nodes"])))
-	for _, review := range nodes(reviewSummaries["nodes"]) {
-		summary := scmReviewSummaryFromGraphQL(review)
-		if summary.ID == "" && summary.URL == "" {
-			continue
+	var reviews []ports.SCMReviewSummaryObservation
+	if includeReviews {
+		reviews, err = p.reviewSummaries(ctx, ref, pr, match)
+		if err != nil {
+			return nil, nil, "", nil, err
 		}
-		reviews = append(reviews, summary)
 	}
 	threads, _ := pr["reviewThreads"].(map[string]any)
 	out := make([]ports.SCMReviewThreadObservation, 0, len(nodes(threads["nodes"])))
@@ -859,7 +857,7 @@ func buildReviewThreadsQueryWithComments(ref ports.SCMPRRef, beforeCursor string
 	}
 	reviewSelection := ""
 	if includeReviews {
-		reviewSelection = fmt.Sprintf(" reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt body commit{ oid } author{ login __typename } } }", githubReviewSummaryLimit)
+		reviewSelection = reviewSummarySelection("")
 	}
 	commentLimit, commentPageInfo := githubReviewCommentLimitPerThread, ""
 	if complete {
@@ -872,6 +870,53 @@ repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s rev
   comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } }%s }
 } pageInfo{ hasPreviousPage startCursor } } } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, commentLimit, commentPageInfo)
+}
+
+func reviewSummarySelection(before string) string {
+	if before != "" {
+		before = ", before:" + graphQLString(before)
+	}
+	return fmt.Sprintf(" reviewSummaries: reviews(last:%d%s, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt body commit{ oid } author{ login __typename } } pageInfo{ hasPreviousPage startCursor } }", githubReviewSummaryLimit, before)
+}
+
+// Ordinary observations use the recent window. Receipt recovery searches
+// backwards independently of the thread cursor until it finds the original
+// review. Retain all matches on the page for duplicate detection.
+func (p *Provider) reviewSummaries(ctx context.Context, ref ports.SCMPRRef, pr map[string]any, match func(ports.SCMReviewSummaryObservation) bool) ([]ports.SCMReviewSummaryObservation, error) {
+	seen := map[string]bool{}
+	for {
+		page, _ := pr["reviewSummaries"].(map[string]any)
+		var reviews []ports.SCMReviewSummaryObservation
+		for _, review := range nodes(page["nodes"]) {
+			summary := scmReviewSummaryFromGraphQL(review)
+			if summary.ID == "" && summary.URL == "" {
+				continue
+			}
+			if match == nil || match(summary) {
+				reviews = append(reviews, summary)
+			}
+		}
+		if match == nil || len(reviews) > 0 {
+			return reviews, nil
+		}
+		pi, _ := page["pageInfo"].(map[string]any)
+		more, ok := pi["hasPreviousPage"].(bool)
+		if ok && !more {
+			return nil, nil
+		}
+		cursor := str(pi["startCursor"])
+		if !ok || cursor == "" || seen[cursor] {
+			return nil, fmt.Errorf("github scm: incomplete review summary pagination")
+		}
+		seen[cursor] = true
+		query := fmt.Sprintf(`query{ repo: repository(owner:%s,name:%s){ pullRequest(number:%d){%s } } }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSummarySelection(cursor))
+		data, err := p.client.doGraphQL(ctx, query, nil)
+		if err != nil {
+			return nil, err
+		}
+		repo, _ := data["repo"].(map[string]any)
+		pr, _ = repo["pullRequest"].(map[string]any)
+	}
 }
 
 func scmReviewSummaryFromGraphQL(review map[string]any) ports.SCMReviewSummaryObservation {

@@ -197,6 +197,10 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	return res
 }
 func (f invocation) block(path, reason string) result {
+	// Drop a failed handler step with the evidence that made it live.
+	if f.event != nil {
+		f.State.WaitSubjects[path] = unionSubjects(f.State.WaitSubjects[path], f.event.Subjects)
+	}
 	f.State.Failures[path] = reason
 	f.change(path, reason, "")
 	f.obligations = true
