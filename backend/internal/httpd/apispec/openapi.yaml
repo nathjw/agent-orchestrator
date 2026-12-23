@@ -14594,6 +14594,52 @@ paths:
       summary: Read assigned inputs or submit a typed workflow result
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/workflow/agent/artifact:
+    post:
+      operationId: workflowAgentArtifact
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersWorkflowAgentArtifactRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Read up to 8 MiB of an assigned workflow artifact at a byte offset
+        (short reply ends file)
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workflow/deliver:
     post:
       operationId: deliverPlanningResult
@@ -21424,6 +21470,17 @@ components:
           $ref: '#/components/schemas/DomainTaskWorkflow'
       required:
       - task
+      type: object
+    ControllersWorkflowAgentArtifactRequest:
+      properties:
+        offset:
+          minimum: 0
+          type: integer
+        ref:
+          type: string
+      required:
+      - ref
+      - offset
       type: object
     ControllersWorkflowAgentRequest:
       properties:

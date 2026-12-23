@@ -133,12 +133,16 @@ func seal(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, pins []Pin, va
 			return fmt.Errorf("missing artifact version %s", p.Ref().ID)
 		}
 	}
+	return verifyPins(ctx, q, r.ID, values)
+}
+
+func verifyPins(ctx context.Context, q *gen.Queries, run string, values any) error {
 	var verify func(any) error
 	verify = func(value any) error {
 		switch x := value.(type) {
 		case flow.Ref:
 			if x.Kind == "Artifact" {
-				_, err := readPin(ctx, q, r.ID, x.ID)
+				_, err := readPin(ctx, q, run, x.ID)
 				return err
 			}
 			return verify(x.Fields)
@@ -159,10 +163,17 @@ func seal(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, pins []Pin, va
 	}
 	return verify(values)
 }
+
 func readPin(ctx context.Context, q *gen.Queries, id, ref string) ([]byte, error) {
 	pin, err := q.WorkflowPin(ctx, gen.WorkflowPinParams{RunID: id, Ref: ref})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("missing pinned artifact: %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("artifact %s: %w", ref, err)
+	}
+	if len(pin.Content) > attachmentstore.MaxFileBytes {
+		return nil, errors.New("workflow artifact too large")
 	}
 	if hash(pin.Content) != pin.Sha || !strings.HasSuffix(ref, "/"+pin.Sha) {
 		return nil, fmt.Errorf("damaged artifact %s", ref)

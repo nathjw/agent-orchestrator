@@ -228,6 +228,11 @@ func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) r
 	if recorder.overflow {
 		result = errorReply(http.StatusRequestEntityTooLarge, "AGENT_CLI_RESPONSE_SIZE", "CLI response exceeds the local transport limit")
 	}
+	// Keep the nonce claim but never journal pinned bytes for later replay.
+	// A fresh read must recheck the running assignment, even after restart.
+	if request.URL.Path == "/api/v1/sessions/"+owner.SessionID+"/workflow/agent/artifact" {
+		return result
+	}
 	encoded, _ := json.Marshal(result)
 	if err := os.WriteFile(journal+".reply", encoded, 0o600); err != nil {
 		return errorReply(http.StatusConflict, "AGENT_CLI_DELIVERY_UNKNOWN", "The request ran but its reply could not be saved; inspect its receipt before retrying")

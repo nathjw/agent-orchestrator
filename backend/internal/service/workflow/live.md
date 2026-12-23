@@ -200,6 +200,35 @@ the same transaction that deletes the sessions. A surviving dependency
 on cancelled work stays blocked.
 Default and omitted selections continue to use the existing executor.
 
+### Save an assigned file
+
+During a fresh step, take the exact `ID` from an object with `Kind` set to
+`Artifact` in the assignment or `ao workflows inputs`. With that value in
+`id` and a new local path in `new_file`, run
+
+```sh
+ao workflows save --ref "$id" --output "$new_file"
+```
+
+Choose a writable directory that supports hard links. AO stages a private
+file there, checks the complete SHA-256 digest and creates the new name
+without replacing any existing file or symlink. The ID never supplies a
+local filename. Success is silent. Use the original ID in citations.
+
+The scoped CLI posts `{"ref":"<assigned ID>","offset":0}` to
+`/api/v1/sessions/{sessionId}/workflow/agent/artifact`. Each reply contains
+up to 8 MiB of raw bytes. Advance the offset by the number received until
+a short reply (possibly empty). Each request checks the authenticated
+agent, running turn, live assignment and typed input bindings, including
+references nested in records and lists. The daemon verifies the original
+pin for that run before returning bytes. An expired assignment, revoked
+access, missing pin or digest mismatch fails the read. Never substitute
+a worktree copy or a newer version at the same path.
+
+The reader supports binary pins up to the ordinary 50 MiB workflow file
+limit. Launch still embeds UTF-8 contents in the assignment and retains
+its separate size limit.
+
 ### Inputs and review permissions
 
 The encoded assignment including supplied files is limited to 4 MiB.

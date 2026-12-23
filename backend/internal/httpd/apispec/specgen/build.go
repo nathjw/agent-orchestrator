@@ -3859,6 +3859,18 @@ func sessionOperations() []operation {
 		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow/run", id: "getWorkflowRun", tag: "sessions", summary: "getWorkflowRun", pathParams: []any{controllers.SessionIDParam{}}, resps: []respUnit{{http.StatusOK, workflowsvc.Inspection{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow/run", id: "decideWorkflowGate", tag: "sessions", summary: "Decide a pinned workflow gate or request a receipt recheck", pathParams: []any{controllers.SessionIDParam{}}, reqBody: workflowsvc.GateInput{}, resps: []respUnit{{http.StatusOK, workflowsvc.Inspection{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow/agent", id: "workflowAgent", tag: "sessions", summary: "Read assigned inputs or submit a typed workflow result", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.WorkflowAgentRequest{}, resps: []respUnit{{http.StatusOK, controllers.WorkflowAgentResponse{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow/agent/artifact", id: "workflowAgentArtifact", tag: "sessions",
+			summary:    "Read up to 8 MiB of an assigned workflow artifact at a byte offset (short reply ends file)",
+			pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.WorkflowAgentArtifactRequest{},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/octet-stream"},
+		},
 		{method: http.MethodGet, path: "/api/v1/task-types", id: "getTaskTypes", tag: "sessions", summary: "Supported task types and opt-in workflow revisions", resps: []respUnit{{http.StatusOK, controllers.TaskTypesResponse{}}}},
 		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow", id: "getTaskWorkflow", tag: "sessions", summary: "Get task lifecycle, results and independent review target evidence", pathParams: []any{controllers.SessionIDParam{}}, reqBody: nil, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow", id: "applyTaskCommand", tag: "sessions", summary: "Hold, release, complete, archive or restore a task", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.TaskCommandRequest{}, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},

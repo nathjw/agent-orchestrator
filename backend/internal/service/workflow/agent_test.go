@@ -60,6 +60,7 @@ func testReaders(t *testing.T, fn func(string, assignment) string) {
 // conversation tables, caller scope, validation and turn-end observation.
 type controlledAgents struct {
 	onDelivery         func()
+	onAssignment       func(context.Context, domain.SessionID, assignment)
 	correctSubmission  func(string, assignment) string
 	pauseAfterDelivery bool
 	pauseBeforeSpawn   bool
@@ -129,8 +130,11 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 	if !ok {
 		return errors.New("missing test agent")
 	}
-	result := fn.(func(string, assignment) string)(system, data)
 	scoped := caller.WithAgentScope(ctx, string(id), "project")
+	if a.onAssignment != nil {
+		a.onAssignment(scoped, id, data)
+	}
+	result := fn.(func(string, assignment) string)(system, data)
 	_, err = a.AgentIO(scoped, id, &result)
 	if err != nil && a.correctSubmission != nil {
 		result = a.correctSubmission(system, data)

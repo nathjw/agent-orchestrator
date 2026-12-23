@@ -60,6 +60,18 @@ func TestFreshRoleContracts(t *testing.T) {
 	}
 }
 
+func TestAssignedArtifacts(t *testing.T) {
+	e := Effect{Inputs: Record{
+		"claims":   []any{Record{"sources": []any{file, file}}},
+		"text":     "other",
+		"record":   Record{"Kind": "Artifact", "ID": "forged"},
+		"decision": Ref{Kind: "Decision", ID: "receipt"},
+	}}
+	if ids := e.AssignedArtifacts(); len(ids) != 1 || !ids[file.ID] {
+		t.Fatalf("unexpected assigned artifacts: %v", ids)
+	}
+}
+
 func TestFreshRoleSubmission(t *testing.T) {
 	r := compileFixture(t, architect, map[string]string{architect: fixture(t, "architecture")}).Role("architect")
 	e := Effect{Inputs: Record{"nested": []any{Record{"file": file}}}}

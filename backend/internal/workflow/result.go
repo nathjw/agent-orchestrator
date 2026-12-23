@@ -58,7 +58,14 @@ func checked(t *schema, path string, v any) (err error) {
 	}
 	return t.validate(path, v)
 }
-func validateModel(e Effect, r Response, review bool) error {
+
+// ArtifactChunkBytes keeps each raw reply below the scoped CLI transport cap.
+// A short chunk (including zero bytes) ends the file.
+const ArtifactChunkBytes = 8 << 20
+
+// AssignedArtifacts returns the daemon-issued file IDs bound to this effect.
+// Text and ordinary records that resemble a Ref confer no access.
+func (e Effect) AssignedArtifacts() map[string]bool {
 	allowed := map[string]bool{}
 	var collect func(any)
 	collect = func(v any) {
@@ -78,6 +85,11 @@ func validateModel(e Effect, r Response, review bool) error {
 		}
 	}
 	collect(e.Inputs)
+	return allowed
+}
+
+func validateModel(e Effect, r Response, review bool) error {
+	allowed := e.AssignedArtifacts()
 	var visit func(string, any) error
 	visit = func(path string, v any) error {
 		switch x := v.(type) {
