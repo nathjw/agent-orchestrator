@@ -30,7 +30,15 @@ For an isolated trial with one native reviewer, see the [Implementation pilot](.
 3. Select **Validate and preview**. Review the changed fields, calls, roles, inputs, actions and lane rule. **YAML** and the rows edit the same document. Validation normalises YAML and discards comments. **Publish** stores a revision without starting a run. For an upgrade, copy the caller and change its call to the new revision.
 4. Select the published revision under the matching task type. Callable-only definitions appear in the call picker. Open **Run** in the session inspector to check the current evidence, attempt and blockers. A request for revision needs notes. If the selected host lacks a revision, return to the original host or explicitly select a replacement.
 
-For the examples, publish `team.specification@1` before **Design first**. Publish `team.review-panel@1`, copy `ao.implementation@1` to `team.implementation@1`, then choose **While running → Replace native review with panel**. The copy needs a plan. Copy `team.design-first@1` to `team.design-first@2` and change the **build** call to the copy. Keep its plan mapping and forwarded signals. Select this Design revision under **Implementation**. Approval of the design releases the reserved lead. It leaves the task open.
+#### Build Design first with a review panel
+
+1. In **Edit workflows**, select the specification example. Open its repeat group and the human decision. Check that the candidate is `$draft`, the previous version is `$state.previous` and **revise** requires notes. Preview and publish `team.specification@1`.
+2. Publish the review-panel example. Check the four readers in order and the inputs each receives. The parallel group joins all reports in declaration order. Only the caller can publish the combined review.
+3. Choose `ao.implementation@1` and **Make a copy**. Open **While running**, select the published panel under **Review workflow** and choose **Replace native review with panel**. Publish `team.implementation@1`. This copy requires a plan and is callable from another workflow.
+4. Open the Design first example. In **Steps**, check the two analysis branches and the transform that adds their joined artifacts to the original files. Bind the design call to `team.specification@1`. Change the build call to `team.implementation@1`, select `$design.spec` for **plan** and keep the forwarded signals. Use a new revision if this ID is already published.
+5. Set **sourceScope** on this outer workflow. [Choose repository names and literal paths](workflow-roles.md) for the design checkout and review head. Expand **More fields** to add a repository. Preview before publishing. Fix binding errors in the highlighted row or switch to YAML. **Rows** parses an incomplete document without requiring it to pass launch validation. Unsaved versions stay in the selected host and project’s temporary editor cache. Save a draft before leaving for an extended period.
+6. Select the published Design workflow under **Implementation**. Match the primary and enabled supporting reviewers to the preview in order, including harness, model and effort. Direct tasks inherit project reviewers. Queue items use their saved settings. Enable Auto Review to request automatic passes. Publishing alone grants no permissions. Each pass can charge for four readers plus allowed corrections. The initial turn bound excludes later events. Check task and group limits.
+7. Resolve host warnings before starting. A changed pinned profile can leave a queued task pending before it takes a lane. Restore the profile, check the settings and save again. The daemon checks the actual files, provider identity and PR comparison when it has a target.
 
 Choose **Planning** for `ao.planning@1`, the standalone specification or `team.research@1`. Attach UTF-8 documents for research. Research readers need no Git source. The Planning lead supports the existing output choices. A finite document workflow presents its file for acceptance. Accepting a presented result and **Switch to Implementation** remain separate manual actions. Standalone PR Review remains disabled.
 
@@ -46,7 +54,21 @@ ao spawn --project demo --name "Check imports" --prompt "Check the imports and r
 
 Use `--standalone --agent <harness>` in place of `--project demo` for a general session. Omit `--workflow` to opt out. Omitting the prompt opens an interactive session. A fork of a preview task retains the workflow without repeating the brief.
 
-The session inspector shows the workflow revision, wait reason and suggested next action. An unconfirmed receipt means the daemon cannot establish whether an operation was accepted. Check the existing lead, review or PR before retrying. For diagnostics and test commands see [live workflow execution](../backend/internal/service/workflow/live.md).
+#### Read a run and recover a receipt
+
+Open the session inspector on the original host. **Run** shows the call chain, round, attempts, reported reader costs and outstanding branches. Expand a report to read its findings. Three reports out of four cannot release the join. Readiness can release a manual lane while the run still monitors the PR. Under Auto Merge, the lane needs confirmed merge evidence. A delivered milestone and final settlement are separate.
+
+At a decision, compare the pinned candidate with the previous version. Enter notes to request a revision. **Approve** applies only to this gate and version. The lead receives the approved bytes in Design first. A supplied plan without matching approval is labelled **Provided plan**. Standalone Planning still requires acceptance of the presented result. Expand earlier attempts to see decisions and notes.
+
+If acceptance is unknown, inspect **Original request** and the target lead, review or PR. Choose **Recheck receipt**. This queues a lookup by the original identity. The daemon can recover a verified result or apply existing retry policy after confirmed non-acceptance. A timeout, missing reply or idle process proves neither. If the status stays unknown, check the receiver and host settings. Use the existing Stop control to prevent further work. Stopping cannot reverse an accepted operation. Do not manually repeat the effect.
+
+From an operator CLI, use `ao workflows run SESSION`. Copy the run ID and the affected step’s **revision**, **key** and **evidence** into a JSON file. Supply a unique request ID. For example, replace the sample values below with the exact returned values.
+
+```json
+{"run":"run-id","revision":7,"key":"effect-key","evidence":"evidence-digest","requestId":"lookup-1"}
+```
+
+Run `ao workflows recheck SESSION --file lookup.json`, then inspect the run again. For a gate use `ao workflows decide SESSION --file decision.json` with the corresponding gate identity, `choice` and any required `notes`. Repeat the same request ID and payload after a lost reply. Refresh stale evidence before making a new choice. [The daemon guide](../backend/internal/service/workflow/live.md) covers operator routes and verification.
 
 ### Add a repository to a workspace
 

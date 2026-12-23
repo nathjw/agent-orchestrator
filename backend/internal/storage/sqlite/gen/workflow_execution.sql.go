@@ -255,6 +255,29 @@ func (q *Queries) EndWorkflowCycle(ctx context.Context, arg EndWorkflowCyclePara
 	return result.RowsAffected()
 }
 
+const getWorkflowRecheck = `-- name: GetWorkflowRecheck :one
+SELECT run_id, request_id, effect_key, evidence, actor, requested_at FROM workflow_rechecks WHERE run_id=? AND request_id=?
+`
+
+type GetWorkflowRecheckParams struct {
+	RunID     string
+	RequestID string
+}
+
+func (q *Queries) GetWorkflowRecheck(ctx context.Context, arg GetWorkflowRecheckParams) (WorkflowRecheck, error) {
+	row := q.db.QueryRowContext(ctx, getWorkflowRecheck, arg.RunID, arg.RequestID)
+	var i WorkflowRecheck
+	err := row.Scan(
+		&i.RunID,
+		&i.RequestID,
+		&i.EffectKey,
+		&i.Evidence,
+		&i.Actor,
+		&i.RequestedAt,
+	)
+	return i, err
+}
+
 const getWorkflowRun = `-- name: GetWorkflowRun :one
 SELECT id, root, epoch, executor, snapshot, policy, item, cycle, generation, item_revision, contract, checkout, revision, active, blocked, continuation, deadline, checkpoint FROM workflow_runs WHERE id=?
 `
@@ -641,6 +664,32 @@ func (q *Queries) RecordWorkflowReader(ctx context.Context, arg RecordWorkflowRe
 		arg.CostUsd,
 		arg.EffectKey,
 		arg.Binding,
+	)
+	return err
+}
+
+const recordWorkflowRecheck = `-- name: RecordWorkflowRecheck :exec
+INSERT INTO workflow_rechecks(run_id,request_id,effect_key,evidence,actor,requested_at)
+VALUES(?,?,?,?,?,?)
+`
+
+type RecordWorkflowRecheckParams struct {
+	RunID       string
+	RequestID   string
+	EffectKey   string
+	Evidence    string
+	Actor       string
+	RequestedAt int64
+}
+
+func (q *Queries) RecordWorkflowRecheck(ctx context.Context, arg RecordWorkflowRecheckParams) error {
+	_, err := q.db.ExecContext(ctx, recordWorkflowRecheck,
+		arg.RunID,
+		arg.RequestID,
+		arg.EffectKey,
+		arg.Evidence,
+		arg.Actor,
+		arg.RequestedAt,
 	)
 	return err
 }

@@ -15,7 +15,7 @@ import (
 func newWorkflowsCommand(c *commandContext) *cobra.Command {
 	var project, ref, base, file, presets string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide|recheck [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) < 1 || len(args) > 2 {
 			return usageError{fmt.Errorf("provide an operation and optional session")}
 		}
@@ -31,7 +31,7 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 			return os.ReadFile(file)
 		}
 		var err error
-		if op == "run" || op == "decide" {
+		if op == "run" || op == "decide" || op == "recheck" {
 			if len(args) != 2 {
 				return usageError{fmt.Errorf("provide the session ID")}
 			}
@@ -47,7 +47,14 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 				if e != nil || !json.Valid(b) {
 					return usageError{fmt.Errorf("provide decision JSON with --file")}
 				}
-				err = c.postJSON(cmd.Context(), path, json.RawMessage(b), &result)
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(b, &fields) != nil || fields == nil || fields["operation"] != nil {
+					return usageError{fmt.Errorf("provide run, revision, key, evidence and requestId without operation")}
+				}
+				if op == "recheck" {
+					fields["operation"] = json.RawMessage(`"recheck"`)
+				}
+				err = c.postJSON(cmd.Context(), path, fields, &result)
 			}
 		} else {
 			if len(args) != 1 || project == "" || project == "." || project == ".." {
@@ -93,7 +100,7 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 	f.StringVar(&project, "project", "", "Project ID")
 	f.StringVar(&ref, "ref", "", "Pinned workflow revision")
 	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
-	f.StringVar(&file, "file", "", "Workflow YAML or decision JSON, - for standard input")
+	f.StringVar(&file, "file", "", "Workflow YAML or decision/recheck JSON, - for standard input")
 	f.StringVar(&presets, "presets", "", "Role preset JSON file")
 	f.Int64Var(&revision, "revision", 0, "Expected draft revision")
 	return cmd

@@ -371,7 +371,7 @@ func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
 		if err != nil {
 			return err
 		}
-		if e.Kind != "human" || d.Evidence != e.Evidence || !slices.Contains(e.Choices, d.Choice) || slices.Contains(e.RequireNotes, d.Choice) && strings.TrimSpace(d.Notes) == "" {
+		if e.Kind != "human" || !e.MatchesEvidence() || d.Evidence != e.Evidence || !slices.Contains(e.Choices, d.Choice) || slices.Contains(e.RequireNotes, d.Choice) && strings.TrimSpace(d.Notes) == "" {
 			return ErrStale
 		}
 		value := flow.Ref{Kind: "Decision", ID: e.Key, Fields: flow.Record{"choice": d.Choice, "notes": d.Notes, "actor": actor, "evidence": d.Evidence}}
@@ -392,6 +392,14 @@ func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
 		s, err := checkpoint(r)
 		if err != nil {
 			return err
+		}
+		if e.Occurrence != "" && s.Facts[e.Occurrence].Check.Evidence != e.SourceEvidence {
+			return ErrStale
+		}
+		if r.Executor == "engine" {
+			if err = checkGateHeads(ctx, q, id, e); err != nil {
+				return err
+			}
 		}
 		if err = allowed(ctx, q, r, s, e, c.now()); err != nil {
 			return err

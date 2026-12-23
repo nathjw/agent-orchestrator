@@ -72,3 +72,121 @@ it("distinguishes a reported zero from an unavailable reader cost", async () => 
 	expect(await screen.findByText(/Cost unavailable · 13 input tokens/)).toBeInTheDocument();
 	expect(screen.getByText(/\$0 USD · 13 input tokens/)).toBeInTheDocument();
 });
+
+it("shows ordered branch progress for the pinned pass and keeps reports inspectable", async () => {
+	const members = ["general", "intent", "compliance", "security"];
+	const steps = [2, 0, 1, 3].map((i) => ({
+		path: "$/panel/" + i,
+		name: members[i] + " reader",
+		attempt: 1,
+		revision: 4,
+		status: i === 3 ? "claimed" : "settled",
+		received: i !== 3,
+		target: "https://github.com/org/repo/pull/42 B",
+		detail:
+			i === 3
+				? undefined
+				: JSON.stringify({ summary: "Assessment " + members[i], requiredChanges: [], suggestions: [] }),
+		location: {
+			group: "pass",
+			members,
+			branch: members[i],
+			calls: ["build · team.implementation@1", "panel · team.review-panel@1"],
+		},
+	}));
+	host.GET.mockResolvedValue({ data: { run: "run", revision: 6, steps } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun hostId="h" id="lead" />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("3 of 4 reports received, waiting for security on PR 42 at head B");
+	expect(screen.getAllByRole("listitem").map((i) => i.textContent?.split(" ")[0])).toEqual(members);
+	await userEvent.setup().click(screen.getByText("intent report · Attempt 1"));
+	expect(screen.getByText("Assessment intent")).toBeVisible();
+	expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
+});
+
+it("sends only a recheck bound to the inspection and never replays an effect", async () => {
+	const step = {
+		path: "$/0",
+		attempt: 1,
+		revision: 7,
+		key: "merge",
+		status: "inspection",
+		name: "ao.merge",
+		request: "merge head A",
+		evidence: "proof",
+	};
+	host.POST.mockReset().mockResolvedValue({ data: {} });
+	host.GET.mockResolvedValue({ data: { run: "prior", revision: 8, steps: [step] } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun hostId="h" id="lead" />
+		</QueryClientProvider>,
+	);
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Recheck receipt" }));
+	expect(host.POST.mock.calls[0][1].body).toEqual({
+		operation: "recheck",
+		run: "prior",
+		revision: 7,
+		key: "merge",
+		evidence: "proof",
+		requestId: expect.any(String),
+	});
+});
+
+it("compares pinned documents and isolates feedback across hosts and evidence", async () => {
+	const step = {
+		path: "$/0",
+		key: "gate",
+		attempt: 1,
+		name: "Ready?",
+		status: "gate",
+		revision: 2,
+		evidence: "b",
+		candidate: { version: "B", content: "New" },
+		previous: { version: "A", content: "Old" },
+		choices: ["revise"],
+		requireNotes: ["revise"],
+	};
+	host.GET.mockResolvedValue({ data: { run: "r", revision: 3, steps: [step] } });
+	const cache = new QueryClient();
+	const page = (hostId: string) => (
+		<QueryClientProvider client={cache}>
+			<WorkflowRun hostId={hostId} id="lead" />
+		</QueryClientProvider>
+	);
+	const view = render(page("one"));
+	await screen.findByText("Pinned candidate · B");
+	expect(screen.getByText("− Old")).toBeVisible();
+	expect(screen.getByText("+ New")).toBeVisible();
+	await userEvent.setup().type(screen.getByLabelText("Decision notes"), "private");
+	view.rerender(page("two"));
+	expect(await screen.findByLabelText("Decision notes")).toHaveValue("");
+	view.rerender(page("one"));
+	expect(await screen.findByLabelText("Decision notes")).toHaveValue("private");
+	cache.setQueryData(["workflow-run", "one", "lead"], {
+		run: "r",
+		revision: 4,
+		steps: [{ ...step, evidence: "c" }],
+	});
+	await waitFor(() => expect(screen.getByLabelText("Decision notes")).toHaveValue(""));
+});
+
+it("keeps recovery instructions visible while the graph waits for task completion", async () => {
+	host.GET.mockResolvedValue({ data: { run: "run", steps: [], waits: ["awaiting ao.taskCompleted"] } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun
+				hostId="h"
+				id="lead"
+				reason="Lead assignment failed before dispatch"
+				nextAction="Relaunch the Terminal and send the brief manually"
+			/>
+		</QueryClientProvider>,
+	);
+	await screen.findByText("Waiting for task completion");
+	expect(screen.getByText(/Lead assignment failed before dispatch/)).toHaveTextContent("Relaunch the Terminal");
+});

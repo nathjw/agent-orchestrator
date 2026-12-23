@@ -85,3 +85,130 @@ it("builds a local reader in rows and sends the selected contract in the workflo
 	});
 	expect(screen.getByRole("button", { name: "Publish" })).toHaveProperty("disabled", true);
 });
+
+it("keeps invalid YAML across navigation and returns to rows to fix an invalid gate binding", async () => {
+	const user = await openDraft();
+	await user.click(screen.getByRole("button", { name: "YAML" }));
+	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [" } });
+	host.POST.mockRejectedValueOnce(new Error("bad syntax"));
+	await user.click(screen.getByRole("button", { name: "Rows" }));
+	await screen.findByText("bad syntax");
+	const select = screen.getByLabelText("Definition");
+	await user.selectOptions(select, "1");
+	await user.selectOptions(select, "2");
+	expect(screen.getByLabelText("Workflow YAML")).toHaveValue("steps: [");
+	const source = "id: team.a@1\nsteps: []";
+	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: source } });
+	const doc = {
+		id: "team.a@1",
+		inputs: { prompt: "Text", files: "Artifact[]" },
+		steps: [
+			{ id: "analysis", join: "all", parallel: [{ id: "check", returns: "Artifact" }] },
+			{ id: "ask", human: "Ready?", with: { candidate: "$in.prompt" }, choices: ["approve", "reject"] },
+		],
+	};
+	host.POST.mockResolvedValueOnce({
+		data: {
+			definition: { ref: doc.id, source, document: JSON.stringify(doc), revision: 1, published: false },
+		},
+	});
+	await user.click(screen.getByRole("button", { name: "Rows" }));
+	expect(host.POST.mock.calls[1][1].body.operation).toBe("parse");
+	await screen.findByText(/Bind candidate to Artifact/);
+	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$in.prompt"]')).toBeNull();
+	await user.click(screen.getByRole("button", { name: "YAML" }));
+	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(source);
+});
+
+it("switches typed call versions without losing a valid mapping, then previews the row document", async () => {
+	const user = userEvent.setup();
+	const defs = [1, 2].map((n) => {
+		const ref = "team.plan@" + n;
+		return {
+			ref,
+			revision: n,
+			published: true,
+			source: JSON.stringify({
+				id: ref,
+				inputs: { files: "Artifact[]", brief: "Text" },
+				outputs: { plan: "Artifact" },
+			}),
+		};
+	});
+	const doc = {
+		id: "team.design@1",
+		inputs: { prompt: "Text" },
+		steps: [
+			{
+				id: "analysis",
+				join: "all",
+				parallel: [
+					{ id: "impact", returns: "Artifact" },
+					{ id: "tests", returns: "Artifact" },
+				],
+			},
+			{ id: "design", call: defs[0].ref, with: { files: "$analysis", brief: "$in.prompt" } },
+			{ id: "check", human: "Review?", with: { candidate: "$design.plan" }, choices: ["approve", "reject"] },
+		],
+	};
+	const d = { ref: doc.id, revision: 1, published: false, source: JSON.stringify(doc) };
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowEditor
+				hostId="h"
+				projectId="p"
+				catalogue={{ definitions: [d, ...defs], contracts: [], examples: [], presets: [], replacement: "{}" }}
+			/>
+		</QueryClientProvider>,
+	);
+	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
+	fireEvent.change(screen.getByLabelText("call"), { target: { value: defs[1].ref } });
+	expect(screen.getByLabelText("Bind files").querySelector('option[value="$analysis"]')).toBeTruthy();
+	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$design.plan"]')).toBeTruthy();
+	host.POST.mockRejectedValue(new Error("preview interrupted"));
+	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
+	await screen.findByText("preview interrupted");
+	const next = JSON.parse(host.POST.mock.calls[0][1].body.definition.source);
+	expect(next.steps[1]).toEqual({ ...doc.steps[1], call: "team.plan@2" });
+	expect(next.steps[2]).toEqual(doc.steps[2]);
+});
+
+it("copies Implementation and replaces only its review handler with the selected panel version", async () => {
+	const user = userEvent.setup();
+	const other = { event: "ao.taskCompleted", steps: [] };
+	const original = {
+		id: "ao.implementation@1",
+		inputs: { prompt: "Text" },
+		watch: [other, { event: "ao.reviewBatch", steps: [{ action: "ao.nativeReview" }] }],
+	};
+	const panel = { id: "team.panel@2", outputs: { report: "PanelReport" } };
+	const definitions = [original, panel].map((doc) => ({
+		ref: doc.id,
+		revision: 1,
+		published: true,
+		source: JSON.stringify(doc),
+	}));
+	const replacement = JSON.stringify({ event: "ao.reviewBatch", steps: [{ call: "team.review-panel@1" }] });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowEditor
+				hostId="h"
+				projectId="p"
+				catalogue={{ definitions, contracts: [], examples: [], presets: [], replacement }}
+			/>
+		</QueryClientProvider>,
+	);
+	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
+	await user.click(screen.getByRole("button", { name: "Make a copy" }));
+	await user.click(screen.getByText("While running"));
+	await user.selectOptions(screen.getByLabelText("Review workflow"), panel.id);
+	await user.click(screen.getByRole("button", { name: "Replace native review with panel" }));
+	await user.click(screen.getByRole("button", { name: "YAML" }));
+	const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
+	expect(JSON.parse(source)).toEqual({
+		id: "team.implementation@1",
+		inputs: { prompt: "Text", plan: "Artifact" },
+		watch: [other, { event: "ao.reviewBatch", steps: [{ call: panel.id }] }],
+	});
+	expect(host.POST).not.toHaveBeenCalled();
+});

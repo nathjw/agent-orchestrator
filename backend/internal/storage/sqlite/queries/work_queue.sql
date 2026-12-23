@@ -119,11 +119,18 @@ AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d WHERE d.dependency_id=wor
 -- current winner under the write lock, including any intervening changes.
 SELECT id FROM work_queue_start_candidates
 WHERE project_id=sqlc.arg(project_id) AND pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN)
-LIMIT 1;
+ORDER BY position,created_at,id LIMIT 1;
+
+-- name: RejectWorkflowStart :execrows
+UPDATE work_queue_items SET error=sqlc.arg(error),revision=revision+1,updated_at=sqlc.arg(now)
+WHERE work_queue_items.id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND work_queue_items.id IN
+(SELECT c.id FROM work_queue_start_candidates c WHERE c.project_id=sqlc.arg(project_id)
+ AND c.pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN));
 
 -- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=sqlc.arg(now),updated_at=sqlc.arg(now)
-WHERE id=(SELECT c.id FROM work_queue_start_candidates c
+WHERE (COALESCE(json_extract(settings_json,'$.workflowRef'),'')='' OR (work_queue_items.id=sqlc.arg(checked_id) AND revision=sqlc.arg(checked_revision)))
+ AND id=(SELECT c.id FROM work_queue_start_candidates c
  WHERE c.project_id=sqlc.arg(project_id) AND c.pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN)
  ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING *;
 

@@ -344,3 +344,29 @@ func (b block) checkPanelInputs(path string, call *node) {
 		}
 	}
 }
+
+// CheckReviewers uses the same ordered, enabled roster as the receiver.
+func (p Plan) CheckReviewers(members []domain.TaskReviewer) error {
+	if len(p.panel) == 0 {
+		return nil
+	}
+	i := 0
+	for _, m := range members {
+		if m.Disabled {
+			continue
+		}
+		if i == len(p.panel) {
+			return fmt.Errorf("reviewers: expected %d enabled reviewers, remove extra supporting reviewers", i)
+		}
+		name := p.panel[i]
+		if !p.MatchesReader(name, m) || slices.Contains(p.panel[:i], name) {
+			r := p.Role(name)
+			return fmt.Errorf("reviewers[%d]: %s requires %s · %s · %s", i, name, r.Harness, r.Model, r.Effort)
+		}
+		i++
+	}
+	if i < len(p.panel) {
+		return fmt.Errorf("reviewers[%d]: add %s (%d enabled reviewers required, primary first)", i, p.panel[i], len(p.panel))
+	}
+	return nil
+}

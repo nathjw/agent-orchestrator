@@ -1461,6 +1461,15 @@ type WorkflowReaderReceipt struct {
 	CostUsd      sql.NullFloat64
 }
 
+type WorkflowRecheck struct {
+	RunID       string
+	RequestID   string
+	EffectKey   string
+	Evidence    string
+	Actor       string
+	RequestedAt int64
+}
+
 type WorkflowRun struct {
 	ID           string
 	Root         string

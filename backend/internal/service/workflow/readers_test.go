@@ -217,7 +217,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	for range 3 {
 		advanceLive(h, host)
 	}
-	if len(lead.inputs) != 1 || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
+	if len(lead.inputs) != 1 || !strings.Contains(lead.inputs[0], "Approved plan ") || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
 		t.Fatalf("delivery %v %+v", lead.inputs, h.view().State.Failures)
 	}
 	_, err = h.Replay(h.ctx, h.id)

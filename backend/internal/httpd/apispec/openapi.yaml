@@ -14797,7 +14797,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: decideWorkflowGate
+      summary: Decide a pinned workflow gate or request a receipt recheck
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
@@ -21432,7 +21432,10 @@ components:
           - preview
           - validate
           - publish
+          - parse
           type: string
+        review:
+          $ref: '#/components/schemas/WorkflowReviewerSelection'
       required:
       - operation
       - definition
@@ -31313,6 +31316,18 @@ components:
       required:
       - queue
       type: object
+    WorkflowDecisionView:
+      properties:
+        actor:
+          type: string
+        choice:
+          type: string
+        notes:
+          type: string
+      required:
+      - actor
+      - choice
+      type: object
     WorkflowDefinition:
       properties:
         document:
@@ -31338,6 +31353,16 @@ components:
       - revision
       - published
       type: object
+    WorkflowDocumentVersion:
+      properties:
+        content:
+          type: string
+        version:
+          type: string
+      required:
+      - version
+      - content
+      type: object
     WorkflowGateInput:
       properties:
         choice:
@@ -31347,6 +31372,10 @@ components:
         key:
           type: string
         notes:
+          type: string
+        operation:
+          enum:
+          - recheck
           type: string
         requestId:
           type: string
@@ -31361,11 +31390,14 @@ components:
       - key
       - evidence
       - requestId
-      - choice
       type: object
     WorkflowInspection:
       properties:
         blockers:
+          items:
+            type: string
+          type: array
+        milestones:
           items:
             type: string
           type: array
@@ -31380,10 +31412,31 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowStepView'
           type: array
+        waits:
+          items:
+            type: string
+          type: array
       required:
       - run
       - revision
       - steps
+      type: object
+    WorkflowLocation:
+      properties:
+        branch:
+          type: string
+        calls:
+          items:
+            type: string
+          type: array
+        group:
+          type: string
+        members:
+          items:
+            type: string
+          type: array
+        round:
+          type: integer
       type: object
     WorkflowNodeContract:
       properties:
@@ -31443,6 +31496,10 @@ components:
           $ref: '#/components/schemas/WorkflowDefinition'
         digest:
           type: string
+        issues:
+          items:
+            type: string
+          type: array
         maxTurns:
           type: integer
         panelRoles:
@@ -31509,23 +31566,46 @@ components:
       - harness
       - model
       type: object
+    WorkflowReviewerSelection:
+      properties:
+        reviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
+        worker:
+          type: string
+      type: object
     WorkflowStepView:
       properties:
         attempt:
           type: integer
+        candidate:
+          $ref: '#/components/schemas/WorkflowDocumentVersion'
         choices:
           items:
             type: string
           type: array
+        decision:
+          $ref: '#/components/schemas/WorkflowDecisionView'
         detail:
           type: string
         evidence:
           type: string
+        failed:
+          type: boolean
         key:
           type: string
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
         name:
           type: string
         path:
+          type: string
+        previous:
+          $ref: '#/components/schemas/WorkflowDocumentVersion'
+        received:
+          type: boolean
+        request:
           type: string
         requireNotes:
           items:

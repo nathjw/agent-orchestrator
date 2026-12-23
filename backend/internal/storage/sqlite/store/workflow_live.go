@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 )
 
 // The digest in a submitted settings object is never trusted. Resolve again
@@ -26,7 +27,7 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Review: &workflow.ReviewerSelection{Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	settings.WorkflowSnapshot = l.Snapshot
 	return l, err
 }
@@ -271,4 +272,25 @@ func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any,
 
 func (s *Store) RecoverableWorkflowReader(ctx context.Context, root domain.SessionID, now int64) (gen.RecoverableWorkflowReaderRow, error) {
 	return s.qr.RecoverableWorkflowReader(ctx, gen.RecoverableWorkflowReaderParams{Root: string(root), Expires: now})
+}
+
+// Recheck the approved snapshot before occupying a lane. Never replace
+// the selection with a fresh binding when the host configuration changed.
+func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) error {
+	cfg := i.Settings
+	if cfg.WorkflowRef == "" || cfg.WorkflowRef == domain.ImplementationWorkflow {
+		return nil
+	}
+	raw, err := s.WorkflowGraph(ctx, cfg.WorkflowSnapshot)
+	if err != nil {
+		return err
+	}
+	p, err := workflow.PinnedImplementation(raw, cfg.WorkflowSnapshot, cfg.WorkflowRef, true, cfg.AutoMerge)
+	if err != nil {
+		return err
+	}
+	if err = s.workflowAccess(ctx, i.ProjectID, p, &workflow.ReviewerSelection{Reviewers: append([]domain.ReviewerConfig{cfg.Reviewer}, cfg.AdditionalReviewers...)}); err != nil {
+		return err
+	}
+	return workflowprofile.Recheck(ctx, p)
 }
