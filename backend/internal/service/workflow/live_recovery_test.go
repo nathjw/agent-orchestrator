@@ -10,6 +10,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
@@ -347,10 +349,64 @@ func (l *refusingLead) SendWorkflowBrief(context.Context, domain.SessionID, stri
 	return nil
 }
 
+func TestLiveImplementationCallerExitBeforeAssignment(t *testing.T) {
+	for _, uncertain := range []bool{false, true} {
+		t.Run(map[bool]string{false: "undispatched", true: "dispatch started"}[uncertain], func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			caller := h.id.Root
+			launch, err := flow.ResolveImplementation(implementation, "codex", "test", "default", "auto", false, false)
+			must(t, err)
+			launch.RequestID = "direct-spawn"
+			_, _, err = h.Store.ReserveCoordinationWork(h.ctx, domain.CoordinationWork{ID: launch.RequestID, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"workflowAssignment":true,"spawn":{"workflowRef":"ao.implementation@1","prompt":"brief"}}`, WakeState: "unavailable", CreatedAt: h.now})
+			must(t, err)
+			rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{ClientRequestID: domain.CoordinationWorkDeliveryID(launch.RequestID), ClientRequestHash: "hash", WorkflowRef: implementation, WorkflowLaunch: launch, Kind: domain.KindWorker, ProjectID: "project", Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+			must(t, err)
+			must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "brief", true))
+			_, err = h.Store.SetCoordinationTarget(h.ctx, launch.RequestID, rec.ID, rec.Mode, h.now)
+			must(t, err)
+			_, err = h.Store.MutateSessionRecord(h.ctx, caller, func(r *domain.SessionRecord) (bool, error) {
+				r.Activity.State = domain.ActivityExited
+				return true, nil
+			})
+			must(t, err)
+			if uncertain {
+				started, err := h.Store.BeginCoordinationDispatch(h.ctx, launch.RequestID, rec.Mode, "", h.now)
+				must(t, err)
+				if !started {
+					t.Fatal("dispatch not reserved")
+				}
+				must(t, h.Store.FinishCoordinationWork(h.ctx, launch.RequestID, "cancelled", "", "caller exited", h.now))
+			}
+			lead := &queueLead{Store: h.Store, target: rec.ID}
+			host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: lead, Messenger: lead, InputGate: lead})
+			h.id.Root = rec.ID
+			advanceLive(h, host)
+			h.now = h.now.Add(lease + time.Second)
+			for range 3 {
+				advanceLive(h, host)
+			}
+			w, _, err := h.Store.GetCoordinationWork(h.ctx, launch.RequestID)
+			must(t, err)
+			if uncertain {
+				if w.Outcome != "cancelled" || w.DispatchStartedAt == nil || lead.sends != 0 || len(h.view().Commands) != 1 || !errors.Is(h.Store.CheckWorkflowClosure(h.ctx, rec.ID, "accepted"), domain.ErrTaskUnsettled) {
+					t.Fatal("uncertain dispatch escaped inspection")
+				}
+				return
+			}
+			if w.Outcome != "cancelled" || w.DispatchStartedAt != nil || w.AcceptedAt != nil || lead.sends != 0 || len(h.view().Commands) != 0 {
+				t.Fatal("caller exit", w.Outcome, lead.sends, len(h.view().Commands))
+			}
+			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+		})
+	}
+}
+
 func TestLiveImplementationOpeningRefusal(t *testing.T) {
-	for _, refusal := range []error{sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision, context.DeadlineExceeded} {
+	for _, refusal := range []error{errors.Join(chatsvc.ErrNoController, ports.ErrWorkflowOpeningDeferred), sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision, context.DeadlineExceeded} {
 		t.Run(refusal.Error(), func(t *testing.T) {
 			h, s := previewRoot(t, true)
+			h.restart()
 			host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
 			lead := &refusingLead{refusal: refusal}
 			host.Sessions = lead

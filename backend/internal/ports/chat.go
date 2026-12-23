@@ -513,6 +513,10 @@ type ChatUserMessage struct {
 	Continuation bool
 }
 
+// ErrWorkflowOpeningDeferred means admission refused the opening before
+// any input was recorded or sent. A later attempt can use the same key.
+var ErrWorkflowOpeningDeferred = errors.New("workflow opening awaits controller readiness")
+
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {

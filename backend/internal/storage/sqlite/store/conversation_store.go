@@ -343,6 +343,16 @@ func (s *Store) createConversation(
 			latestSequence, seedErr = q.SeedImportedConversationSequence(ctx, gen.SeedImportedConversationSequenceParams{SessionID: string(options.session), ID: options.id})
 			return seedErr
 		}
+		// A direct workflow may admit the brief after the first follow-up.
+		// Keep sequence one free without publishing an unadmitted message.
+		if scope == domain.ConversationScopeSession {
+			if _, err := q.WorkflowChatOpening(ctx, string(options.session)); err == nil {
+				latestSequence, err = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{UpdatedAt: options.now, ID: options.id})
+				return err
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		if !options.adoptQueue || scope != domain.ConversationScopeProject {
 			return nil
 		}
@@ -1462,21 +1472,20 @@ func (s *Store) appendUserMessage(
 				return domain.ErrNoConversationTurn
 			}
 		}
-		sequence, err := q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{
-			UpdatedAt: now,
-			ID:        conversationID,
-		})
-		if err != nil {
-			return fmt.Errorf("allocate sequence: %w", err)
-		}
-
 		requestedAt := now
+		var sequence int64
 		if msg.WorkflowOpening {
-			// Claim the position with the keyed user row so a restart before
-			// provider dispatch drains the brief ahead of setup-time corrections.
+			// Consume both reserved positions with the keyed user row.
+			sequence = 1
 			requestedAt, err = q.TakeWorkflowChatOpening(ctx, string(session))
 			if err != nil {
 				return err
+			}
+			msg.InteractionAt = requestedAt
+		} else {
+			sequence, err = q.NextConversationSequence(ctx, gen.NextConversationSequenceParams{UpdatedAt: now, ID: conversationID})
+			if err != nil {
+				return fmt.Errorf("allocate sequence: %w", err)
 			}
 		}
 		if reviewID == "" {

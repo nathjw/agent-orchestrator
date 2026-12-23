@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
@@ -305,7 +306,7 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		brief += "\n\nApproved plan: " + plan.ID
 	}
 	err = a.Sessions.SendWorkflowBrief(ctx, c.Root, brief, key)
-	if errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
+	if errors.Is(err, ports.ErrWorkflowOpeningDeferred) || errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return refused(err)
 	}
 	return result(key, err)
@@ -341,7 +342,12 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 				}
 			}
 			// A cancelled request can be conclusive only before dispatch.
-			if item != "" && w.Phase == "finished" && w.Outcome == "cancelled" && w.DispatchStartedAt == nil {
+			if w.Phase == "finished" && w.Outcome == "cancelled" && w.DispatchStartedAt == nil {
+				if item == "" {
+					// The caller withdrew the assignment. The child can still
+					// monitor later work or be accepted locally.
+					return result("cancelled/"+w.ID, nil)
+				}
 				return Result{Failure: "lead assignment cancelled before dispatch"}
 			}
 			// A pending request never entered dispatch or was explicitly deferred.

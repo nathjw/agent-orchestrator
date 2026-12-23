@@ -720,6 +720,17 @@ func (m *Manager) handoffNativeConversationID(
 	ctx context.Context,
 	rec domain.SessionRecord,
 ) (string, error) {
+	if rec.Mode == domain.SessionModeChat && rec.WorkflowRef != "" {
+		openings, ok := m.store.(workflowOpeningStore)
+		if !ok {
+			return "", ErrInterfaceHandoffUnsupported
+		}
+		if _, pending, err := openings.WorkflowChatOpening(ctx, rec.ID); err != nil {
+			return "", err
+		} else if pending {
+			return "", fmt.Errorf("%w: wait for the workflow opening prompt before switching interfaces", ErrInterfaceHandoffUnsupported)
+		}
+	}
 	id, handoff, err := m.nativeConversationID(ctx, rec)
 	if err != nil {
 		return "", err

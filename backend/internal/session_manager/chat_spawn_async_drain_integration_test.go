@@ -216,6 +216,97 @@ func TestAsyncChatSpawnRealDrainFailureStaysRetryable(t *testing.T) {
 	}
 }
 
+func TestWorkflowChatRejectsReset(t *testing.T) {
+	m, st, _, _, _ := archiveChatFixture(t)
+	close(st.proceed)
+	deferred := deferredBackground(m)
+	cfg := asyncChatSpawnConfig("/clear")
+	cfg.WorkflowRef = domain.ImplementationWorkflow
+	_, _, _, err := m.Spawn(t.Context(), cfg)
+	if !errors.Is(err, chatsvc.ErrChatResetCommand) || len(*deferred) != 0 {
+		t.Fatalf("reset launch: %v, scheduled=%d", err, len(*deferred))
+	}
+	cfg.Prompt = "valid opening"
+	rec, _, _, err := m.Spawn(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	if err = m.SendWorkflowBrief(t.Context(), rec.ID, cfg.Prompt, "valid"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkflowChatInterfaceRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	var provider *archiveChatConversation
+	m, st, chat, _, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
+		if i == 2 {
+			provider = c
+		}
+		return c
+	})
+	close(st.proceed)
+	cfg := asyncChatSpawnConfig("opening")
+	cfg.Async = false
+	cfg.WorkflowRef = domain.ImplementationWorkflow
+	rec, _, _, err := m.Spawn(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The interface fixture controls native history and process handoff.
+	// Admission reads the same durable opening as the real Chat controller.
+	manager, store, _, _, log := newTransitionManager(t, domain.SessionModeChat)
+	useFastInterfaceTransitionTimings(manager)
+	worker := store.sessions["session-1"]
+	worker.ID, worker.WorkflowRef = rec.ID, rec.WorkflowRef
+	store.sessions[rec.ID] = worker
+	manager.store = struct {
+		*transitionStore
+		workflowOpeningStore
+	}{store, st}
+	status, err := manager.InterfaceTransitionStatus(ctx, rec.ID)
+	if err != nil || status.Supported || !strings.Contains(status.Reason, "opening") {
+		t.Fatalf("pending switch: %+v %v", status, err)
+	}
+	start := func(mode domain.SessionMode) (domain.SessionInterfaceTransition, error) {
+		return manager.StartInterfaceTransition(ctx, rec.ID, mode, domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	}
+	if _, err = start(domain.SessionModeTUI); !errors.Is(err, ErrInterfaceHandoffUnsupported) || len(*log) != 0 {
+		t.Fatal("premature switch", err)
+	}
+	if err = m.SendWorkflowBrief(ctx, rec.ID, "opening", "first"); err != nil {
+		t.Fatal(err)
+	}
+	provider.events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted}
+	awaitArchiveChat(t, func() bool {
+		c, err := chat.Controller(rec.ID)
+		return err == nil && c.State() == ports.ChatControllerReady
+	})
+	for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
+		if mode == domain.SessionModeChat {
+			active := store.sessions[rec.ID]
+			active.Metadata.AgentSessionIDLaunchID = active.Metadata.RuntimeLaunchID
+			store.sessions[rec.ID] = active
+		}
+		tr, err := start(mode)
+		if err != nil {
+			t.Fatal(mode, err)
+		}
+		if done := awaitTransition(t, store, tr.ID); done.Phase != domain.SessionInterfaceTransitionCompleted {
+			t.Fatal(mode, done.ErrorDetail)
+		}
+	}
+	if _, pending, err := st.WorkflowChatOpening(ctx, rec.ID); pending || err != nil {
+		t.Fatal("orphaned opening", pending, err)
+	}
+	next, err := chat.Send(ctx, rec.ID, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman})
+	if err != nil || next.ProviderTurnID != "provider-turn-2" {
+		t.Fatal("follow-up did not reach provider", next.ProviderTurnID, err)
+	}
+}
+
 func TestWorkflowChatOpening(t *testing.T) {
 	for _, followup := range []bool{true, false} {
 		t.Run(map[bool]string{true: "follow-up during provisioning", false: "retry"}[followup], func(t *testing.T) {
@@ -257,6 +348,17 @@ func TestWorkflowChatOpening(t *testing.T) {
 			if err != nil || !owner.Assign {
 				t.Fatal("missing opening", err)
 			}
+			if followup {
+				// A new Chat service has not reconnected the saved controller yet.
+				cold := chatsvc.New(chatsvc.Options{Store: st.Store, Sessions: st.Store})
+				launcher := m.chat
+				m.chat = integrationChatLauncher{cold}
+				err = m.SendWorkflowBrief(ctx, rec.ID, owner.Brief, "effect-key")
+				m.chat = launcher
+				if !errors.Is(err, chatsvc.ErrNoController) || !errors.Is(err, ports.ErrWorkflowOpeningDeferred) {
+					t.Fatalf("before controller recovery: %v", err)
+				}
+			}
 			for range 2 {
 				if err := m.SendWorkflowBrief(ctx, rec.ID, owner.Brief, "effect-key"); err != nil {
 					t.Fatal(err)
@@ -291,6 +393,32 @@ func TestWorkflowChatOpening(t *testing.T) {
 				}
 				if got := sent(); len(got) != 2 || got[1] != "correction" {
 					t.Fatal("provider turn order", got)
+				}
+				correction, ok, err := st.ConversationMessageByClientID(ctx, conv.ID, "follow-up")
+				if err != nil || !ok {
+					t.Fatal("missing correction", err)
+				}
+				next, err := st.TurnByID(ctx, correction.TurnID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				event.ProviderTurnID = next.ProviderTurnID
+				provider.events <- event
+				awaitArchiveChat(t, func() bool {
+					v, err := st.TurnByID(ctx, next.ID)
+					return err == nil && v.State == domain.TurnStateCompleted
+				})
+				messages, err := st.ConversationMessages(ctx, conv.ID)
+				if err != nil || len(messages) < 2 || messages[0].ID != msg.ID || messages[1].ID != correction.ID {
+					t.Error("transcript order", msg.Sequence, correction.Sequence, err)
+				}
+				anchor, err := st.ConversationEditAnchor(ctx, conv.ID, next.ID)
+				if err != nil || !anchor.HasPriorContext || anchor.ForkAfterSequence < msg.Sequence || anchor.PreviousProviderTurnID != turn.ProviderTurnID {
+					t.Error("missing opening context", anchor, err)
+				}
+				saved, _, err := st.GetSession(ctx, rec.ID)
+				if err != nil || saved.Metadata.LatestUserPrompt != "correction" {
+					t.Error("latest prompt", saved.Metadata.LatestUserPrompt, err)
 				}
 				return
 			}

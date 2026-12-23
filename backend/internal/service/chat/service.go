@@ -3292,6 +3292,9 @@ func (s *Service) relayChatTurn(
 			// Hibernation finished after the read: queue it after all.
 			continue
 		}
+		if options.WorkflowOpening && errors.Is(err, ErrNoController) {
+			return "", errors.Join(ports.ErrWorkflowOpeningDeferred, err)
+		}
 		if err != nil {
 			return "", err
 		}
