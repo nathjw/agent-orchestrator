@@ -107,6 +107,22 @@ func (r Registry) BindLead(lead Role) {
 	r.Roles["task.lead"] = lead
 }
 
+// ReviewsPR uses the validated contract, including custom panel reviewers.
+// A local type named ReviewResult alone does not imply a review assignment.
+func (r Role) ReviewsPR() bool { return r.review && r.Inputs["pr"] != nil }
+
+// InspectionPreset identifies the built-in roles that only inspect or
+// return documents, even when the author overrides the preset text.
+func InspectionPreset(name string) bool {
+	switch name {
+	case "impact-reader", "test-reader", "evidence-reader", "critical-reader",
+		"specification-writer", "research-writer",
+		"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer":
+		return true
+	}
+	return false
+}
+
 func roleContracts(harness, model string) Registry {
 	r := ImplementationRegistry()
 	role := func(names, result string, ports Record) {

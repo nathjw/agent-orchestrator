@@ -12,7 +12,7 @@ roles:
     harness: deepseek-harness
     model: default
     effort: default
-    instructions: Assess architecture and cite supplied files.
+    instructions: Assess architecture and cite supplied files. Leave the checkout unchanged.
     inputs: {brief: Text, documents: "Artifact[]"}
     returns: Assessment
 inputs: {prompt: Text, files: "Artifact[]"}

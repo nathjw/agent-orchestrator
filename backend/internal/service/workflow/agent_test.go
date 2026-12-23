@@ -60,6 +60,7 @@ func testReaders(t *testing.T, fn func(string, assignment) string) {
 // conversation tables, caller scope, validation and turn-end observation.
 type controlledAgents struct {
 	onDelivery         func()
+	correctSubmission  func(string, assignment) string
 	pauseAfterDelivery bool
 	pauseBeforeSpawn   bool
 	beforeAcceptance   context.CancelFunc
@@ -130,7 +131,12 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 	}
 	result := fn.(func(string, assignment) string)(system, data)
 	scoped := caller.WithAgentScope(ctx, string(id), "project")
-	if _, err = a.AgentIO(scoped, id, &result); err == nil {
+	_, err = a.AgentIO(scoped, id, &result)
+	if err != nil && a.correctSubmission != nil {
+		result = a.correctSubmission(system, data)
+		_, err = a.AgentIO(scoped, id, &result)
+	}
+	if err == nil {
 		if _, err = a.AgentIO(scoped, id, &result); err != nil {
 			return err
 		}

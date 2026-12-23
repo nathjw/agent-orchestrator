@@ -138,6 +138,12 @@ func TestImplementationPanel(t *testing.T) {
 				if strings.Contains(prompt, "quadratic work") {
 					name = "performance-reviewer"
 				}
+				if !strings.Contains(prompt, "Inspect the assigned base and head commits") ||
+					!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") ||
+					!strings.Contains(prompt, "Ignore local edits") || strings.Contains(prompt, "Keep any edits") ||
+					!strings.Contains(prompt, "Do not change branches, commit, push, publish or merge") {
+					t.Error("unexpected review assignment", prompt)
+				}
 				e := flow.Effect{Name: name}
 				if scenario == "reader exhausted" && e.Name == "security-reviewer" && rejected < 2 {
 					rejected++

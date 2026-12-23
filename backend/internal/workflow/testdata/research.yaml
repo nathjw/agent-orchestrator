@@ -20,13 +20,13 @@ steps:
       - id: support
         agent: evidence-reader
         session: fresh
-        prompt: "Extract claims supporting an answer. Cite the supplied file and page or section for each. List missing evidence."
+        prompt: "Extract claims supporting an answer. Cite the supplied file and page or section for each. List missing evidence. Leave the checkout unchanged."
         with: {question: $in.prompt, sources: $in.files}
         returns: Evidence
       - id: challenge
         agent: critical-reader
         session: fresh
-        prompt: "Look for contradictions, selection effects and uncertainty. Cite each claim. List missing evidence."
+        prompt: "Look for contradictions, selection effects and uncertainty. Cite each claim. List missing evidence. Leave the checkout unchanged."
         with: {question: $in.prompt, sources: $in.files}
         returns: Evidence
     join: all
@@ -40,7 +40,7 @@ steps:
   - id: report
     agent: research-writer
     session: fresh
-    prompt: "Write a concise briefing. Answer the question, cite file versions and locations, explain conflicts and list limitations. Do not invent evidence."
+    prompt: "Write a concise briefing. Answer the question, cite file versions and locations, explain conflicts and list limitations. Do not invent evidence. Leave the checkout unchanged."
     with: {question: $in.prompt, evidence: $material, sources: $in.files}
     returns: Artifact
   - end: {briefing: $report, evidence: $material}

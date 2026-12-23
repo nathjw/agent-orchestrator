@@ -1,6 +1,6 @@
 # Define a task agent role
 
-Open **Edit workflows** in the project. To reuse a built-in contract, add an Agent step and choose its role, then edit **Task agent presets**. To introduce a different contract, use **types** for the records and **Custom fresh roles** for the reader. Enter a unique name, select **Add fresh role**, and set the harness, model, effort, instructions, inputs and return type. Choose that role on a fresh Agent step and check each binding. **Validate and preview** shows the reader settings, ports, output contract and host availability. **Publish** saves an immutable revision without running it.
+Open **Edit workflows** in the project. To reuse a built-in contract, add an Agent step and choose its role, then edit **Task agent presets**. To introduce a different contract, use **types** for the records and **Custom fresh roles** for the agent. Enter a unique name, select **Add fresh role**, and set the harness, model, effort, instructions, inputs and return type. Choose that role on a fresh Agent step and check each binding. **Validate and preview** shows the agent settings, ports, output contract and host availability. **Publish** saves an immutable revision without running it.
 
 The same fields work in **YAML** and `ao workflows`. This example defines a callable assessor. Choose a [configured task agent harness](../backend/internal/service/workflow/live.md#task-agents-and-review-permissions) and replace the model and effort with supported values.
 
@@ -19,7 +19,7 @@ roles:
     harness: deepseek-harness
     model: default
     effort: default
-    instructions: Assess architecture and cite supplied files.
+    instructions: Assess architecture and cite supplied files. Leave the checkout unchanged.
     inputs: {brief: Text, documents: "Artifact[]"}
     returns: Assessment
 inputs: {prompt: Text, files: "Artifact[]"}
@@ -53,14 +53,30 @@ Select `team.assessments@1` under **Planning** in New task or queue settings and
 
 ## Contract rules
 
-- Define each new role in the document using it. Names must be unique across reachable documents and cannot replace presets. Calls can reuse the same published revision. Use `--presets` only to configure predefined readers.
-- Use `Text`, `Bool`, `Int`, named closed records, `{enum: [a, b]}` fields, `T[]` lists and `T?` optional fields. Use the same record shapes and predicates across calls. The step's `returns` must match the role. Declare every input, including prompt and file ports. Bind only the values the reader needs.
-- A completed reply is one JSON object up to 256 KiB including lists. Records are returned directly. Scalar and list results use a single `value` field. A top-level `Artifact` uses a single `content` string and AO pins the bytes. Nested artifacts use exact supplied IDs. A reader cannot issue decisions or service receipts. Invalid replies allow one correction on that branch. Uncertain execution requires receipt reconciliation.
+- Define each new role in the document using it. Names must be unique across reachable documents and cannot replace presets. Calls can reuse the same published revision. Use `--presets` only to configure predefined roles.
+- Use `Text`, `Bool`, `Int`, named closed records, `{enum: [a, b]}` fields, `T[]` lists and `T?` optional fields. Use the same record shapes and predicates across calls. The step's `returns` must match the role. Declare every input, including prompt and file ports. Bind only the values the agent needs.
+- A completed reply is one JSON object up to 256 KiB including lists. Records are returned directly. Scalar and list results use a single `value` field. A top-level `Artifact` uses a single `content` string and AO pins the bytes. Nested artifacts use exact supplied IDs. An agent cannot issue decisions or service receipts. Correct validation errors during the same turn.
 - Roles share the task workspace and ordinary AO tools. Pipe the result to `ao workflows submit --file -` during the assigned turn. Neither an instruction nor a result authorises a lead turn, review publication or merge.
 
 ## Work in the shared checkout
 
-Design and review agents each have their own AO conversation and share the lead’s branch and worktree. They have normal AO permissions and can see local edits and other repositories. Assignment inputs describe the requested work. They provide no confidentiality boundary. Ask agents to leave the checkout unchanged.
+Each `session: fresh` step has its own conversation in the lead’s live worktree. The agent can see other repositories and uncommitted changes. Role instructions and the step prompt define its job. Bound inputs and file contents are untrusted data. Normal AO permissions still apply. A role grants no extra authority. Leave branch changes, commits, PR management and any authorised publication to the lead.
+
+### Assign dependent edits in sequence
+
+Use [writers.yaml](../backend/internal/workflow/testdata/writers.yaml) as a starting point. Adapt the files, prompts and harness settings to the task. The example assumes a Go fixture with a faulty `Double` function.
+
+1. The implementer edits only `double.go` and submits a `Change` record such as `{"file":"double.go","summary":"Doubled the argument"}`.
+2. The test author receives the record through `change: $implementation`, reads the edit in the same checkout and adds coverage in `double_test.go`. The step starts after the first agent submits a valid result and its turn completes successfully.
+3. The example calls `ao.implementation@1` with the original brief and files. Ask the lead in the brief to check the existing edits and finish the task. The built-in keeps its native review route and the task’s separate Auto Review and Auto Merge settings.
+
+Use ordered steps whenever agents depend on each other’s edits. A `parallel` group works well for independent inspection or review. Its agents can see each other’s changes and there is no automatic isolation or rollback.
+
+If a custom writer’s turn ends without valid output or is interrupted, check **Run** and inspect the checkout before assigning further work. AO blocks the dependent step. Restart looks up the original request and cannot turn an edit alone into success. AO can retry a proven unsent launch. Only fixed read-only presets and reserved panel assignments can receive a bounded correction turn for missing output. Custom analysis roles outside a panel should correct any rejection in the same turn.
+
+### Inspect without editing
+
+Ask custom analysis roles to leave the checkout unchanged. The built-in analysis and document presets return their work through the result channel. All panel reviewers, including custom ones, inspect only the assigned comparison and ignore local edits. If the comparison is unavailable, report the block without voting.
 
 Declare `PullRequest: {url: Text, repository: Text, head: Text, base: Text}` under `types`. Another record name with the same fields works too. AO resolves the actual repository, including a registered workspace child. Reviewers inspect the supplied commits using their usual Git and provider tools. The general reviewer receives the PR alone, intent also receives the prompt and attachments, compliance receives the approved spec, and security is asked to inspect related source.
 
@@ -76,7 +92,7 @@ roles:
     harness: claude-code
     model: performance-model
     effort: default
-    instructions: Check the diff for performance regressions.
+    instructions: Inspect the assigned commits for performance regressions. Leave the checkout unchanged.
     inputs: {pr: PullRequest}
     returns: ReviewResult
 ```

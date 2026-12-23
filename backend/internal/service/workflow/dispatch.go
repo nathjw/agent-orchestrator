@@ -122,6 +122,9 @@ type Result struct {
 	Failure     string
 	NotAccepted bool
 	Unknown     bool
+	// A completed inspection returned no output. Allow the reducer's
+	// bounded correction without claiming the launch was refused.
+	retryInspection bool
 	// The adapter proved dispatch never started. Re-admit the original key once.
 	retryUnsent bool
 	// Consume single-use evidence in the same transaction as its receipt.
@@ -372,7 +375,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 				return err
 			}
 		}
-		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted}
+		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted || result.retryInspection}
 		if result.retryUnsent && !result.Unknown && !claim.Reconcile && cmd.Generation == 1 && r.Active && !cmd.Superseded {
 			if err := settle(ctx, q, cmd, "pending", "", reply); err != nil {
 				return err

@@ -38,11 +38,10 @@ func TestArchitectureJoinRecovery(t *testing.T) {
 			a, b = b, a
 		}
 		complete := func(c Claim) {
-			payload := `{"verdict":"clear","risks":[]}`
-			if c.Effect.Path == second.Effect.Path {
-				payload = `{"verdict":"revise","risks":[]}`
+			out := Result{NotAccepted: true, Failure: "launch refused"}
+			if c.Effect.Path != second.Effect.Path {
+				out = submission(h.id, c.Effect, plan.Role(c.Effect.Name), `{"verdict":"clear","risks":[]}`)
 			}
-			out := submission(h.id, c.Effect, plan.Role(c.Effect.Name), payload)
 			must(t, h.finish(h.ctx, c, out))
 		}
 		complete(a)
@@ -100,7 +99,7 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	docs := architectureDocs(t)
 	var requested, recovery, writer atomic.Int32
-	testReaders(t, func(system string, data assignment) string {
+	respond := func(system string, data assignment) string {
 		if len(data.Files) != 1 {
 			t.Error("unexpected context", data)
 		}
@@ -130,7 +129,9 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 			id = "fabricated"
 		}
 		return `{"verdict":"revise","risks":[{"detail":"shared state","source":"` + id + `"}]}`
-	})
+	}
+	testReaders(t, respond)
+	h.Agents.(*controlledAgents).correctSubmission = respond
 	const ref = "team.assessments@1"
 	for _, id := range []string{"team.architecture@1", ref} {
 		preview, err := h.Store.EditWorkflow(h.ctx, "project", "preview", "", flow.Definition{Ref: id, Source: docs[id]})
@@ -238,7 +239,7 @@ func TestArchitectureMalformedReplies(t *testing.T) {
 	p, err := flow.Compile("team.architecture@1", architectureDocs(t), flow.SimulationRegistry())
 	must(t, err)
 	for _, payload := range []string{`{"verdict":"clear","risks":[],"risks":[]}`, `{} {}`, `{"verdict":"clear","risks":[]}` + strings.Repeat(" ", 256<<10), `{"verdict":"clear","risks":[],"Decision":{"choice":"approve"}}`} {
-		if r := submission(Run{}, flow.Effect{}, p.Role("architect"), payload); !r.NotAccepted || r.Failure == "" || r.Value != nil {
+		if r := submission(Run{}, flow.Effect{}, p.Role("architect"), payload); r.NotAccepted || r.Failure == "" || r.Value != nil {
 			t.Fatal(r)
 		}
 	}

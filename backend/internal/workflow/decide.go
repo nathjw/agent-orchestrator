@@ -50,7 +50,7 @@ type Response struct {
 	Result   any
 	// Issued is populated by the trusted output service, never by model JSON.
 	Issued    *Ref
-	Retryable bool // previous attempt conclusively failed before acceptance
+	Retryable bool // proven refusal or a completed read-only assignment missing its result
 	Failure   string
 }
 
