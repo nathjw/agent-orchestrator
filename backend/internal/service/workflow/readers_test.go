@@ -43,6 +43,10 @@ func testReaders(t *testing.T, reply func(string, assignment) string) {
 }
 
 func livePlanning(h *harness, ref string) *Host {
+	return provisionPlanning(h, ref, "question", true)
+}
+
+func provisionPlanning(h *harness, ref, brief string, assign bool) *Host {
 	h.Helper()
 	for _, d := range flow.ExampleDefinitions() {
 		if d.Ref == ref {
@@ -57,7 +61,7 @@ func livePlanning(h *harness, ref string) *Host {
 	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{Mode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir()}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(h.T, err)
 	h.id.Root = rec.ID
-	must(h.T, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "question", true))
+	must(h.T, h.Store.ProvisionWorkflow(h.ctx, rec.ID, brief, assign))
 	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
 	host.Versions = artifactversions.New(h.Store, h.dir, nil)
 	return host

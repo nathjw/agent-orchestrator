@@ -248,7 +248,12 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 					}
 				}
 				steps := wrapper.Fields["steps"].([]any)
-				wrapper.Fields["steps"] = append([]any{Record{"id": "output", "call": child, "with": Record{"prompt": "$in.prompt", "files": "$in.files"}}, Record{"action": "ao.present", "with": Record{"file": "$output." + port}}}, steps[1:]...)
+				// Replace only the assignment body. Interactive and reopened
+				// tasks still wait for completion without producing a new document.
+				steps[0].(Record)["then"] = []any{
+					Record{"id": "output", "call": child, "with": Record{"prompt": "$in.prompt", "files": "$in.files"}},
+					Record{"action": "ao.present", "with": Record{"file": "$output." + port}},
+				}
 				sources[def.Ref] = wrapper.Canonical()
 			}
 			if queued {

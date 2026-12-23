@@ -430,10 +430,11 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if item.Phase == "running" && (r.Generation != generation || r.ItemRevision != item.Revision) {
 		binding = &QueueBinding{Generation: generation, ItemRevision: item.Revision}
 	}
-	// Withdrawing an opening produces no turn completion. Wake only
+	// Withdrawing an opening or presenting without a lead produces no turn completion. Wake only
 	// the setup queue and use the same serialized drain as Chat startup.
 	terminal := !r.Active && v.State.Outcome != "" && v.State.Outcome != "success" && v.State.Outcome != "stopped"
-	if (terminal || r.Active && o.RequestID != "") && task.CompletedAt == nil && !rec.IsTerminated && rec.Mode == domain.SessionModeChat && rec.Activity.State == domain.ActivityIdle && rec.HibernatedAt == nil && h.DrainChatQueue != nil {
+	presented := a.Plan.Planning() && task.OutputReady
+	if (terminal || r.Active && (o.RequestID != "" || presented)) && task.CompletedAt == nil && !rec.IsTerminated && rec.Mode == domain.SessionModeChat && rec.Activity.State == domain.ActivityIdle && rec.HibernatedAt == nil && h.DrainChatQueue != nil {
 		drain, err := h.Store.WorkflowChatDrainPending(ctx, id)
 		if err != nil {
 			return err

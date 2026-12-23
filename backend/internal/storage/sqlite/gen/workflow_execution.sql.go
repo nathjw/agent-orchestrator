@@ -1031,7 +1031,14 @@ SELECT EXISTS(
  JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
  WHERE o.root=? AND o.executor='engine'
-  AND ((o.request_id='' AND EXISTS(
+  AND ((EXISTS(
+    SELECT 1 FROM workflow_commands c JOIN planning_results d ON d.request_id=c.effect_key
+    WHERE c.run_id=o.run_id AND c.status='settled' AND c.superseded=0
+     AND d.task_id=o.root AND d.epoch=t.epoch
+  ) AND (o.request_id='' OR (w.operation='spawn' AND w.target_mode='chat'
+    AND w.phase='finished' AND w.outcome='completed'
+    AND w.accepted_at IS NULL AND w.dispatch_started_at IS NULL)))
+  OR (o.request_id='' AND EXISTS(
     SELECT 1 FROM workflow_runs r WHERE r.id=o.run_id AND r.active=0 AND r.blocked=1
   )) OR (w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
@@ -1045,7 +1052,7 @@ SELECT EXISTS(
 )
 `
 
-// A withdrawn opening has no provider turn whose completion can drain the
+// A withdrawn or presentation-only opening has no lead turn to drain the
 // setup queue. Wake it only until the first turn starts. Different writers
 // can timestamp queued input and withdrawal in the opposite order.
 func (q *Queries) WorkflowChatDrainPending(ctx context.Context, root string) (bool, error) {

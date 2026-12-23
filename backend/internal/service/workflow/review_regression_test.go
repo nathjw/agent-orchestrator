@@ -182,31 +182,68 @@ func TestWorkflowQueueDocument(t *testing.T) {
 	}
 }
 
-func TestWorkflowRejectedDrainsQueuedFollowup(t *testing.T) {
-	h := fixture(t, implementation, false)
-	testReaders(t, func(_ string, _ assignment) string { return `{"content":"draft"}` })
-	host := livePlanning(h, "team.specification@1")
-	rec, _, err := h.Store.GetSession(h.ctx, h.id.Root)
-	must(t, err)
-	_, chat := openingController(t, h, rec)
-	host.DrainChatQueue = chat.chat.DrainQueued
-	advanceLive(h, host)
-	turn, err := chat.chat.Send(h.ctx, rec.ID, ports.ChatUserMessage{Text: "follow-up", Origin: domain.MessageOriginHuman, ClientMessageID: "second"})
-	must(t, err)
-	if turn.State != domain.TurnStateQueued {
-		t.Fatal(turn.State)
-	}
-	must(t, h.Decide(h.ctx, h.id, h.gate("reject")))
-	for range 2 {
-		owners, err := h.Store.LiveWorkflows(h.ctx)
-		must(t, err)
-		for _, o := range owners {
-			if o.Root == string(rec.ID) {
-				must(t, host.advance(h.ctx, o))
-			}
+func TestWorkflowDocumentDrainsQueuedFollowup(t *testing.T) {
+	for _, launch := range []string{"direct", "tracked"} {
+		for _, choice := range []string{"approve", "reject"} {
+			t.Run(launch+"/"+choice, func(t *testing.T) {
+				testReaders(t, func(_ string, _ assignment) string { return `{"content":"draft"}` })
+				var h *harness
+				var host *Host
+				if launch == "direct" {
+					h = fixture(t, implementation, false)
+					host = livePlanning(h, "team.specification@1")
+				} else {
+					l := launchQueueDefinition(t, false, beforeTick, "team.specification@1", domain.TaskPlanning)
+					h, host = l.h, l.host
+					host.Versions = artifactversions.New(h.Store, h.dir, nil)
+				}
+				rec, _, err := h.Store.GetSession(h.ctx, h.id.Root)
+				must(t, err)
+				_, chat := openingController(t, h, rec)
+				host.DrainChatQueue = chat.chat.DrainQueued
+				advanceLive(h, host)
+				turn, err := chat.chat.Send(h.ctx, rec.ID, ports.ChatUserMessage{Text: "follow-up", Origin: domain.MessageOriginHuman, ClientMessageID: "second"})
+				must(t, err)
+				if turn.State != domain.TurnStateQueued {
+					t.Fatal(turn.State)
+				}
+				must(t, h.Decide(h.ctx, h.id, h.gate(choice)))
+				for range 3 {
+					owners, err := h.Store.LiveWorkflows(h.ctx)
+					must(t, err)
+					for _, o := range owners {
+						if o.Root == string(rec.ID) {
+							must(t, host.advance(h.ctx, o))
+						}
+					}
+				}
+				if len(chat.sends) != 1 || <-chat.sends != "follow-up" {
+					t.Fatal("expected only the queued follow-up")
+				}
+				task, _, err := h.Store.GetTaskWorkflow(h.ctx, rec.ID)
+				must(t, err)
+				if task.OutputReady != (choice == "approve") || task.CompletedAt != nil {
+					t.Fatal("unexpected acceptance state")
+				}
+			})
 		}
 	}
-	if len(chat.sends) != 1 || <-chat.sends != "follow-up" {
-		t.Fatal("expected only the queued follow-up")
+}
+
+func TestWorkflowUnassignedDocument(t *testing.T) {
+	for _, tc := range []struct{ ref, brief string }{{"team.specification@1", ""}, {"team.research@1", "retained brief"}} {
+		t.Run(tc.ref, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			var calls atomic.Int32
+			testReaders(t, func(string, assignment) string { calls.Add(1); return `{"content":"draft"}` })
+			host := provisionPlanning(h, tc.ref, tc.brief, false)
+			for range 3 {
+				advanceLive(h, host)
+			}
+			v := h.view()
+			if calls.Load() != 0 || len(v.Commands) != 0 || len(v.State.Replies) != 0 || v.State.Outcome != "" || len(v.State.Failures) != 0 {
+				t.Fatalf("unassigned launch made %d requests, %d commands, %d replies, outcome %q", calls.Load(), len(v.Commands), len(v.State.Replies), v.State.Outcome)
+			}
+		})
 	}
 }
