@@ -190,3 +190,50 @@ it("keeps recovery instructions visible while the graph waits for task completio
 	await screen.findByText("Waiting for task completion");
 	expect(screen.getByText(/Lead assignment failed before dispatch/)).toHaveTextContent("Relaunch the Terminal");
 });
+
+it("shows a pinned previous document alongside a proposed artifact with a custom input name", async () => {
+	const step = {
+		path: "$/0", name: "Confirm", status: "gate", attempt: 1, revision: 3, key: "gate", evidence: "e",
+		previous: { version: "A", content: "Prior terms" },
+		detail: JSON.stringify({ proposed: { version: "B", content: "New terms" } }),
+		choices: ["approve"],
+	};
+	host.GET.mockResolvedValue({ data: { run: "run", steps: [step] } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun hostId="h" id="lead" />
+		</QueryClientProvider>,
+	);
+	await screen.findByText(/New terms/);
+	expect(screen.getByText("Previous version · A")).toBeVisible();
+	expect(screen.getByText("Prior terms")).toBeVisible();
+	expect(screen.queryByText("Changes from previous version")).toBeNull();
+});
+
+it("keeps settled reports on a superseded pass and only waits for the new head", async () => {
+	const members = ["general", "intent", "compliance", "security"];
+	const steps = ["A", "B"].flatMap((head) =>
+		members.map((branch) => ({
+			path: head + "/" + branch,
+			name: branch,
+			attempt: 1,
+			revision: 3,
+			status: branch !== "security" ? "settled" : head === "A" ? "superseded" : "claimed",
+			received: branch !== "security",
+			detail: branch !== "security" ? head + " " + branch : undefined,
+			target: "https://github.com/org/repo/pull/42 " + head,
+			location: { group: head, members, branch },
+		})),
+	);
+	host.GET.mockResolvedValue({ data: { run: "run", steps } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun hostId="h" id="lead" />
+		</QueryClientProvider>,
+	);
+	await screen.findByText(/waiting for security on PR 42 at head B/);
+	expect(screen.queryByText(/waiting for security on PR 42 at head A/)).toBeNull();
+	expect(screen.getByText("3 of 4 reports received · superseded on PR 42 at head A")).toBeVisible();
+	await userEvent.setup().click(screen.getAllByText("intent report · Attempt 1")[0]);
+	expect(screen.getByText("A intent")).toBeVisible();
+});

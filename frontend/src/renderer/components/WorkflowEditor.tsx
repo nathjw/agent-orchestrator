@@ -256,6 +256,7 @@ function Field({
 		);
 	}
 	if (isRecord(value)) {
+		const source = options.path === "$.sourceScope.design" || options.path === "$.sourceScope.review";
 		const contract = options.inputs[String(value.agent ?? value.call ?? value.action)];
 		const child = { ...options, ports: { ...options.ports } };
 		if (value.event)
@@ -305,6 +306,12 @@ function Field({
 											: undefined,
 							}}
 							change={(next) => {
+								if (source && k === "optional" && Array.isArray(next) && !next.length) {
+									const scope = { ...value };
+									delete scope.optional;
+									change(scope);
+									return;
+								}
 								if (k === "call" && typeof next === "string" && options.calls.includes(next)) {
 									const prior = isRecord(value.with) ? value.with : {};
 									const ports: Fields = {};
@@ -349,6 +356,11 @@ function Field({
 								.map((issue) => <p key={issue}>{issue}</p>)}
 					</div>
 				))}
+				{source && !Object.hasOwn(value, "optional") && (
+					<button type="button" className={button} onClick={() => change({ ...value, optional: [""] })}>
+						Add optional path
+					</button>
+				)}
 				{name === "with" &&
 					Object.entries(options.expected ?? {})
 						.filter(([port]) => !Object.hasOwn(value, port))
@@ -385,7 +397,7 @@ function Field({
 							}}
 							onAdd={(v) => {
 								if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key)) {
-									change({ ...value, [key]: v });
+									change({ ...value, [key]: source && key === "optional" && Array.isArray(v) ? [""] : v });
 									setKey("");
 								}
 							}}
@@ -791,7 +803,7 @@ export function WorkflowEditor({
 																...doc,
 																sourceScope: {
 																	...(isRecord(doc.sourceScope) ? doc.sourceScope : {}),
-																	[key]: { required: [""], optional: [] },
+																	[key]: { required: [""] },
 																},
 															})
 														}

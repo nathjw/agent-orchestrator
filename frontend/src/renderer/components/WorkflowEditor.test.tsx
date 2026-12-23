@@ -212,3 +212,21 @@ it("copies Implementation and replaces only its review handler with the selected
 	});
 	expect(host.POST).not.toHaveBeenCalled();
 });
+
+it.each(["design", "review"])("keeps a required-only %s source scope valid after removing the last optional path", async (key) => {
+	const user = await openDraft();
+	await user.click(screen.getByText("sourceScope"));
+	await user.click(screen.getByRole("button", { name: "Scope " + key + " files" }));
+	fireEvent.change(screen.getByLabelText("1"), { target: { value: "src/main.go" } });
+	const checkScope = async () => {
+		await user.click(screen.getByRole("button", { name: "YAML" }));
+		const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
+		expect(JSON.parse(source).sourceScope).toEqual({ [key]: { required: ["src/main.go"] } });
+		await user.click(screen.getByRole("button", { name: "Rows" }));
+	};
+	await checkScope();
+	await user.click(screen.getByRole("button", { name: "Add optional path" }));
+	fireEvent.change(screen.getAllByLabelText("1")[1], { target: { value: "README.md" } });
+	await user.click(screen.getAllByRole("button", { name: "Remove 1" })[1]);
+	await checkScope();
+});

@@ -19,7 +19,13 @@ function Documents({ step }: { step: Step }) {
 			diffLines(previous.content, candidate.content, { maxEditLength: 1000, timeout: 60 }),
 		[previous?.content, candidate?.content],
 	);
-	if (!candidate) return null;
+	if (!candidate)
+		return previous ? (
+			<div>
+				<p>Previous version · {previous.version}</p>
+				<pre className={paper}>{previous.content}</pre>
+			</div>
+		) : null;
 	return (
 		<div className="space-y-1">
 			<p>Pinned candidate · {candidate.version}</p>
@@ -203,7 +209,9 @@ function Progress({ step, steps }: { step: Step; steps: Step[] }) {
 	const members = step.location!.members!;
 	const latest = new Map(steps.map((s) => [s.location?.branch, s]));
 	const waiting = members.filter((m) => !latest.get(m)?.received);
-	const retired = steps.every((s) => ["retired", "superseded"].includes(s.status));
+	const retired =
+		waiting.length > 0 &&
+		waiting.every((m) => ["retired", "superseded"].includes(latest.get(m)?.status ?? ""));
 	return (
 		<div className="space-y-1 rounded border border-border p-2">
 			<p className="font-medium">
