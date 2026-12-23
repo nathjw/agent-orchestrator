@@ -27,6 +27,33 @@ Edits can supply `--title`, `--description` or `--description-file`, `--category
 Empty required content is rejected. Moving lanes appends the item to that lane;
 otherwise its identity and queue position are preserved.
 
+## Workflow proposals
+
+```sh
+ao work-queue raise --request-id trial-1 --title 'Reconnect' --description-file brief.md --workflow ao.implementation@1
+ao work-queue read wq-trial-1
+ao work-queue edit wq-trial-1 --revision 1 --workflow team.build@1
+ao work-queue edit wq-trial-1 --revision 2 --clear-workflow
+```
+
+Propose one exact `ID@VERSION` from the project's host. It must be a built-in
+or published project revision that can run as the saved task type with its
+existing settings. For example, `ao.implementation@1` requires Implementation
+and `ao.planning@1` requires Planning. Callable-only workflows cannot be selected.
+If the choice does not fit, ask the person to review the item in the editor.
+
+Omit `--workflow` on raise for project defaults. An exact retry must repeat
+the same choice or omission. Omit both workflow flags on edit to preserve the
+selection. Use `--clear-workflow` alone on edit to restore **Default**, even
+if the project's current defaults name a workflow.
+
+The API accepts only the reference in `workflowRef`. An empty string clears
+it on edit. Null is invalid. Check `item.settings.workflowRef` on raise, read
+or edit and `items[].workflowRef` on list. Default has no reference. A workflow
+edit reports `workflowRef` in `changedFields`. The daemon resolves the snapshot.
+A person can change **Workflow** before approval, when the daemon validates it
+again. A draft cannot start, even in a running lane.
+
 ## Dependencies
 
 Use the item IDs returned by `raise` or `ao work-queue list`. This follow-up
@@ -89,9 +116,9 @@ before any agent mutation and deletion after promotion: creation with that
 request ID returns `WORK_QUEUE_ITEM_RETIRED` (409). Use a fresh request ID for a newly
 authorized proposal. Retained audit rows are never overwritten.
 
-These commands cannot change execution settings, promote, start, cancel or
+These commands cannot change other execution settings, promote, start, cancel or
 change queue running state. Human UI controls are required for draft approval,
-execution settings, the item **Parallelisable** flag, lane **Max concurrency**
+lead and reviewer settings, Auto Review, Auto Merge, the item **Parallelisable** flag, lane **Max concurrency**
 (default 2) and executable pending work. Never rewrite an admitted or running
 brief; guide its existing lead through the saved workflow instead.
 
@@ -104,7 +131,6 @@ and defaults to auto-archive after confirmed merge. Planning and PR Review omit
 implementation Auto Merge and automatic fixing. Harness settings and permissions
 remain ordinary launch settings. Running tasks cannot change type.
 
-`raise` continues to use the project's saved defaults; it does not gain execution
-settings flags. A human can choose the workflow and target in the saved draft
-before approving it. Reading a draft returns its saved `settings.taskType`,
+A workflow proposal leaves the task type, target, reviewer roster, automation and
+project defaults unchanged. Reading a draft returns its saved `settings.taskType`,
 `settings.requestedOutput` and `settings.review` when applicable.

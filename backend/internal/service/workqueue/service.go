@@ -266,10 +266,10 @@ func (s *Service) lane(ctx context.Context, project domain.ProjectID, id string)
 
 // Create saves one idempotent pending assignment.
 func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemInput) (out domain.WorkQueueItem, err error) {
-	return s.create(ctx, project, in, nil)
+	return s.create(ctx, project, in, nil, nil)
 }
 
-func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemInput, raisedBy *domain.WorkQueueAgent) (out domain.WorkQueueItem, err error) {
+func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemInput, raisedBy *domain.WorkQueueAgent, workflowRef *string) (out domain.WorkQueueItem, err error) {
 	p, err := s.project(ctx, project, true)
 	if err != nil {
 		return out, err
@@ -300,10 +300,11 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 		raisedBySession = raisedBy.SessionID
 	}
 	data, _ := json.Marshal(struct {
-		Project  domain.ProjectID
-		Input    ItemInput
-		RaisedBy domain.SessionID `json:",omitempty"`
-	}{project, fingerprintInput, raisedBySession})
+		Project     domain.ProjectID
+		Input       ItemInput
+		RaisedBy    domain.SessionID `json:",omitempty"`
+		WorkflowRef *string          `json:",omitempty"`
+	}{project, fingerprintInput, raisedBySession, workflowRef})
 	hash := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(hash[:])
 	id := "wq-" + in.ClientRequestID
@@ -346,6 +347,9 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 		v, err := s.defaults(ctx, p)
 		if err != nil {
 			return out, err
+		}
+		if workflowRef != nil {
+			v.WorkflowRef = *workflowRef
 		}
 		settings = &v
 	}
@@ -527,7 +531,7 @@ func changed(err error) error {
 	if errors.Is(err, domain.ErrWorkQueueItemRequired) {
 		return apierr.Conflict("WORK_QUEUE_ITEM_REQUIRED", "This work item is required by other work items. Remove their dependency links before deleting it.", nil)
 	}
-	if errors.Is(err, domain.ErrWorkQueueDependency) {
+	if errors.Is(err, domain.ErrWorkQueueDependency) || errors.Is(err, domain.ErrWorkQueueWorkflow) {
 		return invalid(err)
 	}
 	if errors.Is(err, domain.ErrWorkQueueItemRetired) {

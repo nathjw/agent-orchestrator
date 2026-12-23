@@ -7,6 +7,12 @@ saves a draft for human approval. Use `--description-file FILE` for a long brief
 `--attach FILE` for up to 8 attachments/10 MiB combined, and `--category` or `--lane`
 as needed. Reuse request IDs only for exact retries.
 
+Use `--workflow REF` on `raise` or `edit` to propose a compatible built-in
+such as `ao.implementation@1` or a revision published in this project.
+Omission uses project defaults on raise and keeps the saved choice on edit.
+Use `--clear-workflow` on edit to restore **Default**. Check
+`item.settings.workflowRef` with `read`. Only a person can approve execution.
+
 Use `ao work-queue list` to find lane and item IDs. Repeat `--depends-on ITEM_ID`
 on `raise` or `edit` for prerequisites in any lane of this project. On edit,
 the list replaces all prerequisites. Omit it to preserve them or use
@@ -18,7 +24,7 @@ Read authorized drafts with `ao work-queue read ITEM`. Edit with
 delete with `ao work-queue delete ITEM --revision REV --yes`. Read before changing
 and review conflicts instead of silently retrying. Omitted fields/attachments
 remain. Consult `using-ao/commands/work-queue.md` before replacing attachments.
-Do not modify executable briefs, execution settings or bypass human approval.
+Leave executable briefs, task type, reviewers and automation settings to the person.
 
 ## Supervise existing work
 

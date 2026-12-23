@@ -58,6 +58,21 @@ func TestDraftHTTPStrictScopeAndDTO(t *testing.T) {
 		return w
 	}
 	path := "/projects/p/work-queue/drafts/item"
+	for _, field := range []string{
+		`"workflowRef":null`, `"workflowRef":{}`, `"workflowRef":null,"workflowRef":"ao.implementation@1"`,
+		`"workflowSnapshot":"digest"`, `"graph":{}`, `"workflowGraph":{}`, `"digest":"fake"`,
+		`"settings":{}`, `"lead":{}`, `"autoReview":true`, `"autoMerge":true`, `"taskType":"planning"`,
+		`"draft":false`, `"approved":true`, `"launch":{}`, `"workflowRef":"ao.implementation@1"} {"draft":false`,
+	} {
+		for _, w := range []*httptest.ResponseRecorder{
+			call("POST", "/projects/p/work-queue/raise", `{"clientRequestId":"trial","title":"Trial","description":"Brief",`+field+`}`, true),
+			call("PUT", path, `{"revision":7,`+field+`}`, true),
+		} {
+			if w.Code != 400 || f.calls != 0 {
+				t.Fatal(field, w.Code, w.Body.String())
+			}
+		}
+	}
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		w := call(method, path, "", false)
 		if w.Code != 403 || f.calls != 0 {

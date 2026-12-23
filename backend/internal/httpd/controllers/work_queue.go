@@ -302,7 +302,7 @@ func (c *WorkQueueController) raise(w http.ResponseWriter, r *http.Request) {
 	}
 	var in WorkQueueAgentDraftRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
-	if err := decodeJSONStrict(r, &in); err != nil {
+	if err := decodeDraftBody(r.Body, &in); err != nil {
 		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid agent draft request", nil)
 		return
 	}
@@ -357,7 +357,7 @@ func (c *WorkQueueController) draft(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		var in WorkQueueDraftEditRequest
 		r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
-		if err := decodeJSONStrict(r, &in); err != nil {
+		if err := decodeDraftBody(r.Body, &in); err != nil {
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid draft edit request", nil)
 			return
 		}

@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
@@ -170,4 +173,46 @@ func TestAgentDraftStorageRejectsWrongProjectAndAdmittedStates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgentDraftWorkflowRevalidatedOnApproval(t *testing.T) {
+	s, project := queueFixture(t)
+	ctx := t.Context()
+	actor, err := s.CreateSession(ctx, domain.SessionRecord{ProjectID: project, Kind: domain.KindWorker, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	require.NoError(t, err)
+	item := queueItem(t, s, project, "draft", "lane-a")
+	item.Draft = true
+	require.NoError(t, s.EditWorkQueueItem(ctx, item))
+	item = readQueueItem(t, s, item.ID)
+	item.Settings.WorkflowRef = domain.ImplementationWorkflow
+	require.NoError(t, s.EditWorkQueueDraft(ctx, &item, actor.ID))
+	saved := readQueueItem(t, s, item.ID)
+	require.NotEmpty(t, saved.Settings.WorkflowSnapshot)
+	enableQueue(t, s, project)
+	_, claimed, err := s.ClaimWorkQueueItem(ctx, project, "attempt", "dispatch", time.Now())
+	require.NoError(t, err)
+	require.False(t, claimed)
+
+	approval := saved
+	approval.Draft = false
+	approval.Settings.WorkflowRef = "team.unpublished@1"
+	require.ErrorIs(t, s.EditWorkQueueItem(ctx, approval), domain.ErrWorkQueueWorkflow)
+	require.Equal(t, saved, readQueueItem(t, s, item.ID))
+	approval.Settings.WorkflowRef = saved.Settings.WorkflowRef
+	approval.Settings.WorkflowSnapshot = "stale"
+	require.NoError(t, s.EditWorkQueueItem(ctx, approval))
+	approved := readQueueItem(t, s, item.ID)
+	require.False(t, approved.Draft)
+	require.Equal(t, saved.Settings, approved.Settings)
+	raw, err := s.WorkflowGraph(ctx, approved.Settings.WorkflowSnapshot)
+	require.NoError(t, err)
+	_, err = workflow.PinnedImplementation(raw, approved.Settings.WorkflowSnapshot, domain.ImplementationWorkflow, true, approved.Settings.AutoMerge)
+	require.NoError(t, err)
+	approved.Draft = true
+	approved.Settings.WorkflowRef = ""
+	require.ErrorIs(t, s.EditWorkQueueDraft(ctx, &approved, actor.ID), domain.ErrWorkQueueConflict)
+	started, claimed, err := s.ClaimWorkQueueItem(ctx, project, "attempt", "dispatch", time.Now())
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.Equal(t, saved.Settings, started.Settings)
 }

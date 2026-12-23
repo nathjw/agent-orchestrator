@@ -25,6 +25,7 @@ type queueDraftAttachment struct {
 	Data     string `json:"data"`
 }
 type queueAgentDraft struct {
+	WorkflowRef     string                 `json:"workflowRef,omitempty"`
 	ClientRequestID string                 `json:"clientRequestId"`
 	Title           string                 `json:"title,omitempty"`
 	Description     string                 `json:"description"`
@@ -34,11 +35,21 @@ type queueAgentDraft struct {
 	DependencyIDs   []string               `json:"dependencyIds,omitempty"`
 }
 
+func draftWorkflow(refs []string) (string, error) {
+	if len(refs) == 0 {
+		return "", nil
+	}
+	if len(refs) != 1 || !domain.ValidWorkflowRevision(refs[0]) {
+		return "", usageError{fmt.Errorf("provide one --workflow ID@REVISION, for example ao.implementation@1")}
+	}
+	return refs[0], nil
+}
+
 func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command {
 	var in queueAgentDraft
 	var descriptionFile string
-	var attachments []string
-	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. You can propose the brief, files, category, lane and dependencies. Reuse --request-id only for an exact retry. Deleted work item IDs are retired; use a fresh request ID for a new proposal.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var attachments, workflows []string
+	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. You can propose the brief, files, category, lane, dependencies and a compatible workflow revision. Reuse --request-id only for an exact retry. Deleted work item IDs are retired; use a fresh request ID for a new proposal.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("description") && cmd.Flags().Changed("description-file") {
 			return usageError{fmt.Errorf("choose --description or --description-file")}
 		}
@@ -71,6 +82,11 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		if err := domain.ValidateWorkQueueCategory(in.Category); err != nil {
 			return usageError{err}
 		}
+		ref, err := draftWorkflow(workflows)
+		if err != nil {
+			return err
+		}
+		in.WorkflowRef = ref
 		files, err := readQueueDraftAttachments(attachments)
 		if err != nil {
 			return err
@@ -87,6 +103,7 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
 	}}
+	cmd.Flags().StringArrayVar(&workflows, "workflow", nil, "Propose one built-in or published project workflow `REF` (e.g. ao.implementation@1) for the default task type")
 	cmd.Flags().StringVar(&in.ClientRequestID, "request-id", "", "Stable create identity; reuse only for an exact retry (required)")
 	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (required, up to 120 characters)")
 	cmd.Flags().StringVar(&in.Description, "description", "", "Work item description")

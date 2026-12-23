@@ -186,11 +186,14 @@ const PlanningWorkflow = "ao.planning@1"
 
 var workflowRevision = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@[1-9][0-9]{0,8}$`)
 
+// ValidWorkflowRevision checks reference syntax before the task type is known.
+func ValidWorkflowRevision(ref string) bool { return workflowRevision.MatchString(ref) }
+
 func (t TaskType) ValidateWorkflow(ref string) error {
 	if ref == "" {
 		return nil
 	}
-	if !workflowRevision.MatchString(ref) || t.WithDefault() != TaskImplementation && t != TaskPlanning || strings.HasPrefix(ref, "ao.") && !(ref == ImplementationWorkflow && t.WithDefault() == TaskImplementation || ref == PlanningWorkflow && t == TaskPlanning) {
+	if !ValidWorkflowRevision(ref) || t.WithDefault() != TaskImplementation && t != TaskPlanning || strings.HasPrefix(ref, "ao.") && !(ref == ImplementationWorkflow && t.WithDefault() == TaskImplementation || ref == PlanningWorkflow && t == TaskPlanning) {
 		return fmt.Errorf("%w: unsupported workflow %q", ErrTaskTypeIneligible, ref)
 	}
 	return nil

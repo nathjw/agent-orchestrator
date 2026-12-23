@@ -378,6 +378,12 @@ func TestBuild_WorkQueueCreationRequiresTitleOnlyOnCreate(t *testing.T) {
 			t.Errorf("%s does not require title", name)
 		}
 	}
+	for _, name := range []string{"WorkQueueAgentDraftRequest", "WorkQueueDraftEditRequest"} {
+		schema := doc.Components.Schemas[name]
+		if schema.Properties["workflowRef"].Type != "string" || slices.Contains(schema.Required, "workflowRef") {
+			t.Errorf("%s.workflowRef must be an optional, non-null string", name)
+		}
+	}
 	if slices.Contains(doc.Components.Schemas["WorkQueueItemRequest"].Required, "title") {
 		t.Error("edits must still accept existing untitled items")
 	}
