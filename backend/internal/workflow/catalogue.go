@@ -284,6 +284,10 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				child := "ao.output@1"
 				inner, _ := Import(def.Source)
 				inner.Fields["id"] = child
+				if scope, ok := inner.Fields["sourceScope"]; ok {
+					wrapper.Fields["sourceScope"] = scope
+					delete(inner.Fields, "sourceScope")
+				}
 				sources[child] = inner.Canonical()
 				var port string
 				for _, k := range keys(first.root.outputs) {
