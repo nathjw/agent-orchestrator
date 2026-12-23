@@ -3,6 +3,7 @@ package autoreview
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -33,13 +34,15 @@ func (f *fakeStore) ListReviewRunsBySession(context.Context, domain.SessionID) (
 }
 
 type fakeTrigger struct {
+	session domain.SessionID
 	calls   int
 	harness domain.ReviewerHarness
 	result  reviewcore.TriggerResult
 }
 
-func (f *fakeTrigger) TriggerAuto(_ context.Context, _ domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+func (f *fakeTrigger) TriggerAuto(_ context.Context, id domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
 	f.calls++
+	f.session = id
 	f.harness = harness
 	if f.result.Reviews != nil || f.result.Runs != nil || f.result.SkipReason != "" {
 		return f.result, nil
@@ -264,15 +267,6 @@ func TestEvaluateSessionReviewerHarnessPrecedence(t *testing.T) {
 	}
 }
 
-type notifyingTrigger struct {
-	called chan domain.SessionID
-}
-
-func (f *notifyingTrigger) TriggerAuto(_ context.Context, id domain.SessionID, _ domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
-	f.called <- id
-	return reviewcore.TriggerResult{Created: true}, nil
-}
-
 func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	store := &fakeStore{
@@ -280,19 +274,20 @@ func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
 		project: domain.ProjectRecord{ID: "p1"},
 		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
 	}
-	trigger := &notifyingTrigger{called: make(chan domain.SessionID, 1)}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := New(store, trigger, Config{Clock: func() time.Time { return now }, SweepInterval: time.Millisecond}).Start(ctx)
+	synctest.Test(t, func(t *testing.T) {
+		trigger := &fakeTrigger{}
+		ctx, cancel := context.WithCancel(t.Context())
+		const interval = time.Second
+		done := New(store, trigger, Config{Clock: func() time.Time { return now }, SweepInterval: interval}).Start(ctx)
 
-	select {
-	case id := <-trigger.called:
-		if id != "s1" {
-			t.Fatalf("triggered session = %q, want s1", id)
+		// Let several sweeps complete without a test goroutine consuming
+		// notifications. Inspect the recorded calls only after shutdown.
+		time.Sleep(3 * interval)
+		synctest.Wait()
+		cancel()
+		<-done
+		if trigger.calls != 3 || trigger.session != "s1" {
+			t.Fatalf("got %d calls, last session %q, want 3 calls for s1", trigger.calls, trigger.session)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("periodic coordinator sweep did not evaluate persisted facts")
-	}
-
-	cancel()
-	<-done
+	})
 }
