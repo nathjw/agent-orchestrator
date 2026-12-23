@@ -111,6 +111,9 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err != nil || !ok {
 		return err
 	}
+	if rec.WorkflowRef != "" {
+		return nil
+	}
 	gate := PlanObservation(rec, o)
 	if gate.CheckCompletion {
 		done, err := m.sessionComplete(ctx, id)
@@ -464,7 +467,26 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 	if !o.Fetched {
 		return nil
 	}
-	reactionErr := m.ApplyPRObservation(ctx, id, scmToPRObservation(o))
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	var reactionErr error
+	if found && rec.WorkflowRef != "" {
+		if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
+			return err
+		}
+		m.workflowMu.RLock()
+		capture := m.captureWorkflow
+		m.workflowMu.RUnlock()
+		if capture == nil {
+			reactionErr = domain.ErrTaskChanged
+		} else if rec.TaskParentID == "" {
+			reactionErr = capture(ctx, id, o)
+		}
+	} else {
+		reactionErr = m.ApplyPRObservation(ctx, id, scmToPRObservation(o))
+	}
 	ready, err := m.scmObservationReadyToMerge(ctx, o)
 	if err != nil {
 		return err

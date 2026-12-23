@@ -1,0 +1,164 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+)
+
+// The digest in a submitted settings object is never trusted. Resolve again
+// when a draft becomes executable or its inputs are edited.
+func queueSnapshot(settings *domain.WorkQueueSettings) (domain.WorkflowLaunch, error) {
+	settings.WorkflowSnapshot = ""
+	if settings.WorkflowRef == "" {
+		return domain.WorkflowLaunch{}, nil
+	}
+	if err := settings.TaskType.ValidateWorkflow(settings.WorkflowRef); err != nil {
+		return domain.WorkflowLaunch{}, err
+	}
+	lead := settings.Lead
+	cfg := lead.AgentConfig
+	l, err := workflow.ResolveImplementation(settings.WorkflowRef, string(lead.Harness), cfg.Model, cfg.Effort, string(cfg.Permissions), true, settings.AutoMerge)
+	settings.WorkflowSnapshot = l.Snapshot
+	return l, err
+}
+
+func saveGraph(ctx context.Context, q *gen.Queries, l domain.WorkflowLaunch) error {
+	if l.Graph == "" {
+		return nil
+	}
+	return q.SaveWorkflowSnapshot(ctx, gen.SaveWorkflowSnapshotParams{Digest: l.Snapshot, Graph: l.Graph})
+}
+
+func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecord, attach bool) error {
+	if rec.WorkflowRef == "" {
+		return nil
+	}
+	l := rec.WorkflowLaunch
+	if rec.TaskParentID != "" || rec.Kind != domain.KindWorker || rec.TaskType.ValidateWorkflow(rec.WorkflowRef) != nil || l.Snapshot == "" {
+		return domain.ErrTaskTypeIneligible
+	}
+	if l.Item != "" {
+		row, err := q.GetWorkQueueItem(ctx, l.Item)
+		if err != nil {
+			return err
+		}
+		i, err := itemFromGen(row)
+		if err != nil {
+			return err
+		}
+		if i.Settings.WorkflowSnapshot != l.Snapshot || i.Settings.WorkflowRef != rec.WorkflowRef || i.ProjectID != rec.ProjectID || i.CancelRequested || i.State != "in_progress" || rec.ClientRequestID != domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(l.Item)) {
+			return domain.ErrWorkQueueConflict
+		}
+	}
+	if err := saveGraph(ctx, q, l); err != nil {
+		return err
+	}
+	for i, file := range l.Files {
+		err := q.SaveWorkflowInput(ctx, gen.SaveWorkflowInputParams{Root: string(rec.ID), Position: int64(i), Path: file.Path, Sha: fmt.Sprintf("%x", sha256.Sum256(file.Content)), Content: file.Content})
+		if err != nil {
+			return err
+		}
+	}
+	n, err := q.SelectWorkflow(ctx, gen.SelectWorkflowParams{WorkflowRef: rec.WorkflowRef, Snapshot: l.Snapshot, Item: l.Item, RequestID: l.RequestID, Root: string(rec.ID), Provisioned: attach})
+	if err == nil && n != 1 {
+		return domain.ErrTaskChanged
+	}
+	return err
+}
+
+func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		n, err := q.ProvisionWorkflow(ctx, gen.ProvisionWorkflowParams{Root: string(id), Brief: brief, Assign: assign && strings.TrimSpace(brief) != ""})
+		if err == nil && n != 1 {
+			return domain.ErrTaskChanged
+		}
+		return err
+	})
+}
+
+func (s *Store) LiveWorkflows(ctx context.Context) ([]gen.WorkflowOwner, error) {
+	return s.qr.LiveWorkflows(ctx)
+}
+func (s *Store) WorkflowOwner(ctx context.Context, id domain.SessionID) (gen.WorkflowOwner, error) {
+	return s.qr.WorkflowOwner(ctx, id)
+}
+func (s *Store) WorkflowRun(ctx context.Context, id string) (gen.WorkflowRun, error) {
+	return s.qr.GetWorkflowRun(ctx, id)
+}
+func (s *Store) WorkflowGraph(ctx context.Context, digest string) (string, error) {
+	return s.qr.WorkflowGraph(ctx, digest)
+}
+
+func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow) error {
+	owner, err := q.WorkflowOwner(ctx, t.TaskID)
+	if err != nil {
+		return err
+	}
+	t.Executor, t.WorkflowRef, t.WorkflowRun = owner.Executor, owner.WorkflowRef, owner.RunID
+	if owner.Executor != "engine" {
+		return nil
+	}
+	if owner.Problem != "" {
+		t.WaitReason, t.NextAction = owner.Problem, "Check the pinned snapshot and daemon version"
+		return nil
+	}
+	t.WaitReason, t.NextAction = "Preparing lead", "Wait for setup"
+	if owner.RunID == "" {
+		return nil
+	}
+	cmds, err := q.OpenWorkflowCommands(ctx, owner.RunID)
+	if err != nil {
+		return err
+	}
+	for _, cmd := range cmds {
+		if cmd.Status == "inspection" {
+			t.WaitReason, t.NextAction = "Unconfirmed workflow receipt", "Check delivery before retrying"
+			return nil
+		}
+		t.WaitReason, t.NextAction = cmd.Path, "Wait for "+cmd.Status+" operation"
+	}
+	if len(cmds) > 0 {
+		return nil
+	}
+	raw, err := q.WorkflowStatus(ctx, owner.RunID)
+	if err != nil {
+		return err
+	}
+	var waits []workflow.Transition
+	if err = json.Unmarshal([]byte(raw), &waits); err != nil {
+		return err
+	}
+	t.WaitReason, t.NextAction = "Monitoring task", "Continue the lead or accept completed local work"
+	if owner.Item != "" {
+		t.NextAction = "Check the queue item and tracked PRs"
+	}
+	for _, w := range waits {
+		if w.Reason != "" && w.Reason != "unsettled" && !strings.HasPrefix(w.Reason, "awaiting ao.") {
+			t.WaitReason = strings.ReplaceAll(w.Reason, "_", " ")
+			break
+		}
+	}
+	if t.Lifecycle != domain.TaskOpen {
+		t.WaitReason, t.NextAction = string(t.Lifecycle), "Inspect task lifecycle"
+	}
+	return nil
+}
+
+func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, error) {
+	rows, err := s.qr.WorkflowInputs(ctx, string(id))
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]any, 0, len(rows))
+	for _, row := range rows {
+		refs = append(refs, workflow.Ref{Kind: "Artifact", ID: "input/" + row.Path + "/" + row.Sha})
+	}
+	return refs, nil
+}

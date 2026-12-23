@@ -236,7 +236,7 @@ func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 		Dependencies: r.Dependencies, Dependents: r.Dependents, TaskGroupID: r.TaskGroupID, MaxCostUSD: r.Settings.MaxCostUSD,
 		Reviewer: r.Settings.Reviewer, AdditionalReviewers: r.Settings.AdditionalReviewers,
 		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Parallelisable: r.Parallelisable, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
-		TaskType: r.Settings.TaskType.WithDefault(), TaskEligibility: r.Settings.TaskType.Eligibility(), TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
+		WorkflowRef: r.Settings.WorkflowRef, TaskType: r.Settings.TaskType.WithDefault(), TaskEligibility: r.Settings.TaskType.Eligibility(), TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
 

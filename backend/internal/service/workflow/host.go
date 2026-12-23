@@ -1,0 +1,483 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/google/uuid"
+)
+
+// Host only visits explicitly admitted owners. It never installs a receiver
+// on simulation runs. A late wake always resolves the current epoch and cycle.
+type Host struct {
+	*Coordinator
+	Sessions  Sessions
+	Auto      *autoreview.Coordinator
+	Review    *reviews.Service
+	Lifecycle *lifecycle.Manager
+	Merge     *workqueue.TaskMergeService
+}
+
+func (h *Host) Start(ctx context.Context, log *slog.Logger) <-chan struct{} {
+	done := make(chan struct{})
+	h.Lifecycle.SetWorkflowObserver(h.capture)
+	go func() {
+		defer close(done)
+		defer h.Lifecycle.SetWorkflowObserver(nil)
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		var workers sync.WaitGroup
+		defer workers.Wait()
+		var busy sync.Map
+		slots := make(chan struct{}, 8)
+		for ctx.Err() == nil {
+			owners, err := h.Store.LiveWorkflows(ctx)
+			if err != nil {
+				log.WarnContext(ctx, "read workflow owners", "error", err)
+			}
+			for _, o := range owners {
+				if _, loaded := busy.LoadOrStore(o.Root, true); loaded {
+					continue
+				}
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				workers.Go(func() {
+					defer func() { busy.Delete(o.Root); <-slots }()
+					if err := h.advance(ctx, o); err != nil && !errors.Is(err, ErrStale) && ctx.Err() == nil {
+						log.WarnContext(ctx, "advance workflow", "root", o.Root, "error", err)
+					}
+				})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return done
+}
+
+func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementation, error) {
+	if o.Executor != "engine" || !o.Provisioned || o.WorkflowRef == "" {
+		return nil, ErrStale
+	}
+	raw, err := h.Store.WorkflowGraph(ctx, o.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	p, err := flow.PinnedImplementation(raw, o.Snapshot, o.WorkflowRef, false, false)
+	problem := ""
+	if err != nil {
+		problem = "Unsupported or damaged workflow snapshot"
+	}
+	if problem != o.Problem {
+		if update := h.Store.WorkflowWrite(ctx, domain.SessionID(o.Root), func(q *gen.Queries) error {
+			return q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: o.Root, RunID: o.RunID, Problem: problem})
+		}); update != nil {
+			return nil, update
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	a := &Implementation{AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
+	a.Authorize = func(ctx context.Context, c Claim) error {
+		current, err := h.Store.WorkflowOwner(ctx, c.Root)
+		if err != nil {
+			return err
+		}
+		if current.Executor != "engine" || current.RunID != c.ID || current.Snapshot != p.Digest() || current.Item != o.Item {
+			return ErrStale
+		}
+		if paused, err := h.Store.CooperativePauseActive(ctx, c.Root); err != nil || paused {
+			return errors.Join(ErrStale, err)
+		}
+		if stopped, err := h.interrupted(ctx, c.Root); err != nil || stopped {
+			return errors.Join(ErrStale, err)
+		}
+		if o.Item != "" {
+			item, found, err := h.Store.GetWorkQueueItem(ctx, o.Item)
+			if err != nil || !found || item.LeadSessionID != c.Root {
+				return errors.Join(ErrStale, err)
+			}
+			if ok, err := h.canMonitor(ctx, item); err != nil || !ok {
+				return errors.Join(ErrStale, err)
+			}
+			if item.State == "completed" && item.Settings.AutoMerge {
+				q, found, err := h.Store.GetWorkQueue(ctx, item.ProjectID)
+				if err != nil || !found || !q.Running {
+					return errors.Join(ErrStale, err)
+				}
+			}
+			if held, err := h.Store.QueueBudgetBlocked(ctx, o.Item); err != nil || held {
+				return errors.Join(ErrStale, err)
+			}
+		} else if c.Effect.Name == "ao.merge" {
+			policy, err := h.Store.TaskAutoMerge(ctx, c.Root)
+			if err != nil || !flow.Consent(c.Policy, policy).OK() {
+				return errors.Join(ErrStale, err)
+			}
+		}
+		return nil
+	}
+	return a, nil
+}
+
+// Manual release leaves monitoring on the original root. For Auto Merge a
+// new open PR must first reacquire capacity and start a different cycle.
+func (h *Host) canMonitor(ctx context.Context, item domain.WorkQueueItem) (bool, error) {
+	if item.State == "completed" && item.Settings.AutoMerge {
+		prs, err := h.Store.ListPRsBySession(ctx, item.LeadSessionID)
+		if err != nil {
+			return false, err
+		}
+		for _, pr := range prs {
+			if !pr.Closed && !pr.Merged {
+				return false, nil
+			}
+		}
+	}
+	if item.State != "completed" || item.Settings.AutoMerge {
+		if _, paused, err := h.Store.GetWorkQueuePause(ctx, item.ID); err != nil || paused {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (h *Host) interrupted(ctx context.Context, id domain.SessionID) (bool, error) {
+	stopped, err := h.Store.ListInterruptedSessions(ctx, []domain.SessionID{id})
+	return stopped[id], err
+}
+
+func (h *Host) capture(ctx context.Context, id domain.SessionID, sample ports.SCMObservation) error {
+	o, err := h.Store.WorkflowOwner(ctx, id)
+	if err != nil {
+		return err
+	}
+	if o.RunID == "" {
+		return ErrStale
+	}
+	r, err := h.Store.WorkflowRun(ctx, o.RunID)
+	if err != nil || !r.Active {
+		return err
+	}
+	if o.Item != "" {
+		item, found, err := h.Store.GetWorkQueueItem(ctx, o.Item)
+		if err != nil || !found || r.Cycle != item.PRCycle {
+			return errors.Join(ErrStale, err)
+		}
+		if item.State == "completed" && item.Settings.AutoMerge && !sample.PR.Closed && !sample.PR.Merged {
+			return ErrStale
+		}
+	}
+	a, err := h.receiver(ctx, o)
+	if err != nil {
+		return err
+	}
+	if !sample.PR.Merged && !sample.PR.Closed {
+		_, _ = h.Lifecycle.ReviewFeedbackReady(ctx, id, sample.PR.URL)
+	}
+	if err := h.tick(ctx, a.Run); err != nil {
+		return err
+	}
+	return a.CaptureSCM(ctx, uuid.NewString(), sample)
+}
+
+func pendingWork(s flow.RunState) bool {
+	for _, e := range s.Pending {
+		if e.Name != "ao.notifySupervisor" {
+			return true
+		}
+	}
+	return false
+}
+
+// Emissions can yield a reducer slice before a guarded action or offer is
+// eligible. Finish bounded pure transitions before reading fresh evidence.
+func (h *Host) settledView(ctx context.Context, id Run) (View, error) {
+	for range 8 {
+		r, err := h.Store.WorkflowRun(ctx, id.ID)
+		if err != nil {
+			return View{}, err
+		}
+		if !r.Continuation {
+			return h.View(ctx, id)
+		}
+		if err = h.tick(ctx, id); err != nil {
+			return View{}, err
+		}
+	}
+	return View{}, ErrStale
+}
+
+func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
+	if !h.Merge.DispatchGate.Enter() {
+		return nil
+	}
+	defer h.Merge.DispatchGate.Leave()
+	a, err := h.receiver(ctx, o)
+	if err != nil {
+		return err
+	}
+	id := a.Run.Root
+	rec, found, err := h.Store.GetSession(ctx, id)
+	if err != nil || !found || rec.WorkflowRef != o.WorkflowRef || rec.TaskParentID != "" || rec.Kind != domain.KindWorker || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
+		return err
+	}
+	task, found, err := h.Store.GetTaskWorkflow(ctx, id)
+	if err != nil || !found || task.WorkflowRun != o.RunID {
+		return err
+	}
+	var r gen.WorkflowRun
+	if o.RunID != "" {
+		r, err = h.Store.WorkflowRun(ctx, o.RunID)
+		if err != nil {
+			return err
+		}
+		if r.Executor != "engine" || r.Item != o.Item || r.Epoch != task.Epoch {
+			return ErrStale
+		}
+		if err = h.tick(ctx, a.Run); err != nil {
+			return err
+		}
+	}
+	var item domain.WorkQueueItem
+	var generation int64
+	policy := int64(1)
+	if o.Item != "" {
+		item, found, err = h.Store.GetWorkQueueItem(ctx, o.Item)
+		if err != nil || !found || item.LeadSessionID != id || item.Settings.WorkflowSnapshot != o.Snapshot {
+			return err
+		}
+		if item.CancelRequested || item.Outcome == "cancelled" {
+			return h.stop(ctx, a, r, "cancelled")
+		}
+		if item.State != "completed" || item.Settings.AutoMerge {
+			q, ok, err := h.Store.GetWorkQueue(ctx, item.ProjectID)
+			if err != nil || !ok || !q.Running {
+				return err
+			}
+			generation = q.Generation
+			if item.Phase != "running" && item.State != "completed" {
+				return nil
+			}
+		}
+		if ok, err := h.canMonitor(ctx, item); err != nil || !ok {
+			return err
+		}
+	} else {
+		consent, err := h.Store.TaskAutoMerge(ctx, id)
+		if err != nil {
+			return err
+		}
+		policy = max(1, consent.Revision)
+	}
+	if task.Lifecycle == domain.TaskArchived && task.CompletedAt == nil {
+		return h.stop(ctx, a, r, "archived")
+	}
+	if task.Lifecycle == domain.TaskOnHold || rec.TaskCostLimitReached || rec.TaskAgentLocked || rec.TaskAgentStopPending {
+		return nil
+	}
+	if paused, err := h.Store.CooperativePauseActive(ctx, id); err != nil || paused {
+		return err
+	}
+	if o.RunID == "" || r.Cycle != item.PRCycle {
+		if task.Lifecycle != domain.TaskOpen || task.Operation != nil || o.Item != "" && item.Phase != "running" {
+			return nil
+		}
+		a.Run.ID = uuid.NewString()
+		baseline, err := a.Claims(ctx, flow.RunState{}, "baseline")
+		if err != nil {
+			return err
+		}
+		files, err := h.Store.WorkflowInputs(ctx, id)
+		if err != nil {
+			return err
+		}
+		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
+			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": o.Assign && item.PRCycle == 0 && o.RunID == ""}}
+		if err = h.Coordinator.Start(ctx, launch); err != nil {
+			return err
+		}
+		r, err = h.Store.WorkflowRun(ctx, a.Run.ID)
+		if err != nil {
+			return err
+		}
+	}
+	v, err := h.settledView(ctx, a.Run)
+	if err != nil {
+		return err
+	}
+	for _, cmd := range v.Commands {
+		if cmd.Status == "inspection" {
+			return h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
+		}
+		if cmd.Status == "checking" || cmd.Status == "claimed" {
+			if cmd.Expires <= h.now() {
+				_, err = h.DispatchOne(ctx, a.Run, a)
+			}
+			return err
+		}
+	}
+	if task.Operation != nil {
+		return nil
+	}
+	var binding *QueueBinding
+	if item.Phase == "running" && (r.Generation != generation || r.ItemRevision != item.Revision) {
+		binding = &QueueBinding{Generation: generation, ItemRevision: item.Revision}
+	}
+	if !r.Active {
+		if binding != nil && v.State.Outcome == "success" {
+			// Recheck only the original offer. Never reopen the returned graph.
+			d, err := a.Merge.Runtime.Delivery(ctx, item)
+			if err != nil || !d.Assignment.OK() {
+				return err
+			}
+			facts := flow.DeliveryEvidence(v.State.Subjects, d)
+			refresh := Observation{Source: fmt.Sprintf("refresh/%d", v.Revision), RefreshQueue: binding}
+			refresh.add(facts[len(facts)-1])
+			if err = h.Observe(ctx, a.Run, v.Version, refresh); err != nil {
+				return err
+			}
+			v, err = h.settledView(ctx, a.Run)
+			if err != nil {
+				return err
+			}
+		}
+		return deliver(ctx, a, item, v)
+	}
+	if task.CompletedAt == nil {
+		if rec.IsTerminated {
+			return nil
+		}
+		if stopped, err := h.interrupted(ctx, id); err != nil || stopped {
+			return err
+		}
+		// Re-read persisted inputs after recovery and after a deferred receipt.
+		// Receiver reconciliation owns publication, never the reducer.
+		if err = h.reactions(ctx, a, &v); err != nil {
+			return err
+		}
+	}
+	source := fmt.Sprintf("facts/%d", v.Revision)
+	obs, readErr := a.Candidates(ctx, v, source)
+	if task.CompletedAt == nil {
+		claims, err := a.Claims(ctx, v.State, source)
+		if err != nil {
+			return err
+		}
+		obs.Subjects = append(obs.Subjects, claims.Subjects...)
+		obs.Facts = append(obs.Facts, claims.Facts...)
+	}
+	if task.CompletedAt == nil {
+		obs.RefreshQueue = binding
+	}
+	if policy > v.Policy {
+		obs.NextPolicy = policy
+	}
+	if changed(v, obs) || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
+		if err = h.Observe(ctx, a.Run, v.Version, obs); err != nil {
+			return err
+		}
+		v, err = h.settledView(ctx, a.Run)
+		if err != nil {
+			return err
+		}
+	}
+	if readErr != nil {
+		// Independent work can still proceed. A missing reader vetoes
+		// settlement, merge and completion even with an older ready proof.
+		a.blockGuarded = true
+		_, err = h.DispatchOne(ctx, a.Run, a)
+		return errors.Join(err, readErr)
+	}
+	if err = deliver(ctx, a, item, v); err != nil {
+		return err
+	}
+	_, err = h.DispatchOne(ctx, a.Run, a)
+	return err
+}
+
+func (h *Host) stop(ctx context.Context, a *Implementation, r gen.WorkflowRun, reason string) error {
+	if !r.Active {
+		return nil
+	}
+	return h.Observe(ctx, a.Run, version(r), Observation{Source: reason, Stop: reason})
+}
+
+func deliver(ctx context.Context, a *Implementation, item domain.WorkQueueItem, v View) error {
+	if item.Phase == "running" {
+		for _, s := range v.Signals {
+			if s.Offered {
+				return a.Deliver(ctx, item.ID, s.SignalKey)
+			}
+		}
+	}
+	return nil
+}
+
+func changed(v View, o Observation) bool {
+	if o.RefreshQueue != nil || o.NextPolicy != 0 || o.Hold != v.State.Hold {
+		return true
+	}
+	for _, s := range o.Subjects {
+		if v.State.Subjects[s.Scope] != s {
+			return true
+		}
+	}
+	for _, f := range o.Facts {
+		prev, ok := v.State.Facts[f.Key()]
+		if !ok || prev.Check != f.Check || prev.Order != f.Order || f.Check.OK() && prev.Sequence <= v.State.Barrier {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) reactions(ctx context.Context, a *Implementation, v *View) error {
+	prs, err := h.Store.ListPRsBySession(ctx, a.Run.Root)
+	if err != nil {
+		return err
+	}
+	for _, pr := range prs {
+		if pr.Closed || pr.Merged || pr.HeadSHA == "" {
+			continue
+		}
+		checks, err := h.Store.ListChecks(ctx, pr.URL)
+		if err != nil {
+			return err
+		}
+		sample := scm.RecordedObservation(pr, checks)
+		_, _ = h.Lifecycle.ReviewFeedbackReady(ctx, a.Run.Root, pr.URL)
+		subs, facts, _ := h.Lifecycle.SCMFacts(ctx, a.Run.Root, sample, v.State.Subjects)
+		o := Observation{Source: uuid.NewString(), Subjects: subs, Facts: facts, Hold: v.State.Hold}
+		if changed(*v, o) {
+			if err = h.Observe(ctx, a.Run, v.Version, o); err != nil {
+				return err
+			}
+			*v, err = h.settledView(ctx, a.Run)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

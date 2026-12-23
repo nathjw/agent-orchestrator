@@ -42,6 +42,9 @@ func (s *Store) GetTaskWorkflow(ctx context.Context, id domain.SessionID) (domai
 		return domain.TaskWorkflow{}, false, err
 	}
 	result := taskWorkflowFromRow(row)
+	if err := workflowStatus(ctx, q, &result); err != nil {
+		return domain.TaskWorkflow{}, false, err
+	}
 	if err := reviewWorkflow(ctx, q, &result); err != nil {
 		return domain.TaskWorkflow{}, false, err
 	}
@@ -644,6 +647,9 @@ func interruptStoppedTask(ctx context.Context, q *gen.Queries, taskID domain.Ses
 // Generic session writes still cannot change task type. Queue admission owns
 // the saved workflow for its lead, including while the lead is being bound.
 func (s *Store) SwitchToImplementation(ctx context.Context, id domain.SessionID, revision int64) error {
+	return s.SwitchWorkflow(ctx, id, revision, "")
+}
+func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revision int64, ref string) error {
 	scoped, release, err := s.TryAcquireTaskMutation(ctx, id)
 	if err != nil {
 		return err
@@ -710,6 +716,17 @@ func (s *Store) SwitchToImplementation(ctx context.Context, id domain.SessionID,
 		})
 		if err != nil {
 			return err
+		}
+		if ref != "" {
+			record := rowToRecord(rec)
+			l, err := workflow.ResolveImplementation(ref, string(record.Harness), record.Metadata.Model, record.Metadata.Effort, string(record.Metadata.Permissions), false, false)
+			if err != nil {
+				return err
+			}
+			record.WorkflowRef, record.WorkflowLaunch, record.TaskType = ref, l, domain.TaskImplementation
+			if err = selectWorkflow(ctx, q, record, true); err != nil {
+				return err
+			}
 		}
 		return q.SwitchPlanningTaskToImplementation(ctx, gen.SwitchPlanningTaskToImplementationParams{TaskID: id, Now: now})
 	})

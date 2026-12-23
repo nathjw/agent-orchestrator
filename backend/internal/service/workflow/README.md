@@ -1,8 +1,8 @@
 # Durable workflow execution
 
-Increment 03 runs the typed reducer against an isolated SQLite store. Production
-task creation and queue admission retain the legacy executor. See the [Implementation adapters](implementation.md) for increment 04 comparisons,
-controlled service tests and the increment 05 dispatch inventory.
+The journal runs the typed reducer for simulations and [opted-in Implementation tasks](live.md).
+The legacy executor remains the default. See the [Implementation adapters](implementation.md)
+for parity comparisons, controlled service tests and the dispatch inventory.
 
 ## Replay and recovery
 

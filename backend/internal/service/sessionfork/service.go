@@ -348,6 +348,7 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 		UseMemoriesOverride: &plan.source.UseMemories,
 		ProjectID:           plan.source.ProjectID,
 		TaskParentID:        plan.source.TaskParentID,
+		WorkflowRef:         plan.source.WorkflowRef,
 		TaskType:            plan.source.TaskType.WithDefault(),
 		ClientRequestID:     clientRequestID,
 		// Spawn replays a request id only with the same hash; a retry forks
@@ -364,6 +365,10 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 		KeepDisplayName: true,
 		Async:           domain.NormalizeSessionMode(plan.source.Mode) == domain.SessionModeChat,
 		Fork:            plan.spawnFork(),
+	}
+	if cfg.TaskParentID != "" {
+		// A fork inside an existing task inherits its owner through the parent.
+		cfg.WorkflowRef = ""
 	}
 	if s.deps.Accounts != nil {
 		account, err := s.deps.Accounts.SessionAccountID(ctx, plan.source.ID, plan.source.Harness)

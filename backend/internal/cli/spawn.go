@@ -24,6 +24,7 @@ const maxDisplayNameLen = 100
 
 type spawnOptions struct {
 	useMemories     bool
+	workflowRef     string
 	taskType        string
 	preset          string
 	permission      string
@@ -53,6 +54,7 @@ type spawnOptions struct {
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
 	UseMemories         *bool  `json:"useMemories,omitempty"`
+	WorkflowRef         string `json:"workflowRef,omitempty"`
 	TaskType            string `json:"taskType,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
 	EffortOverride      bool   `json:"effortOverride,omitempty"`
@@ -114,6 +116,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if domain.TaskType(opts.taskType) != domain.TaskPRReview {
 					return usageError{fmt.Errorf("--review requires --task-type pr_review")}
 				}
+			}
+			if err := domain.TaskType(opts.taskType).ValidateWorkflow(opts.workflowRef); err != nil {
+				return usageError{err}
+			}
+			if opts.workflowRef != "" && opts.kind == "orchestrator" {
+				return usageError{fmt.Errorf("--workflow requires an Implementation worker")}
 			}
 			if err := domain.TaskType(opts.taskType).ValidateCreation(); err != nil {
 				return usageError{err}
@@ -256,6 +264,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Model:               strings.TrimSpace(opts.model),
 				Effort:              strings.TrimSpace(opts.effort),
 				AccountID:           strings.TrimSpace(opts.account),
+				WorkflowRef:         opts.workflowRef,
 				TaskType:            opts.taskType,
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
@@ -338,6 +347,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
+	f.StringVar(&opts.workflowRef, "workflow", "", "Opt in to ao.implementation@1 for this task")
 	f.StringVar(&opts.taskType, "task-type", "", "Saved task workflow: implementation (default), planning or pr_review")
 	f.StringVar(&opts.output, "output", "", "Output preference: artifact, plan, exploration or work_proposals")
 	f.StringVar(&opts.account, "account", "", "Claude Code or Codex account id to start on, from ao account ls; empty uses the agent's default account")

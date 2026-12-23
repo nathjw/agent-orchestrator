@@ -75,6 +75,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
@@ -85,6 +86,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
+	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
@@ -1000,6 +1002,17 @@ func Run(version, commit string) (retErr error) {
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
+	workflowSessions, ok := sessMgr.(workflowsvc.Sessions)
+	if !ok {
+		return errors.New("workflow session receiver unavailable")
+	}
+	workflowReview, ok := reviewSvc.(*reviewsvc.Service)
+	if !ok {
+		return errors.New("workflow review receiver unavailable")
+	}
+	live := workflowsvc.Host{Coordinator: &workflowsvc.Coordinator{Store: store}, Sessions: workflowSessions, Auto: autoReview, Review: workflowReview, Lifecycle: lcStack.LCM, Merge: taskMergeSvc}
+	workflowDone := live.Start(ctx, log)
+	defer func() { stop(); <-workflowDone }()
 	bs.HostID = hostIdentity.HostID
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())

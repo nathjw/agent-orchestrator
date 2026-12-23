@@ -832,6 +832,10 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Error = "Task startup failed: " + root.ErrorMessage
 			return s.save(ctx, i)
 		}
+		if i.Settings.WorkflowRef != "" && rootFound && found && root.TargetSessionID == lead.ID && root.Phase == "pending" {
+			i.LeadSessionID, i.Phase = lead.ID, "running"
+			return s.save(ctx, i)
+		}
 		if rootFound && (root.Phase == "running" || root.Phase == "finished") && root.TargetSessionID != "" {
 			i.LeadSessionID = root.TargetSessionID
 			i.Phase = "running"
@@ -855,6 +859,13 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		i.Phase = "blocked"
 		i.Error = manualInterventionPrefix + fmt.Sprintf("task request %s. %s", root.Outcome, root.ErrorMessage)
 		return s.save(ctx, i)
+	}
+	if i.Settings.WorkflowRef != "" {
+		if !i.DispatchAccepted && rootFound && root.AcceptedAt != nil && root.TargetSessionID == i.LeadSessionID {
+			i.DispatchAccepted = true
+			return s.save(ctx, i)
+		}
+		return false, nil
 	}
 	if found {
 		checks := s.itemChecks()
@@ -887,6 +898,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 }
 
 func (s *Service) reconcileBlocked(ctx context.Context, i domain.WorkQueueItem, found bool) (bool, error) {
+	if i.Settings.WorkflowRef != "" {
+		return false, nil
+	}
 	if found {
 		checks := s.itemChecks()
 		ready, err := checks.Ready(ctx, i)

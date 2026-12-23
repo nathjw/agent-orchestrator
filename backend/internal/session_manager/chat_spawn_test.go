@@ -312,6 +312,37 @@ func TestRunBackgroundTaskUsesResolvedWorkerHarnessAndConfig(t *testing.T) {
 	}
 }
 
+type workflowStore struct {
+	*fakeStore
+	id     domain.SessionID
+	brief  string
+	assign bool
+}
+
+func (s *workflowStore) ProvisionWorkflow(_ context.Context, id domain.SessionID, brief string, assign bool) error {
+	s.id, s.brief, s.assign = id, brief, assign
+	return nil
+}
+
+func TestWorkflowChatSpawnDefersFirstTurn(t *testing.T) {
+	for _, prompt := range []string{"", "saved direct brief"} {
+		launcher := &recordingLauncher{}
+		m, st, _ := newChatManager(launcher)
+		store := &workflowStore{fakeStore: st}
+		m.store = store
+		rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
+			ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+			RequestedMode: domain.SessionModeChat, WorkflowRef: domain.ImplementationWorkflow, Prompt: prompt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if store.id != rec.ID || store.assign != (prompt != "") || !strings.Contains(store.brief, prompt) || rec.WorkflowRef != domain.ImplementationWorkflow || len(launcher.turns)+len(launcher.queued)+len(launcher.relayed) != 0 {
+			t.Fatalf("lead %s, provisioned %s, assign %v, initial turns %d", rec.ID, store.id, store.assign, len(launcher.turns))
+		}
+	}
+}
+
 func TestChatSpawnPersistsResolvedEffort(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

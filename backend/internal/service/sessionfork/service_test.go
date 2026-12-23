@@ -226,11 +226,14 @@ func TestRootForkPreservesTaskType(t *testing.T) {
 		t.Run(string(typ), func(t *testing.T) {
 			rec := source()
 			rec.TaskType = typ
+			if typ == domain.TaskImplementation {
+				rec.WorkflowRef = domain.ImplementationWorkflow
+			}
 			s, sp, _ := newService(rec)
 			if _, err := s.Fork(t.Context(), rec.ID, "fork-workflow"); err != nil {
 				t.Fatal(err)
 			}
-			if cfg := sp.got[0]; cfg.TaskType != typ || cfg.TaskParentID != "" {
+			if cfg := sp.got[0]; cfg.TaskType != typ || cfg.WorkflowRef != rec.WorkflowRef || cfg.TaskParentID != "" {
 				t.Fatalf("root fork lost its workflow: type=%q parent=%q", cfg.TaskType, cfg.TaskParentID)
 			}
 		})

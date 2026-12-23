@@ -18,8 +18,10 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
-	TaskGroup   *domain.TaskGroupLaunch
-	UseMemories bool
+	WorkflowLaunch domain.WorkflowLaunch
+	WorkflowRef    string
+	TaskGroup      *domain.TaskGroupLaunch
+	UseMemories    bool
 	// UseMemoriesOverride distinguishes explicit false from the task-agent default.
 	// Spawn resolves it into UseMemories before saving or preparing launch context.
 	UseMemoriesOverride *bool

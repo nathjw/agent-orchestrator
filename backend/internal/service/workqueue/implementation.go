@@ -25,6 +25,10 @@ func (r SessionRuntime) Delivery(ctx context.Context, item domain.WorkQueueItem)
 
 func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
 	check := workflow.Check{State: workflow.Blocked, Reason: p.State}
+	if p.State == "manual_intervention" {
+		p.Boundary = workflow.Identity(item.ID, p.Reason)
+		check.State, check.Reason, check.Evidence = workflow.Ready, p.Reason, p.Boundary
+	}
 	if p.State == "needs_attention" && p.Boundary != "" {
 		check.State = workflow.Ready
 		check.Reason = p.Reason
@@ -41,13 +45,27 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	if err != nil {
 		return errors.Join(ErrNoticeNotScheduled, err)
 	}
-	if progress.State != "needs_attention" || AttentionEvidence(item, progress).Occurrence != boundary {
+	if progress.State != "needs_attention" && progress.State != "manual_intervention" || AttentionEvidence(item, progress).Occurrence != boundary {
 		return errors.Join(ErrNoticeNotScheduled, domain.ErrWorkQueueConflict)
 	}
 	if err := r.queueCurrent(ctx, item, generation); err != nil {
 		return errors.Join(ErrNoticeNotScheduled, err)
 	}
-	err = r.NotifyAttention(ctx, item, progress)
+	if progress.State == "manual_intervention" {
+		writer, ok := r.Store.(interface {
+			UpdateWorkQueueItem(context.Context, domain.WorkQueueItem) error
+		})
+		if !ok {
+			return ErrNoticeNotScheduled
+		}
+		item.Phase, item.Error = "blocked", progress.Reason
+		if err := writer.UpdateWorkQueueItem(ctx, item); err != nil {
+			return errors.Join(ErrNoticeNotScheduled, err)
+		}
+		return nil
+	}
+	err = r.notifyAttention(ctx, item, progress)
+
 	if errors.Is(err, errRecoveryPending) {
 		// A persisted queue input is the receipt for notification scheduling.
 		if r.AttentionScheduled(ctx, item, progress.Boundary) {

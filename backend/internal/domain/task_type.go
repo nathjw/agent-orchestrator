@@ -113,8 +113,9 @@ func (t TaskType) ValidateKind(kind SessionKind) error {
 
 // TaskTypeOption describes a saved workflow available at creation.
 type TaskTypeOption struct {
-	Type        TaskType        `json:"type" enum:"implementation,planning,pr_review"`
-	Eligibility TaskEligibility `json:"eligibility"`
+	WorkflowRefs []string        `json:"workflowRefs,omitempty"`
+	Type         TaskType        `json:"type" enum:"implementation,planning,pr_review"`
+	Eligibility  TaskEligibility `json:"eligibility"`
 }
 
 // TaskTypeOptions lists the workflows supported by this daemon.
@@ -124,7 +125,11 @@ func TaskTypeOptions() []TaskTypeOption {
 		if !t.Available() {
 			continue
 		}
-		out = append(out, TaskTypeOption{Type: t, Eligibility: t.Eligibility()})
+		option := TaskTypeOption{Type: t, Eligibility: t.Eligibility()}
+		if t == TaskImplementation {
+			option.WorkflowRefs = []string{ImplementationWorkflow}
+		}
+		out = append(out, option)
 	}
 	return out
 }
@@ -163,4 +168,25 @@ func (r *ReviewLaunch) Validate(t TaskType) error {
 		return r.Reviewer.AgentConfig.Validate()
 	}
 	return nil
+}
+
+const ImplementationWorkflow = "ao.implementation@1"
+
+// WorkflowLaunch is daemon-only. The public request selects a revision,
+// never a graph, queue binding or assignment flag.
+type WorkflowLaunch struct {
+	Files                                   []WorkflowInput
+	Snapshot, Graph, Item, Brief, RequestID string
+}
+
+func (t TaskType) ValidateWorkflow(ref string) error {
+	if ref != "" && (ref != ImplementationWorkflow || t.WithDefault() != TaskImplementation) {
+		return fmt.Errorf("%w: unsupported Implementation workflow %q", ErrTaskTypeIneligible, ref)
+	}
+	return nil
+}
+
+type WorkflowInput struct {
+	Path    string
+	Content []byte
 }

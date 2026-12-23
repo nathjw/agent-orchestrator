@@ -69,6 +69,11 @@ var (
 
 // TaskWorkflow is the authoritative lifecycle and current operation of a root task.
 type TaskWorkflow struct {
+	Executor                 string           `json:"executor,omitempty"`
+	WorkflowRun              string           `json:"workflowRun,omitempty"`
+	WaitReason               string           `json:"waitReason,omitempty"`
+	NextAction               string           `json:"nextAction,omitempty"`
+	WorkflowRef              string           `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
 	ReviewAutoArchiveOnMerge bool             `json:"reviewAutoArchiveOnMerge"`
 	ReviewTarget             *ReviewTarget    `json:"reviewTarget,omitempty"`
 	ReviewRequests           []ReviewRequest  `json:"reviewRequests,omitempty"`

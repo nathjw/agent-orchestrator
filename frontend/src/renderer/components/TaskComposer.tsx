@@ -1,6 +1,6 @@
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { TaskWorkflowFields } from "./TaskWorkflowFields";
-import { useTaskTypes, workflowFields, workflowValid, type WorkflowDraft } from "../hooks/useTaskTypes";
+import { useTaskTypes, workflowFields, workflowSupported, workflowValid, type WorkflowDraft } from "../hooks/useTaskTypes";
 import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
@@ -735,6 +735,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
 			const launchWorkflow = workflowFields(replay ?? requestedWorkflow);
+   if (!taskParentId && !workflowSupported(launchWorkflow, types.data)) throw new Error("This host does not support the selected workflow revision.");
    if (!taskParentId && launchWorkflow.taskType && (!types.data?.some(option=>option.type===launchWorkflow.taskType) || !workflowValid(launchWorkflow))) throw new Error("Choose a supported task type and enter a target PR for review.");
    if (launchWorkflow.taskType === "pr_review" && !brief.trim()) throw new Error("Enter a review brief.");
    const requestedGroup = replay ? replay.taskGroup : taskGroup;
@@ -967,7 +968,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	};
 
 	return {
-		workflowControl: taskParentId ? undefined : {value:workflow, hostId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);setAutoMerge(false);setError(undefined);}},
+		workflowControl: taskParentId ? undefined : {value:workflow, hostId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType)setAutoMerge(false);setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
    compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
    value={requestedReviewer} onValidityChange={setReviewerValid}
@@ -1026,7 +1027,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
-		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
+		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && workflowSupported(workflow, types.data) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
 		isSubmitting,
 		isDirty: Boolean(taskGroup) || editingGroup || (!useMemories && memoriesAvailable) || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,

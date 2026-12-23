@@ -71,6 +71,13 @@ func (s *TaskMergeService) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, p := range policies {
+		rec, _, err := s.Store.GetSession(ctx, p.TaskID)
+		if err != nil {
+			return err
+		}
+		if rec.WorkflowRef != "" {
+			continue
+		}
 		state, reason, err := s.reconcileTask(ctx, p)
 		if err != nil {
 			state, reason = "blocked", err.Error()
@@ -227,6 +234,14 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 	return task, nil
 }
 func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoMerge) (string, string, error) {
+	rec, _, err := s.Store.GetSession(ctx, p.TaskID)
+	if err != nil {
+		return "", "", err
+	}
+	if rec.WorkflowRef != "" {
+		return "pending", "Managed by workflow", nil
+	}
+
 	current, err := s.Store.TaskAutoMerge(ctx, p.TaskID)
 	if err != nil {
 		return "", "", err

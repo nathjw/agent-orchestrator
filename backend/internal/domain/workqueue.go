@@ -17,6 +17,8 @@ var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a n
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
+	WorkflowSnapshot    string           `json:"workflowSnapshot,omitempty"`
+	WorkflowRef         string           `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
 	UseMemories         bool             `json:"useMemories,omitempty"`
 	Review              *ReviewLaunch    `json:"review,omitempty"`
 	RequestedOutput     RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
@@ -53,6 +55,9 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 
 // Validate bounds settings before any queue item can reserve a lane.
 func (s WorkQueueSettings) Validate() error {
+	if err := s.TaskType.ValidateWorkflow(s.WorkflowRef); err != nil {
+		return err
+	}
 	if err := s.Review.Validate(s.TaskType); err != nil {
 		return err
 	}
@@ -209,6 +214,7 @@ type WorkQueueView struct {
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
+	WorkflowRef     string                `json:"workflowRef,omitempty" enum:"ao.implementation@1"`
 	TaskGroupID     string                `json:"taskGroupId,omitempty"`
 	Dependencies    []WorkQueueDependency `json:"dependencies,omitempty"`
 	Dependents      []WorkQueueDependency `json:"dependents,omitempty"`

@@ -5,8 +5,9 @@ INSERT INTO workflow_snapshots(digest,graph) VALUES(?,?) ON CONFLICT DO NOTHING;
 SELECT graph FROM workflow_snapshots WHERE digest=?;
 
 -- name: BindWorkflowOwner :execrows
-UPDATE workflow_owners SET executor='simulation',run_id=sqlc.arg(run_id)
-WHERE root=sqlc.arg(root) AND run_id='';
+UPDATE workflow_owners SET executor=sqlc.arg(executor),run_id=sqlc.arg(run_id),assign=0
+WHERE root=sqlc.arg(root) AND run_id='' AND ((executor IN ('legacy','simulation') AND sqlc.arg(executor)='simulation') OR
+ (executor='engine' AND sqlc.arg(executor)='engine' AND provisioned=1 AND snapshot=sqlc.arg(snapshot)));
 
 -- name: BindQueueWorkflow :execrows
 UPDATE work_queue_items SET settings_json=json_set(settings_json,'$.workflowSnapshot',CAST(sqlc.arg(digest) AS TEXT)),revision=revision+1
@@ -16,7 +17,7 @@ AND length(CAST(json_set(settings_json,'$.workflowSnapshot',CAST(sqlc.arg(digest
 
 -- name: InsertWorkflowRun :exec
 INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
-VALUES(?,?,?,'simulation',?,?,?,?,?,?,?,?,?);
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?);
 
 -- name: GetWorkflowRun :one
 SELECT * FROM workflow_runs WHERE id=?;
@@ -100,7 +101,8 @@ UPDATE workflow_signals SET receipt=sqlc.arg(receipt),offered=0 WHERE run_id=(
 AND offered=1 AND receipt='' AND signal_key=sqlc.arg(signal_key);
 
 -- name: QueueWorkflowOwned :one
-SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=? AND item<>'');
+SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE item=sqlc.arg(item) AND item<>''
+ UNION ALL SELECT 1 FROM work_queue_items WHERE id=sqlc.arg(item) AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')<>'');
 
 -- name: PinWorkflowArtifact :execrows
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
@@ -129,3 +131,49 @@ SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
 -- name: WorkflowExecutionLocked :one
 SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
  (is_terminated=1 OR task_agent_locked=1 OR task_agent_archived=1 OR task_agent_stop_pending=1));
+
+-- name: SelectWorkflow :execrows
+UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,provisioned=?
+WHERE root=? AND executor='legacy' AND run_id='';
+
+-- name: ProvisionWorkflow :execrows
+UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
+WHERE root=? AND executor='engine' AND provisioned=0 AND run_id='';
+
+-- name: LiveWorkflows :many
+SELECT o.* FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
+LEFT JOIN work_queue_items i ON i.id=o.item
+WHERE o.executor='engine' AND o.provisioned=1 AND
+ (r.id IS NULL OR r.active=1 OR i.state='in_progress') ORDER BY o.root;
+
+-- name: WorkflowOwner :one
+SELECT o.* FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)
+WHERE s.id=?;
+
+-- name: ReleaseWorkflowCycle :execrows
+UPDATE workflow_owners SET run_id='',assign=0
+WHERE root=? AND run_id=? AND executor='engine' AND item<>'';
+
+-- name: EndWorkflowCycle :execrows
+UPDATE workflow_runs SET active=0,blocked=0,deadline=0,continuation=0
+WHERE id=? AND cycle<sqlc.arg(next_cycle) AND executor='engine'
+AND NOT EXISTS(SELECT 1 FROM workflow_commands WHERE run_id=workflow_runs.id AND status IN ('claimed','checking','inspection'))
+AND EXISTS(SELECT 1 FROM workflow_signals WHERE run_id=workflow_runs.id AND receipt<>'');
+
+-- name: WorkflowStatus :one
+SELECT waits FROM workflow_history WHERE run_id=? ORDER BY revision DESC LIMIT 1;
+
+-- name: WorkflowProblem :exec
+UPDATE workflow_owners SET problem=sqlc.arg(problem)
+WHERE root=sqlc.arg(root) AND run_id=sqlc.arg(run_id) AND problem<>sqlc.arg(problem);
+
+-- name: SaveWorkflowInput :exec
+INSERT INTO workflow_inputs(root,position,path,sha,content) VALUES(?,?,?,?,?);
+
+-- name: WorkflowInputs :many
+SELECT path,sha FROM workflow_inputs WHERE root=? ORDER BY position;
+
+-- name: PinWorkflowInputs :exec
+INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
+SELECT sqlc.arg(run_id),'input/'||path||'/'||sha,path,root,path,1,sha,content
+FROM workflow_inputs WHERE root=sqlc.arg(root);

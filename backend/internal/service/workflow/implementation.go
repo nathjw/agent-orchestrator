@@ -29,24 +29,25 @@ type Sessions interface {
 	ResumeTaskOperation(context.Context, string) (domain.TaskWorkflow, error)
 }
 
-// Implementation is bound by the host to one admitted snapshot. Never install
-// it on a live daemon until ownership and legacy fences are enabled together.
+// Implementation is bound by the host to one admitted snapshot.
 type Implementation struct {
-	Coordinator *Coordinator
-	Run         Run
-	Plan        flow.Plan
-	Sessions    Sessions
-	Auto        *autoreview.Coordinator
-	Review      *reviews.Service
-	Lifecycle   *lifecycle.Manager
-	Merge       *workqueue.TaskMergeService
-	Panel       *Panel
+	AssignmentRequest string
+	Coordinator       *Coordinator
+	Run               Run
+	Plan              flow.Plan
+	Sessions          Sessions
+	Auto              *autoreview.Coordinator
+	Review            *reviews.Service
+	Lifecycle         *lifecycle.Manager
+	Merge             *workqueue.TaskMergeService
+	Panel             *Panel
 	// Mandatory host authority, including the policy revision and capabilities.
-	Authorize func(context.Context, Claim) error
+	Authorize    func(context.Context, Claim) error
+	blockGuarded bool
 }
 
 func (a *Implementation) Admit(c Claim) error {
-	if a.Run != c.Run || a.Authorize == nil || c.Effect.Key == "" {
+	if a.Run != c.Run || a.Authorize == nil || c.Effect.Key == "" || a.blockGuarded && c.Effect.Guarded {
 		return ErrStale
 	}
 	route, err := a.Plan.ImplementationRoute()
@@ -184,7 +185,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	}
 	b, err := a.check(ctx, c)
 	if err != nil {
-		return Result{Failure: err.Error()}
+		return refused(err)
 	}
 	e := c.Effect
 	switch e.Name {
@@ -289,6 +290,12 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		}
 		return a.inspectAssignment(ctx, c, item.ID)
 	}
+	if a.AssignmentRequest != "" {
+		if err := a.Merge.Runtime.Coordination.AssignBound(ctx, a.AssignmentRequest, "", c.Root); err != nil {
+			return result(key, err)
+		}
+		return a.inspectAssignment(ctx, c, "")
+	}
 	brief, _ := c.Effect.Inputs["brief"].(string)
 	if a.Sessions == nil || strings.TrimSpace(brief) == "" {
 		return result(key, ErrStale)
@@ -302,13 +309,17 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 
 func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item string) Result {
 	db, key := a.Coordinator.Store, c.Effect.Key
+	request := a.AssignmentRequest
 	if item != "" {
+		request = domain.WorkQueueLeadRequestID(item)
+	}
+	if request != "" {
 		if c.Reconcile && a.Merge != nil && a.Merge.Runtime.Coordination != nil {
-			if err := a.Merge.Runtime.Coordination.ReconcileProvisioned(ctx, item, c.Root); err != nil {
+			if err := a.Merge.Runtime.Coordination.ReconcileBound(ctx, request, c.Root); err != nil {
 				return Result{Unknown: true}
 			}
 		}
-		w, ok, err := db.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID(item))
+		w, ok, err := db.GetCoordinationWork(ctx, request)
 		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root {
 			if w.AcceptedAt != nil {
 				return result(w.ID, nil)

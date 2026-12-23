@@ -409,6 +409,12 @@ func (plan Supervision) Attention(item domain.WorkQueueItem, task domain.Session
 
 // NotifyAttention saves one idempotent, queue-fenced orchestrator input per boundary.
 func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQueueItem, progress Progress) error {
+	if item.Settings.WorkflowRef != "" {
+		return ErrNoticeNotScheduled
+	}
+	return r.notifyAttention(ctx, item, progress)
+}
+func (r SessionRuntime) notifyAttention(ctx context.Context, item domain.WorkQueueItem, progress Progress) error {
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
 	}

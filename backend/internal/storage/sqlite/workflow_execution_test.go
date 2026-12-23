@@ -32,3 +32,22 @@ func TestWorkflowExecutionUpgradeAndTriggers(t *testing.T) {
 	forkExec(t, db, `UPDATE task_workflows SET epoch=epoch+1 WHERE task_id='existing'`)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_runs WHERE active=1`, 0)
 }
+
+func TestLiveWorkflowUpgradeKeepsSimulationReceipts(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "old", "codex", 1)
+	if err := goose.UpTo(db, "migrations", 20261222155346722); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('digest','graph')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='simulation',run_id='run' WHERE root='old'`)
+	forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
+ VALUES('run','old',1,'simulation','digest',1,'',0,0,0,'','',X'01')`)
+	forkExec(t, db, `INSERT INTO workflow_signals VALUES('run','key','ready',1,X'02',0,'receipt')`)
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_signals s JOIN workflow_owners o USING(run_id) WHERE o.executor='simulation' AND s.receipt='receipt'`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
+}

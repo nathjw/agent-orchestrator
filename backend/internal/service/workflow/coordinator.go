@@ -1,5 +1,5 @@
 // Package workflow runs the deterministic interpreter against a SQLite
-// journal. There is deliberately no production dispatcher or launch route.
+// journal shared by simulations and admitted live runs.
 package workflow
 
 import (
@@ -25,6 +25,8 @@ type Run struct {
 }
 type Version struct{ Epoch, Policy, Revision int64 }
 type Launch struct {
+	Live     bool
+	Previous string
 	Run
 	Epoch, Policy                   int64
 	Plan                            flow.Plan
@@ -86,7 +88,36 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 		if err := q.SaveWorkflowSnapshot(ctx, gen.SaveWorkflowSnapshotParams{Digest: s.Plan, Graph: l.Plan.Snapshot()}); err != nil {
 			return err
 		}
-		n, err := q.BindWorkflowOwner(ctx, gen.BindWorkflowOwnerParams{Root: string(l.Root), RunID: l.ID})
+		executor := "simulation"
+		if l.Live {
+			executor = "engine"
+		}
+		if l.Previous != "" {
+			n, err := q.EndWorkflowCycle(ctx, gen.EndWorkflowCycleParams{ID: l.Previous, NextCycle: l.Cycle})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrStale
+			}
+			cmds, err := q.OpenWorkflowCommands(ctx, l.Previous)
+			if err != nil {
+				return err
+			}
+			for _, cmd := range cmds {
+				if err := q.RetireWorkflowCommand(ctx, cmd.EffectKey); err != nil {
+					return err
+				}
+			}
+			n, err = q.ReleaseWorkflowCycle(ctx, gen.ReleaseWorkflowCycleParams{Root: string(l.Root), RunID: l.Previous})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrStale
+			}
+		}
+		n, err := q.BindWorkflowOwner(ctx, gen.BindWorkflowOwnerParams{Executor: executor, Snapshot: s.Plan, Root: string(l.Root), RunID: l.ID})
 		if err != nil {
 			return err
 		}
@@ -94,14 +125,16 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 			return ErrStale
 		}
 		if l.Item != "" {
-			n, err = q.BindQueueWorkflow(ctx, gen.BindQueueWorkflowParams{ID: l.Item, Root: string(l.Root), Cycle: l.Cycle, Revision: l.ItemRevision, Digest: s.Plan})
-			if err != nil {
-				return err
+			if !l.Live {
+				n, err = q.BindQueueWorkflow(ctx, gen.BindQueueWorkflowParams{ID: l.Item, Root: string(l.Root), Cycle: l.Cycle, Revision: l.ItemRevision, Digest: s.Plan})
+				if err != nil {
+					return err
+				}
+				if n != 1 {
+					return ErrStale
+				}
+				l.ItemRevision++
 			}
-			if n != 1 {
-				return ErrStale
-			}
-			l.ItemRevision++
 			if err := store.CheckWorkflowContract(ctx, q, l.Item, proofType, s.Plan); err != nil {
 				return err
 			}
@@ -110,7 +143,7 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 		if err != nil {
 			return err
 		}
-		if err = q.InsertWorkflowRun(ctx, gen.InsertWorkflowRunParams{ID: l.ID, Root: string(l.Root), Epoch: l.Epoch, Snapshot: s.Plan, Policy: l.Policy, Item: l.Item, Cycle: l.Cycle, Generation: l.Generation, ItemRevision: l.ItemRevision, Contract: contract, Checkout: l.Checkout, Checkpoint: initial}); err != nil {
+		if err = q.InsertWorkflowRun(ctx, gen.InsertWorkflowRunParams{Executor: executor, ID: l.ID, Root: string(l.Root), Epoch: l.Epoch, Snapshot: s.Plan, Policy: l.Policy, Item: l.Item, Cycle: l.Cycle, Generation: l.Generation, ItemRevision: l.ItemRevision, Contract: contract, Checkout: l.Checkout, Checkpoint: initial}); err != nil {
 			return err
 		}
 		r, err := current(ctx, q, l.Run)
@@ -120,6 +153,11 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 		if err = admitQueue(ctx, q, r); err != nil {
 			return err
 		}
+		if l.Live {
+			if err = q.PinWorkflowInputs(ctx, gen.PinWorkflowInputsParams{Root: string(l.Root), RunID: l.ID}); err != nil {
+				return err
+			}
+		}
 		if err = seal(ctx, q, r, l.Pins, l.Inputs); err != nil {
 			return err
 		}
@@ -128,7 +166,7 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 }
 func current(ctx context.Context, q *gen.Queries, id Run) (gen.WorkflowRun, error) {
 	r, err := q.CurrentWorkflowRun(ctx, id.ID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (r.Root != string(id.Root) || r.Executor != "simulation") {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (r.Root != string(id.Root) || r.Executor != "simulation" && r.Executor != "engine") {
 		return r, ErrStale
 	}
 	return r, err

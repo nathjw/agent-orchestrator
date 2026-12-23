@@ -16714,7 +16714,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ControllersTaskTypesResponse'
           description: OK
-      summary: Supported task creation workflows
+      summary: Supported task types and opt-in workflow revisions
       tags:
       - sessions
   /api/v1/terminal-shells:
@@ -21154,6 +21154,10 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
         workspaceCleanup:
           enum:
           - pending
@@ -21225,6 +21229,10 @@ components:
           format: int64
           minimum: 1
           type: integer
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
       required:
       - expectedRevision
       type: object
@@ -22518,6 +22526,10 @@ components:
           type:
           - "null"
           - boolean
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
       required:
       - displayName
       type: object
@@ -23104,6 +23116,10 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
       required:
       - projectId
       - brief
@@ -23454,6 +23470,10 @@ components:
           - planning
           - pr_review
           type: string
+        workflowRefs:
+          items:
+            type: string
+          type: array
       required:
       - type
       - eligibility
@@ -23470,12 +23490,16 @@ components:
         epoch:
           format: int64
           type: integer
+        executor:
+          type: string
         lifecycle:
           enum:
           - open
           - on_hold
           - completed
           - archived
+          type: string
+        nextAction:
           type: string
         operation:
           $ref: '#/components/schemas/DomainTaskOperation'
@@ -23500,6 +23524,14 @@ components:
           type: string
         updatedAt:
           format: date-time
+          type: string
+        waitReason:
+          type: string
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
+        workflowRun:
           type: string
       required:
       - reviewAutoArchiveOnMerge
@@ -28815,6 +28847,10 @@ components:
           type:
           - "null"
           - boolean
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
       type: object
     SpawnSessionResponse:
       properties:
@@ -30847,6 +30883,10 @@ components:
         updatedAt:
           format: date-time
           type: string
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
       required:
       - taskType
       - taskEligibility
@@ -31110,6 +31150,12 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowRef:
+          enum:
+          - ao.implementation@1
+          type: string
+        workflowSnapshot:
+          type: string
       required:
       - lead
       - taskAgents

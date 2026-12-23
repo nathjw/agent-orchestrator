@@ -299,3 +299,11 @@ func (m *Manager) ReactionAccepted(ctx context.Context, id domain.SessionID, sel
 	}
 	return false
 }
+
+// SetWorkflowObserver routes durable SCM evidence before the observer
+// acknowledges its hash. Missing receivers during startup defer acknowledgement.
+func (m *Manager) SetWorkflowObserver(fn func(context.Context, domain.SessionID, ports.SCMObservation) error) {
+	m.workflowMu.Lock()
+	defer m.workflowMu.Unlock()
+	m.captureWorkflow = fn
+}

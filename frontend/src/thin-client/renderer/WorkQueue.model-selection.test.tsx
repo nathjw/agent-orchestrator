@@ -153,6 +153,24 @@ it("blocks an incomplete additional reviewer and permits removing it", async () 
  expect(settings).not.toHaveProperty("additionalReviewers");
 });
 
+it("opts one approved queue item into the advertised Implementation revision",async()=>{
+ const previous=api.get.getMockImplementation();
+ api.get.mockImplementation(async(path:string,...args:unknown[])=>{
+  if(path==="/api/v1/task-types")return {data:{types:[{type:"implementation",workflowRefs:["ao.implementation@1"]}]}};
+  return previous?.(path,...args);
+ });
+ const {user,dialog}=await editor();
+ const preview=await dialog.findByRole("checkbox",{name:"Use workflow engine (preview)"});
+ expect(preview).not.toBeChecked();
+ const merge=dialog.getByRole("checkbox",{name:"Auto merge"});
+ const consent=(merge as HTMLInputElement).checked;
+ await user.click(preview);
+ await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ const saved=api.post.mock.calls[0][1].body.settings;
+ expect(saved).toMatchObject({workflowRef:"ao.implementation@1",autoMerge:consent});
+ expect(saved.workflowSnapshot).toBeUndefined();
+});
+
 it.each(["implementation","planning","pr_review"] as const)("creates a %s queue draft with eligible settings",async type=>{
  const catalogue = type === "pr_review" ? ["implementation","planning","pr_review"] : ["implementation","planning"];
  const previous=api.get.getMockImplementation();

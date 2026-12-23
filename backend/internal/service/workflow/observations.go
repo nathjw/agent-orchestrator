@@ -147,7 +147,7 @@ func (a *Implementation) Candidates(ctx context.Context, v View, source string) 
 		} else {
 			o.add(flow.DeliveryEvidence(v.State.Subjects, delivery)...)
 		}
-		if err == nil && item.ID != "" && item.Phase == "running" && !delivery.Assignment.OK() && len(v.State.Pending) == 0 && len(v.State.Failures) == 0 {
+		if err == nil && item.ID != "" && item.Phase == "running" && !delivery.Assignment.OK() && !pendingWork(v.State) && len(v.State.Failures) == 0 {
 			progress, err := runtime.Progress(ctx, item)
 			if err != nil {
 				failures = append(failures, err)
@@ -185,6 +185,10 @@ func (a *Implementation) Deliver(ctx context.Context, itemID, key string) error 
 	if err != nil {
 		return err
 	}
+	seq, err := db.LatestSeq(ctx)
+	if err != nil {
+		return err
+	}
 	delivery, err := a.Merge.Runtime.Delivery(ctx, item)
 	if err != nil {
 		return err
@@ -210,6 +214,9 @@ func (a *Implementation) Deliver(ctx context.Context, itemID, key string) error 
 		now := time.UnixMilli(a.Coordinator.now()).UTC()
 		item.State, item.Phase, item.Outcome = "completed", "completed", "completed"
 		item.CompletedAt, item.UpdatedAt, item.Error = &now, now, ""
+		if item.Settings.WorkflowRef != "" {
+			return db.DeliverLiveOffer(ctx, item, key, seq)
+		}
 		return db.DeliverWorkflowOffer(ctx, item, key)
 	}
 	return ErrStale

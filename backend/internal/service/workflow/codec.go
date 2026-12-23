@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/gob"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -93,21 +92,7 @@ func plan(ctx context.Context, q *gen.Queries, digest string) (flow.Plan, error)
 	if err != nil {
 		return flow.Plan{}, err
 	}
-	var snap flow.Snapshot
-	if err = json.Unmarshal([]byte(raw), &snap); err != nil {
-		return flow.Plan{}, err
-	}
-	if snap.Version != flow.ReducerVersion {
-		return flow.Plan{}, fmt.Errorf("unsupported workflow reducer %d", snap.Version)
-	}
-	p, err := flow.Compile(snap.Root, snap.Sources, snap.Registry)
-	if err != nil {
-		return p, err
-	}
-	if p.Digest() != digest {
-		return flow.Plan{}, errors.New("workflow digest mismatch")
-	}
-	return p, nil
+	return flow.Recompile(raw, digest)
 }
 
 // Pin is supplied by the trusted artifact reader. The store validates the

@@ -37,6 +37,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -1052,6 +1053,12 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
 	defer m.DispatchGate.Leave()
+	if err := cfg.TaskType.ValidateWorkflow(cfg.WorkflowRef); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
+	if cfg.WorkflowRef != "" && (cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || cfg.CoordinationRequestID != "") {
+		return domain.SessionRecord{}, 0, 0, domain.ErrTaskTypeIneligible
+	}
 	if err := cfg.TaskType.ValidateCreation(); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -1311,6 +1318,42 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		}
 	}
 
+	if cfg.WorkflowRef != "" {
+		writer, ok := m.store.(interface {
+			ProvisionWorkflow(context.Context, domain.SessionID, string, bool) error
+		})
+		if !ok {
+			return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+		}
+		if cfg.WorkflowLaunch.Item == "" {
+			effective := agentConfig
+			if mode == domain.SessionModeChat {
+				effective = cfg.AgentConfig
+			}
+			saved := cfg.WorkflowLaunch
+			cfg.WorkflowLaunch, err = flow.ResolveImplementation(cfg.WorkflowRef, string(cfg.Harness), effective.Model, effective.Effort, string(effective.Permissions), false, cfg.AutoMergeEnabled)
+			cfg.WorkflowLaunch.RequestID, cfg.WorkflowLaunch.Brief = saved.RequestID, saved.Brief
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, err
+			}
+		}
+		for i, file := range cfg.Attachments {
+			cfg.WorkflowLaunch.Files = append(cfg.WorkflowLaunch.Files, domain.WorkflowInput{Path: attachmentsDir + "/" + spawnAttachmentName(i, file), Content: file.Data})
+		}
+		var brief string
+		hasFiles := len(initialAttachmentRefs) > 0
+		deferInput = &brief
+		defer func() {
+			if resultErr == nil && result.ID != "" && deferInput != nil {
+				assign := cfg.Fork == nil && (strings.TrimSpace(cfg.Prompt) != "" || cfg.IssueID != "" || hasFiles)
+				if cfg.WorkflowLaunch.RequestID != "" {
+					brief = cfg.WorkflowLaunch.Brief
+					assign = true
+				}
+				resultErr = writer.ProvisionWorkflow(context.WithoutCancel(ctx), result.ID, brief, assign)
+			}
+		}()
+	}
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 
 	var prep *taskPreparation
@@ -1335,6 +1378,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			var fresh bool
 			rec, fresh, err = m.store.CreateClientRequestSession(ctx, seed)
 			if err == nil && !fresh {
+				deferInput = nil
 				replay, replayErr := replayClientRequest(rec, cfg.ClientRequestHash)
 				return replay, 0, 0, replayErr
 			}
@@ -6384,6 +6428,8 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		UseMemories:          cfg.UseMemories,
 		InitialReviewPR:      cfg.InitialReviewPR,
 		InitialReviewPublish: cfg.Review != nil && cfg.Review.Publish,
+		WorkflowRef:          cfg.WorkflowRef,
+		WorkflowLaunch:       cfg.WorkflowLaunch,
 		TaskType:             cfg.TaskType.WithDefault(),
 		TerminateOnPRMerge:   cfg.TaskParentID == "" && cfg.TaskType == domain.TaskPRReview,
 		AutoMergeEnabled:     cfg.AutoMergeEnabled,
