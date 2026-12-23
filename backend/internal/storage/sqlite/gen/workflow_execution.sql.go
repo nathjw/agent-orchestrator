@@ -619,6 +619,32 @@ func (q *Queries) RecordWorkflowQueueBlock(ctx context.Context, arg RecordWorkfl
 	return result.RowsAffected()
 }
 
+const recordWorkflowReader = `-- name: RecordWorkflowReader :exec
+UPDATE workflow_reader_receipts SET reply=?,input_tokens=?,output_tokens=?,cost_usd=?
+WHERE effect_key=? AND binding=?
+`
+
+type RecordWorkflowReaderParams struct {
+	Reply        []byte
+	InputTokens  sql.NullInt64
+	OutputTokens sql.NullInt64
+	CostUsd      sql.NullFloat64
+	EffectKey    string
+	Binding      string
+}
+
+func (q *Queries) RecordWorkflowReader(ctx context.Context, arg RecordWorkflowReaderParams) error {
+	_, err := q.db.ExecContext(ctx, recordWorkflowReader,
+		arg.Reply,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CostUsd,
+		arg.EffectKey,
+		arg.Binding,
+	)
+	return err
+}
+
 const recordWorkflowStep = `-- name: RecordWorkflowStep :exec
 INSERT INTO workflow_history(run_id,revision,source,recorded,policy,evidence,transitions,waits) VALUES(?,?,?,?,?,?,?,?)
 `
@@ -646,6 +672,33 @@ func (q *Queries) RecordWorkflowStep(ctx context.Context, arg RecordWorkflowStep
 		arg.Waits,
 	)
 	return err
+}
+
+const recoverableWorkflowReader = `-- name: RecoverableWorkflowReader :one
+SELECT c.run_id,c.effect_key,r.snapshot
+FROM workflow_runs r JOIN workflow_commands c ON r.id=c.run_id
+JOIN workflow_reader_receipts a ON c.effect_key=a.effect_key
+WHERE r.root=? AND r.executor='engine' AND a.reply IS NOT NULL
+ AND c.status IN ('claimed','checking','inspection') AND c.expires<=?
+ORDER BY r.epoch,c.revision LIMIT 1
+`
+
+type RecoverableWorkflowReaderParams struct {
+	Root    string
+	Expires int64
+}
+
+type RecoverableWorkflowReaderRow struct {
+	RunID     string
+	EffectKey string
+	Snapshot  string
+}
+
+func (q *Queries) RecoverableWorkflowReader(ctx context.Context, arg RecoverableWorkflowReaderParams) (RecoverableWorkflowReaderRow, error) {
+	row := q.db.QueryRowContext(ctx, recoverableWorkflowReader, arg.Root, arg.Expires)
+	var i RecoverableWorkflowReaderRow
+	err := row.Scan(&i.RunID, &i.EffectKey, &i.Snapshot)
+	return i, err
 }
 
 const releaseWorkflowCycle = `-- name: ReleaseWorkflowCycle :execrows
@@ -787,6 +840,33 @@ func (q *Queries) ReserveWorkflowCommand(ctx context.Context, arg ReserveWorkflo
 		arg.Status,
 	)
 	return err
+}
+
+const reserveWorkflowReader = `-- name: ReserveWorkflowReader :execrows
+INSERT INTO workflow_reader_receipts(effect_key,binding,pass,harness,model)
+VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING
+`
+
+type ReserveWorkflowReaderParams struct {
+	EffectKey string
+	Binding   string
+	Pass      string
+	Harness   string
+	Model     string
+}
+
+func (q *Queries) ReserveWorkflowReader(ctx context.Context, arg ReserveWorkflowReaderParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reserveWorkflowReader,
+		arg.EffectKey,
+		arg.Binding,
+		arg.Pass,
+		arg.Harness,
+		arg.Model,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const resetPlanningOwner = `-- name: ResetPlanningOwner :exec
@@ -1386,6 +1466,27 @@ func (q *Queries) WorkflowQueueBlocked(ctx context.Context, arg WorkflowQueueBlo
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const workflowReader = `-- name: WorkflowReader :one
+SELECT effect_key, binding, pass, harness, model, reply, input_tokens, output_tokens, cost_usd FROM workflow_reader_receipts WHERE effect_key=?
+`
+
+func (q *Queries) WorkflowReader(ctx context.Context, effectKey string) (WorkflowReaderReceipt, error) {
+	row := q.db.QueryRowContext(ctx, workflowReader, effectKey)
+	var i WorkflowReaderReceipt
+	err := row.Scan(
+		&i.EffectKey,
+		&i.Binding,
+		&i.Pass,
+		&i.Harness,
+		&i.Model,
+		&i.Reply,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CostUsd,
+	)
+	return i, err
 }
 
 const workflowSignals = `-- name: WorkflowSignals :many

@@ -643,8 +643,8 @@ export function WorkflowEditor({
 							)}
 							{!!preview.readers?.length && (
 								<p>
-									Fresh readers use only the listed inputs. Configure inference limits on the host. Reader costs
-									are not metered here.
+									Fresh readers use only the listed inputs. Reported USD counts toward task and group limits
+									when enabled for the harness.
 								</p>
 							)}
 							<p>

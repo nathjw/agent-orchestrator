@@ -268,6 +268,11 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		if r.Root != string(claim.Root) {
 			return ErrStale
 		}
+		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown {
+			if err := verifyReaderResult(ctx, q, r, cmd, claim, result); err != nil {
+				return err
+			}
+		}
 		if result.confirm != nil {
 			confirmed, err := result.confirm(ctx, q)
 			if err != nil {

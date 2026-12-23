@@ -185,11 +185,19 @@ func systemPrompt(r flow.Role, e flow.Effect) string {
 	return r.Instructions + "\n" + e.Prompt + "\n" + shape
 }
 
-// The HTTP exchange is owned by the claimed effect. Attribution comes from
-// that exchange, never an ID echoed by the model. No redirects or proxy.
-func (a *Implementation) read(ctx context.Context, e flow.Effect) Result {
+func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result {
+	e := c.Effect
 	r := a.Plan.Role(e.Name)
-	port, err := readerPort(r)
+	limit := 5 * time.Minute
+	if e.Deadline != 0 {
+		limit = min(limit, time.Duration(e.Deadline-a.Coordinator.now())*time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	profile, err := workflowprofile.Resolve(ctx, r)
+	if err == nil && profile.ID != r.Profile {
+		err = ErrStale
+	}
 	if err != nil {
 		return Result{Failure: err.Error()}
 	}
@@ -201,7 +209,47 @@ func (a *Implementation) read(ctx context.Context, e flow.Effect) Result {
 	if err != nil || len(inputs) > maxContext {
 		return Result{Failure: "reader context exceeds limit"}
 	}
-	body := flow.Record{"model": r.Model, "stream": false, "response_format": flow.Record{"type": "json_object"}, "messages": []flow.Record{{"role": "system", "content": systemPrompt(r, e)}, {"role": "user", "content": string(inputs)}}}
+	if err = a.reserveReader(ctx, c, pass); err != nil {
+		return Result{Unknown: true, Failure: "reader dispatch reservation unavailable"}
+	}
+	// The request can outlive a scheduler slice. Revoke in-flight work on a
+	// durable cancellation, hold or retired subject as well as host shutdown.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, err := a.check(ctx, c); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	system := systemPrompt(r, e)
+	if profile.Claude != nil {
+		out, err := profile.Claude.Complete(ctx, system, inputs)
+		if err != nil {
+			return Result{Unknown: true, Failure: "Claude Code acknowledgement unavailable"}
+		}
+		reply := readerReply{Payload: out.Content}
+		if out.Invalid {
+			reply.Failure = "Claude Code did not complete with the pinned model"
+		}
+		return a.acceptReader(ctx, e, pass, reply, readerUsage{Input: out.Input, Output: out.Output, USD: out.USD})
+	}
+	return a.loopback(ctx, e, pass, profile.Port, system, inputs)
+}
+
+func (a *Implementation) loopback(ctx context.Context, e flow.Effect, pass, port, system string, inputs []byte) Result {
+	r := a.Plan.Role(e.Name)
+	body := flow.Record{"model": r.Model, "stream": false, "response_format": flow.Record{"type": "json_object"}, "messages": []flow.Record{{"role": "system", "content": system}, {"role": "user", "content": string(inputs)}}}
 	if r.Effort != "default" {
 		body["reasoning_effort"] = r.Effort
 	}
@@ -218,10 +266,13 @@ func (a *Implementation) read(ctx context.Context, e flow.Effect) Result {
 		return Result{Unknown: true, Failure: "reader acknowledgement unavailable"}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return Result{Failure: fmt.Sprintf("reader returned HTTP %d", resp.StatusCode)}
-	}
 	var reply struct {
+		Model string
+		Usage struct {
+			Input  *int64   `json:"prompt_tokens"`
+			Output *int64   `json:"completion_tokens"`
+			USD    *float64 `json:"cost_usd"`
+		}
 		Choices []struct {
 			Message struct{ Content string }
 			Finish  string `json:"finish_reason"`
@@ -232,10 +283,35 @@ func (a *Implementation) read(ctx context.Context, e flow.Effect) Result {
 		// Headers alone do not establish that another paid attempt is safe.
 		return Result{Unknown: true, Failure: "reader response interrupted"}
 	}
-	if len(b) > 1<<20 || json.Unmarshal(b, &reply) != nil || len(reply.Choices) != 1 || reply.Choices[0].Finish != "stop" {
-		return Result{Failure: "expected one completed structured reply", NotAccepted: true}
+	var usage readerUsage
+	complete := len(b) <= 1<<20 && json.Unmarshal(b, &reply) == nil
+	if complete {
+		usage = readerUsage{Input: reply.Usage.Input, Output: reply.Usage.Output, USD: reply.Usage.USD}
 	}
-	return submission(a.Run, e, r, reply.Choices[0].Message.Content)
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout {
+		return a.acceptReader(ctx, e, pass, readerReply{Failure: fmt.Sprintf("reader returned HTTP %d", resp.StatusCode)}, usage)
+	}
+	if resp.StatusCode != 200 || !complete || len(reply.Choices) != 1 || reply.Choices[0].Finish == "" {
+		// No completed choice. Account for any independent usage evidence
+		// without authorising another paid attempt.
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := a.recordReader(save, e, pass, nil, usage); err != nil {
+			return Result{Unknown: true, Failure: "reader usage could not be verified"}
+		}
+		return Result{Unknown: true, Failure: "reader completion unconfirmed"}
+	}
+	var out readerReply
+	switch {
+	case r.Model != "default" && reply.Model != "" && reply.Model != r.Model:
+		out.Failure = "loopback returned a different model"
+	case reply.Choices[0].Finish != "stop":
+		out.Failure = "expected one completed structured reply"
+		out.Retryable = true
+	default:
+		out.Payload = reply.Choices[0].Message.Content
+	}
+	return a.acceptReader(ctx, e, pass, out, usage)
 }
 
 func submission(run Run, e flow.Effect, r flow.Role, payload string) Result {

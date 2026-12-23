@@ -177,16 +177,17 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 			panel.Roles = append(panel.Roles, reader.Role)
 		}
 	}
-	panel.Read = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
-		out := a.read(ctx, e)
+	receipt := func(pass string, e flow.Effect, out Result) (ReaderReceipt, error) {
 		if out.Failure != "" {
 			return ReaderReceipt{}, &readerFailure{out}
 		}
 		return ReaderReceipt{Key: e.Key, Pass: pass, Role: e.Name, Attempt: e.Attempt, Report: out.Value.(flow.Record)}, nil
 	}
-	// A lost inference exchange does not prove non-acceptance.
-	panel.LookupReader = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
-		return ReaderReceipt{}, errors.New("reader receipt unavailable")
+	panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
+		return receipt(pass, c.Effect, a.read(ctx, c, pass))
+	}
+	panel.LookupReader = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+		return receipt(pass, e, a.lookupReader(ctx, e, pass))
 	}
 	if !panel.valid(a.Plan) {
 		return errors.New("match the enabled primary and supporting reviewer settings to the pinned panel order")

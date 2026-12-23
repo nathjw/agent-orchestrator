@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflowprofile"
 	"github.com/google/uuid"
 )
 
@@ -113,7 +115,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 		}
 		if err == nil {
 			for _, preset := range p.Readers() {
-				if _, err = readerPort(p.Role(preset.Role)); err != nil {
+				if _, err = workflowprofile.Resolve(ctx, p.Role(preset.Role)); err != nil {
 					break
 				}
 			}
@@ -274,6 +276,28 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		return nil
 	}
 	defer h.Merge.DispatchGate.Leave()
+	// Settle a confirmed exchange even when today's profile or a spend
+	// hold prevents launch. An uncertain sibling cannot hide this evidence.
+	if o.Executor == "engine" && o.Provisioned {
+		root := domain.SessionID(o.Root)
+		accepted, err := h.Store.RecoverableWorkflowReader(ctx, root, h.now())
+		if err == nil {
+			if _, busy := h.readers.Load(accepted.EffectKey); !busy {
+				raw, err := h.Store.WorkflowGraph(ctx, accepted.Snapshot)
+				if err != nil {
+					return err
+				}
+				p, err := flow.Recompile(raw, accepted.Snapshot)
+				if err != nil {
+					return err
+				}
+				id := Run{Root: root, ID: accepted.RunID}
+				return h.Reconcile(ctx, id, accepted.EffectKey, &Implementation{Coordinator: h.Coordinator, Run: id, Plan: p})
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	a, err := h.receiver(ctx, o)
 	if err != nil {
 		return err

@@ -11000,6 +11000,13 @@ export interface components {
             readers?: components["schemas"]["WorkflowPreset"][];
             width: number;
         };
+        WorkflowReaderUsage: {
+            costUSD?: null | number;
+            harness: string;
+            inputTokens?: null | number;
+            model: string;
+            outputTokens?: null | number;
+        };
         WorkflowStepView: {
             attempt: number;
             choices?: string[];
@@ -11013,6 +11020,7 @@ export interface components {
             revision: number;
             status: string;
             target?: string;
+            usage?: components["schemas"]["WorkflowReaderUsage"];
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;

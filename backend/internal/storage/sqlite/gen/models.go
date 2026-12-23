@@ -1449,6 +1449,18 @@ type WorkflowQueueBlock struct {
 	Revision  int64
 }
 
+type WorkflowReaderReceipt struct {
+	EffectKey    string
+	Binding      string
+	Pass         string
+	Harness      string
+	Model        string
+	Reply        []byte
+	InputTokens  sql.NullInt64
+	OutputTokens sql.NullInt64
+	CostUsd      sql.NullFloat64
+}
+
 type WorkflowRun struct {
 	ID           string
 	Root         string

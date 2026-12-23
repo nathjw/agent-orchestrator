@@ -31459,6 +31459,28 @@ components:
       - width
       - reactive
       type: object
+    WorkflowReaderUsage:
+      properties:
+        costUSD:
+          type:
+          - "null"
+          - number
+        harness:
+          type: string
+        inputTokens:
+          type:
+          - "null"
+          - integer
+        model:
+          type: string
+        outputTokens:
+          type:
+          - "null"
+          - integer
+      required:
+      - harness
+      - model
+      type: object
     WorkflowStepView:
       properties:
         attempt:
@@ -31488,6 +31510,8 @@ components:
           type: string
         target:
           type: string
+        usage:
+          $ref: '#/components/schemas/WorkflowReaderUsage'
       required:
       - path
       - name

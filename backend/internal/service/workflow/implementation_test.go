@@ -99,7 +99,7 @@ func TestImplementationPanel(t *testing.T) {
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
-		"wrong attempt", "roster changed", "slow reader", "reader restart",
+		"wrong attempt", "roster changed", "slow reader", "reader restart", "durable reader restart",
 		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
@@ -125,7 +125,8 @@ func TestImplementationPanel(t *testing.T) {
 				Materials: func(context.Context, string, flow.Check) (Materials, error) {
 					return Materials{URL: pr.URL, SHA: "A", Diff: diff, Source: "source-A"}, nil
 				},
-				Read: func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+				Read: func(_ context.Context, pass string, c Claim) (ReaderReceipt, error) {
+					e := c.Effect
 					if scenario == "reader exhausted" && e.Name == "security-reviewer" && rejected < 2 {
 						rejected++
 						return ReaderReceipt{}, &readerFailure{submission(h.id, e, a.Plan.Role(e.Name), `{"approved":true}`)}
@@ -177,6 +178,9 @@ func TestImplementationPanel(t *testing.T) {
 			for _, role := range panel.Roles {
 				v := reg.Roles[role]
 				v.Harness = string(domain.ReviewerClaudeCode)
+				if scenario == "durable reader restart" {
+					v.Profile = "test-profile"
+				}
 				reg.Roles[role] = v
 			}
 			h.launch.Plan = panelPlan(t, reg)
@@ -318,7 +322,7 @@ func TestImplementationPanel(t *testing.T) {
 					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 					h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
 				}
-				if scenario == "reader restart" && i == 3 {
+				if (scenario == "reader restart" || scenario == "durable reader restart") && i == 3 {
 					claim := pending[k]
 					r := a.Execute(h.ctx, claim)
 					pass := core.WorkflowPrefix
@@ -328,10 +332,25 @@ func TestImplementationPanel(t *testing.T) {
 						}
 					}
 					recovered = ReaderReceipt{Key: claim.Effect.Key, Pass: pass, Role: claim.Effect.Name, Attempt: claim.Effect.Attempt, Report: r.Value.(flow.Record)}
+					if scenario == "durable reader restart" {
+						must(t, a.reserveReader(h.ctx, claim, pass))
+						payload, err := json.Marshal(r.Value)
+						must(t, err)
+						if out := a.acceptReader(h.ctx, claim.Effect, pass, readerReply{Payload: string(payload)}, readerUsage{}); out.Failure != "" {
+							t.Fatal(out)
+						}
+						if !a.lookupReader(h.ctx, claim.Effect, pass+"other").Unknown {
+							t.Fatal("accepted wrong pass")
+						}
+						panel.LookupReader = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
+							t.Fatal("lost durable result")
+							return ReaderReceipt{}, nil
+						}
+					}
 					h.restart()
 					h.now = h.now.Add(lease + time.Second)
 					a = bindPanel(h, panel)
-					panel.Read = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
+					panel.Read = func(context.Context, string, Claim) (ReaderReceipt, error) {
 						t.Fatal("reader replayed")
 						return ReaderReceipt{}, nil
 					}
@@ -1294,11 +1313,12 @@ func checkMixedReaderFailures(h *harness, a *Implementation, pending []Claim) {
 	read := a.Panel.Read
 	var recovered ReaderReceipt
 	reads, lookups := 0, 0
-	a.Panel.Read = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+	a.Panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
+		e := c.Effect
 		reads++
 		if e.Key == lost.Effect.Key {
 			var err error
-			recovered, err = read(ctx, pass, e)
+			recovered, err = read(ctx, pass, c)
 			must(t, err)
 			return ReaderReceipt{}, &readerFailure{Result{Unknown: true, Failure: "response interrupted"}}
 		}

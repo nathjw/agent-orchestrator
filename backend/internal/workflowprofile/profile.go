@@ -2,17 +2,18 @@
 package workflowprofile
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-// Only a stateless inference endpoint is supported. No native chat process,
-// tool loop, working directory, transcript or daemon credentials are attached.
+// ReaderPort preserves the original loopback binding for saved snapshots.
 func ReaderPort(role flow.Role) (string, error) {
 	port := os.Getenv("AO_WORKFLOW_" + strings.ToUpper(strings.ReplaceAll(role.Harness, "-", "_")) + "_PORT")
 	n, err := strconv.Atoi(port)
@@ -25,15 +26,59 @@ func ReaderPort(role flow.Role) (string, error) {
 	return strconv.Itoa(n), nil
 }
 
-func Bind(plan flow.Plan) (flow.Plan, error) {
+type Reader struct {
+	ID, Port string
+	Claude   *claudecode.Fresh
+}
+
+func Resolve(ctx context.Context, r flow.Role) (Reader, error) {
+	if r.Session != "fresh" || r.Context != "selected" || !r.Isolated || r.Tools != "read-only" {
+		return Reader{}, fmt.Errorf("unsupported fresh reader permission ceiling for %s", r.Harness)
+	}
+	if r.Harness == string(domain.HarnessClaudeCode) && os.Getenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE") != "" {
+		if os.Getenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE") != "1" || os.Getenv("AO_WORKFLOW_CLAUDE_CODE_PORT") != "" {
+			return Reader{}, fmt.Errorf("choose exactly one Claude reader profile, native=1 or loopback port")
+		}
+		native, identity, err := claudecode.ResolveFresh(ctx, r.Model, r.Effort)
+		if err != nil {
+			return Reader{}, err
+		}
+		id := flow.Identity("claude-bare-v1", identity, r.Harness, r.Model, r.Effort, "selected/no-tools")
+		if r.Profile != "" && r.Profile != id {
+			return Reader{}, fmt.Errorf("Claude reader profile changed, restore the pinned binary, account and model")
+		}
+		return Reader{ID: id, Claude: native}, nil
+	}
+	port, err := ReaderPort(r)
+	if err != nil {
+		return Reader{}, err
+	}
+	return Reader{ID: flow.Identity(r.Harness, port), Port: port}, nil
+}
+
+// Preview is advisory. Launch, restore and dispatch resolve independently.
+func Preview(ctx context.Context, v *flow.Preview) {
+	for _, p := range v.Readers {
+		r, err := Resolve(ctx, flow.Role{Harness: p.Harness, Model: p.Model, Effort: p.Effort, Session: "fresh", Context: "selected", Isolated: true, Tools: "read-only"})
+		status := "Loopback · operator isolation and billing"
+		if err != nil {
+			status = "Unavailable · " + err.Error()
+		} else if r.Claude != nil {
+			status = "Claude Code · API key · tools off · reported usage"
+		}
+		v.Bindings = append(v.Bindings, p.Role+" · "+status)
+	}
+}
+
+func Bind(ctx context.Context, plan flow.Plan) (flow.Plan, error) {
 	profiles := map[string]string{}
 	for _, preset := range plan.Readers() {
 		r := plan.Role(preset.Role)
-		port, err := ReaderPort(r)
+		reader, err := Resolve(ctx, r)
 		if err != nil {
 			return flow.Plan{}, err
 		}
-		profiles[preset.Role] = flow.Identity(r.Harness, port)
+		profiles[preset.Role] = reader.ID
 	}
 	principal := ""
 	if route, _ := plan.ImplementationRoute(); route == "ao.reviewTarget" {

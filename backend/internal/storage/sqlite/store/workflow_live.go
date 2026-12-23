@@ -268,3 +268,7 @@ func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any,
 	}
 	return refs, nil
 }
+
+func (s *Store) RecoverableWorkflowReader(ctx context.Context, root domain.SessionID, now int64) (gen.RecoverableWorkflowReaderRow, error) {
+	return s.qr.RecoverableWorkflowReader(ctx, gen.RecoverableWorkflowReaderParams{Root: string(root), Expires: now})
+}
