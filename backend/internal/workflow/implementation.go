@@ -47,25 +47,11 @@ func (p Plan) ReviewRoute(roles []string) (string, error) {
 				}
 				route = h.event
 			case "ao.reviewTarget":
-				if len(h.steps) != 3 || h.steps[0].name != "ao.reserveReview" || h.steps[1].kind != "call" || h.steps[2].name != "ao.submitReview" {
-					return fmt.Errorf("incomplete callable review route")
+				if err := reviewEffects(h.steps); err != nil {
+					return err
 				}
-				if roles != nil {
-					steps := h.steps[1].child.steps
-					if len(steps) == 0 || steps[0].kind != "parallel" || len(steps[0].body) != len(roles) {
-						return fmt.Errorf("incompatible review roster")
-					}
-					for i, n := range steps[0].body {
-						if n.kind != "agent" || n.session != "fresh" || n.name != roles[i] {
-							return fmt.Errorf("unexpected reviewer %d", i)
-						}
-					}
-				}
-				pass := h.steps[0].id
-				for _, k := range []string{"head", "diff", "source"} {
-					if e := h.steps[1].inputs[k]; e == nil || !slices.Equal(e.path, []string{pass, k}) {
-						return fmt.Errorf("review panel requires reserved %s", k)
-					}
+				if roles != nil && !slices.Equal(roles, p.panel) {
+					return fmt.Errorf("incompatible review roster")
 				}
 				route = h.event
 			}
@@ -85,6 +71,26 @@ func (p Plan) ReviewRoute(roles []string) (string, error) {
 		return "", fmt.Errorf("missing review route")
 	}
 	return route, nil
+}
+
+// Pure preparation cannot reserve, vote or publish. The remaining effects
+// must form one pass, one panel invocation and one guarded submission.
+func reviewEffects(steps []*node) error {
+	var effects []*node
+	for _, step := range steps {
+		if step.kind != "transform" {
+			effects = append(effects, step)
+		}
+	}
+	if len(effects) != 3 || effects[0].kind != "action" || effects[0].name != "ao.reserveReview" || effects[1].kind != "call" || effects[2].kind != "action" || effects[2].name != "ao.submitReview" {
+		return fmt.Errorf("expected reserveReview, a panel call and submitReview")
+	}
+	for _, k := range []string{"head", "diff", "source"} {
+		if e := effects[1].inputs[k]; e == nil || !slices.Equal(e.path, []string{effects[0].id, k}) {
+			return fmt.Errorf("review panel requires reserved %s", k)
+		}
+	}
+	return nil
 }
 
 var contracts = sync.OnceValue(ImplementationRegistry)
@@ -187,7 +193,7 @@ func VerifyPanel(reports []any, aggregate Record) error {
 		if err := checked(s.resolve("review", "ReviewResult", 0), "review", v); err != nil {
 			return err
 		}
-		if err := validateModel(Effect{}, Response{Result: v}); err != nil {
+		if err := validateModel(Effect{}, Response{Result: v}, true); err != nil {
 			return err
 		}
 		report := v.(Record)
@@ -204,7 +210,14 @@ func VerifyPanel(reports []any, aggregate Record) error {
 // MatchesReader binds a saved reviewer to its isolated, pinned role.
 func (p Plan) MatchesReader(name string, member domain.TaskReviewer) bool {
 	role := p.snapshot.Registry.Roles[name]
-	return role.Version == 1 && role.Isolated && role.Session == "fresh" && role.Tools == "read-only" && role.Context == "selected" && role.Result == "ReviewResult" && role.Harness == string(member.Harness) && (member.AgentConfig.Model == "" || role.Model == member.AgentConfig.Model) && (member.AgentConfig.Effort == "" || role.Effort == member.AgentConfig.Effort)
+	if role.Version != 1 || !role.Isolated || role.Session != "fresh" || role.Tools != "read-only" || role.Context != "selected" || role.Result != "ReviewResult" || role.Harness != string(member.Harness) {
+		return false
+	}
+	model, effort := member.AgentConfig.Model, member.AgentConfig.Effort
+	if role.Owner != "" {
+		return role.Model == cmp.Or(model, "default") && role.Effort == cmp.Or(effort, "default")
+	}
+	return (model == "" || role.Model == model) && (effort == "" || role.Effort == effort)
 }
 
 // Parent order is a scheduling hint only. Provider stack membership and
@@ -234,4 +247,78 @@ func rankTargets(prs []domain.PRFacts, targets []Target) {
 			b.name = parent
 		}
 	}
+}
+
+// PanelRoles excludes readers elsewhere in the graph, even those with a
+// structurally identical result. Membership comes from one mandatory join.
+func (p Plan) PanelRoles() []string { return slices.Clone(p.panel) }
+
+func (b block) checkPanel(path string, call *node, m Record) {
+	var readers []string
+	aliases := map[string]bindings{}
+	custom := false
+	expected := b.contracts.resolve(path, "ReviewResult", 0)
+	for _, step := range call.child.steps {
+		switch step.kind {
+		case "transform":
+			aliases[step.id] = step.inputs
+			continue
+		case "end":
+			continue
+		case "parallel":
+			if len(readers) > 0 {
+				b.fail(path, "expected one mandatory review group")
+			}
+		default:
+			b.fail(path, "use pure transforms around the mandatory review group")
+		}
+		for _, branch := range step.body {
+			role := b.Registry.Roles[branch.name]
+			if branch.kind != "agent" || branch.session != "fresh" || role.Result != "ReviewResult" || !expected.same(branch.result) || slices.Contains(readers, branch.name) {
+				b.fail(path, "each panel branch needs a distinct fresh reviewer returning the validated ReviewResult")
+			}
+			readers = append(readers, branch.name)
+			custom = custom || role.Owner != ""
+			for _, key := range []string{"head", "diff"} {
+				if branch.inputs[key] == nil {
+					b.fail(path, branch.name+" requires "+key)
+				}
+			}
+			// Match the same evidence ports as preset reviewers. A custom role
+			// cannot smuggle additional context under a different port name.
+			for _, key := range keys(branch.inputs) {
+				source := map[string]string{"head": "head", "diff": "diff", "source": "source", "brief": "prompt", "files": "files", "spec": "spec"}[key]
+				origin := branch.inputs[key].path
+				// Trace only identity projections through earlier pure transforms.
+				for len(origin) == 2 && aliases[origin[0]] != nil {
+					e := aliases[origin[0]][origin[1]]
+					if e == nil {
+						break
+					}
+					origin = e.path
+				}
+				if source == "" || !slices.Equal(origin, []string{"in", source}) {
+					b.fail(path, branch.name+" requires direct panel evidence for "+key)
+				}
+			}
+		}
+	}
+	if len(readers) == 0 {
+		b.fail(path, "missing mandatory review group")
+	}
+	if v, ok := m["roster"]; ok || custom {
+		if !ok || !slices.Equal(b.names(path+".roster", v), readers) {
+			b.fail(path+".roster", "list the reviewers in declared order: "+strings.Join(readers, ", "))
+		}
+	}
+	for _, key := range []string{"prompt", "files", "spec"} {
+		source := key
+		if key == "spec" {
+			source = "plan"
+		}
+		if e := call.inputs[key]; e != nil && !slices.Equal(e.path, []string{"in", source}) {
+			b.fail(path+".with."+key, "expected $in."+source)
+		}
+	}
+	b.panel = readers
 }

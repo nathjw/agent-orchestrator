@@ -209,7 +209,7 @@ declared references. The trusted local executable receives the API key.
 The isolation boundary is Claude Code's tool-free interface on a trusted
 host. It does not sandbox a malicious replacement executable. AO checks
 the result envelope's session and model and validates one bounded JSON
-payload against the existing role contract.
+payload against the pinned role contract. See [custom roles](../../../../docs/workflow-roles.md) for typed inputs, results and panel rosters.
 
 ### Existing loopback bindings
 

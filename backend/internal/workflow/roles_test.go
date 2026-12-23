@@ -1,0 +1,97 @@
+package workflow
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+const architect = "team.architecture@1"
+const assessments = "team.assessments@1"
+
+func TestFreshRoleContracts(t *testing.T) {
+	docs := []Definition{{Ref: architect, Source: fixture(t, "architecture"), Published: true}, {Ref: assessments, Source: fixture(t, "assessments"), Published: true}}
+	v, err := InspectDefinition(docs[1], docs, "")
+	if err != nil || v.Definition.TaskType != "planning" || len(v.ReaderContracts) != 2 || v.ReaderContracts[0].Inputs["documents"] != "Artifact[]" || !strings.Contains(v.ReaderContracts[0].Output, "$value.verdict") {
+		t.Fatal(err, v)
+	}
+	for _, queued := range []bool{false, true} {
+		launch, err := (Selection{Ref: assessments, Task: domain.TaskPlanning, Harness: "codex", Queued: queued}).Resolve(docs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := PinnedImplementation(launch.Graph, launch.Snapshot, assessments, queued, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err = p.WithProfiles(map[string]string{"architect": "pinned"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := Recompile(p.Snapshot(), p.Digest())
+		if err != nil || after.Role("architect").Profile != "pinned" || after.Role("architect").Owner != architect || after.Role("architect").OutputContract() != v.ReaderContracts[0].Output {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ from, to, path string }{
+		{"harness: deepseek-harness", "harness: unknown", "roles.architect.harness"},
+		{"model: default", "model: ''", "roles.architect.model"},
+		{"effort: default", "effort: default\n    tools: all", "roles.architect"},
+		{"source: Artifact", "source: Decision", "roles.architect.returns"},
+		{"source: Artifact", "source: Receipt", "roles.architect.returns"},
+		{"documents: $in.files", "documents: $in.prompt", "with.documents"},
+		{"returns: Assessment", "returns: Risk", "steps.0.returns"},
+		{"session: fresh", "session: lead", "steps.0.agent"},
+		{"architect:", "security-reviewer:", "roles.security-reviewer"},
+	} {
+		src := strings.Replace(docs[0].Source, tc.from, tc.to, 1)
+		if _, err := Compile(architect, map[string]string{architect: src}, SimulationRegistry()); err == nil || !strings.Contains(err.Error(), tc.path) {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+	bad := docs[1]
+	bad.Source = strings.Replace(bad.Source, "reports: \"Assessment[]\"", "reports: \"Risk[]\"", 1)
+	if _, err := InspectDefinition(bad, docs, ""); err == nil || !strings.Contains(err.Error(), "with.reports") {
+		t.Fatal(err)
+	}
+}
+
+func TestFreshRoleSubmission(t *testing.T) {
+	r := compileFixture(t, architect, map[string]string{architect: fixture(t, "architecture")}).Role("architect")
+	e := Effect{Inputs: Record{"nested": []any{Record{"file": file}}}}
+	for _, bad := range []string{
+		`{"verdict":"unknown","risks":[]}`,
+		`{"verdict":"revise","risks":[]}`,
+		`{"verdict":"clear","risks":[],"receipt":true}`,
+		`{"verdict":"revise","risks":[{"source":"fake","detail":"unsafe"}]}`,
+		`{"verdict":"revise","risks":[{"source":{"Kind":"Artifact","ID":"file-1"},"detail":"unsafe"}]}`,
+		`{"verdict":"revise","risks":[{"source":"file-1","detail":"unsafe","mitigation":1}]}`,
+	} {
+		d, err := Import(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.BindSubmission(e, d.Fields); err == nil || !strings.Contains(err.Error(), "result") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+func TestLocalRoleCannotBeOverridden(t *testing.T) {
+	child := Definition{Ref: architect, Source: fixture(t, "architecture"), Published: true}
+	parent := Definition{Ref: assessments, Source: fixture(t, "assessments")}
+	parent.Presets = []Preset{{Role: "architect", Harness: "codex", Model: "other", Effort: "high", Instructions: "other"}}
+	if _, err := InspectDefinition(parent, []Definition{child}, ""); err == nil {
+		t.Fatal("caller changed callee profile")
+	}
+	parent.Presets = nil
+	parent.Source = strings.Replace(parent.Source, "reporter:", "architect:", 1)
+	if _, err := InspectDefinition(parent, []Definition{child}, ""); err == nil || !strings.Contains(err.Error(), "roles.architect") {
+		t.Fatal(err)
+	}
+	child.Presets = []Preset{{Role: "architect", Harness: "codex", Model: "other", Effort: "high", Instructions: "other"}}
+	if _, err := InspectDefinition(child, nil, ""); err == nil || !strings.Contains(err.Error(), "roles.architect") {
+		t.Fatal(err)
+	}
+}

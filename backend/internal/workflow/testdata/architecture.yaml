@@ -1,0 +1,30 @@
+apiVersion: ao/v1
+id: team.architecture@1
+types:
+  Risk: {detail: Text, source: Artifact, mitigation: "Text?"}
+  Assessment:
+    verdict: {enum: [clear, revise]}
+    risks: "Risk[]"
+validate:
+  Assessment: {eq: [{eq: [$value.verdict, clear]}, {empty: $value.risks}]}
+roles:
+  architect:
+    harness: deepseek-harness
+    model: default
+    effort: default
+    instructions: Assess architecture and cite supplied files.
+    inputs: {brief: Text, documents: "Artifact[]"}
+    returns: Assessment
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {assessment: Assessment, safe: Bool}
+steps:
+  - id: check
+    agent: architect
+    session: fresh
+    prompt: Identify concrete design risks.
+    with: {brief: $in.prompt, documents: $in.files}
+    returns: Assessment
+  - if: {eq: [$check.verdict, clear]}
+    then:
+      - end: {assessment: $check, safe: true}
+  - end: {assessment: $check, safe: false}

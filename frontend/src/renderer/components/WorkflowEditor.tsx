@@ -13,6 +13,7 @@ type Value = string | number | boolean | Fields | Value[];
 type Options = {
 	calls: string[];
 	roles: string[];
+	localRoles: Fields;
 	ports: Record<string, string>;
 	outputs: Record<string, Fields>;
 	schemas: Fields;
@@ -41,6 +42,13 @@ const templates: Record<string, Value> = {
 	Repeat: { repeat: 3, initial: {}, steps: [], next: {} },
 	Emit: { emit: "ready", value: "$event" },
 	End: { end: {} },
+};
+const expressions = {
+	Equals: { eq: ["", ""] },
+	All: { all: "" },
+	Empty: { empty: "" },
+	Flatten: { flatten: "" },
+	Concat: { concat: ["", ""] },
 };
 const operations = [
 	"agent",
@@ -181,6 +189,9 @@ function Field({
 						</div>
 					);
 				})}
+				{(name === "eq" || name === "concat") && (
+					<Add label="Add expression" items={expressions} onAdd={(v) => change([...value, v])} />
+				)}
 				{steps ? (
 					<Add label="Add step" items={templates} onAdd={(v) => change([...value, v])} />
 				) : (
@@ -234,7 +245,26 @@ function Field({
 								expected:
 									k === "with" ? options.inputs[String(value.agent ?? value.call ?? value.action)] : undefined,
 							}}
-							change={(next) => change({ ...value, [k]: next })}
+							change={(next) => {
+								const role = typeof next === "string" ? options.localRoles[next] : undefined;
+								if (
+									k === "agent" &&
+									typeof next === "string" &&
+									value.session === "fresh" &&
+									isRecord(role) &&
+									isRecord(role.inputs) &&
+									typeof role.returns === "string"
+								) {
+									const prior = isRecord(value.with) ? value.with : {};
+									const ports = Object.fromEntries(
+										Object.keys(role.inputs).map((port) => [
+											port,
+											prior[port] ?? (options.ports["$in." + port] ? "$in." + port : ""),
+										]),
+									);
+									change({ ...value, agent: next, with: ports, returns: role.returns });
+								} else change({ ...value, [k]: next });
+							}}
 						/>
 					</div>
 				))}
@@ -255,11 +285,7 @@ function Field({
 							Number: 1,
 							Boolean: true,
 							Enum: { enum: ["option"] },
-							Equals: { eq: ["", ""] },
-							All: { all: "" },
-							Empty: { empty: "" },
-							Flatten: { flatten: "" },
-							Concat: { concat: ["", ""] },
+							...expressions,
 						}}
 						onAdd={(v) => {
 							if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key)) {
@@ -274,7 +300,7 @@ function Field({
 	}
 	if (typeof value === "boolean")
 		return <input type="checkbox" aria-label={name} checked={value} onChange={(e) => change(e.target.checked)} />;
-	if (name === "prompt" && !String(value).startsWith("$") && value !== "Text")
+	if (name === "instructions" || (name === "prompt" && !String(value).startsWith("$") && value !== "Text"))
 		return (
 			<textarea
 				className={input + " w-full"}
@@ -284,13 +310,15 @@ function Field({
 			/>
 		);
 	const choices =
-		name === "call"
-			? options.calls
-			: name === "agent"
-				? options.roles
-				: ["action", "event", "wait"].includes(name)
-					? options.contracts.filter((c) => c.kind === (name === "wait" ? "event" : name)).map((c) => c.name)
-					: undefined;
+		name === "returns"
+			? ["Artifact", "Text", "Bool", "Int", ...Object.keys(options.schemas)]
+			: name === "call"
+				? options.calls
+				: name === "agent"
+					? options.roles
+					: ["action", "event", "wait"].includes(name)
+						? options.contracts.filter((c) => c.kind === (name === "wait" ? "event" : name)).map((c) => c.name)
+						: undefined;
 	const expected = String(options.expected?.[name] ?? "");
 	return (
 		<>
@@ -349,6 +377,7 @@ export function WorkflowEditor({
 	const [preview, setPreview] = useState<Schema["WorkflowPreview"]>();
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [roleName, setRoleName] = useState("");
 	const [yaml, setYaml] = useState(false);
 	const update = (d: Definition, next = parse(d.document ?? d.source)) => {
 		setDoc(next);
@@ -413,8 +442,13 @@ export function WorkflowEditor({
 		schemas: isRecord(doc?.types) ? doc.types : {},
 		calls: catalogue.definitions.filter((d) => d.published).map((d) => d.ref),
 		roles: ["task.lead", ...catalogue.presets.map((p) => p.role)],
+		localRoles: isRecord(doc?.roles) ? doc.roles : {},
 		ports: { "$ctx.assign": "Bool", "$ctx.source": "Snapshot" },
 	};
+	for (const [name, role] of Object.entries(options.localRoles)) {
+		options.roles.push(name);
+		if (isRecord(role) && isRecord(role.inputs)) options.inputs[name] = role.inputs;
+	}
 	for (const d of catalogue.definitions) {
 		const call = parse(d.document ?? d.source);
 		const outputs = call?.outputs;
@@ -523,11 +557,56 @@ export function WorkflowEditor({
 										onChange={(e) => edit({ ...doc, id: e.target.value })}
 									/>
 								</label>
-								{["inputs", "outputs", "signals", "types", "validate", "steps", "watch"].map((k) => (
+								{["inputs", "outputs", "signals", "types", "validate", "roles", "steps", "watch"].map((k) => (
 									<details key={k} open={k === "steps"}>
 										<summary className="cursor-pointer font-medium">
-											{k === "watch" ? "While running" : k === "steps" ? "Steps" : k}
+											{k === "watch"
+												? "While running"
+												: k === "steps"
+													? "Steps"
+													: k === "roles"
+														? "Custom fresh roles"
+														: k}
 										</summary>
+										{k === "roles" && (
+											<div className="space-y-2 py-2">
+												<p>
+													Define records under types. Use Type[] for lists and Type? for optional fields. Fresh
+													readers receive only bound inputs and have no tools.
+												</p>
+												<input
+													aria-label="Role name"
+													placeholder="Role name"
+													className={input}
+													value={roleName}
+													onChange={(e) => setRoleName(e.target.value)}
+												/>
+												<button
+													className={button}
+													type="button"
+													disabled={!/^[a-zA-Z][\w-]{0,79}$/.test(roleName) || options.roles.includes(roleName)}
+													onClick={() => {
+														edit({
+															...doc,
+															roles: {
+																...options.localRoles,
+																[roleName]: {
+																	harness: "deepseek-harness",
+																	model: "default",
+																	effort: "default",
+																	instructions: "Write a concise assessment.",
+																	inputs: { prompt: "Text", files: "Artifact[]" },
+																	returns: "Artifact",
+																},
+															},
+														});
+														setRoleName("");
+													}}
+												>
+													Add fresh role
+												</button>
+											</div>
+										)}
 										{k === "watch" &&
 											Array.isArray(doc.watch) &&
 											doc.watch.some((h) => isRecord(h) && h.event === "ao.reviewBatch") && (
@@ -638,13 +717,14 @@ export function WorkflowEditor({
 										: "Lane release requires readiness or confirmed merge under Auto Merge."}
 								</p>
 							)}
+							{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}</p>}
 							{preview.actions?.includes("ao.submitReview") && (
 								<p>Only the authorised primary can publish the combined review to GitHub.</p>
 							)}
 							{!!preview.readers?.length && (
 								<p>
-									Fresh readers use only the listed inputs. Reported USD counts toward task and group limits
-									when enabled for the harness.
+									Fresh readers use only the listed inputs. Reported USD counts toward task and group limits when
+									enabled for the harness.
 								</p>
 							)}
 							<p>
@@ -654,9 +734,25 @@ export function WorkflowEditor({
 							<p>{preview.calls?.join(" · ")}</p>
 							<p>{preview.actions?.join(" · ")}</p>
 							{preview.readers?.map((r) => (
-								<p key={r.role}>
-									{r.role} · {r.harness} · {r.model} · {r.effort}
-								</p>
+								<details key={r.role}>
+									<summary className="cursor-pointer">
+										{r.role} · {r.harness} · {r.model} · {r.effort}
+									</summary>
+									<p className="whitespace-pre-wrap">{r.instructions}</p>
+									{preview.readerContracts
+										?.filter((c) => c.role === r.role)
+										.map((c) => (
+											<div key={c.role}>
+												<p>
+													{Object.entries(c.inputs ?? {})
+														.map(([k, t]) => k + " · " + t)
+														.join(", ")}{" "}
+													→ {c.returns}
+												</p>
+												<p className="font-mono text-xs">{c.output}</p>
+											</div>
+										))}
+								</details>
 							))}
 						</section>
 					)}

@@ -229,10 +229,14 @@ func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruptio
 	return launchQueueWithReviewer(t, merge, interrupt, ref, task, "")
 }
 
-func launchQueueWithReviewer(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType, reviewer domain.ReviewerHarness) liveQueue {
+func launchQueueWithReviewer(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType, reviewer domain.ReviewerHarness, definitions ...flow.Definition) liveQueue {
 	t.Helper()
 	h := fixture(t, implementation, false)
 	caller := h.id.Root
+	for _, d := range definitions {
+		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+		must(t, err)
+	}
 	for _, d := range flow.ExampleDefinitions() {
 		if d.Ref == ref {
 			_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)

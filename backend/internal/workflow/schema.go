@@ -15,6 +15,7 @@ type Ref struct {
 }
 
 type schema struct {
+	name     string
 	producer string
 	kind     string
 	fields   scope
@@ -122,6 +123,7 @@ func (s *schemas) resolve(p string, v any, depth int) *schema {
 	}
 	s.known[name] = nil
 	t := record(s.fields("$.types."+name, def, depth))
+	t.name = name
 	if rule, ok := s.rules[name]; ok {
 		t.rule = canonical(rule)
 		path := "$.validate." + name
@@ -158,6 +160,9 @@ func (t *schema) validate(p string, v any) error {
 	case "Text":
 		if x, ok := v.(string); ok && (len(t.enum) == 0 || slices.Contains(t.enum, x)) {
 			return nil
+		}
+		if len(t.enum) > 0 {
+			return fmt.Errorf("%s: expected one of %s", p, strings.Join(t.enum, ", "))
 		}
 	case "Bool":
 		if _, ok := v.(bool); ok {

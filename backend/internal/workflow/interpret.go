@@ -468,7 +468,7 @@ func validateReply(n *node, e Effect, r Response) error {
 		}
 	}
 	if n.session == "fresh" {
-		return validateModel(e, r)
+		return validateModel(e, r, n.result.name == "ReviewResult")
 	}
 	return nil
 }

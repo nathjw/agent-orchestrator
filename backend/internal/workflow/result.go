@@ -58,7 +58,7 @@ func checked(t *schema, path string, v any) (err error) {
 	}
 	return t.validate(path, v)
 }
-func validateModel(e Effect, r Response) error {
+func validateModel(e Effect, r Response, review bool) error {
 	allowed := map[string]bool{}
 	var collect func(any)
 	collect = func(v any) {
@@ -87,7 +87,7 @@ func validateModel(e Effect, r Response) error {
 			}
 		case Record:
 			for _, k := range keys(x) {
-				if k == "line" && x[k] != nil {
+				if review && k == "line" && x[k] != nil {
 					if line, ok := x[k].(int); ok && line <= 0 {
 						return fmt.Errorf("%s.line: expected positive line", path)
 					}
@@ -112,12 +112,91 @@ func validateModel(e Effect, r Response) error {
 	return visit("result", r.Result)
 }
 
-// CheckSubmission lets the isolated reader return a diagnostic before
-// committing a vote. The reducer independently validates the receipt.
-func CheckSubmission(e Effect, kind string, value Record) error {
-	_, types := contracts().schemas()
-	if err := checked(types.resolve("result", kind, 0), "result", value); err != nil {
-		return err
+// OutputContract describes only the reachable return types. Keep named
+// records separate so repeated fields cannot multiply large predicates.
+func (r Role) OutputContract() string {
+	if r.Result == "Artifact" {
+		return `Use {"content":"the complete nonblank document"}. AO creates its artifact ID.`
 	}
-	return validateModel(e, Response{Result: value})
+	defs, rules := Record{}, Record{}
+	var describe func(*schema) any
+	describe = func(t *schema) any {
+		if t.optional {
+			required := *t
+			required.optional = false
+			return Record{"optional": describe(&required)}
+		}
+		if t.elem != nil {
+			return Record{"list": describe(t.elem)}
+		}
+		if len(t.enum) > 0 {
+			return Record{"enum": t.enum}
+		}
+		if t.kind != "record" {
+			return t.kind
+		}
+		if defs[t.name] == nil {
+			fields := Record{}
+			defs[t.name] = fields
+			for k, f := range t.fields {
+				fields[k] = describe(f)
+			}
+			if t.rule != "" {
+				rules[t.name] = json.RawMessage(t.rule)
+			}
+		}
+		return t.name
+	}
+	root := describe(r.output)
+	if r.output.kind != "record" {
+		root = Record{"value": root}
+	}
+	contract := Record{"return": root, "records": defs, "validate": rules}
+	return "Return only the fields specified. Omit absent optional fields. Text is nonblank, Int is a signed 32-bit integer, Bool is boolean, list means JSON array, enum means one listed string. Artifact means an exact supplied file ID string. Each validation must be true for its record ($value). Limit 256 KiB. Contract: " + canonical(contract)
+}
+
+// BindSubmission interprets strings as references only at declared Artifact
+// leaves. validateModel then checks them against this attempt's inputs.
+func (r Role) BindSubmission(e Effect, payload Record) (any, error) {
+	t := r.output
+	if t == nil || t.kind == "Artifact" {
+		return nil, fmt.Errorf("missing structured output contract")
+	}
+	var value any = payload
+	if t.kind != "record" {
+		if len(payload) != 1 || payload["value"] == nil {
+			return nil, fmt.Errorf("result: expected only value")
+		}
+		value = payload["value"]
+	}
+	value = t.bindArtifacts(value)
+	if err := checked(t, "result", value); err != nil {
+		return nil, err
+	}
+	if err := validateModel(e, Response{Result: value}, t.name == "ReviewResult"); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func (t *schema) bindArtifacts(v any) any {
+	switch x := v.(type) {
+	case string:
+		if t.kind == "Artifact" {
+			return Ref{Kind: "Artifact", ID: x}
+		}
+	case []any:
+		if t.elem != nil {
+			for i, item := range x {
+				x[i] = t.elem.bindArtifacts(item)
+			}
+		}
+	case Record:
+		for k, item := range x {
+			if f := t.fields[k]; f != nil {
+				x[k] = f.bindArtifacts(item)
+			}
+		}
+	}
+	return v
 }
