@@ -658,32 +658,69 @@ func interruptStoppedTask(ctx context.Context, q *gen.Queries, taskID domain.Ses
 func (s *Store) SwitchToImplementation(ctx context.Context, id domain.SessionID, revision int64) error {
 	return s.SwitchWorkflow(ctx, id, revision, "")
 }
+
+func switchSelection(rec domain.SessionRecord, ref string) workflow.Selection {
+	return workflow.Selection{Ref: ref, Harness: string(rec.Harness), Model: rec.Metadata.Model, Effort: rec.Metadata.Effort, Permissions: string(rec.Metadata.Permissions)}
+}
+
+func switchCandidate(ctx context.Context, q *gen.Queries, id domain.SessionID, revision int64) (gen.GetSessionRow, gen.TaskWorkflow, error) {
+	var task gen.TaskWorkflow
+	rec, err := q.GetSession(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rec, task, ports.ErrSessionNotFound
+	}
+	if err != nil {
+		return rec, task, err
+	}
+	if rec.Kind != domain.KindWorker || rec.TaskParentID.Valid || rec.TaskType != string(domain.TaskPlanning) {
+		return rec, task, domain.ErrTaskTypeIneligible
+	}
+	task, err = q.GetTaskWorkflow(ctx, id)
+	if err != nil {
+		return rec, task, err
+	}
+	if task.Revision != revision {
+		return rec, task, domain.ErrTaskChanged
+	}
+	if rec.IsTerminated {
+		return rec, task, domain.ErrTaskExecutionClosed
+	}
+	return rec, task, nil
+}
+
 func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revision int64, ref string) error {
+	// Native resolution may start a CLI and query the account catalogue.
+	// Hold neither the task mutation lease nor SQLite's writer during I/O.
+	var launch domain.WorkflowLaunch
+	var selection workflow.Selection
+	var project domain.ProjectID
+	var sessionRevision int64
+	if ref != "" {
+		rec, _, err := switchCandidate(ctx, s.qr, id, revision)
+		if err != nil {
+			return err
+		}
+		record := rowToRecord(rec)
+		selection = switchSelection(record, ref)
+		project, sessionRevision = record.ProjectID, rec.Revision
+		launch, err = s.ResolveWorkflow(ctx, project, selection)
+		if err != nil {
+			return err
+		}
+	}
 	scoped, release, err := s.TryAcquireTaskMutation(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer release()
 	return s.taskWrite(scoped, id, func(ctx context.Context, q *gen.Queries) error {
-		rec, err := q.GetSession(ctx, id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ports.ErrSessionNotFound
-		}
+		rec, task, err := switchCandidate(ctx, q, id, revision)
 		if err != nil {
 			return err
 		}
-		if rec.Kind != domain.KindWorker || rec.TaskParentID.Valid || rec.TaskType != string(domain.TaskPlanning) {
-			return domain.ErrTaskTypeIneligible
-		}
-		task, err := q.GetTaskWorkflow(ctx, id)
-		if err != nil {
-			return err
-		}
-		if task.Revision != revision {
+		record := rowToRecord(rec)
+		if ref != "" && (rec.Revision != sessionRevision || record.ProjectID != project || switchSelection(record, ref) != selection) {
 			return domain.ErrTaskChanged
-		}
-		if rec.IsTerminated {
-			return domain.ErrTaskExecutionClosed
 		}
 		if err := requireTaskExecution(ctx, q, id); err != nil {
 			return err
@@ -730,12 +767,7 @@ func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revisio
 			return err
 		}
 		if ref != "" {
-			record := rowToRecord(rec)
-			l, err := s.ResolveWorkflow(ctx, record.ProjectID, workflow.Selection{Ref: ref, Harness: string(record.Harness), Model: record.Metadata.Model, Effort: record.Metadata.Effort, Permissions: string(record.Metadata.Permissions)})
-			if err != nil {
-				return err
-			}
-			record.WorkflowRef, record.WorkflowLaunch, record.TaskType = ref, l, domain.TaskImplementation
+			record.WorkflowRef, record.WorkflowLaunch, record.TaskType = ref, launch, domain.TaskImplementation
 			if err = selectWorkflow(ctx, q, record, true); err != nil {
 				return err
 			}

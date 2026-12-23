@@ -353,3 +353,22 @@ SELECT id FROM workflow_runs WHERE root=? AND snapshot=? ORDER BY epoch DESC,cyc
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT sqlc.arg(next_run),ref,artifact,session,path,version,sha,content FROM workflow_pins AS old
 WHERE old.run_id=sqlc.arg(previous_run) AND old.ref NOT LIKE 'input/%';
+
+-- name: ReserveWorkflowReader :execrows
+INSERT INTO workflow_reader_receipts(effect_key,binding,pass,harness,model)
+VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING;
+
+-- name: WorkflowReader :one
+SELECT * FROM workflow_reader_receipts WHERE effect_key=?;
+
+-- name: RecordWorkflowReader :exec
+UPDATE workflow_reader_receipts SET reply=?,input_tokens=?,output_tokens=?,cost_usd=?
+WHERE effect_key=? AND binding=?;
+
+-- name: RecoverableWorkflowReader :one
+SELECT c.run_id,c.effect_key,r.snapshot
+FROM workflow_runs r JOIN workflow_commands c ON r.id=c.run_id
+JOIN workflow_reader_receipts a ON c.effect_key=a.effect_key
+WHERE r.root=? AND r.executor='engine' AND a.reply IS NOT NULL
+ AND c.status IN ('claimed','checking','inspection') AND c.expires<=?
+ORDER BY r.epoch,c.revision LIMIT 1;

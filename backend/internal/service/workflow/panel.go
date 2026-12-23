@@ -104,7 +104,7 @@ type Panel struct {
 	Roster    domain.TaskReviewerSettings
 	Roles     []string // approved primary first, then enabled supporting members
 	Materials func(context.Context, string, flow.Check) (Materials, error)
-	Read      func(context.Context, string, flow.Effect) (ReaderReceipt, error)
+	Read      func(context.Context, string, Claim) (ReaderReceipt, error)
 	// LookupReader queries an authenticated durable result without starting work.
 	LookupReader func(context.Context, string, flow.Effect) (ReaderReceipt, error)
 	Publisher    Publisher
@@ -312,11 +312,12 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		if !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
 			return rejectPanelInput(c, ErrStale)
 		}
-		read := p.Read
+		var r ReaderReceipt
 		if c.Reconcile {
-			read = p.LookupReader
+			r, err = p.LookupReader(ctx, pass.ID, e)
+		} else {
+			r, err = p.Read(ctx, pass.ID, c)
 		}
-		r, err := read(ctx, pass.ID, e)
 		if c.Reconcile && err != nil {
 			return rejectPanelInput(c, err)
 		}

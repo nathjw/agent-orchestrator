@@ -115,6 +115,14 @@ export function WorkflowRun({ hostId, id }: { hostId?: string; id: string }) {
 						<details>
 							<summary>Attempt {step.attempt}</summary>
 							<p>{step.path}</p>
+							{step.usage && (
+								<p>
+									{step.usage.harness} · {step.usage.model} ·{" "}
+									{step.usage.costUSD == null ? "Cost unavailable" : "$" + step.usage.costUSD + " USD"}
+									{step.usage.inputTokens != null && " · " + step.usage.inputTokens + " input tokens"}
+									{step.usage.outputTokens != null && " · " + step.usage.outputTokens + " output tokens"}
+								</p>
+							)}
 							<pre className="whitespace-pre-wrap">{step.detail}</pre>
 						</details>
 					)}

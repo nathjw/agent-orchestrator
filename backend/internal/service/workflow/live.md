@@ -126,8 +126,9 @@ the replacement handler, editable presets and typed input contracts.
 POST to the same URL with `operation`, optional `base` and `definition`.
 The definition carries `ref`, `source`, optional `presets` and the last
 saved numeric `revision` for compare-and-swap. Use zero for a new draft.
-Publish validates all calls against published revisions. Preview needs no
-inference service. It describes static structure and initial logical turns.
+Publish validates all calls against published revisions. Preview describes
+static structure, initial logical turns and reader availability on this host.
+It can check the provider model catalogue but never starts a reader turn.
 Retries and future event occurrences can add work.
 
 From the repository root with a scratch host selected, for example,
@@ -159,11 +160,63 @@ recorded actor is the authenticated daemon control channel.
 
 ## Reader profiles and review permissions
 
-A fresh reader uses a trusted, stateless, tool-free inference service
-provided by the host operator. Configure the daemon environment before
-launch or queue approval. The example presets use `deepseek-harness`
-with model `default`. Map that name to a real model at the service or
-select an explicit model in the preset. Supported harness keys are
+### Pilot 02 · Claude Code on Linux
+
+Fresh roles are opt-in through published workflows. The Implementation
+lead, built-in review batch, Auto Merge and default executor are unchanged.
+Use a disposable Linux host without managed Claude settings. Managed
+hooks can run even in bare mode, so AO refuses hosts with
+`/etc/claude-code`. Install a trusted native Claude Code executable
+(version 2.1.332 or later) where the daemon's Claude adapter finds it.
+
+1. On the test daemon set `AO_WORKFLOW_CLAUDE_CODE_NATIVE=1`. Leave
+   `AO_WORKFLOW_CLAUDE_CODE_PORT` unset. Use an authorised first-party
+   `ANTHROPIC_API_KEY` inherited at daemon startup. The native reader ignores
+   keys AO exports for model discovery. Keep the key out of
+   presets, files, prompts and command arguments. The account resolver
+   rejects higher-priority OAuth, gateways and cloud routes. Bare mode
+   cannot reuse interactive logins, settings helpers or a keychain.
+2. Copy the research example. For **each** of `evidence-reader`,
+   `critical-reader` and `research-writer`, select `claude-code`,
+   a full provider model ID from the account catalogue and a supported
+   effort or `default`. Keep the role instructions. The example's
+   `deepseek-harness` and `default` model do not select Claude.
+3. Choose **Validate and preview** or use `ao workflows preview` with
+   the same presets. Check each binding for availability and the
+   permission ceiling. Publish a new revision. Launch as Planning with
+   disposable UTF-8 notes. For a panel, match all four reviewer presets
+   and follow the additional permissions below.
+4. Expand each attempt in **Run**. The workflow run API exposes
+   `steps[].usage` with harness, model and optional `inputTokens`,
+   `outputTokens` and `costUSD`. An omitted cost is unavailable.
+   A reported zero is a reading. The harness supplies these readings.
+   Reported USD from enabled harnesses counts toward task and group
+   limits even for rejected answers and corrections. Already running
+   calls and late reports can exceed a limit.
+
+The snapshot binds the binary path and version, account fingerprint,
+first-party route, model, effort and tool-free policy. AO rechecks the
+profile before dispatch. Restore the pinned environment for existing
+owners or explicitly select a new revision for new work. No fallback
+to a different model, route or harness occurs on a failed check.
+
+Each turn gets a new UUID, empty temporary home and working directory,
+a minimal environment and one JSON input on stdin. Bare and safe modes,
+empty tools and settings sources, strict MCP configuration, disabled
+slash commands and no session persistence exclude checkout tools, hooks,
+memories, prior transcripts and task control. The daemon alone resolves
+declared references. The trusted local executable receives the API key.
+The isolation boundary is Claude Code's tool-free interface on a trusted
+host. It does not sandbox a malicious replacement executable. AO checks
+the result envelope's session and model and validates one bounded JSON
+payload against the existing role contract.
+
+### Existing loopback bindings
+
+Leave the original port and service in place until pinned work finishes.
+Do not enable both Claude profiles. Switching profiles requires new work.
+Other harnesses still require a trusted stateless endpoint for fresh roles.
+Only the legacy endpoint can map a preset's `default` model to a real ID.
 
 | Preset | Loopback port variable |
 | --- | --- |
@@ -172,8 +225,7 @@ select an explicit model in the preset. Supported harness keys are
 | claude-code | AO_WORKFLOW_CLAUDE_CODE_PORT |
 | opencode-v2 | AO_WORKFLOW_OPENCODE_V2_PORT |
 
-These bindings select an inference endpoint. AO does not launch a native
-CLI for a fresh reader. Only enable a port on a trusted host where other
+These bindings select an inference endpoint. Only enable a port on a trusted host where other
 users and task processes cannot replace the service. The port is pinned,
 but plain loopback HTTP cannot authenticate a replacement on that port.
 The endpoint must implement POST `/v1/chat/completions`, accept JSON object
@@ -182,10 +234,36 @@ choice. A request includes the fixed instructions and labelled selected
 inputs, with the effect key as its idempotency key. The service must
 provide isolation, enforce model and spending limits, and disable tools,
 memory and transcript retrieval. AO sends no credentials, follows no
-redirects and provides no filesystem access. There is no reader cost
-import or remote receipt lookup yet. A lost acknowledgement stays under
-inspection. A confirmed invalid submission can retry within the reducer
-bound. Unsupported or changed profiles block execution.
+redirects and provides no filesystem access. Optional numeric
+`usage.prompt_tokens`, `usage.completion_tokens` and `usage.cost_usd`
+come from the trusted response envelope. Send token counts as nonnegative
+integers and the cost as a nonnegative number. Omit unavailable values.
+AO validates these fields independently. A malformed token count leaves
+a valid charge in effect for both task and group limits.
+
+### Acceptance and recovery
+
+AO reserves a unique reader exchange before sending. A second transaction
+saves the validated reply or diagnostic and reported usage before workflow
+settlement. Recovery checks the original run, snapshot, full invocation
+path, role, attempt, effect, subjects and review pass against that record.
+A restart after this save can recover without the account or endpoint.
+The reducer may request one correction for an invalid answer. Settled
+siblings remain available. Reported costs can fence the correction.
+If a new PR head retires a claim before reservation, AO settles the
+unsent reader. If only the Auto Merge policy changed, AO can admit the
+unsent reader again under the updated policy. Once reserved, the exchange
+still requires evidence of its outcome even if the target or policy changes.
+
+The exchange timeout is five minutes or an earlier workflow deadline.
+Cancellation stops local work. It cannot undo provider acceptance.
+Without a complete trusted receipt, including a crash before the save,
+AO cannot query an external ledger or infer spend. Inspect the original
+command and provider records. An unknown result stays under inspection
+without redispatch or a clean vote. No independent provider billing
+poller or model-authored usage channel is enabled.
+
+### Inputs and review permissions
 
 Allow up to 4 MiB for the encoded reader input including supplied file
 bytes and source, and 1 MiB for the HTTP response. The document decoder
@@ -211,6 +289,24 @@ If the acknowledgement is uncertain, AO searches review pages for the
 original account, commit and marked body without repeating the POST.
 
 ## Reproduce the controlled checks
+
+For the native boundary check, use a disposable Linux host with the
+supported Claude Code binary. From `backend` run
+
+```sh
+AO_DATA_DIR="$(mktemp -d)" AO_TEST_FRESH_CLAUDE=1 go test -count=1 -v \
+  ./internal/adapters/agent/claudecode -run '^TestFresh'
+go test -count=1 ./internal/workflowprofile ./internal/service/workflow \
+  -run 'Reader|ImplementationPanel'
+```
+
+The CLI test uses a fake key and local Messages API double. It checks
+distinct inputs, denied file inclusion, an unsolicited write, JSON output
+and usage. It makes no billable request. A provider trial separately
+requires an authorised disposable account, explicit spend permission,
+a reachable first-party endpoint and a model listed for that account.
+Compare the **Run** entries with account usage and repeat across restart.
+
 
 Run from the repository root with Bash.
 
@@ -255,11 +351,10 @@ Keep simulated and provider-backed results separate.
 
 The Electron journey uses a fixture server. The reader tests use real
 SQLite, a local HTTP double, disposable Git and controlled session
-services. The GitHub request tests use a fake provider. None proves a
-live provider, a native harness or end-to-end desktop delivery.
+services. The GitHub request tests use a fake provider. These checks do not prove a
+live provider or end-to-end desktop delivery.
 
-Repeat the five examples on an isolated daemon with a trusted inference
-service. Reconnect and restart at a decision, try a stale decision, exhaust
+Repeat the five examples on an isolated daemon with authorised readers. Reconnect and restart at a decision, try a stale decision, exhaust
 the third revision, replace a file and verify the original approved bytes.
 Check contradictory documents on a project without Git. Compare direct
 and queued Planning acceptance with nested design approval. Run the

@@ -66,3 +66,14 @@ func Inherited(name string) (value string, set, exported bool) {
 	original, ok := inherited[name]
 	return original.value, original.set, ok
 }
+
+// OperatorEnv reads only the operator's environment, excluding AO's probe
+// exports. Keep the fallback lookup under the same lock as ExportForProbes.
+func OperatorEnv(name string) string {
+	envMu.Lock()
+	defer envMu.Unlock()
+	if original, exported := inherited[name]; exported {
+		return original.value
+	}
+	return os.Getenv(name)
+}

@@ -63,7 +63,11 @@ func (s *Store) EditWorkflow(ctx context.Context, id domain.ProjectID, op, base 
 			d.Published = false
 		}
 		if op != "draft" {
-			return flow.InspectDefinition(d, docs, base)
+			v, err := flow.InspectDefinition(d, docs, base)
+			if err == nil {
+				workflowprofile.Preview(ctx, &v)
+			}
+			return v, err
 		}
 	}
 	d.Published = op == "publish"
@@ -107,7 +111,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	bound, err := workflowprofile.Bind(plan)
+	bound, err := workflowprofile.Bind(ctx, plan)
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}

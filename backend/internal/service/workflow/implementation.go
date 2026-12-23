@@ -222,7 +222,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	// Only review-target readers participate in a reserved panel. Other
 	// handlers retain the event and subject checks performed above.
 	if e.Session == "fresh" && b.fact.Name != "ao.reviewTarget" {
-		return a.read(ctx, e)
+		return a.read(ctx, c, "")
 	}
 	switch e.Name {
 	case "ao.present":
@@ -470,6 +470,13 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 	if c.Run != a.Run || !c.Reconcile {
 		return Result{Unknown: true}
+	}
+	// Receipt recovery is read-only, including behind stop and spend fences.
+	if c.Effect.Session == "fresh" && a.Plan.Role(c.Effect.Name).Profile != "" {
+		if _, err := a.inspectionRun(ctx, c); err != nil {
+			return Result{Unknown: true}
+		}
+		return a.lookupReader(ctx, c.Effect, "")
 	}
 	switch c.Effect.Name {
 	case "ao.submitReview":

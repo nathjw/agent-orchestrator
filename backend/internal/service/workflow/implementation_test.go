@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -94,12 +95,13 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 
 func TestImplementationPanel(t *testing.T) {
 	for _, scenario := range []string{
-		"clean", "objections", "replaced", "unchanged comparison",
+		"clean", "objections", "replaced", "retired before reservation", "retired after reservation", "unchanged comparison",
+		"policy before reservation", "policy after reservation",
 		"publication denied", "publication anchors", "publication invalid", "publication older",
 		"preflight", "preflight denied", "preflight exhausted", "reader exhausted", "mixed reader failures",
 		"lost response", "lost response replaced", "lost response before observation", "lost response resolved", "accepted before crash",
 		"retarget", "retarget during post", "retarget during recovery",
-		"wrong attempt", "roster changed", "slow reader", "reader restart",
+		"wrong attempt", "roster changed", "slow reader", "unrelated signal", "reader restart", "durable reader restart",
 		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
 		"draft", "partial", "partial before dispatch", "partial at dispatch",
 	} {
@@ -125,7 +127,8 @@ func TestImplementationPanel(t *testing.T) {
 				Materials: func(context.Context, string, flow.Check) (Materials, error) {
 					return Materials{URL: pr.URL, SHA: "A", Diff: diff, Source: "source-A"}, nil
 				},
-				Read: func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+				Read: func(_ context.Context, pass string, c Claim) (ReaderReceipt, error) {
+					e := c.Effect
 					if scenario == "reader exhausted" && e.Name == "security-reviewer" && rejected < 2 {
 						rejected++
 						return ReaderReceipt{}, &readerFailure{submission(h.id, e, a.Plan.Role(e.Name), `{"approved":true}`)}
@@ -170,6 +173,16 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				return recovered, nil
 			}
+			started, release := make(chan struct{}), make(chan struct{})
+			if scenario == "unrelated signal" {
+				testReaders(t, func(string, assignment) string {
+					close(started)
+					<-release
+					return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+				})
+				t.Setenv("AO_WORKFLOW_CLAUDE_CODE_NATIVE", "")
+				t.Setenv("AO_WORKFLOW_CLAUDE_CODE_PORT", os.Getenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT"))
+			}
 			reg := flow.SimulationRegistry()
 			if queued {
 				reg.RequiredSignal, reg.RequiredType = "ready", "ReadyProof"
@@ -177,6 +190,12 @@ func TestImplementationPanel(t *testing.T) {
 			for _, role := range panel.Roles {
 				v := reg.Roles[role]
 				v.Harness = string(domain.ReviewerClaudeCode)
+				if scenario == "unrelated signal" {
+					v.Profile = flow.Identity(v.Harness, os.Getenv("AO_WORKFLOW_CLAUDE_CODE_PORT"))
+				}
+				if scenario == "durable reader restart" {
+					v.Profile = "test-profile"
+				}
 				reg.Roles[role] = v
 			}
 			h.launch.Plan = panelPlan(t, reg)
@@ -305,33 +324,146 @@ func TestImplementationPanel(t *testing.T) {
 			for _, role := range panel.Roles {
 				pending = append(pending, h.claim(role))
 			}
+			if scenario == "unrelated signal" {
+				ctx, cancel := context.WithTimeout(h.ctx, 8*time.Second)
+				defer cancel()
+				defer close(release)
+				panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
+					out := a.read(ctx, c, pass)
+					if out.Failure != "" {
+						return ReaderReceipt{}, &readerFailure{out}
+					}
+					e := c.Effect
+					return ReaderReceipt{e.Key, pass, e.Name, e.Attempt, out.Value.(flow.Record)}, nil
+				}
+				done := make(chan Result, 1)
+				go func() { done <- a.Execute(ctx, pending[0]) }()
+				select {
+				case <-started:
+				case out := <-done:
+					t.Fatal(out)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				o := Observation{Source: "second-pr"}
+				o.add(flow.Opened(flow.Revision(h.view().State.Subjects, "cycle", h.id.ID), "https://github.com/org/repo/pull/2", "B"))
+				h.observe(o)
+				row, err := h.Store.WorkflowRun(h.ctx, h.id.ID)
+				must(t, err)
+				if !row.Continuation {
+					t.Fatal("expected opened signal continuation")
+				}
+				select {
+				case out := <-done:
+					t.Fatal("unrelated signal cancelled reader", out)
+				case <-time.After(1500 * time.Millisecond):
+				}
+				must(t, h.tick(h.ctx, h.id))
+				release <- struct{}{}
+				out := <-done
+				if out.Unknown || out.Failure != "" {
+					t.Fatal(out)
+				}
+				must(t, h.finish(h.ctx, pending[0], out))
+				return
+			}
 			if scenario == "mixed reader failures" {
 				checkMixedReaderFailures(h, a, pending)
 				return
 			}
+			reviewPass := func() string {
+				t.Helper()
+				for _, reply := range h.view().State.Replies {
+					if ref, ok := reply.Result.(flow.Ref); ok && ref.Kind == "ReviewPass" {
+						return ref.ID
+					}
+				}
+				t.Fatal("missing review pass")
+				return ""
+			}
+			retireAtReservation := scenario == "retired before reservation" || scenario == "retired after reservation"
+			refreshPolicy := scenario == "policy before reservation" || scenario == "policy after reservation"
+			reserved := scenario == "retired after reservation" || scenario == "policy after reservation"
 			for i, k := range []int{3, 1, 0, 2} {
 				if pub.writes != 0 {
 					t.Fatal("partial publication")
 				}
-				if i == 3 && scenario == "replaced" {
-					pr.HeadSHA = "B"
-					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-					h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
-				}
-				if scenario == "reader restart" && i == 3 {
+				if i == 3 && (scenario == "replaced" || retireAtReservation || refreshPolicy) {
 					claim := pending[k]
-					r := a.Execute(h.ctx, claim)
-					pass := core.WorkflowPrefix
-					for _, reply := range h.view().State.Replies {
-						if ref, ok := reply.Result.(flow.Ref); ok && ref.Kind == "ReviewPass" {
-							pass = ref.ID
+					var pass string
+					if retireAtReservation || refreshPolicy {
+						pass = reviewPass()
+						_, err := a.check(h.ctx, claim)
+						must(t, err)
+						if reserved {
+							must(t, a.reserveCheckedReader(h.ctx, claim, pass))
 						}
 					}
+					if refreshPolicy {
+						h.observe(Observation{Source: "policy", NextPolicy: claim.Policy + 1})
+					} else {
+						pr.HeadSHA = "B"
+						must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+						h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, "B")}})
+					}
+					if retireAtReservation || refreshPolicy {
+						err := a.reserveCheckedReader(h.ctx, claim, pass)
+						if err == nil {
+							t.Fatal("reserved stale reader")
+						}
+						out := readerReservationFailure(err)
+						must(t, h.finish(h.ctx, claim, out))
+						if retireAtReservation && !reserved {
+							if out.Unknown || len(h.view().Commands) != 0 {
+								t.Fatal("unsent reader left unresolved", out)
+							}
+							continue
+						}
+						next, ok, err := h.Coordinator.claim(h.ctx, h.id, a)
+						must(t, err)
+						if !ok || next.Effect.Key != claim.Effect.Key || next.Generation != claim.Generation+1 {
+							t.Fatal("expected the same reader on the next claim")
+						}
+						if refreshPolicy && next.Policy != claim.Policy+1 {
+							t.Fatal("reader did not pick up the updated policy")
+						}
+						if reserved {
+							if !out.Unknown || !next.Reconcile {
+								t.Fatal("reserved exchange must remain lookup-only", out)
+							}
+							return
+						}
+						if out.Unknown || next.Reconcile {
+							t.Fatal("unsent reader not readmitted under new policy", out)
+						}
+						must(t, a.reserveReader(h.ctx, next, pass))
+						return
+					}
+				}
+				if (scenario == "reader restart" || scenario == "durable reader restart") && i == 3 {
+					claim := pending[k]
+					r := a.Execute(h.ctx, claim)
+					pass := reviewPass()
 					recovered = ReaderReceipt{Key: claim.Effect.Key, Pass: pass, Role: claim.Effect.Name, Attempt: claim.Effect.Attempt, Report: r.Value.(flow.Record)}
+					if scenario == "durable reader restart" {
+						must(t, a.reserveReader(h.ctx, claim, pass))
+						payload, err := json.Marshal(r.Value)
+						must(t, err)
+						if out := a.acceptReader(h.ctx, claim.Effect, pass, readerReply{Payload: string(payload)}, readerUsage{}); out.Failure != "" {
+							t.Fatal(out)
+						}
+						if !a.lookupReader(h.ctx, claim.Effect, pass+"other").Unknown {
+							t.Fatal("accepted wrong pass")
+						}
+						panel.LookupReader = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
+							t.Fatal("lost durable result")
+							return ReaderReceipt{}, nil
+						}
+					}
 					h.restart()
 					h.now = h.now.Add(lease + time.Second)
 					a = bindPanel(h, panel)
-					panel.Read = func(context.Context, string, flow.Effect) (ReaderReceipt, error) {
+					panel.Read = func(context.Context, string, Claim) (ReaderReceipt, error) {
 						t.Fatal("reader replayed")
 						return ReaderReceipt{}, nil
 					}
@@ -340,7 +472,7 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				must(t, h.perform(h.ctx, pending[k], a))
 			}
-			if scenario == "replaced" {
+			if scenario == "replaced" || retireAtReservation {
 				runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 				must(t, err)
 				must(t, a.Review.RetireWorkflowPass(h.ctx, h.id.Root, runs[0].ID))
@@ -350,7 +482,7 @@ func TestImplementationPanel(t *testing.T) {
 					t.Fatal(next.Decision)
 				}
 			}
-			if scenario == "replaced" || scenario == "wrong attempt" {
+			if scenario == "replaced" || retireAtReservation || scenario == "wrong attempt" {
 				if pub.writes != 0 || len(h.view().State.Pending) != 0 {
 					t.Fatal("stale report advanced")
 				}
@@ -1294,11 +1426,12 @@ func checkMixedReaderFailures(h *harness, a *Implementation, pending []Claim) {
 	read := a.Panel.Read
 	var recovered ReaderReceipt
 	reads, lookups := 0, 0
-	a.Panel.Read = func(ctx context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+	a.Panel.Read = func(ctx context.Context, pass string, c Claim) (ReaderReceipt, error) {
+		e := c.Effect
 		reads++
 		if e.Key == lost.Effect.Key {
 			var err error
-			recovered, err = read(ctx, pass, e)
+			recovered, err = read(ctx, pass, c)
 			must(t, err)
 			return ReaderReceipt{}, &readerFailure{Result{Unknown: true, Failure: "response interrupted"}}
 		}

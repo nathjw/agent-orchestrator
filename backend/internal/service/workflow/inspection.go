@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -13,18 +15,26 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+type ReaderUsage struct {
+	Harness string   `json:"harness"`
+	Model   string   `json:"model"`
+	Input   *int64   `json:"inputTokens,omitempty"`
+	Output  *int64   `json:"outputTokens,omitempty"`
+	USD     *float64 `json:"costUSD,omitempty"`
+}
 type StepView struct {
-	Path         string   `json:"path"`
-	Name         string   `json:"name"`
-	Status       string   `json:"status"`
-	Attempt      int      `json:"attempt"`
-	Revision     int64    `json:"revision"`
-	Key          string   `json:"key,omitempty"`
-	Evidence     string   `json:"evidence,omitempty"`
-	Choices      []string `json:"choices,omitempty"`
-	RequireNotes []string `json:"requireNotes,omitempty"`
-	Detail       string   `json:"detail,omitempty"`
-	Target       string   `json:"target,omitempty"`
+	Usage        *ReaderUsage `json:"usage,omitempty"`
+	Path         string       `json:"path"`
+	Name         string       `json:"name"`
+	Status       string       `json:"status"`
+	Attempt      int          `json:"attempt"`
+	Revision     int64        `json:"revision"`
+	Key          string       `json:"key,omitempty"`
+	Evidence     string       `json:"evidence,omitempty"`
+	Choices      []string     `json:"choices,omitempty"`
+	RequireNotes []string     `json:"requireNotes,omitempty"`
+	Detail       string       `json:"detail,omitempty"`
+	Target       string       `json:"target,omitempty"`
 }
 type Inspection struct {
 	Run      string     `json:"run"`
@@ -95,7 +105,25 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				return err
 			}
 			step := StepView{Path: e.Path, Name: e.Name, Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status}
-			if cmd.Superseded {
+			if e.Session == "fresh" {
+				reader, err := q.WorkflowReader(ctx, e.Key)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					step.Usage = &ReaderUsage{Harness: reader.Harness, Model: reader.Model}
+					if reader.CostUsd.Valid {
+						step.Usage.USD = &reader.CostUsd.Float64
+					}
+					if reader.InputTokens.Valid {
+						step.Usage.Input = &reader.InputTokens.Int64
+					}
+					if reader.OutputTokens.Valid {
+						step.Usage.Output = &reader.OutputTokens.Int64
+					}
+				}
+			}
+			if cmd.Superseded && cmd.Status != "inspection" {
 				step.Status = "superseded"
 			}
 			if step.Status == "inspection" {

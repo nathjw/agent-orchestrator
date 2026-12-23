@@ -49,10 +49,17 @@ func guardReady(s flow.RunState, e flow.Effect) bool {
 }
 
 func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
-	if !r.Active || r.Continuation || s.Hold != "" || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
+	if r.Continuation || !guardReady(s, e) {
 		return ErrStale
 	}
-	if !guardReady(s, e) {
+	if err := stillCurrent(ctx, q, r, s, e, now); err != nil {
+		return err
+	}
+	return seal(ctx, q, r, nil, e.Inputs)
+}
+
+func stillCurrent(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
+	if !r.Active || s.Hold != "" || s.Pending[e.Path].Key != e.Key || e.Deadline != 0 && now >= e.Deadline {
 		return ErrStale
 	}
 	for _, sub := range e.Subjects {
@@ -63,10 +70,7 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 	if err := store.AdmitWorkflow(ctx, q, domain.SessionID(r.Root)); err != nil {
 		return err
 	}
-	if err := admitQueue(ctx, q, r); err != nil {
-		return err
-	}
-	return seal(ctx, q, r, nil, e.Inputs)
+	return admitQueue(ctx, q, r)
 }
 
 type Claim struct {
@@ -267,6 +271,11 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		if r.Root != string(claim.Root) {
 			return ErrStale
+		}
+		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown {
+			if err := verifyReaderResult(ctx, q, r, cmd, claim, result); err != nil {
+				return err
+			}
 		}
 		if result.confirm != nil {
 			confirmed, err := result.confirm(ctx, q)

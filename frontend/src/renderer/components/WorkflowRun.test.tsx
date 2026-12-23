@@ -52,3 +52,23 @@ it("retains notes and the decision receipt on reconnect and requires feedback to
 	});
 	expect(host.POST.mock.calls[1][1].body).toEqual(first);
 });
+
+it("distinguishes a reported zero from an unavailable reader cost", async () => {
+	const usage = { harness: "claude-code", model: "trial", inputTokens: 13, outputTokens: 7 };
+	const steps = [undefined, 0].map((costUSD, index) => ({
+		path: "$/reader",
+		name: "reader",
+		revision: index + 1,
+		status: "settled",
+		attempt: index + 1,
+		usage: { ...usage, costUSD },
+	}));
+	host.GET.mockResolvedValue({ data: { run: "run", revision: 2, steps } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun hostId="h" id="lead" />
+		</QueryClientProvider>,
+	);
+	expect(await screen.findByText(/Cost unavailable · 13 input tokens/)).toBeInTheDocument();
+	expect(screen.getByText(/\$0 USD · 13 input tokens/)).toBeInTheDocument();
+});
