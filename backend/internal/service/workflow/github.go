@@ -196,6 +196,7 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 	if err != nil {
 		return err
 	}
+	a.repositories = github.NewRepoResolver(h.GitHub)
 	pub := publicationTarget{h.GitHub, login, a}
 	panel := &Panel{Roster: roster, Materials: pub.materials, Publisher: pub}
 	panel.Roles = a.Plan.PanelRoles()

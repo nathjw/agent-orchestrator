@@ -27,6 +27,7 @@ type sourceWorkspace struct {
 	base, head map[string]string
 	provider   *github.Provider
 	moved      atomic.Bool
+	conflict   atomic.Bool
 }
 
 func sourceGit(t *testing.T, dir string, args ...string) string {
@@ -88,6 +89,18 @@ func sourceFixture(h *harness) *sourceWorkspace {
 			fmt.Fprint(rw, `{"login":"owner"}`)
 			return
 		}
+		switch r.URL.Path {
+		case "/repos/org/alpha", "/repos/former/alpha":
+			id := 42
+			if r.URL.Path == "/repos/former/alpha" && w.conflict.Load() {
+				id = 43
+			}
+			fmt.Fprintf(rw, `{"id":%d,"full_name":"org/alpha"}`, id)
+			return
+		case "/repos/org/beta":
+			fmt.Fprint(rw, `{"id":44,"full_name":"org/beta"}`)
+			return
+		}
 		for _, name := range []string{"alpha", "beta"} {
 			if r.URL.Path == "/repos/org/"+name+"/pulls/1" && r.Method == "GET" {
 				head := w.head[name]
@@ -124,6 +137,24 @@ func scopedPlan(t *testing.T, scope string) flow.Plan {
 func TestScopedWorkspaceReview(t *testing.T) {
 	h := fixture(t, implementation, false)
 	w := sourceFixture(h)
+	// The workspace keeps its pre-transfer URL, but the claimed PR has
+	// already been canonicalised by GitHub.
+	project, _, err := h.Store.GetProject(h.ctx, "project")
+	must(t, err)
+	children, err := h.Store.ListWorkspaceRepos(h.ctx, "project")
+	must(t, err)
+	for i := range children {
+		if children[i].Name == "alpha" {
+			children[i].RepoOriginURL = "https://github.com/former/alpha.git"
+		}
+	}
+	must(t, h.Store.UpsertWorkspaceProject(h.ctx, project, children))
+	w.conflict.Store(true)
+	probe := bindPanel(h, nil)
+	probe.repositories = github.NewRepoResolver(w.provider)
+	_, err = probe.repository(h.ctx, "", "org/alpha")
+	require.ErrorContains(t, err, "does not match")
+	w.conflict.Store(false)
 	var calls atomic.Int32
 	testReaders(t, func(prompt string, data assignment) string {
 		calls.Add(1)

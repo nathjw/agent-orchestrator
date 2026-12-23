@@ -45,6 +45,7 @@ type Implementation struct {
 	Lifecycle         *lifecycle.Manager
 	Merge             *workqueue.TaskMergeService
 	Panel             *Panel
+	repositories      ports.GitHubRepositoryResolver
 	// Mandatory host authority, including the policy revision and capabilities.
 	Authorize     func(context.Context, Claim) error
 	blockGuarded  bool

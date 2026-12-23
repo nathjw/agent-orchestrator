@@ -64,6 +64,14 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 				match = r.Name
 			}
 		}
+		if match == "" && a.repositories != nil {
+			// Claims can canonicalise a registered origin after a GitHub
+			// transfer. Never infer that relationship from a basename.
+			match, err = a.renamedRepository(ctx, repos, providerRepo)
+			if err != nil {
+				return repository{}, err
+			}
+		}
 		if match == "" || name != "" && name != match {
 			return repository{}, fmt.Errorf("PR repository %s does not match the authorised session repository", providerRepo)
 		}
@@ -125,6 +133,30 @@ func (a *Implementation) repository(ctx context.Context, name, providerRepo stri
 		}
 	}
 	return out, nil
+}
+
+func (a *Implementation) renamedRepository(ctx context.Context, repos []domain.WorkspaceRepoRecord, providerRepo string) (string, error) {
+	owner, name, _ := strings.Cut(providerRepo, "/")
+	target, err := a.repositories.ResolveGitHubRepository(ctx, owner, name)
+	if err != nil || target.ID <= 0 || !strings.EqualFold(target.FullName, providerRepo) {
+		return "", fmt.Errorf("cannot verify current GitHub repository %s", providerRepo)
+	}
+	match := ""
+	for _, repo := range repos {
+		owner, name, ok := strings.Cut(githubRepository(repo.RepoOriginURL), "/")
+		if !ok {
+			continue
+		}
+		registered, err := a.repositories.ResolveGitHubRepository(ctx, owner, name)
+		if err != nil || registered.ID != target.ID || !strings.EqualFold(registered.FullName, target.FullName) {
+			continue
+		}
+		if match != "" {
+			return "", fmt.Errorf("ambiguous registered repositories for %s", providerRepo)
+		}
+		match = repo.Name
+	}
+	return match, nil
 }
 
 func gitCommon(ctx context.Context, dir string) (string, error) {
