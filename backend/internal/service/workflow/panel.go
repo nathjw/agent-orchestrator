@@ -29,6 +29,8 @@ type RequiredComment struct {
 	Line       int
 }
 
+// Only a publisher that has not attempted a write can return this error.
+var errPublicationPreflight = errors.New("review publication preflight failed")
 var errComparisonChanged = errors.New("review comparison changed since the panel read it")
 
 type PanelSubmission struct {
@@ -211,6 +213,16 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 	return
 }
 
+// A reserved review is no longer a candidate for a new observation.
+// Retry the unsent command through normal admission. Recovery of a
+// potentially accepted write must remain lookup-only.
+func panelPreflightFailure(c Claim, err error) Result {
+	if c.Effect.Name != "ao.submitReview" || c.Reconcile {
+		return result(c.Effect.Key, err)
+	}
+	return Result{Failure: err.Error(), retryUnsent: true}
+}
+
 func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result {
 	e, p := c.Effect, a.Panel
 	if !p.valid(a.Plan) || a.Review == nil || b.fact.Name != "ao.reviewTarget" {
@@ -221,12 +233,12 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	}
 	pass, rows, err := a.reports(ctx, c, b)
 	if err != nil {
-		return result(e.Key, err)
+		return panelPreflightFailure(c, err)
 	}
 	t := b.fact.Check
 	run, err := a.Review.WorkflowPass(ctx, c.Root, pass.ID, t.PRURL, t.HeadSHA, p.Roster)
 	if err != nil {
-		return result(e.Key, err)
+		return panelPreflightFailure(c, err)
 	}
 	if e.Session == "fresh" {
 		if run.Status != domain.ReviewRunRunning || !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
@@ -279,7 +291,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		return result(e.Key, ErrStale)
 	}
 	if _, err := a.check(ctx, c); err != nil {
-		return result(e.Key, ErrStale)
+		return panelPreflightFailure(c, err)
 	}
 	diff, ok := pass.Fields["diff"].(flow.Ref)
 	if !ok || diff.Kind != "Artifact" || diff.ID == "" {
@@ -308,6 +320,9 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 			return Result{Unknown: true, Failure: err.Error()}
 		}
 		return Result{Failure: err.Error()}
+	}
+	if !c.Reconcile && errors.Is(err, errPublicationPreflight) {
+		return panelPreflightFailure(c, err)
 	}
 	if err != nil {
 		return Result{Unknown: true, Failure: err.Error()}

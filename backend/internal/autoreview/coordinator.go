@@ -170,7 +170,9 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 			}) {
 				target.State, target.Reason = workflow.Blocked, "review_target_unavailable"
 			}
-			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, string(target.State))
+			// A replacement pass supersedes the previous occurrence even
+			// when the head and the eligibility decision are unchanged.
+			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, workflow.Identity(pass, target.State))
 			out = append(out, workflow.Evidence("ao.reviewTarget", target, pass, head, eligibility))
 		}
 	}

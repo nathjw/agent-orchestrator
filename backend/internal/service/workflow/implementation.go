@@ -213,6 +213,9 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	}
 	b, err := a.check(ctx, c)
 	if err != nil {
+		if c.Effect.Name == "ao.submitReview" {
+			return panelPreflightFailure(c, err)
+		}
 		return refused(err)
 	}
 	e := c.Effect

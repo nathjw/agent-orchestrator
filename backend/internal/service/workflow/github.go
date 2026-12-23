@@ -93,7 +93,7 @@ func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
 func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s PanelSubmission, recheck func() error) (PublicationReceipt, error) {
 	ref, err := p.checkedTarget(ctx, run, s)
 	if err != nil {
-		return PublicationReceipt{}, err
+		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
 	comments := []github.WorkflowComment{}
 	for _, c := range s.Required {
@@ -104,11 +104,13 @@ func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s 
 		}
 		comments = append(comments, comment)
 	}
-	if _, err = p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster); err != nil {
-		return PublicationReceipt{}, err
+	if current, err := p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster); err != nil {
+		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
+	} else if current.Status != domain.ReviewRunRunning {
+		return PublicationReceipt{}, errors.Join(errPublicationPreflight, ErrStale)
 	}
 	if err = recheck(); err != nil {
-		return PublicationReceipt{}, err
+		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
 	if err = p.provider.PostWorkflowReview(ctx, ref, reviewBody(run, s), comments); err != nil {
 		return PublicationReceipt{}, err
