@@ -10,6 +10,10 @@ on:
         description: New tag on protected main (v1.2.3 or v1.2.3-rc.1 for a preview)
         required: true
         type: string
+      skip_macos:
+        description: Skip macOS ARM64 client and daemon builds
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TARGETS: ${{ inputs.skip_macos && 'no-macos' || 'all' }}
 
 jobs:
   prepare:
@@ -49,9 +54,9 @@ jobs:
       - name: Require the selected commit to be on main
         run: git merge-base --is-ancestor "$GITHUB_SHA^{commit}" HEAD
       - id: targets
-        name: Validate tag and select all platforms
+        name: Validate tag and select platforms
         run: |
-          matrix=$(python3 scripts/release.py matrix --tag "$RELEASE_TAG" --targets all)
+          matrix=$(python3 scripts/release.py matrix --tag "$RELEASE_TAG" --targets "$RELEASE_TARGETS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       # A tag created with GITHUB_TOKEN does not trigger another push workflow.
       # Continue directly into the same build used by manually pushed tags.
@@ -163,7 +168,7 @@ jobs:
           RELEASE_REPO: ${{ github.repository }}
         run: |
           test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets all)
+          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets "$RELEASE_TARGETS")
           python scripts/release.py upload "${args[@]}"
       - id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
@@ -184,7 +189,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
         run: |
-          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets all)
+          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets "$RELEASE_TARGETS")
           python scripts/release.py publish "${args[@]}"
 
   verify:
