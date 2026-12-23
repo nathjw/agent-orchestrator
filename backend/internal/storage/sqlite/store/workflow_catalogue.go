@@ -55,14 +55,16 @@ func (s *Store) EditWorkflow(ctx context.Context, id domain.ProjectID, op, base 
 			return flow.Preview{}, errors.New("unknown published source")
 		}
 	}
-	if op == "preview" || op == "validate" {
+	if op == "preview" || op == "validate" || op == "draft" {
 		// Importing new YAML proposes a new revision, never an overwrite.
 		if doc, e := flow.Import(d.Source); e == nil && doc.Fields["id"] != d.Ref {
 			d.Ref, _ = doc.Fields["id"].(string)
 			d.Revision = 0
 			d.Published = false
 		}
-		return flow.InspectDefinition(d, docs, base)
+		if op != "draft" {
+			return flow.InspectDefinition(d, docs, base)
+		}
 	}
 	d.Published = op == "publish"
 	if op != "publish" && op != "draft" && op != "copy" {

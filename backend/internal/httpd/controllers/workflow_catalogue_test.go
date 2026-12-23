@@ -50,6 +50,27 @@ func TestWorkflowCatalogueControl(t *testing.T) {
 		}
 		return v.Definition
 	}
+	original := edit("copy", flow.Definition{Ref: "team.a@1"}, 200, false)
+	renamed := original
+	renamed.Source = "apiVersion: ao/v1\nid: team.b@1\nsteps: []\n"
+	saved := edit("draft", renamed, 200, false)
+	if saved.Ref != "team.b@1" || saved.Revision != 1 {
+		t.Fatalf("renamed draft saved as %s revision %d", saved.Ref, saved.Revision)
+	}
+	edit("draft", renamed, 409, false)
+	defs, err := db.WorkflowDefinitions(ctx, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intact := false
+	for _, d := range defs {
+		if d.Ref == original.Ref {
+			intact = d.Revision == original.Revision && d.Source == original.Source
+		}
+	}
+	if !intact {
+		t.Fatal("saving renamed YAML modified the original draft")
+	}
 	d := edit("copy", flow.Definition{Ref: "team.example@1"}, 200, false)
 	edit("publish", d, 403, true)
 	edit("publish", flow.Definition{Ref: d.Ref, Source: d.Source}, 409, false)
