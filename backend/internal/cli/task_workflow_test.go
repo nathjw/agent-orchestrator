@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -129,5 +131,32 @@ func TestWorkflowsCLI(t *testing.T) {
 	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "workflows", "copy", "--project", "demo", "--base", "ao.implementation@1", "--ref", "team.work@1")
 	if err != nil || !strings.Contains(out, "team.work@1") {
 		t.Fatal(out, err)
+	}
+}
+
+func TestWorkflowsRecheckCLI(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Run, RequestID, Operation, Key, Evidence string
+			Revision                                 int
+		}
+		if r.Method != "POST" || r.URL.Path != "/api/v1/sessions/demo-1/workflow/run" || json.NewDecoder(r.Body).Decode(&in) != nil || in.Operation != "recheck" || in.Run != "run" || in.Key != "cmd" || in.RequestID != "lost" || in.Evidence != "proof" || in.Revision != 9 {
+			t.Error(in, r.URL)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"run":"run","steps":[]}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	path := filepath.Join(t.TempDir(), "lookup.json")
+	if err := os.WriteFile(path, []byte(`{"run":"run","key":"cmd","requestId":"lost","evidence":"proof","revision":9}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "workflows", "recheck", "demo-1", "--file", path)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

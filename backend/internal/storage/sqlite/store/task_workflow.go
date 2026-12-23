@@ -703,7 +703,9 @@ func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revisio
 		record := rowToRecord(rec)
 		selection = switchSelection(record, ref)
 		project, sessionRevision = record.ProjectID, rec.Revision
-		launch, err = s.ResolveWorkflow(ctx, project, selection)
+		candidate := selection
+		candidate.Review = &workflow.ReviewerSelection{Worker: selection.Harness, Override: &domain.ReviewerConfig{Harness: record.ReviewerHarness, AgentConfig: record.ReviewerConfig}}
+		launch, err = s.ResolveWorkflow(ctx, project, candidate)
 		if err != nil {
 			return err
 		}

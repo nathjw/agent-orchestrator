@@ -372,3 +372,10 @@ JOIN workflow_reader_receipts a ON c.effect_key=a.effect_key
 WHERE r.root=? AND r.executor='engine' AND a.reply IS NOT NULL
  AND c.status IN ('claimed','checking','inspection') AND c.expires<=?
 ORDER BY r.epoch,c.revision LIMIT 1;
+
+-- name: GetWorkflowRecheck :one
+SELECT * FROM workflow_rechecks WHERE run_id=? AND request_id=?;
+
+-- name: RecordWorkflowRecheck :exec
+INSERT INTO workflow_rechecks(run_id,request_id,effect_key,evidence,actor,requested_at)
+VALUES(?,?,?,?,?,?);

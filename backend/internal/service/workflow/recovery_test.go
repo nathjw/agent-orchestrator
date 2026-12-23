@@ -969,3 +969,140 @@ func panelSources(t *testing.T) map[string]string {
 	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
 	return map[string]string{custom: source, "team.review-panel@1": read("panel")}
 }
+
+func TestOpenedReaderRestart(t *testing.T) {
+	const name = "team.watched@1"
+	const src = `apiVersion: ao/v1
+id: team.watched@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+watch:
+  - id: observe
+    event: ao.prOpened
+    steps:
+      - {id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}
+steps:
+  - {id: done, wait: ao.taskCompleted}
+  - end: {result: $done}
+`
+	spec, err := os.ReadFile("../../workflow/testdata/specification.yaml")
+	must(t, err)
+	registry := flow.SimulationRegistry()
+	writer := registry.Roles["specification-writer"]
+	writer.Profile = "fixture"
+	registry.Roles["specification-writer"] = writer
+	p, err := flow.Compile(name, map[string]string{name: src, "team.specification@1": string(spec)}, registry)
+	must(t, err)
+	for _, tc := range []string{"closed", "revised", "unsent", "before-reservation", "reserved"} {
+		t.Run(tc, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			h.launch.Plan = p
+			h.start()
+			cycle := flow.Revision(nil, "cycle", "run")
+			open := func(sha string) {
+				head := flow.HeadSubject(h.view().State.Subjects, "url", sha)
+				h.observe(Observation{Source: sha, Subjects: []flow.Subject{cycle, head}, Facts: []flow.Fact{flow.Opened(cycle, "url", sha)}})
+			}
+			revise := func(notes string) {
+				d := h.gate("revise")
+				d.Notes = notes
+				must(t, h.Decide(h.ctx, h.id, d))
+			}
+			open("A")
+			h.write(h.claim("specification-writer"), "draft")
+			revise("X")
+			if tc == "unsent" || tc == "before-reservation" {
+				var claim Claim
+				if tc == "before-reservation" {
+					claim = h.claim("specification-writer")
+				}
+				h.observe(Observation{Source: "close", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, "url", "closed/A")}})
+				h.restart()
+				if tc == "before-reservation" {
+					adapter := Implementation{Coordinator: h.Coordinator, Run: h.id, Plan: p}
+					err := adapter.reserveCheckedReader(h.ctx, claim, "")
+					if !errors.Is(err, errReaderPreflight) {
+						t.Fatal("stale claim passed reservation", err)
+					}
+					must(t, h.finish(h.ctx, claim, readerReservationFailure(err)))
+				}
+				if _, ok, err := h.claimOne(); err != nil || ok {
+					t.Fatal("started a reader after closure", err)
+				}
+				if v := h.view(); len(v.Commands) != 0 || len(v.State.Pending) != 0 || v.State.Outcome != "" {
+					t.Fatal("unsent reader was not retired", len(v.Commands), v.State.Outcome)
+				}
+				open("B")
+				revise("X")
+				h.write(h.claim("specification-writer"), "draft X")
+				h.gate("approve")
+				_, err := h.Replay(h.ctx, h.id)
+				must(t, err)
+				return
+			}
+			x := h.claim("specification-writer")
+			if tc == "reserved" {
+				adapter := Implementation{Coordinator: h.Coordinator, Run: h.id, Plan: p}
+				must(t, adapter.reserveCheckedReader(h.ctx, x, ""))
+				h.observe(Observation{Source: "close", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, "url", "closed/A")}})
+				err := adapter.reserveCheckedReader(h.ctx, x, "")
+				if err == nil || !readerReservationFailure(err).Unknown {
+					t.Fatal("reserved exchange was treated as unsent", err)
+				}
+				cost := 0.25
+				out := adapter.acceptReader(h.ctx, x.Effect, "", readerReply{Payload: `{"content":"draft X"}`}, readerUsage{USD: &cost})
+				if out.Unknown || out.Failure != "" {
+					t.Fatal(out)
+				}
+				h.restart()
+				adapter.Coordinator = h.Coordinator
+				h.now = h.now.Add(lease + time.Second)
+				must(t, h.Reconcile(h.ctx, h.id, x.Effect.Key, &adapter))
+				v := h.view()
+				if len(v.Commands) != 0 || len(v.State.Pending) != 0 || v.State.Replies[x.Effect.Key].Key != x.Effect.Key {
+					t.Fatal("reserved reader failed to reconcile")
+				}
+				if err := h.Reconcile(h.ctx, h.id, x.Effect.Key, &adapter); !errors.Is(err, ErrStale) {
+					t.Fatal("repeated lookup accepted", err)
+				}
+				budget, err := h.Store.TaskCostLimit(h.ctx, h.id.Root)
+				must(t, err)
+				if budget.ReportedCostUSD != cost {
+					t.Fatal("unexpected charge", budget)
+				}
+			} else if tc == "closed" {
+				done := fact("taskCompleted", "Settlement", 1)
+				done.Subjects = append(done.Subjects, flow.HeadSubject(h.view().State.Subjects, "url", "closed/A"))
+				h.observe(done)
+				h.restart()
+				h.write(x, "draft X")
+				v := h.view()
+				if v.State.Outcome != "success" || len(v.Commands) != 0 || len(v.State.Pending) != 0 {
+					t.Fatal("watch failed to drain", v.State.Outcome, len(v.Commands))
+				}
+			} else {
+				original := h.write(x, "draft X")
+				h.restart()
+				open("B")
+				revise("Y")
+				y := h.claim("specification-writer")
+				if y.Effect.Key == x.Effect.Key || y.Effect.Inputs["changes"] != "Y" {
+					t.Fatal(y.Effect)
+				}
+				h.write(y, "draft Y")
+				h.restart()
+				open("C")
+				revise("X")
+				gate := h.gate("approve")
+				v := h.view()
+				if v.State.Pending[v.Commands[0].Path].Inputs["candidate"].(flow.Ref).ID != original.Ref().ID {
+					t.Fatal("did not reuse the matching X receipt")
+				}
+				must(t, h.Decide(h.ctx, h.id, gate))
+			}
+			h.restart()
+			_, err := h.Replay(h.ctx, h.id)
+			must(t, err)
+		})
+	}
+}

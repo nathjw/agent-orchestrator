@@ -58,11 +58,15 @@ func Resolve(ctx context.Context, r flow.Role) (Reader, error) {
 
 // Preview is advisory. Launch, restore and dispatch resolve independently.
 func Preview(ctx context.Context, v *flow.Preview) {
+	if len(v.PanelRoles) > 0 && os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") == "" {
+		v.Issues = append(v.Issues, "reviewers: configure AO_WORKFLOW_GITHUB_PRIMARY on this host for publication")
+	}
 	for _, p := range v.Readers {
 		r, err := Resolve(ctx, flow.Role{Harness: p.Harness, Model: p.Model, Effort: p.Effort, Session: "fresh", Context: "selected", Isolated: true, Tools: "read-only"})
 		status := "Loopback · operator isolation and billing"
 		if err != nil {
 			status = "Unavailable · " + err.Error()
+			v.Issues = append(v.Issues, p.Role+".harness: "+err.Error())
 		} else if r.Claude != nil {
 			status = "Claude Code · API key · tools off · reported usage"
 		}
@@ -76,7 +80,7 @@ func Bind(ctx context.Context, plan flow.Plan) (flow.Plan, error) {
 		r := plan.Role(preset.Role)
 		reader, err := Resolve(ctx, r)
 		if err != nil {
-			return flow.Plan{}, err
+			return flow.Plan{}, fmt.Errorf("%s.harness: %w", preset.Role, err)
 		}
 		profiles[preset.Role] = reader.ID
 	}
@@ -88,4 +92,16 @@ func Bind(ctx context.Context, plan flow.Plan) (flow.Plan, error) {
 		}
 	}
 	return plan.WithProfiles(profiles, principal)
+}
+
+func Recheck(ctx context.Context, p flow.Plan) error {
+	if len(p.PanelRoles()) > 0 && (p.Primary() == "" || os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary()) {
+		return fmt.Errorf("reviewers: restore the approved GitHub primary")
+	}
+	for _, preset := range p.Readers() {
+		if _, err := Resolve(ctx, p.Role(preset.Role)); err != nil {
+			return fmt.Errorf("%s.harness: %w", preset.Role, err)
+		}
+	}
+	return nil
 }

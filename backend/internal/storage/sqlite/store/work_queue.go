@@ -494,9 +494,22 @@ func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID
 	if err != nil || len(candidates) == 0 {
 		return domain.WorkQueueItem{}, false, err
 	}
+	candidate, found, err := s.GetWorkQueueItem(ctx, candidates[0])
+	if err != nil || !found || candidate.ProjectID != project {
+		return domain.WorkQueueItem{}, false, err
+	}
+	check := s.checkWorkflowStart(ctx, candidate)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if check != nil {
+		if ctx.Err() != nil {
+			return domain.WorkQueueItem{}, false, ctx.Err()
+		}
+		_, err = s.qw.RejectWorkflowStart(ctx, gen.RejectWorkflowStartParams{ID: candidate.ID, Revision: candidate.Revision, ProjectID: string(project), PRReviewEnabled: domain.TaskPRReview.Available(), Now: now, Error: "Workflow unavailable. Check settings and save again. " + check.Error()})
+		return domain.WorkQueueItem{}, false, err
+	}
 	r, err := s.qw.ClaimNextWorkQueueItem(ctx, gen.ClaimNextWorkQueueItemParams{
+		CheckedID: candidate.ID, CheckedRevision: candidate.Revision,
 		ProjectID: string(project), Attempt: attempt, DispatchID: dispatchID,
 		Now:             sql.NullTime{Time: now, Valid: true},
 		PRReviewEnabled: domain.TaskPRReview.Available(),

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -217,7 +218,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	for range 3 {
 		advanceLive(h, host)
 	}
-	if len(lead.inputs) != 1 || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
+	if len(lead.inputs) != 1 || !strings.Contains(lead.inputs[0], "Approved plan ") || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
 		t.Fatalf("delivery %v %+v", lead.inputs, h.view().State.Failures)
 	}
 	_, err = h.Replay(h.ctx, h.id)
@@ -257,6 +258,19 @@ func TestWorkflowPublishedHandlerReader(t *testing.T) {
 		}
 		return `{"content":"draft"}`
 	})
+	host, _ := publishedHandlerReader(h)
+	for range 3 {
+		advanceLive(h, host)
+	}
+	v := h.view()
+	if calls.Load() != 1 || len(v.Commands) != 0 || len(v.State.Failures) != 0 {
+		t.Fatalf("reader calls %d, pending %d, failures %v", calls.Load(), len(v.Commands), v.State.Failures)
+	}
+}
+
+func publishedHandlerReader(h *harness) (*Host, domain.PullRequest) {
+	h.Helper()
+	t := h.T
 	const ref = "team.on-open@1"
 	source := strings.Replace(flow.Implementation, implementation, ref, 1)
 	source = strings.Replace(source, "      - {emit: opened", `      - id: reader
@@ -278,11 +292,41 @@ func TestWorkflowPublishedHandlerReader(t *testing.T) {
 	advanceLive(h, host)
 	pr := domain.PullRequest{URL: "https://github.com/org/repo/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", UpdatedAt: h.now}
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-	for range 3 {
-		advanceLive(h, host)
+	return host, pr
+}
+
+func TestOpenedReaderClosureBeforeHostWake(t *testing.T) {
+	h := fixture(t, implementation, false)
+	testReaders(t, func(string, assignment) string {
+		t.Error("reader dispatched after PR closure")
+		return ""
+	})
+	host, pr := publishedHandlerReader(h)
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	claims, err := a.Claims(h.ctx, h.view().State, "open")
+	must(t, err)
+	h.observe(claims)
+	write := func(closed bool) {
+		pr.Closed = closed
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	}
-	v := h.view()
-	if calls.Load() != 1 || len(v.Commands) != 0 || len(v.State.Failures) != 0 {
-		t.Fatalf("reader calls %d, pending %d, failures %v", calls.Load(), len(v.Commands), v.State.Failures)
+	write(true)
+	if _, ok, err := h.claimOne(); err != nil || ok {
+		t.Fatal("claim bypassed persisted closure", err)
+	}
+	write(false)
+	c := h.claim("specification-writer")
+	write(true)
+	err = a.reserveCheckedReader(h.ctx, c, "")
+	if !errors.Is(err, errReaderPreflight) {
+		t.Fatal("reservation bypassed persisted closure", err)
+	}
+	must(t, h.finish(h.ctx, c, readerReservationFailure(err)))
+	advanceLive(h, host)
+	if v := h.view(); len(v.Commands) != 0 || len(v.State.Pending) != 0 {
+		t.Fatal("unsent work retained after host wake", len(v.Commands))
 	}
 }

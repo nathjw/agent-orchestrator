@@ -106,10 +106,11 @@ func (a *Implementation) Admit(c Claim) error {
 }
 
 type admission struct {
-	row   gen.WorkflowRun
-	state flow.RunState
-	fact  flow.Fact
-	item  domain.WorkQueueItem
+	approved bool
+	row      gen.WorkflowRun
+	state    flow.RunState
+	fact     flow.Fact
+	item     domain.WorkQueueItem
 }
 
 // Recheck even after a successful claim. In particular, another observation
@@ -148,6 +149,12 @@ func (a *Implementation) check(ctx context.Context, c Claim) (b admission, err e
 		if err := allowed(ctx, q, r, s, e, a.Coordinator.now()); err != nil {
 			return err
 		}
+		if candidate, ok := e.Inputs["plan"].(flow.Ref); ok && e.Name == "task.lead" {
+			b.approved, err = approvedPlan(ctx, q, s, candidate)
+			if err != nil {
+				return err
+			}
+		}
 		b.row, b.state, b.fact = r, s, s.Facts[e.Occurrence].Fact
 		if e.Occurrence != "" && b.fact.Key() != e.Occurrence {
 			return ErrStale
@@ -170,8 +177,8 @@ func (a *Implementation) check(ctx context.Context, c Claim) (b admission, err e
 			if err != nil {
 				return err
 			}
-			ref, ok := s.Replies[key].Result.(flow.Ref)
-			if !ok || row.RunID != c.ID || row.Status != "settled" || gate.Kind != "human" || gate.Occurrence != e.Occurrence || ref.ID != key || ref.Fields["choice"] != "approve" || ref.Fields["evidence"] != gate.Evidence || !reflect.DeepEqual(gate.Subjects, e.Subjects) {
+			decision := decisionReceipt(row, gate, s)
+			if decision == nil || decision.Choice != "approve" || gate.Occurrence != e.Occurrence || gate.SourceEvidence != e.SourceEvidence || !reflect.DeepEqual(gate.Subjects, e.Subjects) {
 				return ErrStale
 			}
 		}
@@ -229,7 +236,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	case "ao.present":
 		return a.present(ctx, c)
 	case "task.lead":
-		return a.assign(ctx, c, b.item)
+		return a.assign(ctx, c, b.item, b.approved)
 	case "ao.requestNativeReview":
 		if a.Auto == nil || a.Review == nil {
 			return result(e.Key, ErrStale)
@@ -320,7 +327,7 @@ func openingAwaitsResume(rec domain.SessionRecord) bool {
 	return rec.Activity.State == domain.ActivityExited && (rec.Mode != domain.SessionModeChat || rec.HibernatedAt == nil)
 }
 
-func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQueueItem) Result {
+func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQueueItem, approved bool) Result {
 	key := c.Effect.Key
 	rec, found, err := a.Coordinator.Store.GetSession(ctx, c.Root)
 	if err != nil || !found || rec.Kind != domain.KindWorker || rec.IsTerminated || rec.ExecutionBlocked() || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed || rec.TaskParentID != "" {
@@ -335,7 +342,11 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		if err != nil {
 			return result(key, err)
 		}
-		extra += "\n\nApproved plan " + plan.ID + "\n" + string(data)
+		label := "Provided plan "
+		if approved {
+			label = "Approved plan "
+		}
+		extra += "\n\n" + label + plan.ID + "\n" + string(data)
 	}
 	if item.ID != "" {
 		if a.Merge == nil || a.Merge.Runtime.Coordination == nil {

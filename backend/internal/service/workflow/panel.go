@@ -118,17 +118,7 @@ func (p *Panel) valid(plan flow.Plan) bool {
 	if route, err := plan.ReviewRoute(p.Roles); err != nil || route != "ao.reviewTarget" {
 		return false
 	}
-	i := 0
-	for _, member := range p.Roster.Reviewers {
-		if member.Disabled {
-			continue
-		}
-		if i >= len(p.Roles) || slices.Contains(p.Roles[:i], p.Roles[i]) || !plan.MatchesReader(p.Roles[i], member) {
-			return false
-		}
-		i++
-	}
-	return i == len(p.Roles)
+	return plan.CheckReviewers(p.Roster.Reviewers) == nil
 }
 
 func (a *Implementation) reserve(ctx context.Context, c Claim, b admission) Result {

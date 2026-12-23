@@ -40,6 +40,7 @@ type ReaderContract struct {
 	Output  string            `json:"output"`
 }
 type Preview struct {
+	Issues          []string         `json:"issues,omitempty"`
 	ReaderContracts []ReaderContract `json:"readerContracts,omitempty"`
 	PanelRoles      []string         `json:"panelRoles,omitempty"`
 	Definition      Definition       `json:"definition"`
@@ -155,6 +156,13 @@ func (p Plan) describe() Preview {
 		{"Design", p.source.design}, {"Review", p.source.review},
 	} {
 		s := entry.scope
+		if len(s.Required) == 0 && (entry.label == "Design" && p.NeedsSource() || entry.label == "Review" && slices.Contains(v.Actions, "ao.submitReview")) {
+			scope := "all tracked files"
+			if entry.label == "Review" {
+				scope = "changed files present at the PR head"
+			}
+			v.Bindings = append(v.Bindings, entry.label+" source · "+scope+" within host limits. Set sourceScope to restrict access.")
+		}
 		if len(s.Required) > 0 {
 			repo := s.Repository
 			if repo == "" {
@@ -332,6 +340,10 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 }
 
 func InspectDefinition(def Definition, catalogue []Definition, base string) (Preview, error) {
+	return InspectWithChecks(def, catalogue, base, nil)
+}
+
+func InspectWithChecks(def Definition, catalogue []Definition, base string, check func(Plan) error) (Preview, error) {
 	d, err := Import(def.Source)
 	if err != nil {
 		return Preview{}, err
@@ -344,6 +356,11 @@ func InspectDefinition(def Definition, catalogue []Definition, base string) (Pre
 		return Preview{}, err
 	}
 	v := p.describe()
+	if check != nil {
+		if err := check(p); err != nil {
+			v.Issues = append(v.Issues, err.Error())
+		}
+	}
 	def.Document = d.Canonical()
 	b, err := yaml.Marshal(d.Fields)
 	if err != nil {
@@ -377,7 +394,13 @@ func InspectDefinition(def Definition, catalogue []Definition, base string) (Pre
 	return v, nil
 }
 
+type ReviewerSelection struct {
+	Worker    string                  `json:"worker,omitempty"`
+	Reviewers []domain.ReviewerConfig `json:"reviewers,omitempty"`
+	Override  *domain.ReviewerConfig  `json:"-"`
+}
 type Selection struct {
+	Review                              *ReviewerSelection
 	Ref                                 string
 	Task                                domain.TaskType
 	Harness, Model, Effort, Permissions string

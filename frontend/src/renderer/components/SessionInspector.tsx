@@ -2522,8 +2522,6 @@ function WorkflowStatus({ hostId, id }: { hostId?: string; id: string }) {
  if (!data?.workflowRef) return null;
  return <section className="space-y-1 text-xs">
   <h4 className="font-medium">Workflow engine · {data.workflowRef}</h4>
-  <p>{data.waitReason}</p>
-  <p className="text-muted-foreground">{data.nextAction}</p>
-  {data.workflowRun&&<WorkflowRun hostId={hostId} id={id}/>}
+  {data.workflowRun ? <WorkflowRun hostId={hostId} id={id} reason={data.waitReason} nextAction={data.nextAction}/> : <><p>{data.waitReason}</p><p className="text-muted-foreground">{data.nextAction}</p></>}
  </section>;
 }

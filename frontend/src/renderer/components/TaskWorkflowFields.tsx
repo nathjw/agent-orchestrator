@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import type { components } from "../../api/schema";
+import { clientForSessionHost } from "../lib/host-clients";
+import { apiErrorException } from "../lib/api-error-exception";
 import { WorkflowEditor } from "./WorkflowEditor";
 import {
 	useCatalogue,
@@ -67,6 +71,7 @@ export function TaskWorkflowFields({
 	onChange,
 	hostId,
 	projectId,
+	review,
 	disabled = false,
 	allowReview = true,
 	compact = false,
@@ -75,6 +80,7 @@ export function TaskWorkflowFields({
 	onChange: (value: WorkflowDraft) => void;
 	hostId?: string;
 	projectId?: string;
+	review?: components["schemas"]["WorkflowReviewerSelection"];
 	disabled?: boolean;
 	allowReview?: boolean;
 	compact?: boolean;
@@ -82,6 +88,23 @@ export function TaskWorkflowFields({
 	const types = useTaskTypes(hostId, true, projectId);
 	const catalogue = useCatalogue(hostId, projectId);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
+	const definition = catalogue.data?.definitions.find((d) => d.published && d.ref === value.workflowRef);
+	const check = useQuery({
+		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review],
+		enabled: !!hostId && !!projectId && !!definition && !definition.ref.startsWith("ao."),
+		retry: false,
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).POST(
+				"/api/v1/projects/{projectId}/workflows",
+				{
+					params: { path: { projectId: projectId! } },
+					body: { operation: "preview", definition: { ...definition!, document: undefined }, review },
+				},
+			);
+			if (error || !data) throw apiErrorException(error);
+			return data;
+		},
+	});
 	const selected = value.taskType ?? "implementation";
 	const supported =
 		workflowSupported(value, types.data) &&
@@ -130,11 +153,13 @@ export function TaskWorkflowFields({
 						onChange={(ref) => onChange({ ...value, workflowRef: ref || undefined })}
 						options={[
 							{ value: "", label: "Default" },
-							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map((ref) => ({
-								value: ref,
-								label: ref,
-								disabled: !refs.includes(ref),
-							})),
+							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map(
+								(ref) => ({
+									value: ref,
+									label: ref,
+									disabled: !refs.includes(ref),
+								}),
+							),
 						]}
 					/>
 					<WorkflowEditor
@@ -143,7 +168,34 @@ export function TaskWorkflowFields({
 						projectId={projectId}
 						catalogue={catalogue.data}
 						selected={value.workflowRef}
+						review={review}
 					/>
+					{check.error && <p role="alert">{check.error.message}</p>}
+					{check.data?.issues?.map((problem) => (
+						<p key={problem} className="w-full text-error" role="alert">
+							{problem}
+						</p>
+					))}
+					{check.data && (
+						<details className="w-full">
+							<summary>
+								Preview · {check.data.maxTurns} initial turns at most · up to {check.data.width} parallel
+								branches
+							</summary>
+							{!!check.data.panelRoles?.length && (
+								<p>
+									Primary then supporting reviewers · {check.data.panelRoles.join(" → ")}. Each pass can incur
+									new charges.
+								</p>
+							)}
+							{check.data.bindings?.map((line, i) => <p key={i}>{line}</p>)}
+							{check.data.readers?.map((reader) => (
+								<p key={reader.role}>
+									{reader.role} · {reader.harness} · {reader.model} · {reader.effort}
+								</p>
+							))}
+						</details>
+					)}
 				</>
 			)}
 			{!catalogue.data &&
@@ -171,7 +223,9 @@ export function TaskWorkflowFields({
 					value={value.requestedOutput ?? ""}
 					compact={compact}
 					disabled={disabled}
-					onChange={(requestedOutput) => onChange({ ...value, requestedOutput: requestedOutput || undefined })}
+					onChange={(requestedOutput) =>
+						onChange({ ...value, requestedOutput: requestedOutput || undefined })
+					}
 					options={[
 						{ value: "", label: "No preference" },
 						{ value: "plan", label: "Plan" },
@@ -197,8 +251,8 @@ export function TaskWorkflowFields({
 						/>
 					</label>
 					<p className="text-xs leading-relaxed text-muted-foreground">
-						Enter the review brief in the task prompt. One automatic review is requested; later commits require a
-						new explicit request. The task stays open after review.
+						Enter the review brief in the task prompt. One automatic review is requested; later commits
+						require a new explicit request. The task stays open after review.
 					</p>
 					<div className={compact ? "flex flex-wrap items-center gap-x-4 gap-y-2" : "space-y-2"}>
 						<label className="flex items-center gap-2">
@@ -220,7 +274,12 @@ export function TaskWorkflowFields({
 								onChange={(event) =>
 									onChange({
 										...value,
-										review: { pr: "", publish: true, ...value.review, autoArchiveOnMerge: event.target.checked },
+										review: {
+											pr: "",
+											publish: true,
+											...value.review,
+											autoArchiveOnMerge: event.target.checked,
+										},
 									})
 								}
 							/>

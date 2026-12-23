@@ -422,3 +422,269 @@ func TestGuardedSignalMixedSequences(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenedGateWithoutHeadIsReissued(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = watching(`{id: gate, human: Check, with: {target: $event}, choices: [accept]}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	head := HeadSubject(nil, "url", "A")
+	cycle := Revision(nil, "cycle", "run")
+	in := RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", "A")}}
+	old := x.expect(x.step(in), "Check")[0]
+	old.Subjects, old.Key = []Subject{cycle}, "old-cycle-only-key"
+	x.s.Pending[old.Path] = old
+	if x.s.GateSourceCurrent(old) {
+		t.Fatal("unpinned gate eligible")
+	}
+	in.Responses = []Response{x.gate(old, "accept", "")}
+	d := x.step(in)
+	next := x.expect(d, "Check")[0]
+	if len(d.Late) != 1 || !slices.Contains(next.Subjects, head) || !x.s.GateSourceCurrent(next) {
+		t.Fatal("gate was not refreshed", next)
+	}
+}
+
+func openedWait(t *testing.T) *simulation {
+	src := catalogue(t)
+	src[watcher] = `apiVersion: ao/v1
+id: watcher@1
+inputs: {}
+outputs: {target: Head}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - {id: gate, human: Check, with: {target: $opened}, choices: [accept]}
+  - end: {target: $opened}
+`
+	return start(t, compileFixture(t, watcher, src), Record{}, false)
+}
+
+func TestOpenedWaitRefreshesDecisionWithinCycle(t *testing.T) {
+	x := openedWait(t)
+	cycle := Revision(nil, "cycle", "run")
+	opened := func(sha string) RecordedInput {
+		head := HeadSubject(x.s.Subjects, "url", sha)
+		return RecordedInput{Subjects: []Subject{cycle, head}, Facts: []Fact{Opened(cycle, "url", sha)}}
+	}
+	first := x.expect(x.step(opened("A")), "Check")[0]
+	in := opened("B")
+	in.Responses = []Response{x.gate(first, "accept", "")}
+	d := x.step(in)
+	next := x.expect(d, "Check")[0]
+	if first.Key == next.Key || len(d.Late) != 1 || !slices.Contains(next.Subjects, in.Subjects[1]) {
+		t.Fatal("wait reused the previous head", d)
+	}
+}
+
+func TestOpenedWaitSwitchesToOpenSibling(t *testing.T) {
+	x := openedWait(t)
+	cycle := Revision(nil, "cycle", "run")
+	heads := []Subject{HeadSubject(nil, "first", "A"), HeadSubject(nil, "second", "B")}
+	in := RecordedInput{Subjects: []Subject{cycle, heads[0], heads[1]}, Facts: []Fact{Opened(cycle, "first", "A"), Opened(cycle, "second", "B")}}
+	gate := x.expect(x.step(in), "Check")[0]
+	if slices.Contains(gate.Subjects, heads[1]) {
+		heads[0], heads[1] = heads[1], heads[0]
+	}
+	closeHead := func(head Subject) Decision {
+		return x.step(RecordedInput{Subjects: []Subject{Revision(x.s.Subjects, head.Scope, "closed/"+head.Identity)}})
+	}
+	next := x.expect(closeHead(heads[0]), "Check")[0]
+	if !slices.Contains(next.Subjects, heads[1]) || gate.Key == next.Key {
+		t.Fatal(next)
+	}
+	d := closeHead(heads[1])
+	x.expect(d)
+	if !d.Obligations || len(d.Waits) != 1 || d.Waits[0].Reason != "awaiting ao.prOpened" {
+		t.Fatal(d.Waits, d.Obligations)
+	}
+}
+
+const specificationGate = "Is this specification ready to use?"
+
+func openDraft(t *testing.T) (*simulation, Effect) {
+	t.Helper()
+	src := catalogue(t)
+	src[watcher] = watching(`{id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}`)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	return x, x.expect(x.step(draftHead(x, "A")), "specification-writer")[0]
+}
+
+func draftHead(x *simulation, sha string) RecordedInput {
+	cycle := Revision(nil, "cycle", "run")
+	return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha)}}
+}
+
+func reviseDraft(t *testing.T) (*simulation, Effect) {
+	t.Helper()
+	x, draft := openDraft(t)
+	gate := x.expect(x.send(reply(draft, ref("Artifact", "original"))), specificationGate)[0]
+	return x, x.expect(x.send(x.gate(gate, "revise", "X")), "specification-writer")[0]
+}
+
+func TestClosedOpenedWatchDrainsIssuedReader(t *testing.T) {
+	for _, tc := range []string{"first", "revised", "skipped", "timeout"} {
+		t.Run(tc, func(t *testing.T) {
+			startDraft := reviseDraft
+			if tc == "first" {
+				startDraft = openDraft
+			}
+			x, draft := startDraft(t)
+			done := facts(Subject{"task", 1, "done"}, "taskCompleted")
+			if tc == "skipped" {
+				gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
+				done.Responses = []Response{x.gate(gate, "approve", "")}
+			} else {
+				done.Subjects = append(done.Subjects, Revision(x.s.Subjects, "pr/url", "closed/A"))
+			}
+			x.expect(x.step(done))
+			if x.s.Outcome != "" || len(x.s.Pending) != 1 || x.s.Pending[draft.Path].Key != draft.Key {
+				t.Fatal("lost the outstanding reader")
+			}
+			if tc == "timeout" {
+				x.expect(x.step(RecordedInput{Now: draft.Deadline}))
+			} else {
+				x.expect(x.send(reply(draft, ref("Artifact", "issued"))))
+				if x.s.Replies[draft.Key].Key != draft.Key {
+					t.Fatal("lost the reader receipt")
+				}
+			}
+			if x.s.Outcome != "success" || len(x.s.Pending) != 0 {
+				t.Fatal("reader should settle without a new gate", x.s.Outcome, len(x.s.Pending))
+			}
+		})
+	}
+}
+
+func TestOpenedWatchRebuildsReaderInputs(t *testing.T) {
+	for _, tc := range []string{"changed", "unchanged", "in-flight", "returned-early"} {
+		t.Run(tc, func(t *testing.T) {
+			x, draft := reviseDraft(t)
+			old := reply(draft, ref("Artifact", "draft-X"))
+			if tc == "changed" || tc == "unchanged" {
+				x.expect(x.send(old), specificationGate)
+			}
+			gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
+			if gate.Inputs["candidate"].(Ref).ID != "original" {
+				t.Fatal("first draft changed")
+			}
+			if tc == "returned-early" {
+				x.expect(x.send(old))
+				if _, ok := x.s.Pending[draft.Path]; ok {
+					t.Fatal("reply stranded behind the refreshed gate")
+				}
+			}
+			if tc == "unchanged" {
+				next := x.expect(x.send(x.gate(gate, "revise", "X")), specificationGate)[0]
+				if next.Inputs["candidate"].(Ref).ID != "draft-X" {
+					t.Fatal(next.Inputs)
+				}
+				return
+			}
+			d := x.send(x.gate(gate, "revise", "Y"))
+			if tc == "in-flight" {
+				x.expect(d)
+				d = x.send(old)
+			}
+			writer := x.expect(d, "specification-writer")[0]
+			if writer.Path != draft.Path || writer.Key == draft.Key || writer.Inputs["changes"] != "Y" || writer.Inputs["previous"].(Ref).ID != "original" {
+				t.Fatal(writer)
+			}
+			next := x.expect(x.send(reply(writer, ref("Artifact", "draft-Y"))), specificationGate)[0]
+			if next.Inputs["candidate"].(Ref).ID != "draft-Y" || x.s.Replies[draft.Key].Result.(Ref).ID != "draft-X" {
+				t.Fatal("draft or history mismatch", next.Inputs)
+			}
+		})
+	}
+}
+
+func TestOpenedWatchReaderReceiptFences(t *testing.T) {
+	for _, tc := range []string{"late", "unverified", "retry", "timeout"} {
+		t.Run(tc, func(t *testing.T) {
+			x, draft := reviseDraft(t)
+			if tc == "timeout" {
+				x.expect(x.step(RecordedInput{Now: draft.Deadline}))
+			}
+			gate := x.expect(x.step(draftHead(x, "B")), specificationGate)[0]
+			response := reply(draft, ref("Artifact", "obsolete"))
+			switch tc {
+			case "late":
+				response.Received = draft.Deadline
+			case "unverified":
+				response.Issued = nil
+			case "retry":
+				response = Response{Key: draft.Key, Failure: "not accepted", Retryable: true}
+			}
+			d := x.step(RecordedInput{Responses: []Response{response}, Now: response.Received})
+			x.expect(d)
+			if tc == "late" && len(d.Late) != 1 {
+				t.Fatal("lost late receipt")
+			}
+			d = x.send(x.gate(gate, "revise", "X"))
+			if tc == "retry" {
+				retry := x.expect(d, "specification-writer")[0]
+				if retry.Key == draft.Key || retry.Attempt != 2 {
+					t.Fatal(retry)
+				}
+				gate = x.expect(x.step(draftHead(x, "C")), specificationGate)[0]
+				x.expect(x.send(Response{Key: retry.Key, Failure: "not accepted", Retryable: true}))
+				d = x.send(x.gate(gate, "revise", "X"))
+			}
+			x.expect(d)
+			if x.s.Failures[draft.Path] == "" || len(x.s.Pending) != 0 {
+				t.Fatal("invalid receipt reused or reader reissued", x.s.Pending)
+			}
+			gate = x.expect(x.step(draftHead(x, "D")), specificationGate)[0]
+			writer := x.expect(x.send(x.gate(gate, "revise", "Y")), "specification-writer")[0]
+			if writer.Attempt != 1 || writer.Inputs["changes"] != "Y" || writer.Key == draft.Key {
+				t.Fatal("failure for X leaked into Y", writer)
+			}
+			x.expect(x.send(reply(writer, ref("Artifact", "draft-Y"))), specificationGate)
+			gate = x.expect(x.step(draftHead(x, "E")), specificationGate)[0]
+			x.expect(x.send(x.gate(gate, "revise", "X")))
+			if x.s.Failures[draft.Path] == "" {
+				t.Fatal("lost the failure for X")
+			}
+		})
+	}
+}
+
+func TestOpenedWatchJoinsOnlyMatchingApprovals(t *testing.T) {
+	src := catalogue(t)
+	src[watcher] = strings.Replace(watching(`id: approvals
+        join: all
+        parallel:
+          - {id: first, human: First, with: {target: $event}, choices: [approve]}
+          - {id: second, human: Second, with: {target: $event}, choices: [approve]}
+      - {emit: opened, value: $event}`), "watch:", "signals: {opened: Head}\nwatch:", 1)
+	x := start(t, compileFixture(t, watcher, src), brief(), false)
+	cycle := Revision(nil, "cycle", "run")
+	change := func(sha string) RecordedInput {
+		return RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, "url", sha)}, Facts: []Fact{Opened(cycle, "url", sha)}}
+	}
+	a := x.expect(x.step(change("A")), "First", "Second")
+	x.expect(x.send(x.gate(a[0], "approve", "")))
+	next := change("B")
+	next.Responses = []Response{x.gate(a[1], "approve", "")}
+	d := x.step(next)
+	b := x.expect(d, "First", "Second")
+	if len(d.Late) != 1 || x.s.Replies[a[0].Key].Key != a[0].Key {
+		t.Fatal("old vote was applied or its history was lost")
+	}
+	for _, gate := range b {
+		if !slices.Contains(gate.Subjects, next.Subjects[1]) {
+			t.Fatal("missing B dependency", gate)
+		}
+	}
+	d = x.send(x.gate(b[1], "approve", ""))
+	if len(d.Signals) != 0 || len(x.s.Pending) != 1 {
+		t.Fatal("mixed decisions", d.Signals)
+	}
+	d = x.send(x.gate(b[0], "approve", ""))
+	if len(d.Signals) != 1 || d.Signals[0].Name != "opened" || !slices.Equal(d.Signals[0].Subjects, []Subject{cycle}) {
+		t.Fatal("expected one cycle signal", d.Signals)
+	}
+	x.expect(x.send())
+	d = x.step(change("C"))
+	if len(d.Signals) != 0 || len(x.s.Pending) != 0 {
+		t.Fatal("completed occurrence reopened", d.Signals, x.s.Pending)
+	}
+}

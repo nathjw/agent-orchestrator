@@ -41,6 +41,9 @@ func admitQueue(ctx context.Context, q *gen.Queries, r gen.WorkflowRun) error {
 
 // Use the same current guard for dispatch and the lifecycle exemption.
 func guardReady(s flow.RunState, e flow.Effect) bool {
+	if !s.ReaderCurrent(e) {
+		return false
+	}
 	if e.Occurrence == "" {
 		return true
 	}
@@ -54,6 +57,21 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 	}
 	if err := stillCurrent(ctx, q, r, s, e, now); err != nil {
 		return err
+	}
+	// A persisted close can precede the host observation. Apply this
+	// fence both at claim and at the final exchange reservation.
+	if r.Executor == "engine" && e.Session == "fresh" {
+		binding := s.OpenedBindings[e.Path]
+		var heads []flow.Subject
+		if binding.BoundWait {
+			heads = s.WaitSubjects[e.Path]
+		}
+		if binding.WatchHead.Version > 0 {
+			heads = append(slices.Clone(heads), binding.WatchHead)
+		}
+		if err := checkPRHeads(ctx, q, domain.SessionID(r.Root), heads); err != nil {
+			return err
+		}
 	}
 	return seal(ctx, q, r, nil, e.Inputs)
 }
@@ -293,7 +311,23 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted}
 		if result.retryUnsent && !result.Unknown && !claim.Reconcile && cmd.Generation == 1 && r.Active && !cmd.Superseded {
-			return settle(ctx, q, cmd, "pending", "", reply)
+			if err := settle(ctx, q, cmd, "pending", "", reply); err != nil {
+				return err
+			}
+			if claim.Effect.Session != "fresh" {
+				return nil
+			}
+			s, err := checkpoint(r)
+			if err != nil || s.ReaderCurrent(claim.Effect) {
+				return err
+			}
+			// A closure raced the claim. Record the proven preflight
+			// refusal so the reducer can retire it without redispatch.
+			p, err := plan(ctx, q, r.Snapshot)
+			if err != nil {
+				return err
+			}
+			return c.observe(ctx, q, r, s, p, Observation{Hold: s.Hold}, "unsent/"+reply.Key, nil)
 		}
 		if result.Unknown || result.NotAccepted && result.Failure == "" {
 			status := "inspection"
@@ -371,7 +405,7 @@ func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
 		if err != nil {
 			return err
 		}
-		if e.Kind != "human" || d.Evidence != e.Evidence || !slices.Contains(e.Choices, d.Choice) || slices.Contains(e.RequireNotes, d.Choice) && strings.TrimSpace(d.Notes) == "" {
+		if e.Kind != "human" || !e.MatchesEvidence() || d.Evidence != e.Evidence || !slices.Contains(e.Choices, d.Choice) || slices.Contains(e.RequireNotes, d.Choice) && strings.TrimSpace(d.Notes) == "" {
 			return ErrStale
 		}
 		value := flow.Ref{Kind: "Decision", ID: e.Key, Fields: flow.Record{"choice": d.Choice, "notes": d.Notes, "actor": actor, "evidence": d.Evidence}}
@@ -392,6 +426,14 @@ func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
 		s, err := checkpoint(r)
 		if err != nil {
 			return err
+		}
+		if !s.GateSourceCurrent(e) {
+			return ErrStale
+		}
+		if r.Executor == "engine" {
+			if err = checkPRHeads(ctx, q, id.Root, e.Subjects); err != nil {
+				return err
+			}
 		}
 		if err = allowed(ctx, q, r, s, e, c.now()); err != nil {
 			return err

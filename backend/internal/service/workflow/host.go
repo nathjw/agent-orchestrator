@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -115,11 +116,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 			err = h.bindReview(ctx, a)
 		}
 		if err == nil {
-			for _, preset := range p.Readers() {
-				if _, err = workflowprofile.Resolve(ctx, p.Role(preset.Role)); err != nil {
-					break
-				}
-			}
+			err = workflowprofile.Recheck(ctx, p)
 		}
 		if err != nil {
 			problem = err.Error()
@@ -149,6 +146,18 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 		}
 		if current.Executor != "engine" || current.RunID != c.ID || current.Snapshot != p.Digest() || current.Item != o.Item {
 			return ErrStale
+		}
+		if a.Panel != nil && !c.Reconcile && !a.reactionsOnly {
+			roster, err := h.Review.TaskReviewerSettings(ctx, c.Root)
+			if err != nil {
+				return err
+			}
+			if err = p.CheckReviewers(roster.Reviewers); err != nil {
+				return err
+			}
+			if os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary() {
+				return ErrStale
+			}
 		}
 		if paused, err := h.Store.CooperativePauseActive(ctx, c.Root); err != nil || paused {
 			return errors.Join(ErrStale, err)
@@ -550,7 +559,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if policy > v.Policy {
 		obs.NextPolicy = policy
 	}
-	if changed(v, obs) || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
+	if changed(v, obs) || v.State.NeedsGateRefresh() || len(v.Commands) == 0 && r.Blocked && len(v.State.Failures) == 0 {
 		if err = h.Observe(ctx, a.Run, v.Version, obs); err != nil {
 			return err
 		}
@@ -573,6 +582,12 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 }
 
 func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (bool, error) {
+	// A requested lookup must not starve behind another uncertain sibling.
+	for _, cmd := range v.Commands {
+		if cmd.Status == "checking" && cmd.Expires == 0 {
+			return true, h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
+		}
+	}
 	for _, cmd := range v.Commands {
 		switch cmd.Status {
 		case "checking", "claimed":

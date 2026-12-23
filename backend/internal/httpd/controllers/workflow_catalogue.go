@@ -10,9 +10,10 @@ import (
 )
 
 type WorkflowEdit struct {
-	Operation  string          `json:"operation" enum:"copy,draft,preview,validate,publish"`
-	Base       string          `json:"base,omitempty"`
-	Definition flow.Definition `json:"definition"`
+	Review     *flow.ReviewerSelection `json:"review,omitempty"`
+	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse"`
+	Base       string                  `json:"base,omitempty"`
+	Definition flow.Definition         `json:"definition"`
 }
 type WorkflowCatalogue struct {
 	Contracts   []flow.NodeContract `json:"contracts"`
@@ -55,7 +56,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid definition request", nil)
 			return
 		}
-		v, err := c.Workflows.Store.EditWorkflow(ctx, project, in.Operation, in.Base, in.Definition)
+		v, err := c.Workflows.Store.EditWorkflowFor(ctx, project, in.Operation, in.Base, in.Definition, in.Review)
 		c.workflowControl(w, r, v, err)
 		return
 	}

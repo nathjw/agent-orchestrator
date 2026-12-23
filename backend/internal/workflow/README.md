@@ -60,6 +60,26 @@ occurrence or subject revision. Persist `RunState.WaitSubjects` alongside
 results and attempts. A changed subject invalidates the wait, cached dependent
 steps and pending gates before any response can advance the continuation.
 
+The host records `PinOpenedHeads`, `BindOpenedDecisions`,
+`BindOpenedReaders` and `ReaderVersion` on new journal inputs. Replay uses
+each entry's recorded behavior, including the original v1 cycle-only keys.
+Checkpoints keep the opened wait's binding separate
+from other PR dependencies. A watch rechecks cached approvals against its
+own head until the handler finishes. Old votes remain in the journal.
+After upgrade, an idle host refreshes a pending unpinned
+gate through a recorded observation. Decisions and waits use the current
+tracked head. Closing that PR retires its pending gate and lets a wait
+select an open sibling. Cycle signals retain their original identity.
+
+For an opened watch or wait, the coordinator records which readers were
+still unsent under the same SQLite write lock as the reduction. A retired
+branch drops those reservations. Readers that may have started still drain
+their receipts, even when a new decision skips the branch. A v1 wait can
+recover a draft only when its original request key matches the newly
+evaluated inputs, original dependencies and attempt. The reducer validates
+the receipt again. A changed request goes through normal dispatch. A timeout
+or exhausted retry stays with its request key across later decisions.
+
 ## Adapter boundary
 
 See [Implementation adapters and comparisons](../service/workflow/implementation.md)

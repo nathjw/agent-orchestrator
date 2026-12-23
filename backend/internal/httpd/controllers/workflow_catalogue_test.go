@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestWorkflowCatalogueControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+	if err = db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RepoOriginURL: "https://github.com/org/repo.git", RegisteredAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	controller := controllers.SessionsController{Workflows: &svc.Coordinator{Store: db}}
@@ -49,6 +50,16 @@ func TestWorkflowCatalogueControl(t *testing.T) {
 			}
 		}
 		return v.Definition
+	}
+	req := httptest.NewRequest("POST", "/sessions/demo-1/workflow/run", strings.NewReader(`{"operation":"recheck"}`))
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req.WithContext(caller.WithAgentScope(ctx, "agent", "demo")))
+	if rr.Code != 403 {
+		t.Fatal(rr.Code)
+	}
+	parsed := edit("parse", flow.Definition{Source: "id: team.edit@1\nsteps: []"}, 200, false)
+	if parsed.Document != `{"id":"team.edit@1","steps":[]}` {
+		t.Fatal(parsed)
 	}
 	original := edit("copy", flow.Definition{Ref: "team.a@1"}, 200, false)
 	renamed := original
@@ -96,7 +107,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+	if err = db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RepoOriginURL: "https://github.com/org/repo.git", RegisteredAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	publish := func(d flow.Definition) {
@@ -158,6 +169,24 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	}
 	if p.Primary() != "operator" || len(p.Readers()) != 7 {
 		t.Fatal(p.Readers())
+	}
+	selection.Review = &flow.ReviewerSelection{Worker: "codex"}
+	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err == nil || !strings.Contains(err.Error(), "reviewers[0]") {
+		t.Fatal("incompatible roster admitted", err)
+	}
+	v, err := db.EditWorkflowFor(ctx, "demo", "preview", "", design, selection.Review)
+	if err != nil || len(v.Issues) == 0 || !strings.Contains(v.Issues[0], "general-reviewer") {
+		t.Fatal(v.Issues, err)
+	}
+	for _, role := range p.PanelRoles() {
+		selection.Review.Reviewers = append(selection.Review.Reviewers, domain.ReviewerConfig{Harness: domain.ReviewerHarness(p.Role(role).Harness)})
+	}
+	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err != nil {
+		t.Fatal(err)
+	}
+	loc := p.Location("$/3/call/watch/review/occurrence/1/call/0/security")
+	if len(loc.Calls) != 2 || loc.Branch != "security" || strings.Join(loc.Members, ",") != "general,intent,compliance,security" {
+		t.Fatal(loc)
 	}
 	t.Setenv("AO_WORKFLOW_DEEPSEEK_HARNESS_PORT", "8766")
 	if _, err = workflowprofile.ReaderPort(p.Role("general-reviewer")); err == nil {

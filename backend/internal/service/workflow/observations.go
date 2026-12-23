@@ -35,15 +35,11 @@ func (a *Implementation) Claims(ctx context.Context, prev flow.RunState, source 
 		if pr.URL == "" || pr.SessionID != a.Run.Root {
 			return Observation{}, ErrStale
 		}
-		sha := pr.HeadSHA
-		if pr.Merged || pr.Closed {
-			sha = "closed/" + sha
-		} else if sha != "" {
-			o.add(flow.Opened(cycle, pr.URL, sha))
-		} else {
-			sha = "unknown"
+		target := flow.Target{URL: pr.URL, HeadSHA: pr.HeadSHA, Terminal: pr.Merged || pr.Closed}
+		if !target.Terminal && pr.HeadSHA != "" {
+			o.add(flow.Opened(cycle, pr.URL, pr.HeadSHA))
 		}
-		head := flow.HeadSubject(prev.Subjects, pr.URL, sha)
+		head := target.Subject(prev.Subjects)
 		present[head.Scope] = true
 		o.Subjects = append(o.Subjects, head)
 	}

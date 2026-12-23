@@ -4781,7 +4781,7 @@ export interface paths {
         /** getWorkflowRun */
         get: operations["getWorkflowRun"];
         put?: never;
-        /** decideWorkflowGate */
+        /** Decide a pinned workflow gate or request a receipt recheck */
         post: operations["decideWorkflowGate"];
         delete?: never;
         options?: never;
@@ -7133,7 +7133,8 @@ export interface components {
             base?: string;
             definition: components["schemas"]["WorkflowDefinition"];
             /** @enum {string} */
-            operation: "copy" | "draft" | "preview" | "validate" | "publish";
+            operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse";
+            review?: components["schemas"]["WorkflowReviewerSelection"];
         };
         ControllersWorkspaceRepoCandidatesResponse: {
             names: string[];
@@ -10945,6 +10946,11 @@ export interface components {
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];
         };
+        WorkflowDecisionView: {
+            actor: string;
+            choice: string;
+            notes?: string;
+        };
         WorkflowDefinition: {
             document?: string;
             presets?: components["schemas"]["WorkflowPreset"][];
@@ -10955,11 +10961,17 @@ export interface components {
             source: string;
             taskType?: string;
         };
+        WorkflowDocumentVersion: {
+            content: string;
+            version: string;
+        };
         WorkflowGateInput: {
-            choice: string;
+            choice?: string;
             evidence: string;
             key: string;
             notes?: string;
+            /** @enum {string} */
+            operation?: "recheck";
             requestId: string;
             /** Format: int64 */
             revision: number;
@@ -10967,11 +10979,20 @@ export interface components {
         };
         WorkflowInspection: {
             blockers?: string[];
+            milestones?: string[];
             outcome?: string;
             /** Format: int64 */
             revision: number;
             run: string;
             steps: components["schemas"]["WorkflowStepView"][];
+            waits?: string[];
+        };
+        WorkflowLocation: {
+            branch?: string;
+            calls?: string[];
+            group?: string;
+            members?: string[];
+            round?: number;
         };
         WorkflowNodeContract: {
             inputs?: {
@@ -10995,6 +11016,7 @@ export interface components {
             changes?: string[];
             definition: components["schemas"]["WorkflowDefinition"];
             digest?: string;
+            issues?: string[];
             maxTurns: number;
             panelRoles?: string[];
             reactive: boolean;
@@ -11017,14 +11039,25 @@ export interface components {
             model: string;
             outputTokens?: null | number;
         };
+        WorkflowReviewerSelection: {
+            reviewers?: components["schemas"]["DomainReviewerConfig"][];
+            worker?: string;
+        };
         WorkflowStepView: {
             attempt: number;
+            candidate?: components["schemas"]["WorkflowDocumentVersion"];
             choices?: string[];
+            decision?: components["schemas"]["WorkflowDecisionView"];
             detail?: string;
             evidence?: string;
+            failed?: boolean;
             key?: string;
+            location?: components["schemas"]["WorkflowLocation"];
             name: string;
             path: string;
+            previous?: components["schemas"]["WorkflowDocumentVersion"];
+            received?: boolean;
+            request?: string;
             requireNotes?: string[];
             /** Format: int64 */
             revision: number;

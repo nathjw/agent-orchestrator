@@ -23,33 +23,43 @@ type ReaderUsage struct {
 	USD     *float64 `json:"costUSD,omitempty"`
 }
 type StepView struct {
-	Usage        *ReaderUsage `json:"usage,omitempty"`
-	Path         string       `json:"path"`
-	Name         string       `json:"name"`
-	Status       string       `json:"status"`
-	Attempt      int          `json:"attempt"`
-	Revision     int64        `json:"revision"`
-	Key          string       `json:"key,omitempty"`
-	Evidence     string       `json:"evidence,omitempty"`
-	Choices      []string     `json:"choices,omitempty"`
-	RequireNotes []string     `json:"requireNotes,omitempty"`
-	Detail       string       `json:"detail,omitempty"`
-	Target       string       `json:"target,omitempty"`
+	Location     flow.Location    `json:"location,omitempty"`
+	Candidate    *DocumentVersion `json:"candidate,omitempty"`
+	Previous     *DocumentVersion `json:"previous,omitempty"`
+	Decision     *DecisionView    `json:"decision,omitempty"`
+	Received     bool             `json:"received,omitempty"`
+	Failed       bool             `json:"failed,omitempty"`
+	Request      string           `json:"request,omitempty"`
+	Usage        *ReaderUsage     `json:"usage,omitempty"`
+	Path         string           `json:"path"`
+	Name         string           `json:"name"`
+	Status       string           `json:"status"`
+	Attempt      int              `json:"attempt"`
+	Revision     int64            `json:"revision"`
+	Key          string           `json:"key,omitempty"`
+	Evidence     string           `json:"evidence,omitempty"`
+	Choices      []string         `json:"choices,omitempty"`
+	RequireNotes []string         `json:"requireNotes,omitempty"`
+	Detail       string           `json:"detail,omitempty"`
+	Target       string           `json:"target,omitempty"`
 }
 type Inspection struct {
-	Run      string     `json:"run"`
-	Revision int64      `json:"revision"`
-	Steps    []StepView `json:"steps"`
-	Outcome  string     `json:"outcome,omitempty"`
-	Blockers []string   `json:"blockers,omitempty"`
+	Waits      []string   `json:"waits,omitempty"`
+	Milestones []string   `json:"milestones,omitempty"`
+	Run        string     `json:"run"`
+	Revision   int64      `json:"revision"`
+	Steps      []StepView `json:"steps"`
+	Outcome    string     `json:"outcome,omitempty"`
+	Blockers   []string   `json:"blockers,omitempty"`
 }
 type GateInput struct {
+	Operation string `json:"operation,omitempty" enum:"recheck"`
 	Run       string `json:"run"`
 	Revision  int64  `json:"revision"`
 	Key       string `json:"key"`
 	Evidence  string `json:"evidence"`
 	RequestID string `json:"requestId"`
-	Choice    string `json:"choice"`
+	Choice    string `json:"choice,omitempty"`
 	Notes     string `json:"notes,omitempty"`
 }
 
@@ -72,16 +82,31 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 		}
 		// The control listener authenticates the client, not a named individual.
 		control := Coordinator{Store: c.Store, Clock: c.Clock, Human: func(context.Context, Run) (string, error) { return "daemon-control", nil }}
-		if err = control.Decide(ctx, id, Decision{Key: in.Key, RequestID: in.RequestID, Evidence: in.Evidence, Revision: in.Revision, Choice: in.Choice, Notes: in.Notes}); err != nil {
+		if in.Operation == "recheck" {
+			if in.Choice != "" {
+				return out, ErrStale
+			}
+			if err = c.recheck(ctx, id, *in); err != nil {
+				return out, err
+			}
+		} else if in.Operation != "" {
+			return out, ErrStale
+		} else if err = control.Decide(ctx, id, Decision{Key: in.Key, RequestID: in.RequestID, Evidence: in.Evidence, Revision: in.Revision, Choice: in.Choice, Notes: in.Notes}); err != nil {
 			return out, err
 		}
+	}
+	// Decode the immutable graph outside the mutation transaction. Preserve
+	// access to receipts even if a newer host cannot compile this snapshot.
+	var graph flow.Plan
+	if raw, e := c.Store.WorkflowGraph(ctx, owner.Snapshot); e == nil {
+		graph, _ = flow.Recompile(raw, owner.Snapshot)
 	}
 	err = c.Store.WorkflowWrite(ctx, root, func(q *gen.Queries) error {
 		row, err := q.GetWorkflowRun(ctx, id.ID)
 		if err != nil {
 			return err
 		}
-		if row.Root != string(root) {
+		if row.Root != string(root) || row.Snapshot != owner.Snapshot {
 			return ErrStale
 		}
 		state, err := checkpoint(row)
@@ -95,16 +120,33 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 		for path, problem := range state.Failures {
 			out.Blockers = append(out.Blockers, path+" "+problem)
 		}
+		slices.Sort(out.Blockers)
 		cmds, err := q.WorkflowTimeline(ctx, id.ID)
 		if err != nil {
 			return err
+		}
+		if state.Hold != "" {
+			out.Blockers = append(out.Blockers, state.Hold)
+		}
+		raw, err := q.WorkflowStatus(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		var waits []flow.Transition
+		if err = json.Unmarshal([]byte(raw), &waits); err != nil {
+			return err
+		}
+		for _, w := range waits {
+			if w.Reason != "" && w.Reason != "unsettled" && w.Reason != "awaiting_response" && !slices.Contains(out.Waits, w.Reason) {
+				out.Waits = append(out.Waits, w.Reason)
+			}
 		}
 		for _, cmd := range cmds {
 			e, err := request(cmd)
 			if err != nil {
 				return err
 			}
-			step := StepView{Path: e.Path, Name: e.Name, Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status}
+			step := StepView{Location: graph.Location(e.Path), Path: e.Path, Name: e.Name, Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status}
 			if e.Session == "fresh" {
 				reader, err := q.WorkflowReader(ctx, e.Key)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -123,16 +165,19 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					}
 				}
 			}
-			if cmd.Superseded && cmd.Status != "inspection" {
+			if cmd.Superseded && cmd.Status != "inspection" && cmd.Status != "checking" {
 				step.Status = "superseded"
 			}
 			if step.Status == "inspection" {
+				step.Key, step.Evidence = e.Key, inspectionEvidence(cmd)
+				b, _ := json.MarshalIndent(e, "", "  ")
+				step.Request = string(b)
 				step.Detail = "Acceptance is unknown. Inspect the original request before taking action."
 			}
 			if e.Kind == "human" && e.Prompt != "" {
 				step.Name = e.Prompt
 			}
-			if f, ok := state.Facts[e.Occurrence]; ok {
+			if f, ok := state.Facts[e.Occurrence]; ok && (e.Kind != "human" || f.Name != "ao.prOpened") {
 				step.Target = strings.TrimSpace(f.Check.PRURL + " " + f.Check.HeadSHA)
 			}
 			// Batches have no single check target, and later snapshots may
@@ -147,10 +192,31 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				}
 				step.Target = strings.Join(targets, ", ")
 			}
+			if e.Kind == "human" {
+				step.Decision = decisionReceipt(cmd, e, state)
+				for k, dest := range map[string]**DocumentVersion{"candidate": &step.Candidate, "previous": &step.Previous} {
+					if ref, ok := e.Inputs[k].(flow.Ref); ok && ref.Kind == "Artifact" {
+						content, err := readPin(ctx, q, id.ID, ref.ID)
+						if err != nil {
+							out.Blockers = append(out.Blockers, err.Error())
+							step.Status = "missing evidence"
+							continue
+						}
+						*dest = &DocumentVersion{ref.ID, string(content)}
+					}
+				}
+			}
+			if step.Status == "gate" && (!e.MatchesEvidence() || !state.GateSourceCurrent(e) || checkPRHeads(ctx, q, id.Root, e.Subjects) != nil) {
+				step.Status = "stale"
+				out.Blockers = append(out.Blockers, "Gate evidence changed. Wait for updated evidence before deciding.")
+			}
 			if step.Status == "gate" {
 				step.Key, step.Evidence, step.Choices, step.RequireNotes = e.Key, e.Evidence, e.Choices, e.RequireNotes
 				evidence := map[string]any{}
 				for k, v := range e.Inputs {
+					if k == "candidate" && step.Candidate != nil || k == "previous" && step.Previous != nil {
+						continue
+					}
 					evidence[k] = v
 					if ref, ok := v.(flow.Ref); ok && ref.Kind == "Artifact" {
 						content, err := readPin(ctx, q, id.ID, ref.ID)
@@ -160,9 +226,14 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 						evidence[k] = map[string]string{"version": ref.ID, "content": string(content)}
 					}
 				}
-				b, _ := json.MarshalIndent(evidence, "", "  ")
-				step.Detail = string(b)
+				if len(evidence) > 0 {
+					b, _ := json.MarshalIndent(evidence, "", "  ")
+					step.Detail = string(b)
+				}
 			} else if reply, ok := state.Replies[e.Key]; ok {
+				_, settled := state.Results[e.Path]
+				step.Received = settled && step.Status == "settled" && reply.Failure == ""
+				step.Failed = reply.Failure != "" || state.Failures[e.Path] != ""
 				if reply.Failure != "" {
 					step.Detail = reply.Failure
 				} else if e.Session == "fresh" || e.Kind == "human" || e.Name == "ao.present" {
@@ -173,9 +244,11 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					if ref, ok := value.(flow.Ref); ok && ref.Kind == "Artifact" {
 						b, err := readPin(ctx, q, id.ID, ref.ID)
 						if err != nil {
-							return err
+							out.Blockers = append(out.Blockers, err.Error())
+							step.Detail = err.Error()
+						} else {
+							step.Detail = string(b)
 						}
-						step.Detail = string(b)
 					} else {
 						b, _ := json.MarshalIndent(value, "", "  ")
 						step.Detail = string(b)
@@ -184,11 +257,16 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			}
 			out.Steps = append(out.Steps, step)
 		}
-		if row.Item != "" {
-			signals, err := q.WorkflowSignals(ctx, id.ID)
-			if err != nil {
-				return err
+		signals, err := q.WorkflowSignals(ctx, id.ID)
+		if err != nil {
+			return err
+		}
+		for _, sig := range signals {
+			if !slices.Contains(out.Milestones, sig.Name) {
+				out.Milestones = append(out.Milestones, sig.Name)
 			}
+		}
+		if row.Item != "" {
 			// Only one signal per run can have a delivery receipt. Show it
 			// at its emission revision, even after the offer is consumed.
 			for _, sig := range signals {

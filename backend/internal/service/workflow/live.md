@@ -36,6 +36,12 @@ guards against dropping live ownership during a downgrade.
   journal verification. Keep prompts, attachments and raw snapshots private.
   An inspection receipt requires matching evidence before further dispatch.
 
+### Operator requests
+
+Read `GET /api/v1/sessions/{sessionId}/workflow/run` on the owning host. Send the identity from [the run view](../../../../docs/workflows.md#read-a-run-and-recover-a-receipt) to the same endpoint with POST. Include `"operation":"recheck"` for a receipt lookup and omit choice and notes. For a decision omit operation and send a listed choice and any required notes. The revision belongs to the command. The daemon rejects agent-scoped callers and records the control channel as the actor. Existing listener authentication applies.
+
+A recheck records the request and advances the command generation atomically. The host inspects this command after restart through the existing expired checking claim. A successful POST acknowledges the lookup request only. Policy, account availability, holds and Stop can defer progress. A duplicate returns the current run. A new lookup needs fresh evidence. No request supplies an acceptance verdict, result or retry budget.
+
 ## Execution boundaries
 
 1. `workflow.ResolveImplementation` compiles the registered source using
@@ -254,6 +260,13 @@ If a new PR head retires a claim before reservation, AO settles the
 unsent reader. If only the Auto Merge policy changed, AO can admit the
 unsent reader again under the updated policy. Once reserved, the exchange
 still requires evidence of its outcome even if the target or policy changes.
+
+Closing a watched PR retires unsent drafts. AO checks the tracked PR again
+before reserving the exchange. A reader that already started can still
+report its result and cost after closure or restart. At a refreshed gate,
+choosing **Revise** with different instructions can start a new paid turn.
+Matching instructions and inputs can reuse a verified draft. A timeout or
+exhausted retry for an earlier request stays attached to that request.
 
 The exchange timeout is five minutes or an earlier workflow deadline.
 Cancellation stops local work. It cannot undo provider acceptance.

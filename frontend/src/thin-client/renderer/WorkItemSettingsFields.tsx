@@ -44,7 +44,7 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  const leadMemories = <MemoryOptIn value={Boolean(settings.useMemories)} onChange={value=>patch({useMemories:value})} harness={settings.lead.agent??""} directory={memoryDirectory}/>;
- const workflow = <TaskWorkflowFields hostId={hostId} projectId={projectId} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
+ const workflow = <TaskWorkflowFields hostId={hostId} projectId={projectId} review={{reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
  return <>
  {defaultsLayout && (
   <SettingsSection title="Task defaults" description={projectId ? "Applies to new work items. Saved items and open drafts keep their settings." : undefined} grouped>

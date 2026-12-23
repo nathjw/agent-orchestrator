@@ -11,6 +11,9 @@ type Definition = Schema["WorkflowDefinition"];
 type Fields = { [key: string]: Value };
 type Value = string | number | boolean | Fields | Value[];
 type Options = {
+	path: string;
+	problem?: string;
+	issues?: string[];
 	calls: string[];
 	roles: string[];
 	localRoles: Fields;
@@ -38,7 +41,13 @@ const templates: Record<string, Value> = {
 	Transform: { id: "data", transform: {} },
 	Condition: { if: "$ctx.assign", then: [], else: [] },
 	Wait: { id: "closed", wait: "ao.taskCompleted" },
-	Decision: { id: "decision", human: "Approve?", with: {}, choices: ["approve", "reject"] },
+	Decision: {
+		id: "decision",
+		human: "Approve this version?",
+		with: { candidate: "" },
+		choices: ["approve", "revise", "reject"],
+		requireNotes: ["revise"],
+	},
 	Repeat: { repeat: 3, initial: {}, steps: [], next: {} },
 	Emit: { emit: "ready", value: "$event" },
 	End: { end: {} },
@@ -83,15 +92,26 @@ function bindings(node: Fields, options: Options) {
 			for (const k of ["choice", "notes", "actor", "evidence"]) result["$" + node.id + "." + k] = "Text";
 		const fields =
 			options.outputs[String(node.call)] ??
-			(node.action === "ao.reserveReview" ? { head: "Head", diff: "Artifact", source: "Snapshot" } : undefined);
+			(node.action === "ao.reserveReview"
+				? { head: "Head", diff: "Artifact", source: "Snapshot" }
+				: undefined);
 		if (fields) for (const [key, t] of Object.entries(fields)) result["$" + node.id + "." + key] = String(t);
 		const schema = options.schemas[String(isRecord(branch) ? branch.returns : node.returns)];
 		if (isRecord(schema))
-			for (const [k, t] of Object.entries(schema)) result["$" + node.id + (branch ? "[]." : ".") + k] = String(t);
+			for (const [k, t] of Object.entries(schema))
+				result["$" + node.id + (branch ? "[]." : ".") + k] = String(t);
 	}
 	return result;
 }
-function Add({ label, items, onAdd }: { label: string; items: Record<string, Value>; onAdd: (v: Value) => void }) {
+function Add({
+	label,
+	items,
+	onAdd,
+}: {
+	label: string;
+	items: Record<string, Value>;
+	onAdd: (v: Value) => void;
+}) {
 	return (
 		<select
 			aria-label={label}
@@ -107,6 +127,15 @@ function Add({ label, items, onAdd }: { label: string; items: Record<string, Val
 			))}
 		</select>
 	);
+}
+
+function compatible(type: string, expected: string) {
+	return !expected || type === "State" || type === "Field" || type === expected || type + "?" === expected;
+}
+function describe(fields?: Fields) {
+	return Object.entries(fields ?? {})
+		.map(([key, t]) => key + " · " + String(t))
+		.join(", ");
 }
 
 function Field({
@@ -128,7 +157,7 @@ function Field({
 		return (
 			<div className="space-y-2">
 				{value.map((v, i) => {
-					const scope = { ...options, ports: { ...ports } };
+					const scope = { ...options, path: options.path + "." + i, ports: { ...ports } };
 					if (isRecord(v) && name !== "parallel") Object.assign(ports, bindings(v, options));
 					const op = isRecord(v) ? operations.find((k) => k in v) : undefined;
 					const update = (next: Value) => change(value.map((old, j) => (i === j ? next : old)));
@@ -143,7 +172,13 @@ function Field({
 						<div className="flex items-start gap-1 rounded border border-border p-2" key={i}>
 							<div className="min-w-0 flex-1">
 								{op && isRecord(v) ? (
-									<details>
+									<details
+										open={
+											options.problem?.includes(scope.path + ".") ||
+											options.problem === scope.path ||
+											undefined
+										}
+									>
 										<summary className="cursor-pointer break-words">
 											{i + 1}. {v.id ? String(v.id) + " · " : ""}
 											{op}{" "}
@@ -157,6 +192,15 @@ function Field({
 											)}
 											{v.returns && " → " + v.returns}
 										</summary>
+										{typeof v.call === "string" && (
+											<p className="py-1">
+												{describe(options.inputs[String(v.call)])} →{" "}
+												{describe(options.outputs[String(v.call)]) || "Choose a published revision"}
+											</p>
+										)}
+										{Array.isArray(v.parallel) && (
+											<p>All branches must return the same type. Join in the order shown.</p>
+										)}
 										{row}
 									</details>
 								) : (
@@ -199,7 +243,10 @@ function Field({
 						type="button"
 						className={button}
 						onClick={() =>
-							change([...value, name === "watch" ? { id: "handler", event: "ao.reviewBatch", steps: [] } : ""])
+							change([
+								...value,
+								name === "watch" ? { id: "handler", event: "ao.reviewBatch", steps: [] } : "",
+							])
 						}
 					>
 						{name === "watch" ? "Add handler" : "Add value"}
@@ -209,9 +256,12 @@ function Field({
 		);
 	}
 	if (isRecord(value)) {
+		const source = options.path === "$.sourceScope.design" || options.path === "$.sourceScope.review";
+		const contract = options.inputs[String(value.agent ?? value.call ?? value.action)];
 		const child = { ...options, ports: { ...options.ports } };
 		if (value.event)
-			child.ports.$event = options.contracts.find((c) => c.name === value.event)?.result ?? String(value.event);
+			child.ports.$event =
+				options.contracts.find((c) => c.name === value.event)?.result ?? String(value.event);
 		const nextPorts = { ...child.ports };
 		if (Array.isArray(value.steps) && isRecord(value.next)) {
 			for (const n of value.steps) if (isRecord(n)) Object.assign(nextPorts, bindings(n, options));
@@ -223,7 +273,10 @@ function Field({
 				{Object.entries(value).map(([k, v]) => (
 					<div key={k}>
 						<div className="flex items-center justify-between gap-2">
-							<span className="text-muted-foreground">{k}</span>
+							<span className="text-muted-foreground">
+								{k}
+								{options.expected?.[k] != null && " · " + String(options.expected[k])}
+							</span>
 							<button
 								type="button"
 								aria-label={"Remove " + k}
@@ -241,11 +294,37 @@ function Field({
 							name={k}
 							options={{
 								...child,
+								path: options.path + "." + k,
 								ports: k === "next" ? { ...child.ports, ...nextPorts } : child.ports,
 								expected:
-									k === "with" ? options.inputs[String(value.agent ?? value.call ?? value.action)] : undefined,
+									k === "with"
+										? value.human
+											? { candidate: "Artifact", previous: "Artifact?" }
+											: contract
+										: name === "with"
+											? options.expected
+											: undefined,
 							}}
 							change={(next) => {
+								if (source && k === "optional" && Array.isArray(next) && !next.length) {
+									const scope = { ...value };
+									delete scope.optional;
+									change(scope);
+									return;
+								}
+								if (k === "call" && typeof next === "string" && options.calls.includes(next)) {
+									const prior = isRecord(value.with) ? value.with : {};
+									const ports: Fields = {};
+									for (const [port, t] of Object.entries(options.inputs[next] ?? {})) {
+										const ref = "$in." + port;
+										if (prior[port] != null) ports[port] = prior[port];
+										else if (options.ports[ref] && compatible(options.ports[ref], String(t)))
+											ports[port] = ref;
+										else if (!String(t).endsWith("?")) ports[port] = "";
+									}
+									change({ ...value, call: next, with: ports });
+									return;
+								}
 								const role = typeof next === "string" ? options.localRoles[next] : undefined;
 								if (
 									k === "agent" &&
@@ -266,41 +345,76 @@ function Field({
 								} else change({ ...value, [k]: next });
 							}}
 						/>
+						{options.problem === options.path + "." + k && (
+							<p role="alert" className="text-error">
+								Check {k} against the declared contract.
+							</p>
+						)}
+						{k === "harness" &&
+							options.issues
+								?.filter((issue) => issue.startsWith(name + "."))
+								.map((issue) => <p key={issue}>{issue}</p>)}
 					</div>
 				))}
-				<div className="flex flex-wrap gap-2">
-					<input
-						className={input}
-						value={key}
-						aria-label={"New field in " + name}
-						placeholder="Field name"
-						onChange={(e) => setKey(e.target.value)}
-					/>
-					<Add
-						label="Add field"
-						items={{
-							Text: "",
-							Record: {},
-							List: [],
-							Number: 1,
-							Boolean: true,
-							Enum: { enum: ["option"] },
-							...expressions,
-						}}
-						onAdd={(v) => {
-							if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key)) {
-								change({ ...value, [key]: v });
-								setKey("");
-							}
-						}}
-					/>
-				</div>
+				{source && !Object.hasOwn(value, "optional") && (
+					<button type="button" className={button} onClick={() => change({ ...value, optional: [""] })}>
+						Add optional path
+					</button>
+				)}
+				{name === "with" &&
+					Object.entries(options.expected ?? {})
+						.filter(([port]) => !Object.hasOwn(value, port))
+						.map(([port, t]) => (
+							<button
+								key={port}
+								type="button"
+								className={button}
+								onClick={() => change({ ...value, [port]: "" })}
+							>
+								Bind {port} · {String(t)}
+							</button>
+						))}
+				<details className="text-muted-foreground">
+					<summary>More fields</summary>
+					<div className="flex flex-wrap gap-2">
+						<input
+							className={input}
+							value={key}
+							aria-label={"New field in " + name}
+							placeholder="Field name"
+							onChange={(e) => setKey(e.target.value)}
+						/>
+						<Add
+							label="Add field"
+							items={{
+								Text: "",
+								Record: {},
+								List: [],
+								Number: 1,
+								Boolean: true,
+								Enum: { enum: ["option"] },
+								...expressions,
+							}}
+							onAdd={(v) => {
+								if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key)) {
+									change({ ...value, [key]: source && key === "optional" && Array.isArray(v) ? [""] : v });
+									setKey("");
+								}
+							}}
+						/>
+					</div>
+				</details>
 			</div>
 		);
 	}
 	if (typeof value === "boolean")
-		return <input type="checkbox" aria-label={name} checked={value} onChange={(e) => change(e.target.checked)} />;
-	if (name === "instructions" || (name === "prompt" && !String(value).startsWith("$") && value !== "Text"))
+		return (
+			<input type="checkbox" aria-label={name} checked={value} onChange={(e) => change(e.target.checked)} />
+		);
+	if (
+		!options.expected &&
+		(name === "instructions" || (name === "prompt" && !String(value).startsWith("$") && value !== "Text"))
+	)
 		return (
 			<textarea
 				className={input + " w-full"}
@@ -317,34 +431,69 @@ function Field({
 				: name === "agent"
 					? options.roles
 					: ["action", "event", "wait"].includes(name)
-						? options.contracts.filter((c) => c.kind === (name === "wait" ? "event" : name)).map((c) => c.name)
+						? options.contracts
+								.filter((c) => c.kind === (name === "wait" ? "event" : name))
+								.map((c) => c.name)
 						: undefined;
 	const expected = String(options.expected?.[name] ?? "");
+	const actual = options.ports[String(value)];
+	const invalid =
+		!!expected &&
+		((String(value).startsWith("$") && (!actual || !compatible(actual, expected))) ||
+			(!String(value).startsWith("$") && !["Text", "Int", "Bool"].includes(expected.replace(/\?$/, ""))));
+	const choicesForInput = Object.entries(options.ports).filter(([, t]) => compatible(t, expected));
 	return (
 		<>
 			<input
 				className={input + " w-full"}
 				list={list}
+				aria-invalid={invalid}
 				type={typeof value === "number" ? "number" : "text"}
 				aria-label={name}
 				value={value}
 				onChange={(e) => change(typeof value === "number" ? Number(e.target.value) : e.target.value)}
 			/>
+			{invalid && (
+				<p className="text-error">
+					Bind {name} to {expected}. {actual && "Selected output is " + actual + "."}
+				</p>
+			)}
+			{expected && (
+				<select
+					aria-label={"Bind " + name}
+					className={input + " w-full"}
+					value=""
+					onChange={(e) => change(e.target.value)}
+				>
+					<option value="" disabled>
+						Choose {expected}
+					</option>
+					{choicesForInput.map(([ref, type]) => (
+						<option key={ref} value={ref}>
+							{ref} · {type}
+						</option>
+					))}
+				</select>
+			)}
 			<datalist id={list}>
 				{choices
 					? choices.map((k) => <option key={k} value={k} />)
-					: Object.entries(options.ports)
-							.filter(
-								([, t]) => !expected || t === "State" || t === "Field" || t === expected || t + "?" === expected,
-							)
-							.map(([k, t]) => (
-								<option key={k} value={k}>
-									{t}
-								</option>
-							))}
+					: choicesForInput.map(([k, t]) => (
+							<option key={k} value={k}>
+								{t}
+							</option>
+						))}
 			</datalist>
 		</>
 	);
+}
+
+function panelHandler(source: string, panel: string): Fields {
+	const handler = JSON.parse(source) as Fields;
+	if (Array.isArray(handler.steps))
+		for (const step of handler.steps)
+			if (isRecord(step) && step.call === "team.review-panel@1") step.call = panel;
+	return handler;
 }
 
 function parse(source: string): Fields | undefined {
@@ -360,26 +509,44 @@ export function WorkflowEditor({
 	projectId,
 	catalogue,
 	selected,
+	review,
 }: {
 	hostId: string;
 	projectId: string;
 	catalogue: Catalogue;
 	selected?: string;
+	review?: Schema["WorkflowReviewerSelection"];
 }) {
 	const cache = useQueryClient();
-	const all = [...catalogue.definitions, ...catalogue.examples];
-	const initial = all.find((d) => d.ref === selected) ?? all[0];
+	const draftsKey = ["workflow-local-drafts", hostId, projectId];
+	const [local, setLocal] = useState(() => cache.getQueryData<Definition[]>(draftsKey) ?? []);
+	const all = [...catalogue.definitions, ...catalogue.examples, ...local];
+	const initial = local[0] ?? all.find((d) => d.ref === selected) ?? all[0];
 	const [base, setBase] = useState(initial.ref);
 	const [example, setExample] = useState(catalogue.examples.includes(initial));
-	const index = all.findIndex((d, i) => d.ref === base && i >= catalogue.definitions.length === example);
 	const [draft, setDraft] = useState<Definition>(initial);
+	const index = local.includes(draft)
+		? all.indexOf(draft)
+		: all.findIndex((d) => d.ref === base && catalogue.examples.includes(d) === example);
 	const [doc, setDoc] = useState(() => parse(initial.document ?? initial.source));
 	const [preview, setPreview] = useState<Schema["WorkflowPreview"]>();
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [roleName, setRoleName] = useState("");
-	const [yaml, setYaml] = useState(false);
-	const update = (d: Definition, next = parse(d.document ?? d.source)) => {
+	const [panel, setPanel] = useState("team.review-panel@1");
+	const [yaml, setYaml] = useState(!parse(initial.document ?? initial.source));
+	const remember = (next?: Definition, retain = false) => {
+		const others = local.filter((d) => retain || d !== draft);
+		const list = next ? [next, ...others] : others;
+		cache.setQueryData(draftsKey, list);
+		setLocal(list);
+	};
+	const update = (
+		d: Definition,
+		next = parse(d.document ?? d.source),
+		mode: "load" | "edit" | "new" = "edit",
+	) => {
+		if (mode !== "load" && !d.published) remember(d, mode === "new");
 		setDoc(next);
 		setDraft(d);
 		setPreview(undefined);
@@ -392,10 +559,10 @@ export function WorkflowEditor({
 	};
 	const load = (i: number) => {
 		const d = all[i];
-		setExample(i >= catalogue.definitions.length);
+		setExample(catalogue.examples.includes(d));
 		setBase(d.ref);
-		update(d);
-		setYaml(!d.document);
+		update(d, undefined, "load");
+		setYaml(!parse(d.document ?? d.source));
 	};
 	const original = all.find((d) => d.ref === base);
 	const defaults = parse(original?.document ?? original?.source ?? "");
@@ -408,20 +575,34 @@ export function WorkflowEditor({
 		}
 	}
 	if (doc) collect(doc);
-	const submit = async (operation: "preview" | "draft" | "publish") => {
+	const submit = async (operation: "preview" | "draft" | "publish" | "parse") => {
 		setBusy(true);
 		try {
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows", {
-				params: { path: { projectId } },
-				body: {
-					operation,
-					base: catalogue.definitions.some((d) => d.ref === base) ? base : undefined,
-					definition: { ...draft, document: undefined },
+			const { data, error } = await clientForSessionHost(hostId).POST(
+				"/api/v1/projects/{projectId}/workflows",
+				{
+					params: { path: { projectId } },
+					body: {
+						operation,
+						review,
+						base: catalogue.definitions.some((d) => d.ref === base) ? base : undefined,
+						definition: { ...draft, document: undefined },
+					},
 				},
-			});
+			);
 			if (error || !data) throw apiErrorException(error);
 			const saved = data.definition;
-			update(saved, saved.document ? parse(saved.document) : doc);
+			const savedDoc = parse(saved.document ?? saved.source);
+			if (operation === "draft" || operation === "publish") {
+				remember();
+				setBase(saved.ref);
+				setExample(false);
+			}
+			update(saved, savedDoc, operation === "preview" || operation === "parse" ? "edit" : "load");
+			if (operation === "parse") {
+				setYaml(false);
+				return;
+			}
 			if (operation === "preview") {
 				setPreview(data);
 				setYaml(false);
@@ -436,6 +617,9 @@ export function WorkflowEditor({
 		}
 	};
 	const options: Options = {
+		path: "$",
+		problem: message.match(/\$[.\w-]+/)?.[0],
+		issues: preview?.issues,
 		contracts: catalogue.contracts ?? [],
 		inputs: Object.fromEntries((catalogue.contracts ?? []).map((c) => [c.name, c.inputs ?? {}])),
 		outputs: {},
@@ -466,7 +650,9 @@ export function WorkflowEditor({
 			</DialogTrigger>
 			<DialogContent className="max-w-3xl max-h-[90vh] text-sm" onKeyDown={(e) => e.stopPropagation()}>
 				<DialogTitle>Project workflows</DialogTitle>
-				<DialogDescription>Copy a revision or start from an example. Publishing starts no work.</DialogDescription>
+				<DialogDescription>
+					Copy Implementation, then open While running to replace its reviewer. Publishing starts no work.
+				</DialogDescription>
 				<fieldset disabled={busy} className="flex flex-wrap gap-2">
 					<select
 						className={input}
@@ -481,7 +667,14 @@ export function WorkflowEditor({
 						)}
 						{all.map((d, i) => (
 							<option key={i} value={i}>
-								{d.ref} {i >= catalogue.definitions.length ? "· example" : d.published ? "" : "· draft"}
+								{d.ref}{" "}
+								{local.includes(d)
+									? "· unsaved"
+									: catalogue.examples.includes(d)
+										? "· example"
+										: d.published
+											? ""
+											: "· draft"}
 							</option>
 						))}
 					</select>
@@ -494,14 +687,18 @@ export function WorkflowEditor({
 								const id = draft.ref.startsWith("ao.")
 									? draft.ref.replace(/^ao\./, "team.")
 									: draft.ref.replace(/@(\d+)$/, (_, n) => "@" + (Number(n) + 1));
-								update({
-									...draft,
-									ref: id,
-									published: false,
-									revision: 0,
-									source: JSON.stringify({ ...doc, id }),
-									document: undefined,
-								});
+								update(
+									{
+										...draft,
+										ref: id,
+										published: false,
+										revision: 0,
+										source: JSON.stringify({ ...doc, id }),
+										document: undefined,
+									},
+									undefined,
+									"new",
+								);
 							}
 						}}
 					>
@@ -513,18 +710,22 @@ export function WorkflowEditor({
 						onClick={() => {
 							setExample(false);
 							setBase("");
-							update({
-								ref: "team.new@1",
-								revision: 0,
-								published: false,
-								source: JSON.stringify({
-									apiVersion: "ao/v1",
-									id: "team.new@1",
-									inputs: { prompt: "Text", files: "Artifact[]" },
-									outputs: {},
-									steps: [],
-								}),
-							});
+							update(
+								{
+									ref: "team.new@1",
+									revision: 0,
+									published: false,
+									source: JSON.stringify({
+										apiVersion: "ao/v1",
+										id: "team.new@1",
+										inputs: { prompt: "Text", files: "Artifact[]" },
+										outputs: {},
+										steps: [],
+									}),
+								},
+								undefined,
+								"new",
+							);
 							setYaml(false);
 						}}
 					>
@@ -533,12 +734,19 @@ export function WorkflowEditor({
 					<button
 						type="button"
 						className={button}
-						onClick={() => (yaml && !doc ? submit("preview") : setYaml(!yaml))}
+						onClick={() => (yaml && !doc ? submit("parse") : setYaml(!yaml))}
 					>
 						{yaml ? "Rows" : "YAML"}
 					</button>
 				</fieldset>
 				<div className="min-h-0 overflow-auto space-y-3 pr-2">
+					{base === "ao.implementation@1" && (
+						<p className="text-muted-foreground">
+							For a panel, publish the review-panel and specification examples first. Copy this workflow and
+							replace native review under While running. In Design first, point build at your published copy
+							and bind plan to $design.spec.
+						</p>
+					)}
 					<fieldset className="space-y-3" disabled={busy || draft.published}>
 						{yaml || !doc ? (
 							<textarea
@@ -557,8 +765,18 @@ export function WorkflowEditor({
 										onChange={(e) => edit({ ...doc, id: e.target.value })}
 									/>
 								</label>
-								{["inputs", "outputs", "signals", "types", "validate", "roles", "steps", "watch"].map((k) => (
-									<details key={k} open={k === "steps"}>
+								{[
+									"inputs",
+									"outputs",
+									"signals",
+									"types",
+									"validate",
+									"roles",
+									"sourceScope",
+									"steps",
+									"watch",
+								].map((k) => (
+									<details key={k} open={k === "steps" || options.problem?.startsWith("$." + k) || undefined}>
 										<summary className="cursor-pointer font-medium">
 											{k === "watch"
 												? "While running"
@@ -568,11 +786,38 @@ export function WorkflowEditor({
 														? "Custom fresh roles"
 														: k}
 										</summary>
+										{k === "sourceScope" && (
+											<div className="space-y-1">
+												<p>
+													Select files on the root workflow. Use a registered repository name for workspace
+													designs and literal relative paths. Review uses the PR head.
+												</p>
+												{["design", "review"].map((key) => (
+													<button
+														type="button"
+														className={button}
+														key={key}
+														disabled={isRecord(doc.sourceScope) && !!doc.sourceScope[key]}
+														onClick={() =>
+															edit({
+																...doc,
+																sourceScope: {
+																	...(isRecord(doc.sourceScope) ? doc.sourceScope : {}),
+																	[key]: { required: [""] },
+																},
+															})
+														}
+													>
+														Scope {key} files
+													</button>
+												))}
+											</div>
+										)}
 										{k === "roles" && (
 											<div className="space-y-2 py-2">
 												<p>
-													Define records under types. Use Type[] for lists and Type? for optional fields. Fresh
-													readers receive only bound inputs and have no tools.
+													Define records under types. Use Type[] for lists and Type? for optional fields.
+													Fresh readers receive only bound inputs and have no tools.
 												</p>
 												<input
 													aria-label="Role name"
@@ -584,7 +829,9 @@ export function WorkflowEditor({
 												<button
 													className={button}
 													type="button"
-													disabled={!/^[a-zA-Z][\w-]{0,79}$/.test(roleName) || options.roles.includes(roleName)}
+													disabled={
+														!/^[a-zA-Z][\w-]{0,79}$/.test(roleName) || options.roles.includes(roleName)
+													}
 													onClick={() => {
 														edit({
 															...doc,
@@ -610,31 +857,58 @@ export function WorkflowEditor({
 										{k === "watch" &&
 											Array.isArray(doc.watch) &&
 											doc.watch.some((h) => isRecord(h) && h.event === "ao.reviewBatch") && (
-												<button
-													className={button}
-													type="button"
-													onClick={() =>
-														edit({
-															...doc,
-															inputs: { ...(isRecord(doc.inputs) ? doc.inputs : {}), plan: "Artifact" },
-															watch: (doc.watch as Value[]).map((h) =>
-																isRecord(h) && h.event === "ao.reviewBatch"
-																	? JSON.parse(catalogue.replacement)
-																	: h,
-															),
-														})
-													}
-												>
-													Replace native review with panel
-												</button>
+												<div className="flex flex-wrap items-center gap-2 py-2">
+													<label>
+														Review workflow{" "}
+														<select
+															aria-label="Review workflow"
+															className={input}
+															value={panel}
+															onChange={(e) => setPanel(e.target.value)}
+														>
+															{Array.from(
+																new Set([
+																	panel,
+																	...options.calls.filter(
+																		(ref) => options.outputs[ref]?.report === "PanelReport",
+																	),
+																]),
+															).map((ref) => (
+																<option key={ref} value={ref}>
+																	{ref}
+																	{!options.calls.includes(ref) && " · publish first"}
+																</option>
+															))}
+														</select>
+													</label>
+													<button
+														className={button}
+														type="button"
+														onClick={() =>
+															edit({
+																...doc,
+																inputs: { ...(isRecord(doc.inputs) ? doc.inputs : {}), plan: "Artifact" },
+																watch: (doc.watch as Value[]).map((h) =>
+																	isRecord(h) && h.event === "ao.reviewBatch"
+																		? panelHandler(catalogue.replacement, panel)
+																		: h,
+																),
+															})
+														}
+													>
+														Replace native review with panel
+													</button>
+												</div>
 											)}
 										<Field
 											name={k}
 											value={doc[k] ?? (k === "steps" || k === "watch" ? [] : {})}
-											options={options}
+											options={{ ...options, path: "$." + k }}
 											change={(v) => {
 												const next = { ...doc, [k]: v };
 												if (k === "watch" && Array.isArray(v) && !v.length) delete next.watch;
+												if (k === "sourceScope" && isRecord(v) && !Object.keys(v).length)
+													delete next.sourceScope;
 												edit(next);
 											}}
 										/>
@@ -652,12 +926,17 @@ export function WorkflowEditor({
 												<details className="p-2" key={p.role}>
 													<summary>
 														{p.role} · {role.model}
+														{preview?.issues?.some((issue) => issue.startsWith(p.role + ".")) &&
+															" · unavailable"}
 													</summary>
 													<button
 														type="button"
 														className={button}
 														onClick={() =>
-															update({ ...draft, presets: draft.presets?.filter((r) => r.role !== p.role) }, doc)
+															update(
+																{ ...draft, presets: draft.presets?.filter((r) => r.role !== p.role) },
+																doc,
+															)
 														}
 													>
 														Reset preset
@@ -690,6 +969,11 @@ export function WorkflowEditor({
 							</>
 						)}
 					</fieldset>
+					{preview?.issues?.map((issue) => (
+						<p key={issue} role="alert" className="text-error">
+							{issue}
+						</p>
+					))}
 					{preview && (
 						<section className="space-y-1 break-words border-t border-border pt-2">
 							<h3>Preview · {preview.definition.taskType ?? "Callable only"}</h3>
@@ -707,9 +991,13 @@ export function WorkflowEditor({
 									</div>
 								</details>
 							))}
-							{preview.bindings?.map((b, i) => (
-								<p key={i}>{b}</p>
-							))}
+							{preview.bindings?.map((b, i) => <p key={i}>{b}</p>)}
+							{preview.definition.taskType === "implementation" && (
+								<p>
+									The lead keeps the task’s permissions. Review publication and merge still require the saved
+									policy and current access.
+								</p>
+							)}
 							{preview.definition.taskType && (
 								<p>
 									{preview.definition.taskType === "planning"
@@ -719,12 +1007,15 @@ export function WorkflowEditor({
 							)}
 							{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}</p>}
 							{preview.actions?.includes("ao.submitReview") && (
-								<p>Only the authorised primary can publish the combined review to GitHub.</p>
+								<p>
+									Only the authorised primary can publish the combined review to GitHub. Each pass can start{" "}
+									{preview.panelRoles?.length} billable readers, plus permitted retries.
+								</p>
 							)}
 							{!!preview.readers?.length && (
 								<p>
-									Fresh readers use only the listed inputs. Reported USD counts toward task and group limits when
-									enabled for the harness.
+									Fresh readers receive only bound inputs, with tools and writes disabled. Reported USD counts
+									toward task and group limits when enabled for the harness.
 								</p>
 							)}
 							<p>

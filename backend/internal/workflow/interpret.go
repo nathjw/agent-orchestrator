@@ -78,6 +78,18 @@ func (f invocation) run(fn *program, inputs Record) result {
 			if _, done := f.State.Results[path]; done {
 				continue
 			}
+			head, current := f.openedHead(*obs)
+			retired := !current && head.Version > 0
+			if retired {
+				if !f.reserved[path] {
+					continue
+				}
+				// Drain any already issued work, but do not issue a new
+				// operation or signal for an obsolete occurrence.
+				draining := *obs
+				draining.Check.State = Blocked
+				obs = &draining
+			}
 			if reason := f.State.Failures[path]; reason != "" {
 				f.wait(path, reason, obs.Key())
 				active = true
@@ -99,6 +111,9 @@ func (f invocation) run(fn *program, inputs Record) result {
 			handler := f
 			handler.event = obs
 			res := handler.sequence(h.steps, path, local)
+			if retired {
+				continue
+			}
 			if res.pending {
 				active = true
 				continue
@@ -147,6 +162,48 @@ func (f invocation) sequence(steps []*node, path string, env Record) result {
 	return result{waits: f.waits}
 }
 
+func (f invocation) openedReader(n *node) bool {
+	return f.bindOpenedReaders && n.session == "fresh" &&
+		(f.readerVersion >= readerWaitVersion && hasCycle(f.waits) || f.event != nil && f.event.Name == "ao.prOpened" && f.event.Check.PRURL != "")
+}
+
+// Rebuild control flow on head changes. Readers can recover an earlier
+// receipt only after evaluating the inputs chosen by the new decisions.
+func (f invocation) watchHead(n *node) Subject {
+	if !f.bindOpenedDecisions || f.event == nil {
+		return Subject{}
+	}
+	switch n.kind {
+	case "human", "call", "if", "repeat", "parallel", "transform":
+	default:
+		if !f.openedReader(n) {
+			return Subject{}
+		}
+	}
+	head, _ := f.openedHead(*f.event)
+	return head
+}
+
+func (f invocation) remember(path string, waits []Subject, watchHead Subject) {
+	if len(waits) > 0 {
+		f.State.WaitSubjects[path] = waits
+	}
+	if !f.bindOpenedDecisions {
+		return
+	}
+	binding := openedBinding{BoundWait: hasCycle(waits), WatchHead: watchHead}
+	if binding != (openedBinding{}) {
+		f.State.bindOpened(path, binding)
+	}
+}
+
+func (s *RunState) bindOpened(path string, binding openedBinding) {
+	if s.OpenedBindings == nil {
+		s.OpenedBindings = map[string]openedBinding{}
+	}
+	s.OpenedBindings[path] = binding
+}
+
 func (f invocation) step(n *node, path string, env Record) (out result) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -159,7 +216,41 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	}()
 	s := &f.State
 	if v, done := s.Results[path]; done {
-		return result{value: v, waits: s.WaitSubjects[path]}
+		waits := s.WaitSubjects[path]
+		stale := f.pinOpenedHeads && unpinnedCycle(waits)
+		if f.bindOpenedDecisions {
+			binding := s.OpenedBindings[path]
+			stale = hasCycle(waits) && !binding.BoundWait || f.watchHead(n) != binding.WatchHead
+		}
+		if !stale {
+			return result{value: v, waits: waits}
+		}
+		// Rebind the selected occurrence before considering other ready PRs.
+		// The legacy Head reference identifies its URL but not its revision.
+		if f.bindOpenedDecisions && n.kind == "wait" && n.name == "ao.prOpened" {
+			if ref, ok := v.(Ref); ok && ref.Kind == "Head" {
+				obs := s.Facts[ref.ID]
+				if head, current := f.openedHead(obs); current && head.Version > 0 && obs.Check.OK() {
+					waits = unionSubjects(f.waits, unionSubjects(obs.Subjects, []Subject{head}))
+					f.remember(path, waits, Subject{})
+					return result{value: v, waits: waits}
+				}
+			}
+		}
+		// Rebuild the old wait and its cached projections, including calls
+		// and joins. A settled effect must never run again on upgrade.
+		if n.kind == "action" || n.kind == "emit" || n.kind == "agent" && !f.openedReader(n) ||
+			n.kind == "human" && !f.bindOpenedDecisions {
+			return result{value: v, waits: unionSubjects(f.waits, waits)}
+		}
+		delete(s.Results, path)
+		// Leave legacy wait dependencies available for receipt lookup
+		// until the reader has evaluated the refreshed inputs.
+		if f.readerVersion < readerWaitVersion || !f.openedReader(n) {
+			delete(s.WaitSubjects, path)
+			delete(s.OpenedBindings, path)
+		}
+		f.change(path, "wait_superseded", "")
 	}
 	if f.event != nil && !f.event.Check.OK() && !f.reserved[path] && !f.failed[path] {
 		return waiting
@@ -176,6 +267,15 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 		return waiting
 	}
 	res := f.execute(n, path, env)
+	if f.readerVersion >= readerWaitVersion && f.openedReader(n) && s.Failures[path] != "" {
+		// The failure displayed at this path belongs to the current
+		// decision. Its receipt or timeout stays fenced by request key.
+		waits := f.waits
+		if head := f.watchHead(n); head.Version > 0 {
+			waits = unionSubjects(waits, []Subject{head})
+		}
+		s.WaitSubjects[path] = unionSubjects(s.WaitSubjects[path], waits)
+	}
 	if res.pending {
 		return res
 	}
@@ -183,9 +283,7 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 	if res.end != "" {
 		return res
 	}
-	if len(res.waits) > 0 {
-		s.WaitSubjects[path] = res.waits
-	}
+	f.remember(path, res.waits, f.watchHead(n))
 	if n.result != nil {
 		if err := checked(n.result, path, res.value); err != nil {
 			return f.block(path, err.Error())
@@ -289,7 +387,11 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		reason := "awaiting " + n.name
 		if obs, ok := f.waitFacts[n.name]; ok {
 			if obs.Check.OK() {
-				return result{value: obs.Value, waits: obs.Subjects}
+				waits := obs.Subjects
+				if head, _ := f.openedHead(obs); head.Version > 0 {
+					waits = unionSubjects(waits, []Subject{head})
+				}
+				return result{value: obs.Value, waits: waits}
 			}
 			reason = obs.Check.Reason
 		}
@@ -369,13 +471,16 @@ func (f invocation) external(n *node, path string, env Record) result {
 	}
 	if e, ok := s.Pending[path]; ok {
 		reply, received := s.Replies[e.Key]
-		timedOut := e.Deadline != 0 && s.Now >= e.Deadline && (!received || reply.Received >= e.Deadline)
+		timedOut := e.timedOut(s.Now, reply, received)
 		if !received && !timedOut {
 			f.wait(path, "awaiting_response", e.Key)
 			return waiting
 		}
 		delete(s.Pending, path)
 		if timedOut {
+			if f.readerVersion >= readerWaitVersion && f.openedReader(n) {
+				s.recordReaderTimeout(e.Key)
+			}
 			if received {
 				f.Late = append(f.Late, reply)
 			}
@@ -447,17 +552,100 @@ func (f invocation) external(n *node, path string, env Record) result {
 			}
 		}
 	}
-	e.Key = digest([]any{s.Run, path, n.kind, n.name, e.Attempt, e.Evidence})
-	if len(f.waits) > 0 {
-		e.Subjects = unionSubjects(e.Subjects, f.waits)
-		e.Key = digest([]any{e.Key, f.waits})
-		s.WaitSubjects[path] = f.waits
+	var gateHead Subject
+	if f.event != nil && (n.kind == "human" || f.readerVersion >= readerWaitVersion && f.openedReader(n)) {
+		head, current := f.openedHead(*f.event)
+		if !current {
+			f.wait(path, "awaiting ao.prOpened", f.event.Key())
+			return waiting
+		}
+		if n.kind == "human" && head.Version > 0 {
+			gateHead = head
+			e.Subjects = unionSubjects(e.Subjects, []Subject{head})
+		}
+	}
+	e.Subjects = unionSubjects(e.Subjects, f.waits)
+	if f.openedReader(n) {
+		if cached, found := f.readerReceipt(n, &e); found {
+			return cached
+		}
+	} else {
+		e.Key = f.requestKey(e, gateHead)
+	}
+	f.remember(path, f.waits, f.watchHead(n))
+	if f.bindOpenedDecisions && e.Kind == "human" && hasCycle(e.Subjects) {
+		e.Key = digest([]any{e.Key, "opened-decision"})
 	}
 	if !n.steady && e.Resource == "" {
 		f.independent++
 	}
 	f.queue = append(f.queue, candidate{effect: e, gated: n.steady, sequence: f.observed()})
 	return waiting
+}
+
+func (f invocation) requestKey(e Effect, gateHead Subject) string {
+	key := digest([]any{f.State.Run, e.Path, e.Kind, e.Name, e.Attempt, e.Evidence})
+	if gateHead.Version > 0 {
+		key = digest([]any{key, []Subject{gateHead}})
+	}
+	if len(f.waits) > 0 {
+		key = digest([]any{key, f.waits})
+	}
+	return key
+}
+
+func (f invocation) readerKey(e Effect) string {
+	key := f.requestKey(e, Subject{})
+	if f.readerVersion < readerWaitVersion {
+		return key
+	}
+	// Recompute the v1 key with the original waits and the newly
+	// evaluated inputs before reusing a draft, refusal or timeout.
+	s := &f.State
+	if prior := s.WaitSubjects[e.Path]; hasCycle(prior) && !s.OpenedBindings[e.Path].BoundWait {
+		legacy := f
+		legacy.waits = prior
+		old := legacy.requestKey(e, Subject{})
+		if _, ok := s.Replies[old]; ok || s.ReaderTimeouts[old] {
+			return old
+		}
+	}
+	// Retired unsent commands remain in the journal. A fresh reservation
+	// needs a distinct key without consuming a retry.
+	for s.RetiredReaders[key] {
+		key = digest([]any{key, "reselected"})
+	}
+	return key
+}
+
+// Reconstruct the attempt for these inputs from the receipt history.
+// Only a confirmed refusal permits the second attempt. A cache miss
+// leaves the exact request to be considered by ordinary dispatch.
+func (f invocation) readerReceipt(n *node, e *Effect) (result, bool) {
+	s := &f.State
+	delete(s.Attempts, e.Path)
+	for e.Attempt = 1; ; e.Attempt++ {
+		e.Key = f.readerKey(*e)
+		if s.ReaderTimeouts[e.Key] {
+			return f.block(e.Path, "timeout"), true
+		}
+		reply, ok := s.Replies[e.Key]
+		if !ok {
+			return result{}, false
+		}
+		if reply.Failure != "" {
+			if !reply.Retryable || e.Attempt >= 2 {
+				return f.block(e.Path, reply.Failure), true
+			}
+			s.Attempts[e.Path] = e.Attempt
+			continue
+		}
+		if err := validateReply(n, *e, reply); err != nil {
+			return f.block(e.Path, err.Error()), true
+		}
+		f.change(e.Path, "reused", e.Key)
+		return result{value: reply.Result}, true
+	}
 }
 
 func validateReply(n *node, e Effect, r Response) error {
