@@ -90,11 +90,17 @@ func (d chatDelivery) Submit(ctx context.Context, id domain.SessionID, brief, ke
 	return err
 }
 
-func openingController(t *testing.T, h *harness, rec domain.SessionRecord) (*Host, *openingChat) {
+func openingService(t *testing.T, h *harness) *openingChat {
 	t.Helper()
 	p := &openingChat{events: make(chan ports.ChatEvent, 1), sends: make(chan string, 4)}
 	p.chat = chatsvc.New(chatsvc.Options{Store: h.Store, Sessions: h.Store, Drivers: p, NewID: uuid.NewString})
 	t.Cleanup(func() { p.chat.StopAll(context.Background()) })
+	return p
+}
+
+func openingController(t *testing.T, h *harness, rec domain.SessionRecord) (*Host, *openingChat) {
+	t.Helper()
+	p := openingService(t, h)
 	_, err := p.chat.Start(h.ctx, chatsvc.StartConfig{SessionID: rec.ID, ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness, WorkspacePath: h.dir})
 	must(t, err)
 	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
@@ -106,6 +112,53 @@ func openingController(t *testing.T, h *harness, rec domain.SessionRecord) (*Hos
 }
 
 func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
+	for _, stop := range []domain.TaskCommand{domain.TaskHold, domain.TaskStopAndArchive} {
+		t.Run("tracked/"+string(stop), func(t *testing.T) {
+			h, rec := openingRoot(t, true)
+			claim := h.claim("task.lead")
+			ok, err := h.Store.BeginCoordinationDispatch(h.ctx, "launch", rec.Mode, "", h.now)
+			must(t, err)
+			require.True(t, ok)
+			h.restart()
+			runLiveTaskCommand(t, h, stop, "")
+			if stop == domain.TaskHold {
+				runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+			} else {
+				runLiveTaskCommand(t, h, domain.TaskRestore, "")
+			}
+			w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+			must(t, err)
+			require.Equal(t, "interrupted", w.Outcome)
+			require.NotNil(t, w.DispatchStartedAt)
+			require.Nil(t, w.AcceptedAt)
+			lead := &queueLead{Store: h.Store, target: rec.ID}
+			host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store, Messenger: lead, InputGate: lead, Now: func() time.Time { return h.now }})
+			scan := func() {
+				o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+				must(t, err)
+				must(t, host.advance(h.ctx, o))
+			}
+			scan()
+			require.Len(t, h.view().Commands, 1)
+			h.now = h.now.Add(lease + time.Second)
+			for range 3 {
+				scan()
+			}
+			require.Zero(t, len(h.view().Commands))
+			reserved, err := h.Store.WorkflowOpeningUnadmitted(h.ctx, rec.ID, claim.Epoch)
+			must(t, err)
+			require.False(t, reserved)
+			o, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
+			must(t, err)
+			require.NotEmpty(t, o.RunID)
+			if stop == domain.TaskStopAndArchive {
+				require.NotEqual(t, claim.ID, o.RunID)
+			}
+			require.Zero(t, lead.sends)
+			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+		})
+	}
 	for _, tracked := range []bool{false, true} {
 		t.Run(map[bool]string{true: "tracked", false: "direct"}[tracked], func(t *testing.T) {
 			h, rec := openingRoot(t, tracked)
@@ -151,6 +204,34 @@ func TestLiveImplementationChatClaimBeforeWrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveImplementationInterruptedChatWithoutReservation(t *testing.T) {
+	h, rec := openingRoot(t, true)
+	h.claim("task.lead")
+	ok, err := h.Store.BeginCoordinationDispatch(h.ctx, "launch", rec.Mode, "", h.now)
+	must(t, err)
+	require.True(t, ok)
+	w, _, err := h.Store.GetCoordinationWork(h.ctx, "launch")
+	must(t, err)
+	// The keyed insert took the opening but the coordination acknowledgement
+	// never committed. An interruption alone cannot prove non-delivery.
+	created, err := h.Store.AppendUserMessage(h.ctx, "chat", rec.ID, "setup", domain.ConversationMessage{
+		ID: "brief", Text: "brief", Origin: domain.MessageOriginAutomation, WorkflowOpening: true,
+		ClientMessageID: domain.CoordinationWorkDeliveryID(w.ID), SenderSessionID: string(w.CallerSessionID),
+	}, "first", h.now)
+	must(t, err)
+	require.True(t, created)
+	must(t, h.Store.CancelAllQueuedTurns(h.ctx, "chat", h.now))
+	runLiveTaskCommand(t, h, domain.TaskHold, "")
+	runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+	h.now = h.now.Add(lease + time.Second)
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	commands := h.view().Commands
+	require.Len(t, commands, 1)
+	require.Equal(t, "inspection", commands[0].Status)
+	require.ErrorIs(t, h.Store.CheckWorkflowClosure(h.ctx, rec.ID, "accepted"), domain.ErrTaskUnsettled)
 }
 
 func TestLiveImplementationChatClaimRestored(t *testing.T) {

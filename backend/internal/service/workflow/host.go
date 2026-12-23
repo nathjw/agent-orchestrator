@@ -243,9 +243,9 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if err != nil || !found || rec.WorkflowRef != o.WorkflowRef || rec.TaskParentID != "" || rec.Kind != domain.KindWorker || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
 		return err
 	}
-	// Release leaves a direct Terminal stopped until explicit resume. Keep
-	// the original command pending while observation and inspection continue.
-	a.parkLead = o.RequestID == "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && rec.Activity.State == domain.ActivityExited
+	// Leave the direct opening pending while observation and receipt
+	// inspection continue on a stopped task.
+	a.parkLead = o.RequestID == "" && openingAwaitsResume(rec)
 	task, found, err := h.Store.GetTaskWorkflow(ctx, id)
 	if err != nil || !found || task.WorkflowRun != o.RunID {
 		return err

@@ -83,6 +83,9 @@ type Result struct {
 	Failure     string
 	NotAccepted bool
 	Unknown     bool
+	// Consume single-use evidence in the same transaction as its receipt.
+	// A missing proof leaves the command under inspection.
+	confirm func(context.Context, *gen.Queries) (bool, error)
 }
 
 // Adapter receives one selected operation. Admit is a pure veto under
@@ -262,6 +265,15 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		if r.Root != string(claim.Root) {
 			return ErrStale
+		}
+		if result.confirm != nil {
+			confirmed, err := result.confirm(ctx, q)
+			if err != nil {
+				return err
+			}
+			if !confirmed {
+				result = Result{Unknown: true}
+			}
 		}
 		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted}
 		if result.Unknown || result.NotAccepted && result.Failure == "" {

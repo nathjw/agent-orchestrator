@@ -56,7 +56,11 @@ guards against dropping live ownership during a downgrade.
    and coordination request ID. Interface switches wait for admission.
    A missing controller or a bridge awaiting its launch protocol defers
    the command before writing.
-   A stopped direct Terminal keeps its opening unclaimed until resume.
+   Stopped direct sessions keep the opening unclaimed until explicit
+   resume. Hibernated Chat can still wake on input. If a stop interrupted
+   tracked Chat dispatch, the receipt transaction withdraws the original
+   reservation by request and claim epoch. Without that proof or a durable
+   acceptance, the command stays under inspection.
    A tracked cancellation or hold before dispatch withdraws the opening.
    The host wakes Chat to drain waiting corrections when the child can run.
    If the tracked Terminal protocol times out before dispatch, inspect

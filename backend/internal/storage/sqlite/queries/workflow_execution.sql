@@ -274,3 +274,18 @@ SELECT EXISTS(
   AND NOT EXISTS (SELECT 1 FROM conversation_turns started
                   WHERE started.conversation_id=v.id AND started.started_at IS NOT NULL)
 );
+
+-- name: WithdrawInterruptedWorkflowOpening :execrows
+-- The opening is consumed atomically with the keyed Chat turn. A hold can
+-- finish dispatch first, even when the original run has since been detached.
+DELETE FROM workflow_chat_openings
+WHERE workflow_chat_openings.root=sqlc.arg(root) AND epoch=sqlc.arg(epoch)
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+  WHERE o.root=workflow_chat_openings.root AND o.executor='engine'
+   AND w.id=sqlc.arg(request_id) AND w.caller_session_id=workflow_chat_openings.sender
+   AND w.operation='spawn' AND w.target_mode='chat'
+   AND w.phase='finished' AND w.outcome='interrupted'
+   AND w.dispatch_started_at IS NOT NULL AND w.accepted_at IS NULL AND w.target_turn_id=''
+ );

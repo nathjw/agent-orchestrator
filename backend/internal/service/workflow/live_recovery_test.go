@@ -444,6 +444,21 @@ func TestLiveImplementationReleasedTerminalWaitsForResume(t *testing.T) {
 	host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
 	lead := &leadReceiver{onInput: func() {}}
 	host.Sessions = lead
+	checkReleasedOpening(t, h, host)
+	if lead.calls != 0 {
+		t.Fatal("sent before explicit resume")
+	}
+	resumeOpening(t, h)
+	for range 3 {
+		advanceLive(h, host)
+	}
+	if lead.calls != 1 || len(h.view().Commands) != 0 {
+		t.Fatal("resumed lead", lead.calls, len(h.view().Commands))
+	}
+}
+
+func checkReleasedOpening(t *testing.T, h *harness, host *Host) {
+	t.Helper()
 	runLiveTaskCommand(t, h, domain.TaskHold, "")
 	runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
 	advanceLive(h, host)
@@ -455,20 +470,62 @@ func TestLiveImplementationReleasedTerminalWaitsForResume(t *testing.T) {
 	if v := h.view(); v.Revision != parked.Revision || len(v.Commands) != 1 || v.Commands[0].Generation != 0 || v.Commands[0].Status != "pending" {
 		t.Fatalf("expected one unclaimed opening, revisions %d -> %d, open commands %d", parked.Revision, v.Revision, len(v.Commands))
 	}
-	if lead.calls != 0 {
-		t.Fatal("sent before explicit resume")
-	}
+}
+
+func resumeOpening(t *testing.T, h *harness) {
+	t.Helper()
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
 		r.Activity.State = domain.ActivityIdle
 		r.Metadata.RuntimeLaunchID = "resumed"
 		return true, nil
 	})
 	must(t, err)
+}
+
+func TestLiveImplementationReleasedChatWaitsForResume(t *testing.T) {
+	h, rec := openingRoot(t, false)
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+	host.Sessions = &openingChat{chat: chatsvc.New(chatsvc.Options{Store: h.Store, Sessions: h.Store})}
+	checkReleasedOpening(t, h, host)
+	resumeOpening(t, h)
+	host, p := openingController(t, h, rec)
 	for range 3 {
 		advanceLive(h, host)
 	}
-	if lead.calls != 1 || len(h.view().Commands) != 0 {
-		t.Fatal("resumed lead", lead.calls, len(h.view().Commands))
+	if len(p.sends) != 1 || <-p.sends != "brief" || len(h.view().Commands) != 0 {
+		t.Fatal("expected a single opening after Chat resumed")
+	}
+}
+
+func TestLiveImplementationHibernatedChatCanWake(t *testing.T) {
+	h, rec := openingRoot(t, false)
+	_, err := h.Store.MutateSessionRecord(h.ctx, rec.ID, func(r *domain.SessionRecord) (bool, error) {
+		r.Activity.State = domain.ActivityExited
+		return true, nil
+	})
+	must(t, err)
+	rec, _, err = h.Store.GetSession(h.ctx, rec.ID)
+	must(t, err)
+	ok, err := h.Store.SetSessionHibernated(h.ctx, rec.ID, rec.Revision, &h.now)
+	must(t, err)
+	if !ok {
+		t.Fatal("missing hibernation marker")
+	}
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &reactionSink{}, &nativeLauncher{})
+	p := openingService(t, h)
+	p.chat.SetWakeCallback(func(ctx context.Context, id domain.SessionID) error {
+		_, err := p.chat.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness, WorkspacePath: h.dir})
+		return err
+	})
+	host.Sessions = p
+	advanceLive(h, host)
+	select {
+	case brief := <-p.sends:
+		if brief != "brief" || len(h.view().Commands) != 0 {
+			t.Fatal("unexpected wake delivery", brief)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("hibernated Chat did not wake")
 	}
 }
 

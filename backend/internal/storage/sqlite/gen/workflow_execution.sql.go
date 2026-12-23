@@ -880,6 +880,36 @@ func (q *Queries) TakeWorkflowChatOpening(ctx context.Context, root string) (tim
 	return reserved_at, err
 }
 
+const withdrawInterruptedWorkflowOpening = `-- name: WithdrawInterruptedWorkflowOpening :execrows
+DELETE FROM workflow_chat_openings
+WHERE workflow_chat_openings.root=?1 AND epoch=?2
+ AND EXISTS (
+  SELECT 1 FROM workflow_owners o
+  JOIN coordination_work_requests w ON w.id=o.request_id AND w.target_session_id=o.root
+  WHERE o.root=workflow_chat_openings.root AND o.executor='engine'
+   AND w.id=?3 AND w.caller_session_id=workflow_chat_openings.sender
+   AND w.operation='spawn' AND w.target_mode='chat'
+   AND w.phase='finished' AND w.outcome='interrupted'
+   AND w.dispatch_started_at IS NOT NULL AND w.accepted_at IS NULL AND w.target_turn_id=''
+ )
+`
+
+type WithdrawInterruptedWorkflowOpeningParams struct {
+	Root      string
+	Epoch     int64
+	RequestID string
+}
+
+// The opening is consumed atomically with the keyed Chat turn. A hold can
+// finish dispatch first, even when the original run has since been detached.
+func (q *Queries) WithdrawInterruptedWorkflowOpening(ctx context.Context, arg WithdrawInterruptedWorkflowOpeningParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, withdrawInterruptedWorkflowOpening, arg.Root, arg.Epoch, arg.RequestID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const workflowChatDrainPending = `-- name: WorkflowChatDrainPending :one
 SELECT EXISTS(
  SELECT 1 FROM workflow_owners o

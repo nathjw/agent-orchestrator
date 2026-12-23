@@ -283,6 +283,12 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	}
 }
 
+// A sleeping Chat session wakes on input. Other exited runtimes need
+// explicit resume before the direct opening can be admitted.
+func openingAwaitsResume(rec domain.SessionRecord) bool {
+	return rec.Activity.State == domain.ActivityExited && (rec.Mode != domain.SessionModeChat || rec.HibernatedAt == nil)
+}
+
 func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQueueItem) Result {
 	key := c.Effect.Key
 	rec, found, err := a.Coordinator.Store.GetSession(ctx, c.Root)
@@ -304,9 +310,8 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		}
 		return a.inspectAssignment(ctx, c, "")
 	}
-	// Release of a hold does not restart the Terminal. This check precedes
-	// any write; an exit observed after the write is still uncertain.
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && rec.Activity.State == domain.ActivityExited {
+	// Recheck after claim in case the runtime stopped during admission.
+	if openingAwaitsResume(rec) {
 		return refused(sessionmanager.ErrAgentExited)
 	}
 	brief, _ := c.Effect.Inputs["brief"].(string)
@@ -347,21 +352,29 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 			if w.AcceptedAt != nil {
 				return result(w.ID, nil)
 			}
+			if w.Phase == "finished" && w.Outcome == "interrupted" && w.DispatchStartedAt != nil && w.TargetMode == domain.SessionModeChat {
+				// The dispatch timestamp survives a stop. Only the original
+				// unconsumed opening proves no keyed Chat turn was admitted.
+				out := result("interrupted/"+w.ID, nil)
+				out.confirm = func(ctx context.Context, q *gen.Queries) (bool, error) {
+					n, err := q.WithdrawInterruptedWorkflowOpening(ctx, gen.WithdrawInterruptedWorkflowOpeningParams{
+						Root: string(c.Root), Epoch: c.Epoch, RequestID: w.ID,
+					})
+					return n == 1, err
+				}
+				return out
+			}
 			if c.Reconcile && w.Phase == "dispatching" && w.TargetMode == domain.SessionModeChat {
 				// An expired claim alone says nothing about acceptance. The
 				// original reservation must still exist in the writer transaction.
-				var n int64
-				err := db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
-					var err error
-					n, err = q.RequeueWorkflowChatOpening(ctx, gen.RequeueWorkflowChatOpeningParams{
+				out := refused(ports.ErrWorkflowOpeningDeferred)
+				out.confirm = func(ctx context.Context, q *gen.Queries) (bool, error) {
+					n, err := q.RequeueWorkflowChatOpening(ctx, gen.RequeueWorkflowChatOpeningParams{
 						Root: string(c.Root), RequestID: request, EffectKey: key, Generation: c.Generation, Now: time.UnixMilli(a.Coordinator.now()).UTC(),
 					})
-					return err
-				})
-				if err == nil && n == 1 {
-					return refused(ports.ErrWorkflowOpeningDeferred)
+					return n == 1, err
 				}
-				return Result{Unknown: true}
+				return out
 			}
 			if item != "" && w.Outcome == "interrupted" {
 				saved, found, err := db.GetWorkQueueItem(ctx, item)
