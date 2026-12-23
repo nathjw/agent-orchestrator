@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,10 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-
-	"os/exec"
 	"regexp"
-
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,99 +23,11 @@ const maxContext = 4 << 20
 var readerPort = workflowprofile.ReaderPort
 var commit = regexp.MustCompile("^[0-9a-f]{40}([0-9a-f]{24})?$")
 
-func snapshot(ctx context.Context, dir, sha string) (map[string]string, error) {
-	if dir == "" || !commit.MatchString(sha) {
-		return nil, ErrStale
-	}
-	child, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(child, "git", "--no-replace-objects", "archive", "--format=tar", sha)
-	cmd.Dir = dir
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			cancel()
-			_ = cmd.Wait()
-		}
-	}()
-	files, err := readSnapshot(pipe, 2*maxContext)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = io.Copy(io.Discard, pipe); err != nil {
-		return nil, err
-	}
-	if err = cmd.Wait(); err != nil {
-		return nil, err
-	}
-	return files, nil
-}
-
-func readSnapshot(src io.Reader, limit int64) (map[string]string, error) {
-	files := map[string]string{}
-	archive := &io.LimitedReader{R: src, N: limit}
-	reader := tar.NewReader(archive)
-	remaining := maxContext
-	for {
-		h, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			// A cutoff between tar entries also looks like a clean EOF.
-			if archive.N == 0 {
-				return nil, errors.New("source archive exceeds workflow context limit")
-			}
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if h.Typeflag != tar.TypeReg {
-			continue
-		}
-		remaining -= len(h.Name) + int(h.Size)
-		if remaining < 0 {
-			return nil, errors.New("source snapshot exceeds workflow context limit")
-		}
-		b, err := io.ReadAll(reader)
-		if err != nil {
-			return nil, err
-		}
-		if utf8.Valid(b) && !bytes.ContainsRune(b, 0) {
-			files[h.Name] = string(b)
-		}
-	}
-	if len(files) == 0 {
-		return nil, errors.New("empty source snapshot")
-	}
-	return files, nil
-}
-
-func sourceRef(ctx context.Context, dir string) (flow.Ref, error) {
-	if dir == "" {
-		return flow.Ref{}, errors.New("workflow requires a checkout")
-	}
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "HEAD^{commit}")
-	cmd.Dir = dir
-	b, err := cmd.Output()
-	if err != nil {
-		return flow.Ref{}, err
-	}
-	sha := strings.TrimSpace(string(b))
-	if !commit.MatchString(sha) {
-		return flow.Ref{}, ErrStale
-	}
-	return flow.Ref{Kind: "Snapshot", ID: sha}, nil
-}
-
 type assignment struct {
-	Inputs flow.Record       `json:"inputs"`
-	Files  map[string]string `json:"files"`
-	Source map[string]string `json:"source,omitempty"`
+	Evidence *sourceEvidence   `json:"sourceEvidence,omitempty"`
+	Inputs   flow.Record       `json:"inputs"`
+	Files    map[string]string `json:"files"`
+	Source   map[string]string `json:"source,omitempty"`
 }
 
 func (a *Implementation) render(ctx context.Context, e flow.Effect) (assignment, error) {
@@ -144,12 +52,21 @@ func (a *Implementation) render(ctx context.Context, e flow.Effect) (assignment,
 				}
 				out.Files[x.ID] = string(b)
 			case "Snapshot":
-				rec, ok, err := a.Coordinator.Store.GetSession(ctx, a.Run.Root)
-				if !ok || err != nil {
-					return ErrStale
+				b, err := a.Coordinator.Artifact(ctx, a.Run, x.ID)
+				if err != nil {
+					return fmt.Errorf("pinned source unavailable: %w", err)
 				}
-				out.Source, err = snapshot(ctx, rec.Metadata.WorkspacePath, x.ID)
-				return err
+				var bundle sourceBundle
+				if !strings.HasSuffix(x.ID, "/"+hash(b)) || json.Unmarshal(b, &bundle) != nil || !commit.MatchString(bundle.Commit) || len(bundle.Files) == 0 || out.Evidence != nil {
+					return errors.New("invalid or ambiguous source snapshot")
+				}
+				if bundle.Diff != "" {
+					diff, ok := e.Inputs["diff"].(flow.Ref)
+					if !ok || diff.Kind != "Artifact" || diff.ID != bundle.Diff {
+						return errors.New("source does not match the reserved review diff")
+					}
+				}
+				out.Source, out.Evidence = bundle.Files, &bundle.sourceEvidence
 			case "Head":
 			default:
 				return errors.New("unsupported reader reference")
@@ -210,7 +127,7 @@ func (a *Implementation) read(ctx context.Context, c Claim, pass string) Result 
 	}
 	inputs, err := json.Marshal(data)
 	if err != nil || len(inputs) > maxContext {
-		return Result{Failure: "reader context exceeds limit"}
+		return Result{Failure: "reader context exceeds 4 MiB after JSON encoding; narrow sourceScope, attachments or the PR"}
 	}
 	if err = a.reserveReader(ctx, c, pass); err != nil {
 		return readerReservationFailure(err)

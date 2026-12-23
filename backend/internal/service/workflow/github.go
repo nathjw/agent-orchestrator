@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -29,34 +29,71 @@ func (p publicationTarget) materials(ctx context.Context, key string, target flo
 	if err != nil {
 		return Materials{}, err
 	}
-	diff, err := p.comparison(ctx, key, ref, base)
+	repo, diff, mergeBase, err := p.comparison(ctx, key, ref, base)
 	if err != nil {
 		return Materials{}, err
 	}
-	if len(diff.Content) == 0 {
-		return Materials{}, errors.New("review requires a nonempty diff")
+	source, err := p.owner.selectSource(ctx, repo, p.owner.Plan.ReviewSource(), key, target.HeadSHA, mergeBase, diff)
+	if err != nil {
+		return Materials{}, err
 	}
-	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: target.HeadSHA, Diff: diff}, nil
+	return Materials{URL: ref.URL, SHA: target.HeadSHA, Source: source, Diff: diff}, nil
 }
 
-func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (Pin, error) {
-	rec, ok, err := p.owner.Coordinator.Store.GetSession(ctx, p.owner.Run.Root)
-	if !ok || err != nil || rec.Metadata.WorkspacePath == "" {
-		return Pin{}, ErrStale
+func diffHeader(ref ports.SCMPRRef, base string) string {
+	return fmt.Sprintf("%s\nhead %s\nbase %s\n", ref.URL, ref.ReviewTargetSHA, base)
+}
+
+func (p publicationTarget) comparison(ctx context.Context, key string, ref ports.SCMPRRef, base string) (repository, Pin, string, error) {
+	head := ref.ReviewTargetSHA
+	if !commit.MatchString(base) || !commit.MatchString(head) || ref.Repo.Repo == "" {
+		return repository{}, Pin{}, "", errors.New("missing PR repository or full base and head commits")
 	}
-	cmd := exec.CommandContext(ctx, "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", base+"..."+ref.ReviewTargetSHA, "--")
-	cmd.Dir = rec.Metadata.WorkspacePath
-	var diff boundedBuffer
-	fmt.Fprintf(&diff, "%s\n%s\n", ref.URL, ref.ReviewTargetSHA)
-	start := diff.Len()
-	cmd.Stdout = &diff
-	if err = cmd.Run(); err != nil {
-		return Pin{}, errors.New("review requires a bounded local diff at the provider commits")
+	repo, err := p.owner.repository(ctx, p.owner.Plan.ReviewSource().Repository, ref.Repo.Repo)
+	if err != nil {
+		return repository{}, Pin{}, "", err
 	}
-	if diff.Len() == start {
-		return Pin{}, nil
+	for _, sha := range []string{base, head} {
+		b, err := repo.objects(ctx, 128, "rev-parse", "--verify", sha+"^{commit}")
+		if err != nil || strings.TrimSpace(string(b)) != sha {
+			return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s", ref.Repo.Repo, base, head)
+		}
 	}
-	return Pin{Session: rec.ID, Artifact: key, Version: 1, Content: diff.Bytes(), internal: true}, nil
+	b, err := repo.objects(ctx, 128, "merge-base", "--all", base, head)
+	mergeBase := strings.TrimSpace(string(b))
+	if err != nil || !commit.MatchString(mergeBase) {
+		return repository{}, Pin{}, "", fmt.Errorf("review of %s requires local commits %s and %s with one merge base", ref.Repo.Repo, base, head)
+	}
+	header := diffHeader(ref, base) + "merge base " + mergeBase + "\n"
+	diff, err := repo.objects(ctx, maxContext-len(header), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=none", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", mergeBase, head, "--")
+	if err != nil {
+		return repository{}, Pin{}, "", fmt.Errorf("review diff for %s: %w", ref.Repo.Repo, err)
+	}
+	if len(diff) == 0 || !utf8.Valid(diff) || bytes.IndexByte(diff, 0) >= 0 {
+		return repository{}, Pin{}, "", errors.New("review requires a nonempty UTF-8 diff")
+	}
+	return repo, Pin{Session: p.owner.Run.Root, Artifact: key, Version: 1, Content: append([]byte(header), diff...), internal: true}, mergeBase, nil
+}
+
+// Check the provider immediately before a new inference. Recovery of an
+// already dispatched reader remains lookup-only, even on a retired head.
+func (p publicationTarget) checkReader(ctx context.Context, run domain.ReviewRun, e flow.Effect) error {
+	ref, ok := e.Inputs["diff"].(flow.Ref)
+	if !ok || ref.Kind != "Artifact" {
+		return ErrStale
+	}
+	b, err := p.owner.Coordinator.Artifact(ctx, p.owner.Run, ref.ID)
+	if err != nil {
+		return err
+	}
+	target, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	if err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(b, []byte(diffHeader(target, base))) {
+		return errComparisonChanged
+	}
+	return nil
 }
 
 // Retargeting can change the three-dot diff without changing the head.
@@ -66,7 +103,7 @@ func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewR
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
-	diff, err := p.comparison(ctx, run.ID, ref, base)
+	_, diff, _, err := p.comparison(ctx, run.ID, ref, base)
 	if err != nil {
 		return ports.SCMPRRef{}, nil, err
 	}
@@ -75,17 +112,6 @@ func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewR
 	}
 	return ref, diff.Content, nil
 }
-
-type boundedBuffer struct{ buf bytes.Buffer }
-
-func (b *boundedBuffer) Write(v []byte) (int, error) {
-	if b.buf.Len()+len(v) > maxContext {
-		return 0, errors.New("diff exceeds context limit")
-	}
-	return b.buf.Write(v)
-}
-func (b *boundedBuffer) Bytes() []byte { return b.buf.Bytes() }
-func (b *boundedBuffer) Len() int      { return b.buf.Len() }
 
 func reviewBody(run domain.ReviewRun, s PanelSubmission) string {
 	return ":robot: " + s.Body + "\n\n<!-- " + run.ID + " -->"
@@ -173,6 +199,7 @@ func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
 	pub := publicationTarget{h.GitHub, login, a}
 	panel := &Panel{Roster: roster, Materials: pub.materials, Publisher: pub}
 	panel.Roles = a.Plan.PanelRoles()
+	panel.checkReader = pub.checkReader
 	receipt := func(pass string, e flow.Effect, out Result) (ReaderReceipt, error) {
 		if out.Failure != "" {
 			return ReaderReceipt{}, &readerFailure{out}

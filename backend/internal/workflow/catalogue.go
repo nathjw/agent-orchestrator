@@ -148,6 +148,28 @@ func (p Plan) describe() Preview {
 		}
 	}
 	visit(p.root, 1, false)
+	for _, entry := range []struct {
+		label string
+		scope SourceSelection
+	}{
+		{"Design", p.source.design}, {"Review", p.source.review},
+	} {
+		s := entry.scope
+		if len(s.Required) > 0 {
+			repo := s.Repository
+			if repo == "" {
+				repo = "single repository"
+				if entry.label == "Review" {
+					repo = "PR repository"
+				}
+			}
+			line := entry.label + " source · " + repo + " · required " + strings.Join(s.Required, ", ")
+			if len(s.Optional) > 0 {
+				line += " · optional " + strings.Join(s.Optional, ", ")
+			}
+			v.Bindings = append(v.Bindings, line)
+		}
+	}
 	return v
 }
 func (p Plan) Readers() []Preset { return p.describe().Readers }

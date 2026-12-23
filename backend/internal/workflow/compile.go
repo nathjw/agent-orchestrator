@@ -19,6 +19,7 @@ type Snapshot struct {
 	Registry Registry
 }
 type Plan struct {
+	source      sourceScope
 	panel       []string
 	root        *program
 	facts       scope
@@ -66,6 +67,7 @@ type node struct {
 }
 
 type compiler struct {
+	source      sourceScope
 	panel       []string
 	catalogue   map[string]string
 	needsSource bool
@@ -115,7 +117,7 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 			return plan, fmt.Errorf("signals.%s: missing or incompatible offer", k)
 		}
 	}
-	return Plan{panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
+	return Plan{source: c.source, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot), needsSource: c.needsSource}, nil
 }
 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
@@ -123,7 +125,13 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	if err != nil {
 		panic(Diagnostic{id, "$", 0, err.Error()})
 	}
-	d.closed("$", d.Fields, "apiVersion id types validate roles inputs outputs signals watch steps")
+	d.closed("$", d.Fields, "apiVersion id types validate roles sourceScope inputs outputs signals watch steps")
+	if v, ok := d.Fields["sourceScope"]; ok {
+		if id != c.Root {
+			d.fail("$.sourceScope", "select source on the root workflow only")
+		}
+		c.source = d.sourceScope(v)
+	}
 	if d.Fields["apiVersion"] != "ao/v1" {
 		d.fail("$.apiVersion", "expected ao/v1")
 	}

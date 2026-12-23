@@ -190,11 +190,16 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 			return err
 		}
 		if l.Live {
+			if l.Plan.NeedsSource() {
+				if err = q.WorkflowProblem(ctx, gen.WorkflowProblemParams{Root: string(l.Root), RunID: l.ID}); err != nil {
+					return err
+				}
+			}
 			if err = q.PinWorkflowInputs(ctx, gen.PinWorkflowInputsParams{Root: string(l.Root), RunID: l.ID}); err != nil {
 				return err
 			}
 		}
-		if len(s.Preparation) > 0 {
+		if len(s.Preparation) > 0 || prior != "" && l.Plan.NeedsSource() {
 			if err = q.InheritWorkflowPins(ctx, gen.InheritWorkflowPinsParams{NextRun: r.ID, PreviousRun: prior}); err != nil {
 				return err
 			}

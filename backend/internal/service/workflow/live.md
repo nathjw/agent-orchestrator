@@ -267,10 +267,13 @@ poller or model-authored usage channel is enabled.
 
 Allow up to 4 MiB for the encoded reader input including supplied file
 bytes and source, and 1 MiB for the HTTP response. The document decoder
-also applies its own smaller limit. Source roles read regular UTF-8 files
-from a local Git archive at the selected commit. Large trees or unavailable
-objects can block a run. Review requires local base and head commits and
-a bounded diff. Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
+also applies its own smaller limit. [Select committed source](../../../../docs/workflow-roles.md#select-committed-source)
+with literal paths on the root workflow. Workspace design inputs require
+a registered repository name. Review resolves the PR through the registry
+and session worktrees. The daemon verifies the Git object database, pins
+selected blobs, and requires local base and head commits with one merge
+base for the full review diff. Pending readers use the saved evidence,
+even after local edits or restart. Missing required material blocks the run. Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
 authorised provider account. Enable automatic review and match the enabled
 primary and three supporting reviewers to the ordered panel presets.
 The general reviewer sees head and diff. Intent also gets brief and files,

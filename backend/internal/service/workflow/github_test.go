@@ -40,6 +40,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		return strings.TrimSpace(string(out))
 	}
 	git("init", "-q")
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: dir, RepoOriginURL: "git@github.com:org/repo.git", RegisteredAt: h.now}))
 	commitFile := func(text string) string {
 		must(t, os.WriteFile(filepath.Join(dir, "file"), []byte(text+"\n2\n3\n4\n5\n6\n7\n8\n"), 0600))
 		git("add", "file")
@@ -74,7 +75,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			if f.advanced.Load() {
 				head = f.nextHead
 			}
-			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q}}`, url, head, base)
+			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q,"repo":{"full_name":"org/repo"}}}`, url, head, base)
 		case "/repos/org/repo/pulls/1/reviews":
 			f.posts.Add(1)
 			var posted struct {
