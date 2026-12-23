@@ -37,10 +37,14 @@ func must(t *testing.T, err error) {
 }
 func (h *harness) restart() {
 	h.Helper()
+	// Clone the migrated template only for a new fixture. Restarts must
+	// reopen the same database through the production recovery path.
+	open := sqlitetest.Open
 	if h.Coordinator != nil {
 		must(h.T, h.Store.Close())
+		open = sqlite.Open
 	}
-	db, err := sqlite.Open(h.dir)
+	db, err := open(h.dir)
 	must(h.T, err)
 	h.Coordinator = &Coordinator{Store: db, Clock: func() time.Time { return h.now }, Human: func(context.Context, Run) (string, error) { return "operator", nil }}
 }
