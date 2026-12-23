@@ -63,7 +63,8 @@ func (a *Implementation) Admit(c Claim) error {
 		}
 		return ErrStale
 	}
-	if c.Effect.Session == "fresh" && c.Effect.Occurrence == "" && a.Plan.Role(c.Effect.Name).Session == "fresh" {
+	fresh := c.Effect.Session == "fresh" && a.Plan.Role(c.Effect.Name).Session == "fresh"
+	if fresh && (c.Effect.Occurrence == "" || a.Plan.Planning()) {
 		return nil
 	}
 	if a.Plan.Planning() {
@@ -96,7 +97,7 @@ func (a *Implementation) Admit(c Claim) error {
 			return nil
 		}
 	default:
-		if a.Panel != nil && c.Effect.Session == "fresh" && slices.Contains(a.Panel.Roles, c.Effect.Name) {
+		if fresh {
 			return nil
 		}
 	}
@@ -215,7 +216,9 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		return refused(err)
 	}
 	e := c.Effect
-	if e.Session == "fresh" && e.Occurrence == "" {
+	// Only review-target readers participate in a reserved panel. Other
+	// handlers retain the event and subject checks performed above.
+	if e.Session == "fresh" && b.fact.Name != "ao.reviewTarget" {
 		return a.read(ctx, e)
 	}
 	switch e.Name {
@@ -498,7 +501,7 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return a.present(ctx, c)
 	}
 	if c.Effect.Session == "fresh" {
-		if c.Effect.Occurrence == "" {
+		if b.fact.Name != "ao.reviewTarget" {
 			return Result{Unknown: true}
 		}
 		return a.panel(ctx, c, b)

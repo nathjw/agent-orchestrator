@@ -17,6 +17,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -264,5 +265,45 @@ func TestWorkflowArchiveBoundary(t *testing.T) {
 	// 512 bytes for the first header and 512 for its padded contents.
 	if files, err := readSnapshot(bytes.NewReader(buf.Bytes()), 1024); err == nil || files != nil {
 		t.Fatalf("accepted partial tree %v", files)
+	}
+}
+
+func TestWorkflowPublishedHandlerReader(t *testing.T) {
+	h := fixture(t, implementation, false)
+	var calls atomic.Int32
+	testReaders(t, func(_ string, data assignment) string {
+		calls.Add(1)
+		if data.Inputs["brief"] != "task" || len(data.Source) != 0 || len(data.Files) != 0 {
+			t.Error("unexpected handler inputs", data)
+		}
+		return `{"content":"draft"}`
+	})
+	const ref = "team.on-open@1"
+	source := strings.Replace(flow.Implementation, implementation, ref, 1)
+	source = strings.Replace(source, "      - {emit: opened", `      - id: reader
+        agent: specification-writer
+        session: fresh
+        prompt: "Write the plan."
+        with: {brief: $in.prompt, files: $in.files, changes: ""}
+        returns: Artifact
+      - {emit: opened`, 1)
+	_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: source})
+	must(t, err)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})
+	must(t, err)
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	h.id.Root = rec.ID
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "task", false))
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	pr := domain.PullRequest{URL: "https://github.com/org/repo/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", UpdatedAt: h.now}
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	for range 3 {
+		advanceLive(h, host)
+	}
+	v := h.view()
+	if calls.Load() != 1 || len(v.Commands) != 0 || len(v.State.Failures) != 0 {
+		t.Fatalf("reader calls %d, pending %d, failures %v", calls.Load(), len(v.Commands), v.State.Failures)
 	}
 }

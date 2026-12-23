@@ -229,7 +229,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		return result(e.Key, err)
 	}
 	if e.Session == "fresh" {
-		if run.Status != domain.ReviewRunRunning || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
+		if run.Status != domain.ReviewRunRunning || !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
 			return result(e.Key, ErrStale)
 		}
 		read := p.Read
