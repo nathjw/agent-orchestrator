@@ -314,6 +314,11 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	if next.Sequence != in.Sequence && in.Stop == "" {
 		return fmt.Errorf("invalid observation: %v", d.Waits)
 	}
+	if len(next.Failures) != 0 {
+		if err := failUnpublishedPanels(ctx, q, r, s, next); err != nil {
+			return err
+		}
+	}
 	revision := r.Revision + 1
 	open, err := q.OpenWorkflowCommands(ctx, r.ID)
 	if err != nil {

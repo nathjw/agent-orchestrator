@@ -118,6 +118,13 @@ func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s 
 	return p.Lookup(ctx, run, s)
 }
 func (p publicationTarget) Lookup(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (PublicationReceipt, error) {
+	if run.Status == domain.ReviewRunFailed {
+		ref, err := p.provider.WorkflowReceiptTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+		if err != nil {
+			return PublicationReceipt{}, err
+		}
+		return p.receipt(ctx, ref, run, s)
+	}
 	ref, err := p.checkedTarget(ctx, run, s)
 	if err != nil {
 		return PublicationReceipt{}, err

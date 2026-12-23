@@ -93,27 +93,40 @@ func (concurrentManualReview) ListReviewRunsBySession(_ context.Context, id doma
 }
 
 func TestImplementationPanel(t *testing.T) {
-	for _, scenario := range []string{"clean", "objections", "replaced", "unchanged comparison", "preflight", "preflight denied", "lost response", "retarget", "retarget during post", "retarget during recovery", "wrong attempt", "roster changed", "slow reader", "reader restart", "feedback blocked", "read error", "paused gate", "manual review", "uncertain insert", "draft", "partial", "partial before dispatch", "partial at dispatch"} {
+	for _, scenario := range []string{
+		"clean", "objections", "replaced", "unchanged comparison",
+		"preflight", "preflight denied", "preflight exhausted", "reader exhausted",
+		"lost response", "lost response replaced", "lost response before observation",
+		"retarget", "retarget during post", "retarget during recovery",
+		"wrong attempt", "roster changed", "slow reader", "reader restart",
+		"feedback blocked", "read error", "paused gate", "manual review", "uncertain insert",
+		"draft", "partial", "partial before dispatch", "partial at dispatch",
+	} {
 		t.Run(scenario, func(t *testing.T) {
-			queued := scenario == "retarget"
+			queued := scenario == "retarget" || strings.HasSuffix(scenario, " exhausted")
 			h := fixture(t, implementation, queued)
 			h.now = h.now.Add(2 * time.Minute)
 			_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
 			must(t, err)
 			pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", HeadSHA: "A", ReviewObservedAt: h.now, UpdatedAt: h.now}
 			var target *comparisonFixture
-			if strings.HasPrefix(scenario, "retarget") || scenario == "unchanged comparison" || scenario == "lost response" || strings.HasPrefix(scenario, "preflight") {
+			if queued || strings.HasPrefix(scenario, "retarget") || scenario == "unchanged comparison" || strings.HasPrefix(scenario, "lost response") || strings.HasPrefix(scenario, "preflight") {
 				target = newComparisonFixture(h, &pr, scenario)
 			}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 			pub := &publication{}
 			diff := h.pin("diff bytes")
+			var rejected int
 			var a *Implementation
 			panel := &Panel{Publisher: pub, Roles: []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"},
 				Materials: func(context.Context, string, flow.Check) (Materials, error) {
 					return Materials{URL: pr.URL, SHA: "A", Diff: diff, Source: "source-A"}, nil
 				},
 				Read: func(_ context.Context, pass string, e flow.Effect) (ReaderReceipt, error) {
+					if scenario == "reader exhausted" && e.Name == "security-reviewer" && rejected < 2 {
+						rejected++
+						return ReaderReceipt{}, &readerFailure{submission(h.id, e, a.Plan.Role(e.Name), `{"approved":true}`)}
+					}
 					var changes, suggestions = []any{}, []any{}
 					finding := func(line int) flow.Record {
 						return flow.Record{"line": line, "severity": "high", "file": "main.go", "description": e.Name, "recommendation": "fix"}
@@ -327,7 +340,14 @@ func TestImplementationPanel(t *testing.T) {
 				return
 			}
 			if target != nil {
+				if target.nextHead != "" {
+					target.checkSupersededReceipt(h, a, &pr, scenario == "lost response replaced")
+					return
+				}
 				target.checkSubmission(h, a, pr, scenario)
+				if scenario == "reader exhausted" && rejected != 2 {
+					t.Fatal("expected exactly two rejected submissions", rejected)
+				}
 				if queued {
 					target.checkReplacement(h, a, pr)
 				}

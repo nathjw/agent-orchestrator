@@ -16,13 +16,17 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type comparisonFixture struct {
-	provider *github.Provider
-	changed  atomic.Bool
-	missing  atomic.Bool
-	posts    atomic.Int32
+	provider               *github.Provider
+	changed                atomic.Bool
+	missing                atomic.Bool
+	posts                  atomic.Int32
+	nextHead               string
+	advanced, wrongReceipt atomic.Bool
 }
 
 func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *comparisonFixture {
@@ -50,6 +54,10 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 	})
 	must(t, err)
 	f := &comparisonFixture{}
+	originalHead, url := pr.HeadSHA, pr.URL
+	if scenario == "lost response replaced" || scenario == "lost response before observation" {
+		f.nextHead = commitFile("replacement")
+	}
 	var report atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -62,7 +70,11 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			} else if f.changed.Load() {
 				base = other
 			}
-			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q}}`, pr.URL, pr.HeadSHA, base)
+			head := originalHead
+			if f.advanced.Load() {
+				head = f.nextHead
+			}
+			fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q}}`, url, head, base)
 		case "/repos/org/repo/pulls/1/reviews":
 			f.posts.Add(1)
 			var posted struct{ Body string }
@@ -70,7 +82,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 				t.Error(err)
 			}
 			report.Store(posted.Body)
-			if scenario == "retarget during recovery" || scenario == "lost response" {
+			if scenario == "retarget during recovery" || strings.HasPrefix(scenario, "lost response") {
 				http.Error(w, "lost acknowledgement", http.StatusBadGateway)
 				return
 			}
@@ -79,7 +91,11 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 			}
 			fmt.Fprint(w, `{"id":42}`)
 		case "/graphql":
-			fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"%s#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`, pr.URL, report.Load(), pr.HeadSHA)
+			receiptHead := originalHead
+			if f.wrongReceipt.Load() {
+				receiptHead = f.nextHead
+			}
+			fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"%s#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`, url, report.Load(), receiptHead)
 		default:
 			t.Error(r.URL.Path)
 		}
@@ -103,7 +119,11 @@ func (target *comparisonFixture) checkSubmission(h *harness, a *Implementation, 
 		if len(before) != 1 || before[0].Status != "pending" {
 			t.Fatal("preflight did not release claim")
 		}
-		target.missing.Store(false)
+		if scenario == "preflight exhausted" {
+			wantPosts = 0
+		} else {
+			target.missing.Store(false)
+		}
 		if scenario == "preflight denied" {
 			a.Authorize = func(_ context.Context, c Claim) error {
 				if c.Effect.Key != before[0].EffectKey {
@@ -119,6 +139,9 @@ func (target *comparisonFixture) checkSubmission(h *harness, a *Implementation, 
 			return
 		}
 		h.now = h.now.Add(lease + time.Second)
+	}
+	if scenario == "reader exhausted" {
+		wantPosts = 0
 	}
 	if scenario == "retarget" {
 		target.changed.Store(true)
@@ -155,7 +178,7 @@ func (target *comparisonFixture) checkSubmission(h *harness, a *Implementation, 
 			t.Fatal("unchanged comparison did not complete", runs[0])
 		}
 	} else if runs[0].Status != domain.ReviewRunFailed || runs[0].Verdict != domain.VerdictNone || runs[0].GithubReviewID != "" {
-		t.Fatal("retargeted pass was not invalidated", runs[0])
+		t.Fatal("failed panel left a reservation", runs[0].Status)
 	}
 }
 
@@ -172,6 +195,7 @@ func (target *comparisonFixture) assertApproval(h *harness, head string, count i
 
 func (target *comparisonFixture) checkReplacement(h *harness, a *Implementation, pr domain.PullRequest) {
 	t := h.T
+	target.missing.Store(false)
 	next, err := a.Candidates(h.ctx, h.view(), "replacement")
 	must(t, err)
 	h.observe(next)
@@ -190,4 +214,64 @@ func (target *comparisonFixture) checkReplacement(h *harness, a *Implementation,
 		t.Fatal("replacement did not release lane", v.State.Failures)
 	}
 	h.deliver(v.Signals[0].SignalKey)
+}
+
+func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implementation, pr *domain.PullRequest, observed bool) {
+	t := h.T
+	host := &Host{Coordinator: h.Coordinator}
+	h.dispatch(a)
+	if target.posts.Load() != 1 {
+		t.Fatal("missing first publication")
+	}
+	h.now = h.now.Add(lease + time.Second)
+	pr.HeadSHA = target.nextHead
+	target.advanced.Store(true)
+	must(t, h.Store.WriteSCMObservation(h.ctx, *pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	// The PR observation may have reached the interpreter already, or
+	// the host may see the new head while inspecting the old command first.
+	if observed {
+		h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, pr.HeadSHA)}})
+	}
+	must(t, a.retireObsolete(h.ctx))
+	inspect := func() {
+		ok, err := host.inspectReceipt(h.ctx, a, h.view())
+		must(t, err)
+		if !ok {
+			t.Fatal("missing publication inspection")
+		}
+	}
+	target.wrongReceipt.Store(true)
+	inspect()
+	if cmds := h.view().Commands; len(cmds) != 1 || cmds[0].Status != "inspection" || cmds[0].Superseded != observed {
+		t.Fatal("wrong-head receipt settled old publication")
+	}
+	target.wrongReceipt.Store(false)
+	inspect()
+	if len(h.view().Commands) != 0 || len(h.view().State.Failures) != 0 || target.posts.Load() != 1 {
+		t.Fatal("original receipt stuck or reposted", target.posts.Load())
+	}
+	next, err := a.Candidates(h.ctx, h.view(), "replacement")
+	must(t, err)
+	h.observe(next)
+	h.dispatch(a)
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	if len(runs) != 2 || len(h.view().Commands) != len(a.Panel.Roles) || target.posts.Load() != 1 {
+		t.Fatal("new head failed to start")
+	}
+	for range a.Panel.Roles {
+		h.dispatch(a)
+	}
+	if cmds := h.view().Commands; len(cmds) != 1 || target.posts.Load() != 1 {
+		t.Fatal("expected the new readers to finish without replaying publication")
+	}
+	for _, r := range runs {
+		want := domain.ReviewRunFailed
+		if r.TargetSHA == pr.HeadSHA {
+			want = domain.ReviewRunRunning
+		}
+		if r.Status != want || r.Verdict != domain.VerdictNone || r.GithubReviewID != "" {
+			t.Fatal("receipt affected review approval", r)
+		}
+	}
 }

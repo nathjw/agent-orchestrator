@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
@@ -213,20 +214,77 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 	return
 }
 
+// Settle the reservation in the same transaction that records a terminal
+// panel failure. A retry has no failure path yet, and an ambiguous request
+// has no settled reply. Neither is proof that the pass has ended.
+func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, before, after flow.RunState) error {
+	for path, e := range before.Pending {
+		if after.Failures[path] == "" || after.Replies[e.Key].Key != e.Key || (e.Session != "fresh" && e.Name != "ao.submitReview") {
+			continue
+		}
+		target := before.Facts[e.Occurrence]
+		if target.Name != "ao.reviewTarget" {
+			continue
+		}
+		for key, reply := range before.Replies {
+			pass, ok := reply.Result.(flow.Ref)
+			if !ok || pass.Kind != "ReviewPass" || pass.ID != core.WorkflowPrefix+key {
+				continue
+			}
+			cmd, err := q.WorkflowCommand(ctx, key)
+			if err != nil {
+				return err
+			}
+			reserve, err := request(cmd)
+			if err != nil {
+				return err
+			}
+			if cmd.RunID != r.ID || cmd.Status != "settled" || cmd.Superseded || reserve.Name != "ao.reserveReview" || reserve.Occurrence != e.Occurrence {
+				continue
+			}
+			run, err := q.GetReviewRun(ctx, pass.ID)
+			if err != nil {
+				return err
+			}
+			if string(run.SessionID) != r.Root || run.ParentRunID != "" || run.PRURL != target.Check.PRURL || run.TargetSha != target.Check.HeadSHA {
+				return ErrStale
+			}
+			if run.Status == domain.ReviewRunRunning {
+				if _, err = q.UpdateReviewRunResult(ctx, gen.UpdateReviewRunResultParams{ID: run.ID, Status: domain.ReviewRunFailed, Verdict: domain.VerdictNone, Body: "Workflow panel failed before publication"}); err != nil {
+					return err
+				}
+			}
+			break
+		}
+	}
+	return nil
+}
+
 // A reserved review is no longer a candidate for a new observation.
 // Retry the unsent command through normal admission. Recovery of a
 // potentially accepted write must remain lookup-only.
 func panelPreflightFailure(c Claim, err error) Result {
-	if c.Effect.Name != "ao.submitReview" || c.Reconcile {
+	if c.Effect.Name != "ao.submitReview" {
 		return result(c.Effect.Key, err)
 	}
+	if c.Reconcile {
+		return Result{Unknown: true, Failure: err.Error()}
+	}
 	return Result{Failure: err.Error(), retryUnsent: true}
+}
+
+// A rejection during inspection cannot prove a previous write was unsent.
+func rejectPanelInput(c Claim, err error) Result {
+	if c.Reconcile && c.Effect.Name == "ao.submitReview" {
+		return Result{Unknown: true, Failure: err.Error()}
+	}
+	return Result{Failure: err.Error()}
 }
 
 func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result {
 	e, p := c.Effect, a.Panel
 	if !p.valid(a.Plan) || a.Review == nil || b.fact.Name != "ao.reviewTarget" {
-		return result(e.Key, ErrStale)
+		return rejectPanelInput(c, ErrStale)
 	}
 	if e.Name == "ao.reserveReview" {
 		return a.reserve(ctx, c, b)
@@ -242,7 +300,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	}
 	if e.Session == "fresh" {
 		if run.Status != domain.ReviewRunRunning || !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil || !reflect.DeepEqual(e.Inputs["head"], pass.Fields["head"]) || !reflect.DeepEqual(e.Inputs["diff"], pass.Fields["diff"]) || e.Inputs["source"] != nil && !reflect.DeepEqual(e.Inputs["source"], pass.Fields["source"]) {
-			return result(e.Key, ErrStale)
+			return rejectPanelInput(c, ErrStale)
 		}
 		read := p.Read
 		if c.Reconcile {
@@ -256,58 +314,34 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 			return result(e.Key, err)
 		}
 		if r.Key != e.Key || r.Role != e.Name || r.Pass != pass.ID || r.Attempt != e.Attempt {
-			return result(e.Key, ErrStale)
+			return rejectPanelInput(c, ErrStale)
 		}
 		return Result{Value: r.Report}
 	}
 	if !reflect.DeepEqual(pass, e.Inputs["pass"]) || len(rows) != len(p.Roles) {
-		return result(e.Key, ErrStale)
+		return rejectPanelInput(c, ErrStale)
 	}
 	reports := make([]any, len(p.Roles))
 	for i, role := range p.Roles {
 		reports[i] = rows[role]
 	}
 	aggregate, _ := e.Inputs["report"].(flow.Record)
-	if err := flow.VerifyPanel(reports, aggregate); err != nil {
-		return Result{Failure: err.Error()}
-	}
-	// Retain the complete report and publish each required change through
-	// the same SCM thread channel as native review feedback.
-	body, err := json.Marshal(aggregate)
+	request, err := panelSubmission(pass, aggregate, reports)
 	if err != nil {
-		return Result{Failure: err.Error()}
+		return rejectPanelInput(c, err)
 	}
-	submission := reviews.SubmittedReview{RunID: pass.ID, Verdict: domain.VerdictChangesRequested, Body: string(body)}
-	if aggregate["approved"] == true {
-		submission.Verdict = domain.VerdictApproved
-	}
+	submission := request.SubmittedReview
 	if run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered {
 		if run.Body == submission.Body && run.Verdict == submission.Verdict && run.GithubReviewID != "" {
 			return result(run.GithubReviewID, nil)
 		}
-		return result(e.Key, ErrStale)
+		return rejectPanelInput(c, ErrStale)
 	}
 	if run.Status != domain.ReviewRunRunning {
-		return result(e.Key, ErrStale)
+		return rejectPanelInput(c, ErrStale)
 	}
 	if _, err := a.check(ctx, c); err != nil {
 		return panelPreflightFailure(c, err)
-	}
-	diff, ok := pass.Fields["diff"].(flow.Ref)
-	if !ok || diff.Kind != "Artifact" || diff.ID == "" {
-		return result(e.Key, ErrStale)
-	}
-	request := PanelSubmission{SubmittedReview: submission, DiffID: diff.ID}
-	for _, raw := range aggregate["requiredChanges"].([]any) {
-		finding := raw.(flow.Record)
-		line, _ := finding["line"].(int)
-		file := finding["file"].(string)
-		location := file
-		if line > 0 {
-			location = fmt.Sprintf("%s:%d", file, line)
-		}
-		body := fmt.Sprintf("[%s] %s — %s\n\n%s", finding["severity"], location, finding["description"], finding["recommendation"])
-		request.Required = append(request.Required, RequiredComment{File: file, Line: line, Body: body})
 	}
 	var receipt PublicationReceipt
 	if c.Reconcile {
@@ -334,5 +368,77 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if _, err := a.check(ctx, c); err != nil {
 		return Result{Unknown: true}
 	}
-	return result(submission.GithubReviewID, a.Review.AcceptWorkflowReview(ctx, run, submission, p.Roster, func() error { _, err := a.check(ctx, c); return err }))
+	if err := a.Review.AcceptWorkflowReview(ctx, run, submission, p.Roster, func() error { _, err := a.check(ctx, c); return err }); err != nil {
+		return Result{Unknown: true, Failure: err.Error()}
+	}
+	return result(submission.GithubReviewID, nil)
+}
+
+func panelSubmission(pass flow.Ref, aggregate flow.Record, reports []any) (PanelSubmission, error) {
+	if err := flow.VerifyPanel(reports, aggregate); err != nil {
+		return PanelSubmission{}, err
+	}
+	// Retain the complete report and publish each required change through
+	// the same SCM thread channel as native review feedback.
+	body, err := json.Marshal(aggregate)
+	if err != nil {
+		return PanelSubmission{}, err
+	}
+	submission := reviews.SubmittedReview{RunID: pass.ID, Verdict: domain.VerdictChangesRequested, Body: string(body)}
+	if aggregate["approved"] == true {
+		submission.Verdict = domain.VerdictApproved
+	}
+	diff, ok := pass.Fields["diff"].(flow.Ref)
+	if !ok || diff.Kind != "Artifact" || diff.ID == "" {
+		return PanelSubmission{}, ErrStale
+	}
+	request := PanelSubmission{SubmittedReview: submission, DiffID: diff.ID}
+	for _, raw := range aggregate["requiredChanges"].([]any) {
+		finding := raw.(flow.Record)
+		line, _ := finding["line"].(int)
+		file := finding["file"].(string)
+		location := file
+		if line > 0 {
+			location = fmt.Sprintf("%s:%d", file, line)
+		}
+		body := fmt.Sprintf("[%s] %s — %s\n\n%s", finding["severity"], location, finding["description"], finding["recommendation"])
+		request.Required = append(request.Required, RequiredComment{File: file, Line: line, Body: body})
+	}
+	return request, nil
+}
+
+// A superseded claim cannot pass current dispatch checks. Verify the
+// immutable command and failed reservation, then settle only its receipt.
+// Never feed a historical publication into current review acceptance.
+func (a *Implementation) inspectRetiredPublication(ctx context.Context, c Claim) (Result, bool) {
+	unknown := Result{Unknown: true}
+	pass, ok := c.Effect.Inputs["pass"].(flow.Ref)
+	if !ok || pass.Kind != "ReviewPass" || !strings.HasPrefix(pass.ID, core.WorkflowPrefix) || a.Panel == nil || a.Panel.Publisher == nil {
+		return unknown, true
+	}
+	run, found, err := a.Coordinator.Store.GetReviewRun(ctx, pass.ID)
+	if err != nil || !found {
+		return unknown, true
+	}
+	if run.Status != domain.ReviewRunFailed {
+		return Result{}, false
+	}
+	if _, err := a.inspectionRun(ctx, c); err != nil {
+		return unknown, true
+	}
+	head, _ := pass.Fields["head"].(flow.Ref)
+	if run.SessionID != c.Root || run.ParentRunID != "" || head.Kind != "Head" || head.ID != flow.Identity(run.ID, run.PRURL, run.TargetSHA) {
+		return unknown, true
+	}
+	aggregate, _ := c.Effect.Inputs["report"].(flow.Record)
+	reports, _ := aggregate["reports"].([]any)
+	request, err := panelSubmission(pass, aggregate, reports)
+	if err != nil {
+		return unknown, true
+	}
+	receipt, err := a.Panel.Publisher.Lookup(ctx, run, request)
+	if err != nil || !receipt.matches(run, request) {
+		return unknown, true
+	}
+	return result(receipt.ID, nil), true
 }
