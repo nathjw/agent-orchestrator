@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -89,6 +91,34 @@ func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brie
 	})
 }
 
+// BlockWorkflowQueueItem records the receiver result in the same transaction
+// as the visible diagnostic. A human retry can clear the latter immediately.
+func (s *Store) BlockWorkflowQueueItem(ctx context.Context, item domain.WorkQueueItem, effectKey, reason string) error {
+	return s.WorkflowWrite(ctx, item.LeadSessionID, func(q *gen.Queries) error {
+		if err := AdmitWorkflow(ctx, q, item.LeadSessionID); err != nil {
+			return err
+		}
+		n, err := q.RecordWorkflowQueueBlock(ctx, gen.RecordWorkflowQueueBlockParams{EffectKey: effectKey, ID: item.ID, Revision: item.Revision})
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		n, err = q.BlockWorkflowQueueItem(ctx, gen.BlockWorkflowQueueItemParams{ID: item.ID, Revision: item.Revision, Error: reason})
+		return queueChanged(n, err)
+	})
+}
+
+func (s *Store) WorkflowQueueBlocked(ctx context.Context, effectKey, item string, revision int64) (bool, error) {
+	return s.qr.WorkflowQueueBlocked(ctx, gen.WorkflowQueueBlockedParams{EffectKey: effectKey, Item: item, Revision: revision})
+}
+
+func (s *Store) PriorWorkflowReceipt(ctx context.Context, root domain.SessionID) (string, error) {
+	id, err := s.qr.PriorWorkflowReceipt(ctx, string(root))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func (s *Store) LiveWorkflows(ctx context.Context) ([]gen.WorkflowOwner, error) {
 	return s.qr.LiveWorkflows(ctx)
 }
@@ -117,6 +147,13 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	}
 	t.WaitReason, t.NextAction = "Preparing lead", "Wait for setup"
 	if owner.RunID == "" {
+		if t.Epoch > 1 {
+			if _, err := q.PriorWorkflowReceipt(ctx, owner.Root); err == nil {
+				t.WaitReason, t.NextAction = "Unconfirmed workflow receipt from a previous run", "Check delivery before retrying"
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		return nil
 	}
 	cmds, err := q.OpenWorkflowCommands(ctx, owner.RunID)

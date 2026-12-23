@@ -40,7 +40,7 @@ func AttentionEvidence(item domain.WorkQueueItem, p Progress) workflow.Fact {
 // ErrNoticeNotScheduled indicates that no coordination input was attempted.
 var ErrNoticeNotScheduled = errors.New("supervisor notice not scheduled")
 
-func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueueItem, generation int64, boundary string) error {
+func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueueItem, generation int64, boundary, effectKey string) error {
 	progress, err := r.Progress(ctx, item)
 	if err != nil {
 		return errors.Join(ErrNoticeNotScheduled, err)
@@ -53,13 +53,12 @@ func (r SessionRuntime) NotifyBoundary(ctx context.Context, item domain.WorkQueu
 	}
 	if progress.State == "manual_intervention" {
 		writer, ok := r.Store.(interface {
-			UpdateWorkQueueItem(context.Context, domain.WorkQueueItem) error
+			BlockWorkflowQueueItem(context.Context, domain.WorkQueueItem, string, string) error
 		})
 		if !ok {
 			return ErrNoticeNotScheduled
 		}
-		item.Phase, item.Error = "blocked", progress.Reason
-		if err := writer.UpdateWorkQueueItem(ctx, item); err != nil {
+		if err := writer.BlockWorkflowQueueItem(ctx, item, effectKey, progress.Reason); err != nil {
 			return errors.Join(ErrNoticeNotScheduled, err)
 		}
 		return nil

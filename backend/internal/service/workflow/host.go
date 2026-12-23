@@ -246,6 +246,23 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if err != nil || !found || task.WorkflowRun != o.RunID {
 		return err
 	}
+	// Epoch changes revoke dispatch immediately. An older receiver may
+	// still owe a receipt, even after restore cleared the owner's run ID.
+	if task.Epoch > 1 {
+		prior, err := h.Store.PriorWorkflowReceipt(ctx, id)
+		if err != nil {
+			return err
+		}
+		if prior != "" {
+			a.Run.ID = prior
+			v, err := h.View(ctx, a.Run)
+			if err != nil {
+				return err
+			}
+			_, err = h.inspectReceipt(ctx, a, v)
+			return err
+		}
+	}
 	var r gen.WorkflowRun
 	if o.RunID != "" {
 		r, err = h.Store.WorkflowRun(ctx, o.RunID)
@@ -337,17 +354,22 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if item.Phase == "running" && (r.Generation != generation || r.ItemRevision != item.Revision) {
 		binding = &QueueBinding{Generation: generation, ItemRevision: item.Revision}
 	}
-	if !r.Active {
-		if binding != nil && v.State.Outcome == "success" {
-			// Recheck only the original offer. Never reopen the returned graph.
-			d, err := a.Merge.Runtime.Delivery(ctx, item)
-			if err != nil || !d.Assignment.OK() {
-				return err
-			}
-			facts := flow.DeliveryEvidence(v.State.Subjects, d)
-			refresh := Observation{Source: fmt.Sprintf("refresh/%d", v.Revision), RefreshQueue: binding}
-			refresh.add(facts[len(facts)-1])
-			if err = h.Observe(ctx, a.Run, v.Version, refresh); err != nil {
+	// The task can complete before the last queue callback. Keep the
+	// graph subscribed to delivery evidence until its lane is released.
+	// A graph that already returned can only recheck its original offer.
+	if task.Lifecycle == domain.TaskCompleted && item.Phase == "running" {
+		if !r.Active && (binding == nil || v.State.Outcome != "success") {
+			return deliver(ctx, a, item, v)
+		}
+		d, err := a.Merge.Runtime.Delivery(ctx, item)
+		if err != nil || !r.Active && !d.Assignment.OK() {
+			return err
+		}
+		facts := flow.DeliveryEvidence(v.State.Subjects, d)
+		obs := Observation{Source: fmt.Sprintf("delivery/%d", v.Revision), RefreshQueue: binding, completedDelivery: true}
+		obs.add(facts[len(facts)-1])
+		if changed(v, obs) {
+			if err = h.Observe(ctx, a.Run, v.Version, obs); err != nil {
 				return err
 			}
 			v, err = h.settledView(ctx, a.Run)
@@ -355,14 +377,17 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 				return err
 			}
 		}
+		if !d.Assignment.OK() {
+			return nil
+		}
 		return deliver(ctx, a, item, v)
+	}
+	if !r.Active {
+		return nil
 	}
 	// Keep the run live until the existing archive action can consume
 	// confirmed PR settlement, even when the original merge arrived busy.
 	if task.Lifecycle == domain.TaskCompleted && task.CompletionReason == "prs_settled" && rec.TerminateOnPRMerge {
-		if item.Phase == "running" {
-			return deliver(ctx, a, item, v)
-		}
 		if handled, err := h.Lifecycle.ArchiveWorkflowDelivery(ctx, id); handled || err != nil {
 			return err
 		}
@@ -421,15 +446,14 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 
 func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (bool, error) {
 	for _, cmd := range v.Commands {
-		if cmd.Status == "inspection" {
-			return true, h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
-		}
-		if cmd.Status == "checking" || cmd.Status == "claimed" {
-			if cmd.Expires <= h.now() {
-				_, err := h.DispatchOne(ctx, a.Run, a)
-				return true, err
+		switch cmd.Status {
+		case "checking", "claimed":
+			if cmd.Expires > h.now() {
+				return true, nil
 			}
-			return true, nil
+			fallthrough
+		case "inspection":
+			return true, h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
 		}
 	}
 	return false, nil

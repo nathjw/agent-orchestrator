@@ -125,6 +125,17 @@ func TestImplementationMixedSCM(t *testing.T) {
 		}
 		return facts
 	}
+	checkReceipt := func(action string, f workflow.Fact) {
+		t.Helper()
+		e := workflow.Effect{Name: action, Subjects: f.Subjects, Occurrence: f.Key()}
+		if !m.ReactionCommandAccepted(t.Context(), rec.ID, e) {
+			t.Fatal("missing receipt", action)
+		}
+		e.Occurrence = "other"
+		if m.ReactionCommandAccepted(t.Context(), rec.ID, e) {
+			t.Fatal("accepted unrelated command", action)
+		}
+	}
 	first := collect()
 	if len(msg.msgs) != 0 || len(first) != 2 || first[0].Name != "ao.ciFailure" || first[1].Name != "ao.stackConflict" {
 		t.Fatal(first)
@@ -133,6 +144,7 @@ func TestImplementationMixedSCM(t *testing.T) {
 		t.Fatal(err, msg.msgs)
 	}
 	o.CI.FailedChecks[0].URL = "run-2"
+	checkReceipt("ao.sendCI", first[0])
 	if collect()[0].Key() == first[0].Key() {
 		t.Fatal("lost rerun")
 	}
@@ -144,6 +156,7 @@ func TestImplementationMixedSCM(t *testing.T) {
 	if len(msg.msgs) != 2 {
 		t.Fatal(msg.msgs)
 	}
+	checkReceipt("ao.sendConflict", first[1])
 	o.Mergeability.State = string(domain.MergeUnknown)
 	collect()
 	o.Mergeability.State = string(domain.MergeConflicting)
@@ -169,6 +182,7 @@ func TestImplementationMixedSCM(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	checkReceipt("ao.sendFeedback", next[1])
 	if len(msg.keys) != 1 || len(msg.msgs) != 4 || !m.ReactionAccepted(t.Context(), rec.ID, next[1]) || len(collect()) != 1 {
 		t.Fatal("double feedback", msg.msgs)
 	}

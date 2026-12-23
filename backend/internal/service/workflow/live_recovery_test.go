@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -154,5 +155,175 @@ func TestLiveImplementationArchiveAfterBusyMerge(t *testing.T) {
 				t.Fatal("completion and archive counts", calls, archive.calls)
 			}
 		})
+	}
+}
+
+func TestLiveImplementationDelayedLaneRelease(t *testing.T) {
+	for _, archive := range []bool{false, true} {
+		t.Run(map[bool]string{true: "archive", false: "retain"}[archive], func(t *testing.T) {
+			f := newLiveQueue(t, true, uninterrupted)
+			h, host, item := f.h, f.host, f.item
+			var calls int
+			host.Sessions = completionReceiver{calls: &calls, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+			receiver := &archiveReceiver{h: h}
+			host.Lifecycle.SetCompletionTerminator(receiver)
+			_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) { r.TerminateOnPRMerge = archive; return true, nil })
+			must(t, err)
+			must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), "completed", "", "", h.now))
+			w, _, err := h.Store.ReserveCoordinationWork(h.ctx, domain.CoordinationWork{ID: "follow-up", CallerSessionID: item.OrchestratorID, TargetSessionID: h.id.Root, Operation: "send", RequestHash: "hash", PayloadJSON: "{}", CreatedAt: h.now})
+			must(t, err)
+			must(t, h.Store.FinishCoordinationWork(h.ctx, w.ID, "completed", "", "", h.now))
+			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", Merged: true, Closed: true, UpdatedAt: h.now}
+			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+			f.sessions.current.StatusReadiness = "ready"
+			f.sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A", Merged: true, Closed: true}}
+			for range 2 {
+				advanceLive(h, host)
+			}
+			saved, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			if task.Lifecycle != domain.TaskCompleted || saved.Phase != "running" || receiver.calls != 0 {
+				t.Fatal("premature release or no completion", task.Lifecycle, saved.Phase, receiver.calls, calls)
+			}
+			must(t, h.Store.SetCoordinationWakeState(h.ctx, w.ID, "accepted", "", h.now))
+			if archive {
+				// Rebinding after a queue restart also needs completed-task admission.
+				must(t, h.Store.UpdateWorkQueueItem(h.ctx, saved))
+			}
+			for range 5 {
+				advanceLive(h, host)
+			}
+			saved, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			receipts := 0
+			for _, sig := range h.view().Signals {
+				if sig.Receipt != "" {
+					receipts++
+				}
+			}
+			if saved.Outcome != "completed" || receipts != 1 || calls != 1 || receiver.calls != map[bool]int{true: 1, false: 0}[archive] || h.view().State.Outcome != "success" {
+				t.Fatal("lane release", saved.Phase, receipts, calls, receiver.calls, h.view().State.Outcome)
+			}
+		})
+	}
+}
+
+func TestLiveImplementationReactionRecovery(t *testing.T) {
+	for _, scenario := range []string{"passing checks", "restored epoch"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, s := previewRoot(t, false)
+			sink := &reactionSink{}
+			host := liveHost(h, s, sink, &nativeLauncher{})
+			_, err := h.Store.SetSessionAutoInjectCI(h.ctx, h.id.Root, true, h.now)
+			must(t, err)
+			advanceLive(h, host)
+			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", AutoInjectCI: true, CI: domain.CIFailing, UpdatedAt: h.now}
+			checks := []domain.PullRequestCheck{{Name: "test", Status: domain.PRCheckFailed, CommitHash: "A", URL: "run/1"}}
+			capture := func() {
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, nil, ports.ReviewWritePreserve))
+				must(t, host.Lifecycle.ApplySCMObservation(h.ctx, h.id.Root, scm.RecordedObservation(pr, checks)))
+				_, err = host.settledView(h.ctx, h.id)
+				must(t, err)
+			}
+			capture()
+			o, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+			must(t, err)
+			a, err := host.receiver(h.ctx, o)
+			must(t, err)
+			c := h.claim("ao.sendCI")
+			if r := a.Execute(h.ctx, c); r.Unknown || r.Failure != "" || sink.messages != 1 {
+				t.Fatal(r, sink.messages)
+			}
+			old := h.id
+			h.restart()
+			host = liveHost(h, s, sink, &nativeLauncher{})
+			if scenario == "passing checks" {
+				pr.CI, checks = domain.CIPassing, nil
+				capture()
+				if _, ok := h.view().State.Facts[c.Effect.Occurrence]; ok {
+					t.Fatal("stale fact retained")
+				}
+			} else {
+				runLiveTaskCommand(t, h, domain.TaskStopAndArchive, "")
+				runLiveTaskCommand(t, h, domain.TaskRestore, "")
+				task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+				must(t, err)
+				if task.WorkflowRun != "" || task.WaitReason != "Unconfirmed workflow receipt from a previous run" {
+					t.Fatal("missing prior receipt diagnostic", task.WorkflowRun, task.WaitReason)
+				}
+
+			}
+			if !errors.Is(h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, "accept"), domain.ErrTaskUnsettled) {
+				t.Fatal("lost claim before expiry")
+			}
+			h.now = h.now.Add(lease + time.Second)
+			for range 4 {
+				rows, err := h.Store.LiveWorkflows(h.ctx)
+				must(t, err)
+				for _, o := range rows {
+					must(t, host.advance(h.ctx, o))
+				}
+			}
+			v, err := h.View(h.ctx, old)
+			must(t, err)
+			if len(v.Commands) != 0 || sink.messages != 1 {
+				t.Fatal("original claim unresolved or repeated", len(v.Commands), sink.messages)
+			}
+			must(t, h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, "accept"))
+			if scenario == "restored epoch" {
+				runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+			}
+		})
+	}
+}
+
+func TestLiveImplementationManualBlockReceipt(t *testing.T) {
+	f := newLiveQueue(t, false, uninterrupted)
+	h, host, item := f.h, f.host, f.item
+	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), "completed", "", "", h.now))
+	f.sessions.current.Activity.State = domain.ActivityActive
+	advanceLive(h, host) // refresh the launch binding before the lead becomes idle
+	f.sessions.current.Activity.State = domain.ActivityIdle
+	f.sessions.current.Mode = domain.SessionModeTUI
+	f.sessions.current.PRs = []domain.PRFacts{{URL: "https://github.com/a/b/pull/1", Number: 1, HeadSHA: "A", ReviewComments: true}}
+	o, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, o)
+	must(t, err)
+	h.candidates(a, "blocked")
+	c := h.claim("ao.notifySupervisor")
+	if r := a.Execute(h.ctx, c); r.Unknown || r.Failure != "" {
+		t.Fatal(r)
+	}
+	h.restart()
+	host = liveHost(h, f.sessions, &reactionSink{}, &nativeLauncher{})
+	queue := workqueue.New(workqueue.Deps{Store: h.Store, Runtime: host.Merge.Runtime, Now: func() time.Time { return h.now }})
+	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+	must(t, err)
+	if item.Phase != "blocked" || item.Error == "" {
+		t.Fatal("missing manual block", item.Phase)
+	}
+	f.sessions.current.Mode = domain.SessionModeChat
+	must(t, queue.Retry(h.ctx, item.ProjectID, item.ID, item.Revision))
+	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+	must(t, err)
+	if item.Error != "" || item.Phase != "paused" {
+		t.Fatal("retry did not clear diagnostic")
+	}
+	item.Phase = "running"
+	must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
+	h.now = h.now.Add(lease + time.Second)
+	advanceLive(h, host)
+	if len(h.view().Commands) != 0 {
+		t.Fatal("unresolved manual block")
+	}
+	works, err := h.Store.ListCoordinationWorkByCaller(h.ctx, item.OrchestratorID, 10)
+	must(t, err)
+	for _, w := range works {
+		if _, ok := domain.WorkQueueAttentionItem(w); ok {
+			t.Fatal("sent supervisor notice")
+		}
 	}
 }

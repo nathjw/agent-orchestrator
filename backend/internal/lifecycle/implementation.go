@@ -270,6 +270,41 @@ func (m *Manager) recordedReactions(ctx context.Context, url string) (reactionPa
 	return state, err
 }
 
+// ReactionCommandAccepted reconstructs the selected fact from the immutable
+// command subjects. The latest checkpoint may already have retired it.
+func (m *Manager) ReactionCommandAccepted(ctx context.Context, id domain.SessionID, e flow.Effect) bool {
+	if len(e.Subjects) != 2 {
+		return false
+	}
+	var head, source flow.Subject
+	for _, sub := range e.Subjects {
+		if strings.HasPrefix(sub.Scope, "pr/") {
+			head = sub
+		} else {
+			source = sub
+		}
+	}
+	url := strings.TrimPrefix(head.Scope, "pr/")
+	if url == "" || head.Identity == "" {
+		return false
+	}
+	var event string
+	occurrence := source.Identity
+	switch e.Name {
+	case "ao.sendCI":
+		event = "ao.ciFailure"
+	case "ao.sendFeedback":
+		event = "ao.feedbackReady"
+	case "ao.sendConflict":
+		event = "ao.stackConflict"
+		occurrence = flow.Identity(mergeConflictKey(url), string(domain.MergeConflicting))
+	default:
+		return false
+	}
+	fact := flow.Evidence(event, flow.Check{State: flow.Ready, PRURL: url, HeadSHA: head.Identity}, occurrence, e.Subjects...)
+	return fact.Key() == e.Occurrence && m.ReactionAccepted(ctx, id, fact)
+}
+
 // ReactionAccepted inspects the durable signature without asking the guard
 // to send anything. A different or absent receipt leaves delivery uncertain.
 func (m *Manager) ReactionAccepted(ctx context.Context, id domain.SessionID, selected flow.Fact) bool {

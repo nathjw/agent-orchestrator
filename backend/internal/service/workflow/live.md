@@ -50,7 +50,8 @@ guards against dropping live ownership during a downgrade.
    binds the original `WorkQueueLeadRequestID`. Coordination keeps the saved
    brief and the separate acceptance time. Only the selected lead command
    may dispatch it. Recovery inspects the original acceptance even after a
-   queue revision change. An unknown Terminal send stays under inspection.
+   queue revision change. An undispatched cancelled spawn settles without
+   sending the brief. An unknown Terminal send stays under inspection.
 3. `Host.Start` connects durable SCM capture and scans eligible owners at
    startup and every two seconds, with up to eight roots in flight.
    `Coordinator.Start` binds the run and pins, installs watches and records
@@ -59,6 +60,10 @@ guards against dropping live ownership during a downgrade.
    `Implementation.Admit`, `Execute` and `Inspect` use the same service
    adapters as the [parity tests](implementation.md). Manual controls,
    observation and technical recovery remain with their original services.
+   Recovery checks reaction signatures against the original command subjects.
+   Manual blocks record their command key in `workflow_queue_blocks` before
+   Retry can clear the diagnostic. After restore, the host inspects prior
+   claims before allowing dispatch in the new epoch.
 4. `Implementation.Deliver` verifies the offered occurrence again.
    `Store.DeliverLiveOffer` consumes the signal and changes the item together.
    Intervening change-log writes, even unrelated ones, conservatively force
@@ -67,8 +72,10 @@ guards against dropping live ownership during a downgrade.
    cycle requires lane reacquisition. Both keep the lead and inputs and
    suppress the initial assignment. Cancellation blocks local acceptance
    until queue shutdown and outstanding receipts settle. The configured
-   archive action follows confirmed PR completion. Deleting an archived
-   root removes its journal and pins in the session deletion transaction.
+   archive action follows confirmed PR completion and lane release. While
+   a callback is pending, a completed task still collects delivery evidence.
+   Deleting an archived root removes its journal and pins in the session
+   deletion transaction.
 5. For increment 06, extend catalogue resolution and host authorisation
    before compilation. Preserve the graph's callable node contract. At
    `Host.receiver` bind the matching approved `Panel` for the callable

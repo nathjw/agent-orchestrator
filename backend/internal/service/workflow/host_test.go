@@ -192,9 +192,15 @@ type liveQueue struct {
 	generation int64
 }
 
-// loseReceipt stops after coordination accepted task.lead, before the journal
-// observed the result. Restart with the same store and a new item revision.
-func newLiveQueue(t *testing.T, merge, loseReceipt bool) liveQueue {
+type launchInterruption int
+
+const (
+	uninterrupted launchInterruption = iota
+	beforeDispatch
+	afterAcceptance
+)
+
+func newLiveQueue(t *testing.T, merge bool, interrupt launchInterruption) liveQueue {
 	t.Helper()
 	h := fixture(t, implementation, false)
 	caller := h.id.Root
@@ -256,8 +262,7 @@ func newLiveQueue(t *testing.T, merge, loseReceipt bool) liveQueue {
 	}
 	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
 	must(t, err)
-	if loseReceipt {
-		// Exit after the receiver commits acceptance, before the engine saves its receipt.
+	if interrupt != uninterrupted {
 		a, err := host.receiver(h.ctx, o)
 		must(t, err)
 		task, _, err := h.Store.GetTaskWorkflow(h.ctx, rec.ID)
@@ -265,14 +270,19 @@ func newLiveQueue(t *testing.T, merge, loseReceipt bool) liveQueue {
 		must(t, h.Start(h.ctx, Launch{Live: true, Run: h.id, Epoch: task.Epoch, Policy: 1, Plan: a.Plan, Item: item.ID, Generation: q.Generation, ItemRevision: item.Revision, Inputs: flow.Record{"prompt": o.Brief, "files": []any{}}, Context: flow.Record{"assign": true}}))
 		a.Run = h.id
 		c := h.claim("task.lead")
-		if result := a.Execute(h.ctx, c); result.Failure != "" || result.Unknown || lead.sends != 1 {
-			t.Fatal(result, lead.sends)
+		if interrupt == afterAcceptance {
+			if result := a.Execute(h.ctx, c); result.Failure != "" || result.Unknown || lead.sends != 1 {
+				t.Fatal(result, lead.sends)
+			}
 		}
 		h.restart()
 		lead.Store = h.Store
 		svc = coordination.New(coordination.Deps{Store: lead, Messenger: lead, InputGate: lead})
 		host = liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
 		host.Merge.Runtime.Coordination = svc
+		if interrupt == beforeDispatch {
+			return liveQueue{h, host, sessions, lead, item, q.Generation}
+		}
 		queue = workqueue.New(workqueue.Deps{Store: h.Store, Runtime: host.Merge.Runtime, Now: func() time.Time { return h.now }})
 		for _, phase := range []string{"paused", "running"} {
 			item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
@@ -297,7 +307,7 @@ func newLiveQueue(t *testing.T, merge, loseReceipt bool) liveQueue {
 }
 
 func TestLiveImplementationQueueReceiptRecovery(t *testing.T) {
-	fixture := newLiveQueue(t, false, true)
+	fixture := newLiveQueue(t, false, afterAcceptance)
 	h, host, lead := fixture.h, fixture.host, fixture.lead
 	h.now = h.now.Add(lease + time.Second)
 	for range 3 {
@@ -310,9 +320,10 @@ func TestLiveImplementationQueueReceiptRecovery(t *testing.T) {
 
 // This mirrors the workqueue cancellation test with a real workflow owner.
 func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
-	for _, scenario := range []string{"settled", "in-flight", "correction"} {
+	for _, scenario := range []string{"settled", "in-flight", "correction", "before dispatch", "uncertain dispatch"} {
 		t.Run(scenario, func(t *testing.T) {
-			fixture := newLiveQueue(t, false, scenario == "in-flight")
+			interrupt := map[string]launchInterruption{"in-flight": afterAcceptance, "before dispatch": beforeDispatch, "uncertain dispatch": beforeDispatch}[scenario]
+			fixture := newLiveQueue(t, false, interrupt)
 			h, host, lead, item := fixture.h, fixture.host, fixture.lead, fixture.item
 			var err error
 			if scenario == "correction" {
@@ -334,6 +345,13 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 				c := h.claim("ao.sendCI")
 				if result := a.Execute(h.ctx, c); result.Failure != "" || result.Unknown {
 					t.Fatal(result)
+				}
+			}
+			if scenario == "uncertain dispatch" {
+				ok, err := h.Store.BeginCoordinationDispatch(h.ctx, domain.WorkQueueLeadRequestID(item.ID), domain.SessionModeChat, "", h.now)
+				must(t, err)
+				if !ok {
+					t.Fatal("dispatch did not start")
 				}
 			}
 			item.CancelRequested = true
@@ -361,6 +379,12 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 					must(t, host.advance(h.ctx, o))
 				}
 			}
+			if scenario == "uncertain dispatch" {
+				if !errors.Is(h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, "accept"), domain.ErrTaskUnsettled) || lead.sends != 0 {
+					t.Fatal("uncertain cancellation was released or replayed")
+				}
+				return
+			}
 			runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
 			manager := sessionmanager.New(sessionmanager.Deps{Store: h.Store, DataDir: t.TempDir()})
 			if err := manager.ReopenTaskForResume(h.ctx, h.id.Root); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
@@ -374,7 +398,11 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 			}
 			saved, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
 			must(t, err)
-			if saved.Outcome != "cancelled" || lead.sends != 1 {
+			want := 1
+			if interrupt == beforeDispatch {
+				want = 0
+			}
+			if saved.Outcome != "cancelled" || lead.sends != want {
 				t.Fatal("replayed cancelled work")
 			}
 		})
@@ -384,7 +412,7 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 func TestLiveImplementationQueue(t *testing.T) {
 	for _, merge := range []bool{false, true} {
 		t.Run(map[bool]string{true: "auto", false: "manual"}[merge], func(t *testing.T) {
-			fixture := newLiveQueue(t, merge, false)
+			fixture := newLiveQueue(t, merge, uninterrupted)
 			h, host, lead, item, sessions := fixture.h, fixture.host, fixture.lead, fixture.item, fixture.sessions
 			key := domain.WorkQueueLeadRequestID(item.ID)
 			must(t, h.Store.FinishCoordinationWork(h.ctx, key, "completed", "", "", h.now))

@@ -147,7 +147,7 @@ SELECT o.* FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
 LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
  (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
-  SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id AND c.status IN ('claimed','checking','inspection')
+  SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
  )) ORDER BY o.root;
 
 -- name: ReleasedWorkflowCycle :one
@@ -191,3 +191,27 @@ SELECT path,sha FROM workflow_inputs WHERE root=? ORDER BY position;
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT sqlc.arg(run_id),'input/'||path||'/'||sha,path,root,path,1,sha,content
 FROM workflow_inputs WHERE root=sqlc.arg(root);
+
+-- name: PriorWorkflowReceipt :one
+SELECT r.id FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
+JOIN task_workflows t ON t.task_id=r.root AND t.epoch>r.epoch
+WHERE r.root=? AND r.executor='engine' AND r.active=0
+AND c.status IN ('claimed','checking','inspection')
+ORDER BY r.epoch,c.revision LIMIT 1;
+
+-- name: RecordWorkflowQueueBlock :execrows
+INSERT INTO workflow_queue_blocks(effect_key,item,revision)
+SELECT c.effect_key,r.item,r.item_revision FROM workflow_commands c
+JOIN workflow_runs r ON r.id=c.run_id AND r.active=1
+JOIN workflow_owners o ON o.root=r.root AND o.run_id=r.id
+JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+JOIN project_work_queues q ON q.project_id=i.project_id AND q.running=1 AND q.generation=r.generation
+WHERE c.effect_key=? AND c.status='claimed' AND c.superseded=0
+AND i.id=? AND i.revision=? AND i.revision=r.item_revision AND i.phase='running' AND i.cancel_requested=0;
+
+-- name: BlockWorkflowQueueItem :execrows
+UPDATE work_queue_items SET phase='blocked',error=?,revision=revision+1
+WHERE id=? AND revision=? AND state='in_progress' AND phase='running' AND cancel_requested=0;
+
+-- name: WorkflowQueueBlocked :one
+SELECT EXISTS(SELECT 1 FROM workflow_queue_blocks WHERE effect_key=? AND item=? AND revision=?);

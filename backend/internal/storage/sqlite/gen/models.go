@@ -1426,6 +1426,12 @@ type WorkflowPin struct {
 	Content  []byte
 }
 
+type WorkflowQueueBlock struct {
+	EffectKey string
+	Item      string
+	Revision  int64
+}
+
 type WorkflowRun struct {
 	ID           string
 	Root         string

@@ -45,9 +45,15 @@ func TestLiveWorkflowUpgradeKeepsSimulationReceipts(t *testing.T) {
 	forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
  VALUES('run','old',1,'simulation','digest',1,'',0,0,0,'','',X'01')`)
 	forkExec(t, db, `INSERT INTO workflow_signals VALUES('run','key','ready',1,X'02',0,'receipt')`)
+	forkExec(t, db, `INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status)
+ VALUES('cmd','run',1,'path',X'01','hash','',0,'claimed')`)
 	if err := goose.Up(db, "migrations"); err != nil {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_signals s JOIN workflow_owners o USING(run_id) WHERE o.executor='simulation' AND s.receipt='receipt'`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_queue_blocks`, 0)
+	forkExec(t, db, `INSERT INTO workflow_queue_blocks VALUES('cmd','item',1)`)
+	forkExec(t, db, `DELETE FROM workflow_commands WHERE effect_key='cmd'`)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_queue_blocks`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
 }

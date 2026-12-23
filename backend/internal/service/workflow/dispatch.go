@@ -221,8 +221,18 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 		if err != nil {
 			return err
 		}
-		if cmd.RunID != id.ID || r.Root != string(id.Root) || cmd.Status != "inspection" {
+		if cmd.RunID != id.ID || r.Root != string(id.Root) {
 			return ErrStale
+		}
+		if cmd.Status != "inspection" {
+			now := c.now()
+			if (cmd.Status != "checking" && cmd.Status != "claimed") || cmd.Expires > now {
+				return ErrStale
+			}
+			cmd, err = q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: key, Status: cmd.Status, Generation: cmd.Generation, NextStatus: "checking", Expires: now + lease.Milliseconds()})
+			if err != nil {
+				return err
+			}
 		}
 		e, err := request(cmd)
 		if err != nil {

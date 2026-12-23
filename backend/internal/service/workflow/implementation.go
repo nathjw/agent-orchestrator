@@ -249,7 +249,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 		if b.item.ID == "" || a.Merge == nil {
 			return result(e.Key, ErrStale)
 		}
-		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence)
+		err := a.Merge.Runtime.NotifyBoundary(ctx, b.item, b.row.Generation, b.fact.Occurrence, e.Key)
 		if errors.Is(err, workqueue.ErrNoticeNotScheduled) {
 			return refused(err)
 		}
@@ -324,8 +324,11 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 			if w.AcceptedAt != nil {
 				return result(w.ID, nil)
 			}
-			// Only pending proves the bound brief never entered dispatch or
-			// was explicitly deferred. A dispatching send needs a receipt.
+			// A cancelled request can be conclusive only before dispatch.
+			if item != "" && w.Phase == "finished" && w.Outcome == "cancelled" && w.DispatchStartedAt == nil {
+				return Result{Failure: "lead assignment cancelled before dispatch"}
+			}
+			// A pending request never entered dispatch or was explicitly deferred.
 			if w.Phase == "pending" {
 				return Result{NotAccepted: true, Failure: "lead assignment deferred"}
 			}
@@ -362,12 +365,8 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		case "ao.notifySupervisor":
 			return a.inspectSupervisor(ctx, c, run.Item)
 		case "ao.sendCI", "ao.sendConflict", "ao.sendFeedback":
-			state, err := checkpoint(run)
-			if err == nil && a.Lifecycle != nil {
-				fact := state.Facts[c.Effect.Occurrence].Fact
-				if fact.Key() == c.Effect.Occurrence && a.Lifecycle.ReactionAccepted(ctx, c.Root, fact) {
-					return result(c.Effect.Key, nil)
-				}
+			if a.Lifecycle != nil && a.Lifecycle.ReactionCommandAccepted(ctx, c.Root, c.Effect) {
+				return result(c.Effect.Key, nil)
 			}
 			return Result{Unknown: true}
 		default:
@@ -470,6 +469,9 @@ func (a *Implementation) inspectSupervisor(ctx context.Context, c Claim, itemID 
 	for _, sub := range c.Effect.Subjects {
 		if sub.Scope != "item" || sub.Identity != itemID {
 			continue
+		}
+		if blocked, err := db.WorkflowQueueBlocked(ctx, c.Effect.Key, itemID, sub.Version); err == nil && blocked {
+			return result(c.Effect.Key, nil)
 		}
 		item.Revision = sub.Version
 		f := workqueue.AttentionEvidence(item, workqueue.Progress{Boundary: boundary})

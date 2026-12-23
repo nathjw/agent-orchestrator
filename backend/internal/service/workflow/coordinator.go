@@ -42,13 +42,14 @@ type Launch struct {
 // hold or restarting. It cannot change the owner, item or cycle.
 type QueueBinding struct{ Generation, ItemRevision int64 }
 type Observation struct {
-	RefreshQueue *QueueBinding
-	Source       string
-	Facts        []flow.Fact
-	Subjects     []flow.Subject
-	Pins         []Pin
-	Hold, Stop   string
-	NextPolicy   int64
+	completedDelivery bool
+	RefreshQueue      *QueueBinding
+	Source            string
+	Facts             []flow.Fact
+	Subjects          []flow.Subject
+	Pins              []Pin
+	Hold, Stop        string
+	NextPolicy        int64
 }
 type Coordinator struct {
 	// A local reader still owns its result while the adapter is running.
@@ -214,12 +215,12 @@ func (c *Coordinator) Observe(ctx context.Context, id Run, v Version, o Observat
 		if err != nil {
 			return err
 		}
-		if !r.Active || o.RefreshQueue != nil {
+		if !r.Active || o.RefreshQueue != nil || o.completedDelivery {
 			if r.Item == "" || o.Stop != "" || o.Hold != "" {
 				return ErrStale
 			}
-			if !r.Active {
-				if s.Outcome != "success" || len(o.Facts) != 1 || len(o.Pins) != 0 {
+			if !r.Active || o.completedDelivery {
+				if (!r.Active && s.Outcome != "success") || len(o.Facts) != 1 || len(o.Pins) != 0 || o.NextPolicy != 0 {
 					return ErrStale
 				}
 				if err := store.AdmitCompletedDelivery(ctx, q, id.Root); err != nil {

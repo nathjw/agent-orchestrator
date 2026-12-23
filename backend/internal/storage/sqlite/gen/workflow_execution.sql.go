@@ -109,6 +109,25 @@ func (q *Queries) BindWorkflowOwner(ctx context.Context, arg BindWorkflowOwnerPa
 	return result.RowsAffected()
 }
 
+const blockWorkflowQueueItem = `-- name: BlockWorkflowQueueItem :execrows
+UPDATE work_queue_items SET phase='blocked',error=?,revision=revision+1
+WHERE id=? AND revision=? AND state='in_progress' AND phase='running' AND cancel_requested=0
+`
+
+type BlockWorkflowQueueItemParams struct {
+	Error    string
+	ID       string
+	Revision int64
+}
+
+func (q *Queries) BlockWorkflowQueueItem(ctx context.Context, arg BlockWorkflowQueueItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, blockWorkflowQueueItem, arg.Error, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const claimWorkflowCommand = `-- name: ClaimWorkflowCommand :one
 UPDATE workflow_commands SET status=?1,expires=?2,generation=generation+1
 WHERE workflow_commands.effect_key=?3 AND workflow_commands.generation=?4 AND workflow_commands.status=?5
@@ -310,7 +329,7 @@ SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.reque
 LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
  (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
-  SELECT 1 FROM workflow_commands c WHERE c.run_id=r.id AND c.status IN ('claimed','checking','inspection')
+  SELECT 1 FROM workflow_commands c JOIN workflow_runs prior ON prior.id=c.run_id WHERE prior.root=o.root AND prior.executor='engine' AND c.status IN ('claimed','checking','inspection')
  )) ORDER BY o.root
 `
 
@@ -446,6 +465,21 @@ func (q *Queries) PinWorkflowInputs(ctx context.Context, arg PinWorkflowInputsPa
 	return err
 }
 
+const priorWorkflowReceipt = `-- name: PriorWorkflowReceipt :one
+SELECT r.id FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id
+JOIN task_workflows t ON t.task_id=r.root AND t.epoch>r.epoch
+WHERE r.root=? AND r.executor='engine' AND r.active=0
+AND c.status IN ('claimed','checking','inspection')
+ORDER BY r.epoch,c.revision LIMIT 1
+`
+
+func (q *Queries) PriorWorkflowReceipt(ctx context.Context, root string) (string, error) {
+	row := q.db.QueryRowContext(ctx, priorWorkflowReceipt, root)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const provisionWorkflow = `-- name: ProvisionWorkflow :execrows
 UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
 WHERE root=? AND executor='engine' AND provisioned=0 AND run_id=''
@@ -475,6 +509,31 @@ func (q *Queries) QueueWorkflowOwned(ctx context.Context, item string) (bool, er
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const recordWorkflowQueueBlock = `-- name: RecordWorkflowQueueBlock :execrows
+INSERT INTO workflow_queue_blocks(effect_key,item,revision)
+SELECT c.effect_key,r.item,r.item_revision FROM workflow_commands c
+JOIN workflow_runs r ON r.id=c.run_id AND r.active=1
+JOIN workflow_owners o ON o.root=r.root AND o.run_id=r.id
+JOIN work_queue_items i ON i.id=r.item AND i.lead_session_id=r.root AND i.pr_cycle=r.cycle
+JOIN project_work_queues q ON q.project_id=i.project_id AND q.running=1 AND q.generation=r.generation
+WHERE c.effect_key=? AND c.status='claimed' AND c.superseded=0
+AND i.id=? AND i.revision=? AND i.revision=r.item_revision AND i.phase='running' AND i.cancel_requested=0
+`
+
+type RecordWorkflowQueueBlockParams struct {
+	EffectKey string
+	ID        string
+	Revision  int64
+}
+
+func (q *Queries) RecordWorkflowQueueBlock(ctx context.Context, arg RecordWorkflowQueueBlockParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordWorkflowQueueBlock, arg.EffectKey, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const recordWorkflowStep = `-- name: RecordWorkflowStep :exec
@@ -973,6 +1032,23 @@ type WorkflowProblemParams struct {
 func (q *Queries) WorkflowProblem(ctx context.Context, arg WorkflowProblemParams) error {
 	_, err := q.db.ExecContext(ctx, workflowProblem, arg.Problem, arg.Root, arg.RunID)
 	return err
+}
+
+const workflowQueueBlocked = `-- name: WorkflowQueueBlocked :one
+SELECT EXISTS(SELECT 1 FROM workflow_queue_blocks WHERE effect_key=? AND item=? AND revision=?)
+`
+
+type WorkflowQueueBlockedParams struct {
+	EffectKey string
+	Item      string
+	Revision  int64
+}
+
+func (q *Queries) WorkflowQueueBlocked(ctx context.Context, arg WorkflowQueueBlockedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowQueueBlocked, arg.EffectKey, arg.Item, arg.Revision)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const workflowSignals = `-- name: WorkflowSignals :many
