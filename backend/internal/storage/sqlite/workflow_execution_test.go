@@ -51,6 +51,7 @@ func TestLiveWorkflowUpgradeKeepsSimulationReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_signals s JOIN workflow_owners o USING(run_id) WHERE o.executor='simulation' AND s.receipt='receipt'`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_chat_openings`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_queue_blocks`, 0)
 	forkExec(t, db, `INSERT INTO workflow_queue_blocks VALUES('cmd','item',1)`)
 	forkExec(t, db, `DELETE FROM workflow_commands WHERE effect_key='cmd'`)

@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -211,7 +212,7 @@ func TestLiveImplementationDelayedLaneRelease(t *testing.T) {
 }
 
 func TestLiveImplementationReactionRecovery(t *testing.T) {
-	for _, scenario := range []string{"passing checks", "restored epoch"} {
+	for _, scenario := range []string{"passing checks", "new head", "restored epoch"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, s := previewRoot(t, false)
 			sink := &reactionSink{}
@@ -239,7 +240,10 @@ func TestLiveImplementationReactionRecovery(t *testing.T) {
 			old := h.id
 			h.restart()
 			host = liveHost(h, s, sink, &nativeLauncher{})
-			if scenario == "passing checks" {
+			if scenario != "restored epoch" {
+				if scenario == "new head" {
+					pr.HeadSHA = "B"
+				}
 				pr.CI, checks = domain.CIPassing, nil
 				capture()
 				if _, ok := h.view().State.Facts[c.Effect.Occurrence]; ok {
@@ -325,5 +329,78 @@ func TestLiveImplementationManualBlockReceipt(t *testing.T) {
 		if _, ok := domain.WorkQueueAttentionItem(w); ok {
 			t.Fatal("sent supervisor notice")
 		}
+	}
+}
+
+type refusingLead struct {
+	Sessions
+	refusal         error
+	attempts, sends int
+}
+
+func (l *refusingLead) SendWorkflowBrief(context.Context, domain.SessionID, string, string) error {
+	l.attempts++
+	if l.attempts == 1 {
+		return l.refusal
+	}
+	l.sends++
+	return nil
+}
+
+func TestLiveImplementationOpeningRefusal(t *testing.T) {
+	for _, refusal := range []error{sessionmanager.ErrComposerBusy, sessionmanager.ErrAwaitingDecision, context.DeadlineExceeded} {
+		t.Run(refusal.Error(), func(t *testing.T) {
+			h, s := previewRoot(t, true)
+			host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
+			lead := &refusingLead{refusal: refusal}
+			host.Sessions = lead
+			advanceLive(h, host)
+			h.now = h.now.Add(lease + time.Second)
+			for range 3 {
+				advanceLive(h, host)
+			}
+			if refusal == context.DeadlineExceeded {
+				if lead.attempts != 1 || len(h.view().Commands) != 1 {
+					t.Fatal("uncertain send retried or lost")
+				}
+			} else if lead.attempts != 2 || lead.sends != 1 || len(h.view().Commands) != 0 {
+				t.Fatal("refused opening", lead.attempts, lead.sends, len(h.view().Commands))
+			}
+		})
+	}
+}
+
+func TestLiveImplementationInitialQueueHold(t *testing.T) {
+	for name, when := range map[string]launchInterruption{"before tick": beforeTick, "before dispatch": beforeDispatch} {
+		t.Run(name, func(t *testing.T) {
+			f := newLiveQueue(t, false, when)
+			h, host, item := f.h, f.host, f.item
+			runLiveTaskCommand(t, h, domain.TaskHold, "")
+			runLiveTaskCommand(t, h, domain.TaskReleaseHold, "")
+			item, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			if item.RootHoldOperationID == "" {
+				t.Fatal("missing hold evidence")
+			}
+			if item.Phase != "running" {
+				t.Fatal("unexpected phase after hold", item.Phase)
+			}
+			h.now = h.now.Add(lease + time.Second)
+			_, err = h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) { r.Activity.State = domain.ActivityIdle; return true, nil })
+			must(t, err)
+			f.sessions.current.StatusReadiness = "ready"
+			f.sessions.current.KanbanColumn = domain.KanbanReady
+			f.sessions.current.PRs = []domain.PRFacts{{URL: "https://github.com/a/b/pull/1", Number: 1, HeadSHA: "A", CI: domain.CIPassing}}
+			for range 3 {
+				advanceLive(h, host)
+			}
+			saved, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
+			must(t, err)
+			root, _, err := h.Store.GetCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID))
+			must(t, err)
+			if root.Outcome != "interrupted" || root.DispatchStartedAt != nil || saved.Outcome != "completed" || f.lead.sends != 0 || len(h.view().Commands) != 0 || when == beforeTick && h.view().State.Context["assign"] != false {
+				t.Fatal("held brief", root.Outcome, saved.Phase, f.lead.sends, len(h.view().Commands))
+			}
+		})
 	}
 }

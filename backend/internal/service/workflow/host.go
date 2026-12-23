@@ -330,8 +330,18 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 		if err != nil {
 			return err
 		}
+		assign := !monitorOnly && o.Assign && item.PRCycle == 0 && o.RunID == ""
+		if assign && item.RootHoldOperationID != "" {
+			w, found, err := h.Store.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID(item.ID))
+			if err != nil || !found {
+				return errors.Join(ErrStale, err)
+			}
+			if heldBeforeDispatch(item, w) {
+				assign = false
+			}
+		}
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
-			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": !monitorOnly && o.Assign && item.PRCycle == 0 && o.RunID == ""}}
+			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": assign}}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err
 		}

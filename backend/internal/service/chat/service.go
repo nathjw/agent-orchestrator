@@ -3255,6 +3255,10 @@ func (s *Service) relayChatTurn(
 		Purpose: options.Purpose, MessageMetadata: options.MessageMetadata, SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		Origin: domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
 	})
+	if options.WorkflowOpening {
+		msg.WorkflowOpening = true
+		msg.Origin = domain.MessageOriginHuman
+	}
 	msg = s.resolveMessageMetadata(ctx, id, msg)
 	// A relay never wakes a sleeping session inline: it queues and wakes in the
 	// background, as a user's send does. Waking here would hold the caller

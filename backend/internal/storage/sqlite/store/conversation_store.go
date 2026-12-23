@@ -1470,8 +1470,17 @@ func (s *Store) appendUserMessage(
 			return fmt.Errorf("allocate sequence: %w", err)
 		}
 
+		requestedAt := now
+		if msg.WorkflowOpening {
+			// Claim the position with the keyed user row so a restart before
+			// provider dispatch drains the brief ahead of setup-time corrections.
+			requestedAt, err = q.TakeWorkflowChatOpening(ctx, string(session))
+			if err != nil {
+				return err
+			}
+		}
 		if reviewID == "" {
-			if err := q.InsertConversationTurn(ctx, gen.InsertConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {
+			if err := q.InsertConversationTurn(ctx, gen.InsertConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: requestedAt}); err != nil {
 				return fmt.Errorf("insert turn: %w", err)
 			}
 		} else if err := q.InsertReviewConversationTurn(ctx, gen.InsertReviewConversationTurnParams{ID: turnID, ConversationID: conversationID, HandledBySessionID: session, HandledByReviewID: nullableString(reviewID), ControllerGeneration: generation, RetryOfTurnID: nullableString(retryOfTurnID), State: domain.TurnStateQueued, RequestedAt: now}); err != nil {

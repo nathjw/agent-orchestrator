@@ -135,12 +135,16 @@ SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
  (is_terminated=1 OR task_agent_locked=1 OR task_agent_archived=1 OR task_agent_stop_pending=1));
 
 -- name: SelectWorkflow :execrows
-UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,provisioned=?
+UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id='';
 
 -- name: ProvisionWorkflow :execrows
 UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
 WHERE root=? AND executor='engine' AND provisioned=0 AND run_id='';
+
+-- name: ParkQueuedWorkflow :execrows
+UPDATE workflow_owners SET assign=0,provisioned=1
+WHERE root=? AND executor='engine' AND item<>'' AND provisioned=0 AND run_id='';
 
 -- name: LiveWorkflows :many
 SELECT o.* FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
@@ -215,3 +219,17 @@ WHERE id=? AND revision=? AND state='in_progress' AND phase='running' AND cancel
 
 -- name: WorkflowQueueBlocked :one
 SELECT EXISTS(SELECT 1 FROM workflow_queue_blocks WHERE effect_key=? AND item=? AND revision=?);
+
+-- name: ReserveWorkflowChatOpening :execrows
+INSERT INTO workflow_chat_openings(root,epoch,sender,reserved_at)
+SELECT task_id,epoch,sqlc.arg(sender),sqlc.arg(reserved_at) FROM task_workflows WHERE task_id=sqlc.arg(root);
+
+-- name: WorkflowChatOpening :one
+SELECT p.* FROM workflow_chat_openings p
+JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
+WHERE p.root=?;
+
+-- name: TakeWorkflowChatOpening :one
+DELETE FROM workflow_chat_openings
+WHERE root=? AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
+RETURNING reserved_at;

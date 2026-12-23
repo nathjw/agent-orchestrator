@@ -215,3 +215,98 @@ func TestAsyncChatSpawnRealDrainFailureStaysRetryable(t *testing.T) {
 		t.Fatalf("explicit retry sent %+v, want original brief once", retryConversation.sent)
 	}
 }
+
+func TestWorkflowChatOpening(t *testing.T) {
+	for _, followup := range []bool{true, false} {
+		t.Run(map[bool]string{true: "follow-up during provisioning", false: "retry"}[followup], func(t *testing.T) {
+			ctx := t.Context()
+			var provider *archiveChatConversation
+			m, st, chat, _, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
+				if i == 2 {
+					provider = c
+				}
+				return c
+			})
+			close(st.proceed)
+			deferred := deferredBackground(m)
+			cfg := asyncChatSpawnConfig("opening brief")
+			cfg.WorkflowRef = domain.ImplementationWorkflow
+			rec, _, _, err := m.Spawn(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if followup {
+				if _, err := chat.Send(ctx, rec.ID, ports.ChatUserMessage{Origin: domain.MessageOriginHuman, Text: "correction", ClientMessageID: "follow-up"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			(*deferred)[0]()
+			sent := func() []string {
+				provider.mu.Lock()
+				defer provider.mu.Unlock()
+				var out []string
+				for _, msg := range provider.sent {
+					out = append(out, msg.Text)
+				}
+				return out
+			}
+			if len(sent()) != 0 {
+				t.Fatal("provider started before workflow admission", sent())
+			}
+			owner, err := st.WorkflowOwner(ctx, rec.ID)
+			if err != nil || !owner.Assign {
+				t.Fatal("missing opening", err)
+			}
+			for range 2 {
+				if err := m.SendWorkflowBrief(ctx, rec.ID, owner.Brief, "effect-key"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := sent(); len(got) != 1 || got[0] != "opening brief" {
+				t.Fatal("first turn", got)
+			}
+			conv, err := st.ConversationForSession(ctx, rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, found, err := st.ConversationMessageByClientID(ctx, conv.ID, "effect-key")
+			if err != nil || !found || msg.Origin != domain.MessageOriginHuman {
+				t.Fatal("opening attribution", found, msg.Origin, err)
+			}
+			turn, err := st.TurnByID(ctx, msg.TurnID)
+			if err != nil || turn.ProviderTurnID == "" {
+				t.Fatal("unconfirmed turn", err)
+			}
+			event := ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted}
+			if !followup {
+				event.TurnState = domain.TurnStateFailed
+				event.Err = errors.New("You've hit your session limit")
+				event.UsageLimitResetsAt = time.Now().Add(time.Hour)
+			}
+			provider.events <- event
+			if followup {
+				awaitArchiveChat(t, func() bool { return len(sent()) >= 2 })
+				if err := chat.DrainQueued(ctx, rec.ID); err != nil {
+					t.Fatal(err)
+				}
+				if got := sent(); len(got) != 2 || got[1] != "correction" {
+					t.Fatal("provider turn order", got)
+				}
+				return
+			}
+			awaitArchiveChat(t, func() bool {
+				v, err := st.TurnByID(ctx, turn.ID)
+				return err == nil && v.State == domain.TurnStateFailed
+			})
+			if err := chat.SetTurnAutoResume(ctx, rec.ID, turn.ID, true); err != nil {
+				t.Fatal("usage limit retry", err)
+			}
+			if _, err := chat.RetryTurn(ctx, rec.ID, turn.ID); err != nil {
+				t.Fatal("manual retry", err)
+			}
+			if got := sent(); len(got) != 2 || got[1] != "opening brief" {
+				t.Fatal("retry", got)
+			}
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -777,16 +778,26 @@ func (l *breachChatLauncher) StartChat(ctx context.Context, cfg ChatStart) (Chat
 	return l.integrationChatLauncher.StartChat(ctx, cfg)
 }
 
+type trackedQueueAgent struct{ fakeAgent }
+
+func (trackedQueueAgent) EmitsCoordinationTurns() bool { return true }
+
 func TestGroupBudgetDuringQueuedProvisioning(t *testing.T) {
 	for _, stage := range []string{"admission", "driver start"} {
-		t.Run("chat "+stage, func(t *testing.T) { checkQueuedProvisioningBreach(t, domain.SessionModeChat, stage) })
+		t.Run("chat "+stage, func(t *testing.T) { checkQueuedProvisioningBreach(t, domain.SessionModeChat, stage, "") })
 	}
 	for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
-		t.Run(string(mode), func(t *testing.T) { checkQueuedProvisioningBreach(t, mode, "workspace") })
+		t.Run(string(mode), func(t *testing.T) { checkQueuedProvisioningBreach(t, mode, "workspace", "") })
 	}
 }
 
-func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage string) {
+// ResumedWorkflowLead lets the external integration test continue the
+// provisioning fixture through the host without an import cycle.
+func ResumedWorkflowLead(t *testing.T, mode domain.SessionMode) (*sqlite.Store, domain.SessionRecord) {
+	return checkQueuedProvisioningBreach(t, mode, "workspace", domain.ImplementationWorkflow)
+}
+
+func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage, workflowRef string) (*sqlite.Store, domain.SessionRecord) {
 	ctx := t.Context()
 	var duringStart func()
 	var unpublished *archiveChatConversation
@@ -827,7 +838,7 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage 
 	check(st.EnsureWorkQueue(ctx, "mer", "one", now))
 	_, err = st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
 		ID: "queued", CreationHash: "hash", ProjectID: "mer", LaneID: "one", Prompt: "Start", TaskGroupChange: &ref,
-		Settings: domain.WorkQueueSettings{Mode: mode, Lead: domain.RoleOverride{
+		Settings: domain.WorkQueueSettings{WorkflowRef: workflowRef, Mode: mode, Lead: domain.RoleOverride{
 			Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "fixture", Permissions: domain.PermissionModeAuto},
 		}}, CreatedAt: now,
 	})
@@ -863,6 +874,13 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage 
 	m.workspace = ws
 	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: mode,
 		ClientRequestID: "work:queue-lead-queued", ClientRequestHash: "same", TaskGroup: &domain.TaskGroupLaunch{Group: ref, SavedAssignment: true}}
+	if workflowRef != "" {
+		m.agents = singleAgent{agent: trackedQueueAgent{}}
+		item, _, err := st.GetWorkQueueItem(ctx, "queued")
+		check(err)
+		cfg.WorkflowRef = workflowRef
+		cfg.WorkflowLaunch = domain.WorkflowLaunch{Item: item.ID, RequestID: domain.WorkQueueLeadRequestID(item.ID), Snapshot: item.Settings.WorkflowSnapshot, Brief: "Start"}
+	}
 	_, _, _, err = m.Spawn(ctx, cfg)
 	if !errors.Is(err, domain.ErrTaskCostLimitReached) {
 		t.Fatalf("spawn: %v", err)
@@ -932,14 +950,35 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage 
 	if err != nil || !ok || work.Phase != "finished" || work.Outcome != "interrupted" || work.TargetSessionID != lead.ID {
 		t.Fatal("deferred input was not cancelled", work.Phase, work.Outcome, err)
 	}
+	if workflowRef != "" {
+		owners, err := st.LiveWorkflows(ctx)
+		check(err)
+		if len(owners) != 1 || owners[0].Root != string(lead.ID) || owners[0].Assign || owners[0].Item != item.ID || owners[0].Brief != "Start" {
+			t.Fatal("resumed lead is not monitoring-only", len(owners))
+		}
+	}
 	if mode == domain.SessionModeChat {
 		if len(launched) != 1 || !chat.HasLiveChatController(lead.ID) {
 			t.Fatal("expected one live Chat controller")
 		}
 		launched[0].mu.Lock()
-		defer launched[0].mu.Unlock()
-		if len(launched[0].sent) != 0 {
+		n := len(launched[0].sent)
+		launched[0].mu.Unlock()
+		if n != 0 {
 			t.Fatal("interrupted input replayed")
 		}
+		if workflowRef != "" {
+			turn, err := chat.Send(ctx, lead.ID, ports.ChatUserMessage{Origin: domain.MessageOriginHuman, Text: "finish resumed work"})
+			check(err)
+			launched[0].events <- ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID}
+			launched[0].events <- ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted}
+			conv, err := st.ConversationForSession(ctx, lead.ID)
+			check(err)
+			require.Eventually(t, func() bool {
+				settled, err := st.LatestVisibleUserTurnSettled(ctx, conv.ID, lead.ID)
+				return err == nil && settled
+			}, 3*time.Second, time.Millisecond)
+		}
 	}
+	return st.Store, same
 }

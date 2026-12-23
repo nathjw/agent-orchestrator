@@ -1295,13 +1295,15 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if err := m.preflightMemoryTransport(ctx, cfg, project.Config, agentConfig); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
-	if cfg.CoordinationRequestID != "" && mode == domain.SessionModeTUI {
+	if (cfg.CoordinationRequestID != "" || cfg.WorkflowLaunch.RequestID != "") && mode == domain.SessionModeTUI {
 		agent, _ := m.agents.Agent(cfg.Harness)
 		signaler, ok := agent.(ports.CoordinationTurnSignaler)
 		if !ok || !signaler.EmitsCoordinationTurns() {
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: deterministic Terminal completion is unavailable for %s; use Chat or --notify none", cfg.Harness)
 		}
-		cfg.Prompt = cfg.CoordinationPrompt
+		if cfg.CoordinationRequestID != "" {
+			cfg.Prompt = cfg.CoordinationPrompt
+		}
 	}
 
 	// Adapters whose model picker is an agent-owned mode list (e.g. Amp) keep
@@ -1342,12 +1344,15 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			cfg.WorkflowLaunch.Files = append(cfg.WorkflowLaunch.Files, domain.WorkflowInput{Path: attachmentsDir + "/" + spawnAttachmentName(i, file), Content: file.Data})
 		}
 		var brief string
-		hasFiles := len(initialAttachmentRefs) > 0
+		assign := cfg.Fork == nil && (strings.TrimSpace(cfg.Prompt) != "" || cfg.IssueID != "" || len(initialAttachmentRefs) > 0)
+		if assign && mode == domain.SessionModeChat && cfg.WorkflowLaunch.RequestID == "" {
+			cfg.WorkflowLaunch.ReserveChatOpening = true
+			cfg.WorkflowLaunch.Sender = cfg.ParentSessionID
+		}
 		deferInput = &brief
 		// All three launch paths use the same commit point. A replayable
 		// client request must already have its durable first-turn decision.
 		commitLaunch = func(ctx context.Context, id domain.SessionID) error {
-			assign := cfg.Fork == nil && (strings.TrimSpace(cfg.Prompt) != "" || cfg.IssueID != "" || hasFiles)
 			if cfg.WorkflowLaunch.RequestID != "" {
 				brief = cfg.WorkflowLaunch.Brief
 				assign = true
@@ -5575,6 +5580,33 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 
 type semanticDeliveryStore interface {
 	SemanticDeliveryAccepted(ctx context.Context, id domain.SessionID, runtimeLaunchID, deliveryID string) (bool, error)
+}
+
+// SendWorkflowBrief is only used for the workflow's admitted direct lead.
+// Tracked launches retain coordination's own attribution and receipt ID.
+func (m *Manager) SendWorkflowBrief(ctx context.Context, id domain.SessionID, brief, key string) error {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return m.SendSemantic(ctx, id, brief, key)
+	}
+	openings, ok := m.store.(interface {
+		WorkflowChatOpening(context.Context, domain.SessionID) (domain.SessionID, bool, error)
+	})
+	if !ok {
+		return domain.ErrTaskChanged
+	}
+	sender, _, err := openings.WorkflowChatOpening(ctx, id)
+	if err != nil {
+		return err
+	}
+	metadata := m.initialMessageMetadata(ctx, ports.SpawnConfig{ParentSessionID: sender}, rec)
+	return m.SendSemanticWithOptions(ctx, id, brief, key, ports.MessageDeliveryOptions{WorkflowOpening: true, MessageMetadata: metadata, SenderSessionID: string(sender)})
 }
 
 // SendSemantic delivers an internal message and returns only after the target

@@ -175,6 +175,8 @@ const ImplementationWorkflow = "ao.implementation@1"
 // WorkflowLaunch is daemon-only. The public request selects a revision,
 // never a graph, queue binding or assignment flag.
 type WorkflowLaunch struct {
+	ReserveChatOpening                      bool
+	Sender                                  SessionID
 	Files                                   []WorkflowInput
 	Snapshot, Graph, Item, Brief, RequestID string
 }

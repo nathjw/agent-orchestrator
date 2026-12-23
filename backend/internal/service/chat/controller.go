@@ -1574,6 +1574,20 @@ func (c *Controller) Capabilities() ports.ChatCapabilities {
 	return c.conv.Capabilities()
 }
 
+func (c *Controller) workflowOpeningPending(ctx context.Context) (bool, error) {
+	if c.reviewID != "" {
+		return false, nil
+	}
+	openings, ok := c.store.(interface {
+		WorkflowChatOpening(context.Context, domain.SessionID) (domain.SessionID, bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	_, pending, err := openings.WorkflowChatOpening(ctx, c.sessionID)
+	return pending, err
+}
+
 // Send records a message and dispatches it, or queues it if the agent is busy.
 //
 // The durable record is written first: if the provider call then fails, the user
@@ -1631,8 +1645,13 @@ func (c *Controller) sendLocked(
 
 	now := c.now()
 	turnID := c.newID()
+	pending, err := c.workflowOpeningPending(ctx)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	opening := pending && msg.WorkflowOpening
 	queuedAhead := false
-	if queueWhenBusy && !c.busy() {
+	if !pending && queueWhenBusy && !c.busy() {
 		if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
 			queuedAhead = true
 		} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
@@ -1643,7 +1662,7 @@ func (c *Controller) sendLocked(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	shouldQueue := pauseHeld || queueWhenBusy && (c.busy() || queuedAhead)
+	shouldQueue := pending && !opening || pauseHeld || queueWhenBusy && (c.busy() || queuedAhead)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)
@@ -1667,6 +1686,7 @@ func (c *Controller) sendLocked(
 		deliveryContent = string(encoded)
 	}
 	record := domain.ConversationMessage{
+		WorkflowOpening:     opening,
 		ID:                  c.newID(),
 		Text:                msg.Text,
 		Origin:              normalizeOrigin(msg.Origin),
@@ -2383,6 +2403,10 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	}
 	if !allowDispatch {
 		return nil
+	}
+
+	if pending, err := c.workflowOpeningPending(ctx); err != nil || pending {
+		return err
 	}
 
 	take := limit

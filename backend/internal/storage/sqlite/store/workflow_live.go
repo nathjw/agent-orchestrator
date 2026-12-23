@@ -68,16 +68,41 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 			return err
 		}
 	}
-	n, err := q.SelectWorkflow(ctx, gen.SelectWorkflowParams{WorkflowRef: rec.WorkflowRef, Snapshot: l.Snapshot, Item: l.Item, RequestID: l.RequestID, Root: string(rec.ID), Provisioned: attach})
+	if !attach && l.ReserveChatOpening {
+		n, err := q.ReserveWorkflowChatOpening(ctx, gen.ReserveWorkflowChatOpeningParams{Root: string(rec.ID), Sender: string(l.Sender), ReservedAt: rec.CreatedAt})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return domain.ErrTaskChanged
+		}
+	}
+	n, err := q.SelectWorkflow(ctx, gen.SelectWorkflowParams{WorkflowRef: rec.WorkflowRef, Snapshot: l.Snapshot, Item: l.Item, RequestID: l.RequestID, Brief: l.Brief, Root: string(rec.ID), Provisioned: attach})
 	if err == nil && n != 1 {
 		return domain.ErrTaskChanged
 	}
 	return err
 }
 
+// WorkflowChatOpening returns the pending first position for this epoch.
+// No reservation is created on restore, fork or an empty interactive start.
+func (s *Store) WorkflowChatOpening(ctx context.Context, id domain.SessionID) (domain.SessionID, bool, error) {
+	opening, err := s.qr.WorkflowChatOpening(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return domain.SessionID(opening.Sender), err == nil, err
+}
+
 func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
 	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
-		n, err := q.ProvisionWorkflow(ctx, gen.ProvisionWorkflowParams{Root: string(id), Brief: brief, Assign: assign && strings.TrimSpace(brief) != ""})
+		assign = assign && strings.TrimSpace(brief) != ""
+		if !assign {
+			if _, err := q.TakeWorkflowChatOpening(ctx, string(id)); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		n, err := q.ProvisionWorkflow(ctx, gen.ProvisionWorkflowParams{Root: string(id), Brief: brief, Assign: assign})
 		if err != nil {
 			return err
 		}

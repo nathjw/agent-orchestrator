@@ -1365,6 +1365,13 @@ type WorkQueueUnretiredFailedInput struct {
 	RequestID string
 }
 
+type WorkflowChatOpening struct {
+	Root       string
+	Epoch      int64
+	Sender     string
+	ReservedAt time.Time
+}
+
 type WorkflowCommand struct {
 	EffectKey   string
 	RunID       string

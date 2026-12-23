@@ -328,6 +328,15 @@ func (s *workflowStore) CommitClientRequestSession(context.Context, domain.Sessi
 	return errors.New("workflow launch became replayable separately from provisioning")
 }
 
+func TestWorkflowTrackedTerminalRequiresCompletionSignal(t *testing.T) {
+	m, st, _ := newChatManager(&recordingLauncher{})
+	m.store = &workflowStore{fakeStore: st}
+	_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI, WorkflowRef: domain.ImplementationWorkflow, WorkflowLaunch: domain.WorkflowLaunch{RequestID: "tracked", Brief: "brief"}})
+	if err == nil || !strings.Contains(err.Error(), "deterministic Terminal completion is unavailable") || len(st.sessions) != 0 {
+		t.Fatalf("tracked terminal provisioned or wrong error: %v, %d sessions", err, len(st.sessions))
+	}
+}
+
 func TestWorkflowChatSpawnDefersFirstTurn(t *testing.T) {
 	for _, prompt := range []string{"", "saved direct brief"} {
 		launcher := &recordingLauncher{}

@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -410,6 +411,19 @@ func (q *Queries) OpenWorkflowCommands(ctx context.Context, runID string) ([]Wor
 	return items, nil
 }
 
+const parkQueuedWorkflow = `-- name: ParkQueuedWorkflow :execrows
+UPDATE workflow_owners SET assign=0,provisioned=1
+WHERE root=? AND executor='engine' AND item<>'' AND provisioned=0 AND run_id=''
+`
+
+func (q *Queries) ParkQueuedWorkflow(ctx context.Context, root string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, parkQueuedWorkflow, root)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const pinWorkflowArtifact = `-- name: PinWorkflowArtifact :execrows
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT ?1,?2,a.id,a.session_id,a.path,v.version,v.sha256,CAST(?3 AS BLOB)
@@ -613,6 +627,25 @@ func (q *Queries) ReleasedWorkflowCycle(ctx context.Context, arg ReleasedWorkflo
 	return exists, err
 }
 
+const reserveWorkflowChatOpening = `-- name: ReserveWorkflowChatOpening :execrows
+INSERT INTO workflow_chat_openings(root,epoch,sender,reserved_at)
+SELECT task_id,epoch,?1,?2 FROM task_workflows WHERE task_id=?3
+`
+
+type ReserveWorkflowChatOpeningParams struct {
+	Sender     string
+	ReservedAt time.Time
+	Root       string
+}
+
+func (q *Queries) ReserveWorkflowChatOpening(ctx context.Context, arg ReserveWorkflowChatOpeningParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reserveWorkflowChatOpening, arg.Sender, arg.ReservedAt, arg.Root)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const reserveWorkflowCommand = `-- name: ReserveWorkflowCommand :exec
 INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status)
 VALUES(?,?,?,?,?,?,?,?,?)
@@ -718,7 +751,7 @@ func (q *Queries) SaveWorkflowSnapshot(ctx context.Context, arg SaveWorkflowSnap
 }
 
 const selectWorkflow = `-- name: SelectWorkflow :execrows
-UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,provisioned=?
+UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id=''
 `
 
@@ -727,6 +760,7 @@ type SelectWorkflowParams struct {
 	Snapshot    string
 	Item        string
 	RequestID   string
+	Brief       string
 	Provisioned bool
 	Root        string
 }
@@ -737,6 +771,7 @@ func (q *Queries) SelectWorkflow(ctx context.Context, arg SelectWorkflowParams) 
 		arg.Snapshot,
 		arg.Item,
 		arg.RequestID,
+		arg.Brief,
 		arg.Provisioned,
 		arg.Root,
 	)
@@ -788,6 +823,37 @@ func (q *Queries) SettleWorkflowCommand(ctx context.Context, arg SettleWorkflowC
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const takeWorkflowChatOpening = `-- name: TakeWorkflowChatOpening :one
+DELETE FROM workflow_chat_openings
+WHERE root=? AND epoch=(SELECT epoch FROM task_workflows WHERE task_id=workflow_chat_openings.root)
+RETURNING reserved_at
+`
+
+func (q *Queries) TakeWorkflowChatOpening(ctx context.Context, root string) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, takeWorkflowChatOpening, root)
+	var reserved_at time.Time
+	err := row.Scan(&reserved_at)
+	return reserved_at, err
+}
+
+const workflowChatOpening = `-- name: WorkflowChatOpening :one
+SELECT p.root, p.epoch, p.sender, p.reserved_at FROM workflow_chat_openings p
+JOIN task_workflows t ON t.task_id=p.root AND t.epoch=p.epoch
+WHERE p.root=?
+`
+
+func (q *Queries) WorkflowChatOpening(ctx context.Context, root string) (WorkflowChatOpening, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatOpening, root)
+	var i WorkflowChatOpening
+	err := row.Scan(
+		&i.Root,
+		&i.Epoch,
+		&i.Sender,
+		&i.ReservedAt,
+	)
+	return i, err
 }
 
 const workflowCommand = `-- name: WorkflowCommand :one

@@ -46,12 +46,17 @@ guards against dropping live ownership during a downgrade.
    prepared task promotion. `Manager.spawn` defers the composed input.
    `Store.ProvisionWorkflow` commits the brief and trusted assignment choice
    in the same transaction that makes the launch replayable.
-   Chat startup must finish before the host can dispatch. Queue provisioning
+   Direct Chat reserves the opening queue position during provisioning.
+   The admitted brief consumes it with the effect key and human turn origin
+   so Retry and usage-limit recovery remain available. Queue provisioning
    binds the original `WorkQueueLeadRequestID`. Coordination keeps the saved
    brief and the separate acceptance time. Only the selected lead command
    may dispatch it. Recovery inspects the original acceptance even after a
    queue revision change. An undispatched cancelled spawn settles without
-   sending the brief. An unknown Terminal send stays under inspection.
+   sending the brief. A held, undispatched request or a lead parked during
+   a group budget stop resumes monitoring without replaying the assignment.
+   Terminal composer and decision refusals permit a fresh attempt. An
+   uncertain Terminal write stays under inspection.
 3. `Host.Start` connects durable SCM capture and scans eligible owners at
    startup and every two seconds, with up to eight roots in flight.
    `Coordinator.Start` binds the run and pins, installs watches and records
@@ -60,7 +65,8 @@ guards against dropping live ownership during a downgrade.
    `Implementation.Admit`, `Execute` and `Inspect` use the same service
    adapters as the [parity tests](implementation.md). Manual controls,
    observation and technical recovery remain with their original services.
-   Recovery checks reaction signatures against the original command subjects.
+   Reaction receipts bind the owner, original head and fact key so recovery
+   can inspect delivery after a newer head replaces the current PR facts.
    Manual blocks record their command key in `workflow_queue_blocks` before
    Retry can clear the diagnostic. After restore, the host inspects prior
    claims before allowing dispatch in the new epoch.

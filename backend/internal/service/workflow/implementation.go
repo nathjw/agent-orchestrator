@@ -24,7 +24,7 @@ import (
 // Sessions is implemented by session_manager.Manager. Provisioning happens
 // outside this receiver. A workspace receipt cannot settle task.lead.
 type Sessions interface {
-	SendSemantic(context.Context, domain.SessionID, string, string) error
+	SendWorkflowBrief(context.Context, domain.SessionID, string, string) error
 	ApplyTaskCommand(context.Context, taskworkflow.Request) (domain.TaskWorkflow, error)
 	ResumeTaskOperation(context.Context, string) (domain.TaskWorkflow, error)
 }
@@ -304,7 +304,17 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 	if plan, ok := c.Effect.Inputs["plan"].(flow.Ref); ok {
 		brief += "\n\nApproved plan: " + plan.ID
 	}
-	return result(key, a.Sessions.SendSemantic(ctx, c.Root, brief, key))
+	err = a.Sessions.SendWorkflowBrief(ctx, c.Root, brief, key)
+	if errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
+		return refused(err)
+	}
+	return result(key, err)
+}
+
+// A hold can interrupt the initial request before the first host tick,
+// or between reservation and dispatch. Neither permits replay on resume.
+func heldBeforeDispatch(item domain.WorkQueueItem, w domain.CoordinationWork) bool {
+	return item.RootHoldOperationID != "" && w.ID == domain.WorkQueueLeadRequestID(item.ID) && w.Operation == "spawn" && w.TargetSessionID == item.LeadSessionID && w.Phase == "finished" && w.Outcome == "interrupted" && w.DispatchStartedAt == nil && w.AcceptedAt == nil
 }
 
 func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item string) Result {
@@ -323,6 +333,12 @@ func (a *Implementation) inspectAssignment(ctx context.Context, c Claim, item st
 		if err == nil && ok && w.Operation == "spawn" && w.TargetSessionID == c.Root {
 			if w.AcceptedAt != nil {
 				return result(w.ID, nil)
+			}
+			if item != "" && w.Outcome == "interrupted" {
+				saved, found, err := db.GetWorkQueueItem(ctx, item)
+				if err == nil && found && heldBeforeDispatch(saved, w) {
+					return result(saved.RootHoldOperationID, nil)
+				}
 			}
 			// A cancelled request can be conclusive only before dispatch.
 			if item != "" && w.Phase == "finished" && w.Outcome == "cancelled" && w.DispatchStartedAt == nil {

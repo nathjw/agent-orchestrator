@@ -651,6 +651,12 @@ func (c *Controller) SteerOrSend(
 		return SteerOrSendResult{}, ErrSteerDeliveryUncertain
 	}
 
+	if pending, err := c.workflowOpeningPending(ctx); err != nil {
+		return SteerOrSendResult{}, err
+	} else if pending {
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+		return SteerOrSendResult{Turn: turn}, err
+	}
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {
 		steered, err := c.steerLocked(ctx, msg)
 		if err == nil {

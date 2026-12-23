@@ -473,6 +473,7 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	WorkflowOpening bool `json:"-"`
 	Purpose         domain.MessagePurpose
 	MessageMetadata *domain.MessageMetadata
 	// InteractionAt preserves initial acceptance across transition outbox replay.
@@ -515,6 +516,7 @@ type ChatUserMessage struct {
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
+	WorkflowOpening bool // Only the admitted direct task.lead command.
 	Purpose         domain.MessagePurpose
 	MessageMetadata *domain.MessageMetadata
 	InteractionAt   time.Time

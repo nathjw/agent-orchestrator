@@ -93,6 +93,17 @@ func (s *Store) ParkQueuedLead(ctx context.Context, id domain.SessionID, request
 		if err := updateSessionRow(ctx, q, rec); err != nil {
 			return err
 		}
+		// A group stop consumes the never-started assignment. Keep its
+		// workspace and monitor future work only after explicit resume.
+		if rec.WorkflowRef != "" {
+			n, err := q.ParkQueuedWorkflow(ctx, string(id))
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return domain.ErrSessionChanged
+			}
+		}
 		n, err := q.CommitClientRequestSession(ctx, id)
 		if err == nil && n != 1 {
 			return domain.ErrSessionChanged

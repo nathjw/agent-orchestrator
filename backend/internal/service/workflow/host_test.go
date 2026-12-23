@@ -196,6 +196,7 @@ type launchInterruption int
 
 const (
 	uninterrupted launchInterruption = iota
+	beforeTick
 	beforeDispatch
 	afterAcceptance
 )
@@ -262,6 +263,9 @@ func newLiveQueue(t *testing.T, merge bool, interrupt launchInterruption) liveQu
 	}
 	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
 	must(t, err)
+	if interrupt == beforeTick {
+		return liveQueue{h, host, sessions, lead, item, q.Generation}
+	}
 	if interrupt != uninterrupted {
 		a, err := host.receiver(h.ctx, o)
 		must(t, err)
