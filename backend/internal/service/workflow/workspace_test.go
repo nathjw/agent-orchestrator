@@ -569,6 +569,29 @@ func TestWorkflowDesignPanel(t *testing.T) {
 		advanceLive(h, host)
 	}
 	require.Empty(t, lead.inputs)
+	// Only the specification reviewer gets the approved previous output.
+	// Only the context reviewer gets the original attachment.
+	v := h.view()
+	spec, ok := v.State.Pending[v.Commands[0].Path].Inputs["candidate"].(flow.Ref)
+	require.True(t, ok)
+	inputs, err := h.Store.WorkflowInputs(h.ctx, rec.ID)
+	must(t, err)
+	attachment, ok := inputs[0].(flow.Ref)
+	require.True(t, ok)
+	var readChecks atomic.Int32
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+		for _, ref := range []string{attachment.ID, spec.ID} {
+			got, err := h.AgentArtifact(ctx, id, ref, 0)
+			if value, assigned := data.Files[ref]; assigned {
+				assert.NoError(t, err)
+				assert.Equal(t, value, string(got))
+			} else {
+				assert.ErrorContains(t, err, "not assigned")
+				assert.Nil(t, got)
+			}
+			readChecks.Add(1)
+		}
+	}
 	must(t, h.Decide(h.ctx, h.id, h.gate("approve")))
 	advanceLive(h, host)
 	require.Len(t, lead.inputs, 1)
@@ -615,6 +638,7 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	require.Equal(t, "42", runs[0].GithubReviewID)
 	require.Equal(t, pr.HeadSHA, runs[0].TargetSHA)
 	require.Equal(t, pr.BaseSHA, runs[0].WorkflowBaseSHA)
+	require.Equal(t, int32(8), readChecks.Load())
 	require.Len(t, seen, 7)
 	for i, role := range roles {
 		require.Equal(t, domain.AgentHarness(harnesses[i]), seen[role])

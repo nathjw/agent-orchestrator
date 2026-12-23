@@ -96,3 +96,29 @@ func (c *SessionsController) workflowAgent(w http.ResponseWriter, r *http.Reques
 	data, err := c.Workflows.AgentIO(r.Context(), sessionID(r), in.Result)
 	c.workflowControl(w, r, WorkflowAgentResponse{Inputs: data, Accepted: in.Result != nil && err == nil}, err)
 }
+
+// WorkflowAgentArtifactRequest identifies a byte offset in a bound Artifact ID.
+type WorkflowAgentArtifactRequest struct {
+	Ref    string `json:"ref"`
+	Offset int    `json:"offset" minimum:"0"`
+}
+
+func (c *SessionsController) workflowAgentArtifact(w http.ResponseWriter, r *http.Request) {
+	if c.Workflows == nil || !caller.HasAgentScope(r.Context()) {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_AGENT", "Use the assigned task agent CLI", nil)
+		return
+	}
+	var in WorkflowAgentArtifactRequest
+	if err := decodeJSONStrict(r, &in); err != nil || in.Ref == "" || in.Offset < 0 {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_ARTIFACT", "Expected an assigned artifact ID and nonnegative offset", nil)
+		return
+	}
+	chunk, err := c.Workflows.AgentArtifact(r.Context(), sessionID(r), in.Ref, in.Offset)
+	if err != nil {
+		c.workflowControl(w, r, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(chunk)
+}

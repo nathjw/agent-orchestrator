@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -132,6 +133,17 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	}
 	testReaders(t, respond)
 	h.Agents.(*controlledAgents).correctSubmission = respond
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+		if data.Inputs["reports"] != nil {
+			// The writer only gets the citation nested in reports[].risks[].
+			for ref := range data.Files {
+				got, err := h.AgentArtifact(ctx, id, ref, 0)
+				if err != nil || string(got) != "source" {
+					t.Errorf("nested citation read failed: %v", err)
+				}
+			}
+		}
+	}
 	const ref = "team.assessments@1"
 	for _, id := range []string{"team.architecture@1", ref} {
 		preview, err := h.Store.EditWorkflow(h.ctx, "project", "preview", "", flow.Definition{Ref: id, Source: docs[id]})

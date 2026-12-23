@@ -1,21 +1,26 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/spf13/cobra"
 )
 
 func newWorkflowsCommand(c *commandContext) *cobra.Command {
-	var project, ref, base, file, presets string
+	var project, ref, base, file, presets, output string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide|recheck|inputs|submit [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide|recheck|inputs|save|submit [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
 		if len(args) < 1 || len(args) > 2 {
 			return usageError{fmt.Errorf("provide an operation and optional session")}
 		}
@@ -31,10 +36,16 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 			return os.ReadFile(file)
 		}
 		var err error
-		if op == "inputs" || op == "submit" {
+		if op == "inputs" || op == "submit" || op == "save" {
 			id := os.Getenv("AO_SESSION_ID")
 			if len(args) != 1 || id == "" {
 				return usageError{fmt.Errorf("run inside the assigned task agent")}
+			}
+			if op == "save" {
+				if ref == "" || output == "" || output == "-" {
+					return usageError{errors.New("use ao workflows save --ref ARTIFACT_ID --output NEW_FILE")}
+				}
+				return c.saveWorkflowArtifact(cmd, id, ref, output)
 			}
 			body := map[string]string{}
 			if op == "submit" {
@@ -123,10 +134,56 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&project, "project", "", "Project ID")
-	f.StringVar(&ref, "ref", "", "Pinned workflow revision")
+	f.StringVar(&ref, "ref", "", "Pinned workflow revision, or the assigned Artifact ID for save")
+	f.StringVar(&output, "output", "", "New local file for save (never overwritten)")
 	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
 	f.StringVar(&file, "file", "", "Workflow YAML or decision/recheck JSON, - for standard input")
 	f.StringVar(&presets, "presets", "", "Role preset JSON file")
 	f.Int64Var(&revision, "revision", 0, "Expected draft revision")
 	return cmd
+}
+
+// Stage in the chosen directory. Neither the remote path nor the ID ever
+// determines a filename. Link publishes only a complete, verified new file.
+func (c *commandContext) saveWorkflowArtifact(cmd *cobra.Command, id, ref, output string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(output), ".ao-input-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() { _ = tmp.Close() }()
+
+	path := "sessions/" + url.PathEscape(id) + "/workflow/agent/artifact"
+	digest := sha256.New()
+	dst := io.MultiWriter(tmp, digest)
+	offset := 0
+	for {
+		chunk := rawAPIResponse{Limit: flow.ArtifactChunkBytes}
+		if err := c.postJSON(cmd.Context(), path, map[string]any{"ref": ref, "offset": offset}, &chunk); err != nil {
+			return err
+		}
+		if chunk.Data == nil || len(chunk.Data) > attachmentstore.MaxFileBytes-offset {
+			return errors.New("missing or oversized workflow artifact response")
+		}
+		if _, err := dst.Write(chunk.Data); err != nil {
+			return err
+		}
+		offset += len(chunk.Data)
+		if len(chunk.Data) < flow.ArtifactChunkBytes {
+			break
+		}
+	}
+	if !strings.HasSuffix(ref, fmt.Sprintf("/%x", digest.Sum(nil))) {
+		return errors.New("workflow artifact digest mismatch")
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := cmd.Context().Err(); err != nil {
+		return err
+	}
+	if err := os.Link(tmp.Name(), output); err != nil {
+		return fmt.Errorf("save workflow artifact to a new file: %w", err)
+	}
+	return nil
 }

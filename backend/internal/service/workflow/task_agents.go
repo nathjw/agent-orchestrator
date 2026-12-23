@@ -161,6 +161,16 @@ func (c *Coordinator) AdmitAgent(ctx context.Context, w domain.CoordinationWork)
 }
 
 func (c *Coordinator) assignment(ctx context.Context, q *gen.Queries, root domain.SessionID, key string) (gen.WorkflowCommand, flow.Effect, error) {
+	cmd, e, err := c.currentAssignment(ctx, q, root, key)
+	if err == nil {
+		err = verifyPins(ctx, q, cmd.RunID, e.Inputs)
+	}
+	return cmd, e, err
+}
+
+// Check the durable assignment separately from reading its pins. A chunk
+// request must verify only its selected file, even for a large input list.
+func (c *Coordinator) currentAssignment(ctx context.Context, q *gen.Queries, root domain.SessionID, key string) (gen.WorkflowCommand, flow.Effect, error) {
 	cmd, err := q.WorkflowAgentCommand(ctx, key)
 	if err != nil {
 		return cmd, flow.Effect{}, err
@@ -183,7 +193,7 @@ func (c *Coordinator) assignment(ctx context.Context, q *gen.Queries, root domai
 	if err != nil {
 		return cmd, e, err
 	}
-	if err := allowed(ctx, q, r, s, e, c.now()); err != nil {
+	if err := checkAdmission(ctx, q, r, s, e, c.now()); err != nil {
 		return cmd, e, err
 	}
 	fact := s.Facts[e.Occurrence].Fact
@@ -284,21 +294,18 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 	return submission(a.Run, e, a.Plan.Role(e.Name), cmd.ResultJson)
 }
 
-// AgentIO takes no routing metadata from the model. Resolve the original
-// delivery and require its exact, still running AO conversation turn.
-func (c *Coordinator) AgentIO(ctx context.Context, id domain.SessionID, payload *string) (string, error) {
+// Resolve the delivery from the authenticated session and require its exact
+// running turn under the same task lease as the read or submission.
+func (c *Coordinator) withAgentTurn(ctx context.Context, id domain.SessionID, payload *string, use func(*gen.Queries, domain.SessionID, gen.CoordinationWorkRequest) error) error {
 	rec, ok, err := c.Store.GetSession(ctx, id)
 	if err != nil || !ok || rec.TaskParentID == "" || !caller.AgentScopeMatches(ctx, string(id), string(rec.ProjectID)) {
-		return "", ErrStale
+		return ErrStale
 	}
 	key, ok := domain.CoordinationWorkID(rec.ClientRequestID)
 	if !ok {
-		return "", ErrStale
+		return ErrStale
 	}
-	var a Implementation
-	var cmd gen.WorkflowCommand
-	var e flow.Effect
-	err = c.Store.WorkflowWrite(ctx, rec.TaskParentID, func(q *gen.Queries) error {
+	return c.Store.WorkflowWrite(ctx, rec.TaskParentID, func(q *gen.Queries) error {
 		w, err := q.GetCoordinationWork(ctx, key)
 		if err != nil || !w.WakeSuppressed || w.CallerSessionID != string(rec.TaskParentID) || w.TargetSessionID != string(id) || w.TargetTurnID == "" {
 			return ErrStale
@@ -307,28 +314,40 @@ func (c *Coordinator) AgentIO(ctx context.Context, id domain.SessionID, payload 
 		if err != nil || row.IsTerminated || row.TaskAgentLocked || row.TaskAgentArchived || row.TaskAgentStopPending {
 			return ErrStale
 		}
-		cmd, err = q.WorkflowAgentCommand(ctx, key)
-		if err != nil {
-			return err
-		}
-		if payload != nil && cmd.ResultTurn != "" {
-			if cmd.ResultTurn == w.TargetTurnID && cmd.ResultJson == *payload {
-				return nil
+		if payload != nil {
+			cmd, err := q.WorkflowAgentCommand(ctx, key)
+			if err != nil {
+				return err
 			}
-			return errors.New("a different result has already been submitted for this turn")
+			if cmd.ResultTurn != "" {
+				if cmd.ResultTurn == w.TargetTurnID && cmd.ResultJson == *payload {
+					return nil
+				}
+				return errors.New("a different result has already been submitted for this turn")
+			}
 		}
 		if w.Phase != "running" {
 			return errors.New("the assigned turn is not running")
 		}
-		turn, err := q.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, TurnID: w.TargetTurnID})
+		turn, err := q.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: rec.ClientRequestID})
 		if err != nil || turn.ID != w.TargetTurnID || turn.State != domain.TurnStateRunning {
 			return ErrStale
 		}
-		cmd, e, err = c.assignment(ctx, q, rec.TaskParentID, key)
+		return use(q, rec.TaskParentID, w)
+	})
+}
+
+// AgentIO reads the current assignment or submits its typed result.
+func (c *Coordinator) AgentIO(ctx context.Context, id domain.SessionID, payload *string) (string, error) {
+	var a Implementation
+	var e flow.Effect
+	err := c.withAgentTurn(ctx, id, payload, func(q *gen.Queries, root domain.SessionID, w gen.CoordinationWorkRequest) error {
+		cmd, assigned, err := c.assignment(ctx, q, root, w.ID)
 		if err != nil {
 			return err
 		}
-		a.Run = Run{Root: rec.TaskParentID, ID: cmd.RunID}
+		e = assigned
+		a.Run = Run{Root: root, ID: cmd.RunID}
 		a.Coordinator = c
 		if payload == nil {
 			return nil
@@ -360,4 +379,35 @@ func (c *Coordinator) AgentIO(ctx context.Context, id domain.SessionID, payload 
 	}
 	raw, err := json.Marshal(data)
 	return string(raw), err
+}
+
+// AgentArtifact verifies the entire assigned pin before releasing any chunk.
+// Each request rechecks the turn, including after restart or cancellation.
+func (c *Coordinator) AgentArtifact(ctx context.Context, id domain.SessionID, ref string, offset int) ([]byte, error) {
+	var chunk []byte
+	err := c.withAgentTurn(ctx, id, nil, func(q *gen.Queries, root domain.SessionID, w gen.CoordinationWorkRequest) error {
+		cmd, e, err := c.currentAssignment(ctx, q, root, w.ID)
+		if err != nil {
+			return err
+		}
+		if ref == "" || !e.AssignedArtifacts()[ref] {
+			return errors.New("artifact is not assigned to this turn")
+		}
+		data, err := readPin(ctx, q, cmd.RunID, ref)
+		if err != nil {
+			return err
+		}
+		if offset < 0 || offset > len(data) {
+			return errors.New("invalid workflow artifact offset")
+		}
+		chunk = data[offset:min(len(data), offset+flow.ArtifactChunkBytes)]
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrStale) {
+			return nil, fmt.Errorf("workflow assignment expired or unavailable: %w", err)
+		}
+		return nil, fmt.Errorf("cannot read assigned workflow artifact: %w", err)
+	}
+	return chunk, nil
 }

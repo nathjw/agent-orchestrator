@@ -57,6 +57,13 @@ func guardReady(s flow.RunState, e flow.Effect) bool {
 }
 
 func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
+	if err := checkAdmission(ctx, q, r, s, e, now); err != nil {
+		return err
+	}
+	return verifyPins(ctx, q, r.ID, e.Inputs)
+}
+
+func checkAdmission(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
 	if !s.ReaderCurrent(e) {
 		return errRevoked
 	}
@@ -87,7 +94,7 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 			return err
 		}
 	}
-	return seal(ctx, q, r, nil, e.Inputs)
+	return nil
 }
 
 func stillCurrent(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunState, e flow.Effect, now int64) error {
