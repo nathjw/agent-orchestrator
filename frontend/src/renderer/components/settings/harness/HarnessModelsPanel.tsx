@@ -6,6 +6,7 @@ import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings
 import { agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
+import { distinctRouteLabels } from "../../../lib/model-labels";
 import { groupModelProviders } from "../../../lib/model-providers";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
@@ -82,6 +83,9 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	};
 	const initialProvider = providers.find((provider) => provider.models.some(model => model.isDefault)) ?? providers[0];
 	const selectedProvider = (providerChoice?.scope === scope ? providers.find((provider) => provider.id === providerChoice.id) : undefined) ?? initialProvider;
+	// Names must stay distinct even when search or pagination hides the other route.
+	const catalogModels = (showProviders ? selectedProvider?.models : allModels) ?? [];
+	const routeLabels = useMemo(() => distinctRouteLabels(catalogModels), [catalogModels]);
 	useEffect(() => { setPage(0); setModelSearch(""); }, [scope, selectedProvider?.id]);
 	const agent = agentLabel(agentId);
 	// Readiness explains an empty list; a saved list still shows while it runs.
@@ -94,12 +98,13 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	}
 	const data = catalog.data;
 	// Claude uses the New Task family order, with older models included in the same paginated list.
-	const catalogModels = (showProviders ? selectedProvider?.models : allModels) ?? [];
 	const claude = agentId === "claude-code" ? splitClaudeModels(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
 	const providerModels = claude ? [...claude.current, ...claude.other] : catalogModels;
+	const displayLabel = (model: (typeof providerModels)[number]) =>
+		routeLabels.get(model.id) ?? agentModelDisplayLabel(agentId, model.label);
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
 	const models = normalizedModelSearch
-		? providerModels.filter((model) => `${agentModelDisplayLabel(agentId, model.label)} ${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
+		? providerModels.filter((model) => `${displayLabel(model)} ${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
 		: providerModels;
 	const switchableModels = models.filter((model) => isConcreteModelID(model.id));
 	// Enable all and Disable all cover every provider's models, or only the search results.
@@ -176,7 +181,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>
 					<span className="min-w-0 flex-1">
 						<span className="flex flex-wrap items-center gap-2 text-sm leading-5 text-settings-label">
-							{agentModelDisplayLabel(agentId, model.label)}
+							{displayLabel(model)}
 							{model.isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">Default</span> : null}
 						</span>
 						{/* Only facts the harness reports; nothing is shown in place of a missing value. */}
@@ -188,7 +193,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 						{`Effort: ${model.efforts.join(" · ")}`}
 					</span> : null}
 					{isConcreteModelID(model.id) ? <Switch
-						aria-label={`Show ${agentModelDisplayLabel(agentId, model.label)} in model pickers`}
+						aria-label={`Show ${displayLabel(model)} in model pickers`}
 						checked={isModelEnabled(model.id)}
 						disabled={isModelEnabled(model.id) && enabledCount <= 1}
 						onCheckedChange={(on) => setModelsEnabled([model.id], on)}
