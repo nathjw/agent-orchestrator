@@ -73,7 +73,7 @@ export function ContractFields({ doc, fields, change, name, workflowTypes }: {
 export function RecordTypes({ doc, edit }: { doc: Fields; edit: (d: Fields) => void }) {
 	const types = record(doc.types);
 	return <div className="space-y-2 py-2">
-		<p>Records are shared across this workflow. Edit their rules under Validate.</p>
+		<p>Records are shared across this workflow. Edit their rules under Validation rules.</p>
 		{Object.entries(types).map(([key, fields]) => <details key={key}>
 			<summary>{key} · {Object.keys(record(fields)).length} fields</summary>
 			<ContractFields name="field" doc={doc} fields={record(fields)}

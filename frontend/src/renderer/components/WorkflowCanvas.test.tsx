@@ -150,13 +150,13 @@ it("keeps the second identical anonymous action selected and groups typing into 
 	expect(screen.getByLabelText("action")).toHaveValue("ao.present");
 });
 
-it("focuses visible settings ahead of fields in collapsed event handlers", async () => {
+it("focuses visible settings without a second event editor", async () => {
 	const user = open("implementation");
 	await user.click(button("Close inspector"));
 	button("Workflow settings").focus();
 	await user.keyboard("{Enter}");
 	const pane = screen.getByRole("complementary", { name: "Step inspector" });
-	expect(pane.querySelector('details:not([open]) input[aria-label="id"]')).not.toBeNull();
+	expect(screen.queryByText("Handler details")).toBeNull();
 	expect(pane.querySelector("details[open] input")).toHaveFocus();
 });
 
@@ -171,7 +171,7 @@ it("keeps a 20,000-step uncompiled draft accessible in YAML in both the gallery 
 	expect(screen.getByText("Open YAML to inspect this draft")).toBeVisible();
 	expect(screen.getByText(/exceeds the visual editor limit/)).toBeVisible();
 	expect(button("Canvas")).toBeDisabled();
-	expect(button("Rows")).toBeDisabled();
+	expect(button("Focus")).toBeDisabled();
 	expect(source()).toBe(largeSource);
 	const yaml = screen.getByLabelText("Workflow YAML");
 	fireEvent.change(yaml, { target: { value: "id: team.large@1\nsteps: []\n" } });

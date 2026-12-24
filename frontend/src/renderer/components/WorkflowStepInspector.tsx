@@ -1,14 +1,14 @@
 import type { Definition } from "../lib/workflow-definitions";
 import { actionOptions, suggest } from "../lib/workflow-composition";
 import { replaceNode } from "../lib/workflow-edits";
-import { label, record, type Graph, type FlowNode } from "../lib/workflow-graph";
+import { label, record, type FlowNode } from "../lib/workflow-graph";
 import { availableSources, consumers, typeName, validName } from "../lib/workflow-ports";
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { ReviewReplacement, WorkflowCalls } from "./WorkflowCalls";
 import { NamedEntry } from "./WorkflowContracts";
 import { Expression, Mappings } from "./WorkflowExpression";
 import { button, input } from "./WorkflowField";
-import type { RowsProps } from "./WorkflowRows";
+import type { InspectorProps } from "./WorkflowSettings";
 
 function strings(value: Value) {
 	return Array.isArray(value) ? value.map(String) : [];
@@ -25,7 +25,7 @@ function comparedChoices(reference: string, expression: Value): string[] {
 	return Object.values(expression).flatMap(item => comparedChoices(reference, item));
 }
 
-type Props = RowsProps & { graph: Graph; node: FlowNode; inspect: (definition: Definition) => void; remove: () => void };
+type Props = InspectorProps & { node: FlowNode; inspect: (definition: Definition) => void; remove: () => void };
 
 export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, edit, selection, inspect, remove }: Props) {
 	const v = node.value;
@@ -103,7 +103,7 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 			<Expression {...context} name="signal value" expected={typeName(record(doc.signals)[String(v.emit)])} value={v.value} change={value => patch({ value })} />
 		</>}
 		{node.kind === "parallel" && <section>
-			<strong>Join all · Declaration order</strong>
+			<strong>{v.join === "all" ? "Join all · Declaration order" : "Check join · " + String(v.join ?? "Missing rule")}</strong>
 			{node.children[0].nodes.map(branch => <span key={branch.path}>{branch.index + 1}. {branch.title} · {String(branch.value.returns ?? branch.detail)}</span>)}
 			{v.join !== "all" && !readOnly && <button className={button} onClick={() => patch({ join: "all" })}>Join all branches</button>}
 		</section>}

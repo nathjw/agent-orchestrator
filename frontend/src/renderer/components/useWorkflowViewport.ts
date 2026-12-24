@@ -3,7 +3,18 @@ import { canMove } from "../lib/workflow-edits";
 import type { FlowNode, Graph } from "../lib/workflow-graph";
 
 type Position = { x: number; y: number; zoom: number };
-export type Viewports = Map<string, Position>;
+// Ephemeral navigation belongs to the open document, outside its undo frames.
+export type Viewports = {
+	positions: Map<string, Position>;
+	selections: Map<string, string>;
+	main?: string;
+	inspector?: boolean;
+	fields?: { path: string; top: number };
+	source?: { top: number; left: number; start: number; end: number };
+};
+export function newViewports(): Viewports {
+	return { positions: new Map(), selections: new Map() };
+}
 type Gesture = {
 	id: number;
 	startX: number;
@@ -16,18 +27,23 @@ type Gesture = {
 
 // Keep the document centre and top as the local origin. Extra scroll space
 // allows panning even when the entire drawing fits in the viewport.
-export function useWorkflowViewport(views: Viewports, path: string, graph: Graph, move: (from: FlowNode, to: FlowNode) => void) {
+export function useWorkflowViewport(views: Viewports, path: string, graph: Graph, focusMode: boolean, move: (from: FlowNode, to: FlowNode) => void) {
 	const viewport = useRef<HTMLDivElement>(null);
 	const drawing = useRef<HTMLDivElement>(null);
 	const gesture = useRef<Gesture | null>(null);
 	const [drag, setDrag] = useState<{ source?: string; target?: string }>();
 	const [width, setWidth] = useState(0);
-	const [zoom, setZoom] = useState(views.get(path)?.zoom ?? 1);
+	const [zoom, setZoom] = useState(views.positions.get(path)?.zoom ?? 1);
 	const position = useRef<Position>({ x: 0, y: 0, zoom: 1 });
 
 	function restore() {
 		const el = viewport.current!;
 		const { x, y } = position.current;
+		if (focusMode) {
+			el.scrollTop = y;
+			el.scrollLeft = 0;
+			return;
+		}
 		el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 + x;
 		el.scrollTop = el.clientHeight / 2 + y;
 	}
@@ -35,8 +51,17 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		const el = viewport.current!;
 		const current = position.current;
 		current.x = el.scrollLeft - (el.scrollWidth - el.clientWidth) / 2;
-		current.y = el.scrollTop - el.clientHeight / 2;
-		views.set(path, current);
+		current.y = el.scrollTop - (focusMode ? 0 : el.clientHeight / 2);
+		views.positions.set(path, current);
+	}
+	function reveal(target: HTMLElement | null) {
+		// A mode change can commit the saved zoom and measured width on
+		// the next render. Reveal only against that destination layout.
+		if (!target || !width || width !== viewport.current?.clientWidth || zoom !== position.current.zoom) return false;
+		target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+		// ResizeObserver can restore before the browser dispatches scroll.
+		remember();
+		return true;
 	}
 	function scale(factor: number, x = 0, y = 0) {
 		const current = position.current;
@@ -46,7 +71,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		current.y = (current.y + y) * ratio - y;
 		current.zoom = next;
 		setZoom(next);
-		views.set(path, current);
+		views.positions.set(path, current);
 	}
 	function fit(reset = false) {
 		const el = viewport.current!;
@@ -58,9 +83,10 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 	}
 
 	useLayoutEffect(() => {
-		position.current = views.get(path) ?? { x: 0, y: 0, zoom: 1 };
+		position.current = views.positions.get(path) ?? { x: 0, y: 0, zoom: 1 };
 		setZoom(position.current.zoom);
 		restore();
+		return cancel;
 	}, [path, views]);
 	useLayoutEffect(() => {
 		const el = viewport.current!;
@@ -74,14 +100,15 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		observer.observe(el);
 		observer.observe(drawing.current!);
 		return () => observer.disconnect();
-	}, []);
+	}, [focusMode]);
 	useLayoutEffect(() => {
 		// Wide parallel lanes collapse into one column as the window narrows.
 		if (width > 0 && width < 610 && position.current.zoom <= 1) position.current.x = 0;
 		restore();
-	}, [width]);
+	}, [width, path]);
 	useLayoutEffect(restore, [zoom]);
 	useLayoutEffect(() => {
+		if (focusMode) return;
 		const el = viewport.current!;
 		function wheel(e: WheelEvent) {
 			if (!e.ctrlKey && !e.metaKey) return;
@@ -97,7 +124,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		if (e.button !== 0 || !e.isPrimary || gesture.current) return;
 		const target = e.target as Element;
 		const handle = target.closest<HTMLElement>("[data-grip]");
-		if (!handle && (e.pointerType === "touch" || target.closest("button, [data-card], [role=menu]"))) return;
+		if (!handle && (focusMode || e.pointerType === "touch" || target.closest("button, [data-card], [role=menu]"))) return;
 		const el = e.currentTarget;
 		const source = handle ? graph.nodes.get(handle.dataset.grip!) : undefined;
 		gesture.current = { id: e.pointerId, source, active: false, startX: e.clientX, startY: e.clientY, left: el.scrollLeft, top: el.scrollTop };
@@ -135,7 +162,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		if (target && canMove(g.source, target)) move(g.source, target);
 	}
 	return {
-		drawing, zoom, width, scale, fit, drag, cancel,
+		drawing, zoom, width, reveal, scale, fit, drag, cancel,
 		viewportProps: {
 			ref: viewport, onScroll: remember, onPointerDown: down, onPointerMove: motion,
 			onPointerUp: up, onLostPointerCapture: cancel, onPointerCancel: cancel,

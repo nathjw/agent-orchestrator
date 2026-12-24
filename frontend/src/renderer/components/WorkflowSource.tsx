@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
+import type { Viewports } from "./useWorkflowViewport";
 import { Button } from "./ui/button";
 import { Code2, RotateCcw } from "./app-icons";
 
-export function WorkflowSource({ source, name, readOnly, failure, reset, update }: {
+export function WorkflowSource({ views, source, name, readOnly, failure, reset, update }: {
+	views: Viewports;
 	source: string;
 	name: string;
 	readOnly: boolean;
@@ -17,6 +19,18 @@ export function WorkflowSource({ source, name, readOnly, failure, reset, update 
 	function sync() {
 		if (gutter.current && field.current) gutter.current.scrollTop = field.current.scrollTop;
 	}
+	useLayoutEffect(() => {
+		const el = field.current!;
+		const saved = views.source;
+		if (saved) {
+			el.setSelectionRange(saved.start, saved.end);
+			el.scrollTop = saved.top;
+			el.scrollLeft = saved.left;
+		}
+		return () => {
+			views.source = { top: el.scrollTop, left: el.scrollLeft, start: el.selectionStart, end: el.selectionEnd };
+		};
+	}, [views]);
 	useLayoutEffect(sync, [source]);
 	function locate() {
 		const target = field.current!;

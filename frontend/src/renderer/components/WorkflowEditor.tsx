@@ -2,13 +2,12 @@ import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "reac
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
 import { messageNode, wireIssues } from "../lib/workflow-composition";
 import { visualNodeLimit, workflowGraph } from "../lib/workflow-graph";
-import { formatSource, projection } from "../lib/workflow-session";
+import { projection } from "../lib/workflow-session";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./ui/dialog";
-import { Code2, Copy, Undo2, Workflow, X } from "./app-icons";
+import { Code2, Copy, PanelLeft, Undo2, Workflow, X } from "./app-icons";
 import { WorkflowCanvas } from "./WorkflowCanvas";
-import type { Viewports } from "./useWorkflowViewport";
-import { WorkflowRows } from "./WorkflowRows";
+import { newViewports } from "./useWorkflowViewport";
 import { WorkflowPreview } from "./WorkflowPreview";
 import { WorkflowSource } from "./WorkflowSource";
 
@@ -25,14 +24,21 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const [jump, setJump] = useState<{ path: string }>();
 	function locate(path: string) {
 		setHidden(preview);
-		setRows(false);
 		editor.mode(false);
 		editor.select(path);
 		setJump({ path });
 	}
 	const oversized = !!doc && !graph;
-	const views = useMemo<Viewports>(() => new Map(), [session.localId]);
-	const [rows, setRows] = useState(false);
+	const views = useMemo(newViewports, [session.localId]);
+	const preference = "ao.thin.workflow-view.v1." + JSON.stringify([props.hostId, props.projectId]);
+	const [focus, setFocus] = useState(() => {
+		try { return localStorage.getItem(preference) === "focus"; } catch { return false; }
+	});
+	function visual(next: boolean) {
+		setFocus(next);
+		try { localStorage.setItem(preference, next ? "focus" : "canvas"); } catch { /* Session only. */ }
+		editor.mode(false);
+	}
 	const publishing = writing === "publish";
 	const [confirmation, setConfirmation] = useState<typeof preview>();
 	const [hidden, setHidden] = useState<typeof preview>();
@@ -94,10 +100,10 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 				</div>
 				<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 @max-2xl:py-1">
 					<div className="flex items-center rounded-lg bg-muted p-0.5">
-						<Button size="sm" variant="quiet" aria-pressed={!view && !rows} disabled={!!writing || oversized}
-							onClick={() => { setRows(false); editor.mode(false); }}><Workflow />Canvas</Button>
-						<Button size="sm" variant="quiet" aria-pressed={!view && rows} disabled={!!writing || oversized}
-							onClick={() => { setRows(true); editor.mode(false); }}>Rows</Button>
+						<Button size="sm" variant="quiet" aria-pressed={!view && !focus} disabled={!!writing || oversized}
+							onClick={() => visual(false)}><Workflow />Canvas</Button>
+						<Button size="sm" variant="quiet" aria-pressed={!view && focus} disabled={!!writing || oversized}
+							onClick={() => visual(true)}><PanelLeft />Focus</Button>
 						<Button size="sm" variant="quiet" aria-pressed={view} disabled={!!writing}
 							onClick={() => editor.mode(true)}><Code2 />YAML</Button>
 					</div>
@@ -133,33 +139,15 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 			</header>
 			<div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
 				{view ? (
-					<WorkflowSource source={draft.source} name={draft.ref} readOnly={readOnly || publishing} failure={failure}
+					<WorkflowSource views={views} source={draft.source} name={draft.ref} readOnly={readOnly || publishing} failure={failure}
 						update={(source) => editor.update({ ...draft, source, document: undefined })}
 						reset={!readOnly && !writing && lastParsed && lastParsed.source !== draft.source ?
 							() => editor.update({ ...lastParsed, presets: draft.presets }) : undefined} />
-				) : !rows ? (
-					<WorkflowCanvas key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
+				) : (
+					<WorkflowCanvas focusMode={focus} key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
 						draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}
 						edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection}
 						views={views} graph={graph} jump={jump} />
-				) : (
-					<div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
-						<div className="mx-auto max-w-5xl space-y-3">
-							{!readOnly && draft.source !== formatSource(doc) && (
-								<p className="text-muted-foreground">Visual edits reformat YAML and remove comments. Use Undo to recover the original text.</p>
-							)}
-							{session.base === "ao.implementation@1" && (
-								<details className="text-muted-foreground">
-									<summary>Using a review panel</summary>
-									Publish the review panel and specification first. Replace native review under While running.
-									In Design first, point build at your published copy and bind plan to $design.spec.
-								</details>
-							)}
-							<WorkflowRows key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
-								draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}
-								edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection} />
-						</div>
-					</div>
 				)}
 				{preview && preview !== hidden && (
 					<aside aria-label="Validation preview" className="max-h-[48%] shrink-0 overflow-auto border-t border-border bg-surface p-3 @3xl:max-h-none @3xl:w-88 @3xl:border-t-0 @3xl:border-l">
