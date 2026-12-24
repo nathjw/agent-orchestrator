@@ -62,6 +62,20 @@ func TestWorkflowCatalogueControl(t *testing.T) {
 	if parsed.Document != `{"id":"team.edit@1","steps":[]}` {
 		t.Fatal(parsed)
 	}
+	// A client can save broken source and resume without an obsolete
+	// projection. Saving the repaired, incomplete document needs no compile.
+	parsed.Source = "steps: ["
+	broken := edit("draft", parsed, 200, false)
+	if broken.Document != "" || broken.Source != parsed.Source {
+		t.Fatal(broken)
+	}
+	broken.Source = "# pending\nid: team.edit@1\nsteps: []"
+	repaired := edit("draft", broken, 200, false)
+	if repaired.Document != parsed.Document || repaired.Source != broken.Source || repaired.Revision != 2 {
+		t.Fatal(repaired)
+	}
+	edit("draft", broken, 409, false)
+	edit("validate", repaired, 409, false)
 	original := edit("copy", flow.Definition{Ref: "team.a@1"}, 200, false)
 	renamed := original
 	renamed.Source = "apiVersion: ao/v1\nid: team.b@1\nsteps: []\n"
@@ -353,6 +367,89 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 	for _, publisher := range []*domain.WorkflowPublisher{svc.lastSpawn.WorkflowPublisher, svc.delegationInput.WorkflowPublisher} {
 		if publisher == nil || publisher.ID != 42 || publisher.Login != "operator" {
 			t.Fatal("publisher lost", publisher)
+		}
+	}
+}
+
+func TestWorkflowEditorRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	db.SetWorkflowAgentResolver(func(_ context.Context, _ domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		return flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort, AccountID: "fixture"}, nil
+	})
+	edit := func(op string, d flow.Definition) flow.Definition {
+		t.Helper()
+		v, err := db.EditWorkflow(ctx, "demo", op, "", d)
+		if err != nil || len(v.Issues) != 0 {
+			t.Fatalf("%s %s: %v %v", op, d.Ref, err, v.Issues)
+		}
+		return v.Definition
+	}
+	fixtures := append(flow.Builtins(), flow.ExampleDefinitions()...)
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == "team.review-panel@1" {
+			// Custom roles own their settings inline. Built-in readers
+			// beside them keep their overrides in the definition presets.
+			d.Source = strings.NewReplacer(
+				d.Ref, "team.custom@1",
+				"agent: security-reviewer", "agent: specialist",
+				"types:", `roles:
+  specialist:
+    harness: codex
+    model: custom
+    effort: high
+    instructions: Assess this change.
+    inputs: {pr: PullRequest}
+    returns: ReviewResult
+types:`).Replace(d.Source)
+			d.Presets = []flow.Preset{{Role: "general-reviewer", Model: "fixture", Harness: "codex", Effort: "medium", Instructions: "Check for regressions."}}
+			fixtures = append(fixtures, d)
+		}
+	}
+	for _, d := range fixtures {
+		if d.Published {
+			d.Source = strings.Replace(d.Source, d.Ref, strings.Replace(d.Ref, "ao.", "team.", 1), 1)
+		}
+		if d.Ref == "team.research@1" {
+			d.Presets = []flow.Preset{{Role: "evidence-reader", Model: "fixture", Harness: "codex", Effort: "high", Instructions: "Cite every claim."}}
+		}
+		initial := edit("parse", d)
+		initial.Source = "# draft\n" + initial.Source
+		draft := edit("draft", initial)
+		if draft.Source != initial.Source || draft.Revision != 1 {
+			t.Fatal(draft)
+		}
+		validated := edit("validate", draft)
+		again := edit("parse", validated)
+		if again.Document != initial.Document || again.EncodePresets() != initial.EncodePresets() {
+			t.Fatalf("changed on import: %s", initial.Ref)
+		}
+		published := edit("publish", draft)
+		if !published.Published || published.Revision != 2 {
+			t.Fatal(published)
+		}
+		if _, err := db.EditWorkflow(ctx, "demo", "publish", "", draft); err == nil {
+			t.Fatal("stale publication succeeded")
+		}
+		definitions, err := db.WorkflowDefinitions(ctx, "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, stored := range definitions {
+			if stored.Ref == initial.Ref {
+				found = stored.Published && stored.EncodePresets() == initial.EncodePresets() && edit("parse", stored).Document == initial.Document
+			}
+		}
+		if !found {
+			t.Fatalf("lost published settings for %s", initial.Ref)
 		}
 	}
 }

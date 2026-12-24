@@ -70,6 +70,14 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 			d.Revision = 0
 			d.Published = false
 		}
+		if op == "draft" {
+			// Drafts may be incomplete or even syntactically invalid. Only
+			// return a projection of the source that was actually saved.
+			d.Document = ""
+			if parseErr == nil {
+				d.Document = doc.Canonical()
+			}
+		}
 		if op == "parse" {
 			if parseErr != nil {
 				return flow.Preview{}, parseErr
