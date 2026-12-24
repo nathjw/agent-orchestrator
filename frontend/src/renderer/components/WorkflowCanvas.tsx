@@ -1,14 +1,17 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
-	addBranch, addRoleBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit,
+	addBranch, addRoleBranch, performanceBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit,
 } from "../lib/workflow-edits";
 import { label, visibleScope, type Graph, type FlowNode, type Scope } from "../lib/workflow-graph";
+import { roleSettings } from "../lib/workflow-ports";
+import { agentLabel } from "../lib/agent-options";
 import { formatSource } from "../lib/workflow-session";
 import {
 	ArrowLeft, ArrowRight, Box, ChevronRight, Copy, Ellipsis, GitFork, GripVertical, Maximize2, Minus,
 	PanelRight, Plus, Trash2, X, Zap,
 } from "./app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { WorkflowAgentInspector } from "./WorkflowAgentInspector";
 import { WorkflowRows, type RowsProps } from "./WorkflowRows";
 import { stepIcon } from "./WorkflowThumbnail";
 import { useWorkflowViewport, type Viewports } from "./useWorkflowViewport";
@@ -17,6 +20,13 @@ import "./workflow-canvas.css";
 type Props = RowsProps & { views: Viewports; graph: Graph };
 const laneName = (scope: Scope) => scope.lane === "then" ? "Then" : scope.lane === "else" ? "Else" : "Steps";
 const name = (node: FlowNode) => node.kind === "if" ? "Condition" : node.kind === "human" ? "Decision" : label(node.kind);
+function inspectorSummary(node: FlowNode) {
+	const lane = node.scope.lane === "parallel" ? "Branch" : node.scope.lane === "watch" ? "Handler" : "Step";
+	const session = node.value.session === "fresh" ? "New conversation · Shared worktree" :
+		node.value.session === "lead" ? "Task lead" : "Check session";
+	return lane + " " + (node.index + 1) + " of " + node.scope.rows.length + " · " +
+		(node.kind === "agent" ? session : node.detail);
+}
 const branchSummary = (scope: Scope) => scope.nodes.length
 	? scope.nodes.length + (scope.nodes.length === 1 ? " step" : " steps") + " · " + scope.nodes.at(-1)!.title
 	: "Continue";
@@ -88,7 +98,7 @@ export function WorkflowCanvas(props: Props) {
 				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled"))
 					.filter(el => !el.closest("details:not([open]), [hidden], [inert]") && (el.checkVisibility?.() ?? true));
 				const field = fields.find(el => el.getAttribute("aria-label") === "human") ??
-					fields.find(el => el.getAttribute("aria-label") === "id") ?? fields[0];
+					fields.find(el => ["Step ID", "id"].includes(el.getAttribute("aria-label") ?? "")) ?? fields[0];
 				field?.focus();
 				if (document.activeElement !== field) pane.focus();
 			}
@@ -182,9 +192,13 @@ export function WorkflowCanvas(props: Props) {
 		const prior = node.scope.nodes[node.index - 1];
 		const combined = node.kind === "transform" && prior?.kind === "parallel" && prior.value.join === "all" &&
 			node.sources.some(ref => ref === "$" + prior.value.id || ref.startsWith("$" + prior.value.id + "[]."));
-		const detail = combined ? "Transform · All " + prior.children[0].nodes.length + " results" : node.detail;
+		const settings = node.kind === "agent" && roleSettings(String(v.agent), doc, draft, props.catalogue);
+		const detail = settings ? [
+			settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : settings.model,
+			settings.effort === "default" ? "Default" : label(String(settings.effort)),
+		].join(" · ") : combined ? "Transform · All " + prior.children[0].nodes.length + " results" : node.detail;
 		const inputs = ports.join(" · ") || "No bindings";
-		const description = [node.title, detail, ...node.bindings.map(b => b.name + (b.type ? " · " + b.type : "")), output, ...node.sources].filter(Boolean).join(" · ");
+		const description = [node.title, detail, settings && node.detail, ...node.bindings.map(b => b.name + (b.type ? " · " + b.type : "")), output, ...node.sources].filter(Boolean).join(" · ");
 		return (
 			<div key={node.path} className={branch ? "wf-card wf-branch" : "wf-card"} {...cardProps(node)}>
 				{grip(node)}
@@ -216,6 +230,7 @@ export function WorkflowCanvas(props: Props) {
 		const stacked = view.width > 0 && (view.width < 610 || view.width < count * 178 + 44);
 		const sources = branches.nodes.filter(canDuplicate);
 		const roles = Array.from(branchRoles(doc, graph, branches).keys());
+		const performance = !readOnly && performanceBranch(doc, graph, branches, draft, props.catalogue);
 		const width = stacked ? Math.min(520, Math.max(292, view.width - 24)) : Math.max(460, Math.min(view.width - 52, count * 211 + 24));
 		return (
 			<div className="wf-group" {...cardProps(node)} data-stack={stacked} style={{ width }}>
@@ -230,6 +245,7 @@ export function WorkflowCanvas(props: Props) {
 							<Plus />Add branch
 						</DropdownMenuTrigger>
 						<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">
+							{performance && <DropdownMenuItem onSelect={() => apply(performance)}>Performance · New local role</DropdownMenuItem>}
 							{roles.map(role => <DropdownMenuItem key={role}
 								onSelect={() => apply(addRoleBranch(doc, graph, branches, role))}>Use {role}</DropdownMenuItem>)}
 							{sources.map(source => <DropdownMenuItem key={source.path}
@@ -250,6 +266,7 @@ export function WorkflowCanvas(props: Props) {
 	const title = parent ? parent.kind === "event" ? "On " + parent.title : parent.title + " · " + laneName(scope) : "Workflow inputs";
 	const detail = parent ? parent.kind === "event" ? String(parent.value.event) : branchSummary(scope)
 		: Object.keys(graph.inputs).map(label).join(" · ") || "No inputs declared";
+	const siblings = selected?.kind === "agent" && selected.scope.lane === "parallel" ? selected.scope.nodes : undefined;
 	const InspectorIcon = selected ? stepIcon(selected.kind) : Box;
 	return (
 		<div className="wf-canvas" ref={root} onKeyDown={e => {
@@ -308,18 +325,27 @@ export function WorkflowCanvas(props: Props) {
 			</div>
 			{showInspector && <aside ref={inspector} tabIndex={-1} aria-label="Step inspector" className="wf-inspector">
 				<header>
-					<InspectorIcon /><strong>{selected ? name(selected) : "Workflow settings"}</strong>
+					<InspectorIcon /><strong>{selected?.value.returns === "ReviewResult" && selected.kind === "agent"
+						? "Reviewer" : selected ? name(selected) : "Workflow settings"}</strong>
 					<button aria-label="Close inspector" onClick={close}><X /></button>
 				</header>
 				<div key={selection} className="wf-fields">
 					{selected && <>
 						<h3>{selected.title}</h3>
-						<p>{selected.scope.lane === "parallel" ? "Branch " : selected.scope.lane === "watch" ? "Handler " : "Step "}{selected.index + 1} of {selected.scope.rows.length} · {selected.detail}</p>
+						<p>{inspectorSummary(selected)}</p>
 						{selected.problems.map(problem => <p className="text-error" key={problem}>{problem}</p>)}
 						{selected.kind === "parallel" && <p>All branches must return the same type. The join keeps the order shown.</p>}
 					</>}
-					<WorkflowRows {...props} settings node={selected} />
+					{selected?.kind === "agent" ? <WorkflowAgentInspector {...props} node={selected} /> :
+						<WorkflowRows {...props} settings node={selected} />}
 				</div>
+				{selected && siblings && <footer className="flex items-center justify-between border-t border-border px-3 py-2">
+					<button className="flex items-center gap-1 p-1 disabled:opacity-50" disabled={!selected.index}
+						onClick={() => inspect(siblings[selected.index - 1].path, true)}><ArrowLeft className="size-4" /> Previous</button>
+					<span>{selected.index + 1} / {siblings.length}</span>
+					<button className="flex items-center gap-1 p-1 disabled:opacity-50" disabled={selected.index + 1 >= siblings.length}
+						onClick={() => inspect(siblings[selected.index + 1].path, true)}>Next <ArrowRight className="size-4" /></button>
+				</footer>}
 			</aside>}
 			{!readOnly && draft.source !== formatSource(doc) && <small className="wf-notice">Edits reformat YAML and remove comments. Undo restores them.</small>}
 		</div>

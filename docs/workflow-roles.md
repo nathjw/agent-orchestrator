@@ -1,6 +1,10 @@
 # Define a task agent role
 
-Choose **Workflows** from the host’s **…** menu, select the project and open a draft. To reuse a built-in contract, add an Agent step and choose its role, then edit **Task agent presets**. To introduce a different contract, use **types** for the records and **Custom fresh roles** for the agent. Enter a unique name, select **Add fresh role**, and set the harness, model, effort, instructions, inputs and return type. Choose that role on a fresh Agent step and check each binding. **Validate and preview** shows the agent settings, ports, output contract and host availability. **Publish** saves an immutable revision without running it.
+Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** to edit its step prompt, role and incoming connections. **Expression** shows the exact binding. Expand **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
+
+Fresh agents use a preset or a workflow-local role. Harness, model, effort and role instructions apply to all steps using that role. Choose **Make role independent** to copy its settings and contract for one step. **Edit inputs** changes the local role’s contract. Check the connections on every affected step. The task lead keeps the task’s saved settings.
+
+To create a contract from scratch, open **Workflow settings**. Define records under **Record types**, then add a role under **Custom fresh roles**. Pick a harness, enter instructions and set the input and result types. Choose that role on an Agent step. **Validate and preview** checks the definition and host availability. **Publish** saves an immutable revision without running it.
 
 The same fields work in **YAML** and `ao workflows`. This example defines a callable assessor. Choose a [configured task agent harness](../backend/internal/service/workflow/live.md#task-agents-and-review-permissions) and replace the model and effort with supported values.
 
@@ -96,7 +100,9 @@ The caller binds the result of `ao.reserveReview` as `$pr`, passes `pr: $pr` to 
 
 ## Add a performance reviewer
 
-Copy the four-reviewer panel to `team.review-panel@2`. Keep its record types and validation. Add this declaration at the top level.
+Copy the four-reviewer panel to `team.review-panel@2`. On **Canvas**, choose **Add branch → Performance · New local role**. The new branch starts with the first compatible reviewer’s harness, model and effort. Check those settings and edit the role instructions and step prompt. Under **Edit inputs**, use **Connect files** to include the supplied attachments if needed.
+
+For the equivalent YAML with just the PR, keep the panel’s record types and validation. Add this declaration at the top level.
 
 ```yaml
 roles:

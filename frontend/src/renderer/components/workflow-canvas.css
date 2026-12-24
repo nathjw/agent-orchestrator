@@ -252,7 +252,7 @@
 .wf-inspector header { padding: 10px 16px; gap: 10px; }
 .wf-inspector header button { margin-left: auto; }
 .wf-inspector header > svg { color: var(--route); }
-.wf-fields { padding: 18px; overflow: auto; }
+.wf-fields { flex: 1; padding: 16px; overflow: auto; }
 .wf-fields h3 { font-size: 18px; font-weight: 600; }
 .wf-fields > p { margin: 3px 0 12px; }
 .wf-fields fieldset > div { border: none; padding-left: 0; }
@@ -291,3 +291,19 @@
 	.wf-notice { line-height: 1.2; max-width: calc(100% - 190px); right: 6px; }
 	.wf-branch .wf-copy { gap: 0; }
 }
+
+.wf-agent, .wf-agent section { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.wf-agent section { border-top: 1px solid var(--border); padding-top: 12px; gap: 8px; }
+.wf-agent section > div:first-child strong { font-size: 15px; }
+.wf-agent :is(textarea, label > input, label > select) { margin-top: 4px; }
+.wf-agent textarea { line-height: 1.5; padding: 8px; resize: vertical; min-height: 104px; }
+.wf-agent p:not(.text-error), .wf-agent section > div:first-child span { color: var(--muted-foreground); font-size: 12px; }
+.wf-agent summary { font-weight: 500; padding-block: 4px; }
+.wf-agent button:not(:disabled) { cursor: pointer; }
+.wf-agent button:hover:not(:disabled) { text-decoration: underline; }
+.wf-result { background: var(--muted); padding: 8px 10px; border-radius: 8px; }
+.wf-result > :not(summary) { margin-top: 8px; }
+.wf-port { display: grid; gap: 4px; min-width: 0; }
+.wf-port select { background: color-mix(in srgb, var(--route) 9%, var(--background)); }
+.wf-port option, .wf-port optgroup { background: var(--background); color: var(--foreground); }
+.wf-port option:disabled { color: var(--muted-foreground); }

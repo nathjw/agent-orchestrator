@@ -1,3 +1,5 @@
+import type { Catalogue, Definition } from "./workflow-definitions";
+import { roleSettings, roleNames } from "./workflow-ports";
 import { isRecord, type Fields, type Value } from "./workflow-session";
 import { record, type Graph, type Scope, type FlowNode } from "./workflow-graph";
 
@@ -164,4 +166,39 @@ export function removeNode(doc: Fields, node: FlowNode): GraphEdit | undefined {
 		doc: rewrite(doc, scope, rows),
 		selection: rows.length ? scope.path + "." + Math.min(index, rows.length - 1) : scope.parent?.path ?? "$",
 	};
+}
+
+// A reviewer shortcut is available only on a panel with a declared PR
+// comparison and review result. Reuse its assignment and ordered join.
+export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, draft: Definition, catalogue: Catalogue) {
+	const source = scope.nodes.find(n => n.value.session === "fresh" && n.value.returns === "ReviewResult" &&
+		record(n.value.with).pr === "$in.pr");
+	const role = "performance-reviewer";
+	if (!source || !canDuplicate(source) || !isRecord(record(doc.types).ReviewResult) ||
+		!graph.inputs.pr || roleNames(doc, catalogue).has(role) || scope.nodes.some(n => n.value.agent === role)) return;
+	const settings = roleSettings(String(source.value.agent), doc, draft, catalogue);
+	if (!settings || !settings.harness || !settings.model || !settings.effort) return;
+	const { harness, model, effort } = settings;
+	const declaration = {
+		harness, model, effort, instructions: "Inspect the assigned commits for performance regressions.",
+		inputs: { pr: graph.inputs.pr }, returns: source.value.returns,
+	};
+	return insert({ ...doc, roles: { ...record(doc.roles), [role]: declaration } }, scope, scope.rows.length, {
+		id: allocator(graph)("performance"), agent: role, session: "fresh", with: { pr: "$in.pr" },
+		prompt: "Identify avoidable work and cite the affected lines.", returns: declaration.returns,
+	});
+}
+
+export function changeRoleResult(doc: Fields, name: string, returns: Value) {
+	const roles = record(doc.roles);
+	function visit(step: Fields) {
+		const next = { ...step };
+		if (step.agent === name) next.returns = returns;
+		for (const key of ["steps", "watch", "parallel", "then", "else"]) {
+			const rows = step[key];
+			if (Array.isArray(rows)) next[key] = rows.map(v => isRecord(v) ? visit(v) : v);
+		}
+		return next;
+	}
+	return { ...visit(doc), roles: { ...roles, [name]: { ...record(roles[name]), returns } } };
 }

@@ -139,11 +139,11 @@ export function travel(s: Session, redo = false): Session {
 	}, next);
 }
 
-export type EditTarget = { selection: string; inPlace?: boolean };
+export type EditTarget = { selection: string; inPlace?: boolean; presets?: Definition["presets"] };
 
-export function editFields(s: Session, next: Fields, merge = false, selectedPath?: string) {
+export function editFields(s: Session, next: Fields, merge = false, selectedPath?: string, presets = s.definition.presets) {
 	return transact(s, {
-		...s.definition, ref: typeof next.id === "string" ? next.id : "",
+		...s.definition, presets, ref: typeof next.id === "string" ? next.id : "",
 		source: formatSource(next), document: JSON.stringify(next),
 	}, merge, selectedPath);
 }
