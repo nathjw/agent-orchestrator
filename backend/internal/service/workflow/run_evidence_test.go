@@ -115,6 +115,7 @@ func TestRunEvidenceRetry(t *testing.T) {
 	require.NotEqual(t, failed.AgentTurn, retry.AgentTurn)
 	require.Equal(t, "decide", gate.Control)
 	require.Equal(t, "candidate", gate.Candidate.Content)
+	recordInspection(t, "retry", v)
 	h.observe(Observation{Source: "hold", Hold: "on_hold"})
 	held := inspectStable(h)
 	require.Equal(t, "on_hold", held.Hold)
@@ -137,6 +138,9 @@ func inspectParallelPRs(t *testing.T, separate bool) {
 	h, s := previewRoot(t, false)
 	host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
 	advanceLive(h, host)
+	if separate {
+		recordInspection(t, "local", inspectStable(h))
+	}
 	o := Observation{Source: "two targets"}
 	for i, prURL := range []string{"https://github.com/org/r/pull/2", "https://github.com/org/r/pull/1"} {
 		pr := domain.PullRequest{Number: 2 - i, SessionID: h.id.Root, URL: prURL, HeadSHA: "same", BaseSHA: "base", UpdatedAt: h.now}
@@ -163,6 +167,7 @@ func inspectParallelPRs(t *testing.T, separate bool) {
 	last := v.Events[len(v.Events)-1]
 	firstPR, secondPR := v.PullRequests[0], v.PullRequests[1]
 	if separate {
+		recordInspection(t, "two-prs", v)
 		// Separate wakes preserve arrival order even when the lead is busy.
 		firstPR, secondPR = secondPR, firstPR
 		require.Len(t, last.Observations, 1)

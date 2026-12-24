@@ -45,7 +45,8 @@ export function useWorkflowRun(id: string, hostId?: string) {
 				{ signal, params: knownSnapshot ? { path, query: { knownSnapshot } } : { path } },
 			);
 			if (error) throw apiErrorException(error);
-			if (data.graphAvailable && !data.topology && knownSnapshot && data.snapshot === knownSnapshot) {
+			if (data.graphAvailable && !data.topology && knownSnapshot && data.snapshot === knownSnapshot &&
+				data.run === previous?.run && data.epoch === previous.epoch) {
 				return { ...data, topology: previous?.topology };
 			}
 			return data;

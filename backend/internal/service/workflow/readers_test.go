@@ -259,6 +259,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	if len(lead.inputs) != 0 {
 		t.Fatal("early assignment")
 	}
+	recordInspection(t, "draft-one", inspectStable(h))
 	change := h.gate("revise")
 	change.Notes = "add a boundary test"
 	must(t, h.Decide(h.ctx, h.id, change))
@@ -269,6 +270,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	if drafts.Load() != 2 || len(lead.inputs) != 0 {
 		t.Fatal("wrong draft or premature assignment")
 	}
+	recordInspection(t, "draft-two", inspectStable(h))
 	approval := h.gate("approve")
 	must(t, h.Decide(h.ctx, h.id, approval))
 	must(t, h.Decide(h.ctx, h.id, approval))

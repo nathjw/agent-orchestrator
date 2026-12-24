@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { targets, targetName } from "../lib/workflow-activity";
+import { confirmed, targets, targetName } from "../lib/workflow-activity";
 import { plain, type Card, type Review, type Run, type RunView, type Status } from "../lib/workflow-run";
 import { Badge } from "./WorkflowRunMap";
 import { Evidence } from "./WorkflowRunEvidence";
@@ -105,7 +105,7 @@ function Progress({ round, choose }: { round: Round; choose: (card: Card) => voi
 		<p>{review.comparison === "superseded" ? "Earlier revision" : review.comparison === "matching" ? "Matching revision" : "Revision unverified"}</p>
 		{!!working.length && <p>Reviewing · {working.join(", ")}</p>}
 		{votes.length === 1 && votes[0].key === "primary" && plain(review.harness) && <p>Primary · {review.harness}</p>}
-		<p>{review.publication || publication?.name === "ao.submitReview" && publication.received ?
+		<p>{review.publication || publication?.name === "ao.submitReview" && confirmed(publication) ?
 			"Publication recorded" : "Publication unconfirmed"}</p>
 		{review.delivered ? <p>Delivery recorded · {new Date(review.delivered).toLocaleString()}</p> : null}
 		{combined.card && <button type="button" className="wr-link" onClick={() => choose(combined.card!)}>Inspect outcome</button>}
@@ -156,7 +156,7 @@ export function ReviewComparison({ run, view, url, choose }: {
 			return v ? <Report key={i + r.review.id + selected} vote={v} choose={choose} /> : <p key={i}>No matching report.</p>;
 		})}</div>}
 		{feedback.length ? feedback.map(c => <button type="button" className="wr-link" key={c.id} onClick={() => choose(c)}>
-			{c.step?.received ? "Feedback sent to lead" : "Feedback delivery unconfirmed"} · {targets(c.step!).get(url)?.slice(0, 8)}
+			{c.step && confirmed(c.step) ? "Feedback sent to lead" : "Feedback delivery unconfirmed"} · {targets(c.step!).get(url)?.slice(0, 8)}
 		</button>) : <p>No lead feedback receipt recorded for these revisions.</p>}
 	</section>;
 }

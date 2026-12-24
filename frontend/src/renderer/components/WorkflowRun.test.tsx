@@ -9,6 +9,7 @@ import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { aoBridge } from "../lib/bridge";
 import { useArchivedAgents, useAgentTurn, useSelectedAgent } from "../lib/task-agent-selection";
 import { sessionUiKey } from "../lib/hosts";
+import { projectRun, type Run } from "../lib/workflow-run";
 import { WorkflowRun } from "./WorkflowRun";
 import implementationRun from "./testdata/implementation-run.json";
 
@@ -1013,6 +1014,7 @@ it("can fill a gap after polling moves beyond both a pinned window and an earlie
 	const list = screen.getByRole("region", { name: "Run activity" });
 	await waitFor(() => expect(list).toHaveTextContent("Gate 100"));
 	await update(historyWindow(301, 428, [301, 428]));
+	expect(await screen.findByText(/History has a gap/)).toBeVisible();
 	host.GET.mockResolvedValueOnce({ data: { ...historyWindow(173, 300, [228, 229, 300]), revision: 428 } });
 	await user.click(await within(list).findByRole("button", { name: "Load missing history" }));
 	expect(host.GET.mock.lastCall?.[1].params.query.beforeRevision).toBe(301);
@@ -1171,4 +1173,164 @@ it.skipIf(!inspections)("renders engine inspections from concurrent reports thro
 	await update(read("missing"));
 	await screen.findByText(/History only/);
 	expect(screen.getByLabelText("Run activity")).toHaveTextContent("Brief delivered");
+});
+
+it("walks a copied sequence, both conditional exits and nested repeats using opaque parents", async () => {
+	const main = (id: string, binding: string) => ({ id, binding, kind: "agent", arm: "main" });
+	const nodes = [
+		main("alpha", "start"), main("beta", "prepare"), main("third", "validate"),
+		{ ...main("conditional", "exit"), kind: "if" },
+		{ id: "left", parent: "conditional", arm: "then", kind: "end", name: "rejected" },
+		{ id: "right", parent: "conditional", arm: "else", kind: "repeat", limit: 2 },
+		{ id: "inner", parent: "right", arm: "body", kind: "repeat", limit: 3 },
+		{ ...main("leaf", "revisit"), parent: "inner", arm: "body" },
+		main("later", "compile"), main("last", "package"), { id: "exit", arm: "main", kind: "end" },
+	];
+	const run = { ...implementationRun, workflowRef: "copy@2", topology: { root: "copy@2", nodes }, events: [],
+		steps: [{ ...implementationRun.steps[0], name: "validate", location: { node: "third" }, status: "claimed" }] };
+	const { user, update } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = screen.getByLabelText("Run overview");
+	expect(map).toHaveTextContent(/Start.*Prepare.*Validate.*Condition.*Compile.*Package.*Return/);
+	const click = (name: RegExp) => user.click(within(map).getByRole("button", { name }));
+	await click(/^Condition/);
+	expect(map).toHaveTextContent(/Then.*End · Rejected.*Else.*Repeat up to 2/);
+	await click(/^Repeat up to 2 times.*Possible/);
+	await click(/^Repeat up to 3 times.*Possible/);
+	await click(/^Revisit/);
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Revisit");
+	await update({ ...run, snapshot: "copy3", topology: { ...run.topology, nodes: [main("new", "audit"), ...nodes.slice(1)] } });
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	expect(screen.getByLabelText("Run overview")).toHaveTextContent(/Audit.*Prepare.*Validate/);
+	expect(screen.getByLabelText("Run overview")).not.toHaveTextContent("Start");
+});
+
+it("projects overlapping non-review groups by invocation and branch, never by role or turn completion", async () => {
+	const members = ["one", "two", "three", "four", "five"];
+	const topology = { root: "research@1", nodes: [
+		{ workflow: "research@1", id: "split", kind: "parallel", arm: "main", binding: "research", join: "all" },
+		...members.map(binding => ({ workflow: "research@1", id: binding, parent: "split", arm: "branch", kind: "agent", name: "reader", binding })),
+	]};
+	const groups = ["older", "current"].map(id => ({
+		id, location: { node: "split", occurrence: id }, members, completed: ["two", "three", "four"], outstanding: ["one", "five"], joined: false,
+	}));
+	const steps = groups.flatMap(group => members.map((branch, i) => ({
+		kind: "agent", name: "reader", path: branch, effectKey: group.id + branch, revision: group.id === "older" ? 1 : 2,
+		location: { ...group.location, group: group.id, node: branch, branch }, attempt: 1,
+		received: group.completed.includes(branch), status: i === 4 ? "finished" : i ? "settled" : "claimed",
+	})).reverse());
+	const run = { ...implementationRun, events: [], steps, topology, groups };
+	const view = projectRun(run as Run);
+	expect(view.panels.get("older")?.branches.map(c => c.title)).toEqual(["One", "Two", "Three", "Four", "Five"]);
+	expect(view.panels.get("current")?.branches[4].text).toBe("Result unconfirmed");
+	expect(view.panels.get("current")?.join.text).toBe("Waiting for 2");
+	expect(view.map.occurrences.get("split")?.map(c => c.group?.id)).toEqual(["older", "current"]);
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const overview = screen.getByLabelText("Run overview");
+	expect(overview).toHaveTextContent(/One.*Two.*Three.*Four.*Five.*Join results.*Outstanding · One, Five/);
+	expect(overview).not.toHaveTextContent("Publish review");
+});
+
+it("separates same-number PRs, concurrent requests and unapplied receipts", async () => {
+	const urls = [url, "https://github.com/org/other/pull/42"];
+	const run = { ...implementationRun, events: [], pullRequests: urls.map(url => ({ url, number: 42, head: "same" })),
+		steps: urls.map((pr, i) => ({ ...implementationRun.steps[0], name: "ao.sendFeedback", revision: 2,
+			effectKey: "feedback" + i, status: "settled", received: i === 0, receipt: i ? "unapplied" : "accepted",
+			subjects: [{ ...subjects[0], pr, head: "same" }], location: { node: "unknown" } })) };
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	expect(screen.getByLabelText("Recorded on org/repo#42")).toHaveTextContent("Feedback delivered to lead");
+	expect(screen.getByLabelText("Recorded on org/other#42")).not.toHaveTextContent("delivered");
+	expect(screen.getByRole("link", { name: "org/other#42" })).toBeVisible();
+});
+
+it.skipIf(!inspections)("follows engine inspections from native publication through delivery and recheck without losing the earlier verdict", async () => {
+	host.POST.mockClear();
+	const read = (name: string) => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	const { user, update } = reader(read("published"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = screen.getByLabelText("Run overview");
+	expect(map).toHaveTextContent(/Brief delivered.*Task completion.*Return.*Changes requested · Published/);
+	expect(map).not.toHaveTextContent("Feedback delivered");
+	await update(read("recheck"));
+	await screen.findByRole("heading", { name: "Native review is running" });
+	expect(map).toHaveTextContent(/Review 1.*Feedback delivered to lead.*Different revision · B.*Review 2.*Reviewing/);
+	const review = within(map).getByRole("button", { name: /Review 1/ });
+	review.focus();
+	await user.keyboard("{Enter}");
+	const details = screen.getByLabelText("Step details");
+	expect(details).toHaveTextContent(/Revision A.*Changes requested.*Publication recorded.*boundary check/);
+	expect(screen.getByRole("heading", { name: "Native review is running" })).toBeVisible();
+	await user.click(within(map).getByRole("button", { name: /Show .* other events/ }));
+	expect(map.querySelectorAll(".wr-event-grid button")).toHaveLength(10);
+	await update(read("native-checks"));
+	await screen.findByRole("heading", { name: "Checks are running" });
+	expect(review).toHaveAttribute("aria-pressed", "true");
+	expect(details).toHaveTextContent("Revision A");
+	expect(screen.getByRole("heading", { name: "Checks are running" })).toBeVisible();
+	expect(map).toHaveTextContent(/Review 2.*Approved/);
+	expect(map).not.toHaveTextContent("Resolved");
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	await user.click(within(screen.getByLabelText("Run activity")).getByRole("button", { name: /Sent to the lead/ }));
+	await user.click(screen.getByRole("button", { name: "Show on map" }));
+	expect(details).toHaveTextContent("Feedback delivered to the lead");
+	expect(map).toHaveTextContent("On Review feedback");
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(details).toHaveTextContent("Task completion");
+	await update(read("local"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	expect(screen.getByLabelText("Run overview")).not.toHaveTextContent(/Recorded on|Brief delivered/);
+	await update(read("two-prs"));
+	await screen.findByRole("link", { name: "PR #1" });
+	expect(screen.getByRole("link", { name: "PR #1" })).toBeVisible();
+	expect(screen.getByRole("link", { name: "PR #2" })).toBeVisible();
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it.skipIf(!inspections)("opens engine inspections of nested drafts and retries with the live decision reachable", async () => {
+	host.POST.mockClear();
+	const read = (name: string) => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	const { user, update } = reader(read("draft-one"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await update(read("draft-two"));
+	await screen.findByRole("button", { name: "Draft 2" });
+	const map = screen.getByLabelText("Run overview");
+	expect(map).toHaveTextContent(/Analysis.*Combine files.*Specification.*Implementation.*Possible/);
+	expect(map).toHaveTextContent(/End · Exhausted.*Draft 1.*Draft 2.*Approve · Revise · Reject/);
+	expect(map).toHaveTextContent("Revise repeats this group up to the limit. At the limit the run ends as exhausted.")
+	await user.type(screen.getByLabelText("Decision notes"), "Keep this draft");
+	await user.click(within(map).getByRole("button", { name: "Draft 1" }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1");
+	expect(map).toHaveTextContent(/Decision.*Revise/);
+	expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Open current decision" }));
+	expect(screen.getByLabelText("Decision notes")).toHaveValue("Keep this draft");
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 2");
+	await user.click(within(map).getByRole("button", { name: /Analysis.*branches/ }));
+	expect(map).toHaveTextContent(/Impact.*Tests.*Join results.*Joined/);
+	await update(read("retry"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await user.click(within(screen.getByLabelText("Run overview")).getByRole("button", { name: /Draft.*Complete/ }));
+	const records = screen.getByRole("combobox", { name: "Recorded occurrences" });
+	await user.selectOptions(records, within(records).getByRole("option", { name: /Attempt 1.*Failed/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("This attempt failed");
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it("keeps disconnected nodes reachable and never reuses an omitted topology across epochs", async () => {
+	const { topology, ...base } = implementationRun;
+	const { user, update } = reader({ ...base, topology: { ...topology, nodes: [
+		...topology.nodes, { id: "loose", parent: "absent", arm: "then", kind: "wait", name: "approval" },
+	] } });
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = screen.getByLabelText("Run overview");
+	expect(map).toHaveTextContent("Parent context unavailable");
+	await user.click(within(map).getByRole("button", { name: /Approval/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Approval");
+	await update({ ...base, epoch: base.epoch + 1 });
+	expect(await screen.findByText(/History only/)).toBeVisible();
+	expect(screen.queryByLabelText("Run overview")).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	expect(screen.getByLabelText("Run activity")).toHaveTextContent("Lead assignment");
 });
