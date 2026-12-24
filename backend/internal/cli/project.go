@@ -122,7 +122,8 @@ type containerReapConfig struct {
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type workQueueSettings struct {
-	// Preserve this field so the daemon can reject per-item consent in defaults.
+	// Preserve per-item choices so the daemon can reject them in defaults.
+	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty"`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
 	WorkflowSnapshot    string           `json:"workflowSnapshot,omitempty"`
