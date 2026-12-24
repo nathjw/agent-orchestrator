@@ -3,7 +3,7 @@ import { diffLines } from "diff";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { prRepositoryFromUrl } from "../lib/pr-display";
-import { plain, type Step } from "../lib/workflow-run";
+import { plain, type Review, type Step } from "../lib/workflow-run";
 
 type Action = components["schemas"]["WorkflowGateInput"];
 const paper = "max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2";
@@ -64,29 +64,33 @@ export function Documents({ step }: { step: Step }) {
 	);
 }
 
+function PinnedTarget({ url, head }: { url: string; head: string }) {
+	const [open, setOpen] = useState(false);
+	const repository = prRepositoryFromUrl(url);
+	const number = url.match(/\/(?:pull|merge_requests)\/(\d+)/)?.[1];
+	const target = repository && number ? repository + "#" + number : url;
+	return <details onToggle={event => setOpen(event.currentTarget.open)}>
+		<summary>Pinned target · {target} · {head ? "Revision " + head.slice(0, 8) : "Revision unknown"}</summary>
+		{open && <><p>{url}</p>{head && <code>{head}</code>}</>}
+	</details>;
+}
+
 // Use the command's pins, never a later SCM observation. Older hosts
 // serialize batches as comma-separated URL and head pairs.
-export function PinnedTargets({ step }: { step: Step }) {
+export function PinnedTargets({ step, review }: { step?: Step; review?: Review }) {
 	const pins = new Map<string, string>();
-	for (const subject of step.subjects ?? []) {
+	for (const subject of step?.subjects ?? []) {
 		if (subject.pr && (subject.head || !pins.has(subject.pr))) pins.set(subject.pr, subject.head ?? "");
 	}
-	for (const target of step.target?.split(", ") ?? []) {
+	for (const target of step?.target?.split(", ") ?? []) {
 		const [url, head] = target.trim().split(/\s+/);
 		if (url && !pins.get(url)) {
 			pins.set(url, head === "unknown" || head === "removed" ? "" : head?.replace(/^closed\//, "") ?? "");
 		}
 	}
-	return [...pins].map(([url, head]) => {
-		const repository = prRepositoryFromUrl(url);
-		const number = url.match(/\/(?:pull|merge_requests)\/(\d+)/)?.[1];
-		const target = repository && number ? repository + "#" + number : url;
-		return <details key={url}>
-			<summary>{target} · {head ? "Revision " + head.slice(0, 8) : "Revision unknown"}</summary>
-			<p>{url}</p>
-			{head && <code>{head}</code>}
-		</details>;
-	});
+	// Native review cards have the individual review pin, without a command.
+	if (review?.pr && !pins.get(review.pr)) pins.set(review.pr, review.head);
+	return [...pins].map(([url, head]) => <PinnedTarget key={url + " " + head} url={url} head={head} />);
 }
 
 export function Control({

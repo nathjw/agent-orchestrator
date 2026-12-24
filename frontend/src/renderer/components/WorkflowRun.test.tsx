@@ -124,7 +124,7 @@ it("shows ordered branch progress for the pinned pass and keeps reports inspecta
 		</QueryClientProvider>,
 	);
 	await screen.findByRole("button", { name: /3 of 4 done/ });
-	expect(screen.getByText("PR #42")).toBeVisible();
+	expect(screen.getByText(/Pinned target · org\/repo#42 · Revision B/)).toBeVisible();
 	expect(screen.getAllByRole("listitem").map(i => i.textContent?.toLowerCase().replace(/complete|in progress/g, ""))).toEqual(members);
 	await userEvent.setup().click(screen.getByRole("button", { name: /Intent.*Attempt 1/ }));
 	expect(screen.getByText("Assessment intent")).toBeVisible();
@@ -488,6 +488,9 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	const publish = { ...run.steps[3], effectKey: "publish", name: "ao.submitReview", location: {}, status: "pending", received: false };
 	const { user, update } = reader({ ...run, steps: [...run.steps, publish] });
 	await screen.findByText("1 required change in review");
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).not.toHaveTextContent(/Received|Receipt/);
+	expect(details).toHaveTextContent("Pinned target · org/repo#42 · Revision aaaaaaaa");
 	await user.click(screen.getByRole("button", { name: "Open Run" }));
 	expect(screen.queryByText("Feedback sent to the lead")).toBeNull();
 	const feedback = { ...publish, effectKey: "feedback", name: "ao.sendFeedback", reviewPass: undefined, report: undefined, received: true, status: "settled" };
@@ -505,15 +508,51 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	expect(screen.getByText("Passed")).toBeVisible();
 });
 
+it("keeps a keyless publication settlement in the earlier pass of a shared handler", async () => {
+	const first = panelRun("first", true);
+	const next = panelRun("next");
+	const head = "b".repeat(40);
+	const location = { ...first.groups[0].location, node: "$/publish" };
+	const publish = { ...first.steps[3], kind: "action", name: "ao.submitReview", location, effectKey: "publish",
+		receivedAt: 1700000000000 };
+	const node = { id: location.node, parent: location.handler, arm: "handler", kind: "action", name: publish.name };
+	const { user } = reader({
+		...next, topology: { ...next.topology, nodes: [...next.topology.nodes, node] },
+		pullRequests: [{ ...next.pullRequests[0], head }],
+		reviews: [{ ...first.reviews[0], comparison: "superseded" }, { ...next.reviews[0], head }],
+		steps: [...first.steps, publish, ...next.steps.map(s => ({ ...s, subjects: [{ ...subjects[0], head }] }))],
+		groups: [...first.groups, ...next.groups],
+		events: [{ revision: 2, changes: [{ kind: "settled", location }] }],
+	});
+	const map = await screen.findByRole("region", { name: "Run overview" });
+	expect(map).toHaveTextContent("3 of 4 done");
+	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).toHaveTextContent("Revision bbbbbbbb");
+	await user.click(screen.getByText(/Steps and attempts/));
+	await user.click(screen.getByRole("button", { name: /Publish review.*Attempt 1/ }));
+	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Superseded");
+	await user.click(within(details).getByText(/Pinned target · org\/repo#42 · Revision aaaaaaaa/));
+	expect(await within(details).findByText(subjects[0].head)).toBeVisible();
+	expect(details).toHaveTextContent("Receipt");
+	expect(details).not.toHaveTextContent("bbbbbbbb");
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	expect(details).toHaveTextContent("Revision bbbbbbbb");
+});
+
 it("matches native review by batch and target, keeps unknowns distinct and handles stopped and no-PR history", async () => {
-	const run = { ...implementationRun, steps: [{ ...implementationRun.steps[0], status: "settled", received: true,
+	const run = { ...implementationRun, pullRequests: [{ url, number: 42, head: "b".repeat(40) }],
+		steps: [{ ...implementationRun.steps[0], status: "settled", received: true,
 		name: "ao.requestNativeReview", reviewBatch: "batch", subjects }],
 		reviews: [{ batch: "batch", id: "native", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }] };
 	const { update } = reader(run);
 	await screen.findByText("Native review is running");
+	expect(screen.getByRole("region", { name: "Step details" })).toHaveTextContent("Pinned target · org/repo#42 · Revision aaaaaaaa");
 	await update({ ...run, reviews: [{ ...run.reviews[0], comparison: "unknown", verdict: "approved" }] });
 	expect(await screen.findByText("Review revision unverified")).toBeVisible();
 	expect(screen.queryByText("Approved")).toBeNull();
+	expect(screen.getByRole("region", { name: "Step details" })).toHaveTextContent("Revision aaaaaaaa");
 	await update({ ...run, graphAvailable: false, topology: undefined, outcome: "stopped" });
 	expect(await screen.findByRole("heading", { name: "Run stopped" })).toBeVisible();
 	expect(screen.getByText(/History only/)).toBeVisible();
@@ -562,7 +601,7 @@ it.each(["subjects", "target"])("distinguishes same-number pinned PRs and revisi
 		const summary = within(section).getByText(new RegExp(repo), { selector: "summary" });
 		expect(summary).toHaveTextContent(head.slice(0, 8));
 		await user.click(summary);
-		expect(within(summary.parentElement!).getByText(head)).toBeVisible();
+		expect(await within(summary.parentElement!).findByText(head)).toBeVisible();
 	}
 });
 

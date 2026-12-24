@@ -44,13 +44,6 @@ function Details({ card, view, agent, choose }: {
 	const { step, review, group, node } = card;
 	const location = step?.location ?? group?.location;
 	const records = node && !step && !group && !review ? view.steps.filter(c => c.node === node) : [];
-	const targets = new Set(step?.subjects?.flatMap(s => s.pr ? [s.pr] : []) ?? []);
-	if (review?.pr) targets.add(review.pr);
-	const targetLabels = [...targets].map(url => {
-		const number = url.match(/\/(?:pull|merge_requests)\/(\d+)$/)?.[1];
-		return number ? "PR #" + number : "Pull request";
-	});
-	const fallback = step?.target?.match(/\/pull\/(\d+)/)?.[1];
 	const elapsed = card.started && step?.receivedAt && step.receivedAt > card.started ?
 		Math.floor((step.receivedAt - card.started) / 1000) : 0;
 	const next = view.edges.find(edge => edge.meaning === "next" && edge.from === node?.id);
@@ -62,9 +55,9 @@ function Details({ card, view, agent, choose }: {
 		{card.note && <p>{card.note}</p>}
 		{node?.kind === "wait" && <p>Resumes on the recorded event · {card.title}</p>}
 		{review && !step && <p>{plain(review.harness)}{review.created ? <> · Recorded <Time at={review.created} /></> : null}</p>}
-		{elapsed > 0 && <p>Request to receipt · {Math.floor(elapsed / 60)}m {elapsed % 60}s</p>}
-		{step && <p>Attempt {step.attempt} {step.receivedAt ? <> · Receipt <Time at={step.receivedAt} /></> : null}</p>}
-		{step?.target && !targets.size && <p>{fallback ? "PR #" + fallback : "Target in Diagnostics"}</p>}
+		{elapsed > 0 && <p>Request to response · {Math.floor(elapsed / 60)}m {elapsed % 60}s</p>}
+		{step && <p>Attempt {step.attempt} {step.receivedAt ? <> · {step.received ? "Receipt" : "Response"} <Time at={step.receivedAt} /></> : null}</p>}
+		{!view.actions.includes(card) && <PinnedTargets step={step} review={review} />}
 		{node?.kind === "watch" && <p>Runs when the host observes this event.</p>}
 		{node?.kind === "call" && <p>Calls {version(node.name)} at its pinned version.</p>}
 		{node?.kind === "parallel" && !group && <p>Waits for all {view.edges.filter(e => e.from === node.id && e.meaning === "split").length} branch results.</p>}
@@ -72,7 +65,6 @@ function Details({ card, view, agent, choose }: {
 		{step?.agentSession && <button className="wr-link" type="button" onClick={() => agent(step.agentSession!)}>
 			Open agent conversation
 		</button>}
-		{targets.size > 0 && <p>Received · {targetLabels.join(", ")}</p>}
 		{step?.report && <p>{step.name === "ao.submitReview" ? "Combined report" : "Result"} · {step.report.requiredChanges} required {step.report.requiredChanges === 1 ? "change" : "changes"} · {step.report.suggestions} suggestions</p>}
 		{review && <p>{review.comparison === "matching" ? "Matches the recorded PR revision" :
 			review.comparison === "superseded" ? "Earlier revision" : "Could not verify the revision"}</p>}

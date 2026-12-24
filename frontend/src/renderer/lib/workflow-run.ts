@@ -265,7 +265,9 @@ export function projectRun(run: Run) {
 			const effect = effects.get(change.key ?? "");
 			const card = effect ?? definitions.get(change.location?.node ?? "");
 			if (effect && change.kind === "requested") effect.started = event.recorded;
-			if (card && !effect && change.kind === "settled") {
+			// A keyless settlement identifies a node, not a command in the
+			// selected pass. Command status comes from its attempt above.
+			if (card && !effect && change.kind === "settled" && !["action", "agent", "human"].includes(card.kind)) {
 				Object.assign(card, status("done", "Recorded"), { at: event.recorded });
 			}
 			activity.push({ id: event.revision + ":change:" + i, card, title: card?.title ?? "Run",
