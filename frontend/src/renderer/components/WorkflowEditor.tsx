@@ -651,9 +651,12 @@ export function WorkflowEditor({
 		},
 		onError: (error) => setMessage(error.message),
 		onSettled: async (_, _error, operation) => {
-			// Refresh after conflicts too, so a newer host revision can be reopened.
-			if (operation === "draft" || operation === "publish")
-				await cache.invalidateQueries({ queryKey: ["workflow-catalogue", hostId, projectId] });
+			if (operation !== "draft" && operation !== "publish") return;
+			const queryKey = ["workflow-catalogue", hostId, projectId];
+			// Invalidation only refetches active catalogues. On return to another
+			// project, wait for fresh data before offering its draft revisions.
+			cache.removeQueries({ queryKey, type: "inactive" });
+			await cache.invalidateQueries({ queryKey });
 		},
 	});
 	useLayoutEffect(() => {

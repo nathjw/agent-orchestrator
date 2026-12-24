@@ -113,35 +113,62 @@ it("groups numeric revisions, opens immutable sources and keeps a renamed copy",
 	expect(api.post).not.toHaveBeenCalled();
 });
 
-it("prevents reopening a pending write and uses the returned revision for the next save", async () => {
-	api.get.mockResolvedValue({ data: catalogue });
+it.each(["active", "inactive"])("reopens only the saved revision when the project is %s at write completion", async (state) => {
+	const ref = "team.notes@1";
+	const draft = (revision: number, step: string) => {
+		const steps = [{ id: step, wait: "ao.taskCompleted" }];
+		const source = `apiVersion: ao/v1\nid: ${ref}\nsteps:\n  - id: ${step}\n    wait: ao.taskCompleted`;
+		return { ...definition(ref, false), revision, source, document: JSON.stringify({ apiVersion: "ao/v1", id: ref, steps }) };
+	};
+	const initial = draft(1, "initial");
+	const saved = draft(2, "first");
+	const next = draft(3, "second");
+	const response = (d: typeof initial) => ({ data: { ...catalogue, definitions: [...catalogue.definitions, d] } });
+	api.get.mockResolvedValue(response(initial));
 	const { user, show } = setup();
 	const pending = Promise.withResolvers<unknown>();
 	api.post.mockReturnValueOnce(pending.promise);
-	await user.click(await screen.findByRole("button", { name: /Broken/ }));
+	await user.click(await screen.findByRole("button", { name: /Notes/ }));
+	await user.click(button("YAML"));
 	const edit = (value: string) => fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value } });
-	edit("steps: [first]");
+	edit(saved.source);
 	await user.click(button("Save draft"));
 	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("review");
 	expect(api.post.mock.calls[0][1].body.definition.revision).toBe(1);
 	await user.click(button("Back to workflows"));
-	expect(button(/Broken/)).toBeDisabled();
+	expect(button(/Notes/)).toBeDisabled();
 	expect(button(/Planning/)).toBeEnabled();
 	show("b");
-	expect(await screen.findByRole("button", { name: /Broken/ })).toBeEnabled();
+	expect(await screen.findByRole("button", { name: /Notes/ })).toBeEnabled();
 	show("a");
-	expect(await screen.findByRole("button", { name: /Broken/ })).toBeDisabled();
-	const saved = { ...definition("team.broken@1", false), revision: 2, source: "steps: [first]" };
-	api.get.mockResolvedValue({ data: { ...catalogue, definitions: [saved] } });
+	expect(await screen.findByRole("button", { name: /Notes/ })).toBeDisabled();
+	const project = () => screen.getByLabelText("Workflow project");
+	if (state === "inactive") {
+		await user.selectOptions(project(), "same");
+		expect(await screen.findByRole("button", { name: /Notes/ })).toBeEnabled();
+	}
+	const refresh = Promise.withResolvers<unknown>();
+	api.get.mockReturnValueOnce(refresh.promise);
 	await act(async () => pending.resolve({ data: { definition: saved } }));
-	await waitFor(() => expect(button(/Broken/)).toBeEnabled());
-	await user.click(button(/Broken/));
+	if (state === "inactive") {
+		await user.selectOptions(project(), "other");
+		expect(screen.queryByRole("button", { name: /Notes/ })).toBeNull();
+		expect(screen.getByText("Loading workflows…")).toBeVisible();
+	} else {
+		expect(button(/Notes/)).toBeDisabled();
+	}
+	expect(api.get).toHaveBeenLastCalledWith("a", "other");
+	await act(async () => refresh.resolve(response(saved)));
+	await waitFor(() => expect(button(/Notes/)).toBeEnabled());
+	await user.click(button(/Notes/));
+	await user.click(button("YAML"));
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(saved.source);
-	edit("steps: [second]");
-	api.post.mockResolvedValueOnce({ data: { definition: { ...saved, revision: 3, source: "steps: [second]" } } });
+	edit(next.source);
+	api.post.mockResolvedValueOnce({ data: { definition: next } });
+	api.get.mockResolvedValueOnce(response(next));
 	await user.click(button("Save draft"));
 	await screen.findByText("Draft saved");
-	expect(api.post.mock.calls[1][1].body.definition).toMatchObject({ ref: saved.ref, revision: 2, source: "steps: [second]" });
+	expect(api.post.mock.calls[1][1].body.definition).toMatchObject({ ref, revision: 2, source: next.source });
 });
 
 it("offers a newer host draft after a conflict and preserves the stale local edit separately", async () => {
