@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
@@ -67,6 +69,11 @@ func TestRunEvidenceRetry(t *testing.T) {
 }
 
 func TestRunEvidenceParallelPRs(t *testing.T) {
+	t.Run("same wake", func(t *testing.T) { inspectParallelPRs(t, false) })
+	t.Run("separate wakes", func(t *testing.T) { inspectParallelPRs(t, true) })
+}
+
+func inspectParallelPRs(t *testing.T, separate bool) {
 	h, s := previewRoot(t, false)
 	host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
 	advanceLive(h, host)
@@ -79,6 +86,10 @@ func TestRunEvidenceParallelPRs(t *testing.T) {
 		}
 		must(t, h.Store.WriteSCMObservation(h.ctx, pr, checks, nil, nil, nil, ports.ReviewWritePreserve))
 		o.add(flow.Evidence("ao.ciFailure", flow.Check{State: flow.Ready, PRURL: prURL, HeadSHA: "same", Evidence: "check-" + prURL}, "build", flow.HeadSubject(nil, prURL, "same")))
+		if separate && i == 0 {
+			h.observe(o)
+			o = Observation{Source: "second wake"}
+		}
 	}
 	h.observe(o)
 	v := inspectStable(h)
@@ -89,21 +100,81 @@ func TestRunEvidenceParallelPRs(t *testing.T) {
 	raw, err := json.Marshal(v)
 	must(t, err)
 	require.NotContains(t, string(raw), "private log")
-	require.Len(t, v.Events[len(v.Events)-1].Observations, 2)
+	last := v.Events[len(v.Events)-1]
+	firstPR, secondPR := v.PullRequests[0], v.PullRequests[1]
+	if separate {
+		// Separate wakes preserve arrival order even when the lead is busy.
+		firstPR, secondPR = secondPR, firstPR
+		require.Len(t, last.Observations, 1)
+		require.Empty(t, last.Changes)
+		require.True(t, slices.ContainsFunc(v.WaitDetails, func(w RunWait) bool {
+			return w.Reason == "resource_busy" && w.Location.Occurrence == last.Observations[0].Key
+		}))
+	} else {
+		require.Len(t, last.Observations, 2)
+	}
 	require.Len(t, v.Steps, 1)
 	require.Equal(t, "ao.ciFailure", v.Steps[0].Location.Event)
 	require.Equal(t, v.Steps[0].Occurrence, v.Steps[0].Location.Occurrence)
-	require.Equal(t, v.PullRequests[0].URL, v.Steps[0].Subjects[0].PR)
+	require.Equal(t, firstPR.URL, v.Steps[0].Subjects[0].PR)
 	first := h.claim("ao.sendCI")
 	must(t, h.finish(h.ctx, first, Result{Value: ref("Receipt", "accepted")}))
 	v = inspectStable(h)
 	require.Len(t, v.Steps, 2)
+	require.False(t, v.Truncated)
+	require.Contains(t, v.Events, last)
+	require.True(t, slices.ContainsFunc(last.Observations, func(o RunObservation) bool {
+		return o.Key == v.Steps[1].Occurrence && o.PR == secondPR.URL
+	}))
 	require.NotEqual(t, v.Steps[0].Occurrence, v.Steps[1].Occurrence)
 	require.Equal(t, v.Steps[0].Location.Node, v.Steps[1].Location.Node)
-	require.Equal(t, v.PullRequests[1].URL, v.Steps[1].Subjects[0].PR)
+	require.Equal(t, secondPR.URL, v.Steps[1].Subjects[0].PR)
 	require.Equal(t, h.now.UnixMilli(), v.Steps[0].ReceivedAt)
 	require.Equal(t, h.now.UnixMilli(), v.Events[0].Recorded)
 	require.Positive(t, v.Events[0].Sequence)
+}
+
+func TestRunEvidenceClosedParallelGates(t *testing.T) {
+	src := strings.Replace(flow.Implementation, "      - {emit: opened, value: $event}", `      - id: approvals
+        parallel:
+          - {id: first, human: First, with: {target: $event}, choices: [approve]}
+          - {id: second, human: Second, with: {target: $event}, choices: [approve]}
+        join: all
+      - {emit: opened, value: $event}`, 1)
+	h, host, pr := liveGateSource(t, src)
+	write := func(p domain.PullRequest) {
+		must(t, h.Store.WriteSCMObservation(h.ctx, p, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	}
+	other := pr
+	other.Number, other.URL = 43, "https://github.com/org/repo/pull/43"
+	write(pr)
+	write(other)
+	advanceLive(h, host)
+	choice := gateChoice(h, pr.URL+" A")
+	_, err := h.InspectRun(h.ctx, h.id.Root, &choice)
+	must(t, err)
+	before := inspectStable(h)
+	require.Len(t, before.Groups, 2)
+	i := slices.IndexFunc(before.Groups, func(g RunGroup) bool { return len(g.Completed) == 1 })
+	require.NotEqual(t, -1, i)
+	require.Len(t, before.Groups[i].Outstanding, 1)
+
+	pr.Closed = true
+	write(pr)
+	advanceLive(h, host)
+	after := inspectStable(h)
+	require.True(t, after.Active)
+	require.Len(t, after.Groups, 2)
+	closed, open := after.Groups[i], after.Groups[1-i]
+	require.Equal(t, before.Groups[i].ID, closed.ID)
+	fact, ok := h.view().State.Facts[closed.Location.Occurrence]
+	require.True(t, ok)
+	require.False(t, fact.OpenedHeadRetired(nil))
+	require.False(t, closed.Joined)
+	require.True(t, closed.Superseded)
+	require.Empty(t, closed.Outstanding)
+	require.False(t, open.Superseded)
+	require.Equal(t, []string{"first", "second"}, open.Outstanding)
 }
 
 func TestRunEvidencePinnedHistory(t *testing.T) {

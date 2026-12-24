@@ -1694,14 +1694,13 @@ func (q *Queries) WorkflowInspectionCommands(ctx context.Context, arg WorkflowIn
 
 const workflowInspectionHistory = `-- name: WorkflowInspectionHistory :many
 SELECT revision,recorded,transitions,evidence FROM workflow_history
-WHERE run_id=? AND (transitions NOT IN ('null','[]') OR revision=?)
+WHERE run_id=?
 ORDER BY revision DESC LIMIT ?
 `
 
 type WorkflowInspectionHistoryParams struct {
-	RunID    string
-	Revision int64
-	Limit    int64
+	RunID string
+	Limit int64
 }
 
 type WorkflowInspectionHistoryRow struct {
@@ -1712,7 +1711,7 @@ type WorkflowInspectionHistoryRow struct {
 }
 
 func (q *Queries) WorkflowInspectionHistory(ctx context.Context, arg WorkflowInspectionHistoryParams) ([]WorkflowInspectionHistoryRow, error) {
-	rows, err := q.db.QueryContext(ctx, workflowInspectionHistory, arg.RunID, arg.Revision, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, workflowInspectionHistory, arg.RunID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

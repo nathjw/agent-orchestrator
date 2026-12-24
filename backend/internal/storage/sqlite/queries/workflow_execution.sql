@@ -424,7 +424,7 @@ AND (status NOT IN ('settled','retired') OR effect_key IN (
 
 -- name: WorkflowInspectionHistory :many
 SELECT revision,recorded,transitions,evidence FROM workflow_history
-WHERE run_id=? AND (transitions NOT IN ('null','[]') OR revision=?)
+WHERE run_id=?
 ORDER BY revision DESC LIMIT ?;
 
 -- name: WorkflowInspectionSignals :many

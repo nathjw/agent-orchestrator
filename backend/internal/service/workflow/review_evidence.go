@@ -185,11 +185,13 @@ func (out *Inspection) reviewEvidence(ctx context.Context, q *gen.Queries, root 
 		}
 		if i, ok := urls[r.PRURL]; ok {
 			pr := out.PullRequests[i]
-			if pr.Head != "" && v.Head != "" && (v.Base == "" || pr.Base != "") {
+			headKnown := pr.Head != "" && v.Head != ""
+			baseKnown := pr.Base != "" && v.Base != ""
+			switch {
+			case headKnown && pr.Head != v.Head, baseKnown && pr.Base != v.Base:
+				v.Comparison = "superseded"
+			case headKnown && (v.Base == "" || baseKnown):
 				v.Comparison = "matching"
-				if pr.Head != v.Head || v.Base != "" && v.Base != pr.Base {
-					v.Comparison = "superseded"
-				}
 			}
 		}
 		out.Reviews = append(out.Reviews, v)

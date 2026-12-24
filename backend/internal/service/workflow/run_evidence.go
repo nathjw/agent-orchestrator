@@ -141,7 +141,7 @@ func subjects(s flow.RunState, list []flow.Subject) []RunSubject {
 }
 
 func (out *Inspection) history(ctx context.Context, q *gen.Queries, p flow.Plan, s flow.RunState) error {
-	rows, err := q.WorkflowInspectionHistory(ctx, gen.WorkflowInspectionHistoryParams{RunID: out.Run, Revision: out.Revision, Limit: historyWindow + 1})
+	rows, err := q.WorkflowInspectionHistory(ctx, gen.WorkflowInspectionHistoryParams{RunID: out.Run, Limit: historyWindow + 1})
 	if err != nil {
 		return err
 	}
@@ -258,11 +258,11 @@ func (out *Inspection) groups(p flow.Plan, s flow.RunState) {
 			continue
 		}
 		g := RunGroup{ID: path, Location: loc, Members: names}
-		if loc.Occurrence != "" {
-			_, ok := s.Facts[loc.Occurrence]
-			g.Superseded = !ok
-		}
 		_, g.Joined = s.Results[path]
+		if loc.Occurrence != "" {
+			obs, recorded := s.Facts[loc.Occurrence]
+			g.Superseded = !recorded || (!g.Joined && obs.OpenedHeadRetired(s.Subjects))
+		}
 		for _, name := range names {
 			if _, ok := s.Results[path+"/"+name]; ok {
 				g.Completed = append(g.Completed, name)

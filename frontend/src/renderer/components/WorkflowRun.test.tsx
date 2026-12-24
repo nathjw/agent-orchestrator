@@ -115,6 +115,55 @@ it("shows ordered branch progress for the pinned pass and keeps reports inspecta
 	expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
 });
 
+it.each([
+	{
+		state: "joined",
+		result: { joined: true, completed: ["general", "intent", "compliance", "security"] },
+		progress: "4 of 4 reports received",
+		missing: "received",
+	},
+	{
+		state: "in progress",
+		result: { joined: false, completed: ["general", "security"], outstanding: ["intent", "compliance"] },
+		progress: "2 of 4 reports received, waiting for intent, compliance",
+		missing: "pending",
+	},
+	{
+		state: "superseded",
+		result: { joined: false, completed: ["general", "security"], superseded: true },
+		progress: "2 of 4 reports received · superseded",
+		missing: "superseded",
+	},
+])("uses $state group results when the command window contains only one reader", async ({ result, progress, missing }) => {
+	const members = ["general", "intent", "compliance", "security"];
+	const step = {
+		path: "$/panel/security",
+		name: "security reader",
+		attempt: 1,
+		revision: 4,
+		status: "settled",
+		received: true,
+		location: { group: "pass", members, branch: "security" },
+	};
+	const groups = [
+		{ id: "other", members, joined: false, outstanding: members },
+		{ id: "pass", members, ...result },
+	];
+	host.GET.mockResolvedValue({ data: { run: "run", revision: 150, truncated: true, steps: [step], groups } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowRun hostId="h" id="lead" />
+		</QueryClientProvider>,
+	);
+	await screen.findByText(progress);
+	expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+		"general · received",
+		"intent · " + missing,
+		"compliance · " + missing,
+		"security · received · attempt 1",
+	]);
+});
+
 it("sends only a recheck bound to the inspection and never replays an effect", async () => {
 	const step = {
 		path: "$/0",

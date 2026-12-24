@@ -767,6 +767,22 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 			require.Equal(t, 1, publication.Report.RequiredChanges)
 			require.False(t, publication.Received)
 			require.Empty(t, sink.inputs)
+
+			require.Equal(t, "matching", joined.Reviews[0].Comparison)
+			require.NotEmpty(t, joined.Reviews[0].Base)
+			for _, tc := range []struct{ head, base, want string }{
+				{pr.HeadSHA, "", "unknown"},
+				{"B", "", "superseded"},
+				{"", "different-base", "superseded"},
+			} {
+				pr.HeadSHA, pr.BaseSHA = tc.head, tc.base
+				pr.UpdatedAt = pr.UpdatedAt.Add(time.Second)
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+				moved := inspectStable(h)
+				require.Equal(t, tc.head, moved.PullRequests[0].Head)
+				require.Equal(t, tc.base, moved.PullRequests[0].Base)
+				require.Equal(t, tc.want, moved.Reviews[0].Comparison)
+			}
 			return
 		}
 		host.scheduleReader = nil

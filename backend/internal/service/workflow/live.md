@@ -52,12 +52,15 @@ keep displaying the journal. The current catalogue cannot reconstruct a run.
   workflow. A watch can have many occurrences. An absent command says
   nothing about whether a condition ran or a transform was skipped.
 * Use `events` in revision order and preserve the change order within each
-  revision. Continuations can share an input sequence. Times are Unix
-  milliseconds. Observations describe recorded inputs. A request, receipt
-  and validated step result can be distinct events.
+  revision. A revision can contain observations and no transitions, such
+  as a CI failure waiting for a busy lead. Continuations can share an input
+  sequence. Times are Unix milliseconds. Observations describe recorded
+  inputs. A request, receipt and validated step result can be distinct events.
 * Match `steps[].effectKey` to the change key. Use `location.node` for
   selection, `location.iterations` for repeats and `attempt` for retries.
-  `groups` counts validated branch results in declaration order. Look up a
+  Match `location.group` to `groups[].id` for completed and outstanding
+  branches, even when earlier commands fall outside the window. A retired
+  handler can have no outstanding branches without joining. Look up a
   panel pass by review ID (`reviews[].id`) and a native batch by `batch`,
   PR and head. A matching comparison describes the saved commits only.
   Even an approved report cannot establish current merge eligibility.
