@@ -998,7 +998,9 @@ func TestPanelSubmissionGuards(t *testing.T) {
 	}
 }
 
-func acceptTestPublication(context.Context, domain.ReviewRun, string) error { return nil }
+func acceptTestPublication(context.Context, domain.ReviewRun, string, ports.SCMReviewPublicationVerifier) error {
+	return nil
+}
 
 func TestSubmitKeepsUnverifiedResultRunning(t *testing.T) {
 	providerErr := errors.New("provider unavailable")
@@ -1006,7 +1008,9 @@ func TestSubmitKeepsUnverifiedResultRunning(t *testing.T) {
 		st := &fakeStore{ok: true, run: domain.ReviewRun{ID: "run", SessionID: "worker", PRURL: "pr", Status: domain.ReviewRunRunning}}
 		svc := New(nil, st)
 		if !unavailable {
-			svc.publicationVerifier = func(context.Context, domain.ReviewRun, string) error { return providerErr }
+			svc.publicationVerifier = func(context.Context, domain.ReviewRun, string, ports.SCMReviewPublicationVerifier) error {
+				return providerErr
+			}
 		}
 		_, err := svc.Submit(t.Context(), "worker", "run", domain.VerdictChangesRequested, "fix", "123")
 		if !unavailable && !errors.Is(err, providerErr) {

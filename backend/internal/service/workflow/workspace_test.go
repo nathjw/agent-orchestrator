@@ -32,7 +32,7 @@ type reviewWorkspace struct {
 	moved                      atomic.Bool
 	conflict                   atomic.Bool
 	wrongAccount, lostResponse atomic.Bool
-	posts                      atomic.Int32
+	posts, verifications       atomic.Int32
 	body                       atomic.Value
 }
 
@@ -104,6 +104,13 @@ func workspaceFixture(h *harness) *reviewWorkspace {
 			return
 		}
 		switch r.URL.Path {
+		case "/repos/org/alpha/pulls/1/reviews/42":
+			if w.verifications.Add(1) == 1 {
+				http.Error(rw, "private verifier marker", http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprintf(rw, `{"id":42,"state":"COMMENTED","submitted_at":"now","commit_id":%q}`, w.head["alpha"])
+			return
 		case "/repos/org/alpha/pulls/1/reviews":
 			var posted map[string]any
 			assert.Equal(t, http.MethodPost, r.Method)
@@ -181,8 +188,7 @@ func TestSharedWorkspaceReview(t *testing.T) {
 	must(t, h.Store.UpsertWorkspaceProject(h.ctx, project, children))
 	w.conflict.Store(true)
 	probe := bindPanel(h, nil)
-	probe.repositories = github.NewRepoResolver(w.provider)
-	_, err = probe.repository(h.ctx, "org/alpha")
+	_, err = probe.repository(h.ctx, "org/alpha", github.NewRepoResolver(w.provider))
 	require.ErrorContains(t, err, "does not match")
 	w.conflict.Store(false)
 	var calls atomic.Int32
@@ -377,6 +383,44 @@ func TestWorkflowPublisherChangesBeforePost(t *testing.T) {
 	require.NotEqual(t, domain.VerdictApproved, runs[0].Verdict)
 }
 
+func TestWorkflowPublisherFinalVerificationRedacted(t *testing.T) {
+	h := fixture(t, implementation, false)
+	w := workspaceFixture(h)
+	a, _ := reserveWorkspacePanel(h, w)
+	testReaders(t, func(string, assignment) string {
+		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+	})
+	for range 4 {
+		h.dispatch(a)
+	}
+	reviews.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string, scoped ports.SCMReviewPublicationVerifier) error {
+		require.NotNil(t, scoped)
+		published, err := scoped.HasPublishedReview(ctx, ports.SCMPRRef{URL: run.PRURL, Repo: ports.SCMRepo{Repo: "org/alpha", Owner: "org", Name: "alpha"}, Number: 1, ReviewTargetSHA: run.TargetSHA}, id)
+		if w.verifications.Load() == 1 {
+			assert.ErrorContains(t, err, "private verifier marker")
+		} else {
+			require.NoError(t, err)
+			require.True(t, published)
+		}
+		return err
+	})(a.Review)
+	claim := h.claim("ao.submitReview")
+	out := a.Execute(h.ctx, claim)
+	require.True(t, out.Unknown)
+	must(t, h.finish(h.ctx, claim, out))
+	pending := h.view().Commands
+	require.Len(t, pending, 1)
+	require.NotContains(t, string(pending[0].Receipt), "private verifier marker")
+	require.Contains(t, string(pending[0].Receipt), "verification")
+	require.NotContains(t, out.Failure, "private verifier marker")
+	require.Contains(t, out.Failure, "verification")
+	h.now = h.now.Add(lease + time.Second)
+	h.dispatch(a)
+	require.Empty(t, h.view().Commands)
+	require.Equal(t, int32(2), w.verifications.Load())
+	require.Equal(t, int32(1), w.posts.Load())
+}
+
 func TestSharedWorkspacePublication(t *testing.T) {
 	h := fixture(t, implementation, false)
 	w := workspaceFixture(h)
@@ -387,7 +431,7 @@ func TestSharedWorkspacePublication(t *testing.T) {
 	for range 4 {
 		h.dispatch(a)
 	}
-	reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+	reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 		if run.PRURL != pr.URL || run.TargetSHA != pr.HeadSHA || run.WorkflowBaseSHA != pr.BaseSHA || id != "42" {
 			return ErrStale
 		}
@@ -590,7 +634,7 @@ func exerciseDesignPanel(t *testing.T, lose bool) {
 	rec.Metadata.WorkspacePath = w.root
 	sessions := &observedSessions{current: domain.Session{SessionRecord: rec}}
 	launcher, sink, lead := &nativeLauncher{}, &feedbackSink{}, &designLead{}
-	host := liveHost(h, sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+	host := liveHost(h, sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 		if run.TargetSHA != w.head["alpha"] || run.WorkflowBaseSHA != w.base["alpha"] || id != "42" {
 			return ErrStale
 		}
@@ -679,7 +723,7 @@ func exerciseDesignPanel(t *testing.T, lose bool) {
 		must(t, err)
 		h.restart()
 		h.now = h.now.Add(lease + time.Second)
-		host = liveHost(h, sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+		host = liveHost(h, sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 			if run.TargetSHA != pr.HeadSHA || id != "42" {
 				return ErrStale
 			}

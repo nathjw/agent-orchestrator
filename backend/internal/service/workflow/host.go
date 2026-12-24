@@ -132,7 +132,6 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 				// dispatch and publication unbound while Auto Review is off.
 				a.Panel = &Panel{}
 				if h.GitHub != nil && p.Publisher().Approved() {
-					a.repositories = github.NewRepoResolver(h.GitHub)
 					a.Panel.Lookup = publicationTarget{h.GitHub, p.Publisher(), a}.Lookup
 				}
 			}

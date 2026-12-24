@@ -69,7 +69,7 @@ func bindPanelStore(h *harness, p *Panel, runs core.Store, check func(context.Co
 	db := h.Store
 	clock := func() time.Time { return h.now }
 	engine := core.New(core.Deps{Store: runs, Sessions: db, Projects: db, PRs: db, Clock: clock, FeedbackCheck: check})
-	service := reviews.New(engine, db, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+	service := reviews.New(engine, db, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 		if id != "42" || run.TargetSHA != "A" {
 			return ErrStale
 		}
@@ -244,7 +244,7 @@ func TestImplementationPanel(t *testing.T) {
 				return nil
 			})
 			if target != nil {
-				reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+				reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 					if run.TargetSHA != pr.HeadSHA || id != "42" {
 						return ErrStale
 					}

@@ -55,11 +55,11 @@ func TestWorkflowReviewRequiresCurrentIdentityAndHead(t *testing.T) {
 		t.Fatal("accepted different base repository")
 	}
 	mismatch.Store(false)
-	ref, sha, err := p.WorkflowTarget(t.Context(), url, head, operator)
+	target, sha, err := p.WorkflowTarget(t.Context(), url, head, operator)
 	if err != nil || sha != base {
 		t.Fatal(sha, err)
 	}
-	if err = p.PostWorkflowReview(t.Context(), ref, operator, ":robot: report", []WorkflowComment{{Path: "main.go", Line: 1, Side: "RIGHT", Body: ":robot: fix"}}, func() error { return nil }); err != nil || posts.Load() != 1 {
+	if err = p.PostWorkflowReview(t.Context(), target.Ref(), operator, ":robot: report", []WorkflowComment{{Path: "main.go", Line: 1, Side: "RIGHT", Body: ":robot: fix"}}, func() error { return nil }); err != nil || posts.Load() != 1 {
 		t.Fatal(err, posts.Load())
 	}
 }
@@ -74,7 +74,11 @@ func TestWorkflowReviewRedactsProviderErrors(t *testing.T) {
 	f.on(http.MethodPost, "/graphql", denied)
 	p := newProviderForTest(t, f)
 	_, _, target := p.WorkflowTarget(t.Context(), "https://github.com/octocat/hello/pull/42", strings.Repeat("a", 40), operator)
-	_, receipt := p.FetchWorkflowReview(t.Context(), validMergeRequest().PR, operator.Login, "review")
+	reader, err := p.WorkflowReceiptTarget(t.Context(), "https://github.com/octocat/hello/pull/42", strings.Repeat("a", 40), operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, receipt := reader.FetchWorkflowReview(t.Context(), "review")
 	for _, err := range []error{target, receipt} {
 		if err != domain.ErrPublisherUnavailable {
 			t.Fatalf("unexpected provider diagnostic %v", err)
@@ -119,9 +123,76 @@ func TestWorkflowReviewRejectsRepeatingSummaryCursor(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"pageInfo":{"hasPreviousPage":true,"startCursor":"same"},"nodes":[]},"reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}`)
 	})
-	_, err := newProviderForTest(t, f).FetchWorkflowReview(t.Context(), validMergeRequest().PR, "owner", "review")
+	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":1,"login":"operator"}`) })
+	reader, err := newProviderForTest(t, f).WorkflowReceiptTarget(t.Context(), "https://github.com/octocat/hello/pull/42", strings.Repeat("a", 40), operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reader.FetchWorkflowReview(t.Context(), "review")
 	if err == nil || f.callsTo(http.MethodPost, "/graphql") != 2 {
 		t.Fatalf("expected incomplete review pagination, got %v", err)
+	}
+}
+
+func TestWorkflowPublisherReadCredential(t *testing.T) {
+	f := newFakeGH(t)
+	var token atomic.Value
+	token.Store("first")
+	source := &scmtoken.EnvCLI{Run: func(context.Context) (string, error) { return token.Load().(string), nil }}
+	p, err := NewProvider(ProviderOptions{Token: source, RESTBase: f.server.URL, GraphQLURL: f.server.URL + "/graphql"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) {
+		// A concurrent preview refreshes the shared source before /user returns.
+		token.Store("second")
+		source.InvalidateToken()
+		if _, err := source.Token(r.Context()); err != nil {
+			t.Error(err)
+		}
+		fmt.Fprint(w, `{"id":1,"login":"operator"}`)
+	})
+	check := func(r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer first" {
+			t.Errorf("unchecked credential used for %s", r.URL.Path)
+		}
+	}
+	url := "https://github.com/octocat/hello/pull/42"
+	sha := strings.Repeat("a", 40)
+	f.on(http.MethodGet, "/repos/octocat/hello/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		check(r)
+		fmt.Fprintf(w, `{"state":"open","html_url":%q,"head":{"sha":%q},"base":{"sha":%q,"repo":{"full_name":"octocat/hello"}}}`, url, sha, strings.Repeat("b", 40))
+	})
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		check(r)
+		first := f.callsTo(http.MethodPost, "/graphql") == 1
+		fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{"reviewSummaries":{"pageInfo":{"hasPreviousPage":false},"nodes":[]},"reviewThreads":{"pageInfo":{"hasPreviousPage":%t,"startCursor":"next"},"nodes":[]}}}}}`, first)
+	})
+	f.on(http.MethodGet, "/repos/octocat/hello", func(w http.ResponseWriter, r *http.Request) {
+		check(r)
+		fmt.Fprint(w, `{"id":101,"full_name":"octocat/hello"}`)
+	})
+	f.on(http.MethodGet, "/repos/octocat/hello/pulls/42/reviews/7", func(w http.ResponseWriter, r *http.Request) {
+		check(r)
+		fmt.Fprintf(w, `{"id":7,"state":"COMMENTED","submitted_at":"now","commit_id":%q}`, sha)
+	})
+	target, _, err := p.WorkflowTarget(t.Context(), url, sha, operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo, err := target.Repositories().ResolveGitHubRepository(t.Context(), "octocat", "hello"); err != nil || repo.ID != 101 {
+		t.Fatal("repository confirmation", err)
+	}
+	if _, err := target.FetchWorkflowReview(t.Context(), "review"); err != nil || f.callsTo(http.MethodPost, "/graphql") != 2 {
+		t.Fatal("receipt pagination", err)
+	}
+	if ok, err := target.HasPublishedReview(t.Context(), target.Ref(), "7"); !ok || err != nil {
+		t.Fatal("final REST verification", err)
+	}
+	other := target.Ref()
+	other.ReviewTargetSHA = strings.Repeat("b", 40)
+	if ok, err := target.HasPublishedReview(t.Context(), other, "7"); ok || err == nil {
+		t.Fatal("accepted a different pass target")
 	}
 }
 

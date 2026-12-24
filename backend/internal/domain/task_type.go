@@ -181,9 +181,10 @@ type WorkflowPublisher struct {
 }
 
 var (
-	ErrPublisherUnavailable = errors.New("GitHub publisher unavailable. Restore GitHub sign-in on the host and refresh the preview")
-	ErrPublisherMissing     = errors.New("no approved GitHub publisher. Preview and authorise a new automatic panel or leave Auto Review off")
-	ErrPublisherChanged     = errors.New("GitHub publisher changed. Restore the approved account or preview and authorise a new selection")
+	ErrPublisherVerification = errors.New("GitHub review verification failed. Check the approved account and PR access, then recheck the original receipt")
+	ErrPublisherUnavailable  = errors.New("GitHub publisher unavailable. Restore GitHub sign-in on the host and refresh the preview")
+	ErrPublisherMissing      = errors.New("no approved GitHub publisher. Preview and authorise a new automatic panel or leave Auto Review off")
+	ErrPublisherChanged      = errors.New("GitHub publisher changed. Restore the approved account or preview and authorise a new selection")
 )
 
 func (p WorkflowPublisher) Approved() bool { return p.ID > 0 && p.Login != "" }

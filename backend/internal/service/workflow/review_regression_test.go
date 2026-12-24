@@ -22,21 +22,25 @@ func TestWorkflowPublishedThreads(t *testing.T) {
 	submission.Body = "report"
 	submission.Verdict = domain.VerdictChangesRequested
 	submission.Required = []RequiredComment{{File: "main.go", Line: 7, Body: "fix"}}
-	run := domain.ReviewRun{ID: "pass", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "head"}
+	run := domain.ReviewRun{ID: "pass", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Status: domain.ReviewRunFailed}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" {
+			fmt.Fprint(w, `{"id":1,"login":"owner"}`)
+			return
+		}
 		fmt.Fprintf(w, `{"data":{"repo":{"pullRequest":{
- "reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"https://github.com/o/r/pull/1#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":"head"}}]},
+ "reviewSummaries":{"nodes":[{"id":"PRR_node","state":"COMMENTED","url":"https://github.com/o/r/pull/1#pullrequestreview-42","body":%q,"author":{"login":"owner"},"commit":{"oid":%q}}]},
  "reviewThreads":{"pageInfo":{"hasPreviousPage":false},"nodes":[{"id":"PRRT_thread","path":"main.go","line":7,"isResolved":false,
  "comments":{"pageInfo":{"hasNextPage":false},"nodes":[
  {"id":"PRRC_1","pullRequestReview":{"databaseId":42},"author":{"login":"owner"},"body":":robot: fix"},
  {"id":"PRRC_2","pullRequestReview":{"databaseId":43},"author":{"login":"owner"},"body":":robot: unrelated"}]}}]}
- }}}}`, reviewBody(run, submission))
+ }}}}`, reviewBody(run, submission), run.TargetSHA)
 	}))
 	defer srv.Close()
-	provider, err := github.NewProvider(github.ProviderOptions{GraphQLURL: srv.URL})
+	provider, err := github.NewProvider(github.ProviderOptions{Token: github.StaticTokenSource("fixture"), RESTBase: srv.URL, GraphQLURL: srv.URL})
 	must(t, err)
 	pub := publicationTarget{provider: provider, publisher: testPublisher}
-	receipt, err := pub.receipt(t.Context(), ports.SCMPRRef{URL: run.PRURL, Repo: ports.SCMRepo{Owner: "o", Name: "r"}, Number: 1}, run, submission)
+	receipt, err := pub.Lookup(t.Context(), run, submission)
 	must(t, err)
 	if receipt.ID != "42" || receipt.Summary.ID != "PRR_node" || len(receipt.Comments) != 1 || receipt.Comments[0].ID != "PRRC_1" {
 		t.Fatalf("wrong review %+v", receipt)

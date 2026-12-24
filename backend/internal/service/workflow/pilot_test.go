@@ -89,7 +89,7 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	h.restart()
 	q.lead.Store = h.Store
 	sink, launcher := &pilotSink{}, &nativeLauncher{}
-	host := liveHost(h, q.sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, r domain.ReviewRun, id string) error {
+	host := liveHost(h, q.sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, r domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 		require.Equal(t, map[string]string{"A": "101", "B": "102"}[r.TargetSHA], id)
 		return nil
 	}))

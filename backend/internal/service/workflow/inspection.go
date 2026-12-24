@@ -235,7 +235,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				// Only surface known, credential-free publisher diagnostics.
 				var pending flow.Response
 				if e.Name == "ao.submitReview" && decode(cmd.Receipt, &pending) == nil {
-					for _, reason := range []error{domain.ErrPublisherChanged, domain.ErrPublisherMissing, domain.ErrPublisherUnavailable} {
+					for _, reason := range []error{domain.ErrPublisherChanged, domain.ErrPublisherMissing, domain.ErrPublisherUnavailable, domain.ErrPublisherVerification} {
 						if pending.Failure == reason.Error() {
 							out.Blockers = append(out.Blockers, reason.Error())
 						}

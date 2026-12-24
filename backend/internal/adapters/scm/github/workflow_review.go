@@ -40,35 +40,62 @@ func (p *Provider) WorkflowPublisher(ctx context.Context) (domain.WorkflowPublis
 	return user, err
 }
 
+// WorkflowReviewTarget retains the verified connection only for the lifetime
+// of a read, including all summary, thread and comment pages. Writes always
+// obtain fresh evidence through PostWorkflowReview.
+type WorkflowReviewTarget struct {
+	ref          ports.SCMPRRef
+	reader       *Provider
+	repositories *RepoResolver
+	login        string
+}
+
+func (t WorkflowReviewTarget) Ref() ports.SCMPRRef { return t.ref }
+
+func (t WorkflowReviewTarget) Repositories() ports.GitHubRepositoryResolver { return t.repositories }
+
+// HasPublishedReview keeps the final numeric ID check on the same connection
+// as the matching GraphQL receipt, including the exact commit.
+func (t WorkflowReviewTarget) HasPublishedReview(ctx context.Context, ref ports.SCMPRRef, id string) (bool, error) {
+	if t.reader == nil || ref.URL != t.ref.URL || ref.Number != t.ref.Number || ref.ReviewTargetSHA != t.ref.ReviewTargetSHA || !strings.EqualFold(ref.Repo.Repo, t.ref.Repo.Repo) {
+		return false, errors.New("workflow review receipt target changed")
+	}
+	return t.reader.HasPublishedReview(ctx, t.ref, id)
+}
+
 // WorkflowReceiptTarget authenticates the original account and repository
 // for lookup only. The PR may have advanced or closed after publication.
-func (p *Provider) WorkflowReceiptTarget(ctx context.Context, url, sha string, publisher domain.WorkflowPublisher) (ports.SCMPRRef, error) {
-	var ref ports.SCMPRRef
+func (p *Provider) WorkflowReceiptTarget(ctx context.Context, url, sha string, publisher domain.WorkflowPublisher) (WorkflowReviewTarget, error) {
+	var target WorkflowReviewTarget
 	owner, repo, num, err := parsePRURL(url)
 	if err != nil || url != "https://github.com/"+owner+"/"+repo+"/pull/"+strconv.Itoa(num) || !publisher.Approved() || !mergeHeadSHAPattern.MatchString(sha) {
-		return ref, errors.New("invalid workflow review target or publisher")
+		return target, errors.New("invalid workflow review target or publisher")
 	}
-	user, err := p.WorkflowPublisher(ctx)
+	client, user, err := p.workflowClient(ctx)
 	if err != nil {
-		return ref, err
+		return target, err
 	}
 	if err = publisher.Check(user); err != nil {
-		return ref, err
+		return target, err
 	}
-	ref = ports.SCMPRRef{URL: url, Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: repo, Repo: owner + "/" + repo}, Number: num, ReviewTargetSHA: sha}
-	return ref, nil
+	target.ref = ports.SCMPRRef{URL: url, Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: owner, Name: repo, Repo: owner + "/" + repo}, Number: num, ReviewTargetSHA: sha}
+	target.reader = &Provider{client: client, logger: p.logger}
+	target.repositories = NewRepoResolver(target.reader)
+	target.login = user.Login
+	return target, nil
 }
 
 // WorkflowTarget verifies the provider, repository, current head and
 // approved publishing account before reading materials or publishing.
-func (p *Provider) WorkflowTarget(ctx context.Context, url, sha string, publisher domain.WorkflowPublisher) (ports.SCMPRRef, string, error) {
-	ref, err := p.WorkflowReceiptTarget(ctx, url, sha, publisher)
+func (p *Provider) WorkflowTarget(ctx context.Context, url, sha string, publisher domain.WorkflowPublisher) (WorkflowReviewTarget, string, error) {
+	target, err := p.WorkflowReceiptTarget(ctx, url, sha, publisher)
 	if err != nil {
-		return ports.SCMPRRef{}, "", err
+		return WorkflowReviewTarget{}, "", err
 	}
-	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(ref.Repo.Owner, ref.Repo.Name, "pulls", strconv.Itoa(ref.Number)), nil, nil)
+	ref := target.ref
+	resp, err := target.reader.client.doREST(ctx, http.MethodGet, repoPath(ref.Repo.Owner, ref.Repo.Name, "pulls", strconv.Itoa(ref.Number)), nil, nil)
 	if err != nil {
-		return ports.SCMPRRef{}, "", workflowReadError(err)
+		return WorkflowReviewTarget{}, "", workflowReadError(err)
 	}
 	var pr struct {
 		Head struct{ SHA string }
@@ -83,12 +110,12 @@ func (p *Provider) WorkflowTarget(ctx context.Context, url, sha string, publishe
 		URL   string `json:"html_url"`
 	}
 	if json.Unmarshal(resp.Body, &pr) != nil || pr.Head.SHA != sha || pr.State != "open" || pr.Draft || pr.URL != url || !mergeHeadSHAPattern.MatchString(pr.Base.SHA) {
-		return ports.SCMPRRef{}, "", errors.New("workflow review target changed")
+		return WorkflowReviewTarget{}, "", errors.New("workflow review target changed")
 	}
 	if !strings.EqualFold(pr.Base.Repo.FullName, ref.Repo.Repo) {
-		return ports.SCMPRRef{}, "", errors.New("workflow PR base repository missing or mismatched")
+		return WorkflowReviewTarget{}, "", errors.New("workflow PR base repository missing or mismatched")
 	}
-	return ref, pr.Base.SHA, nil
+	return target, pr.Base.SHA, nil
 }
 
 type WorkflowComment struct {
@@ -133,9 +160,10 @@ func (p *Provider) PostWorkflowReview(ctx context.Context, ref ports.SCMPRRef, p
 
 // FetchWorkflowReview retrieves only summaries matching this immutable
 // submission, together with all threads for receipt verification.
-func (p *Provider) FetchWorkflowReview(ctx context.Context, ref ports.SCMPRRef, login, body string) (ports.SCMReviewObservation, error) {
-	v, err := p.fetchCompleteReviewThreads(ctx, ref, func(r ports.SCMReviewSummaryObservation) bool {
-		return r.State == string(domain.ReviewNone) && strings.HasPrefix(r.URL, ref.URL+"#pullrequestreview-") && r.TargetSHA == ref.ReviewTargetSHA && strings.EqualFold(r.Author, login) && r.Body == body
+func (t WorkflowReviewTarget) FetchWorkflowReview(ctx context.Context, body string) (ports.SCMReviewObservation, error) {
+	ref := t.ref
+	v, err := t.reader.fetchCompleteReviewThreads(ctx, ref, func(r ports.SCMReviewSummaryObservation) bool {
+		return r.State == string(domain.ReviewNone) && strings.HasPrefix(r.URL, ref.URL+"#pullrequestreview-") && r.TargetSHA == ref.ReviewTargetSHA && strings.EqualFold(r.Author, t.login) && r.Body == body
 	})
 	if err != nil {
 		return ports.SCMReviewObservation{}, workflowReadError(err)

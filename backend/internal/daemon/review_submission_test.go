@@ -38,7 +38,7 @@ func TestInvalidReviewIDCanBeCorrectedBeforeCompletionAndAdmission(t *testing.T)
 		t.Fatal(err)
 	}
 	p := &idBoundFeedbackProvider{feedbackProvider{observation: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{HeadSHA: "new"}}}}
-	svc := reviewsvc.New(nil, st, reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string) error {
+	svc := reviewsvc.New(nil, st, reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 		found, err := reviewPublished(ctx, p, pr, id)
 		if err != nil {
 			return err

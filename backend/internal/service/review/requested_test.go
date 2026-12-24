@@ -52,7 +52,7 @@ func TestRequestedReviewPublicationFailureAndInternalCompletion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &requestedStore{fakeStore: &fakeStore{ok: true, run: domain.ReviewRun{ID: "request", SessionID: "task", Status: tc.status, TargetSHA: "sha1"}}, request: domain.ReviewRequest{ID: "request", Publish: tc.publish}}
-			svc := New(nil, st, WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+			svc := New(nil, st, WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 				if run.TargetSHA != "sha1" {
 					t.Fatal("lost target SHA")
 				}

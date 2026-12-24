@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type repository struct {
@@ -27,7 +28,7 @@ func githubRepository(origin string) string {
 	return id.Namespace + "/" + id.Name
 }
 
-func (a *Implementation) repository(ctx context.Context, providerRepo string) (repository, error) {
+func (a *Implementation) repository(ctx context.Context, providerRepo string, resolver ports.GitHubRepositoryResolver) (repository, error) {
 	db := a.Coordinator.Store
 	rec, ok, err := db.GetSession(ctx, a.Run.Root)
 	if err != nil || !ok || !filepath.IsAbs(rec.Metadata.WorkspacePath) {
@@ -62,10 +63,10 @@ func (a *Implementation) repository(ctx context.Context, providerRepo string) (r
 				match = r.Name
 			}
 		}
-		if match == "" && a.repositories != nil {
+		if match == "" && resolver != nil {
 			// Claims can canonicalise a registered origin after a GitHub
 			// transfer. Never infer that relationship from a basename.
-			match, err = a.renamedRepository(ctx, repos, providerRepo)
+			match, err = renamedRepository(ctx, repos, providerRepo, resolver)
 			if err != nil {
 				return repository{}, err
 			}
@@ -127,9 +128,9 @@ func (a *Implementation) repository(ctx context.Context, providerRepo string) (r
 	return out, nil
 }
 
-func (a *Implementation) renamedRepository(ctx context.Context, repos []domain.WorkspaceRepoRecord, providerRepo string) (string, error) {
+func renamedRepository(ctx context.Context, repos []domain.WorkspaceRepoRecord, providerRepo string, resolver ports.GitHubRepositoryResolver) (string, error) {
 	owner, name, _ := strings.Cut(providerRepo, "/")
-	target, err := a.repositories.ResolveGitHubRepository(ctx, owner, name)
+	target, err := resolver.ResolveGitHubRepository(ctx, owner, name)
 	if err != nil || target.ID <= 0 || !strings.EqualFold(target.FullName, providerRepo) {
 		return "", fmt.Errorf("cannot verify current GitHub repository %s", providerRepo)
 	}
@@ -139,7 +140,7 @@ func (a *Implementation) renamedRepository(ctx context.Context, repos []domain.W
 		if !ok {
 			continue
 		}
-		registered, err := a.repositories.ResolveGitHubRepository(ctx, owner, name)
+		registered, err := resolver.ResolveGitHubRepository(ctx, owner, name)
 		if err != nil || registered.ID != target.ID || !strings.EqualFold(registered.FullName, target.FullName) {
 			continue
 		}

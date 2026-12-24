@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 )
 
@@ -66,7 +67,7 @@ func (s *Service) workflowPass(ctx context.Context, id domain.SessionID, key, ur
 
 // AcceptWorkflowReview reuses publication verification, durable result and
 // refresh logic. It cannot start a panel or send an input to the lead.
-func (s *Service) AcceptWorkflowReview(ctx context.Context, run domain.ReviewRun, review SubmittedReview, approved domain.TaskReviewerSettings, authorize func() error) error {
+func (s *Service) AcceptWorkflowReview(ctx context.Context, run domain.ReviewRun, review SubmittedReview, approved domain.TaskReviewerSettings, verifier ports.SCMReviewPublicationVerifier, authorize func() error) error {
 	if authorize == nil || run.ID != review.RunID || review.GithubReviewID == "" {
 		return ErrInvalid
 	}
@@ -80,7 +81,7 @@ func (s *Service) AcceptWorkflowReview(ctx context.Context, run domain.ReviewRun
 		}
 		return ErrConflict
 	}
-	_, err = s.submitOne(ctx, run.SessionID, review, func() error {
+	_, err = s.submitOne(ctx, run.SessionID, review, verifier, func() error {
 		if err := authorize(); err != nil {
 			return err
 		}

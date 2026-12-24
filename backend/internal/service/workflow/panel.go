@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -49,6 +50,7 @@ type PanelSubmission struct {
 // comments on an author-account COMMENT review. A body alone cannot
 // establish that the normal SCM feedback route can see every objection.
 type PublicationReceipt struct {
+	verifier ports.SCMReviewPublicationVerifier // scoped to this lookup, never serialized
 	ID       string
 	Summary  domain.PullRequestReview
 	Comments []domain.PullRequestComment
@@ -471,7 +473,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if _, err := a.check(ctx, c); err != nil {
 		return Result{Unknown: true}
 	}
-	if err := a.Review.AcceptWorkflowReview(ctx, run, submission, p.Roster, func() error { _, err := a.check(ctx, c); return err }); err != nil {
+	if err := a.Review.AcceptWorkflowReview(ctx, run, submission, p.Roster, receipt.verifier, func() error { _, err := a.check(ctx, c); return err }); err != nil {
 		return Result{Unknown: true, Failure: err.Error()}
 	}
 	return result(submission.GithubReviewID, nil)
