@@ -20,8 +20,10 @@ export function readableModelLabel(label: string): string {
 	return words.join(" ");
 }
 
+type ModelRoute = { provider: string; model: string };
+
 /** DeepSeek stores a route as JSON. Keep the original value for selection and persistence. */
-export function modelRoute(id: string): { provider: string; model: string } | undefined {
+export function modelRoute(id: string): ModelRoute | undefined {
 	if (!id.trimStart().startsWith("[")) return undefined;
 	try {
 		const pair: unknown = JSON.parse(id);
@@ -34,14 +36,41 @@ export function modelRoute(id: string): { provider: string; model: string } | un
 	return undefined;
 }
 
+function routeSource(route: ModelRoute): string {
+	const provider = readableProviderName(route.provider) || route.provider;
+	const slash = route.model.lastIndexOf("/");
+	return slash > 0 ? `${provider} · ${route.model.slice(0, slash)}` : provider;
+}
+
 /** Use when there is no catalog label. Plain IDs and authored names retain their spelling. */
 export function modelIdLabel(id: string): string {
 	const route = modelRoute(id);
 	if (!route) return id;
-	const provider = readableProviderName(route.provider) || route.provider;
-	const slash = route.model.lastIndexOf("/");
-	const source = slash > 0 ? `${provider} · ${route.model.slice(0, slash)}` : provider;
-	return `${readableModelLabel(route.model) || route.model} (${source})`;
+	return `${readableModelLabel(route.model) || route.model} (${routeSource(route)})`;
+}
+
+/** Only encoded routes are included. Qualify authored names when the picker would show identical rows. */
+export function distinctRouteLabels(models: { id: string; label: string }[]): Map<string, string> {
+	const labels = new Map<string, string>();
+	for (const [label, matches] of Map.groupBy(models, model => modelIdLabel(model.label || model.id))) {
+		const routes = matches.flatMap(({ id }) => {
+			const route = modelRoute(id);
+			return route ? [{ id, route }] : [];
+		});
+		if (!routes.length) continue;
+		if (matches.length === 1) {
+			labels.set(matches[0].id, label);
+			continue;
+		}
+		for (const [source, group] of Map.groupBy(routes, model => routeSource(model.route))) {
+			for (const { id, route } of group) {
+				// If even the namespace matches, show the complete model path.
+				const detail = group.length === 1 ? source : `${route.provider} · ${route.model}`;
+				labels.set(id, `${label} (${detail})`);
+			}
+		}
+	}
+	return labels;
 }
 
 /** A running agent's "<provider>/<model>" choice named as its catalog shows it, under its provider. */

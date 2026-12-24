@@ -39,7 +39,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
-import { modelIdLabel, modelRoute, providerQualifiedChoice } from "../../lib/model-labels";
+import { distinctRouteLabels, modelIdLabel, providerQualifiedChoice } from "../../lib/model-labels";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -670,13 +670,14 @@ export function TurnSettingsBar({
 }
 
 function dedupeChoicesByName<T extends { value: string; name: string; group?: string; unavailableReason?: string }>(choices: T[], current: string | undefined): (T & { aliases?: string[] })[] {
+	const labels = distinctRouteLabels(choices.map(({ value, name }) => ({ id: value, label: name })));
 	return choices.flatMap((choice) => {
-		// Different encoded routes can have the same display name.
-		if (modelRoute(choice.value)) return [choice];
+		const name = labels.get(choice.value);
+		if (name) return [{ ...choice, name }];
 		// One model from two providers (Pi's openai and openai-codex) stays two rows.
 		// So do an alias the CLI can run and a concrete id it is too old for: folding
 		// them would leave only one row, enabled or disabled for both.
-		const twins = choices.filter((other) => other.name === choice.name && other.group === choice.group
+		const twins = choices.filter((other) => other.name === choice.name && !labels.has(other.value) && other.group === choice.group
 			&& Boolean(other.unavailableReason) === Boolean(choice.unavailableReason));
 		const kept = twins.find((other) => other.value === current) ?? twins[0];
 		if (choice !== kept) return [];

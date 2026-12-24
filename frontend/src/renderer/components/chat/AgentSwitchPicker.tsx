@@ -19,6 +19,7 @@ import { CHAT_SWITCH_TARGETS, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS
 import { clientForSessionHost } from "../../lib/host-clients";
 import { toggleModelFavorite, useModelFavorites, type ModelFavorite } from "../../lib/model-favorites";
 import {
+	distinctRouteLabels,
 	modelGroupLabel,
 	modelIdLabel,
 	readableModelLabel,
@@ -310,7 +311,7 @@ export function AgentModelPicker({
 	// A bare agent pick starts on that agent's default model and effort, so those are named.
 	const pendingDefaultModel = source.models.find((model) => model.hint === "default")?.label;
 	const shownModel = pending
-		? pending.modelLabel ?? (source.modelId ? source.modelLabel : pendingDefaultModel) ?? agentLabel(pending.harness)
+		? (source.modelId ? source.modelLabel : pending.modelLabel ?? pendingDefaultModel) ?? agentLabel(pending.harness)
 		: savedLabel ?? currentSource.modelLabel;
 	const pendingEffort = pending?.ultracode ? "ultracode" : pending?.effort ?? pending?.shownEffort ?? (pending ? source.effort : undefined);
 	const shownEffort = pending
@@ -614,11 +615,12 @@ function otherAgentSource(
 	pending: PendingAgentSwitch | undefined,
 	onPick: (next: PendingAgentSwitch) => void,
 ): PickerSource {
+	const labels = distinctRouteLabels(catalog ?? []);
 	const listed = (catalog ?? [])
-		.filter((model) => !/^\[|\s/.test(model.id))
+		.filter((model) => !/^\[|\s/.test(model.id) || labels.has(model.id))
 		.map((model) => ({
 			id: model.id,
-			label: readableModelLabel(agentModelDisplayLabel(harness, model.label)),
+			label: labels.get(model.id) ?? readableModelLabel(agentModelDisplayLabel(harness, model.label)),
 			group: modelGroupLabel(model.provider, harness),
 			hint: model.isDefault ? "default" : undefined,
 			unavailableReason: model.unavailableReason,
@@ -626,7 +628,7 @@ function otherAgentSource(
 	// Two routes to one model read the same once shortened; their router tells them apart.
 	const shared = new Set(listed.filter((entry, index) => listed.findIndex((other) => other.label === entry.label) !== index).map((entry) => entry.label));
 	for (const entry of listed) {
-		if (entry.id.includes("/") && shared.has(entry.label)) entry.label = `${entry.label} (${entry.id.slice(0, entry.id.indexOf("/"))})`;
+		if (!labels.has(entry.id) && entry.id.includes("/") && shared.has(entry.label)) entry.label = `${entry.label} (${entry.id.slice(0, entry.id.indexOf("/"))})`;
 	}
 	const chosen = pending ? pending.model ?? "" : undefined;
 	// Effort levels belong to a model. With none picked they are the default's.
@@ -642,7 +644,7 @@ function otherAgentSource(
 		// The plain row is only for an agent that lists no models.
 		models: listed.length > 0 ? listed : [{ id: "", label: "Default" }],
 		modelId: chosen,
-		modelLabel: pending?.modelLabel ?? agentLabel(harness),
+		modelLabel: labels.get(chosen ?? "") ?? pending?.modelLabel ?? agentLabel(harness),
 		onPickModel: (id) => {
 			// Fast mode carries over only to a model that also offers it.
 			const next = catalog?.find((model) => (id ? model.id === id : model.isDefault));
