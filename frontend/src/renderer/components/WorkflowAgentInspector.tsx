@@ -47,15 +47,20 @@ export function WorkflowAgentInspector(props: Props) {
 	}
 	function assign(next: string, declaration?: Fields) {
 		const nextDoc = declaration ? { ...doc, roles: { ...roles, [next]: declaration } } : doc;
-		const nextRole = roleFor(next, nextDoc, draft, catalogue);
-		const bindings = { ...record(step.with) };
-		for (const [key, t] of Object.entries(nextRole.inputs)) {
-			if (Object.hasOwn(bindings, key)) continue;
-			const port = key === "brief" ? "prompt" : key;
-			if (graph.inputs[port] === t) bindings[key] = "$in." + port;
+		const value: Fields = { ...step, agent: next, session: next === "task.lead" ? "lead" : "fresh" };
+		// Detaching changes who owns the settings. It must never expand
+		// the data sent to this step, even for a matching optional input.
+		if (!declaration) {
+			const nextRole = roleFor(next, doc, draft, catalogue);
+			const bindings = { ...record(step.with) };
+			for (const [key, t] of Object.entries(nextRole.inputs)) {
+				if (Object.hasOwn(bindings, key)) continue;
+				const port = key === "brief" ? "prompt" : key;
+				if (graph.inputs[port] === t) bindings[key] = "$in." + port;
+			}
+			value.with = bindings;
+			value.returns = nextRole.result ?? resultType;
 		}
-		const value = { ...step, agent: next, session: next === "task.lead" ? "lead" : "fresh",
-			with: bindings, returns: nextRole.result ?? resultType };
 		const presets = shared.length === 1 && next !== name ? draft.presets?.filter(p => p.role !== name) : draft.presets;
 		edit(replaceNode(nextDoc, node, value), { ...target, presets });
 		if (declaration) editInputs.current?.focus();
@@ -111,6 +116,10 @@ export function WorkflowAgentInspector(props: Props) {
 			</details>
 			{!readOnly && <>
 				<button ref={independent} className="text-left underline" aria-expanded={copy} onClick={() => setCopy(!copy)}>Make role independent</button>
+				{copy && !local && result !== "ReviewResult" && <p>
+					The local role loses the preset’s instruction to leave the checkout unchanged.
+					Add that instruction to the role if needed.
+				</p>}
 				{copy && <NamedEntry name="role" taken={names} add={key => {
 					const { harness, model, effort, instructions } = settings;
 					assign(key, { harness, model, effort, instructions, inputs, returns: resultType });

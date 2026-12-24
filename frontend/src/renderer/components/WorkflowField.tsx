@@ -1,3 +1,4 @@
+import { sameRecord } from "../lib/workflow-ports";
 import { templates } from "../lib/workflow-edits";
 import { operations } from "../lib/workflow-graph";
 import { useQuery } from "@tanstack/react-query";
@@ -88,13 +89,6 @@ function Add({
 			))}
 		</select>
 	);
-}
-
-export function sameRecord(a: Value | undefined, b: Value | undefined) {
-	if (!isRecord(a) || !isRecord(b)) return false;
-	const shape = (record: Fields) =>
-		JSON.stringify(Object.entries(record).sort(([left], [right]) => left.localeCompare(right)));
-	return shape(a) === shape(b);
 }
 
 function compatible(type: string, expected: string, schemas: Fields) {

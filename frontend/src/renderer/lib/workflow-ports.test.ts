@@ -56,3 +56,11 @@ it("excludes service receipts, decisions, cycles and unsafe nested records from 
 		Loop: { next: "Loop" }, Good: { citations: "Artifact[]", level: { enum: ["low", "high"] } },
 	} })).toEqual(["Text", "Bool", "Int", "Artifact", "Good"]);
 });
+
+it("keeps uncertain fields selectable without accepting a missing field or known type mismatch", () => {
+	const doc = { types: { Output: { items: "Text[]", approved: "Bool" } } };
+	const source = { ref: "$report", title: "Report", type: "Record" };
+	expect(fits({ ...source, fields: { items: "Expression", approved: "Bool" } }, "Output", doc)).toBe(true);
+	expect(fits({ ...source, fields: { items: "Expression", approved: "Text" } }, "Output", doc)).toBe(false);
+	expect(fits({ ...source, fields: { items: "Expression", renamed: "Unknown" } }, "Output", doc)).toBe(false);
+});

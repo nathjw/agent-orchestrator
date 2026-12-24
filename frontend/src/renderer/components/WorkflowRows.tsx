@@ -1,13 +1,13 @@
 import { ContractFields, RecordTypes } from "./WorkflowContracts";
 import { WorkflowRoles } from "./WorkflowRoles";
-import { primitives } from "../lib/workflow-ports";
+import { primitives, sameRecord } from "../lib/workflow-ports";
 import { record } from "../lib/workflow-graph";
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { projection as parse, isRecord, type EditTarget, type Fields, type Value } from "../lib/workflow-session";
 import type { FlowNode } from "../lib/workflow-graph";
 import { replaceNode } from "../lib/workflow-edits";
-import { bindings, button, input, Field, sameRecord, WorkflowAgentFields, type Options } from "./WorkflowField";
+import { bindings, button, input, Field, WorkflowAgentFields, type Options } from "./WorkflowField";
 
 function panelCall(handler?: Fields) {
 	if (!Array.isArray(handler?.steps)) return;

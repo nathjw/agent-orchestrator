@@ -24,12 +24,33 @@ export function safeTypes(doc: Fields) {
 	return [...safe];
 }
 
+export function sameRecord(a: Value | undefined, b: Value | undefined) {
+	if (!isRecord(a) || !isRecord(b)) return false;
+	const shape = (record: Fields) =>
+		JSON.stringify(Object.entries(record).sort(([left], [right]) => left.localeCompare(right)));
+	return shape(a) === shape(b);
+}
+
+// Presets use host record names. A local declaration must use names
+// from the workflow, which can give the same record a different name.
+function presetInputs(inputs: Record<string, string>, doc: Fields, catalogue: Catalogue) {
+	const types = record(doc.types);
+	return Object.fromEntries(Object.entries(inputs).map(([port, type]) => {
+		const base = baseName(type);
+		const schema = catalogue.records?.[base];
+		if (!schema) return [port, type];
+		const preferred = baseName(String(record(doc.inputs)[port] ?? ""));
+		const alias = [preferred, base, ...Object.keys(types)].find(name => sameRecord(types[name], schema));
+		return [port, alias ? alias + type.slice(base.length) : type];
+	}));
+}
+
 export function roleFor(name: string, doc: Fields, draft: Definition, catalogue: Catalogue) {
 	const local = record(doc.roles)[name];
 	if (isRecord(local)) return { local: true, settings: local, inputs: record(local.inputs), result: String(local.returns ?? "") };
 	const settings = draft.presets?.find(p => p.role === name) ?? catalogue.presets.find(p => p.role === name);
 	const contract = catalogue.contracts.find(c => c.kind === "agent" && c.name === name);
-	return { local: false, settings, inputs: contract?.inputs ?? {}, result: contract?.result };
+	return { local: false, settings, inputs: presetInputs(contract?.inputs ?? {}, doc, catalogue), result: contract?.result };
 }
 
 export function roleNames(doc: Fields, catalogue: Catalogue) {
@@ -59,8 +80,14 @@ export function fits(source: Source, expected: string, doc: Fields) {
 	const actual = source.type.replace(/\?$/, "");
 	if (actual.slice(baseName(actual).length) !== wanted.slice(baseName(wanted).length)) return false;
 	const target = record(doc.types)[baseName(wanted)];
-	return isRecord(target) && !!source.fields && Object.keys(target).length === Object.keys(source.fields).length &&
-		Object.keys(target).every(k => JSON.stringify(target[k]) === JSON.stringify(source.fields![k]));
+	const fields = source.fields;
+	if (!isRecord(target) || !fields || Object.keys(target).length !== Object.keys(fields).length) return false;
+	// Transform field hints can be incomplete. Keep the whole record
+	// selectable when every known field matches and let the compiler decide.
+	return Object.keys(target).every(k => Object.hasOwn(fields, k) && (
+		fields[k] === "Expression" || fields[k] === "Unknown" ||
+		JSON.stringify(target[k]) === JSON.stringify(fields[k])
+	));
 }
 
 // Suggestions only. Leave operator expressions, validator equivalence and

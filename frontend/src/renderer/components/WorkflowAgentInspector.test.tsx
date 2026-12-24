@@ -14,8 +14,10 @@ afterEach(() => { cleanup(); host.POST.mockReset(); });
 const reviewers = ["general-reviewer", "security-reviewer"];
 const catalogue: Catalogue = {
 	definitions: [], examples: [], replacement: "{}",
-	presets: reviewers.map(role => ({ role, harness: "codex", instructions: role, model: "default", effort: "default" })),
+	records: { PullRequest: { base: "Text", head: "Text", repository: "Text", url: "Text" } },
+	presets: [...reviewers, "research-writer"].map(role => ({ role, harness: "codex", instructions: role, model: "default", effort: "default" })),
 	contracts: [
+		{ name: "research-writer", kind: "agent", inputs: { question: "Text", evidence: "Evidence", sources: "Artifact[]" }, result: "Artifact" },
 		...reviewers.map(name => ({ name, kind: "agent", inputs: { pr: "PullRequest" }, result: "ReviewResult" })),
 		{ name: "task.lead", kind: "agent", inputs: { brief: "Text", files: "Artifact[]", plan: "Artifact?" }, result: "Receipt" },
 	],
@@ -232,4 +234,50 @@ it("moves the last preset override into a local declaration and connects panel e
 	expect(((doc.steps as Fields[])[0].parallel as Fields[])[3]).toMatchObject({
 		id: "security", agent: "permissions", with: { pr: "$in.pr", brief: "$in.prompt" },
 	});
+});
+
+it("keeps omitted optional bindings disconnected when making a local role independent", async () => {
+	const definition = fixtureDefinition("testdata/architecture");
+	const doc = projection(definition.document)!;
+	const role = (doc.roles as Fields).architect as Fields;
+	(role.inputs as Fields).plan = "Artifact?";
+	(doc.inputs as Fields).plan = "Artifact?";
+	const source = JSON.stringify(doc);
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Check"));
+	await user.click(button("Make role independent"));
+	set("role name", "independent");
+	await user.click(button("Add role"));
+	const saved = projection((await save()).document)!;
+	expect((saved.steps as Fields[])[0]).toEqual({ ...(doc.steps as Fields[])[0], agent: "independent" });
+	expect((saved.roles as Fields).independent).toEqual(role);
+});
+
+it("uses the panel's local PR type when detaching Security", async () => {
+	const definition = fixtureDefinition("testdata/panel");
+	const source = definition.document!.replaceAll("PullRequest", "Comparison");
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Security"));
+	await user.click(button("Make role independent"));
+	set("role name", "security-local");
+	await user.click(button("Add role"));
+	const saved = projection((await save()).document)!;
+	expect(saved.roles).toMatchObject({ "security-local": { inputs: { pr: "Comparison" }, returns: "ReviewResult" } });
+	expect(((saved.steps as Fields[])[0].parallel as Fields[])[3].with).toEqual({ pr: "$in.pr" });
+	expect(field("Bind pr")).toHaveAttribute("aria-invalid", "false");
+});
+
+it("reconnects the Research transform after disconnecting evidence", async () => {
+	const user = open(fixtureDefinition("testdata/research"));
+	await user.click(button("Report"));
+	await user.click(button("Make role independent"));
+	expect(screen.getByText(/loses the preset’s instruction/)).toBeVisible();
+	await user.click(button("Make role independent"));
+	expect(field("Bind evidence")).toHaveValue("$material");
+	await user.click(button("Disconnect evidence"));
+	const source = within(field("Bind evidence")).getByRole("option", { name: "Step · Material · Record" });
+	expect(source).toBeEnabled();
+	await user.selectOptions(field("Bind evidence"), "$material");
+	const saved = projection((await save()).document)!;
+	expect((saved.steps as Fields[])[4].with).toMatchObject({ evidence: "$material" });
 });
