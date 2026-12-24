@@ -323,7 +323,7 @@ func Decide(p Plan, state RunState, in RecordedInput) Decision {
 	for _, obs := range r.observations {
 		// Closed heads leave a cycle fact behind. Keep scanning until
 		// a current sibling can satisfy the wait.
-		if _, current := r.openedHead(obs); !current {
+		if _, current := obs.openedHead(r.State.Subjects); !current {
 			continue
 		}
 		if !r.waitFacts[obs.Name].Check.OK() {
@@ -417,12 +417,19 @@ func (e Effect) timedOut(now int64, reply Response, received bool) bool {
 
 // Cycle signals do not need a head. Waits and decisions do, and an
 // explicitly retired head must never start another handler.
-func (r *round) openedHead(obs observation) (Subject, bool) {
+func (obs observation) openedHead(subjects map[string]Subject) (Subject, bool) {
 	if obs.Name != "ao.prOpened" || obs.Check.PRURL == "" {
 		return Subject{}, true
 	}
-	head := r.State.Subjects["pr/"+obs.Check.PRURL]
+	head := subjects["pr/"+obs.Check.PRURL]
 	return head, head.Version > 0 && head.Identity == obs.Check.HeadSHA
+}
+
+// OpenedHeadRetired distinguishes a known change or closure from a
+// missing head. The opened fact itself can survive for the entire cycle.
+func (obs observation) OpenedHeadRetired(subjects map[string]Subject) bool {
+	head, current := obs.openedHead(subjects)
+	return !current && head.Version > 0
 }
 
 // The opened fact lives for the entire cycle. Pin its two revisions

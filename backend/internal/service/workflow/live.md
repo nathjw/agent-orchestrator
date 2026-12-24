@@ -40,6 +40,49 @@ Read `GET /api/v1/sessions/{sessionId}/workflow/run` on the owning host. Send th
 
 A recheck records the request and advances the command generation atomically. The host inspects this command after restart through the existing expired checking claim. A successful POST acknowledges the lookup request only. Policy, account availability, holds and Stop can defer progress. A duplicate returns the current run. A new lookup needs fresh evidence. No request supplies an acceptance verdict, result or retry budget.
 
+### Reading a run in the thin client
+
+Cache the run by host and root session. Send `knownSnapshot` only when the
+cache contains that digest’s topology. Reuse it only if the response still has
+the same `snapshot` and `graphAvailable` is true. If the graph is unavailable,
+keep displaying the journal. The current catalogue cannot reconstruct a run.
+
+* Treat node IDs as opaque within the snapshot. Group children by `parent`
+  and `arm` in declaration order. Each call site expands its own pinned
+  workflow. A watch can have many occurrences. An absent command says
+  nothing about whether a condition ran or a transform was skipped.
+* Use `events` in revision order and preserve the change order within each
+  revision. A revision can contain observations and no transitions, such
+  as a CI failure waiting for a busy lead. Continuations can share an input
+  sequence. Times are Unix milliseconds. Observations describe recorded
+  inputs. A request, receipt and validated step result can be distinct events.
+* Match `steps[].effectKey` to the change key. Use `location.node` for
+  selection, `location.iterations` for repeats and `attempt` for retries.
+  Match `location.group` to `groups[].id` for completed and outstanding
+  branches, even when earlier commands fall outside the window. A retired
+  handler can have no outstanding branches without joining. Look up a
+  panel pass by review ID (`reviews[].id`) and a native batch by `batch`,
+  PR and head. A matching comparison describes the saved commits only.
+  Even an approved report cannot establish current merge eligibility.
+* `signals[].revision` dates emission. A consumed signal has a delivery
+  receipt. The legacy delivered row retains the emission revision. Only
+  the run outcome describes final settlement.
+* Use `control` and the original command identity for actions. Preserve the
+  gate documents and note requirements. A recorded hold, unavailable gate,
+  unconfirmed receipt and passive wait need different presentations.
+* History windows keep up to 128 recent records per collection plus open
+  commands, outstanding offers and the delivery receipt. `truncated` means
+  earlier activity or supporting evidence may be absent.
+
+The [renderer fixture](../../../../frontend/src/renderer/components/testdata/implementation-run.json)
+is checked against the operator GET by `TestWorkflowRunReadContract`.
+`TestWorkflowDesignPanel` captures three reports with Security outstanding
+and a joined report with one required change. `TestImplementationPilotReview`
+records a correction on head A, approval on B and both lane policies.
+`TestRunEvidenceRetry` records two attempts in iteration one.
+`TestWorkflowGateHistoryAndVersion` follows a revision with notes into
+iteration two.
+
 ### Implementation merge recovery
 
 Direct and queue owners use the same guarded action. A preflight veto or a token lookup failure before HTTP dispatch consumes no provider attempt. A definite head conflict or mergeability refusal ends that command. The watch waits at least 30 seconds after the first refusal and 60 seconds after the second. A newer SCM observation can restore eligibility. If an unchanged poll left the stored observation untouched, the daemon can refresh readiness read-only. It reuses the result for up to a minute while dispatch is deferred. Each new write repeats provider and owner checks. Three refusals for the same occurrence, or an access, validation or rate-limit rejection, pause automatic writes for that occurrence. Inspect **Run** or the queue inspection response for the next action.

@@ -4812,7 +4812,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** getWorkflowRun */
+        /** Inspect pinned workflow and recorded run evidence */
         get: operations["getWorkflowRun"];
         put?: never;
         /** Decide a pinned workflow gate or request a receipt recheck */
@@ -11047,22 +11047,51 @@ export interface components {
             run: string;
         };
         WorkflowInspection: {
+            active: boolean;
             blockers?: string[];
+            contract?: string;
+            currentEpoch: boolean;
+            /** Format: int64 */
+            cycle?: number;
+            /** Format: int64 */
+            epoch: number;
+            events?: components["schemas"]["WorkflowRunEvent"][];
+            graphAvailable: boolean;
+            groups?: components["schemas"]["WorkflowRunGroup"][];
+            hold?: string;
+            item?: string;
+            lifecycle: string;
             milestones?: string[];
             outcome?: string;
+            problems?: components["schemas"]["WorkflowRunProblem"][];
+            pullRequests?: components["schemas"]["WorkflowRunPR"][];
+            reviews?: components["schemas"]["WorkflowRecordedReview"][];
             /** Format: int64 */
             revision: number;
             run: string;
             selection?: string[];
+            /** Format: int64 */
+            sequence: number;
+            signals?: components["schemas"]["WorkflowRunSignal"][];
+            snapshot: string;
             steps: components["schemas"]["WorkflowStepView"][];
+            topology?: components["schemas"]["WorkflowTopology"];
+            truncated?: boolean;
+            waitDetails?: components["schemas"]["WorkflowRunWait"][];
             waits?: string[];
+            watches?: components["schemas"]["WorkflowRunWatch"][];
             workflowRef?: string;
         };
         WorkflowLocation: {
             branch?: string;
             calls?: string[];
+            event?: string;
             group?: string;
+            handler?: string;
+            iterations?: number[];
             members?: string[];
+            node?: string;
+            occurrence?: string;
             round?: number;
         };
         WorkflowNodeContract: {
@@ -11113,34 +11142,201 @@ export interface components {
             returns: string;
             role: string;
         };
+        WorkflowRecordedReview: {
+            base?: string;
+            batch: string;
+            /** @enum {string} */
+            comparison: "matching" | "superseded" | "unknown";
+            /** Format: int64 */
+            created: number;
+            /** Format: int64 */
+            delivered?: number;
+            harness?: string;
+            head: string;
+            id: string;
+            parent?: string;
+            pr: string;
+            publication?: string;
+            reviewId?: string;
+            status: string;
+            verdict?: string;
+        };
+        WorkflowReviewReport: {
+            approved: boolean;
+            requiredChanges: number;
+            suggestions: number;
+            summary?: string;
+        };
         WorkflowReviewerSelection: {
             autoReview?: null | boolean;
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             worker?: string;
         };
+        WorkflowRunChange: {
+            key?: string;
+            kind: string;
+            location?: components["schemas"]["WorkflowLocation"];
+        };
+        WorkflowRunCheck: {
+            /** Format: int64 */
+            created?: number;
+            name: string;
+            status: string;
+            url?: string;
+        };
+        WorkflowRunEvent: {
+            changes?: components["schemas"]["WorkflowRunChange"][];
+            observations?: components["schemas"]["WorkflowRunObservation"][];
+            /** Format: int64 */
+            recorded?: number;
+            /** Format: int64 */
+            revision: number;
+            /** Format: int64 */
+            sequence?: number;
+        };
+        WorkflowRunGroup: {
+            completed?: string[];
+            id: string;
+            joined: boolean;
+            location: components["schemas"]["WorkflowLocation"];
+            members: string[];
+            outstanding?: string[];
+            superseded?: boolean;
+        };
+        WorkflowRunNode: {
+            /** @enum {string} */
+            arm: "main" | "watch" | "handler" | "then" | "else" | "body" | "branch" | "call";
+            binding?: string;
+            choices?: string[];
+            condition?: string;
+            forward?: string[];
+            id: string;
+            join?: string;
+            /** @enum {string} */
+            kind: "agent" | "action" | "call" | "parallel" | "transform" | "if" | "human" | "repeat" | "wait" | "emit" | "end" | "watch";
+            limit?: number;
+            name?: string;
+            parent?: string;
+            session?: string;
+            workflow: string;
+        };
+        WorkflowRunObservation: {
+            base?: string;
+            event: string;
+            evidence?: string;
+            head?: string;
+            key: string;
+            pr?: string;
+            /** @enum {string} */
+            state: "ready" | "blocked" | "failed" | "unknown";
+            subjects?: components["schemas"]["WorkflowRunSubject"][];
+        };
+        WorkflowRunPR: {
+            base?: string;
+            checks?: components["schemas"]["WorkflowRunCheck"][];
+            ci?: string;
+            head?: string;
+            /** Format: int64 */
+            mergedAt?: number;
+            /** Format: int64 */
+            number: number;
+            /** Format: int64 */
+            observed?: number;
+            state?: string;
+            url: string;
+        };
+        WorkflowRunProblem: {
+            location?: components["schemas"]["WorkflowLocation"];
+            reason: string;
+        };
+        WorkflowRunSignal: {
+            consumed: boolean;
+            key: string;
+            location?: components["schemas"]["WorkflowLocation"];
+            name: string;
+            occurrence?: string;
+            offered: boolean;
+            /** Format: int64 */
+            revision: number;
+            /** Format: int64 */
+            sequence?: number;
+            subjects?: components["schemas"]["WorkflowRunSubject"][];
+        };
+        WorkflowRunSubject: {
+            base?: string;
+            head?: string;
+            identity: string;
+            pr?: string;
+            scope: string;
+            superseded?: boolean;
+            /** Format: int64 */
+            version: number;
+        };
+        WorkflowRunWait: {
+            evidence?: string;
+            key?: string;
+            location?: components["schemas"]["WorkflowLocation"];
+            reason?: string;
+            /** Format: int64 */
+            sequence?: number;
+            /** @enum {string} */
+            state: "waiting" | "blocked" | "failed" | "unknown" | "response" | "decision" | "receipt" | "hold";
+            subjects?: components["schemas"]["WorkflowRunSubject"][];
+        };
+        WorkflowRunWatch: {
+            /** Format: int64 */
+            baseline: number;
+            /** Format: int64 */
+            cursor: number;
+            /** Format: int64 */
+            exit?: number;
+            location: components["schemas"]["WorkflowLocation"];
+        };
         WorkflowStepView: {
+            agentRequest?: string;
             agentSession?: string;
             agentSettings?: string;
             agentTurn?: string;
             attempt: number;
             candidate?: components["schemas"]["WorkflowDocumentVersion"];
             choices?: string[];
+            /** @enum {string} */
+            control?: "decide" | "recheck";
             decision?: components["schemas"]["WorkflowDecisionView"];
             detail?: string;
+            effectKey?: string;
             evidence?: string;
             failed?: boolean;
             key?: string;
+            kind?: string;
             location?: components["schemas"]["WorkflowLocation"];
+            mergeOutcome?: string;
             name: string;
+            occurrence?: string;
             path: string;
             previous?: components["schemas"]["WorkflowDocumentVersion"];
+            /** @enum {string} */
+            receipt?: "accepted" | "failed" | "unknown" | "checking" | "unapplied";
+            receiptId?: string;
             received?: boolean;
+            /** Format: int64 */
+            receivedAt?: number;
+            report?: components["schemas"]["WorkflowReviewReport"];
             request?: string;
             requireNotes?: string[];
+            reviewBatch?: string;
+            reviewPass?: string;
             /** Format: int64 */
             revision: number;
+            sourceEvidence?: string;
             status: string;
+            subjects?: components["schemas"]["WorkflowRunSubject"][];
+            superseded?: boolean;
             target?: string;
+        };
+        WorkflowTopology: {
+            nodes: components["schemas"]["WorkflowRunNode"][];
+            root: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -29663,7 +29859,10 @@ export interface operations {
     };
     getWorkflowRun: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Omit static topology if this exact snapshot is still available. */
+                knownSnapshot?: string;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -29680,6 +29879,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowInspection"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */
@@ -29716,6 +29924,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowInspection"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */

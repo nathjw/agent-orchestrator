@@ -78,8 +78,7 @@ func (f invocation) run(fn *program, inputs Record) result {
 			if _, done := f.State.Results[path]; done {
 				continue
 			}
-			head, current := f.openedHead(*obs)
-			retired := !current && head.Version > 0
+			retired := obs.OpenedHeadRetired(f.State.Subjects)
 			if retired {
 				if !f.reserved[path] {
 					continue
@@ -180,7 +179,7 @@ func (f invocation) watchHead(n *node) Subject {
 			return Subject{}
 		}
 	}
-	head, _ := f.openedHead(*f.event)
+	head, _ := f.event.openedHead(f.State.Subjects)
 	return head
 }
 
@@ -366,7 +365,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		if obs, ok := f.waitFacts[n.name]; ok {
 			if obs.Check.OK() {
 				waits := obs.Subjects
-				if head, _ := f.openedHead(obs); head.Version > 0 {
+				if head, _ := obs.openedHead(f.State.Subjects); head.Version > 0 {
 					waits = unionSubjects(waits, f.State.comparison(head))
 				}
 				return result{value: obs.Value, waits: waits}
@@ -532,7 +531,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 	}
 	var gateHead Subject
 	if f.event != nil && (n.kind == "human" || f.openedReader(n)) {
-		head, current := f.openedHead(*f.event)
+		head, current := f.event.openedHead(f.State.Subjects)
 		if !current {
 			f.wait(path, "awaiting ao.prOpened", f.event.Key())
 			return waiting

@@ -129,3 +129,26 @@ func CheckWorkflowContract(ctx context.Context, q *gen.Queries, id, result, snap
 	}
 	return nil
 }
+
+// WorkflowRead keeps ownership, command receipts and task evidence in one
+// SQLite snapshot without acquiring a task mutation lease.
+func (s *Store) WorkflowRead(ctx context.Context, fn func(*gen.Queries) error) error {
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(s.qr.WithTx(tx))
+}
+
+// WorkflowMergeSetting reads the saved switch without evaluating readiness.
+func (s *Store) WorkflowMergeSetting(ctx context.Context, root domain.SessionID) (bool, error) {
+	if item, found, err := s.WorkQueueItemForSession(ctx, root); err != nil || found {
+		return item.Settings.AutoMerge, err
+	}
+	row, err := s.qr.GetTaskAutoMerge(ctx, string(root))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return row.Enabled, err
+}

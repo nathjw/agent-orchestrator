@@ -155,6 +155,10 @@ func TestLiveImplementationArchiveAfterBusyMerge(t *testing.T) {
 					must(t, host.advance(h.ctx, o))
 				}
 			}
+			archived := inspectStable(h)
+			if !archived.GraphAvailable || archived.Outcome != "success" || archived.Active || (archived.Lifecycle == "archived") != enabled {
+				t.Fatal(archived.Lifecycle, archived.Outcome)
+			}
 			if calls != 1 || archive.calls != map[bool]int{true: 1, false: 0}[enabled] {
 				t.Fatal("completion and archive counts", calls, archive.calls)
 			}

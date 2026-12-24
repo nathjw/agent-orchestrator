@@ -290,6 +290,10 @@ func TestWorkflowQueuePlanning(t *testing.T) {
 	key := domain.WorkQueueLeadRequestID(l.item.ID)
 	must(t, h.Store.FinishCoordinationWork(h.ctx, key, "completed", "plan", "", h.now))
 	advanceLive(h, l.host)
+	before := inspectStable(h)
+	if before.WorkflowRef != domain.PlanningWorkflow || len(before.Signals) > 0 || !before.Active || len(before.WaitDetails) == 0 || len(before.Reviews) > 0 {
+		t.Fatal("incorrect Planning evidence", before)
+	}
 	if len(h.view().Signals) > 0 {
 		t.Fatal("delivery without acceptance")
 	}
@@ -302,6 +306,10 @@ func TestWorkflowQueuePlanning(t *testing.T) {
 	}
 	saved, _, err := h.Store.GetWorkQueueItem(h.ctx, l.item.ID)
 	must(t, err)
+	after := inspectStable(h)
+	if len(after.Signals) != 1 || !after.Signals[0].Consumed || after.Signals[0].Name != "planAccepted" || after.Signals[0].Location.Event != "ao.planAccepted" {
+		t.Fatal(after.Signals)
+	}
 	if saved.Outcome != "completed" || len(h.view().Signals) != 1 || h.view().Signals[0].Receipt == "" || l.lead.sends != 1 {
 		t.Fatalf("missing receipt %s %+v", saved.Outcome, h.view().Signals)
 	}

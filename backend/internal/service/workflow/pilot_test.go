@@ -270,6 +270,33 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	inspection, err := h.InspectRun(h.ctx, root, nil)
 	must(t, err)
 	require.Equal(t, 2, launcher.launches)
+	require.Len(t, inspection.Reviews, 2)
+	require.Len(t, inspection.PullRequests, 1)
+	require.Equal(t, "B", inspection.PullRequests[0].Head)
+	require.Empty(t, inspection.PullRequests[0].Checks)
+	require.NotEqual(t, inspection.Reviews[0].Batch, inspection.Reviews[1].Batch)
+	for _, r := range inspection.Reviews {
+		if r.Head == "A" {
+			require.Equal(t, "superseded", r.Comparison)
+			require.Equal(t, string(domain.VerdictChangesRequested), r.Verdict)
+		} else {
+			require.Equal(t, "B", r.Head)
+			require.Equal(t, "matching", r.Comparison)
+			require.Equal(t, string(domain.VerdictApproved), r.Verdict)
+		}
+	}
+	consumed := 0
+	for _, signal := range inspection.Signals {
+		if signal.Consumed {
+			consumed++
+			require.False(t, signal.Offered)
+			require.Equal(t, inspection.Contract, signal.Name)
+			require.NotEmpty(t, signal.Location.Node)
+		}
+	}
+	require.Equal(t, 1, consumed)
+	require.Equal(t, !auto, inspection.Active)
+	require.Equal(t, map[bool]string{true: "merged", false: "ready"}[auto], inspection.Contract)
 	require.Equal(t, ref, inspection.WorkflowRef)
 	require.Contains(t, inspection.Selection, "Native review")
 	require.Contains(t, inspection.Selection, "Auto Review on · Auto Merge "+map[bool]string{true: "on", false: "off"}[auto])

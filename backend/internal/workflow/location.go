@@ -8,43 +8,83 @@ import (
 // Location decodes a journal path against the immutable graph. It never
 // infers membership or order from which branches have replied.
 type Location struct {
-	Calls   []string `json:"calls,omitempty"`
-	Group   string   `json:"group,omitempty"`
-	Branch  string   `json:"branch,omitempty"`
-	Members []string `json:"members,omitempty"`
-	Round   int      `json:"round,omitempty"`
+	Node       string   `json:"node,omitempty"`
+	Handler    string   `json:"handler,omitempty"`
+	Event      string   `json:"event,omitempty"`
+	Occurrence string   `json:"occurrence,omitempty"`
+	Iterations []int    `json:"iterations,omitempty"`
+	Calls      []string `json:"calls,omitempty"`
+	Group      string   `json:"group,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	Members    []string `json:"members,omitempty"`
+	Round      int      `json:"round,omitempty"`
 }
 
 func (p Plan) Location(path string) (loc Location) {
-	if p.root == nil {
+	if p.root == nil || !strings.HasPrefix(path, "$/") {
 		return
 	}
 	fn := p.root
 	steps := fn.steps
-	parts := strings.Split(strings.TrimPrefix(path, "$/"), "/")
+	parts := strings.Split(path[2:], "/")
+	prefix := "$"
 	for len(parts) > 0 {
-		if parts[0] == "watch" && len(parts) >= 3 {
+		if parts[0] == "watch" && len(parts) >= 2 {
 			steps = nil
 			for _, h := range fn.handlers {
 				if h.id == parts[1] {
 					steps = h.steps
+					loc.Event = h.event
 					break
 				}
 			}
+			if steps == nil {
+				return Location{}
+			}
+			prefix += "/watch/" + parts[1]
+			loc.Handler = prefix
+			if len(parts) == 2 {
+				loc.Node = prefix
+				return
+			}
+			loc.Occurrence = parts[2]
 			parts = parts[3:]
 			continue
 		}
 		i, err := strconv.Atoi(parts[0])
 		if err != nil || i < 0 || i >= len(steps) {
-			return
+			return Location{}
 		}
 		n := steps[i]
+		prefix += "/" + parts[0]
 		parts = parts[1:]
-		if len(parts) == 0 {
-			return
+		for n.kind == "parallel" && len(parts) > 0 {
+			loc.Group = strings.TrimSuffix(path, "/"+strings.Join(parts, "/"))
+			loc.Branch = parts[0]
+			loc.Members = nil
+			var member *node
+			for _, branch := range n.body {
+				loc.Members = append(loc.Members, branch.id)
+				if branch.id == loc.Branch {
+					member = branch
+				}
+			}
+			if member == nil {
+				return Location{}
+			}
+			n = member
+			prefix += "/" + loc.Branch
+			parts = parts[1:]
 		}
+		if len(parts) == 0 {
+			break
+		}
+		prefix += "/" + parts[0]
 		switch n.kind {
 		case "call":
+			if parts[0] != "call" {
+				return Location{}
+			}
 			loc.Calls = append(loc.Calls, n.id+" · "+n.name)
 			fn = n.child
 			steps = fn.steps
@@ -52,26 +92,26 @@ func (p Plan) Location(path string) (loc Location) {
 			steps = n.body
 			if parts[0] == "else" {
 				steps = n.other
+			} else if parts[0] != "then" {
+				return Location{}
 			}
 		case "repeat":
-			if len(parts) < 2 {
-				return
+			if len(parts) < 2 || parts[0] != "round" {
+				return Location{}
 			}
 			loc.Round, _ = strconv.Atoi(parts[1])
+			if loc.Round < 1 || loc.Round > n.count {
+				return Location{}
+			}
+			loc.Iterations = append(loc.Iterations, loc.Round)
 			parts = parts[1:]
 			steps = n.body
-		case "parallel":
-			loc.Group = strings.TrimSuffix(path, "/"+strings.Join(parts, "/"))
-			loc.Branch = parts[0]
-			for _, branch := range n.body {
-				loc.Members = append(loc.Members, branch.id)
-			}
-			return
 		default:
-			return
+			return Location{}
 		}
 		parts = parts[1:]
 	}
+	loc.Node = prefix
 	return
 }
 

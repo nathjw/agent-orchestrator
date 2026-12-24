@@ -586,11 +586,12 @@ func TestConcurrentWorkspaceComparisons(t *testing.T) {
 // Exercise the published caller, including the transition from unreserved
 // analysis agents to four agents bound to the private comparison.
 func TestWorkflowDesignPanel(t *testing.T) {
-	t.Run("normal", func(t *testing.T) { exerciseDesignPanel(t, false) })
-	t.Run("lost acknowledgement with Auto Review off", func(t *testing.T) { exerciseDesignPanel(t, true) })
+	t.Run("normal", func(t *testing.T) { exerciseDesignPanel(t, false, false) })
+	t.Run("one correction", func(t *testing.T) { exerciseDesignPanel(t, false, true) })
+	t.Run("lost acknowledgement with Auto Review off", func(t *testing.T) { exerciseDesignPanel(t, true, false) })
 }
 
-func exerciseDesignPanel(t *testing.T, lose bool) {
+func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 	h := fixture(t, implementation, false)
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now}))
 	const custom = "team.implementation@1"
@@ -668,6 +669,9 @@ func exerciseDesignPanel(t *testing.T, lose bool) {
 		assert.Equal(t, strings.HasPrefix(prompt, roles[1]), strings.Contains(string(raw), "original brief"))
 		assert.Equal(t, strings.HasPrefix(prompt, roles[1]), data.Inputs["files"] != nil)
 		assert.Equal(t, strings.HasPrefix(prompt, roles[2]), data.Inputs["spec"] != nil)
+		if correction && strings.HasPrefix(prompt, roles[3]) {
+			return `{"approved":false,"summary":"validate input","requiredChanges":[{"file":"file","line":1,"severity":"high","description":"missing validation","recommendation":"reject invalid input"}],"suggestions":[]}`
+		}
 		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
 	})
 	for range 3 {
@@ -710,6 +714,79 @@ func exerciseDesignPanel(t *testing.T, lose bool) {
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: pr.HeadSHA}}
 	w.lostResponse.Store(lose)
+	if !lose {
+		var readers []func() error
+		host.scheduleReader = func(work func() error) { readers = append(readers, work) }
+		for range 3 {
+			advanceLive(h, host)
+			if len(readers) > 0 {
+				break
+			}
+		}
+		require.Len(t, readers, 4)
+		for _, index := range []int{2, 0, 1} {
+			must(t, readers[index]())
+		}
+		partial := inspectStable(h)
+		require.Len(t, partial.Groups, 2)
+		group := partial.Groups[1]
+		require.Equal(t, []string{"general", "intent", "compliance"}, group.Completed)
+		require.Equal(t, []string{"security"}, group.Outstanding)
+		require.False(t, group.Joined)
+		require.Equal(t, "ao.reviewTarget", group.Location.Event)
+		require.NotEmpty(t, group.Location.Occurrence)
+		require.Equal(t, []string{"build · " + custom, "panel · team.review-panel@1"}, group.Location.Calls)
+		require.Len(t, partial.Reviews, 1)
+		for _, step := range partial.Steps {
+			if step.Location.Group != group.ID {
+				continue
+			}
+			require.Equal(t, partial.Reviews[0].ID, step.ReviewPass)
+			require.NotEmpty(t, step.Location.Node)
+			if step.Location.Branch == "security" {
+				require.Nil(t, step.Report)
+				continue
+			}
+			require.NotEmpty(t, step.AgentTurn)
+			require.NotEmpty(t, step.AgentSession)
+			require.True(t, step.Report.Approved)
+		}
+		must(t, readers[3]())
+		if correction {
+			joined := inspectStable(h)
+			require.True(t, joined.Groups[1].Joined)
+			security := joined.Steps[len(joined.Steps)-2]
+			require.Equal(t, "security", security.Location.Branch)
+			require.NotNil(t, security.Report)
+			require.False(t, security.Report.Approved)
+			require.Equal(t, 1, security.Report.RequiredChanges)
+			publication := joined.Steps[len(joined.Steps)-1]
+			require.Equal(t, "ao.submitReview", publication.Name)
+			require.Equal(t, security.ReviewPass, publication.ReviewPass)
+			require.NotNil(t, publication.Report)
+			require.Equal(t, 1, publication.Report.RequiredChanges)
+			require.False(t, publication.Received)
+			require.Empty(t, sink.inputs)
+
+			require.Equal(t, "matching", joined.Reviews[0].Comparison)
+			require.NotEmpty(t, joined.Reviews[0].Base)
+			for _, tc := range []struct{ head, base, want string }{
+				{pr.HeadSHA, "", "unknown"},
+				{"B", "", "superseded"},
+				{"", "different-base", "superseded"},
+			} {
+				pr.HeadSHA, pr.BaseSHA = tc.head, tc.base
+				pr.UpdatedAt = pr.UpdatedAt.Add(time.Second)
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+				moved := inspectStable(h)
+				require.Equal(t, tc.head, moved.PullRequests[0].Head)
+				require.Equal(t, tc.base, moved.PullRequests[0].Base)
+				require.Equal(t, tc.want, moved.Reviews[0].Comparison)
+			}
+			return
+		}
+		host.scheduleReader = nil
+	}
 	for range 6 {
 		advanceLive(h, host)
 		if lose && w.posts.Load() != 0 {

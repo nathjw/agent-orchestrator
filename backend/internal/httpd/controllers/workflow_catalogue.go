@@ -9,6 +9,10 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+type WorkflowRunQuery struct {
+	KnownSnapshot string `query:"knownSnapshot,omitempty" description:"Omit static topology if this exact snapshot is still available."`
+}
+
 type WorkflowEdit struct {
 	Review     *flow.ReviewerSelection `json:"review,omitempty"`
 	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse"`
@@ -60,6 +64,9 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		v, err := c.Workflows.InspectRun(ctx, id, input)
+		if r.Method == http.MethodGet && v.GraphAvailable && r.URL.Query().Get("knownSnapshot") == v.Snapshot {
+			v.Topology = nil
+		}
 		c.workflowControl(w, r, v, err)
 		return
 	}

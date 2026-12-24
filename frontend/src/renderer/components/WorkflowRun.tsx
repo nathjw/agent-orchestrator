@@ -7,6 +7,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { components } from "../../api/schema";
 
+type Group = components["schemas"]["WorkflowRunGroup"];
 type Step = components["schemas"]["WorkflowStepView"];
 type Action = components["schemas"]["WorkflowGateInput"];
 const paper = "max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2";
@@ -207,26 +208,30 @@ function Report({ detail }: { detail: string }) {
 	}
 	return <pre className={paper}>{detail}</pre>;
 }
-function Progress({ step, steps }: { step: Step; steps: Step[] }) {
-	const members = step.location!.members!;
+function Progress({ step, steps, group }: { step: Step; steps: Step[]; group?: Group }) {
+	const members = group?.members ?? step.location!.members!;
 	const latest = new Map(steps.map((s) => [s.location?.branch, s]));
-	const waiting = members.filter((m) => !latest.get(m)?.received);
-	const retired =
-		waiting.length > 0 &&
-		waiting.every((m) => ["retired", "superseded"].includes(latest.get(m)?.status ?? ""));
+	// A bounded command window can omit validated branches. Older hosts
+	// only provide the step receipts.
+	const completed = new Set(group ? group.completed : members.filter((m) => latest.get(m)?.received));
+	const waiting = group ? (group.outstanding ?? []) : members.filter((m) => !completed.has(m));
+	const retired = group
+		? group.superseded
+		: waiting.length > 0 && waiting.every((m) => ["retired", "superseded"].includes(latest.get(m)?.status ?? ""));
 	return (
 		<div className="space-y-1 rounded border border-border p-2">
 			<p className="font-medium">
-				{members.length - waiting.length} of {members.length} reports received
+				{completed.size} of {members.length} reports received
 				{retired ? " · superseded" : waiting.length ? ", waiting for " + waiting.join(", ") : ""}
 				{step.target ? " on " + target(step.target) : ""}
 			</p>
 			<ol>
 				{members.map((m) => {
 					const s = latest.get(m);
+					const missing = retired ? "superseded" : waiting.includes(m) ? "pending" : "unknown";
 					return (
 						<li key={m}>
-							{m} · {s?.received ? "received" : s?.failed ? "failed" : (s?.status ?? "pending")}
+							{m} · {completed.has(m) ? "received" : s?.failed ? "failed" : (s?.status ?? missing)}
 							{s && " · attempt " + s.attempt}
 						</li>
 					);
@@ -250,22 +255,30 @@ export function WorkflowRun({
 	const key = sessionUiKey(id, hostId);
 	const [, selectAgent] = useSelectedAgent(key);
 	const [, showArchived] = useArchivedAgents(key);
+	const cache = useQueryClient();
+	const queryKey = ["workflow-run", hostId, id];
 	const params = { path: { sessionId: id } };
 	const query = useQuery({
-		queryKey: ["workflow-run", hostId, id],
+		queryKey,
 		retry: false,
 		refetchInterval: 5000,
 		queryFn: async () => {
+			const previous = cache.getQueryData<components["schemas"]["WorkflowInspection"]>(queryKey);
+			const knownSnapshot = previous?.topology ? previous.snapshot : undefined;
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/workflow/run",
-				{ params },
+				{ params: knownSnapshot ? { ...params, query: { knownSnapshot } } : params },
 			);
 			if (error) throw apiErrorException(error);
+			if (data.graphAvailable && !data.topology && knownSnapshot && data.snapshot === knownSnapshot) {
+				return { ...data, topology: previous?.topology };
+			}
 			return data;
 		},
 	});
 	const run = query.data;
 	if (!run) return <p>{query.isError ? "Run unavailable. Check the session host and reconnect." : reason}</p>;
+	const results = new Map(run.groups?.map((g) => [g.id, g]));
 	const groups = new Map<string, Step[]>();
 	for (const s of run.steps) {
 		const group = s.location?.group;
@@ -334,7 +347,8 @@ export function WorkflowRun({
 					step.key,
 					step.evidence,
 				]);
-				const group = groups.get(step.location?.group ?? "");
+				const groupId = step.location?.group ?? "";
+				const group = groups.get(groupId);
 				return (
 					<div key={identity} className="space-y-1 border-t border-border pt-2">
 						{!!step.location?.calls?.length && (
@@ -343,7 +357,7 @@ export function WorkflowRun({
 								{step.location.round ? " · round " + step.location.round : ""}
 							</p>
 						)}
-						{group?.[0] === step && <Progress step={step} steps={group} />}
+						{group?.[0] === step && <Progress step={step} steps={group} group={results.get(groupId)} />}
 						<div>
 							{labels[step.name] ?? step.name} ·{" "}
 							{step.failed ? "failed" : step.status === "delivered" ? "delivered to queue" : step.status}
