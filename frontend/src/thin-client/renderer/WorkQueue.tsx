@@ -280,13 +280,24 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
  const [editingGroup,setEditingGroup]=useState(false);
  const readOnly=Boolean(initial&&initial.state!=="pending");
- const [panel,setPanel]=useState<{valid:boolean;key?:string;active?:boolean}>({valid:true});
- const validatePanel=useCallback((valid:boolean,key?:string,active?:boolean)=>setPanel({valid,key,active}),[]);
+ type Panel = components["schemas"]["WorkflowPanelPreview"];
+ const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean}>({valid:true});
+ const validatePanel=useCallback((valid:boolean,preview?:Panel,active?:boolean)=>setPanel({valid,preview,active}),[]);
  // A saved panel keeps inherited models but loses its preview key. Protect
  // those fields even while the first preview and model catalogues race.
  const savedWorkflow=initial?.settings?.workflowRef;
- const preserveReviewers=readOnly||Boolean(settings.workflowPanelKey||
+ const preserveReviewers=Boolean(readOnly||panelUndo||panel.active||settings.workflowPanelKey||
   (savedWorkflow&&savedWorkflow===settings.workflowRef&&panel.active!==false));
+ // The comparison follows role order, but the pickers follow current slots.
+ // Surplus members can appear as a removal or move from a later position.
+ const rows=panel.preview?.rows;
+ const inheritedReviewers=panel.active&&rows?[settings.reviewer,...settings.additionalReviewers??[]].map((_,index)=>{
+  const row=rows[index];
+  if(row&&row.action!=="Remove")return row.current;
+  const source=rows.find(candidate=>candidate.from===index+1);
+  if(source?.action==="Move")return source.required;
+  return source?.action==="Remove"?source.current:undefined;
+ }):preserveReviewers;
  const [settingsValid,setSettingsValid]=useState(true);
  const picker=useRef<HTMLInputElement>(null);
  const onAttachmentsChange=useCallback((attachments:FileAttachment[])=>setForm(current=>({...current,attachments})),[setForm]);
@@ -295,7 +306,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  useBackNavigation(true,()=>{if(!busy)close();},50);
  const attachmentDisabled=readOnly||busy;
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
- const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings({...settings,workflowPanelKey:panel.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
+ const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings({...settings,workflowPanelKey:panel.preview?.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
  const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
   <PageTopbar
@@ -360,7 +371,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     </div>
     <aside aria-label="Execution settings" className="min-w-0 space-y-5">
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
-      <InheritReviewerDefaults value={preserveReviewers}>
+      <InheritReviewerDefaults value={inheritedReviewers}>
       <WorkItemSettingsFields projectId={projectId} settings={settings} setSettings={setSettings} hostId={hostId} onValidityChange={setSettingsValid}/>
       </InheritReviewerDefaults>
      </fieldset>

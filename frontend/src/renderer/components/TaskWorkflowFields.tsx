@@ -121,7 +121,7 @@ export function TaskWorkflowFields({
 	readOnly?: boolean;
 	lead?: string;
 	undo?: PanelUndo;
-	onValidityChange?: (valid: boolean, key?: string, active?: boolean) => void;
+	onValidityChange?: (valid: boolean, panel?: components["schemas"]["WorkflowPanelPreview"], active?: boolean) => void;
 	hostId?: string;
 	projectId?: string;
 	review?: components["schemas"]["WorkflowReviewerSelection"];
@@ -182,7 +182,7 @@ export function TaskWorkflowFields({
 	const ready = !panel || (!!panel.key && (panel.matches || applied));
 	const valid = !definition || (!check.isFetching && !!preview && (!active || (ready && (draft || !!samePublisher))));
 	const panelActive = preview ? active : undefined;
-	useLayoutEffect(() => onValidityChange?.(valid, panel?.key, panelActive), [onValidityChange, valid, panel?.key, panelActive]);
+	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive), [onValidityChange, valid, panel, panelActive]);
 
 	// A refetch may finish after a different project, item or manual roster has replaced this one.
 	const attempt = useRef(0);

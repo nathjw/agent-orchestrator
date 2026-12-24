@@ -20,8 +20,9 @@ vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 			customModelEntry: "none",
 			allowCustom: false, fetchedAt: "2026-11-26T00:00:00Z", source: "native", stale: false,
 			models: [
-				{ id: `${agent}/default`, label: "Default model", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
+				{ id: `${agent}/default`, label: "Default model", isDefault: true, efforts: agent === "codex" ? ["low"] : ["low", "high"], defaultEffort: "low" },
 				{ id: `${agent}/alternate`, label: "Alternate model", efforts: ["low", "high"] },
+				...(agent === "codex" ? [{id:"codex/support",label:"Support model",efforts:["high"]}] : []),
 			],
 		}),
 	}),
@@ -33,10 +34,13 @@ vi.mock("../../renderer/hooks/useOfferedModels", () => ({ useOfferedModels: (_ag
 vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({
 	RequiredAgentField: ({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) =>
 		<select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
-			<option value="opencode-v2">OpenCode</option><option value="claude-code">Claude Code</option><option value="deepseek-harness">DSH</option>
+			<option value="codex">Codex</option><option value="opencode-v2">OpenCode</option><option value="claude-code">Claude Code</option><option value="deepseek-harness">DSH</option>
 		</select>,
 }));
-vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: () => null }));
+vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({
+	ProjectRolePermissions: ({label, onChange}: {label:string; onChange:(value:string)=>void}) =>
+		<button type="button" onClick={()=>onChange("accept-edits")}>{label}</button>,
+}));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor", () => ({ GeneralAgentPresetsEditor: () => null }));
 
 const defaults: components["schemas"]["WorkQueueSettings"] = {
@@ -291,9 +295,8 @@ const panelRef = "team.design-first@2";
 const publisher = { id: 9, login: "owner" };
 type QueueSettings = components["schemas"]["WorkQueueSettings"];
 
-function savedPanelFixture() {
+function savedPanelFixture(inherited: QueueSettings["reviewer"] = { harness: "opencode-v2", agentConfig: {} }) {
 	const previous = api.get.getMockImplementation();
-	const inherited = { harness: "opencode-v2", agentConfig: {} };
 	const preview = (reviewers: QueueSettings["reviewer"][]) => ({
 		data: {
 			maxTurns: 4,
@@ -308,9 +311,18 @@ function savedPanelFixture() {
 				rows: [0, 1].map((i) => ({
 					role: "role-" + i,
 					action: reviewers.length === 2 ? "Keep" : i ? "Add" : "Change",
+					current: reviewers[i] && {
+						harness: reviewers[i].harness,
+						model:
+							reviewers[i].agentConfig?.model ||
+							(i === 1 && reviewers[i].harness === "codex" ? "codex/support" : reviewers[i].harness + "/alternate"),
+						effort: "high",
+					},
 					required: {
 						harness: inherited.harness,
-						model: (reviewers.length === 2 && reviewers[i]?.agentConfig?.model) || "opencode-v2/alternate",
+						model:
+							(reviewers.length === 2 && reviewers[i]?.agentConfig?.model) ||
+							(i === 1 && inherited.harness === "codex" ? "codex/support" : inherited.harness + "/alternate"),
 						effort: "high",
 					},
 				})),
@@ -369,7 +381,7 @@ it("preserves the project model inherited by both reviewers when a saved panel d
 	cleanup();
 	const form = await reopen(submitted.settings, true);
 	await user.click(form.getByText("Compare settings"));
-	expect(form.getAllByText(/alternate/i)).toHaveLength(2);
+	expect(within(form.getByRole("region", { name: "Review panel" })).getAllByText(/alternate/i)).toHaveLength(4);
 	await user.click(form.getByRole("checkbox", { name: "Draft" }));
 	await user.click(await form.findByText(/Use @owner/));
 	await user.click(form.getByText("Save changes"));
@@ -399,4 +411,38 @@ it("sends the fresh panel key on brief-only pending edits and retains the edit o
 	});
 	expect(await form.findByText("Review panel changed")).toBeVisible();
 	expect(brief).toHaveValue("Existing brief updated");
+});
+
+it("drops an inherited supporting reviewer on Default after a primary approval edit", async () => {
+	savedPanelFixture();
+	const { user, dialog } = await editor();
+	const picker = dialog.getByRole("combobox", { name: "Workflow" });
+	await user.selectOptions(picker, panelRef);
+	await user.click(await dialog.findByText("Use these reviewers"));
+	await dialog.findByText("Undo");
+	await user.click(dialog.getByRole("button", { name: "Reviewer approval" }));
+	await dialog.findByText(/Already matches/);
+	await user.selectOptions(picker, "");
+	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
+	await user.click(dialog.getByText("Add to queue"));
+	const settings = api.post.mock.calls.find(([path]) => path.endsWith("/work-queue/items"))![1].body.settings;
+	expect(settings.reviewer.agentConfig.permissions).toBe("accept-edits");
+	expect(settings.additionalReviewers).toBeUndefined();
+	expect(settings.workflowPanelKey).toBeUndefined();
+});
+
+it("validates high effort on both inherited host models while the catalogue default only supports low", async () => {
+	const reviewer: QueueSettings["reviewer"] = { harness: "codex", agentConfig: { effort: "high" } };
+	const reopen = savedPanelFixture(reviewer);
+	const form = await reopen({ ...defaults, workflowRef: panelRef, reviewer, additionalReviewers: [reviewer] }, true);
+	const user = userEvent.setup();
+	expect(form.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Alternate model");
+	expect(form.getByRole("button", { name: "Additional reviewer 1 model" })).toHaveTextContent("Support model");
+	expect(form.queryByText(/tuning is no longer supported/)).toBeNull();
+	const save = form.getByRole("button", { name: "Save changes" });
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	const settings = api.put.mock.calls[0][1].body.settings;
+	expect(settings.reviewer).toEqual(reviewer);
+	expect(settings.additionalReviewers).toEqual([reviewer]);
 });
