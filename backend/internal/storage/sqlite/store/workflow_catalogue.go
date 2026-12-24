@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -100,8 +99,19 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 					}
 					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
 				}
-				if len(v.PanelRoles) > 0 && (review == nil || review.AutoReview == nil || *review.AutoReview) && os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") == "" {
-					v.Issues = append(v.Issues, "reviewers: configure the GitHub publication identity")
+				if len(v.PanelRoles) > 0 {
+					automatic, lookup := s.panelAutomatic(ctx, id, review)
+					if lookup != nil {
+						return flow.Preview{}, lookup
+					}
+					if automatic {
+						publisher, lookup := s.currentPublisher(ctx)
+						if lookup != nil {
+							v.Issues = append(v.Issues, lookup.Error())
+						} else {
+							v.WorkflowPublisher = &publisher
+						}
+					}
 				}
 			}
 			return v, err
@@ -151,19 +161,18 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	automatic := true
-	if len(plan.PanelRoles()) > 0 {
+	// Forking copies the workflow revision, never consent to publish from
+	// the new root. Native review keeps its usual project default.
+	panel := len(plan.PanelRoles()) > 0
+	manualFork := selection.Fork && panel
+	automatic := !manualFork
+	if panel && automatic {
 		if selection.Review == nil {
 			selection.Review = &flow.ReviewerSelection{Worker: selection.Harness}
 		}
-		if selection.Review.AutoReview != nil {
-			automatic = *selection.Review.AutoReview
-		} else {
-			project, found, err := s.GetProject(ctx, string(id))
-			if err != nil || !found {
-				return domain.WorkflowLaunch{}, errors.Join(err, errors.New("review project unavailable"))
-			}
-			automatic = project.Config.AutoReview
+		automatic, err = s.panelAutomatic(ctx, id, selection.Review)
+		if err != nil {
+			return domain.WorkflowLaunch{}, err
 		}
 	}
 	agents := map[string]flow.TaskAgentSettings{}
@@ -182,18 +191,50 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		}
 		agents[preset.Role] = cfg
 	}
-	primary := ""
-	if len(plan.PanelRoles()) > 0 {
-		primary = os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY")
-		if automatic && primary == "" {
-			return domain.WorkflowLaunch{}, workflowSelectionError{errors.New("configure the GitHub publication identity")}
+	var publisher domain.WorkflowPublisher
+	if panel && automatic && !selection.Draft {
+		if selection.Publisher == nil || !selection.Publisher.Approved() {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPublisherMissing}
+		}
+		publisher, err = s.currentPublisher(ctx)
+		if err == nil {
+			err = selection.Publisher.Check(publisher)
+		}
+		if err != nil {
+			return domain.WorkflowLaunch{}, workflowSelectionError{err}
 		}
 	}
-	bound, err := plan.WithAgents(agents, primary)
+	bound, err := plan.WithAgents(agents, publisher)
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	return domain.WorkflowLaunch{Snapshot: bound.Digest(), Graph: bound.Snapshot()}, nil
+	return domain.WorkflowLaunch{Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher, ManualPanelFork: manualFork}, nil
+}
+
+func (s *Store) panelAutomatic(ctx context.Context, id domain.ProjectID, review *flow.ReviewerSelection) (bool, error) {
+	if review != nil && review.AutoReview != nil {
+		return *review.AutoReview, nil
+	}
+	project, found, err := s.GetProject(ctx, string(id))
+	if err != nil || !found {
+		return false, errors.Join(err, errors.New("review project unavailable"))
+	}
+	return project.Config.AutoReview, nil
+}
+
+type WorkflowPublisherResolver func(context.Context) (domain.WorkflowPublisher, error)
+
+func (s *Store) SetWorkflowPublisherResolver(resolve WorkflowPublisherResolver) {
+	s.workflowPublisher = resolve
+}
+
+func (s *Store) currentPublisher(ctx context.Context) (domain.WorkflowPublisher, error) {
+	if s.workflowPublisher != nil {
+		if p, err := s.workflowPublisher(ctx); err == nil && p.Approved() {
+			return p, nil
+		}
+	}
+	return domain.WorkflowPublisher{}, domain.ErrPublisherUnavailable
 }
 
 // Validate registered access without opening a checkout. File contents and
@@ -338,8 +379,8 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 }
 
 func (s *Store) CheckWorkflowAgents(ctx context.Context, p flow.Plan, automatic bool) error {
-	if automatic && len(p.PanelRoles()) > 0 && (p.Primary() == "" || os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary()) {
-		return errors.New("restore the approved GitHub primary")
+	if automatic && len(p.PanelRoles()) > 0 && !p.Publisher().Approved() {
+		return domain.ErrPublisherMissing
 	}
 	for _, agent := range p.Readers() {
 		r := p.Role(agent.Role)

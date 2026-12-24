@@ -57,6 +57,8 @@ type Input struct {
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
 // callbacks, lifecycle hooks and caller-supplied idempotency hashes are excluded.
 type SpawnSpec struct {
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	WorkflowRef         string                 `json:"workflowRef,omitempty"`
 	WorkflowSnapshot    string                 `json:"workflowSnapshot,omitempty"`
 	WorkflowItem        string                 `json:"workflowItem,omitempty"`
@@ -115,6 +117,7 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 	if spec.DeferInitialPrompt {
 		if spec.WorkflowRef != "" {
 			cfg.WorkflowRef = spec.WorkflowRef
+			cfg.WorkflowPublisher = spec.WorkflowPublisher
 			cfg.WorkflowLaunch = domain.WorkflowLaunch{RequestID: requestID, Item: spec.WorkflowItem, Snapshot: spec.WorkflowSnapshot, Brief: spec.Prompt}
 		}
 		cfg.CoordinationRequestID = ""

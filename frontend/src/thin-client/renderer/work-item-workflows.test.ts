@@ -18,3 +18,11 @@ it("rejects unknown types and malformed saved review targets",()=>{
   expect(readWorkItemDefaults("one")).toBeUndefined();
  }
 });
+
+it("keeps the publisher on the approved selection only",()=>{
+ const panel={...defaults,workflowRef:"team.panel@1",workflowPublisher:{id:1,login:"selected"}};
+ expect(normalizeWorkItemSettings(panel).workflowPublisher).toEqual(panel.workflowPublisher);
+ expect(normalizeWorkItemSettings({...panel,autoReview:false}).workflowPublisher).toBeUndefined();
+ saveWorkItemDefaults("one",panel);
+ expect(readWorkItemDefaults("one")?.workflowPublisher).toBeUndefined();
+});

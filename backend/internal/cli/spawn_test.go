@@ -82,6 +82,52 @@ func TestProjectAddCommand_RequiresPath(t *testing.T) {
 	}
 }
 
+func TestSpawnWorkflowPublisher(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo"}}`)
+		case "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("codex"))
+		case "/api/v1/sessions":
+			var req struct {
+				WorkflowRef       string
+				WorkflowPublisher struct {
+					ID    int64
+					Login string
+				}
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.WorkflowRef != "team.example@1" || req.WorkflowPublisher.ID != 17 || req.WorkflowPublisher.Login != "owner" {
+				t.Errorf("lost confirmed publisher: %+v, %v", req, err)
+			}
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-9","status":"idle"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	spawn := func(value string) error {
+		_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "codex", "--name", "worker", "--workflow", "team.example@1", "--workflow-publisher", value)
+		return err
+	}
+	if err := spawn("17:owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", "owner", "0:owner", "17:", "17: owner", "17:owner:extra"} {
+		if err := spawn(invalid); err == nil {
+			t.Fatalf("accepted invalid confirmation %q", invalid)
+		}
+	}
+	t.Setenv("AO_SESSION_ID", "agent")
+	if err := spawn("17:owner"); err == nil || !strings.Contains(err.Error(), "operator") {
+		t.Fatalf("agent confirmation: %v", err)
+	}
+}
+
 func TestSpawnClaimPRWiring(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string

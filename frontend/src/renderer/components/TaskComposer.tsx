@@ -968,7 +968,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	};
 
 	return {
-		workflowControl: taskParentId ? undefined : {value:workflow, review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType)setAutoMerge(false);setError(undefined);}},
+		workflowControl: taskParentId ? undefined : {value:workflow, review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType!==workflow.taskType)setAutoMerge(false);setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
    compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
    value={requestedReviewer} onValidityChange={setReviewerValid}

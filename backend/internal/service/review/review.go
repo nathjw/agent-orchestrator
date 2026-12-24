@@ -73,7 +73,7 @@ type Service struct {
 	notifications       reviewNotificationSink
 	prRefresher         PRRefresher
 	reviewRefresher     ThreadRefresher
-	publicationVerifier func(context.Context, domain.ReviewRun, string) error
+	publicationVerifier PublicationVerifier
 	// engineTrigger indirects the engine's source-tagged trigger so the
 	// instrumented path can be exercised without standing up a full engine and
 	// its eighteen-method store. Defaulted in New; only tests replace it.
@@ -174,9 +174,13 @@ func WithReviewResolver(resolver ports.SCMReviewResolver) Option {
 	return func(s *Service) { s.resolver = resolver }
 }
 
+// A workflow supplies its verified receipt reader. Native reviews use the
+// daemon's configured provider.
+type PublicationVerifier func(context.Context, domain.ReviewRun, string, ports.SCMReviewPublicationVerifier) error
+
 // WithPublicationVerifier confirms a canonical provider review ID belongs to
 // this run's PR before making the result immutable.
-func WithPublicationVerifier(verify func(context.Context, domain.ReviewRun, string) error) Option {
+func WithPublicationVerifier(verify PublicationVerifier) Option {
 	return func(s *Service) { s.publicationVerifier = verify }
 }
 
@@ -838,7 +842,7 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 		if strings.HasPrefix(review.RunID, reviewcore.WorkflowPrefix) {
 			return nil, ErrInvalid
 		}
-		run, err := s.submitOne(ctx, workerID, review, nil)
+		run, err := s.submitOne(ctx, workerID, review, nil, nil)
 		if err != nil {
 			// A newer trigger or lifecycle cancellation may have made one queued
 			// run terminal while the reviewer was working. That run is no longer
@@ -869,7 +873,7 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 	return runs, nil
 }
 
-func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, review SubmittedReview, recheck func() error) (domain.ReviewRun, error) {
+func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, review SubmittedReview, verifier ports.SCMReviewPublicationVerifier, recheck func() error) (domain.ReviewRun, error) {
 	runID := review.RunID
 	verdict := review.Verdict
 	body := review.Body
@@ -928,8 +932,13 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 				return domain.ReviewRun{}, fmt.Errorf("%w: provider review validation is unavailable; result remains running", ErrInvalid)
 			}
 			verifyCtx, cancel := context.WithTimeout(ctx, prRefreshTimeout)
-			err := s.publicationVerifier(verifyCtx, run, githubReviewID)
+			err := s.publicationVerifier(verifyCtx, run, githubReviewID, verifier)
 			cancel()
+			// A verifier can return raw provider diagnostics. Redact before
+			// recording either the publication status or the workflow receipt.
+			if err != nil && strings.HasPrefix(run.ID, reviewcore.WorkflowPrefix) {
+				err = domain.ErrPublisherVerification
+			}
 			if targets, ok := s.store.(ports.ReviewTargetStore); ok {
 				message := ""
 				if err != nil {
@@ -938,6 +947,9 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 				if recordErr := targets.RecordReviewPublication(ctx, run.ID, githubReviewID, message); recordErr != nil {
 					return domain.ReviewRun{}, recordErr
 				}
+			}
+			if err == domain.ErrPublisherVerification {
+				return domain.ReviewRun{}, err
 			}
 			if err != nil {
 				return domain.ReviewRun{}, fmt.Errorf("%w: cannot verify review %s for %s: %w; correct the ID or retry validation before resubmitting this running run", ErrInvalid, githubReviewID, run.PRURL, err)

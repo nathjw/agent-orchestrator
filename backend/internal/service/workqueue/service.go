@@ -183,6 +183,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 	} else {
 		out, err = s.d.Defaults(ctx, p)
 	}
+	out.WorkflowPublisher = nil
 	out.TaskType = out.TaskType.WithDefault()
 	out.Mode = domain.NormalizeSessionMode(out.Mode)
 	if out.TaskAgents == nil {
@@ -530,6 +531,9 @@ func changed(err error) error {
 	}
 	if errors.Is(err, domain.ErrWorkQueueItemRequired) {
 		return apierr.Conflict("WORK_QUEUE_ITEM_REQUIRED", "This work item is required by other work items. Remove their dependency links before deleting it.", nil)
+	}
+	if errors.Is(err, domain.ErrPublisherMissing) {
+		return apierr.Invalid("WORKFLOW_PUBLISHER_REQUIRED", domain.ErrPublisherMissing.Error(), nil)
 	}
 	if errors.Is(err, domain.ErrWorkQueueDependency) || errors.Is(err, domain.ErrWorkQueueWorkflow) {
 		return invalid(err)

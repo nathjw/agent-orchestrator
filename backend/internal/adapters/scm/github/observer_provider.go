@@ -892,7 +892,7 @@ func (p *Provider) reviewSummaries(ctx context.Context, ref ports.SCMPRRef, pr m
 			if summary.ID == "" && summary.URL == "" {
 				continue
 			}
-			if match == nil || match(summary) {
+			if match == nil || str(review["state"]) == "COMMENTED" && match(summary) {
 				reviews = append(reviews, summary)
 			}
 		}

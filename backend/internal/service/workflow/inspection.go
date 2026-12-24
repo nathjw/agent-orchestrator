@@ -146,6 +146,11 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 	if raw, e := c.Store.WorkflowGraph(ctx, owner.Snapshot); e == nil {
 		graph, _ = flow.Recompile(raw, owner.Snapshot)
 		if roles := graph.PanelRoles(); len(roles) > 0 {
+			if publisher := graph.Publisher(); publisher.Approved() {
+				selection = append(selection, "Approved GitHub publisher · @"+publisher.Login)
+			} else {
+				selection = append(selection, "No GitHub publisher approved")
+			}
 			selection = append(selection, "Shared worktree · Separate conversations · "+strings.Join(roles, " → "))
 		} else if route, _ := graph.ImplementationRoute(); route == "ao.reviewBatch" {
 			selection = append(selection, "Native review")
@@ -230,6 +235,16 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				b, _ := json.MarshalIndent(e, "", "  ")
 				step.Request = string(b)
 				step.Detail = "Acceptance is unknown. Inspect the original request before taking action."
+				// An unresolved POST has a command receipt but no reducer reply.
+				// Only surface known, credential-free publisher diagnostics.
+				var pending flow.Response
+				if e.Name == "ao.submitReview" && decode(cmd.Receipt, &pending) == nil {
+					for _, reason := range []error{domain.ErrPublisherChanged, domain.ErrPublisherMissing, domain.ErrPublisherUnavailable, domain.ErrPublisherVerification} {
+						if pending.Failure == reason.Error() {
+							out.Blockers = append(out.Blockers, reason.Error())
+						}
+					}
+				}
 			}
 			if e.Kind == "human" && e.Prompt != "" {
 				step.Name = e.Prompt

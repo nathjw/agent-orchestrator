@@ -210,7 +210,7 @@ provider responses were controlled even in tests named `Live`.
 
 Source inspection found no workflow-only inference clients, profile package,
 credential or endpoint settings, source packager or editor source selector.
-The publication login remains. Historical migrations and the removal
+That build still required a configured publication login. Historical migrations and the removal
 classifier still recognise retired state. `TestFreshRoleContracts` and
 `TestPanelComparisonRecord` reject old fields and bindings.
 

@@ -123,7 +123,12 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   const result = await client().GET("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}}});
   if(result.error)return result;
   const saved=result.data!.item;
-  return client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}},body:{title:saved.title,prompt:saved.prompt,laneId:saved.laneId,...(saved.parallelisable?{parallelisable:true}:{}),settings:saved.settings,draft:!item.draft,revision:item.revision}});
+  const updated = await client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}},body:{title:saved.title,prompt:saved.prompt,laneId:saved.laneId,...(saved.parallelisable?{parallelisable:true}:{}),settings:saved.settings,draft:!item.draft,revision:item.revision}});
+  if(item.draft && updated.error?.code==="WORKFLOW_PUBLISHER_REQUIRED"){
+   setEditor({item:{...saved,draft:false},laneId:saved.laneId});
+   return;
+  }
+  return updated;
  });
  const move = (item: Summary,laneId: string,beforeId?: string) => run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/move",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision,laneId,beforeId}}));
  const queueTitle = <PageTopbarTitle as="h1" icon={<Columns2 className="size-4 shrink-0"/>}>Work queue</PageTopbarTitle>;

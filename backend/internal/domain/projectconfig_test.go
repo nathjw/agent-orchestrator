@@ -216,6 +216,11 @@ func TestProjectWorkItemDefaultsValidation(t *testing.T) {
 	if err := config.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	settings.WorkflowPublisher = &WorkflowPublisher{ID: 1, Login: "operator"}
+	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "GitHub publisher") {
+		t.Fatal("accepted publisher default", err)
+	}
+	settings.WorkflowPublisher = nil
 	settings.Lead.AgentConfig.Permissions = "invalid"
 	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "work item defaults") {
 		t.Fatalf("invalid defaults accepted: %v", err)

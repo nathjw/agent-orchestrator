@@ -46,7 +46,7 @@ func bindTestAgents(p flow.Plan) (flow.Plan, error) {
 	for _, r := range p.Readers() {
 		settings[r.Role] = flow.TaskAgentSettings{}
 	}
-	return p.WithAgents(settings, "owner")
+	return p.WithAgents(settings, testPublisher)
 }
 
 var responses sync.Map

@@ -755,6 +755,9 @@ func Run(version, commit string) (retErr error) {
 		return errors.New("workflow review receiver unavailable")
 	}
 	workflowGitHub, _ := newGitHubSCMProvider(log)
+	if workflowGitHub != nil {
+		store.SetWorkflowPublisherResolver(workflowGitHub.WorkflowPublisher)
+	}
 	workflowCoordinator := &workflowsvc.Coordinator{Store: store, ReviewProvider: workflowGitHub, Reviewers: workflowReview.TaskReviewerSettings}
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		AdmitWorkflowAgent: workflowCoordinator.AdmitAgent,

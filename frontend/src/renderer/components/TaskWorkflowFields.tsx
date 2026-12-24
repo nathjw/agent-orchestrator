@@ -74,6 +74,7 @@ export function TaskWorkflowFields({
 	review,
 	disabled = false,
 	allowReview = true,
+	defaultsOnly = false,
 	compact = false,
 }: {
 	value: WorkflowDraft;
@@ -83,6 +84,7 @@ export function TaskWorkflowFields({
 	review?: components["schemas"]["WorkflowReviewerSelection"];
 	disabled?: boolean;
 	allowReview?: boolean;
+	defaultsOnly?: boolean;
 	compact?: boolean;
 }) {
 	const types = useTaskTypes(hostId, true, projectId);
@@ -105,6 +107,9 @@ export function TaskWorkflowFields({
 			return data;
 		},
 	});
+	const publisher = check.data?.workflowPublisher;
+	const selectedPublisher = value.workflowPublisher;
+	const samePublisher = publisher && publisher.id === selectedPublisher?.id && publisher.login === selectedPublisher.login;
 	const selected = value.taskType ?? "implementation";
 	const supported =
 		workflowSupported(value, types.data) &&
@@ -150,7 +155,7 @@ export function TaskWorkflowFields({
 						compact={compact}
 						disabled={disabled}
 						value={value.workflowRef ?? ""}
-						onChange={(ref) => onChange({ ...value, workflowRef: ref || undefined })}
+						onChange={(ref) => onChange({ ...value, workflowRef: ref || undefined, workflowPublisher: undefined })}
 						options={[
 							{ value: "", label: "Default" },
 							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map(
@@ -170,6 +175,28 @@ export function TaskWorkflowFields({
 						selected={value.workflowRef}
 						review={review}
 					/>
+					{!!check.data?.panelRoles?.length && review?.autoReview !== false && (
+						<div className="flex w-full flex-wrap items-center gap-2">
+							{selectedPublisher && <span>Selected GitHub publisher · @{selectedPublisher.login}</span>}
+							{defaultsOnly && publisher && <span>GitHub publisher · @{publisher.login} · Confirm on each work item</span>}
+							{!defaultsOnly && publisher && !samePublisher && (
+								<>
+									{selectedPublisher && <span role="alert">GitHub account changed. Restore the selected account or choose the new publisher.</span>}
+									<button
+										type="button"
+										className="rounded-md border border-border px-2 py-1 text-foreground hover:bg-muted"
+										disabled={check.isFetching || check.isError}
+										onClick={() => onChange({ ...value, workflowPublisher: publisher })}
+									>
+										Use @{publisher.login} for GitHub review comments
+									</button>
+								</>
+							)}
+							<button type="button" className="underline" disabled={check.isFetching} onClick={() => void check.refetch()}>
+								Refresh GitHub account
+							</button>
+						</div>
+					)}
 					{check.error && <p role="alert">{check.error.message}</p>}
 					{check.data?.issues?.map((problem) => (
 						<p key={problem} className="w-full text-error" role="alert">

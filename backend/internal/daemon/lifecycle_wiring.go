@@ -450,7 +450,7 @@ func startSession(ctx context.Context, gate *dispatch.Gate, cfg config.Config, r
 		reviewsvc.WithNotificationSink(notifications),
 		reviewsvc.WithReviewTargetResolver(sessionSvc.RequestPRReview),
 		reviewsvc.WithCodexAccountOperationGate(codexOperationGate),
-		reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string) error {
+		reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string, scoped ports.SCMReviewPublicationVerifier) error {
 			pr, found, err := store.GetPR(ctx, run.PRURL)
 			if err != nil {
 				return err
@@ -464,6 +464,21 @@ func startSession(ctx context.Context, gate *dispatch.Gate, cfg config.Config, r
 					return fmt.Errorf("review PR is not tracked")
 				}
 				pr = target.PR
+			}
+			if strings.HasPrefix(run.ID, reviewcore.WorkflowPrefix) {
+				if scoped == nil {
+					return ports.ErrSCMUnsupported
+				}
+				ref := reviewFeedbackRef(pr)
+				ref.ReviewTargetSHA = run.TargetSHA
+				published, err := scoped.HasPublishedReview(ctx, ref, id)
+				if err != nil {
+					return err
+				}
+				if !published {
+					return fmt.Errorf("review is not published for the workflow head")
+				}
+				return nil
 			}
 			request, requested, err := store.GetReviewRequest(ctx, run.ID)
 			if err != nil {

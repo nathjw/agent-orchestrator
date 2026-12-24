@@ -28,6 +28,7 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
+	WorkflowPublisher *domain.WorkflowPublisher
 	WorkflowRef       string
 	TaskGroup         *domain.TaskGroupLaunch
 	UseMemories       bool
@@ -110,7 +111,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		in.Review = &review
 	}
 	effort, effortOverride := optionalTuningValue(in.Effort)
-	worker, _, _, err := s.spawnWithPolicy(ctx, ports.SpawnConfig{UseMemories: in.UseMemories, Review: in.Review, RequestedOutput: in.RequestedOutput, WorkflowRef: in.WorkflowRef, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMergeEnabled, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD,
+	worker, _, _, err := s.spawnWithPolicy(ctx, ports.SpawnConfig{UseMemories: in.UseMemories, Review: in.Review, RequestedOutput: in.RequestedOutput, WorkflowPublisher: in.WorkflowPublisher, WorkflowRef: in.WorkflowRef, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMergeEnabled, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
 		ProjectID:         in.ProjectID,

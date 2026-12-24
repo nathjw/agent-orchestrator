@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -390,6 +391,72 @@ func (p *workflowChatProvider) complete(t *testing.T, event ports.ChatEvent) {
 		require.Equal(t, event.ProviderEventID, id)
 	case <-time.After(15 * time.Second):
 		t.Fatalf("controller did not acknowledge %s", event.ProviderEventID)
+	}
+}
+
+func TestWorkflowRootForkReviewConsent(t *testing.T) {
+	ctx := t.Context()
+	m, st, _, ids, _ := archiveChatFixture(t)
+	close(st.proceed)
+	deferredBackground(m)
+	project, _, err := st.GetProject(ctx, "mer")
+	require.NoError(t, err)
+	project.RepoOriginURL = "https://github.com/org/repo.git"
+	project.Config.AutoReview = true
+	project.Config.Reviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}
+	project.Config.AdditionalReviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}, {Harness: domain.ReviewerDeepSeek}, {Harness: domain.ReviewerOpenCodeV2}}
+	require.NoError(t, st.UpsertProject(ctx, project))
+	st.SetWorkflowAgentResolver(func(_ context.Context, _ domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		return flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort, AccountID: "fixture"}, nil
+	})
+	const custom = "team.implementation@1"
+	const design = "team.design-first@2"
+	publish := func(d flow.Definition) {
+		_, err := st.EditWorkflow(ctx, domain.ProjectID(project.ID), "publish", "", d)
+		require.NoError(t, err)
+	}
+	for _, d := range flow.ExampleDefinitions() {
+		switch d.Ref {
+		case "team.specification@1":
+			publish(d)
+		case "team.review-panel@1":
+			roster := append(project.Config.Reviewers, project.Config.AdditionalReviewers...)
+			for i, role := range []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"} {
+				d.Presets = append(d.Presets, flow.Preset{Role: role, Harness: string(roster[i].Harness), Model: "default", Effort: "default", Instructions: role})
+			}
+			publish(d)
+			doc, err := flow.Import(flow.Implementation)
+			require.NoError(t, err)
+			replacement, err := flow.Import(flow.ReviewReplacement())
+			require.NoError(t, err)
+			doc.Fields["watch"].([]any)[0] = replacement.Fields
+			doc.Fields["inputs"].(flow.Record)["plan"] = "Artifact"
+			doc.Fields["id"] = custom
+			publish(flow.Definition{Ref: custom, Source: doc.Canonical()})
+		case "team.design-first@1":
+			d.Source = strings.NewReplacer(d.Ref, design, domain.ImplementationWorkflow, custom).Replace(d.Source)
+			d.Ref = design
+			publish(d)
+		}
+	}
+	for _, ref := range []string{domain.ImplementationWorkflow, design} {
+		cfg := asyncChatSpawnConfig("")
+		cfg.WorkflowRef = ref
+		cfg.Fork = &ports.SpawnFork{SourceSessionID: ids[0], StartPoint: "abc", PrepareChat: func(context.Context, ports.ForkTarget) (string, error) { return "fork", nil }}
+		rec, _, _, err := m.Spawn(ctx, cfg)
+		require.NoError(t, err)
+		saved, found, err := st.GetSession(ctx, rec.ID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, ref, saved.WorkflowRef)
+		require.Equal(t, ref == domain.ImplementationWorkflow, saved.AutoReviewEnabled)
+		owner, err := st.WorkflowOwner(ctx, rec.ID)
+		require.NoError(t, err)
+		graph, err := st.WorkflowGraph(ctx, owner.Snapshot)
+		require.NoError(t, err)
+		plan, err := flow.Recompile(graph, owner.Snapshot)
+		require.NoError(t, err)
+		require.False(t, plan.Publisher().Approved())
 	}
 }
 

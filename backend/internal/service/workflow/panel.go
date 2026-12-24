@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -49,6 +50,7 @@ type PanelSubmission struct {
 // comments on an author-account COMMENT review. A body alone cannot
 // establish that the normal SCM feedback route can see every objection.
 type PublicationReceipt struct {
+	verifier ports.SCMReviewPublicationVerifier // scoped to this lookup, never serialized
 	ID       string
 	Summary  domain.PullRequestReview
 	Comments []domain.PullRequestComment
@@ -361,7 +363,27 @@ func checkPanelAssignment(ctx context.Context, q *gen.Queries, root domain.Sessi
 
 func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result {
 	e, p := c.Effect, a.Panel
-	if !p.valid(a.Plan) || a.Review == nil || b.fact.Name != "ao.reviewTarget" {
+	if p == nil || a.Review == nil || b.fact.Name != "ao.reviewTarget" {
+		return rejectPanelInput(c, ErrStale)
+	}
+	checkPass := a.Review.WorkflowPass
+	if c.Reconcile && e.Name == "ao.submitReview" && p.Lookup != nil && p.Publish == nil {
+		// A lookup-only receiver must still prove the roster and the original
+		// batch. Do not install the write capability, even temporarily.
+		roster, err := a.Review.TaskReviewerSettings(ctx, c.Root)
+		if err != nil {
+			return rejectPanelInput(c, err)
+		}
+		rec, ok, err := a.Coordinator.Store.GetSession(ctx, c.Root)
+		if err != nil || !ok {
+			return rejectPanelInput(c, ErrStale)
+		}
+		if err = a.Coordinator.Store.CheckPanel(ctx, rec.ProjectID, a.Plan, roster.Reviewers); err != nil {
+			return rejectPanelInput(c, err)
+		}
+		p = &Panel{Roster: roster, Roles: a.Plan.PanelRoles(), Lookup: p.Lookup}
+		checkPass = a.Review.WorkflowReceiptPass
+	} else if !p.valid(a.Plan) {
 		return rejectPanelInput(c, ErrStale)
 	}
 	if e.Name == "ao.reserveReview" {
@@ -372,7 +394,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		return panelPreflightFailure(c, err)
 	}
 	t := b.fact.Check
-	run, err := a.Review.WorkflowPass(ctx, c.Root, pass.ID, t.PRURL, t.HeadSHA, p.Roster)
+	run, err := checkPass(ctx, c.Root, pass.ID, t.PRURL, t.HeadSHA, p.Roster)
 	if err != nil {
 		return panelPreflightFailure(c, err)
 	}
@@ -451,7 +473,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if _, err := a.check(ctx, c); err != nil {
 		return Result{Unknown: true}
 	}
-	if err := a.Review.AcceptWorkflowReview(ctx, run, submission, p.Roster, func() error { _, err := a.check(ctx, c); return err }); err != nil {
+	if err := a.Review.AcceptWorkflowReview(ctx, run, submission, p.Roster, receipt.verifier, func() error { _, err := a.check(ctx, c); return err }); err != nil {
 		return Result{Unknown: true, Failure: err.Error()}
 	}
 	return result(submission.GithubReviewID, nil)
@@ -542,7 +564,10 @@ func (a *Implementation) inspectFinishedPublication(ctx context.Context, c Claim
 		return unknown, true
 	}
 	receipt, err := a.Panel.Lookup(ctx, run, request)
-	if err != nil || !receipt.matches(run, request) {
+	if err != nil {
+		return rejectPanelInput(c, err), true
+	}
+	if !receipt.matches(run, request) {
 		return unknown, true
 	}
 	return result(receipt.ID, nil), true

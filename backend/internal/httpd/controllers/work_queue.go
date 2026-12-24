@@ -140,6 +140,9 @@ func (c *WorkQueueController) item(w http.ResponseWriter, r *http.Request) {
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid work queue request", nil)
 			return
 		}
+		if in.Settings != nil && in.Settings.WorkflowPublisher != nil && !allowWorkflowPublisher(w, r) {
+			return
+		}
 		if !decodeQueueAttachments(w, r, in.Attachments) {
 			return
 		}

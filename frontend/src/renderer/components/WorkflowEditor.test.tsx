@@ -221,6 +221,14 @@ it("copies Implementation and replaces only its review handler with the selected
 		watch: [other, { event: "ao.reviewTarget", steps: [steps[0], { ...steps[1], call: panel.id, roster }, steps[2]] }],
 	});
 	expect(host.POST).not.toHaveBeenCalled();
+	host.POST.mockResolvedValueOnce({ data: {
+		definition: { ref: "team.implementation@1", source, document: source, revision: 0 },
+		workflowPublisher: { id: 1, login: "operator" },
+		actions: ["ao.submitReview"], panelRoles: roster, maxTurns: 1, width: 5,
+	} });
+	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
+	expect(await screen.findByText(/GitHub publisher · @operator/)).toBeInTheDocument();
+	expect(screen.getByText(/Required reviewers in order/)).toHaveTextContent(roster.join(" → "));
 });
 
 it("binds a differently named record to an ordinary reviewer input by shape", async () => {

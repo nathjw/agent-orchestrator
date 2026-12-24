@@ -129,4 +129,4 @@ call: team.review-panel@2
 roster: [general-reviewer, context-reviewer, spec-reviewer, security-reviewer, performance-reviewer]
 ```
 
-Match the task's enabled primary and supporting reviewers in this order, including the new harness, model and effort. Retain the authorised GitHub primary. The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.
+Match the task's enabled primary and supporting reviewers in this order, including the new harness, model and effort. Confirm the GitHub publisher separately in the task preview. The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.

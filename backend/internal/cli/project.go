@@ -13,6 +13,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type projectAddOptions struct {
@@ -120,6 +122,9 @@ type containerReapConfig struct {
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type workQueueSettings struct {
+	// Preserve this field so the daemon can reject per-item consent in defaults.
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	WorkflowSnapshot    string           `json:"workflowSnapshot,omitempty"`
 	WorkflowRef         string           `json:"workflowRef,omitempty"`
 	UseMemories         bool             `json:"useMemories,omitempty"`

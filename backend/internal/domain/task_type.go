@@ -173,10 +173,40 @@ func (r *ReviewLaunch) Validate(t TaskType) error {
 
 const ImplementationWorkflow = "ao.implementation@1"
 
+// WorkflowPublisher identifies the GitHub account authorised for panel comments.
+// The login is displayed to the operator. Its numeric ID prevents login reuse.
+type WorkflowPublisher struct {
+	ID    int64  `json:"id"`
+	Login string `json:"login"`
+}
+
+var (
+	ErrPublisherVerification = errors.New("GitHub review verification failed. Check the approved account and PR access, then recheck the original receipt")
+	ErrPublisherUnavailable  = errors.New("GitHub publisher unavailable. Restore GitHub sign-in on the host and refresh the preview")
+	ErrPublisherMissing      = errors.New("no approved GitHub publisher. Preview and authorise a new automatic panel or leave Auto Review off")
+	ErrPublisherChanged      = errors.New("GitHub publisher changed. Restore the approved account or preview and authorise a new selection")
+)
+
+func (p WorkflowPublisher) Approved() bool { return p.ID > 0 && p.Login != "" }
+func (p WorkflowPublisher) Check(current WorkflowPublisher) error {
+	if !p.Approved() {
+		return ErrPublisherMissing
+	}
+	if !current.Approved() {
+		return ErrPublisherUnavailable
+	}
+	if p.ID != current.ID || !strings.EqualFold(p.Login, current.Login) {
+		return ErrPublisherChanged
+	}
+	return nil
+}
+
 // WorkflowLaunch is daemon-only. The public request selects a revision,
 // never a graph, queue binding or assignment flag.
 type WorkflowLaunch struct {
+	Publisher                               WorkflowPublisher
 	ReserveChatOpening                      bool
+	ManualPanelFork                         bool
 	Sender                                  SessionID
 	Files                                   []WorkflowInput
 	Snapshot, Graph, Item, Brief, RequestID string

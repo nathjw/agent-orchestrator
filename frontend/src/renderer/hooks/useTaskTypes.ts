@@ -5,7 +5,7 @@ import type { components } from "../../api/schema";
 export type TaskType = NonNullable<components["schemas"]["SpawnSessionRequest"]["taskType"]>;
 export type WorkflowDraft = Pick<
 	components["schemas"]["SpawnSessionRequest"],
-	"taskType" | "workflowRef" | "requestedOutput" | "review"
+	"taskType" | "workflowRef" | "workflowPublisher" | "requestedOutput" | "review"
 >;
 export const taskTypeLabels: Record<TaskType, string> = {
 	get implementation() {
@@ -72,7 +72,9 @@ export function workflowSupported(value: WorkflowDraft, types?: components["sche
 }
 export function workflowFields(value: WorkflowDraft): WorkflowDraft {
 	const taskType = value.taskType ?? "implementation";
-	if (taskType === "implementation") return value.workflowRef ? { workflowRef: value.workflowRef } : {};
+	if (taskType === "implementation") return value.workflowRef
+		? { workflowRef: value.workflowRef, workflowPublisher: value.workflowPublisher }
+		: {};
 	if (taskType === "planning")
 		return {
 			taskType,
@@ -88,6 +90,7 @@ export function changeWorkflow(taskType: TaskType): WorkflowDraft {
 	return {
 		taskType,
 		workflowRef: undefined,
+		workflowPublisher: undefined,
 		requestedOutput: undefined,
 		review: taskType === "pr_review" ? { pr: "", publish: true, autoArchiveOnMerge: true } : undefined,
 	};

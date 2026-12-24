@@ -25,7 +25,7 @@ func TestFreshRoleContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err = p.WithAgents(map[string]TaskAgentSettings{"architect": {Model: "pinned"}}, "")
+		p, err = p.WithAgents(map[string]TaskAgentSettings{"architect": {Model: "pinned"}}, domain.WorkflowPublisher{})
 		if err != nil {
 			t.Fatal(err)
 		}
