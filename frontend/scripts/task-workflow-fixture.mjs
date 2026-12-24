@@ -98,6 +98,7 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		async function publish() {
 			await workflows.getByRole("button", { name: "Validate and preview" }).click();
 			await workflows.getByRole("button", { name: "Publish", exact: true }).click();
+			await page.getByRole("button", { name: "Publish version" }).click();
 			await expect(workflows.getByRole("status")).toHaveText(/Published/);
 		}
 		for (const example of examples) {
@@ -106,6 +107,9 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 			await workflows.getByRole("button", { name: "YAML", exact: true }).click();
 			await expect(workflows.getByLabel("Workflow YAML")).toHaveValue(example.source);
 			await copy();
+			// Use the versions referenced by the unmodified Design first template.
+			await expect(workflows.getByLabel("Revision", { exact: true })).not.toHaveValue(example.ref);
+			await workflows.getByLabel("Revision", { exact: true }).fill(example.ref);
 			if (example.ref === "team.review-panel@1") {
 				await workflows.getByRole("button", { name: "Save draft" }).click();
 				await expect(workflows.getByRole("status")).toHaveText("Draft saved");

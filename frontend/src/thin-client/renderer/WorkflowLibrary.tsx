@@ -8,7 +8,9 @@ import {
 	DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "../../renderer/components/ui/dropdown-menu";
 import { WorkflowEditor } from "../../renderer/components/WorkflowEditor";
+import { dirty } from "../../renderer/lib/workflow-session";
 import { WorkflowThumbnail } from "../../renderer/components/WorkflowThumbnail";
+import type { WorkflowWrite } from "../../renderer/hooks/useWorkflowEditor";
 import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
@@ -78,6 +80,29 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		});
 	};
 
+	const breadcrumb = (
+		<div className="flex min-w-0 items-center gap-1 @max-2xl:w-full">
+			<Button ref={back} variant="quiet" size="sm" aria-label={editor ? "Back to workflows" : "Back to workspace"} onClick={leave}>
+				<ArrowLeft />{editor ? "Workflows" : "Back to workspace"}
+			</Button>
+			{loaded && project && (
+				<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
+					<Folder className="size-4 shrink-0" />
+					<select aria-label="Workflow project" value={project.id} disabled={!connected}
+						className="min-w-0 max-w-40 cursor-pointer bg-transparent text-sm font-medium"
+						onChange={(event) => {
+							setChosen(event.target.value);
+							cache.setQueryData(recentKey, event.target.value);
+							closeEditor();
+						}}>
+						{projects.map((item) => <option className="bg-background" key={item.id} value={item.id}>{item.name}</option>)}
+					</select>
+				</label>
+			)}
+			<span className="truncate text-xs text-muted-foreground" title={host?.label}>on {host?.label ?? hostId}</span>
+			{editor && <span aria-hidden="true" className="ml-2 hidden text-muted-foreground @2xl:inline">/</span>}
+		</div>
+	);
 	return (
 		<section aria-label="Workflows" className="workflow-page absolute inset-0 z-40 flex min-w-0 flex-col bg-background text-sm"
 			onKeyDown={(event) => {
@@ -86,26 +111,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 				if (event.target instanceof HTMLInputElement && event.target.value) return;
 				leave();
 			}}>
-			<header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-				<Button ref={back} variant="quiet" size="sm" onClick={leave}>
-					<ArrowLeft />{editor ? "Back to workflows" : "Back to workspace"}
-				</Button>
-				{loaded && project && (
-					<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
-						<Folder className="size-4 shrink-0" />
-						<select aria-label="Workflow project" value={project.id} disabled={!connected}
-							className="min-w-0 max-w-56 cursor-pointer bg-transparent text-sm font-medium"
-							onChange={(event) => {
-								setChosen(event.target.value);
-								cache.setQueryData(recentKey, event.target.value);
-								closeEditor();
-							}}>
-							{projects.map((item) => <option className="bg-background" key={item.id} value={item.id}>{item.name}</option>)}
-						</select>
-					</label>
-				)}
-				<span className="truncate text-xs text-muted-foreground" title={host?.label}>on {host?.label ?? hostId}</span>
-			</header>
+			{!editor && <header className="flex min-h-12 shrink-0 items-center border-b border-border px-3 py-2">{breadcrumb}</header>}
 			{problem ? (
 				<div className="flex flex-wrap items-center gap-3 p-6">
 					<p role={retry ? "alert" : "status"}>{problem}</p>
@@ -120,7 +126,10 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 								setOpened({ project: project.id, doc });
 							}} />
 					</div>
-					{editor && <WorkflowEditor hostId={hostId} projectId={project.id} catalogue={query.data} document={editor} />}
+					{editor && (
+						<WorkflowEditor breadcrumb={breadcrumb} destination={project.name + " on " + (host?.label ?? hostId)}
+							connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data} document={editor} />
+					)}
 				</>
 			)}
 		</section>
@@ -132,12 +141,15 @@ const filters = ["All workflows", "Tasks", "Reusable", "Examples", "Drafts"] as 
 function entries(catalogue: Catalogue, local: WorkflowDocument[]) {
 	const groups = new Map<string, Definition[]>();
 	const cards: { doc: WorkflowDocument; kind: string; older?: Definition[] }[] = [];
-	for (const doc of local) cards.push({ doc, kind: "Unsaved" });
+	const unsaved = local.filter((doc) => !("past" in doc) || dirty(doc) || doc.conflict);
+	for (const doc of unsaved) cards.push({ doc, kind: "Unsaved" });
 	for (const definition of catalogue.definitions) {
 		if (!definition.published) {
-			const edits = local.filter((doc) => doc.base === definition.ref && doc.definition.ref === definition.ref);
-			if (!edits.some((doc) => doc.definition.revision === definition.revision))
-				cards.push({ doc: { definition }, kind: edits.length ? "Host draft" : "Draft" });
+			const edits = unsaved.filter((doc) => doc.base === definition.ref && doc.definition.ref === definition.ref);
+			const resumed = local.find((doc) => "past" in doc && !dirty(doc) && !doc.conflict &&
+				doc.definition.ref === definition.ref && doc.definition.revision === definition.revision);
+			if (!edits.some((doc) => doc.definition.revision === definition.revision && !("conflict" in doc && doc.conflict)))
+				cards.push({ doc: resumed ?? { definition }, kind: edits.length ? "Host draft" : "Draft" });
 			continue;
 		}
 		const name = definition.ref.split("@")[0];
@@ -162,11 +174,8 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 	const cache = useQueryClient();
 	const key = draftKey(hostId, projectId);
 	const pending = useMutationState({
-		filters: {
-			mutationKey: key, status: "pending",
-			predicate: ({ state }) => state.variables === "draft" || state.variables === "publish",
-		},
-		select: (mutation) => mutation.options.mutationKey?.at(-1),
+		filters: { mutationKey: key, status: "pending" },
+		select: (mutation) => (mutation.state.variables as WorkflowWrite).snapshot,
 	});
 	const { data: local = [] } = useQuery<WorkflowDocument[]>({
 		queryKey: key, queryFn: skipToken, gcTime: Infinity,
@@ -222,7 +231,7 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 				{cards.map(({ doc, kind, older }) => {
 					const d = doc.definition;
 					const draft = !doc.example && !d.published;
-					const saving = draft && pending.includes(d.ref);
+					const saving = draft && pending.some((item) => doc.localId ? item.localId === doc.localId : item.definition.ref === d.ref);
 					const usage = saving ? "Saving…" : draft ? "Resume draft" : doc.example ? "View template" : !d.taskType ? "Callable only" :
 						d.taskType === "planning" ? "Planning task" : d.taskType === "implementation" ? "Implementation task" : d.taskType;
 					return (
