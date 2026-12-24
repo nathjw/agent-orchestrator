@@ -272,6 +272,14 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 		if (!validateAgentName()) throw Object.assign(new Error("Agent name is required. Enter a name to continue."), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
+		// An echo removes the tray that owns live preview validation. Leave it
+		// mounted for a fresh send so a refetch or consent can still finish.
+		if (!saved && !taskRef.current.workflowPreviewReady) {
+			throw Object.assign(
+				new Error("Check the workflow preview and confirm the GitHub publisher if required, then send again."),
+				{ name: "TaskCreateError", code: "TASK_CREATE_FAILED" },
+			);
+		}
 		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
 		setEcho(brief);
 		setRefusedRetry(undefined);

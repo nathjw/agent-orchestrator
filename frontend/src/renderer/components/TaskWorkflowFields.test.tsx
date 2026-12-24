@@ -245,6 +245,40 @@ function PanelForm({
 		</>
 	);
 }
+it("restores readiness after a compact panel preview finishes refreshing", async () => {
+	panelCatalogue();
+	const response = { data: example };
+	api.post.mockResolvedValue(response);
+	const valid = vi.fn();
+	const user = userEvent.setup();
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<TaskWorkflowFields
+				compact
+				hostId="lab"
+				projectId="project"
+				review={{ worker: "codex", autoReview: true }}
+				value={{
+					workflowRef: panelRef,
+					workflowPublisher: example.workflowPublisher,
+					workflowPanelKey: example.panel.key,
+				}}
+				onChange={vi.fn()}
+				onValidityChange={valid}
+			/>
+		</QueryClientProvider>,
+	);
+	const refresh = await screen.findByRole("button", { name: "Refresh GitHub account" });
+	const ready = () => valid.mock.calls.at(-1)?.[0];
+	await waitFor(() => expect(ready()).toBe(true));
+	const reply = Promise.withResolvers<typeof response>();
+	api.post.mockReturnValueOnce(reply.promise);
+	await user.click(refresh);
+	await waitFor(() => expect(ready()).toBe(false));
+	reply.resolve(response);
+	await waitFor(() => expect(ready()).toBe(true));
+});
+
 it.each([false, true])("keeps panel adoption local and GitHub consent independent (compact %s)", async (compact) => {
 	panelCatalogue();
 	api.post.mockResolvedValue({ data: example });

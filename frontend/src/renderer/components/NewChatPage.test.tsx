@@ -70,6 +70,7 @@ vi.mock("./TaskComposer", () => ({
 		errorAction: h.errorAction,
 		submitMode: undefined,
 		canSubmit: h.panelValid,
+		workflowPreviewReady: h.panelValid,
 		canRetryPending: true,
 		launchSnapshot: () => ({ ...h.replay }),
 		effectiveInterface: "chat",
@@ -312,6 +313,27 @@ describe("NewChatPage", () => {
 			params: { projectId: "proj-1", sessionId: "sess-1" },
 			replace: true,
 		}));
+	});
+
+	it("keeps the tray available when Enter arrives during a fresh panel preview", async () => {
+		h.panelValid = false;
+		const page = renderPage();
+		const send = () => Promise.resolve(h.workspace!.onSend!("Keep my brief", undefined, "fresh-send"));
+		await act(async () => {
+			await expect(send()).rejects.toMatchObject({
+				code: "TASK_CREATE_FAILED",
+				message: expect.stringMatching(/workflow preview/i),
+			});
+		});
+		expect(h.workspace!.localEchos).toBeUndefined();
+		expect(h.workspace!.composerTray).toBeTruthy();
+		expect(h.launch).not.toHaveBeenCalled();
+		expect(window.localStorage.getItem("ao.newTask.pendingLaunch.v1")).toBeNull();
+		h.panelValid = true;
+		h.launch.mockResolvedValueOnce("session");
+		page.refresh();
+		await act(async () => { await send(); });
+		expect(h.launch).toHaveBeenCalledWith("Keep my brief", expect.objectContaining({ retryPending: false }));
 	});
 
 	it("retries a lost launch with the original panel and ID when the frozen preview fails", async () => {

@@ -2873,6 +2873,7 @@ describe("saved workflow creation", () => {
   expect(delegated().at(-1)).not.toHaveProperty("workflowPublisher");
   act(()=>task.workflowControl!.onValidityChange(false));
   expect(task.canSubmit).toBe(false);
+  expect(task.workflowPreviewReady).toBe(false);
   expect(task.canRetryPending).toBe(true);
   await act(async()=>{await task.launch("Run",{replay, retryPending:true, clientRequestId:"panel-retry"});});
   expect(delegated().at(-1)).toMatchObject({...picked,clientRequestId:"panel-retry"});

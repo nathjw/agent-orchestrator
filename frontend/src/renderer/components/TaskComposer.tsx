@@ -1032,6 +1032,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
+		workflowPreviewReady: Boolean(taskParentId) || panelValid,
 		// The daemon reconciles an uncertain send against its original request
 		// ID and saved selection, even when a fresh preview is unavailable.
 		canRetryPending: canSubmit && costValid,
