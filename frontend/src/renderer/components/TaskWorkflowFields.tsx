@@ -5,6 +5,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { workflowName } from "../lib/workflow-definitions";
 import {
 	useCatalogue,
+	useWorkflowConnection,
 	taskTypeLabels,
 	useTaskTypes,
 	workflowSupported,
@@ -93,6 +94,7 @@ export function TaskWorkflowFields({
 	defaultsOnly?: boolean;
 	compact?: boolean;
 }) {
+	const connection = useWorkflowConnection(hostId);
 	const types = useTaskTypes(hostId, true, projectId);
 	const catalogue = useCatalogue(hostId, projectId);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
@@ -101,7 +103,7 @@ export function TaskWorkflowFields({
 	);
 	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
 	const check = useQuery({
-		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review],
+		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection],
 		enabled: !!hostId && !!projectId && !!definition,
 		retry: false,
 		queryFn: async () => {
@@ -116,7 +118,8 @@ export function TaskWorkflowFields({
 			return data;
 		},
 	});
-	const publisher = check.data?.workflowPublisher;
+	const preview = definition && !check.isError ? check.data : undefined;
+	const publisher = preview?.workflowPublisher;
 	const selectedPublisher = value.workflowPublisher;
 	const samePublisher = publisher && publisher.id === selectedPublisher?.id && publisher.login === selectedPublisher.login;
 	const selected = value.taskType ?? "implementation";
@@ -176,7 +179,7 @@ export function TaskWorkflowFields({
 							),
 						]}
 					/>
-					{!!check.data?.panelRoles?.length && review?.autoReview !== false && (
+					{!!preview?.panelRoles?.length && review?.autoReview !== false && (
 						<div className="flex w-full flex-wrap items-center gap-2">
 							{selectedPublisher && <span>Selected GitHub publisher · @{selectedPublisher.login}</span>}
 							{defaultsOnly && publisher && <span>GitHub publisher · @{publisher.login} · Confirm on each work item</span>}
@@ -198,27 +201,34 @@ export function TaskWorkflowFields({
 							</button>
 						</div>
 					)}
-					{check.error && <p role="alert">{check.error.message}</p>}
-					{check.data?.issues?.map((problem) => (
-						<p key={problem} className="w-full text-error" role="alert">
-							{problem}
-						</p>
-					))}
-					{check.data && (
-						<details className="w-full">
+					{definition && check.error && <p role="alert" className="w-full">
+						{check.error.message}{" "}
+						<button type="button" className="underline" disabled={check.isFetching} onClick={() => void check.refetch()}>Retry preview</button>
+					</p>}
+					{preview?.issues?.map(problem => {
+						const member = /^reviewers(?:\[(\d+)\])?: (.*)$/.exec(problem);
+						return <p key={problem} className="w-full text-error [overflow-wrap:anywhere]" role="alert">
+							{member ? <>
+								{!member[1] ? "Reviewers" : member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1]} · {member[2]}.{" "}
+								{review?.reviewers ? "Check Review & merge." : "Check the project’s reviewer settings."}
+							</> : problem}
+						</p>;
+					})}
+					{preview && (
+						<details className="w-full [overflow-wrap:anywhere]">
 							<summary>
-								Preview · {check.data.maxTurns} initial turns at most · up to {check.data.width} parallel
-								branches
+								Preview · {preview.maxTurns} initial {preview.maxTurns === 1 ? "turn" : "turns"} at most
+								{preview.width > 0 && <> · up to {preview.width} parallel branches</>}
 							</summary>
-							{!!check.data.panelRoles?.length && (
+							{!!preview.panelRoles?.length && (
 								<p>
 									{review?.autoReview === false && "Auto Review off · Manual review available. "}
-									Shared worktree · Primary then supporting reviewers · {check.data.panelRoles.join(" → ")}.
+									Shared worktree · Primary then supporting reviewers · {preview.panelRoles.join(" → ")}.
 									Each pass can incur new charges.
 								</p>
 							)}
-							{check.data.bindings?.map((line, i) => <p key={i}>{line}</p>)}
-							{check.data.readers?.map((reader) => (
+							{preview.bindings?.map((line, i) => <p key={i}>{line}</p>)}
+							{preview.readers?.map((reader) => (
 								<p key={reader.role}>
 									{reader.role} · {reader.harness} · {reader.model} · {reader.effort}
 								</p>

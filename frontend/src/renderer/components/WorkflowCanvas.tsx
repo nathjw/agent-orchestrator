@@ -2,6 +2,7 @@ import { Fragment, useMemo, useLayoutEffect, useRef, useState } from "react";
 import {
 	addBranch, addHandler, insertCall, addRoleBranch, performanceBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit, type StepKind,
 } from "../lib/workflow-edits";
+import { useBackNavigation } from "../lib/back-navigation";
 import { label, record, visibleScope, workflowGraph, type FlowNode, type Scope } from "../lib/workflow-graph";
 import { availableSources, roleSettings } from "../lib/workflow-ports";
 import { agentLabel } from "../lib/agent-options";
@@ -102,6 +103,7 @@ export function WorkflowCanvas(props: Props) {
 	}
 	const [compact, setCompact] = useState(false);
 	const showInspector = opened ?? !compact;
+	useBackNavigation(compact && showInspector, close, 82);
 	const menuAction = useRef(false);
 	const menuDestination = useRef<HTMLElement | null>(null);
 	function menuClosed(event: Event) {
@@ -138,8 +140,10 @@ export function WorkflowCanvas(props: Props) {
 	const main = views.main && (graph.nodes.has(views.main) || graph.scopes.has(views.main)) ? views.main : "$";
 	useLayoutEffect(() => {
 		if (!overview && !handler && !scope.event) views.main = selection;
-		if (views.selections.get(viewKey) === selection) return;
-		if (!graph.nodes.has(selection) || view.reveal(target())) views.selections.set(viewKey, selection);
+		// A row of branches can become a stack while another view is open.
+		const layout = selection + ":" + view.width;
+		if (views.selections.get(viewKey) === layout) return;
+		if (!graph.nodes.has(selection) || view.reveal(target())) views.selections.set(viewKey, layout);
 	}, [viewKey, selection, view.width, view.zoom]);
 	useLayoutEffect(() => {
 		const fields = inspector.current?.querySelector<HTMLElement>(".wf-fields");
@@ -284,7 +288,7 @@ export function WorkflowCanvas(props: Props) {
 		const moves = focusMode && branch && !readOnly && node.scope.nodes.length > 1;
 		const description = [node.title, detail, settings && node.detail, ...node.bindings.map(b => b.name + (b.type ? " · " + b.type : "")), output, ...node.sources].filter(Boolean).join(" · ");
 		return (
-			<div key={node.path} className={branch ? "wf-card wf-branch" : "wf-card"} {...cardProps(node)}>
+			<div key={node.path} data-agent={typeof node.value.agent === "string" ? node.value.agent : undefined} className={branch ? "wf-card wf-branch" : "wf-card"} {...cardProps(node)}>
 				{grip(node)}
 				<button aria-label={node.title} aria-pressed={selection === node.path} data-node={node.path}
 					className="wf-body" aria-description={description} title={description} onClick={e => inspect(node.path, !e.detail)}>
@@ -454,10 +458,10 @@ export function WorkflowCanvas(props: Props) {
 					</div>
 				</div>
 				{!readOnly && draft.source !== formatSource(doc) && <small className="wf-notice">Edits reformat YAML and remove comments. Undo restores them.</small>}
-				{!focusMode && <div className="wf-tools">
-					<button aria-label="Zoom out" disabled={view.zoom <= 0.5} onClick={() => view.scale(view.zoom - 0.1)}><Minus /></button>
-					<button aria-label="Reset zoom" onClick={() => view.fit(true)}>{Math.round(view.zoom * 100)}%</button>
-					<button aria-label="Zoom in" disabled={view.zoom >= 2} onClick={() => view.scale(view.zoom + 0.1)}><Plus /></button>
+				{!focusMode && <div className="wf-tools" role="group" aria-label="Canvas controls">
+					<button aria-label="Zoom out" title="Zoom out" disabled={view.zoom <= 0.5} onClick={() => view.scale(view.zoom - 0.1)}><Minus /></button>
+					<button aria-label="Reset zoom" title="Reset zoom" onClick={() => view.fit(true)}>{Math.round(view.zoom * 100)}%</button>
+					<button aria-label="Zoom in" title="Zoom in" disabled={view.zoom >= 2} onClick={() => view.scale(view.zoom + 0.1)}><Plus /></button>
 					<button aria-label="Fit workflow" title="Fit workflow" onClick={() => view.fit()}><Maximize2 /></button>
 					<button aria-label="Workflow settings" title="Inputs, outputs, roles and handlers" onClick={() => inspect("$.inputs", true)}><PanelRight /></button>
 				</div>}

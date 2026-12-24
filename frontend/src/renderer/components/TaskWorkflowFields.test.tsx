@@ -105,8 +105,11 @@ it.each(["direct", "queued"])("keeps the %s publisher stable across a changed pr
  }});
  const first = {id:1,login:"first"};
  const second = {id:2,login:"second"};
- const preview = (workflowPublisher:typeof first) => ({data:{workflowPublisher,panelRoles:["primary"],width:1,maxTurns:1}});
- api.post.mockResolvedValueOnce(preview(first)).mockResolvedValue(preview(second));
+ const preview = (workflowPublisher:typeof first) => ({data:{workflowPublisher,panelRoles:["primary"],width:0,maxTurns:1}});
+ api.post.mockResolvedValueOnce(preview(first))
+  .mockRejectedValueOnce(new Error("Preview unavailable"))
+  .mockResolvedValueOnce({ data: { issues: ["reviewers[0]: expected deepseek-harness"] } })
+  .mockResolvedValue(preview(second));
  const review = {worker:"codex",autoReview:true,reviewers:kind==="queued"?[{harness:"codex" as const}]:undefined};
  const cache = new QueryClient();
  function Form(){
@@ -118,9 +121,16 @@ it.each(["direct", "queued"])("keeps the %s publisher stable across a changed pr
  }
  render(<Form/>);
  await user.click(await screen.findByRole("button",{name:/Use @first/}));
+ expect(screen.getByText(/Preview ·/)).toHaveTextContent(/^Preview · 1 initial turn at most$/);
  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(first));
  await user.click(screen.getByRole("button",{name:"Refresh GitHub account"}));
- expect(await screen.findByRole("alert")).toHaveTextContent("GitHub account changed");
+ expect(await screen.findByRole("alert")).toHaveTextContent("Preview unavailable");
+ expect(screen.queryByText(/Shared worktree/)).toBeNull();
+ await user.click(screen.getByRole("button",{name:"Retry preview"}));
+ expect(await screen.findByText(/expected deepseek-harness/)).toHaveTextContent(
+  kind === "queued" ? /Primary reviewer.*Review & merge/ : /Primary reviewer.*project’s reviewer settings/);
+ await cache.invalidateQueries({queryKey:["workflow-preview"]});
+ expect(await screen.findByText(/GitHub account changed/)).toHaveAttribute("role","alert");
  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(first));
  await user.click(screen.getByRole("button",{name:/Use @second/}));
  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(second));

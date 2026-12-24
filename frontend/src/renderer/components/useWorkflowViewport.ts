@@ -102,8 +102,10 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		return () => observer.disconnect();
 	}, [focusMode]);
 	useLayoutEffect(() => {
-		// Wide parallel lanes collapse into one column as the window narrows.
-		if (width > 0 && width < 610 && position.current.zoom <= 1) position.current.x = 0;
+		// Inspector and preview transitions change both the lane layout and
+		// viewport width. Discard obsolete horizontal offsets when it fits.
+		if (width > 0 && position.current.zoom <= 1 && drawing.current!.scrollWidth <= width)
+			position.current.x = 0;
 		restore();
 	}, [width, path]);
 	useLayoutEffect(restore, [zoom]);

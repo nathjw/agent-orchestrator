@@ -18,14 +18,20 @@ case "${1:-controlled}" in
     go build -o "$scratch/ao" ./cmd/ao
     AO_IMPLEMENTATION_PILOT_BINARY="$scratch/ao" go test -count=1 -v ./internal/service/workflow -run '^TestImplementationPilotDaemon$'
     ;;
+  journeys)
+    export AO_WORKFLOW_TEST_INSPECTIONS="$scratch"
+    (cd backend && go test -count=1 ./internal/service/workflow \
+      -run '^Test(WorkflowDesignPanel|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
+    npm --prefix frontend test -- src/renderer/components/WorkflowRun.test.tsx -t 'engine inspections'
+    ;;
   renderer)
     npm --prefix frontend test -- \
-      src/renderer/components/{TaskComposer,TaskWorkflowFields,WorkflowEditor,WorkflowRun}.test.tsx \
-      src/thin-client/renderer/{WorkItemSettingsFields.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
+      src/renderer/components/{TaskComposer,TaskWorkflowFields,WorkflowEditor,WorkflowCanvas,WorkflowComposition,WorkflowFocus,WorkflowAgentInspector,WorkflowRun}.test.tsx \
+      src/thin-client/renderer/{WorkflowLibrary.test.tsx,ShellBackNavigation.test.tsx,WorkItemSettingsFields.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
     ;;
   desktop)
     npm --prefix frontend run thin:package
     AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY=1 AO_THIN_SMOKE_CATALOGUE_ONLY=1 node frontend/scripts/smoke-thin-desktop.mjs
     ;;
-  *) echo "Usage: $0 [controlled|renderer|desktop]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [controlled|journeys|renderer|desktop]" >&2; exit 2 ;;
 esac

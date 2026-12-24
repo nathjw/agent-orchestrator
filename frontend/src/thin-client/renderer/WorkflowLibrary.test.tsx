@@ -3,12 +3,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
+import { ShellProvider } from "../../renderer/lib/shell-context";
+import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("../../renderer/lib/host-clients", () => ({
 	clientForSessionHost: (host: string) => ({
-		GET: (_: string, request: { params: { path: { projectId: string } } }) => api.get(host, request.params.path.projectId),
+		GET: (_: string, request?: { params: { path: { projectId: string } } }) => api.get(host, request?.params.path.projectId),
 		POST: api.post,
 	}),
 }));
@@ -74,6 +76,9 @@ it("keeps invalid YAML by host, project and draft and restores a valid recent pr
 	const yaml = screen.getByLabelText("Workflow YAML");
 	expect(yaml).toHaveValue("steps: [");
 	fireEvent.change(yaml, { target: { value: "steps: [unfinished" } });
+	yaml.focus();
+	await user.keyboard("{Escape}");
+	expect(yaml).toHaveFocus();
 	await user.selectOptions(project(), "other");
 	await user.click(button(/Broken/));
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue("steps: [");
@@ -287,4 +292,75 @@ it("reloads the submitted YAML ID when a conflicting rename returns after Back",
 	expect(api.post.mock.calls[1][1]).toMatchObject({
 		params: { path: { projectId: "other" } }, body: { operation: "parse", definition: { source } },
 	});
+});
+
+it("finds older published revisions by ref and by their own launch eligibility", async () => {
+	api.get.mockResolvedValue({ data: { ...catalogue, definitions: [
+		definition("team.build@2", true, "implementation"), definition("team.build@20"),
+	] } });
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: "Tasks" }));
+	expect(button(/Build/)).toHaveTextContent("team.build@2");
+	await user.click(button("Reusable"));
+	expect(button(/Build/)).toHaveTextContent("team.build@20");
+	await user.click(button("All workflows"));
+	await user.type(screen.getByLabelText("Search workflows"), "team.build@2");
+	expect(screen.queryByText("team.build@20")).toBeNull();
+	expect(button(/Build/)).toHaveTextContent("team.build@2");
+});
+
+it("publishes from the library into both mounted pickers with one catalogue refresh per connection", async () => {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	const user = userEvent.setup();
+	const choose = vi.fn();
+	let definitions = catalogue.definitions;
+	api.get.mockImplementation(async (_, projectId) => projectId
+		? { data: { ...catalogue, definitions } }
+		: { data: { types: [{ type: "planning" }] } });
+	const refreshes = () => api.get.mock.calls.filter(([, projectId]) => projectId === "demo").length;
+	const view = (revision: number) => {
+		const host = { hostId: "lab", label: "Lab", url: "", status: "connected" as const, revision };
+		const fields = { hostId: "lab", projectId: "demo", value: { taskType: "planning" as const }, onChange: choose };
+		return <QueryClientProvider client={cache}>
+			<ShellProvider value={{ daemonStatus: { state: "ready" }, workspaceStartupState: "ready",
+				openRemoteProjectSettings: vi.fn(), remoteHosts: [host] }}>
+				<TaskWorkflowFields {...fields} compact />
+				<TaskWorkflowFields {...fields} />
+				<WorkflowLibrary hostId="lab" host={host} loaded failed={false} onRetry={vi.fn()} onClose={vi.fn()}
+					workspaces={[{ id: "demo", hostId: "lab", name: "Demo", path: "/", sessions: [] }]} />
+			</ShellProvider>
+		</QueryClientProvider>;
+	};
+	const page = render(view(1));
+	await user.click(await screen.findByRole("button", { name: /Built-in/ }));
+	await user.click(button("Make a copy"));
+	const ref = "team.planning@1";
+	expect(screen.getByLabelText("Revision")).toHaveValue(ref);
+	expect(refreshes()).toBe(1);
+	const pending = Promise.withResolvers<unknown>();
+	api.post.mockReturnValueOnce(pending.promise);
+	await user.click(button("Validate and preview"));
+	expect(button("Validating…")).toHaveAttribute("aria-disabled", "true");
+	await user.keyboard("{Enter}");
+	expect(api.post).toHaveBeenCalledTimes(1);
+	await act(async () => pending.resolve({ data: { definition: definition(ref, false), width: 1, maxTurns: 1 } }));
+	await user.click(button("Close preview"));
+	expect(button("Validate and preview")).toHaveFocus();
+	await user.click(button("Publish"));
+	const published = definition(ref, true, "planning");
+	definitions = [...definitions, published];
+	api.post.mockResolvedValueOnce({ data: { definition: published } });
+	await user.click(button("Publish version"));
+	await screen.findByRole("option", { name: /team.planning@1/ });
+	expect(refreshes()).toBe(2);
+	expect(screen.getByRole("combobox", { name: "Workflow" })).toHaveValue("");
+	await user.click(button("Workflow"));
+	expect(screen.queryByRole("menuitem", { name: /panel/i })).toBeNull();
+	await user.click(screen.getByRole("menuitem", { name: /team.planning@1/ }));
+	expect(choose).toHaveBeenCalledWith(expect.objectContaining({ workflowRef: ref }));
+	definitions = [];
+	page.rerender(view(2));
+	await screen.findByRole("button", { name: /View template/ });
+	expect(refreshes()).toBe(3);
+	expect(screen.queryByRole("option", { name: /team.planning@1/ })).toBeNull();
 });

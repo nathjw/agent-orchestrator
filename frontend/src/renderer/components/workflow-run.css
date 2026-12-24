@@ -54,6 +54,11 @@
 	padding-inline: 18px;
 	flex-wrap: wrap;
 }
+/* Below the sidebar breakpoint the fixed window controls sit above Run. */
+@media (width < 48rem) {
+	[data-slot=sidebar-wrapper]:has([data-slot=titlebar-nav]) .wr-expanded .wr-toolbar { padding-top: 36px; }
+	[data-slot=sidebar-wrapper]:has([data-slot=titlebar-nav]) .wr-expanded { scroll-padding-top: 112px; }
+}
 .wr-toolbar strong { flex: 1; min-width: 0; }
 .wr-toolbar button, .wr-meta :is(button, a), .wr-pr :is(button, a), .wr-activity header button, .wr-link, .wr-return {
 	display: inline-flex;

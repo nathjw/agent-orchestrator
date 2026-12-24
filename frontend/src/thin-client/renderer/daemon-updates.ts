@@ -5,7 +5,7 @@ import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 export type UpdateBlocker = components["schemas"]["DaemonUpdateBlocker"];
 export type UpdateStatus = components["schemas"]["DaemonUpdateStatus"];
 type Decision = components["schemas"]["DaemonUpdateRequest"];
-export type DaemonHost = RemoteHost & { updates?: DaemonUpdates; revision?: number };
+export type DaemonHost = RemoteHost & { updates?: DaemonUpdates };
 
 const path = "/api/v1/daemon-update";
 export const unavailable = "Update status unavailable. Check the host connection and retry.";

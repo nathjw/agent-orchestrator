@@ -150,12 +150,25 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		await expect(prompt).toHaveText("Keep my unsent task");
 		await prompt.fill("");
 		assert.equal(launches.length, 0);
+		const workflow = page.getByRole("button", { name: "Workflow", exact: true });
+		await expect(workflow).toHaveText(/Default/);
+		await workflow.click();
+		await expect(page.getByRole("menuitem", { name: /team.review-panel/ })).toHaveCount(0);
+		await page.getByRole("menuitem", { name: /team.design-first@2/ }).click();
+		await expect(workflow).toHaveText(/team.design-first@2/);
+		await expect(page.getByRole("menu")).toHaveCount(0);
 		const picker = page.getByRole("button", { name: "Task type", exact: true });
 		await expect(picker).toBeVisible();
 		await picker.focus();
 		await page.keyboard.press("Enter");
 		await page.getByRole("menuitem", { name: "Planning", exact: true }).focus();
 		await page.keyboard.press("Enter");
+		await expect(picker).toBeFocused();
+		await expect(workflow).toHaveText(/Default/);
+		await workflow.press("Enter");
+		await page.getByRole("menuitem", { name: /ao.planning@1/ }).click();
+		await expect(workflow).toHaveText(/ao.planning@1/);
+		await expect(page.getByRole("menu")).toHaveCount(0);
 		await expect(page.getByRole("button", { name: "Expected output" })).toBeVisible();
 		await page.getByRole("button", { name: "Expected output" }).click();
 		await page.getByRole("menuitem", { name: "Plan", exact: true }).click();
@@ -168,6 +181,8 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 			const editor = page.getByRole("dialog", { name: "New work item" });
 			await editor.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("team.design-first@2");
 			await expect(editor.getByRole("combobox", { name: "Workflow", exact: true })).toHaveValue("team.design-first@2");
+			await expect(editor.getByRole("option", { name: /team.review-panel/ })).toHaveCount(0);
+			await expect(editor.getByText("Edit workflows")).toHaveCount(0);
 			await shot("queue-selector");
 			return;
 		}

@@ -37,7 +37,7 @@ export function stepIcon(kind: Kind) {
 }
 
 // Show the first split or a short sequence. Only read the daemon's JSON
-// projection (or locally edited rows), never try to interpret raw YAML.
+// projection (or a local edit), never try to interpret raw YAML.
 function summary(definition: Definition) {
 	const doc = projection(definition.document ?? definition.source);
 	if (!doc || !Array.isArray(doc.steps)) return;
@@ -55,7 +55,7 @@ function summary(definition: Definition) {
 	const nodes = branches.length
 		? [sequence[split - 1], ...branches.slice(0, 4), sequence[split + 1]]
 		: sequence.slice(0, 5);
-	return { nodes, split: branches.length > 0, description };
+	return { nodes, split: branches.length > 0, description, extra: branches.length > 4 ? branches.length - 3 : 0 };
 }
 
 export const WorkflowThumbnail = memo(function WorkflowThumbnail({ definition }: { definition: Definition }) {
@@ -66,7 +66,7 @@ export const WorkflowThumbnail = memo(function WorkflowThumbnail({ definition }:
 		const last = i === nodes.length - 1;
 		const x = parallel ? (i === 0 ? 26 : last ? 214 : 120) : 120 + (i - (nodes.length - 1) / 2) * Math.min(84, 192 / (nodes.length - 1 || 1));
 		const y = parallel && i && !last ? 60 + (i - (nodes.length - 1) / 2) * 29 : 60;
-		return { x, y, Icon: step ? stepIcon(step.kind) : last ? Check : ArrowRight };
+		return { x, y, Icon: step ? nodeIcon(step) : last ? Check : ArrowRight };
 	});
 	return (
 		<span className="block">
@@ -81,8 +81,10 @@ export const WorkflowThumbnail = memo(function WorkflowThumbnail({ definition }:
 						{points.map(({ x, y, Icon }, i) => (
 							<g key={i} transform={`translate(${x - 13},${y - 13})`}>
 								<rect width="26" height="26" rx="7" className="fill-background stroke-border" />
-								<Icon x={5} y={5} width={16} height={16}
-									className={i === 0 ? "text-muted-foreground" : i === points.length - 1 ? "text-success" : i % 2 ? "text-status-merged" : "text-status-working"} />
+								{diagram && i === 4 && diagram.extra > 0 ?
+									<text x="13" y="17" textAnchor="middle" className="fill-foreground text-xs">+{diagram.extra}</text> :
+									<Icon x={5} y={5} width={16} height={16}
+										className={i === 0 ? "text-muted-foreground" : i === points.length - 1 ? "text-success" : i % 2 ? "text-status-merged" : "text-status-working"} />}
 							</g>
 						))}
 					</svg>

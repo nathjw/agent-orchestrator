@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBackNavigation } from "../lib/back-navigation";
 import { createPortal } from "react-dom";
 import { useSelectedAgent, useArchivedAgents, useAgentTurn } from "../lib/task-agent-selection";
 import { sessionUiKey } from "../lib/hosts";
@@ -267,7 +268,8 @@ function RunSurface({ expanded, children, close }: {
 	}, [expanded, surface]);
 	return <div ref={placeholder}>{createPortal(
 		<section className="wr" aria-label="Workflow run" onKeyDown={event => {
-			if (expanded && event.key === "Escape" && !event.defaultPrevented) {
+			if (expanded && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+				!(event.target as HTMLElement).closest("textarea, input, select")) {
 				event.stopPropagation();
 				close();
 			}
@@ -336,6 +338,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	const { headline } = current;
 	const diagram = !!view.definitions.size;
 	const goBack = () => expand(false);
+	useBackNavigation(expanded, goBack, 30);
 	const openPR = usePRViewEnabled() ? (url: string) => {
 		goBack();
 		selectAgent(undefined);
@@ -399,7 +402,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	return <RunSurface expanded={expanded} close={goBack}>
 		<header className="wr-toolbar">
 			{expanded && <button className="wr-back" type="button" onClick={goBack}><ArrowLeft />Back to task</button>}
-			<strong>{expanded ? title ?? "Task" : version(run.workflowRef)}</strong>
+			<strong title={expanded ? title : version(run.workflowRef)}>{expanded ? title ?? "Task" : version(run.workflowRef)}</strong>
 			<button hidden={expanded} className="wr-open" type="button" onClick={() => expand(true)}><Maximize2 />Open Run</button>
 			<button type="button" aria-pressed={!history} onClick={() => revealMap()}><Route />Run</button>
 			<button type="button" aria-pressed={history} onClick={showActivity}><History />Activity</button>

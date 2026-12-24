@@ -1,3 +1,4 @@
+import { useShellMaybe } from "../lib/shell-context";
 import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { components } from "../../api/schema";
@@ -18,7 +19,15 @@ export const taskTypeLabels: Record<TaskType, string> = {
 		return "PR Review";
 	},
 };
+// The library and mounted launch forms share one request per connection.
+// A newly paired host must not inherit the previous connection's preview.
+export function useWorkflowConnection(hostId?: string) {
+	return useShellMaybe()?.remoteHosts?.find(host => host.hostId === hostId)?.revision;
+}
+
 export function useCatalogue(hostId?: string, projectId?: string, enabled = true, connection?: number) {
+	const current = useWorkflowConnection(hostId);
+	connection ??= current;
 	return useQuery({
 		queryKey: connection === undefined
 			? ["workflow-catalogue", hostId, projectId]
@@ -38,8 +47,9 @@ export function useCatalogue(hostId?: string, projectId?: string, enabled = true
 }
 export function useTaskTypes(hostId?: string, enabled = true, projectId?: string) {
 	const catalogue = useCatalogue(hostId, projectId, enabled);
+	const connection = useWorkflowConnection(hostId);
 	const types = useQuery({
-		queryKey: ["task-types", hostId],
+		queryKey: connection === undefined ? ["task-types", hostId] : ["task-types", hostId, connection],
 		enabled,
 		retry: false,
 		queryFn: async () => {
