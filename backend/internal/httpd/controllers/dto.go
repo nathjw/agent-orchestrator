@@ -741,6 +741,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
 	WorkflowRef        string                  `json:"workflowRef,omitempty"`
@@ -1474,6 +1475,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
 	WorkflowRef     string                  `json:"workflowRef,omitempty"`

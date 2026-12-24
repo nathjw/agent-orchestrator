@@ -1,9 +1,11 @@
+import type { PanelUndo } from "../../renderer/components/TaskWorkflowFields";
 import type { FileAttachment } from "../../renderer/hooks/useFileAttachments";
 import { create } from "zustand";
 import type { components } from "../../api/schema";
 
 export type WorkQueueDraft = {
 	requestId: string;
+	panelUndo?: PanelUndo;
 	taskGroup?: components["schemas"]["TaskGroupRef"];
 	title?: string;
 	category?: components["schemas"]["WorkQueueItem"]["category"];

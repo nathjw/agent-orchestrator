@@ -292,6 +292,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainMessagePresentationReference":                   "MessagePresentationReference",
 	"DomainMessageDelivery":                                "MessageDelivery",
 	"DomainMessageResultContext":                           "MessageResultContext",
+	"WorkflowPanelSetup":                                   "WorkflowPanelPreview",
 	"DomainWorkflowPublisher":                              "WorkflowPublisher",
 	"DomainMessageWorkflowContext":                         "MessageWorkflowContext",
 	"DomainMessagePauseContext":                            "MessagePauseContext",

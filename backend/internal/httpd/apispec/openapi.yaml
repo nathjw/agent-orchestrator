@@ -23424,6 +23424,10 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowPanelKey:
+          description: Revalidate this panel preview against the host before binding
+            the review team.
+          type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
@@ -29153,6 +29157,10 @@ components:
           type:
           - "null"
           - boolean
+        workflowPanelKey:
+          description: Revalidate this panel preview against the host before binding
+            the review team.
+          type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
@@ -31463,6 +31471,10 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowPanelKey:
+          description: Revalidate this panel preview against the host before binding
+            the review team.
+          type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
@@ -31736,6 +31748,71 @@ components:
       - kind
       - result
       type: object
+    WorkflowPanelAgent:
+      properties:
+        account:
+          type: string
+        effort:
+          type: string
+        harness:
+          type: string
+        model:
+          type: string
+      required:
+      - harness
+      - model
+      - effort
+      type: object
+    WorkflowPanelPreview:
+      properties:
+        active:
+          type: boolean
+        blocker:
+          type: string
+        currentIssue:
+          type: string
+        key:
+          type: string
+        matches:
+          type: boolean
+        reviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
+        rows:
+          items:
+            $ref: '#/components/schemas/WorkflowPanelRow'
+          type: array
+        source:
+          type: string
+      required:
+      - active
+      - source
+      - matches
+      type: object
+    WorkflowPanelRow:
+      properties:
+        action:
+          enum:
+          - Keep
+          - Change
+          - Move
+          - Add
+          - Remove
+          type: string
+        blocker:
+          type: string
+        current:
+          $ref: '#/components/schemas/WorkflowPanelAgent'
+        from:
+          type: integer
+        required:
+          $ref: '#/components/schemas/WorkflowPanelAgent'
+        role:
+          type: string
+      required:
+      - action
+      type: object
     WorkflowPreset:
       properties:
         effort:
@@ -31787,6 +31864,8 @@ components:
           type: array
         maxTurns:
           type: integer
+        panel:
+          $ref: '#/components/schemas/WorkflowPanelPreview'
         panelRoles:
           items:
             type: string

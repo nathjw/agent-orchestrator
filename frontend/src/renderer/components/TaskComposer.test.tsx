@@ -2855,6 +2855,29 @@ describe("saved workflow creation", () => {
   await act(async()=>{await task.launch("Retry",{replay:saved});});
   expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",autoMerge:true});
  });
+ it("includes the panel choice in the direct launch and replay only",async()=>{
+  const workflowRef="team.design-first@2";
+  setupTypes([{...types[0],workflowRefs:[workflowRef]}]);
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  render(<Wrap><Launcher/></Wrap>);
+  const picked={workflowRef,workflowPanelKey:"verified",workflowPublisher:{id:7,login:"owner"}};
+  act(()=>{task.autoMerge!.onChange(true); task.workflowControl!.onChange(picked);});
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  const replay=task.launchSnapshot();
+  await act(async()=>{await task.launch("Run");});
+  expect(delegated().at(-1)).toMatchObject({...picked,autoMerge:true});
+  act(()=>task.workflowControl!.onChange({}));
+  await act(async()=>{await task.launch("Ordinary");});
+  expect(delegated().at(-1)).not.toHaveProperty("workflowPanelKey");
+  expect(delegated().at(-1)).not.toHaveProperty("workflowPublisher");
+  act(()=>task.workflowControl!.onValidityChange(false));
+  expect(task.canSubmit).toBe(false);
+  expect(task.workflowPreviewReady).toBe(false);
+  expect(task.canRetryPending).toBe(true);
+  await act(async()=>{await task.launch("Run",{replay, retryPending:true, clientRequestId:"panel-retry"});});
+  expect(delegated().at(-1)).toMatchObject({...picked,clientRequestId:"panel-retry"});
+ });
  it("blocks a PR Review draft with a target when the host omits PR Review",async()=>{
   setupTypes(types.filter(option=>option.type!=="pr_review"));
   let task!:ReturnType<typeof useTaskLaunch>;

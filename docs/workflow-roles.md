@@ -139,4 +139,8 @@ call: team.review-panel@2
 roster: [general-reviewer, context-reviewer, spec-reviewer, security-reviewer, performance-reviewer]
 ```
 
-Publish the new Implementation revision, then update **Build** in a new Design first revision and publish that caller. Existing tasks and approved items keep their original versions. Match the task's enabled primary and supporting reviewers in this order, including the new harness, model and effort. Confirm the GitHub publisher separately in the task preview. The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.
+Publish the new Implementation revision, then update **Build** in a new Design first revision and publish that caller. Existing tasks and approved items keep their original versions.
+
+Select the published Design first caller with Auto Review enabled. Check that **Performance** is supporting reviewer 4. Compare the five agents, their models, effort and accounts. A default role setting can keep a compatible selection. If you started with the original four reviewers, expect an addition. Choose **Use these reviewers**, inspect **Compare settings**, then try **Undo** and apply again. Project and queue defaults stay unchanged. Confirm the GitHub publisher separately before starting or marking a draft pending.
+
+The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.

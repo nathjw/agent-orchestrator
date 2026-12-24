@@ -21,6 +21,11 @@ import (
 // The digest in a submitted settings object is never trusted. Resolve again
 // when a draft becomes executable or its inputs are edited.
 func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool) (domain.WorkflowLaunch, error) {
+	key := settings.WorkflowPanelKey
+	settings.WorkflowPanelKey = ""
+	if key != "" && (settings.WorkflowRef == "" || !settings.AutoReview || settings.TaskType.WithDefault() != domain.TaskImplementation) {
+		return domain.WorkflowLaunch{}, fmt.Errorf("%w: %w", domain.ErrWorkQueueWorkflow, domain.ErrPanelChanged)
+	}
 	settings.WorkflowSnapshot = ""
 	expected := settings.WorkflowPublisher
 	settings.WorkflowPublisher = nil
@@ -32,7 +37,7 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{PanelKey: key, Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	if err != nil {
 		var invalid workflowSelectionError
 		if !errors.As(err, &invalid) {
@@ -73,6 +78,14 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 		}
 		if i.Settings.WorkflowSnapshot != l.Snapshot || i.Settings.WorkflowRef != rec.WorkflowRef || i.ProjectID != rec.ProjectID || i.CancelRequested || i.State != "in_progress" || rec.ClientRequestID != domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(l.Item)) {
 			return domain.ErrWorkQueueConflict
+		}
+	}
+	if l.Reviewers != nil {
+		if attach || l.Item != "" || !rec.AutoReviewEnabled || !l.Publisher.Approved() || len(l.Reviewers.Reviewers) == 0 {
+			return domain.ErrPanelChanged
+		}
+		if err := writeTaskReviewers(ctx, q, rec.ID, *l.Reviewers); err != nil {
+			return err
 		}
 	}
 	if err := saveGraph(ctx, q, l); err != nil {

@@ -1,5 +1,6 @@
 import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { TaskGroupPicker, type GroupRef } from "../../renderer/components/TaskGroups";
+import { InheritReviewerDefaults } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
 import { SettingsSection } from "../../renderer/components/settings/SettingsSection";
 import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
@@ -264,7 +265,7 @@ function RaisedByAgent({agent,hostId,projectId}: {agent?:Item["raisedByAgent"];h
 
 function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,hostId,projectId,busy,error,onClose,onSave}: {items:Summary[];hasMore:boolean;draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,parallelisable:boolean,category:Category,dependencyIds:string[],taskGroup?:GroupRef,files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {
  const [itemDraft,setItemDraft]=useState<WorkQueueDraft>(()=>({requestId:crypto.randomUUID(),dependencyIds:initial?.dependencyIds??[],title:initial?.title??"",category:initial?.category??"other",isDraft:Boolean(initial?.draft),prompt:initial?.prompt??"",parallelisable:initial?.parallelisable??false,attachments:initial?.attachments?.map(a=>({id:a.path,stagedPath:a.path,name:a.name,mimeType:a.mimeType,bytes:a.bytes})),laneId:initialLane,settings:structuredClone(initial?.settings??defaults)}));
- const {requestId,taskGroup,title="",category="other",dependencyIds=[],isDraft=false,prompt,parallelisable=false,laneId,settings}=initial?itemDraft:draft!;
+ const {requestId,panelUndo,taskGroup,title="",category="other",dependencyIds=[],isDraft=false,prompt,parallelisable=false,laneId,settings}=initial?itemDraft:draft!;
  // Edits to an existing item live only in this editor. Use the same
  // dirty guard for desktop updates, reload and ordinary window close.
  const originalDraft=useRef(itemDraft);
@@ -278,8 +279,27 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const setForm=initial?setItemDraft:onDraftChange;
  const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
  const [editingGroup,setEditingGroup]=useState(false);
- const [settingsValid,setSettingsValid]=useState(true);
  const readOnly=Boolean(initial&&initial.state!=="pending");
+ type Panel = components["schemas"]["WorkflowPanelPreview"];
+ const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean}>({valid:true});
+ const validatePanel=useCallback((valid:boolean,preview?:Panel,active?:boolean)=>setPanel({valid,preview,active}),[]);
+ // A saved panel keeps inherited models but loses its preview key. Protect
+ // those fields even while the first preview and model catalogues race.
+ const savedWorkflow=initial?.settings?.workflowRef;
+ const preserveReviewers=Boolean(readOnly||panelUndo||panel.active||settings.workflowPanelKey||
+  (savedWorkflow&&savedWorkflow===settings.workflowRef&&panel.active!==false));
+ // The comparison follows role order, but the pickers follow current slots.
+ // Surplus members can appear as a removal or move from a later position.
+ const rows=panel.preview?.rows;
+ const inheritedReviewers=preserveReviewers&&[settings.reviewer,...settings.additionalReviewers??[]].map((_,index)=>{
+  if(!panel.active||!rows)return undefined;
+  const row=rows[index];
+  if(row&&row.action!=="Remove")return row.current;
+  const source=rows.find(candidate=>candidate.from===index+1);
+  if(source?.action==="Move")return source.required;
+  return source?.action==="Remove"?source.current:undefined;
+ });
+ const [settingsValid,setSettingsValid]=useState(true);
  const picker=useRef<HTMLInputElement>(null);
  const onAttachmentsChange=useCallback((attachments:FileAttachment[])=>setForm(current=>({...current,attachments})),[setForm]);
  const files=useFileAttachments({initialKey:attachmentKey(hostId,projectId,requestId),initialAttachments:(initial?itemDraft:draft)?.attachments,onAttachmentsChange});
@@ -287,7 +307,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  useBackNavigation(true,()=>{if(!busy)close();},50);
  const attachmentDisabled=readOnly||busy;
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
- const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings(settings),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
+ const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings({...settings,workflowPanelKey:panel.preview?.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
  const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
   <PageTopbar
@@ -300,7 +320,18 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
    <div className="mx-auto grid w-full max-w-6xl min-w-0 grid-cols-1 gap-6 @min-[56rem]:grid-cols-[minmax(0,1fr)_24rem] @min-[64rem]:gap-8">
     <div className="min-w-0 space-y-5">
      <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
-     <TaskWorkflowFields hostId={hostId} projectId={projectId} review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}} value={settings} disabled={readOnly||busy} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>
+     <TaskWorkflowFields hostId={hostId} projectId={projectId} draft={isDraft} readOnly={readOnly}
+      onValidityChange={validatePanel} lead={JSON.stringify(settings.lead)} undo={panelUndo}
+      review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}}
+      value={{taskType:settings.taskType,workflowRef:settings.workflowRef,workflowPublisher:settings.workflowPublisher,
+       workflowPanelKey:settings.workflowPanelKey,review:settings.review,requestedOutput:settings.requestedOutput}}
+      disabled={readOnly||busy} onChange={(value,reviewers,undo)=>setForm(current=>({
+       ...current,panelUndo:undo,settings:{
+        ...current.settings,...value,workflowSnapshot:undefined,
+        ...(reviewers?{reviewer:reviewers[0]!,additionalReviewers:reviewers.length>1?reviewers.slice(1):undefined}:{}),
+        ...(value.taskType!==current.settings.taskType?{autoReview:false,autoMerge:false}:{})
+       }
+      }))}/>
    <label className="block space-y-2 text-sm"><span className="flex items-center justify-between font-medium">Title<span className="text-xs font-normal text-muted-foreground">{initial?"Optional":"Required"}</span></span><Input aria-label="Work item title" required={!initial} autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
      <section aria-label="Work brief" className="space-y-2">
       <div className="flex items-center justify-between"><label htmlFor="work-item-prompt" className="text-sm font-medium">{settings.taskType==="pr_review"?"Review brief":"Brief"}</label><span className="text-xs text-muted-foreground">Required</span></div>
@@ -323,7 +354,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     <div className="settings-content-row flex flex-wrap items-center justify-between gap-4 text-sm"><label className="flex min-w-0 flex-1 items-center justify-between gap-3">Lane<select aria-label="Work item lane" className="min-w-0 max-w-[70%] rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{initial?.state==="completed"?<option value={laneId}>Completed</option>:lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label></div>
    <TaskGroupPicker className="settings-content-row [&_label]:justify-between [&_label]:text-sm [&_label]:text-foreground" hostId={hostId} projectId={projectId} savedId={initial?.taskGroupId} value={taskGroup} disabled={readOnly||busy} onEditing={setEditingGroup} onChange={group=>setForm(current=>({...current,taskGroup:group}))}/>
    <div className="settings-content-row space-y-2"><label className="flex items-center justify-between gap-3 text-sm">Category<select aria-label="Work item category" className="rounded-md border border-border bg-background px-3 py-1.5" disabled={readOnly||busy} value={category} onChange={event=>{const category=event.target.value as Category;setForm(current=>({...current,category}));}}>{Object.entries(categoryLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label></div>
-    <div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="size-4 accent-primary" checked={isDraft} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">Draft items stay editable and won’t start while the queue is running.</p></div>
+    <div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="size-4 accent-primary" checked={isDraft} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft,settings:{...current.settings,workflowPublisher:undefined,workflowSnapshot:undefined}}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">Draft items stay editable and won’t start while the queue is running.</p></div>
     <div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="size-4 accent-primary" checked={parallelisable} onChange={event=>{const parallelisable=event.target.checked;setForm(current=>({...current,parallelisable}));}}/>Parallelisable</label><p className="mt-1 text-xs text-muted-foreground">Can run alongside other items in this lane, up to the lane’s max concurrency. An active parallelisable item also lets any other item start.</p></div>
       </SettingsSection>
     <details className="group rounded-xl border border-border/60" open={dependenciesOpen} onToggle={event=>setDependenciesOpen(event.currentTarget.open)}>
@@ -341,7 +372,9 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     </div>
     <aside aria-label="Execution settings" className="min-w-0 space-y-5">
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
+      <InheritReviewerDefaults value={inheritedReviewers}>
       <WorkItemSettingsFields projectId={projectId} settings={settings} setSettings={setSettings} hostId={hostId} onValidityChange={setSettingsValid}/>
+      </InheritReviewerDefaults>
      </fieldset>
     </aside>
    </div>
@@ -351,7 +384,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
      <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Starts when the queue is running, lane capacity allows it and dependencies are complete."}</p>
-     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
+     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||!prompt.trim()||!settingsValid||!panel.valid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
     </div>
    </div>
   </footer>

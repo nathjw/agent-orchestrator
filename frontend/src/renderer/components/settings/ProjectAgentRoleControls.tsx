@@ -16,8 +16,9 @@ import { SettingsRow } from "./SettingsRow";
 import { MENU_GHOST_TRIGGER_CHROME, MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
 import { cn } from "../../lib/utils";
 
-/** Project defaults can inherit a reviewer model. Named agents still need a concrete selection. */
-export const InheritReviewerDefaults = createContext(false);
+type ReviewerDefault = { harness: string; model: string; effort: string };
+/** Inherit project defaults, optionally resolved by the host in primary-first order. */
+export const InheritReviewerDefaults = createContext<boolean | readonly (ReviewerDefault | undefined)[]>(false);
 
 export type PresetSelection = { model: string; effort?: string } | { mode: string };
 
@@ -38,7 +39,9 @@ export function AgentModelField({
 	keepDefaultSelection = false,
 	onPresetDefault,
 	roleLabel,
+	reviewerIndex = 0,
 }: {
+	reviewerIndex?: number;
 	role: "worker" | "orchestrator" | "reviewer";
 	variant?: "settings" | "task";
 	triggerVariant?: "secondary" | "ghost";
@@ -62,7 +65,14 @@ export function AgentModelField({
 	const query = useQuery(agentModelsQueryOptions(agentId, hostId));
 	const catalog: AgentModelCatalog | undefined = query.data;
 	const catalogFetching = query.isFetching && !catalog;
-	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode] });
+	const defaults = useContext(InheritReviewerDefaults);
+	const panelReviewer = role === "reviewer" && typeof defaults !== "boolean";
+	const reviewer = panelReviewer ? defaults[reviewerIndex] : undefined;
+	// Effort can inherit even when the model is explicit. Ignore a host row
+	// for the previous model while the new selection is being validated.
+	const resolved = reviewer?.harness === agentId && isConcreteModelID(reviewer.model) &&
+		(!model || model === reviewer.model) ? reviewer : undefined;
+	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode, resolved?.model] });
 	const revalidationQuery = useQuery({
 		queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, catalog?.validatedAt ?? ""],
 		queryFn: () => revalidateAgentModels(agentId, hostId),
@@ -78,7 +88,7 @@ export function AgentModelField({
 	const isMode = catalog?.selectionMode === "mode";
 	// A preset must persist the same concrete default the picker already displays.
 	// Otherwise an untouched default looks selected but still submits an empty id.
-	const applyDefaults = !useContext(InheritReviewerDefaults) || role !== "reviewer";
+	const applyDefaults = !defaults || role !== "reviewer";
 	const presetDefault = applyDefaults && keepDefaultSelection && !model && !mode && !catalogFetching
 		? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined;
 	// An inherited model is already shown by the picker. Keep its ID out of
@@ -173,8 +183,13 @@ export function AgentModelField({
 		);
 	}
 
+	// Model selection and effort validation share the same default. Keep the
+	// editable ID blank so a preview refresh isn't treated as a manual change.
 	const models = offeredModels.map((item) => ({
 		...item,
+		isDefault: !model && resolved ? item.id === resolved.model : item.isDefault,
+		defaultEffort: !effort && resolved?.model === item.id && resolved.effort && resolved.effort !== "default"
+			? resolved.effort : item.defaultEffort,
 		label: item.id === "auto" ? "Auto" : agentModelDisplayLabel(agentId, item.label),
 	}));
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom ? "direct" : "none");
@@ -197,6 +212,7 @@ export function AgentModelField({
 			<AgentModelCombobox
 				hostId={hostId}
 				aria-label={label}
+				inheritDefaults={panelReviewer}
 				value={model}
 				models={models}
 				allowCustom={catalog?.allowCustom}

@@ -482,6 +482,12 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 
 // spawnWithPolicy applies naming policy and tracks asynchronous limiter outcomes.
 func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+	if cfg.WorkflowPanelKey != "" && (cfg.WorkflowRef == "" || cfg.WorkflowPublisher == nil ||
+		cfg.TaskType.WithDefault() != domain.TaskImplementation || cfg.Kind != domain.KindWorker ||
+		cfg.TaskParentID != "" || cfg.ParentSessionID != "" || cfg.Review != nil || cfg.Fork != nil ||
+		cfg.AutoReviewOverride != nil || cfg.ReviewerOverride != nil || !project.Config.AutoReview || project.Kind == domain.ProjectKindScratch) {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_WORKFLOW_PANEL", domain.ErrPanelChanged.Error(), nil)
+	}
 	if err := cfg.TaskType.ValidateCreation(); err != nil {
 		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
 	}
@@ -1933,6 +1939,9 @@ func mapSessionError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
+	if errors.Is(err, domain.ErrPanelChanged) || errors.Is(err, domain.ErrPublisherChanged) || errors.Is(err, domain.ErrPublisherMissing) || errors.Is(err, domain.ErrPublisherUnavailable) {
+		return apierr.Conflict("WORKFLOW_PANEL_CHANGED", err.Error(), nil)
+	}
 	if errors.Is(err, domain.ErrTaskGroupBudget) {
 		return apierr.Conflict("TASK_GROUP_BUDGET", err.Error(), nil)
 	}

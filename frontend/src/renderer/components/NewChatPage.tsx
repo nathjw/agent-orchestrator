@@ -272,6 +272,14 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 		if (!validateAgentName()) throw Object.assign(new Error("Agent name is required. Enter a name to continue."), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
+		// An echo removes the tray that owns live preview validation. Leave it
+		// mounted for a fresh send so a refetch or consent can still finish.
+		if (!saved && !taskRef.current.workflowPreviewReady) {
+			throw Object.assign(
+				new Error("Check the workflow preview and confirm the GitHub publisher if required, then send again."),
+				{ name: "TaskCreateError", code: "TASK_CREATE_FAILED" },
+			);
+		}
 		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
 		setEcho(brief);
 		setRefusedRetry(undefined);
@@ -282,7 +290,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			if (saved && saved.projectId !== target.projectId) throw new Error("Unable to start task");
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			const ready = () => saved ? taskRef.current.canRetryPending : taskRef.current.canSubmit;
+			if (!(await until(() => !mounted.current || ready() || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !ready()) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? "Unable to start task"), { code: "TASK_NOT_READY" });

@@ -350,6 +350,27 @@ func TestProjectSetConfig_ConfigJSONKeepsEffortAndPreRemove(t *testing.T) {
 	}
 }
 
+func TestProjectSetConfig_ForwardsPanelKeyForDefaultsValidation(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, capture := projectConfigServer(t, "")
+	writeRunFileFor(t, cfg, srv)
+
+	const input = `{"workQueueDefaults":{"workflowPanelKey":"item-preview"}}`
+	_, errOut, err := executeCLI(t, Deps{
+		ProcessAlive: func(int) bool { return true },
+	}, "project", "set-config", "demo", "--config-json", input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	got := putConfig(t, capture)
+	if got.WorkQueueDefaults == nil || got.WorkQueueDefaults.WorkflowPanelKey != "item-preview" {
+		t.Fatalf("CLI dropped panel key: %s", capture.putBody)
+	}
+	if err := got.Validate(); err == nil || !strings.Contains(err.Error(), "review panel") {
+		t.Fatalf("expected per-item panel validation error, got %v", err)
+	}
+}
+
 func TestProjectSetConfig_NoConfigFlagIsUsageErrorWithoutRequests(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, capture := projectConfigServer(t, `{"status":"ok","project":{"id":"demo"}}`)

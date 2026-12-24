@@ -241,6 +241,9 @@ func (c ProjectConfig) Validate() error {
 		return fmt.Errorf("memoryDirectory must be an absolute path on this host")
 	}
 	if c.WorkQueueDefaults != nil {
+		if c.WorkQueueDefaults.WorkflowPanelKey != "" {
+			return fmt.Errorf("choose the review panel on each work item")
+		}
 		if c.WorkQueueDefaults.WorkflowPublisher != nil {
 			return fmt.Errorf("work item defaults: confirm the GitHub publisher on each work item")
 		}

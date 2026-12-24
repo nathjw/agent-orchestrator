@@ -64,7 +64,7 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
   <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-90"/>Task agents<span className="ml-auto text-xs font-normal text-muted-foreground">{settings.taskAgents.length} {settings.taskAgents.length === 1 ? "profile" : "profiles"}</span></summary>
   <div className="p-4 pt-1"><GeneralAgentPresetsEditor title="Task agents" description="Available by name to this lead and its agent tabs. Agents are started when requested." value={settings.taskAgents} scope="global" hostId={hostId} memoryDirectory={memoryDirectory} onValidityChange={setPresetsValid} onChange={next=>setSettings(current=>({...current,taskAgents:(typeof next==="function"?next(current.taskAgents):next)??[]}))}/></div>
  </details>
- {(implementation||review)&&<SettingsSection title={review?"Reviewers":"Review & merge"} grouped>
+ {(implementation||review)&&<SettingsSection key={settings.workflowPanelKey} title={review?"Reviewers":"Review & merge"} grouped>
   {implementation ? (
    <ReviewOption defaultsLayout={defaultsLayout} label="Automatic review" description="Review the lead’s PR before advancing the lane."
     checked={settings.autoReview} onChange={autoReview => patch({autoReview,workflowPublisher:undefined})} />

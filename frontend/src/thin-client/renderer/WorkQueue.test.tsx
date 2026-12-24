@@ -16,7 +16,7 @@ vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({useAgentReadinessQue
 vi.mock("../../renderer/lib/host-clients",()=>({clientForSessionHost:()=>{if(!mocks.connected)throw new Error("Host is not connected");return {GET:mocks.get,POST:mocks.post,PUT:mocks.put,DELETE:mocks.delete};}}));
 vi.mock("@tanstack/react-router",async(original)=>({...await original<typeof import("@tanstack/react-router")>(),useRouter:()=>({history:mocks.history}),Link:({children,params}:{children:React.ReactNode;params:{sessionId:string}})=><a href={`#task/${params.sessionId}`}>{children}</a>}));
 vi.mock("../../renderer/components/CreateProjectAgentSheet",()=>({RequiredAgentField:({label,value}:{label:string;value:string})=><span aria-label={label}>{value}</span>}));
-vi.mock("../../renderer/components/settings/ProjectAgentRoleControls",()=>({AgentModelField:()=>null}));
+vi.mock("../../renderer/components/settings/ProjectAgentRoleControls",()=>({AgentModelField:()=>null,InheritReviewerDefaults:({children}:{children:React.ReactNode})=>children}));
 vi.mock("../../renderer/components/settings/ProjectRolePermissions",()=>({ProjectRolePermissions:()=>null}));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor",()=>({GeneralAgentPresetsEditor:()=>null}));
 type Summary=components["schemas"]["WorkQueueItemSummary"];

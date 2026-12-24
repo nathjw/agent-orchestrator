@@ -181,6 +181,7 @@ type WorkflowPublisher struct {
 }
 
 var (
+	ErrPanelChanged          = errors.New("Review panel changed or unavailable. Refresh the preview and check the reviewers again")
 	ErrPublisherVerification = errors.New("GitHub review verification failed. Check the approved account and PR access, then recheck the original receipt")
 	ErrPublisherUnavailable  = errors.New("GitHub publisher unavailable. Restore GitHub sign-in on the host and refresh the preview")
 	ErrPublisherMissing      = errors.New("no approved GitHub publisher. Preview and authorise a new automatic panel or leave Auto Review off")
@@ -204,6 +205,7 @@ func (p WorkflowPublisher) Check(current WorkflowPublisher) error {
 // WorkflowLaunch is daemon-only. The public request selects a revision,
 // never a graph, queue binding or assignment flag.
 type WorkflowLaunch struct {
+	Reviewers                               *TaskReviewerSettings
 	Publisher                               WorkflowPublisher
 	ReserveChatOpening                      bool
 	ManualPanelFork                         bool

@@ -20,7 +20,7 @@ import (
 // The controlled journeys script gives both test processes the same empty
 // scratch directory. Marshal the operator response without rebuilding any
 // events, identities, or statuses in the renderer fixture.
-func recordInspection(t *testing.T, name string, view Inspection) {
+func recordInspection(t *testing.T, name string, view any) {
 	t.Helper()
 	if dir := os.Getenv("AO_WORKFLOW_TEST_INSPECTIONS"); dir != "" {
 		data, err := json.Marshal(view)

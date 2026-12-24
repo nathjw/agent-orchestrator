@@ -33,20 +33,8 @@ func (s *Store) GetTaskReviewerSettings(ctx context.Context, id domain.SessionID
 // together. No runtime is changed here; the engine advances the durable barrier
 // on its regular sweep.
 func (s *Store) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionID, settings domain.TaskReviewerSettings, snapshots map[string]string, skipped []string) error {
-	encoded, err := json.Marshal(settings)
-	if err != nil {
-		return err
-	}
-	_, err = taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
-		if err := q.SaveTaskReviewerSettings(ctx, gen.SaveTaskReviewerSettingsParams{SessionID: string(id), SettingsJson: string(encoded)}); err != nil {
-			return struct{}{}, err
-		}
-		primary := settings.Reviewers[0]
-		config, err := marshalAgentConfig(primary.AgentConfig)
-		if err != nil {
-			return struct{}{}, err
-		}
-		if _, err := q.SetSessionReviewerConfig(ctx, gen.SetSessionReviewerConfigParams{ID: id, ReviewerHarness: primary.Harness, ReviewerAgentConfig: config, UpdatedAt: time.Now()}); err != nil {
+	_, err := taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		if err := writeTaskReviewers(ctx, q, id, settings); err != nil {
 			return struct{}{}, err
 		}
 		for runID, snapshot := range snapshots {
@@ -62,4 +50,23 @@ func (s *Store) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionI
 		return struct{}{}, nil
 	})
 	return err
+}
+
+func writeTaskReviewers(ctx context.Context, q *gen.Queries, id domain.SessionID, settings domain.TaskReviewerSettings) error {
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	if err := q.SaveTaskReviewerSettings(ctx, gen.SaveTaskReviewerSettingsParams{SessionID: string(id), SettingsJson: string(encoded)}); err != nil {
+		return err
+	}
+	primary := settings.Reviewers[0]
+	config, err := marshalAgentConfig(primary.AgentConfig)
+	if err != nil {
+		return err
+	}
+	if _, err := q.SetSessionReviewerConfig(ctx, gen.SetSessionReviewerConfigParams{ID: id, ReviewerHarness: primary.Harness, ReviewerAgentConfig: config, UpdatedAt: time.Now()}); err != nil {
+		return err
+	}
+	return nil
 }

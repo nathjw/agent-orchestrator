@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	workspaces: [] as Array<Record<string, unknown>>,
 	launchOptions: vi.fn(),
+	panelValid: true,
 	chooseTurnSettings: vi.fn(),
 	submit: vi.fn(),
 }));
@@ -68,7 +69,9 @@ vi.mock("./TaskComposer", () => ({
 		status: h.status,
 		errorAction: h.errorAction,
 		submitMode: undefined,
-		canSubmit: true,
+		canSubmit: h.panelValid,
+		workflowPreviewReady: h.panelValid,
+		canRetryPending: true,
 		launchSnapshot: () => ({ ...h.replay }),
 		effectiveInterface: "chat",
 		refreshModels: async () => undefined,
@@ -111,6 +114,7 @@ beforeEach(() => {
 	useUiStore.setState({ chatSendKeyMode: "enter" });
 	h.navigate.mockReset();
 	h.launch.mockReset();
+	h.panelValid = true;
 	h.chooseTurnSettings.mockReset();
 	h.launchFallback.mockReset();
 	h.fallbackAction = undefined;
@@ -309,6 +313,50 @@ describe("NewChatPage", () => {
 			params: { projectId: "proj-1", sessionId: "sess-1" },
 			replace: true,
 		}));
+	});
+
+	it("keeps the tray available when Enter arrives during a fresh panel preview", async () => {
+		h.panelValid = false;
+		const page = renderPage();
+		const send = () => Promise.resolve(h.workspace!.onSend!("Keep my brief", undefined, "fresh-send"));
+		await act(async () => {
+			await expect(send()).rejects.toMatchObject({
+				code: "TASK_CREATE_FAILED",
+				message: expect.stringMatching(/workflow preview/i),
+			});
+		});
+		expect(h.workspace!.localEchos).toBeUndefined();
+		expect(h.workspace!.composerTray).toBeTruthy();
+		expect(h.launch).not.toHaveBeenCalled();
+		expect(window.localStorage.getItem("ao.newTask.pendingLaunch.v1")).toBeNull();
+		h.panelValid = true;
+		h.launch.mockResolvedValueOnce("session");
+		page.refresh();
+		await act(async () => { await send(); });
+		expect(h.launch).toHaveBeenCalledWith("Keep my brief", expect.objectContaining({ retryPending: false }));
+	});
+
+	it("retries a lost launch with the original panel and ID when the frozen preview fails", async () => {
+		const id = "panel-retry";
+		const text = "Review this change";
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: id, requestText: text, composerText: text, attachments: [] });
+		const selection = {
+			...h.replay, mode: "chat", approvalMode: "auto",
+			workflowRef: "team.design-first@2", workflowPanelKey: "original",
+			workflowPublisher: { id: 7, login: "owner" },
+		};
+		const initial = h.replay;
+		h.replay = selection;
+		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("session");
+		const page = renderPage();
+		const send = () => Promise.resolve(h.workspace!.onSend!(text, undefined, id));
+		await act(async () => { await expect(send()).rejects.toThrow("Failed to fetch"); });
+		h.replay = initial;
+		h.panelValid = false;
+		page.refresh();
+		await act(async () => { await send(); });
+		expect(h.launch).toHaveBeenCalledTimes(2);
+		expect(h.launch.mock.calls[1][1]).toMatchObject({ retryPending: true, clientRequestId: id, replay: selection });
 	});
 
 	it("retries an unanswered Terminal launch with its original interface and approvals", async () => {

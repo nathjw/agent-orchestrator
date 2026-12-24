@@ -82,6 +82,7 @@ export function AgentModelCombobox({
 	recentScope,
 	compact = false,
 	showEffortInTrigger = true,
+	inheritDefaults = false,
 	effortPlacement = "menu",
 	warningClassName,
 	agentId,
@@ -125,6 +126,8 @@ export function AgentModelCombobox({
 	compact?: boolean;
 	/** Keep the effort level inside the menu only, off the trigger label. */
 	showEffortInTrigger?: boolean;
+	/** Empty fields inherit from the host. Keep explicit picks even when they match catalogue defaults. */
+	inheritDefaults?: boolean;
 	/** Callers opt into a combined model and reasoning-effort menu. */
 	tuning?: ModelEffortSelection;
 	/** "chip" moves reasoning effort out of the model menu into its own picker beside it. */
@@ -162,7 +165,7 @@ export function AgentModelCombobox({
 		explicitModel,
 		tuning && !explicitEffort ? aoDefaultEffort : undefined,
 		tuning?.onEffortChange ?? ignoreEffortChange,
-		{ disabled: disabled || !tuning },
+		{ disabled: disabled || !tuning || inheritDefaults },
 	);
 	const currentEffortLabel = effectiveEffort ? formatEffortLabel(effectiveEffort) : "Effort not reported";
 	const entryMode = customModelEntry ?? (allowCustom ? "direct" : "none");
@@ -237,7 +240,7 @@ export function AgentModelCombobox({
 			const next = rememberRecentModel(recentScope, modelID);
 			setSessionRecentModels((current) => ({ ...current, [recentScope]: next }));
 		}
-		onChange(modelID === defaultModel ? "" : modelID);
+		onChange(!inheritDefaults && modelID === defaultModel ? "" : modelID);
 	};
 	const selectCatalogModel = (event: Event, item: IndexedModel) => {
 		const openEffort = Boolean(tuning && !effortChip && item.model.efforts?.some((effort) => effort && effort.toLowerCase() !== "default"));
@@ -538,7 +541,7 @@ export function AgentModelCombobox({
 								{effortOptions.map((effort) => (
 									<OptionMenuItem key={effort} role="menuitemradio" aria-checked={effort === effectiveEffort}
 										active={effort === effectiveEffort} onSelect={() => {
-											tuning.onEffortChange(effort === defaultEffort ? "" : effort);
+											tuning.onEffortChange(!inheritDefaults && effort === defaultEffort ? "" : effort);
 											setEffortMenuOpen(false);
 											setAwaitingEffort(false);
 											setMenuOpen(false);
@@ -567,7 +570,7 @@ export function AgentModelCombobox({
 						label={`${effortRoleLabel}Effort`}
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
-						defaultEffort={defaultEffort || undefined}
+						defaultEffort={inheritDefaults ? undefined : defaultEffort || undefined}
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"

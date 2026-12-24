@@ -19,16 +19,16 @@ export function readWorkItemDefaults(hostId: string): WorkItemSettings | undefin
   if(value.taskType!==undefined && !["implementation","planning","pr_review"].includes(String(value.taskType))) return;
   if(value.requestedOutput!==undefined && !["","plan","artifact","exploration","work_proposals"].includes(String(value.requestedOutput))) return;
   if(value.review!==undefined && (!object(value.review) || typeof value.review.pr!=="string" || typeof value.review.publish!=="boolean" || (value.review.autoArchiveOnMerge!==undefined && typeof value.review.autoArchiveOnMerge!=="boolean"))) return;
-  return normalizeWorkItemSettings({...(value as unknown as WorkItemSettings),workflowPublisher:undefined});
+  return normalizeWorkItemSettings({...(value as unknown as WorkItemSettings),workflowPublisher:undefined,workflowPanelKey:undefined});
  } catch { return; }
 }
 
 export function saveWorkItemDefaults(hostId: string, settings: WorkItemSettings) {
- localStorage.setItem(key(hostId), JSON.stringify(normalizeWorkItemSettings({...settings,workflowPublisher:undefined})));
+ localStorage.setItem(key(hostId), JSON.stringify(normalizeWorkItemSettings({...settings,workflowPublisher:undefined,workflowPanelKey:undefined})));
 }
 
 /** Remove settings that cannot apply to this saved workflow before persistence. */
 export function normalizeWorkItemSettings(settings:WorkItemSettings):WorkItemSettings {
  const type=settings.taskType??"implementation";
- return {...settings,workflowSnapshot:undefined,workflowPublisher:type==="implementation"&&settings.autoReview?settings.workflowPublisher:undefined,workflowRef:type!=="pr_review"?settings.workflowRef:undefined,requestedOutput:type==="planning"?settings.requestedOutput:undefined,review:type==="pr_review"?settings.review:undefined,autoReview:type==="implementation"&&settings.autoReview,autoMerge:type==="implementation"&&Boolean(settings.autoMerge)};
+ return {...settings,workflowSnapshot:undefined,workflowPanelKey:type==="implementation"&&settings.autoReview&&settings.workflowRef?settings.workflowPanelKey:undefined,workflowPublisher:type==="implementation"&&settings.autoReview?settings.workflowPublisher:undefined,workflowRef:type!=="pr_review"?settings.workflowRef:undefined,requestedOutput:type==="planning"?settings.requestedOutput:undefined,review:type==="pr_review"?settings.review:undefined,autoReview:type==="implementation"&&settings.autoReview,autoMerge:type==="implementation"&&Boolean(settings.autoMerge)};
 }

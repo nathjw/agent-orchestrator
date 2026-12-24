@@ -7895,6 +7895,8 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
+            /** @description Revalidate this panel preview against the host before binding the review team. */
+            workflowPanelKey?: string;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
         };
@@ -10134,6 +10136,8 @@ export interface components {
             trackerProvider?: "github" | "gitlab";
             /** @description Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off. */
             useMemories?: null | boolean;
+            /** @description Revalidate this panel preview against the host before binding the review team. */
+            workflowPanelKey?: string;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
         };
@@ -11000,6 +11004,8 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
+            /** @description Revalidate this panel preview against the host before binding the review team. */
+            workflowPanelKey?: string;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
             workflowSnapshot?: string;
@@ -11106,6 +11112,31 @@ export interface components {
             name: string;
             result: string;
         };
+        WorkflowPanelAgent: {
+            account?: string;
+            effort: string;
+            harness: string;
+            model: string;
+        };
+        WorkflowPanelPreview: {
+            active: boolean;
+            blocker?: string;
+            currentIssue?: string;
+            key?: string;
+            matches: boolean;
+            reviewers?: components["schemas"]["DomainReviewerConfig"][];
+            rows?: components["schemas"]["WorkflowPanelRow"][];
+            source: string;
+        };
+        WorkflowPanelRow: {
+            /** @enum {string} */
+            action: "Keep" | "Change" | "Move" | "Add" | "Remove";
+            blocker?: string;
+            current?: components["schemas"]["WorkflowPanelAgent"];
+            from?: number;
+            required?: components["schemas"]["WorkflowPanelAgent"];
+            role?: string;
+        };
         WorkflowPreset: {
             effort: string;
             harness: string;
@@ -11123,6 +11154,7 @@ export interface components {
             digest?: string;
             issues?: string[];
             maxTurns: number;
+            panel?: components["schemas"]["WorkflowPanelPreview"];
             panelRoles?: string[];
             reactive: boolean;
             readerContracts?: components["schemas"]["WorkflowReaderContract"][];

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -36,6 +35,9 @@ func (s *Store) EditWorkflow(ctx context.Context, id domain.ProjectID, op, base 
 }
 
 func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, base string, d flow.Definition, review *flow.ReviewerSelection) (flow.Preview, error) {
+	if review != nil && len(review.Reviewers) > 9 {
+		return flow.Preview{}, errors.New("at most 8 additional reviewers are supported")
+	}
 	if len(d.Source) > 256<<10 || len(d.Presets) > 32 || d.Revision < 0 {
 		return flow.Preview{}, errors.New("invalid workflow size or revision")
 	}
@@ -90,11 +92,48 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 			// Library validation has no launch roster or consent. Resolve the
 			// definition's roles, leaving reviewer and publisher checks to preview.
 			authoring := op == "validate" && review == nil
-			var check func(flow.Plan) error
-			if !authoring {
-				check = func(p flow.Plan) error { return s.workflowAccess(ctx, id, p, review, agents) }
+			var plan flow.Plan
+			var setup *flow.PanelSetup
+			var current []domain.ReviewerConfig
+			check := func(p flow.Plan) error {
+				if authoring || len(p.PanelRoles()) == 0 {
+					return nil
+				}
+				plan = p
+				if review == nil {
+					review = &flow.ReviewerSelection{}
+				}
+				project, found, e := s.GetProject(ctx, string(id))
+				if e != nil || !found {
+					return errors.New("review project unavailable")
+				}
+				active := project.Config.AutoReview
+				if review.AutoReview != nil {
+					active = *review.AutoReview
+				}
+				if !active {
+					setup = &flow.PanelSetup{}
+					return nil
+				}
+				roster, source := panelRoster(project.Config, review)
+				current = roster
+				setup = s.comparePanel(ctx, id, p, roster, source, agents)
+				if e = s.panelRepository(ctx, id, project); e != nil {
+					setup.Blocker = e.Error()
+					return e
+				}
+				if !setup.Matches {
+					e = p.CheckReviewers(panelMembers(roster))
+					if e == nil {
+						e = errors.New("Check the effective model, effort and account for each reviewer")
+					}
+					setup.CurrentIssue = e.Error()
+					return e
+				}
+				return nil
 			}
 			v, err := flow.InspectWithChecks(d, docs, base, check)
+			v.Panel = setup
 			if err == nil {
 				if authoring {
 					v.CheckDelivery(docs)
@@ -102,6 +141,15 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 				for i, agent := range v.Readers {
 					cfg, bound := agents[agent.Role]
 					var e error
+					if !bound && setup != nil && setup.Active && slices.Contains(v.PanelRoles, agent.Role) {
+						for _, row := range setup.Rows {
+							if row.Role == agent.Role {
+								v.Issues = append(v.Issues, agent.Role+": "+row.Blocker)
+								break
+							}
+						}
+						continue
+					}
 					if !bound {
 						cfg, e = s.resolveAgent(ctx, id, flow.Role{Harness: agent.Harness, Model: agent.Model, Effort: agent.Effort})
 					}
@@ -109,6 +157,7 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 						v.Issues = append(v.Issues, agent.Role+": "+e.Error())
 						continue
 					}
+					agents[agent.Role] = cfg
 					if cfg.Model != "" {
 						v.Readers[i].Model = cfg.Model
 					}
@@ -117,18 +166,20 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 					}
 					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
 				}
-				if !authoring && len(v.PanelRoles) > 0 {
-					automatic, lookup := s.panelAutomatic(ctx, id, review)
-					if lookup != nil {
-						return flow.Preview{}, lookup
-					}
-					if automatic {
-						publisher, lookup := s.currentPublisher(ctx)
-						if lookup != nil {
-							v.Issues = append(v.Issues, lookup.Error())
-						} else {
-							v.WorkflowPublisher = &publisher
+				if setup != nil && setup.Active {
+					if setup.Blocker == "" && len(agents) == len(v.Readers) {
+						// A queue save submits the filled fields. A direct launch
+						// derives the proposal again from the inherited selection.
+						if review.Reviewers != nil {
+							current = setup.Reviewers
 						}
+						setup.Key = plan.PanelKey(id, review.Worker, current, setup.Reviewers, agents)
+					}
+					publisher, lookup := s.currentPublisher(ctx)
+					if lookup != nil {
+						v.Issues = append(v.Issues, lookup.Error())
+					} else {
+						v.WorkflowPublisher = &publisher
 					}
 				}
 			}
@@ -194,6 +245,31 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		}
 	}
 	agents := map[string]flow.TaskAgentSettings{}
+	var chosen *domain.TaskReviewerSettings
+	var before, after []domain.ReviewerConfig
+	if selection.PanelKey != "" {
+		if !panel || !automatic || selection.Fork || selection.Task.WithDefault() != domain.TaskImplementation || selection.Review.Override != nil {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
+		}
+		project, ok, e := s.GetProject(ctx, string(id))
+		if e != nil {
+			return domain.WorkflowLaunch{}, e
+		}
+		if !ok || !selection.Queued && (!project.Config.AutoReview || selection.Review.Reviewers != nil) {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
+		}
+		var source string
+		before, source = panelRoster(project.Config, selection.Review)
+		proposal := s.comparePanel(ctx, id, plan, before, source, agents)
+		if proposal.Blocker != "" || len(agents) != len(plan.PanelRoles()) || selection.Queued && !proposal.Matches {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
+		}
+		after = proposal.Reviewers
+		if !proposal.Matches {
+			chosen = &domain.TaskReviewerSettings{Reviewers: panelMembers(after)}
+			selection.Review = &flow.ReviewerSelection{Reviewers: after, Worker: selection.Harness}
+		}
+	}
 	if automatic && selection.Review != nil {
 		if err := s.workflowAccess(ctx, id, plan, selection.Review, agents); err != nil {
 			return domain.WorkflowLaunch{}, err
@@ -208,6 +284,9 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", preset.Role, err)
 		}
 		agents[preset.Role] = cfg
+	}
+	if selection.PanelKey != "" && selection.PanelKey != plan.PanelKey(id, selection.Harness, before, after, agents) {
+		return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
 	}
 	var publisher domain.WorkflowPublisher
 	if panel && automatic && !selection.Draft {
@@ -226,7 +305,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	return domain.WorkflowLaunch{Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher, ManualPanelFork: manualFork}, nil
+	return domain.WorkflowLaunch{Reviewers: chosen, Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher, ManualPanelFork: manualFork}, nil
 }
 
 func (s *Store) panelAutomatic(ctx context.Context, id domain.ProjectID, review *flow.ReviewerSelection) (bool, error) {
@@ -269,8 +348,20 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 	if !ok {
 		return errors.New("review project unavailable")
 	}
+	if err := s.panelRepository(ctx, id, project); err != nil {
+		return err
+	}
+	if selection == nil {
+		selection = &flow.ReviewerSelection{}
+	}
+	roster, _ := panelRoster(project.Config, selection)
+	return s.bindPanel(ctx, id, p, panelMembers(roster), agents)
+}
+
+func (s *Store) panelRepository(ctx context.Context, id domain.ProjectID, project domain.ProjectRecord) error {
+	var err error
 	if project.Kind == domain.ProjectKindScratch {
-		return workflowSelectionError{errors.New("reviewers: choose a registered Git project")}
+		return workflowSelectionError{errors.New("Choose a registered Git project for automatic review.")}
 	}
 	var repos []domain.WorkspaceRepoRecord
 	if project.Kind == domain.ProjectKindWorkspace {
@@ -287,33 +378,9 @@ func (s *Store) workflowAccess(ctx context.Context, id domain.ProjectID, p flow.
 	if !root && !slices.ContainsFunc(repos, func(r domain.WorkspaceRepoRecord) bool {
 		return r.GitStatus.WithDefault() == domain.GitStatusReady && github(r.RepoOriginURL)
 	}) {
-		return workflowSelectionError{errors.New("reviewers: select a registered GitHub repository for panel comparisons")}
+		return workflowSelectionError{errors.New("Choose a project with a registered GitHub repository for panel comparisons.")}
 	}
-	if selection == nil {
-		selection = &flow.ReviewerSelection{}
-	}
-	roster := selection.Reviewers
-	if roster == nil {
-		primary := project.Config.ResolveReviewer(domain.AgentHarness(selection.Worker))
-		if override := selection.Override; override != nil {
-			if override.Harness != "" && override.Harness != primary.Harness {
-				primary = *override
-			} else {
-				if override.AgentConfig.Model != "" {
-					primary.AgentConfig.Model = override.AgentConfig.Model
-				}
-				if override.AgentConfig.Effort != "" {
-					primary.AgentConfig.Effort = override.AgentConfig.Effort
-				}
-			}
-		}
-		roster = append([]domain.ReviewerConfig{primary}, project.Config.AdditionalReviewers...)
-	}
-	members := make([]domain.TaskReviewer, 0, len(roster))
-	for _, v := range roster {
-		members = append(members, domain.TaskReviewer{Harness: v.Harness, AgentConfig: v.AgentConfig})
-	}
-	return s.bindPanel(ctx, id, p, members, agents)
+	return nil
 }
 
 type WorkflowAgentResolver func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error)
@@ -366,7 +433,7 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 		name := roles[i]
 		i++
 		role := p.Role(name)
-		want := flow.Role{Harness: string(member.Harness), Model: cmp.Or(member.AgentConfig.Model, "default"), Effort: cmp.Or(member.AgentConfig.Effort, "default")}
+		want := reviewerRole(domain.ReviewerConfig{Harness: member.Harness, AgentConfig: member.AgentConfig})
 		saved, err := s.resolveAgent(ctx, id, want)
 		if err != nil {
 			return fmt.Errorf("reviewers[%d]: %s: %w: %w", i-1, name, ErrPanelLookup, err)

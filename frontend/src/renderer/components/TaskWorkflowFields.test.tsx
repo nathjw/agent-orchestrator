@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -87,7 +89,7 @@ it("previews inherited direct settings and the saved queue roster independently 
 	);
 	const initial = render(view(direct));
 	await screen.findByText(/Auto Review off/);
-	expect(api.post.mock.calls.at(-1)?.[1].body.review).toEqual(direct);
+	expect(api.post.mock.calls.at(-1)?.[1].body.review).toEqual({worker:direct.worker});
 	initial.unmount();
 	render(view(queued));
 	await screen.findByText(/Shared worktree/);
@@ -190,4 +192,242 @@ it("keeps a saved Planning revision visible on a host without a catalogue and al
 	expect(onChange).not.toHaveBeenCalled();
 	await userEvent.setup().selectOptions(picker, "");
 	expect(onChange).toHaveBeenCalledWith({ ...value, workflowRef: undefined, workflowPublisher: undefined });
+});
+
+const panelRef = "team.design-first@2";
+function panelCatalogue() {
+	api.get.mockResolvedValue({
+		data: {
+			types: [{ type: "implementation", workflowRefs: [panelRef] }],
+			definitions: [{ ref: panelRef, taskType: "implementation", published: true, source: "{}", revision: 1 }],
+		},
+	});
+}
+const example = {
+	panelRoles: ["general-reviewer", "performance-reviewer"],
+	width: 2,
+	maxTurns: 4,
+	panel: {
+		active: true,
+		matches: false,
+		key: "checked",
+		source: "Project reviewers",
+		reviewers: [{ harness: "codex" }, { harness: "codex" }],
+		rows: ["general-reviewer", "performance-reviewer"].map((role, index) => ({
+			role,
+			required: { harness: "codex", model: "model", effort: "high", account: "work" },
+			action: index ? "Add" : "Keep",
+		})),
+	},
+	workflowPublisher: { id: 7, login: "owner" },
+};
+function PanelForm({
+	host = "lab",
+	compact = false,
+	worker = "codex",
+}: {
+	host?: string;
+	compact?: boolean;
+	worker?: string;
+}) {
+	const [value, onChange] = useState<WorkflowDraft>({ workflowRef: panelRef });
+	return (
+		<>
+			<TaskWorkflowFields
+				compact={compact}
+				hostId={host}
+				projectId="project"
+				review={{ worker, autoReview: true }}
+				value={value}
+				onChange={onChange}
+			/>
+			<output aria-label="Request">{JSON.stringify(workflowFields(value))}</output>
+		</>
+	);
+}
+it("restores readiness after a compact panel preview finishes refreshing", async () => {
+	panelCatalogue();
+	const response = { data: example };
+	api.post.mockResolvedValue(response);
+	const valid = vi.fn();
+	const user = userEvent.setup();
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<TaskWorkflowFields
+				compact
+				hostId="lab"
+				projectId="project"
+				review={{ worker: "codex", autoReview: true }}
+				value={{
+					workflowRef: panelRef,
+					workflowPublisher: example.workflowPublisher,
+					workflowPanelKey: example.panel.key,
+				}}
+				onChange={vi.fn()}
+				onValidityChange={valid}
+			/>
+		</QueryClientProvider>,
+	);
+	const refresh = await screen.findByRole("button", { name: "Refresh GitHub account" });
+	const ready = () => valid.mock.calls.at(-1)?.[0];
+	await waitFor(() => expect(ready()).toBe(true));
+	const reply = Promise.withResolvers<typeof response>();
+	api.post.mockReturnValueOnce(reply.promise);
+	await user.click(refresh);
+	await waitFor(() => expect(ready()).toBe(false));
+	reply.resolve(response);
+	await waitFor(() => expect(ready()).toBe(true));
+});
+
+it.each([false, true])("keeps panel adoption local and GitHub consent independent (compact %s)", async (compact) => {
+	panelCatalogue();
+	api.post.mockResolvedValue({ data: example });
+	const cache = new QueryClient();
+	const user = userEvent.setup();
+	const view = (worker: string) => (
+		<QueryClientProvider client={cache}>
+			<PanelForm compact={compact} worker={worker} />
+		</QueryClientProvider>
+	);
+	const form = render(view("codex"));
+	const use = () => screen.findByRole("button", { name: "Use these reviewers" });
+	const request = () => JSON.parse(screen.getByLabelText("Request").textContent!);
+	const apply = await use();
+	expect(screen.queryByText(/Use @owner/)).toBeNull();
+	expect(screen.getAllByText("Account · work")).toHaveLength(2);
+	apply.focus();
+	await user.keyboard("{Enter}");
+	await user.click(await screen.findByRole("button", { name: "Compare settings" }));
+	expect(screen.getByText("Performance")).toBeVisible();
+	expect(request()).toEqual({ workflowRef: panelRef, workflowPanelKey: "checked" });
+	await user.click(screen.getByRole("button", { name: "Undo" }));
+	expect(request()).toEqual({ workflowRef: panelRef });
+	await user.click(await use());
+	await user.click(await screen.findByText(/Use @owner/));
+	expect(request().workflowPublisher).toEqual(example.workflowPublisher);
+	api.post.mockResolvedValue({ data: { ...example, workflowPublisher: { id: 8, login: "other" } } });
+	await user.click(screen.getByText("Refresh GitHub account"));
+	await screen.findByText(/GitHub account changed/);
+	expect(request().workflowPublisher).toBeUndefined();
+	await user.click(screen.getByText(/Use @other/));
+	form.rerender(view("claude-code"));
+	expect(request()).toEqual({ workflowRef: panelRef });
+});
+it("discards delayed application after a host change and blocks an unavailable role", async () => {
+	panelCatalogue();
+	const reply = Promise.withResolvers<{ data: typeof example }>();
+	api.post
+		.mockResolvedValueOnce({ data: example })
+		.mockReturnValueOnce(reply.promise)
+		.mockResolvedValue({
+			data: {
+				...example,
+				panel: {
+					...example.panel,
+					key: undefined,
+					rows: [{ ...example.panel.rows[1], blocker: "Install the required agent." }],
+				},
+			},
+		});
+	const cache = new QueryClient();
+	const view = (host: string) => (
+		<QueryClientProvider client={cache}>
+			<PanelForm host={host} />
+		</QueryClientProvider>
+	);
+	const form = render(view("lab"));
+	await userEvent.setup().click(await screen.findByText("Use these reviewers"));
+	form.rerender(view("other"));
+	await screen.findByText("Install the required agent.");
+	reply.resolve({ data: example });
+	await waitFor(() => expect(cache.isFetching()).toBe(0));
+	expect(screen.getByText("Use these reviewers")).toBeDisabled();
+	expect(screen.getByLabelText("Request")).not.toHaveTextContent("checked");
+});
+
+it("clears consent on lookup failure and requires a new confirmation after retry", async () => {
+	panelCatalogue();
+	api.post.mockResolvedValue({ data: example });
+	const user = userEvent.setup();
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<PanelForm />
+		</QueryClientProvider>,
+	);
+	await user.click(await screen.findByText("Use these reviewers"));
+	await user.click(await screen.findByText(/Use @owner/));
+	api.post.mockRejectedValueOnce(new Error("Host disconnected"));
+	await user.click(screen.getByText("Refresh GitHub account"));
+	await screen.findByText("Host disconnected");
+	expect(screen.getByLabelText("Request")).not.toHaveTextContent("owner");
+	await user.click(screen.getByText("Retry preview"));
+	expect(await screen.findByText(/Use @owner/)).toBeEnabled();
+	expect(screen.getByLabelText("Request")).not.toHaveTextContent("owner");
+});
+
+it("uses the host policy even when the local project still says automatic", async () => {
+	panelCatalogue();
+	api.post.mockResolvedValue({ data: { ...example, panel: { active: false }, workflowPublisher: undefined } });
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<PanelForm />
+		</QueryClientProvider>,
+	);
+	await screen.findByText(/Manual review available/);
+	expect(screen.queryByText("Use these reviewers")).toBeNull();
+	expect(screen.queryByText(/GitHub comments/)).toBeNull();
+	expect(JSON.parse(screen.getByLabelText("Request").textContent!)).toEqual({ workflowRef: panelRef });
+});
+
+const inspections = process.env.AO_WORKFLOW_TEST_INSPECTIONS;
+it.skipIf(!inspections)("uses engine inspections for the five-member direct and queue proposals", async () => {
+	const read = (name: string) => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	panelCatalogue();
+	const preview = read("panel-setup");
+	api.post.mockResolvedValue({ data: preview });
+	const user = userEvent.setup();
+	const direct = render(
+		<QueryClientProvider client={new QueryClient()}>
+			<PanelForm />
+		</QueryClientProvider>,
+	);
+	await screen.findByText("Performance");
+	expect(screen.getAllByRole("listitem")).toHaveLength(5);
+	expect(screen.getAllByText("Change")).toHaveLength(2);
+	expect(screen.getByText("Add")).toBeVisible();
+	await user.click(screen.getByText("Use these reviewers"));
+	await user.click(await screen.findByText(/Use @owner/));
+	expect(JSON.parse(screen.getByLabelText("Request").textContent!)).toEqual({
+		workflowRef: panelRef,
+		workflowPublisher: preview.workflowPublisher,
+		workflowPanelKey: preview.panel.key,
+	});
+	direct.unmount();
+	const queue = read("queue-setup"),
+		matched = read("queue-matched");
+	api.post.mockResolvedValue({ data: queue });
+	const change = vi.fn();
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<TaskWorkflowFields
+				draft
+				hostId="lab"
+				projectId="project"
+				review={{
+					worker: "codex",
+					autoReview: true,
+					reviewers: queue.panel.rows.flatMap((r: { current?: { harness: string } }) =>
+						r.current ? [{ harness: r.current.harness }] : [],
+					),
+				}}
+				value={{ workflowRef: panelRef }}
+				onChange={change}
+			/>
+		</QueryClientProvider>,
+	);
+	await user.click(await screen.findByText("Use these reviewers"));
+	await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
+	expect(change.mock.calls[0][1]).toEqual(matched.panel.reviewers);
+	expect(change.mock.calls[0][0].workflowPanelKey).toEqual(matched.panel.key);
+	expect(change.mock.calls[0][0].workflowPublisher).toBeUndefined();
 });

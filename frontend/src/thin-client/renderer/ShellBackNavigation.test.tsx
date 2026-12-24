@@ -49,7 +49,7 @@ vi.mock("../../renderer/components/GlobalToast", () => ({ GlobalToast: () => nul
 vi.mock("../../renderer/components/ArchiveModalHost", () => ({ ArchiveModalHost: () => null }));
 vi.mock("../../renderer/components/CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({ RequiredAgentField: ({ label, value }: { label: string; value: string }) => <span aria-label={label}>{value}</span> }));
-vi.mock("../../renderer/components/settings/ProjectAgentRoleControls", () => ({ AgentModelField: () => null }));
+vi.mock("../../renderer/components/settings/ProjectAgentRoleControls", () => ({ AgentModelField: () => null, InheritReviewerDefaults: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor", () => ({ GeneralAgentPresetsEditor: () => null }));
 
 const settings = { lead: { agent: "codex" }, reviewer: { harness: "codex" }, autoReview: false, autoMerge: false, mode: "chat" as const, taskAgents: [] };

@@ -7,10 +7,10 @@ import type { AgentModelCatalog } from "../../renderer/hooks/useAgentModelsQuery
 import { WorkQueue } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
-vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: api.get, POST: api.post }) }));
+vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: api.get, POST: api.post, PUT: api.put }) }));
 vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["fixture-models", agent],
@@ -20,8 +20,9 @@ vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 			customModelEntry: "none",
 			allowCustom: false, fetchedAt: "2026-11-26T00:00:00Z", source: "native", stale: false,
 			models: [
-				{ id: `${agent}/default`, label: "Default model", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
-				{ id: `${agent}/alternate`, label: "Alternate model", efforts: ["low", "high"] },
+				{ id: `${agent}/default`, label: "Default model", isDefault: true, efforts: agent === "codex" ? ["low"] : ["low", "high"], defaultEffort: "low" },
+				{ id: `${agent}/alternate`, label: "Alternate model", efforts: ["low", "high"], defaultEffort: agent === "opencode-v2" ? "low" : undefined },
+				...(agent === "codex" ? [{id:"codex/support",label:"Support model",efforts:["high"]}] : []),
 			],
 		}),
 	}),
@@ -33,10 +34,13 @@ vi.mock("../../renderer/hooks/useOfferedModels", () => ({ useOfferedModels: (_ag
 vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({
 	RequiredAgentField: ({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) =>
 		<select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
-			<option value="opencode-v2">OpenCode</option><option value="claude-code">Claude Code</option><option value="deepseek-harness">DSH</option>
+			<option value="codex">Codex</option><option value="opencode-v2">OpenCode</option><option value="claude-code">Claude Code</option><option value="deepseek-harness">DSH</option>
 		</select>,
 }));
-vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: () => null }));
+vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({
+	ProjectRolePermissions: ({label, onChange}: {label:string; onChange:(value:string)=>void}) =>
+		<button type="button" onClick={()=>onChange("accept-edits")}>{label}</button>,
+}));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor", () => ({ GeneralAgentPresetsEditor: () => null }));
 
 const defaults: components["schemas"]["WorkQueueSettings"] = {
@@ -53,6 +57,7 @@ beforeEach(() => {
 		lanes: [{ id: "lane", name: "Main", maxConcurrency: 2 }], items: [], hasMore: false,
 	} });
 	api.post.mockResolvedValue({ data: {} });
+	api.put.mockResolvedValue({ data: {} });
 });
 afterEach(cleanup);
 
@@ -212,4 +217,275 @@ it("saves an unset primary DeepSeek reviewer permission without granting Auto", 
  await user.click(dialog.getByRole("button",{name:"Add to queue"}));
  expect(api.post.mock.calls[0][1].body.settings.reviewer).toMatchObject({harness:"deepseek-harness",agentConfig:{model:"deepseek-harness/default"}});
  expect(api.post.mock.calls[0][1].body.settings.reviewer.agentConfig.permissions).toBeUndefined();
+});
+
+it("applies and undoes the panel in Review & merge, then saves a draft without consent", async () => {
+	const previous = api.get.getMockImplementation();
+	const ref = "team.design-first@2";
+	api.get.mockImplementation(async (path: string, ...args: unknown[]) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation", workflowRefs: [ref] }] } };
+		if (path.endsWith("/workflows"))
+			return { data: { definitions: [{ ref, published: true, source: "{}", taskType: "implementation" }] } };
+		return previous?.(path, ...args);
+	});
+	const reviewer = { harness: "claude-code", agentConfig: { model: "claude-code/default", effort: "high" } };
+	const reviewers = [reviewer, reviewer, reviewer, reviewer, reviewer];
+	api.post.mockImplementation(async (path, { body }) => {
+		if (!path.endsWith("/workflows")) return { data: {} };
+		const matches = body.review.reviewers.length === 5;
+		return {
+			data: {
+				maxTurns: 3,
+				width: 5,
+				workflowPublisher: { id: 9, login: "owner" },
+				panel: {
+					active: true,
+					matches,
+					source: "Work item",
+					key: "checked",
+					reviewers,
+					rows: reviewers.map((r, i) => ({
+						role: "role-" + i,
+						action: matches ? "Keep" : i ? "Add" : "Change",
+						required: { harness: r.harness, ...r.agentConfig },
+					})),
+				},
+			},
+		};
+	});
+	const { user, dialog } = await editor();
+	await user.click(dialog.getByRole("checkbox", { name: "Draft" }));
+	const picker = dialog.getByRole("combobox", { name: "Workflow" });
+	await user.selectOptions(picker, ref);
+	const apply = async () => {
+		await user.click(await dialog.findByRole("button", { name: "Use these reviewers" }));
+		await waitFor(() => expect(dialog.getByLabelText("Reviewer harness")).toHaveValue("claude-code"));
+		expect(dialog.getByText("Additional reviewers")).toHaveTextContent("4");
+	};
+	await apply();
+	await user.click(await dialog.findByRole("button", { name: "Undo" }));
+	expect(dialog.getByLabelText("Reviewer harness")).toHaveValue(defaults.reviewer.harness);
+	await apply();
+	await user.click(dialog.getByText("Additional reviewers", { exact: true }));
+	await user.click(dialog.getByRole("button", { name: "Remove additional reviewer 1" }));
+	expect(dialog.queryByRole("button", { name: "Undo" })).toBeNull();
+	await user.selectOptions(picker, "");
+	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
+	expect(dialog.getByLabelText("Reviewer harness")).toHaveValue(defaults.reviewer.harness);
+	await user.selectOptions(picker, ref);
+	await apply();
+	expect(dialog.queryByText(/Use @owner/)).toBeNull();
+	expect(dialog.getByRole("textbox", { name: "Work item prompt" })).toHaveValue("Fix the regression");
+	const save = dialog.getByRole("button", { name: "Save draft" });
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	const body = api.post.mock.calls.at(-1)![1].body;
+	expect(body.draft).toBe(true);
+	expect(body.settings).toMatchObject({
+		reviewer,
+		additionalReviewers: reviewers.slice(1),
+		lead: defaults.lead,
+		workflowPanelKey: "checked",
+	});
+	expect(body.settings.workflowPublisher).toBeUndefined();
+	expect(body.settings.workflowSnapshot).toBeUndefined();
+});
+
+const panelRef = "team.design-first@2";
+const publisher = { id: 9, login: "owner" };
+type QueueSettings = components["schemas"]["WorkQueueSettings"];
+
+function savedPanelFixture(inherited: QueueSettings["reviewer"] = { harness: "opencode-v2", agentConfig: {} }) {
+	const previous = api.get.getMockImplementation();
+	const preview = (reviewers: QueueSettings["reviewer"][]) => ({
+		data: {
+			maxTurns: 4,
+			width: 2,
+			workflowPublisher: publisher,
+			panel: {
+				active: true,
+				matches: reviewers.length === 2,
+				source: "Work item",
+				key: "account-A",
+				reviewers: [inherited, inherited],
+				rows: [0, 1].map((i) => ({
+					role: "role-" + i,
+					action: reviewers.length === 2 ? "Keep" : i ? "Add" : "Change",
+					current: reviewers[i] && {
+						harness: reviewers[i].harness,
+						model:
+							reviewers[i].agentConfig?.model ||
+							(i === 1 && reviewers[i].harness === "codex" ? "codex/support" : reviewers[i].harness + "/alternate"),
+						effort: reviewers[i].agentConfig?.effort || "high",
+					},
+					required: {
+						harness: inherited.harness,
+						model:
+							(reviewers.length === 2 && reviewers[i]?.agentConfig?.model) ||
+							(i === 1 && inherited.harness === "codex" ? "codex/support" : inherited.harness + "/alternate"),
+						effort: reviewers[i]?.agentConfig?.effort || "high",
+					},
+				})),
+			},
+		},
+	});
+	let saved: unknown;
+	api.get.mockImplementation(async (path: string, ...args: unknown[]) => {
+		if (path.endsWith("/task-types"))
+			return { data: { types: [{ type: "implementation", workflowRefs: [panelRef] }] } };
+		if (path.endsWith("/workflows"))
+			return { data: { definitions: [{ ref: panelRef, published: true, source: "{}", taskType: "implementation" }] } };
+		if (path.endsWith("/items/{itemId}")) return { data: { item: saved } };
+		return previous?.(path, ...args);
+	});
+	api.post.mockImplementation(async (path, { body }) =>
+		path.endsWith("/workflows") ? preview(body.review.reviewers) : { data: {} },
+	);
+	return async (settings: QueueSettings, draft: boolean) => {
+		saved = {
+			id: "saved",
+			title: "Fix regression",
+			state: "pending",
+			laneId: "lane",
+			revision: 3,
+			prompt: "Existing brief",
+			draft,
+			settings: { ...settings, workflowSnapshot: "saved", workflowPanelKey: undefined },
+		};
+		const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={cache}>
+				<WorkQueue hostId="host" projectId="project" initialItemId="saved" />
+			</QueryClientProvider>,
+		);
+		const dialog = within(await screen.findByRole("dialog", { name: "Work item" }));
+		await dialog.findByText(/Already matches/);
+		await waitFor(() => expect(dialog.getByRole("button", { name: "Reviewer model" })).toBeEnabled());
+		return dialog;
+	};
+}
+
+it("preserves the project model inherited by both reviewers when a saved panel draft reopens for approval", async () => {
+	const reopen = savedPanelFixture();
+	const { user, dialog } = await editor();
+	await user.click(dialog.getByRole("checkbox", { name: "Draft" }));
+	await user.selectOptions(dialog.getByRole("combobox", { name: "Workflow" }), panelRef);
+	await user.click(await dialog.findByText("Use these reviewers"));
+	const save = dialog.getByText("Save draft");
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	const submitted = api.post.mock.calls.find(([path]) => path.endsWith("/work-queue/items"))![1].body;
+	expect(submitted.settings.reviewer.agentConfig.model).toBeUndefined();
+	expect(submitted.settings.workflowPublisher).toBeUndefined();
+	cleanup();
+	const form = await reopen(submitted.settings, true);
+	await user.click(form.getByText("Compare settings"));
+	expect(within(form.getByRole("region", { name: "Review panel" })).getAllByText(/alternate/i)).toHaveLength(4);
+	await user.click(form.getByRole("checkbox", { name: "Draft" }));
+	await user.click(await form.findByText(/Use @owner/));
+	await user.click(form.getByText("Save changes"));
+	const approved = api.put.mock.calls[0][1].body;
+	expect(approved.draft).toBe(false);
+	expect(approved.settings.workflowPublisher).toEqual(publisher);
+	expect(approved.settings.reviewer).toEqual(submitted.settings.reviewer);
+	expect(approved.settings.additionalReviewers).toEqual(submitted.settings.additionalReviewers);
+});
+
+it("sends the fresh panel key on brief-only pending edits and retains the edit on account drift", async () => {
+	const reopen = savedPanelFixture();
+	const form = await reopen(
+		{ ...defaults, workflowRef: panelRef, workflowPublisher: publisher, additionalReviewers: [defaults.reviewer] },
+		false,
+	);
+	const user = userEvent.setup();
+	const brief = form.getByRole("textbox", { name: "Work item prompt" });
+	await user.type(brief, " updated");
+	api.put.mockImplementationOnce(async (_path, { body }) =>
+		body.settings.workflowPanelKey === "account-A" ? { error: { message: "Review panel changed" } } : { data: {} },
+	);
+	await user.click(form.getByText("Save changes"));
+	expect(api.put.mock.calls[0][1].body).toMatchObject({
+		revision: 3,
+		settings: { workflowPanelKey: "account-A", workflowPublisher: publisher },
+	});
+	expect(await form.findByText("Review panel changed")).toBeVisible();
+	expect(brief).toHaveValue("Existing brief updated");
+});
+
+it("drops an inherited supporting reviewer on Default after a primary approval edit", async () => {
+	savedPanelFixture();
+	const { user, dialog } = await editor();
+	const picker = dialog.getByRole("combobox", { name: "Workflow" });
+	await user.selectOptions(picker, panelRef);
+	await user.click(await dialog.findByText("Use these reviewers"));
+	await dialog.findByText("Undo");
+	await user.click(dialog.getByRole("button", { name: "Reviewer approval" }));
+	await dialog.findByText(/Already matches/);
+	await user.selectOptions(picker, "");
+	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
+	await user.click(dialog.getByText("Add to queue"));
+	const settings = api.post.mock.calls.find(([path]) => path.endsWith("/work-queue/items"))![1].body.settings;
+	expect(settings.reviewer.agentConfig.permissions).toBe("accept-edits");
+	expect(settings.additionalReviewers).toBeUndefined();
+	expect(settings.workflowPanelKey).toBeUndefined();
+});
+
+it("validates high effort on both inherited host models while the catalogue default only supports low", async () => {
+	const reviewer: QueueSettings["reviewer"] = { harness: "codex", agentConfig: { effort: "high" } };
+	const reopen = savedPanelFixture(reviewer);
+	const form = await reopen({ ...defaults, workflowRef: panelRef, reviewer, additionalReviewers: [reviewer] }, true);
+	const user = userEvent.setup();
+	expect(form.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Alternate model");
+	expect(form.getByRole("button", { name: "Additional reviewer 1 model" })).toHaveTextContent("Support model");
+	expect(form.queryByText(/tuning is no longer supported/)).toBeNull();
+	const save = form.getByRole("button", { name: "Save changes" });
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	const settings = api.put.mock.calls[0][1].body.settings;
+	expect(settings.reviewer).toEqual(reviewer);
+	expect(settings.additionalReviewers).toEqual([reviewer]);
+});
+
+async function reopenExplicitReviewer() {
+	const model = "opencode-v2/alternate";
+	const reviewer = { harness: "opencode-v2", agentConfig: { model } };
+	const supporting = { harness: "opencode-v2", agentConfig: {} };
+	const reopen = savedPanelFixture();
+	const form = await reopen({ ...defaults, workflowRef: panelRef, reviewer, additionalReviewers: [supporting] }, true);
+	const user = userEvent.setup();
+	const save = async () => {
+		const button = form.getByRole("button", { name: "Save changes" });
+		await waitFor(() => expect(button).toBeEnabled());
+		await user.click(button);
+		const settings = api.put.mock.calls[0][1].body.settings;
+		expect(settings.additionalReviewers).toEqual([supporting]);
+		expect(api.post.mock.calls.at(-1)?.[1].body.review.reviewers).toEqual([settings.reviewer, supporting]);
+		return settings.reviewer.agentConfig;
+	};
+	return { user, form, save, model };
+}
+
+it("keeps one explicit click on the catalogue default model through panel refresh and save", async () => {
+	const { user, form, save } = await reopenExplicitReviewer();
+	const picker = form.getByRole("button", { name: "Reviewer model" });
+	expect(picker).toHaveTextContent("Alternate model");
+	await user.click(picker);
+	await user.click(screen.getByRole("menuitem", { name: "Default model" }));
+	await form.findByText(/Already matches/);
+	expect(picker).toHaveTextContent("Default model");
+	const saved = await save();
+	expect(saved.model).toBe("opencode-v2/default");
+	expect(saved.effort).toBeUndefined();
+});
+
+it.each(["Low", "High"])("shows inherited effort for an explicit model and saves an explicit click on %s", async (level) => {
+	const { user, form, save, model } = await reopenExplicitReviewer();
+	const picker = form.getByRole("button", { name: "Reviewer Effort" });
+	expect(picker).toHaveTextContent("High");
+	await user.click(picker);
+	await user.click(screen.getByRole("menuitemradio", { name: level }));
+	await form.findByText(/Already matches/);
+	expect(picker).toHaveTextContent(level);
+	expect(await save()).toEqual({ model, effort: level.toLowerCase() });
 });

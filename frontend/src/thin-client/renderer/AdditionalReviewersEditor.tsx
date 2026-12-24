@@ -105,6 +105,7 @@ export function AdditionalReviewersEditor({
 							/>
 							<AgentModelField
 								role="reviewer"
+								reviewerIndex={index + 1}
 								roleLabel={label}
 								agentId={reviewer.harness}
 								hostId={hostId}
