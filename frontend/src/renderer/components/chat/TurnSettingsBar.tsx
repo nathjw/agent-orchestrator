@@ -188,13 +188,13 @@ export function TurnSettingsBar({
 	/** Inline controls on the right model row, before the mode/approval picker — queue vs steer. */
 	children?: ReactNode;
 }) {
-	const displayModels = useMemo(
-		() => models.map((model) => ({
+	const displayModels = useMemo(() => {
+		const labels = distinctRouteLabels(models.map(({ id, displayName }) => ({ id, label: displayName })));
+		return models.map((model) => ({
 			...model,
-			displayName: agentModelDisplayLabel(harness, model.displayName),
-		})),
-		[harness, models],
-	);
+			displayName: labels.get(model.id) ?? agentModelDisplayLabel(harness, model.displayName),
+		}));
+	}, [harness, models]);
 	const claudeLabels = useMemo(() => (harness === "claude-code" ? claudeChoiceLabels(displayModels) : undefined), [harness, displayModels]);
 	const displayConfigOptions = useMemo(
 		() => (configOptions ?? []).map((option) => isModelOption(option) ? {

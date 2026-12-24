@@ -21,6 +21,7 @@ import { isScratchpadWorkspace, STANDALONE_WORKSPACE_ID } from "../types/workspa
 import type { ApprovalMode, ChatConfigOption, ChatConfigOptionValue, ChatModel, ConversationSnapshot, TurnSettings } from "../types/conversation";
 import { readChatSettingsTemplate, readChatSkills } from "../lib/chat-settings-template";
 import { agentModelDisplayLabel } from "../lib/agent-model-choices";
+import { modelRoute } from "../lib/model-labels";
 import { ChatWorkspace } from "./chat/ChatWorkspace";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
@@ -527,26 +528,24 @@ function draftProviderOptions(options: ChatConfigOption[], harness: string, mode
 	// model's row would be gone before the bar sees it (Fable, where it is this
 	// agent's default).
 	const rows = options.find((option) => option.id === model.id)?.choices ?? model.choices;
-	// A saved template predates the live catalog: a model it does not list means it
-	// can no longer show every choice, so AO's own controls take over.
-	const listed = (item: ChatModel) => rows.some((choice) =>
-		choice.value === item.id || choice.name === agentModelDisplayLabel(harness, item.displayName));
-	if (models.some((item) => item.id !== "default" && !listed(item))) return undefined;
-	// Only choices a new task can start with: those AO's model list also has.
-	const modelChoices = rows.flatMap((choice) => {
-		const listed = catalogModelFor(choice, harness, models);
-		return listed ? [listed.hint ? { ...choice, hint: listed.hint } : choice] : [];
+	// Resolve each template row once. A disabled route must not reappear via
+	// another model with the same catalog name.
+	const matches = rows.flatMap((choice) => {
+		const item = catalogModelFor(choice, harness, models);
+		return item ? [{ choice, item }] : [];
 	});
-	const chosen = models.find((item) => item.id === settings.model);
-	const label = chosen ? agentModelDisplayLabel(harness, chosen.displayName) : undefined;
-	const modelValue = modelChoices.find((choice) => choice.value === settings.model)?.value ??
-		modelChoices.find((choice) => choice.name === label)?.value;
-	if (!modelValue) return undefined;
-	out.push({ ...model, choices: modelChoices, currentValue: modelValue });
+	// Fall back to AO's controls if the template cannot show every offered model.
+	const listed = new Set(matches.map(({ item }) => item.id));
+	if (models.some((item) => item.id !== "default" && !listed.has(item.id))) return undefined;
+	const selected = matches.find(({ choice }) => choice.value === settings.model) ??
+		matches.find(({ item }) => item.id === settings.model);
+	if (!selected?.choice.value) return undefined;
+	const modelChoices = matches.map(({ choice, item }) => item.hint ? { ...choice, hint: item.hint } : choice);
+	out.push({ ...model, choices: modelChoices, currentValue: selected.choice.value });
 	const effort = grouped.effort[0];
 	if (effort) {
 		// Efforts belong to a model; the template's list must match the chosen one's.
-		const offered = new Set(chosen?.efforts ?? []);
+		const offered = new Set(selected.item.efforts ?? []);
 		const listedEfforts = effort.choices.map((choice) => choice.value).filter((value) => value !== "default");
 		if (listedEfforts.length !== offered.size || listedEfforts.some((value) => !offered.has(value))) return undefined;
 		out.push({ ...effort, currentValue: settings.reasoningEffort || "default" });
@@ -638,10 +637,11 @@ async function until(ready: () => boolean, ms: number): Promise<boolean> {
 	return ready();
 }
 
-/** The catalog model a provider choice names, by id or by the name both show. */
+/** Only plain IDs can be aliases. Encoded routes must match exactly in both directions. */
 function catalogModelFor(choice: { value: string; name: string }, harness: string, models: ChatModel[]): ChatModel | undefined {
-	return models.find((item) => item.id === choice.value) ??
-		models.find((item) => agentModelDisplayLabel(harness, item.displayName) === choice.name);
+	const exact = models.find((item) => item.id === choice.value);
+	if (exact || modelRoute(choice.value)) return exact;
+	return models.find((item) => !modelRoute(item.id) && agentModelDisplayLabel(harness, item.displayName) === choice.name);
 }
 
 function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { projectId: string; hostId?: string; disabled?: boolean; onChange: (projectId: string) => void }) {
