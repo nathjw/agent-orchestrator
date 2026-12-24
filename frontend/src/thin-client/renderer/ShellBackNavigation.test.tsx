@@ -253,10 +253,12 @@ it.each(["Archive", "Host settings", "Workflows"])("dismisses covering host %s b
 		await user.click(await screen.findByRole("button", { name: "Work item defaults" }));
 		expect(await screen.findByRole("dialog", { name: /Work item defaults.*Fixture host/ })).toBeVisible();
 	} else expect(await screen.findByRole("heading", { name: panel })).toBeVisible();
+	if (panel === "Workflows") expect(prompt.closest("[inert]")).not.toBeNull();
 	const back = () => { fireEvent.mouseDown(window, { button: 3 }); fireEvent.mouseUp(window, { button: 3 }); };
 	back();
 	expect(screen.queryByRole("button", { name: "Back to sessions" })).toBeNull();
 	expect(screen.getByRole("textbox", { name: "Work item prompt" })).toBe(prompt);
+	expect(prompt.closest("[inert]")).toBeNull();
 	expect(prompt).toHaveValue("Keep this covered queue draft");
 	expect(screen.getByRole("button", { name: "Remove spec.txt" })).toBeVisible();
 	expect(useWorkQueueDraftStore.getState().drafts[draftKey]).toEqual(draft);

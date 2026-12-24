@@ -672,7 +672,7 @@ describe("FileContentPane", () => {
 	it.each([
 		["Command+S", { metaKey: true }],
 		["Control+S", { ctrlKey: true }],
-	] as const)("saves a dirty editor with %s", async (_label, modifier) => {
+	] as const)("saves a dirty editor with %s only after returning from Workflows", async (_label, modifier) => {
 		getMock.mockResolvedValue({
 			data: {
 				sessionId: "sess-1",
@@ -712,11 +712,30 @@ describe("FileContentPane", () => {
 			},
 		});
 
-		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="src/App.tsx" sessionId="sess-1" split={false} />);
+		renderWithQuery(
+			<>
+				<div data-testid="workspace">
+					<FileContentPane annotation={noopAnnotation()} path="src/App.tsx" sessionId="sess-1" split={false} />
+				</div>
+				<textarea aria-label="Workflow YAML" />
+			</>,
+		);
 		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
 		const editor = screen.getByRole("textbox", { name: "Edit src/App.tsx" });
 		await userEvent.clear(editor);
 		await userEvent.type(editor, "export const x = 2;\n");
+
+		const workspace = screen.getByTestId("workspace");
+		workspace.setAttribute("inert", "");
+		const yaml = screen.getByLabelText("Workflow YAML");
+		yaml.focus();
+		fireEvent.keyDown(yaml, { key: "s", ...modifier });
+		expect(putMock).not.toHaveBeenCalled();
+		expect(screen.getByTestId("unsaved-file-indicator")).toBeInTheDocument();
+		expect(editor).toHaveValue("export const x = 2;\n");
+
+		workspace.removeAttribute("inert");
+		editor.focus();
 		fireEvent.keyDown(window, { key: "s", ...modifier });
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));

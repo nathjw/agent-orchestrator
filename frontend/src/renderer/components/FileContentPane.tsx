@@ -351,6 +351,8 @@ export function FileContentPane({
 				|| event.altKey
 				|| event.shiftKey
 			) return;
+			// Window capture still receives keys from panels covering an inert workspace.
+			if (!selectionPane.current || selectionPane.current.closest("[inert]")) return;
 			event.preventDefault();
 			if (!saving && hasUnsavedChanges) void saveEditing();
 		};
