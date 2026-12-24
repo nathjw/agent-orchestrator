@@ -762,7 +762,7 @@ it("keeps native drafts tied to their primary batch and head and separates the f
 	expect(comparison).toHaveTextContent("Final report");
 });
 
-it("opens a failed attempt from Activity by keyboard and returns to the live retry without replay", async () => {
+it.each([false, true])("opens a failed attempt from Activity by keyboard and returns to the live retry without replay (delayed frame: %s)", async delayed => {
 	host.POST.mockClear();
 	const data = panelRun("pass");
 	const step = data.steps[3];
@@ -774,11 +774,24 @@ it("opens a failed attempt from Activity by keyboard and returns to the live ret
 	const { user, update } = reader(run);
 	const activity = await screen.findByRole("button", { name: "Activity" });
 	activity.focus();
-	await user.keyboard("{Enter}");
+	// The first frame may arrive after the user has navigated to another entry.
+	const frames: FrameRequestCallback[] = [];
+	const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => frames.push(callback));
+	try {
+		await user.keyboard("{Enter}");
+	} finally {
+		frame.mockRestore();
+	}
 	const list = screen.getByRole("region", { name: "Run activity" });
+	const paint = () => act(() => frames.forEach(callback => callback(performance.now())));
+	if (!delayed) {
+		paint();
+		expect(within(list).getByRole("button", { name: /Security.*Attempt 2/ })).toHaveFocus();
+	}
 	const row = within(list).getByRole("button", { name: /Security.*Failed/ });
-	row.focus();
+	act(() => row.focus());
 	await update({ ...run, revision: 4, events: [...run.events, run.events[0]] });
+	if (delayed) paint();
 	expect(row).toHaveFocus();
 	expect(within(list).getAllByRole("button", { name: /Security.*Failed/ })).toHaveLength(1);
 	await user.keyboard("{Enter}");

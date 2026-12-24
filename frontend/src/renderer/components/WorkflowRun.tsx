@@ -361,9 +361,12 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 		});
 	}, [live]);
 	const showActivity = () => {
+		const origin = document.activeElement;
 		pinWindow(previous => previous ?? live);
 		setHistory(true);
 		requestAnimationFrame(() => {
+			// A user may already have moved to a different attempt before paint.
+			if (document.activeElement !== origin && document.activeElement !== document.body) return;
 			const list = main.current?.querySelector<HTMLElement>(".wr-activity");
 			const target = list?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? list?.querySelector<HTMLElement>("button.wr-line");
 			target?.focus({ preventScroll: true });
