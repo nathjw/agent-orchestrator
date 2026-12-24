@@ -1766,3 +1766,73 @@ it("distinguishes a closed sibling on a direct task from a queue requiring all P
 		expect(situation({ ...run, ...delivery }).headline).toMatchObject({ tone: "blocked", title: "PR #43 closed without merging" });
 	}
 });
+
+it("keeps a same-head merge conflict ahead of consumed readiness until the conflict clears", async () => {
+	const episode = { scope: "conflict/" + url, identity: "conflict", version: 3 };
+	const conflict = { ...sendCI, name: "ao.sendConflict", effectKey: "conflict", subjects: [...subjects, episode],
+		location: { node: "$/watch/conflict/0", handler: "$/watch/conflict", occurrence: "first" } };
+	const pr = { ...failing, ci: "passing", checks: [] };
+	const signal = { name: "ready", offered: false, consumed: true, revision: 1, key: "ready", subjects };
+	const run = { ...implementationRun, pullRequests: [pr], steps: [conflict], signals: [signal], waits: ["manual_merge"],
+		selection: ["Auto Review on · Auto Merge off"], events: [] };
+	const { user, update } = reader(run);
+	await screen.findByRole("heading", { name: "Merge conflict on PR #42" });
+	expect(document.querySelector(".wr-headline")).toHaveTextContent("The lead received the conflict");
+	expect(screen.getByText("Readiness delivered to queue")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	expect(screen.getByRole("heading")).toHaveTextContent("Merge conflict on PR #42");
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Sent to lead");
+	const pending = { ...conflict, received: false, receipt: undefined, status: "pending" };
+	expect(situation({ ...run, steps: [pending] }).headline.reason).not.toContain("lead received");
+	const observed = { key: "first", event: "ao.stackConflict", pr: url, head: pr.head, state: "ready", subjects: conflict.subjects };
+	expect(situation({ ...run, steps: [], events: [{ revision: 3, observations: [observed] }] }).headline.title)
+		.toBe("Merge conflict on PR #42");
+	await update({ ...run, pullRequests: [failing] });
+	await screen.findByRole("heading", { name: "Checks failed on PR #42" });
+	await user.click(screen.getByRole("button", { name: "Merge conflict" }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Sent to lead");
+	const cleared = [...subjects, { ...episode, superseded: true }];
+	await update({ ...run, steps: [{ ...conflict, subjects: cleared }],
+		events: [{ revision: 3, observations: [{ ...observed, subjects: cleared }] }] });
+	await screen.findByRole("heading", { name: "PR #42 is ready for you to merge" });
+	expect(screen.getByText("Readiness delivered to queue")).toBeVisible();
+	for (const change of [{ superseded: true }, { subjects: [{ ...subjects[0], head: "old" }, episode] }]) {
+		expect(situation({ ...run, steps: [{ ...conflict, ...change }] }).headline.title).toContain("ready for you");
+	}
+});
+
+it("uses the blocking approval observation across merge candidates and falls back when ambiguous", () => {
+	const approved = { ...failing, ci: "passing", checks: [] };
+	const missing = { ...approved, number: 43, url: url.replace("42", "43"), head: "b".repeat(40) };
+	const event = "ao.mergeEligible";
+	const waitDetails = [approved, missing].map(pr => ({
+		location: { event, node: "$/watch/merge" }, state: "blocked", reason: "approval_required", sequence: 9,
+		key: "candidate-" + pr.number, subjects: [{ ...subjects[0], scope: "pr/" + pr.url, pr: pr.url, head: pr.head }],
+	}));
+	const observations = waitDetails.map(w => ({ event, state: "blocked", key: w.key, subjects: w.subjects,
+		pr: missing.url, head: missing.head }));
+	const current = { sequence: 9, revision: 15, observations };
+	const old = { sequence: 8, revision: 14, observations: observations.map(o => ({ ...o, pr: url, head: approved.head })) };
+	const run = { waitDetails, pullRequests: [approved, missing], waits: ["approval_required", "awaiting ao.taskCompleted"],
+		reviews: [{ id: "approved", pr: url, head: approved.head, comparison: "matching", status: "complete", verdict: "approved" }] };
+	for (const events of [[old, current], [current, old]]) {
+		const view = situation({ ...run, events });
+		expect(view.headline.title).toBe("Waiting for approval to merge PR #43");
+		expect(view.prs.filter(r => r.highlighted).map(r => r.name)).toEqual(["PR #43"]);
+		expect(view.current).toBe(view.prs[1].card);
+		const triggers = view.map.occurrences.get("$/watch/merge");
+		expect(triggers?.map(c => c.pin)).toEqual([[missing.url, missing.head], [missing.url, missing.head]]);
+	}
+	for (const events of [[], [old], [{ ...current, observations: observations.map(o => ({ ...o, head: "old" })) }],
+		[{ ...current, observations: [{ ...observations[0], key: "unrelated" }] }],
+		[{ ...current, observations: [{ ...observations[0], subjects: [{ ...subjects[0], superseded: true }] }] }],
+		[{ ...current, observations: [observations[0], old.observations[1]] }]]) {
+		const view = situation({ ...run, events });
+		expect(view.headline.title).toBe("Waiting for review approval");
+		expect(view.prs.some(r => r.highlighted)).toBe(false);
+	}
+	const partial = situation({ ...run, events: [] });
+	const history = projectRun({ ...implementationRun, ...run, events: [current] } as unknown as Run, false, partial.presentation);
+	expect(history.headline.title).toBe("Waiting for review approval");
+	expect(history.map.occurrences.get("$/watch/merge")?.map(c => c.pin)).toEqual([undefined, undefined]);
+});

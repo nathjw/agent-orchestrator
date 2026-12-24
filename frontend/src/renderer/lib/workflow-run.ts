@@ -4,7 +4,7 @@ import { confirmed, journal, mergeResult, targets } from "./workflow-activity";
 import { workflowName } from "./workflow-definitions";
 import { label, type Edge, type Kind } from "./workflow-graph";
 import {
-	changes, control, describeRun, earlier, plain, possible, reviewStatus, status, superseded, terminal, unknown, verifiedReview, waitReasons,
+	changes, control, describeRun, earlier, mergeApproval, plain, possible, reviewStatus, status, superseded, terminal, unknown, verifiedReview, waitReasons,
 } from "./workflow-status";
 export { checks, control, plain } from "./workflow-status";
 
@@ -80,7 +80,8 @@ function stepStatus(run: Run, step: Step, ended: boolean, review?: Review): Stat
 	if (action) return status("attention", action === "decide" ? "Decision needed" : "Check original request");
 	if (step.status === "checking") return ended ? unknown : status("waiting", "Checking original request");
 	if (step.status === "inspection" || step.receipt === "unknown" || step.mergeOutcome === "unknown" && !confirmed(step)) return status("unknown", "Outcome unknown");
-	if (superseded(step) || step.subjects?.some(s => s.superseded && s.pr) || review?.comparison === "superseded") return earlier;
+	if (superseded(step) || review?.comparison === "superseded" ||
+		step.subjects?.some(s => s.superseded && (s.pr || step.name === "ao.sendConflict"))) return earlier;
 	const merge = mergeResult(step);
 	if (merge) return merge;
 	if (step.received && step.name === "ao.requestCompletion") return status("done", "Requested");
@@ -97,7 +98,7 @@ function stepStatus(run: Run, step: Step, ended: boolean, review?: Review): Stat
 		if (step.report) return step.report.approved ? status("done", "Approved") :
 			status("attention", changes(step.report.requiredChanges));
 		if (step.decision) return status("done", label(step.decision.choice));
-		if (step.name === "ao.sendFeedback" || step.name === "ao.sendCI") return status("done", "Sent to lead");
+		if (step.name === "ao.sendFeedback" || step.name === "ao.sendCI" || step.name === "ao.sendConflict") return status("done", "Sent to lead");
 		if (step.name === "ao.merge") return status("done", "Request confirmed");
 		if (step.name === "ao.requestNativeReview") return status("done", "Requested");
 		return status("done", "Complete");
@@ -249,6 +250,7 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		const after = pass ? publications.get(pass) : undefined;
 		panels.set(group.id, { split, branches, join, before, after });
 	}
+	const approval = live ? live.approval : mergeApproval(run);
 	const waiting: Card[] = [];
 	const triggers: Card[] = [];
 	for (const [i, wait] of (run.waitDetails ?? []).entries()) {
@@ -258,9 +260,10 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 			const tone = wait.state === "failed" || wait.state === "unknown" || wait.state === "blocked" ? wait.state : "waiting";
 			const reason = waitReasons.get(wait.reason ?? "");
 			const subject = wait.subjects?.find(s => s.pr);
+			const isApproval = wait.reason === "approval_required" && wait.location?.event === "ao.mergeEligible";
 			triggers.push(add({ id: JSON.stringify(["trigger", node.id, wait.key || i]), node, kind: "event",
 				location: wait.location, title: nodeTitle(node), note: reason,
-				pin: subject?.pr ? [subject.pr, subject.head ?? ""] : undefined,
+				pin: isApproval ? approval?.pin : subject?.pr ? [subject.pr, subject.head ?? ""] : undefined,
 				...status(tone, tone === "blocked" ? "Condition unmet" : label(tone)) }));
 			continue;
 		}
@@ -284,7 +287,7 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 	const partial = definitions.size > 0 && (map.detached.length > 0 || nodes.size !== graph?.nodes.length ||
 		steps.some(c => c.step?.location?.node && !c.node));
 	const trails = recordedPaths(run, steps, native, panels, transitions);
-	const presentation = live ?? describeRun(run, steps, [...panels.values()], native, waiting, stale);
+	const presentation = live ?? describeRun(run, steps, [...panels.values()], native, waiting, stale, approval);
 	for (const row of presentation.prs) cards.set(row.card.id, row.card);
 	const { headline } = presentation;
 	const outcome = run.outcome ? add({ id: "outcome", title: "Run outcome", kind: "end", tone: headline.tone,

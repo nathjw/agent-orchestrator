@@ -204,7 +204,7 @@ function PRLink({ url, number, open, compact, qualify }: {
 function PullRequests({ view, open, compare, history, inspect }: {
 	view: RunView; history: Run; inspect: (id: string) => void; open?: (url: string) => void; compare: (url: string) => void;
 }) {
-	return view.prs.map(({ pr, ci, details, card, sent, reviewing, highlighted, failure, name, issue }) => {
+	return view.prs.map(({ pr, ci, details, card, sent, reviewing, highlighted, failure, name, issue, conflict }) => {
 		const rounds = history.reviews?.filter(r => r.pr === pr.url && !r.parent).length ?? 0;
 		return <div key={pr.url} className="wr-pr" data-current={highlighted}>
 			<PRLink url={pr.url} number={pr.number} compact={view.prs.length === 1}
@@ -213,6 +213,8 @@ function PullRequests({ view, open, compare, history, inspect }: {
 			<span>Checks <Badge {...ci} /></span>
 			{failure && (!highlighted || view.current !== card && !sent) && <span>{failure}</span>}
 			{sent && <span>With the lead</span>}
+			{conflict && (conflict.step ? <button type="button" onClick={() => inspect(conflict.id)}>Merge conflict</button> :
+				<span>Merge conflict</span>)}
 			{issue?.focus && <button type="button" onClick={() => inspect(issue.focus!.id)}>{issue.focus.text}</button>}
 			{!!details.length && <button type="button" aria-label={"Inspect checks on " + name} onClick={() => inspect(card.id)}>
 				Inspect {details.length} {details.length === 1 ? "check" : "checks"}

@@ -53,6 +53,7 @@ function result(card: Card) {
 	if (!confirmed(s)) return card.text;
 	if (s.name === "ao.sendFeedback") return "Sent to the lead";
 	if (s.name === "ao.sendCI") return "The lead received the failing check";
+	if (s.name === "ao.sendConflict") return "The lead received the conflict report";
 	if (s.name === "ao.submitReview") return "Publication confirmed";
 	if (s.report) return s.report.approved ? "Approved" : s.report.requiredChanges + " required change" + (s.report.requiredChanges === 1 ? "" : "s");
 	if (s.name === "task.lead") return "Brief delivered";

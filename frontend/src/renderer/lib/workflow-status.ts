@@ -243,11 +243,17 @@ function prRow(run: Run, pr: PR, steps: Card[]) {
 		status(ci.tone, "Checks · " + ci.text);
 	const card: Card = { id: JSON.stringify(["pr", pr.url, pr.head, pr.base]), title: name, kind: "event", at: pr.observed, ...state };
 	const reviews = run.reviews?.filter(r => !r.parent && r.pr === pr.url).map(r => verifiedReview(run, r)) ?? [];
+	// A conflict can clear and recur without changing the PR head. The host
+	// marks the previous conflict subject superseded independently of the PR.
+	const observedConflict = run.events?.some(e => e.observations?.some(o =>
+		o.event === "ao.stackConflict" && o.state === "ready" && o.pr === pr.url && o.head === pr.head &&
+		matches(pr, o.subjects) && !o.subjects?.some(s => s.superseded)));
+	const conflict = latest("ao.sendConflict") ?? (observedConflict ? card : undefined);
 	const merge = latest("ao.merge");
 	const feedback = notice("ao.sendFeedback", "ao.feedbackReady");
 	const sent = !!ciNotice?.step && confirmed(ciNotice.step);
 	const publications = related.filter(c => c.step?.name === "ao.submitReview" && confirmed(c.step!) && c.review?.comparison !== "superseded");
-	return { name, pr, ci, card, details, failure, reviews, merge, feedback, ciNotice, sent, publications };
+	return { name, pr, ci, card, details, failure, reviews, merge, feedback, ciNotice, sent, publications, conflict };
 }
 type Row = ReturnType<typeof prRow>;
 
@@ -260,6 +266,14 @@ function checkFailure({ name, pr, failure, ciNotice, card, sent }: Row) {
 		(failure ? what + ". " : "") + (pr.state === "open" ? "The PR remains open. " : "") +
 		(ciNotice && ["waiting", "active"].includes(ciNotice.tone) ? "AO is waiting for delivery to the lead." : "Inspect the failing checks."), card,
 		"AO hasn’t confirmed delivery of this failure to the lead.");
+}
+
+function conflictMessage({ name, conflict }: Row) {
+	if (!conflict) return;
+	const sent = conflict.step && confirmed(conflict.step);
+	return message(sent ? "active" : "waiting", "Merge conflict on " + name,
+		sent ? "The lead received the conflict report." : "AO hasn’t confirmed delivery of the conflict to the lead.",
+		conflict, "Wait for the conflict to clear before merging.");
 }
 
 function mergeProblem(row: Row) {
@@ -295,6 +309,30 @@ function reviewMessage(row: Row, native: Card[]) {
 	return undefined;
 }
 
+// Each eligible candidate gets the same approval failure. Its subjects pin
+// the candidate, while the observation identifies the PR needing approval.
+export function mergeApproval(run: Run) {
+	const open = run.pullRequests?.filter(pr => pr.state === "open") ?? [];
+	const waits = run.waitDetails?.filter(w => w.location?.event === "ao.mergeEligible" && w.state === "blocked" &&
+		w.reason === "approval_required" && !w.subjects?.some(s => s.superseded) && open.some(pr => matches(pr, w.subjects)));
+	if (!waits?.length) return;
+	const sequences = new Map(waits.map(w => [w.location?.occurrence || w.key, w.sequence]));
+	const blockers = new Set<PR | undefined>();
+	for (const event of run.events ?? []) {
+		if (!event.sequence) continue;
+		for (const o of event.observations ?? []) {
+			if (o.event !== "ao.mergeEligible" || o.state !== "blocked" || sequences.get(o.key) !== event.sequence ||
+				o.subjects?.some(s => s.superseded)) continue;
+			blockers.add(open.find(pr => pr.url === o.pr && !!o.head && pr.head === o.head));
+		}
+	}
+	// A legacy single-PR inspection can identify the only candidate without a journal.
+	if (!blockers.size && run.pullRequests?.length === 1) blockers.add(open[0]);
+	const target = blockers.size === 1 ? [...blockers][0] : undefined;
+	const pin: Card["pin"] = target?.head ? [target.url, target.head] : undefined;
+	return { target, pin };
+}
+
 function delivery(run: Run, row: Row) {
 	const { pr, name, merge, card } = row;
 	if (pr.state === "merged") {
@@ -309,10 +347,7 @@ function delivery(run: Run, row: Row) {
 	}
 	if (merge?.step?.mergeOutcome === "accepted" || merge?.step && confirmed(merge.step))
 		return message("waiting", "Waiting for merge confirmation on " + name, "The provider hasn’t confirmed a merge.", merge);
-	if (pr.state !== "open") return;
-	if (run.waitDetails?.some(w => w.location?.event === "ao.mergeEligible" && w.state === "blocked" &&
-		w.reason === "approval_required" && matches(pr, w.subjects)))
-		return message("waiting", "Waiting for approval to merge " + name, "AO needs review approval before it can merge.", card);
+	if (pr.state !== "open" || row.conflict) return;
 	const waits = run.waitDetails?.filter(w => w.reason === "manual_merge");
 	const manual = waits?.length ? waits.some(w => matches(pr, w.subjects)) : run.waits?.includes("manual_merge");
 	const automatic = run.selection?.some(s => s.startsWith("Auto Review ") && s.endsWith(" · Auto Merge on"));
@@ -369,7 +404,8 @@ function queueStatus(run: Run) {
 
 // Only the latest inspection can supply the live message and its focus.
 // The journal may have more detail, but cannot nominate current work.
-export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Card[], waiting: Card[], stale: boolean) {
+export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Card[], waiting: Card[], stale: boolean,
+	approval: ReturnType<typeof mergeApproval>) {
 	const ordered = [...steps].sort(byCard);
 	const prs = [...run.pullRequests ?? []].sort((a, b) => a.number - b.number || order(a.url, b.url)).map(pr => prRow(run, pr, ordered));
 	const open = prs.filter(row => !["closed", "merged"].includes(row.pr.state ?? ""));
@@ -410,6 +446,8 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 		const failures = open.filter(row => row.ci.tone === "failed").map(checkFailure);
 		const failure = failures.find(m => m.tone === "failed") ?? failures[0];
 		if (failure) return failure;
+		const conflict = open.map(conflictMessage).find(Boolean);
+		if (conflict) return conflict;
 		const feedback = review.find(m => m?.focus?.step?.name === "ao.sendFeedback");
 		if (feedback) return feedback;
 		if (activePanels.length) return panelMessage(run, activePanels[0]);
@@ -426,6 +464,11 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 		}
 		const result = review.find(m => m && m.tone !== "unknown");
 		if (result) return result;
+		if (approval) {
+			const blocker = open.find(row => row.pr === approval.target);
+			return message("waiting", blocker ? "Waiting for approval to merge " + blocker.name : "Waiting for review approval",
+				"AO needs review approval before it can merge.", blocker?.card ?? waiting[0]);
+		}
 		const next = deliveries.find(m => m?.tone === "blocked") ?? review.find(Boolean) ??
 			deliveries.find(m => m && m.tone !== "merged") ?? deliveries.find(Boolean);
 		if (next) return next;
@@ -447,7 +490,7 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 		].filter(Boolean);
 		if (extra.length) headline = { ...headline, reason: [headline.reason, ...extra].join(" ") };
 	}
-	const focus = headline.focus ?? (!end ? waiting[0] ?? ordered.find(c => !superseded(c.step) && !changedTarget(run, c.step!)) : undefined);
+	const focus = headline.focus ?? (!end && !approval ? waiting[0] ?? ordered.find(c => !superseded(c.step) && !changedTarget(run, c.step!)) : undefined);
 	const pins = focus?.step && targets(focus.step);
 	const summary = prs.map(row => {
 		const active = !end && !stale && !closed.has(row.pr.url);
@@ -456,7 +499,8 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 			!currentPanels.some(p => p.split.review?.id === r.id && p.join.group?.joined));
 		const highlighted = row.card === focus || focus?.review?.pr === row.pr.url || pins?.has(row.pr.url);
 		const issue = active && row.merge !== focus ? mergeProblem(row) : undefined;
-		return { ...row, highlighted, sent, reviewing, issue };
+		const conflict = active && row.conflict !== headline.focus ? row.conflict : undefined;
+		return { ...row, highlighted, sent, reviewing, issue, conflict };
 	});
-	return { prs: summary, actions, concurrent, queue, headline, focus, advice };
+	return { prs: summary, actions, concurrent, queue, headline, focus, advice, approval };
 }
