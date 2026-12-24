@@ -42,12 +42,13 @@ export function workflowCatalogueFixture(input) {
 	const { operation, definition } = input;
 	const doc = load(definition.source);
 	const publishing = operation === "publish";
+	if (operation === "validate") assert.equal(input.review, undefined);
 	const saved = {
 		...definition,
 		document: JSON.stringify(doc),
 		source: dump(doc),
 		published: publishing,
-		revision: publishing ? 1 : 0,
+		revision: definition.revision + Number(publishing || operation === "draft"),
 	};
 	if (publishing) {
 		if (doc.id === "team.implementation@1") {
@@ -64,6 +65,9 @@ export function workflowCatalogueFixture(input) {
 			const example = examples.find((d) => d.ref === doc.id);
 			assert.deepEqual(doc, JSON.parse(example.document));
 		}
+	}
+	if (publishing || operation === "draft") {
+		catalogue.definitions = catalogue.definitions.filter((d) => d.ref !== saved.ref);
 		catalogue.definitions.push(saved);
 	}
 	return { definition: saved, width: 0, maxTurns: 0, reactive: !!doc.watch };
@@ -79,38 +83,60 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 	await expect(page.getByRole("combobox", { name: "Message the agent", exact: true })).toBeVisible();
 	await shot("creation");
 	if (!baseline) {
-		await page.getByRole("button", { name: "Edit workflows" }).click();
-		const workflows = page.getByRole("dialog", { name: "Project workflows" });
-		const select = workflows.getByLabel("Definition", { exact: true });
+		const prompt = page.getByRole("combobox", { name: "Message the agent", exact: true });
+		await prompt.fill("Keep my unsent task");
+		await expect(page.getByText("Edit workflows")).toHaveCount(0);
+		await page.getByRole("button", { name: "Host settings for ASB smoke" }).click();
+		await page.getByRole("menuitem", { name: "Workflows" }).click();
+		const workflows = page.getByRole("region", { name: "Workflows", exact: true });
+		await expect(workflows.getByLabel("Workflow project")).toHaveValue("smoke-project");
+		await expect(workflows.getByRole("heading", { name: "Workflows" })).toBeVisible();
+		await shot("library");
+		const card = (id, kind) => workflows.getByRole("button").filter({ hasText: id }).filter({ hasText: kind });
+		const back = () => workflows.getByRole("button", { name: "Back to workflows" }).click();
+		const copy = () => workflows.getByRole("button", { name: "Make a copy" }).click();
 		async function publish() {
 			await workflows.getByRole("button", { name: "Validate and preview" }).click();
 			await workflows.getByRole("button", { name: "Publish", exact: true }).click();
 			await expect(workflows.getByRole("status")).toHaveText(/Published/);
 		}
 		for (const example of examples) {
-			await select.selectOption({ label: example.ref + " · example" });
-			await expect(workflows.getByLabel("Revision", { exact: true })).toHaveValue(example.ref);
+			await card(example.ref, "Example").click();
+			await expect(workflows.getByLabel("Revision", { exact: true })).toBeDisabled();
 			await workflows.getByRole("button", { name: "YAML", exact: true }).click();
 			await expect(workflows.getByLabel("Workflow YAML")).toHaveValue(example.source);
+			await copy();
+			if (example.ref === "team.review-panel@1") {
+				await workflows.getByRole("button", { name: "Save draft" }).click();
+				await expect(workflows.getByRole("status")).toHaveText("Draft saved");
+				await back();
+				await card(example.ref, "Resume draft").click();
+			}
 			await publish();
-			await expect(select.getByRole("option", { name: example.ref, exact: true })).toHaveCount(1);
+			await back();
+			await expect(card(example.ref, "Published")).toHaveCount(1);
 		}
-		await select.selectOption({ label: ref });
-		await workflows.getByRole("button", { name: "Make a copy" }).click();
+		await card(ref, "Built-in").click();
+		await copy();
 		await expect(workflows.getByLabel("Revision")).toHaveValue("team.implementation@1");
 		await workflows.getByText("While running", { exact: true }).click();
 		await workflows.getByRole("button", { name: "Replace native review with panel" }).click();
 		await expect(workflows.getByText(/ao.reviewTarget/).first()).toBeVisible();
 		await shot("editor");
 		await publish();
-		await select.selectOption({label:"team.design-first@1"});
+		await back();
+		await card("team.design-first@1", "Published").click();
 		await workflows.getByRole("button",{name:"Make a copy"}).click();
 		await workflows.locator("summary").filter({hasText:/build · call ao.implementation/}).click();
 		await workflows.getByRole("combobox",{name:"call",exact:true}).fill("team.implementation@1");
 		await publish();
 		assert.equal(catalogue.definitions.length, 8);
-		await page.keyboard.press("Escape");
+		await back();
+		await workflows.getByRole("button", { name: "Back to workspace" }).click();
 		await expect(workflows).toHaveCount(0);
+		await expect(prompt).toHaveText("Keep my unsent task");
+		await prompt.fill("");
+		assert.equal(launches.length, 0);
 		const picker = page.getByRole("button", { name: "Task type", exact: true });
 		await expect(picker).toBeVisible();
 		await picker.focus();

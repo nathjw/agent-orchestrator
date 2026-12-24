@@ -173,13 +173,14 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 
 it.each([
 	["Host settings", "hostSettings"],
+	["Workflows", "workflows"],
 	["Archive", "archive"],
 ])("opens %s for the menu's host instead of the selected host", async (label, panel) => {
 	const props = setup();
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
 	const menu = await screen.findByRole("menu");
 	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-		"New project", "Host settings", "Manage memories", "Archive",
+		"New project", "Host settings", "Manage memories", "Workflows", "Archive",
 	]);
 	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
 	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");

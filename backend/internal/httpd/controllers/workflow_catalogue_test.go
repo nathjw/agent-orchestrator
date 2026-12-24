@@ -160,6 +160,10 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	account := domain.WorkflowPublisher{ID: 1, Login: "operator"}
 	calls := 0
 	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return account, nil })
+	library, err := db.EditWorkflow(ctx, "demo", "validate", "", design)
+	if err != nil || len(library.Issues) != 0 || len(library.PanelRoles) != 4 || library.WorkflowPublisher != nil || calls != 0 {
+		t.Fatalf("library validation should describe the panel without a launch roster or publisher: %+v, %v", library, err)
+	}
 	launch, err := db.ResolveWorkflow(ctx, "demo", selection)
 	if err != nil {
 		t.Fatal(err)

@@ -31,11 +31,12 @@ vi.mock("../../renderer/lib/host-clients", () => {
 	return { clientForHost: client, clientForSessionHost: client };
 });
 vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ loadProjectAgentDefaults: async () => ({ workerAgent: "codex", orchestratorAgent: "codex" }), useEnsureAgentReadiness: () => true, useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
-vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({ useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }), remoteWorkspaceQueryKey: (host: string) => ["workspaces", host] }));
+vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({ useRemoteWorkspaces: () => ({ data: [{id:"project",hostId:"host",name:"Project"}], loadedProjectHostIds:["host"], failedHostIds: [] }), remoteWorkspaceQueryKey: (host: string) => ["workspaces", host] }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
 vi.mock("./Sidebar", () => ({ ThinSidebar: ({ onPanel }: { onPanel: (panel: ThinPanel, host: string) => void }) => <>
+	<button onClick={() => onPanel("workflows", "host")}>Workflows</button>
 	<button onClick={() => onPanel("archive", "host")}>Archive</button>
 	<button onClick={() => onPanel("hostSettings", "host")}>Host settings</button>
 </> }));
@@ -65,7 +66,7 @@ beforeEach(() => {
 		defaults: settings,
 		queue: { projectId: "project", running: false, revision: 1 },
 		lanes: [{ id: "lane", projectId: "project", name: "Main", maxConcurrency: 2, position: 1024 }], items: [],
-	} : path === "/api/v1/settings" ? { defaultSessionMode: "chat", promptGuidanceDefaults: {} } : { projects: [] } }));
+	} : path.endsWith("/workflows") ? { definitions: [], examples: [] } : path === "/api/v1/settings" ? { defaultSessionMode: "chat", promptGuidanceDefaults: {} } : { projects: [] } }));
 });
 afterEach(() => {
 	cleanup(); mocks.history.destroy(); vi.restoreAllMocks(); localStorage.clear();
@@ -234,7 +235,7 @@ it("saves edits before switching pages in the same host dialog", async () => {
 	expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it.each(["Archive", "Host settings"])("dismisses covering host %s before the queue draft and attachments", async (panel) => {
+it.each(["Archive", "Host settings", "Workflows"])("dismisses covering host %s before the queue draft and attachments", async (panel) => {
 	const clear = vi.spyOn(useWorkQueueDraftStore.getState(), "clearDraft");
 	const purge = vi.spyOn(attachmentHooks, "purgeFileAttachments");
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });

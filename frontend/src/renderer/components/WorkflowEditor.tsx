@@ -7,11 +7,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger, DialogDescription } from "./ui/dialog";
+import { Button } from "./ui/button";
+import { Copy } from "./app-icons";
+import {
+	draftKey, newWorkflow, rememberDraft, workflowName,
+	type Catalogue, type Definition, type WorkflowDocument,
+} from "../lib/workflow-definitions";
 
 type Schema = components["schemas"];
-type Catalogue = Schema["ControllersWorkflowCatalogue"];
-type Definition = Schema["WorkflowDefinition"];
 type Fields = { [key: string]: Value };
 type Value = string | number | boolean | Fields | Value[];
 type Options = {
@@ -29,7 +32,7 @@ type Options = {
 	inputs: Record<string, Fields>;
 	expected?: Fields;
 };
-const input = "rounded border border-border bg-background px-2 py-1 min-w-0";
+const input = "max-w-full rounded border border-border bg-background px-2 py-1 min-w-0";
 const button = "rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50";
 const templates: Record<string, Value> = {
 	Agent: {
@@ -178,8 +181,8 @@ function Field({
 					};
 					const row = <Field name={String(i + 1)} value={v} options={scope} change={update} />;
 					return (
-						<div className="flex items-start gap-1 rounded border border-border p-2" key={i}>
-							<div className="min-w-0 flex-1">
+						<div className="flex flex-wrap items-start rounded border border-border p-2 [&>button]:size-6 [&>button]:rounded [&>button:hover]:bg-muted [&>button:disabled]:opacity-40" key={i}>
+							<div className="min-w-0 flex-[1_1_12rem]">
 								{op && isRecord(v) ? (
 									<details
 										open={
@@ -427,7 +430,7 @@ function Field({
 	)
 		return (
 			<textarea
-				className={input + " w-full"}
+				className={input + " w-full min-h-24"}
 				aria-label={name}
 				value={value}
 				onChange={(e) => change(e.target.value)}
@@ -532,63 +535,74 @@ export function WorkflowEditor({
 	hostId,
 	projectId,
 	catalogue,
-	selected,
-	review,
+	document: opened,
 }: {
 	hostId: string;
 	projectId: string;
 	catalogue: Catalogue;
-	selected?: string;
-	review?: Schema["WorkflowReviewerSelection"];
+	document: WorkflowDocument;
 }) {
 	const cache = useQueryClient();
-	const draftsKey = ["workflow-local-drafts", hostId, projectId];
-	const [local, setLocal] = useState(() => cache.getQueryData<Definition[]>(draftsKey) ?? []);
-	const all = [...catalogue.definitions, ...catalogue.examples, ...local];
-	const initial = local[0] ?? all.find((d) => d.ref === selected) ?? all[0];
-	const [base, setBase] = useState(initial.ref);
-	const [example, setExample] = useState(catalogue.examples.includes(initial));
-	const [draft, setDraft] = useState<Definition>(initial);
-	const index = local.includes(draft)
-		? all.indexOf(draft)
-		: all.findIndex((d) => d.ref === base && catalogue.examples.includes(d) === example);
+	const draftsKey = draftKey(hostId, projectId);
+	const initial = opened.definition;
+	const [localId, setLocalId] = useState(() => opened.localId ?? crypto.randomUUID());
+	const [base, setBase] = useState(opened.base ?? (opened.example ? undefined : initial.ref));
+	const [example, setExample] = useState(!!opened.example);
+	const [draft, setDraft] = useState(initial);
+	const readOnly = draft.published || example;
+	const revisionInput = useRef<HTMLInputElement>(null);
+	const result = useRef<HTMLParagraphElement>(null);
+	const validation = useRef<HTMLElement>(null);
+	const [dirty, setDirty] = useState(!!opened.localId);
+	const mounted = useRef(false);
+	useLayoutEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
+	}, []);
 	const [doc, setDoc] = useState(() => parse(initial.document ?? initial.source));
 	const [preview, setPreview] = useState<Schema["WorkflowPreview"]>();
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
+	useLayoutEffect(() => {
+		if (busy) return;
+		if (message) result.current?.focus();
+		else if (preview) validation.current?.focus();
+	}, [busy, message, preview]);
 	const [roleName, setRoleName] = useState("");
 	const [panel, setPanel] = useState(() => String(panelCall(parse(catalogue.replacement))?.call ?? ""));
-	const [yaml, setYaml] = useState(!parse(initial.document ?? initial.source));
-	const remember = (next?: Definition, retain = false) => {
-		const others = local.filter((d) => retain || d !== draft);
-		const list = next ? [next, ...others] : others;
-		cache.setQueryData(draftsKey, list);
-		setLocal(list);
-	};
-	const update = (
-		d: Definition,
-		next = parse(d.document ?? d.source),
-		mode: "load" | "edit" | "new" = "edit",
-	) => {
-		if (mode !== "load" && !d.published) remember(d, mode === "new");
+	const [yaml, setYaml] = useState(() => opened.yaml || !doc);
+	const update = (d: Definition, next = parse(d.document ?? d.source), raw = yaml) => {
+		if (readOnly) return;
+		rememberDraft(cache, draftsKey, { definition: d, localId, base, yaml: raw });
+		setDirty(true);
 		setDoc(next);
 		setDraft(d);
 		setPreview(undefined);
 		setMessage("");
+	};
+	const copy = () => {
+		const local = cache.getQueryData<WorkflowDocument[]>(draftsKey) ?? [];
+		const next = newWorkflow([
+			...catalogue.definitions.map((d) => d.ref), ...local.map((item) => item.definition.ref),
+		], draft);
+		rememberDraft(cache, draftsKey, next);
+		setLocalId(next.localId);
+		requestAnimationFrame(() => revisionInput.current?.focus());
+		setDirty(true);
+		setBase(next.base);
+		setExample(false);
+		setDraft(next.definition);
+		setDoc(parse(next.definition.source));
+		setYaml(false);
+		setMessage("");
+		setPreview(undefined);
 	};
 	const edit = (next: Fields) => {
 		const ref = String(next.id ?? "");
 		const revision = ref === draft.ref ? draft.revision : 0;
 		update({ ...draft, ref, revision, source: JSON.stringify(next), document: undefined }, next);
 	};
-	const load = (i: number) => {
-		const d = all[i];
-		setExample(catalogue.examples.includes(d));
-		setBase(d.ref);
-		update(d, undefined, "load");
-		setYaml(!parse(d.document ?? d.source));
-	};
-	const original = all.find((d) => d.ref === base);
+	const original = catalogue.definitions.find((d) => d.ref === base);
 	const defaults = parse(original?.document ?? original?.source ?? "");
 	const activeRoles = new Set<string>();
 	function collect(v: Value) {
@@ -599,7 +613,7 @@ export function WorkflowEditor({
 		}
 	}
 	if (doc) collect(doc);
-	const submit = async (operation: "preview" | "draft" | "publish" | "parse") => {
+	const submit = async (operation: "validate" | "draft" | "publish" | "parse") => {
 		setBusy(true);
 		try {
 			const { data, error } = await clientForSessionHost(hostId).POST(
@@ -608,7 +622,6 @@ export function WorkflowEditor({
 					params: { path: { projectId } },
 					body: {
 						operation,
-						review,
 						base: catalogue.definitions.some((d) => d.ref === base) ? base : undefined,
 						definition: { ...draft, document: undefined },
 					},
@@ -618,21 +631,22 @@ export function WorkflowEditor({
 			const saved = data.definition;
 			const savedDoc = parse(saved.document ?? saved.source);
 			if (operation === "draft" || operation === "publish") {
-				remember();
+				// A later edit after leaving and reopening must survive a late save.
+				cache.setQueryData<WorkflowDocument[]>(draftsKey, (current) =>
+					current?.filter((item) => item.localId !== localId || item.definition.source !== draft.source ||
+						JSON.stringify(item.definition.presets) !== JSON.stringify(draft.presets)),
+				);
+				setDirty(false);
 				setBase(saved.ref);
-				setExample(false);
-			}
-			update(saved, savedDoc, operation === "preview" || operation === "parse" ? "edit" : "load");
-			if (operation === "parse") {
-				setYaml(false);
-				return;
-			}
-			if (operation === "preview") {
-				setPreview(data);
-				setYaml(false);
-			} else {
+				setDoc(savedDoc);
+				setDraft(saved);
+				setPreview(undefined);
 				setMessage(operation === "draft" ? "Draft saved" : "Published. Select the revision to use it.");
 				await cache.invalidateQueries({ queryKey: ["workflow-catalogue", hostId, projectId] });
+			} else if (mounted.current) {
+				if (!readOnly) update(saved, savedDoc, false);
+				setYaml(false);
+				if (operation === "validate") setPreview(data);
 			}
 		} catch (e) {
 			setMessage(e instanceof Error ? e.message : String(e));
@@ -678,104 +692,37 @@ export function WorkflowEditor({
 	if (isRecord(doc?.inputs))
 		for (const [k, v] of Object.entries(doc.inputs)) options.ports["$in." + k] = String(v);
 	return (
-		<Dialog>
-			<DialogTrigger asChild>
-				<button className="text-primary" type="button">
-					Edit workflows
-				</button>
-			</DialogTrigger>
-			<DialogContent className="max-w-3xl max-h-[90vh] text-sm" onKeyDown={(e) => e.stopPropagation()}>
-				<DialogTitle>Project workflows</DialogTitle>
-				<DialogDescription>
-					Copy Implementation, then open While running to replace its reviewer. Publishing starts no work.
-				</DialogDescription>
-				<fieldset disabled={busy} className="flex flex-wrap gap-2">
-					<select
-						className={input}
-						aria-label="Definition"
-						value={String(index)}
-						onChange={(e) => load(Number(e.target.value))}
-					>
-						{index === -1 && (
-							<option value="-1" disabled>
-								New draft
-							</option>
-						)}
-						{all.map((d, i) => (
-							<option key={i} value={i}>
-								{d.ref}{" "}
-								{local.includes(d)
-									? "· unsaved"
-									: catalogue.examples.includes(d)
-										? "· example"
-										: d.published
-											? ""
-											: "· draft"}
-							</option>
-						))}
-					</select>
-					<button
-						type="button"
-						className={button}
-						disabled={!doc}
-						onClick={() => {
-							if (doc) {
-								const id = draft.ref.startsWith("ao.")
-									? draft.ref.replace(/^ao\./, "team.")
-									: draft.ref.replace(/@(\d+)$/, (_, n) => "@" + (Number(n) + 1));
-								update(
-									{
-										...draft,
-										ref: id,
-										published: false,
-										revision: 0,
-										source: JSON.stringify({ ...doc, id }),
-										document: undefined,
-									},
-									undefined,
-									"new",
-								);
-							}
-						}}
-					>
-						Make a copy
-					</button>
-					<button
-						type="button"
-						className={button}
-						onClick={() => {
-							setExample(false);
-							setBase("");
-							update(
-								{
-									ref: "team.new@1",
-									revision: 0,
-									published: false,
-									source: JSON.stringify({
-										apiVersion: "ao/v1",
-										id: "team.new@1",
-										inputs: { prompt: "Text", files: "Artifact[]" },
-										outputs: {},
-										steps: [],
-									}),
-								},
-								undefined,
-								"new",
-							);
-							setYaml(false);
-						}}
-					>
-						New
-					</button>
-					<button
-						type="button"
-						className={button}
-						onClick={() => (yaml && !doc ? submit("parse") : setYaml(!yaml))}
-					>
-						{yaml ? "Rows" : "YAML"}
-					</button>
-				</fieldset>
-				<div className="min-h-0 overflow-auto space-y-3 pr-2">
+		<section aria-label="Workflow editor" className="flex min-h-0 flex-1 flex-col text-sm [overflow-wrap:anywhere]">
+			<header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+				<div className="mr-auto min-w-0">
+					<h2 className="font-semibold">{workflowName(draft.ref)}</h2>
+					<p className="text-xs text-muted-foreground">
+						{draft.ref} · {example ? "Example" : draft.published ? "Published" : dirty ? "Unsaved" : "Draft"}
+						{readOnly && " · Read-only"}
+					</p>
+				</div>
+				<Button size="sm" variant="outline" disabled={busy || (!doc && readOnly)}
+					onClick={() => yaml && !doc ? submit("parse") : setYaml(!yaml)}>
+					{yaml ? "Rows" : "YAML"}
+				</Button>
+				{readOnly ? (
+					<Button size="sm" disabled={busy || !doc} onClick={copy}><Copy />Make a copy</Button>
+				) : (
+					<Button size="sm" variant="outline" disabled={busy} onClick={() => submit("draft")}>Save draft</Button>
+				)}
+				<Button size="sm" variant="outline" disabled={busy} onClick={() => submit("validate")}>
+					Validate and preview
+				</Button>
+				{!readOnly && (
+					<Button size="sm" disabled={busy || !preview} onClick={() => submit("publish")}>Publish</Button>
+				)}
+			</header>
+			<div className="min-h-0 overflow-auto p-4">
+				<div className="mx-auto max-w-5xl space-y-3">
+					{message && <p ref={result} tabIndex={-1} role="status" className="rounded-md bg-muted p-2">{message}</p>}
+					{yaml && !readOnly && (
+						<p className="text-muted-foreground">Validation normalises YAML and removes comments.</p>
+					)}
 					{base === "ao.implementation@1" && (
 						<p className="text-muted-foreground">
 							For a panel, publish the review-panel and specification examples first. Copy this workflow and
@@ -783,11 +730,11 @@ export function WorkflowEditor({
 							and bind plan to $design.spec.
 						</p>
 					)}
-					<fieldset className="space-y-3" disabled={busy || draft.published}>
+					<fieldset className="min-w-0 space-y-3 data-[readonly=true]:[&_button]:hidden data-[readonly=true]:[&_select]:hidden" data-readonly={readOnly} disabled={busy || readOnly}>
 						{yaml || !doc ? (
 							<textarea
 								aria-label="Workflow YAML"
-								className={input + " w-full h-80 font-mono"}
+								className={input + " w-full min-h-80 h-[55vh] font-mono"}
 								value={draft.source}
 								onChange={(e) => update({ ...draft, source: e.target.value, document: undefined }, undefined)}
 							/>
@@ -797,6 +744,7 @@ export function WorkflowEditor({
 									Revision{" "}
 									<input
 										className={input}
+										ref={revisionInput}
 										value={draft.ref}
 										onChange={(e) => edit({ ...doc, id: e.target.value })}
 									/>
@@ -1000,7 +948,7 @@ export function WorkflowEditor({
 						</p>
 					))}
 					{preview && (
-						<section className="space-y-1 break-words border-t border-border pt-2">
+						<section ref={validation} tabIndex={-1} className="space-y-1 break-words border-t border-border p-2">
 							<h3>Preview · {preview.definition.taskType ?? "Callable only"}</h3>
 							<p>Changed fields · {preview.changes?.join(", ") || "None"}</p>
 							{preview.changes?.map((k) => (
@@ -1031,7 +979,7 @@ export function WorkflowEditor({
 								</p>
 							)}
 							{preview.workflowPublisher && <p>GitHub publisher · @{preview.workflowPublisher.login} · COMMENT review</p>}
-							{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}</p>}
+							{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}. Check the roster and GitHub account when selecting this workflow for a task.</p>}
 							{preview.actions?.includes("ao.submitReview") && (
 								<p>
 									Agents share the checkout and have separate conversations. AO publishes one combined comment review through the approved GitHub account. Each pass can start{" "}
@@ -1074,34 +1022,8 @@ export function WorkflowEditor({
 						</section>
 					)}
 				</div>
-				{message && (
-					<p role="status" className="break-words">
-						{message}
-					</p>
-				)}
-				<div className="flex gap-2 justify-end">
-					<button
-						className={button}
-						type="button"
-						disabled={busy || draft.published}
-						onClick={() => submit("draft")}
-					>
-						Save draft
-					</button>
-					<button className={button} type="button" disabled={busy} onClick={() => submit("preview")}>
-						Validate and preview
-					</button>
-					<button
-						className={button}
-						type="button"
-						disabled={busy || draft.published || !preview}
-						onClick={() => submit("publish")}
-					>
-						Publish
-					</button>
-				</div>
-			</DialogContent>
-		</Dialog>
+			</div>
+		</section>
 	);
 }
 

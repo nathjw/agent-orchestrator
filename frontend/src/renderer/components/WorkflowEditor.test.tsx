@@ -13,20 +13,20 @@ afterEach(() => {
 
 async function openDraft() {
 	const definitions = ["team.a@1", "team.b@1"].map((ref) => {
-		const source = JSON.stringify({ apiVersion: "ao/v1", id: ref, inputs: {}, outputs: {}, steps: [] });
+		const source = JSON.stringify({ apiVersion: "ao/v1", id: ref, inputs: { prompt: "Text", files: "Artifact[]" }, outputs: {}, steps: [] });
 		return { ref, source, document: source, revision: 1, published: false };
 	});
 	const user = userEvent.setup();
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor
+				document={{ definition: definitions[0] }}
 				hostId="h"
 				projectId="p"
 				catalogue={{ definitions, contracts: [], examples: [], presets: [], replacement: "{}" }}
 			/>
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
 	return user;
 }
 
@@ -59,7 +59,6 @@ it("continues editing the reference returned by a direct YAML save without previ
 
 it("builds a local reader in rows and sends the selected contract in the workflow source", async () => {
 	const user = await openDraft();
-	await user.click(screen.getByRole("button", { name: "New" }));
 	await user.click(screen.getByText("Custom fresh roles"));
 	fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "architect" } });
 	await user.click(screen.getByRole("button", { name: "Add fresh role" }));
@@ -86,16 +85,13 @@ it("builds a local reader in rows and sends the selected contract in the workflo
 	expect(screen.getByRole("button", { name: "Publish" })).toHaveProperty("disabled", true);
 });
 
-it("keeps invalid YAML across navigation and returns to rows to fix an invalid gate binding", async () => {
+it("keeps invalid YAML after a parse error and returns to rows to fix an invalid gate binding", async () => {
 	const user = await openDraft();
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [" } });
 	host.POST.mockRejectedValueOnce(new Error("bad syntax"));
 	await user.click(screen.getByRole("button", { name: "Rows" }));
 	await screen.findByText("bad syntax");
-	const select = screen.getByLabelText("Definition");
-	await user.selectOptions(select, "1");
-	await user.selectOptions(select, "2");
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue("steps: [");
 	const source = "id: team.a@1\nsteps: []";
 	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: source } });
@@ -155,13 +151,13 @@ it("switches typed call versions without losing a valid mapping, then previews t
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor
+				document={{ definition: d }}
 				hostId="h"
 				projectId="p"
 				catalogue={{ definitions: [d, ...defs], contracts: [], examples: [], presets: [], replacement: "{}" }}
 			/>
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
 	fireEvent.change(screen.getByLabelText("call"), { target: { value: defs[1].ref } });
 	expect(screen.getByLabelText("Bind files").querySelector('option[value="$analysis"]')).toBeTruthy();
 	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$design.plan"]')).toBeTruthy();
@@ -202,13 +198,13 @@ it("copies Implementation and replaces only its review handler with the selected
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor
+				document={{ definition: definitions[0] }}
 				hostId="h"
 				projectId="p"
 				catalogue={{ definitions, contracts: [], examples: [], presets: [], replacement }}
 			/>
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
 	await user.click(screen.getByRole("button", { name: "Make a copy" }));
 	await user.click(screen.getByText("While running"));
 	await user.selectOptions(screen.getByLabelText("Review workflow"), panel.id);
@@ -223,16 +219,15 @@ it("copies Implementation and replaces only its review handler with the selected
 	expect(host.POST).not.toHaveBeenCalled();
 	host.POST.mockResolvedValueOnce({ data: {
 		definition: { ref: "team.implementation@1", source, document: source, revision: 0 },
-		workflowPublisher: { id: 1, login: "operator" },
 		actions: ["ao.submitReview"], panelRoles: roster, maxTurns: 1, width: 5,
 	} });
 	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
-	expect(await screen.findByText(/GitHub publisher · @operator/)).toBeInTheDocument();
-	expect(screen.getByText(/Required reviewers in order/)).toHaveTextContent(roster.join(" → "));
+	expect(host.POST.mock.calls[0][1].body.operation).toBe("validate");
+	expect(host.POST.mock.calls[0][1].body).not.toHaveProperty("review");
+	expect(await screen.findByText(/Required reviewers in order/)).toHaveTextContent(roster.join(" → "));
 });
 
-it("binds a differently named record to an ordinary reviewer input by shape", async () => {
-	const user = userEvent.setup();
+it("binds a differently named record to an ordinary reviewer input by shape", () => {
 	const doc = {
 		id: "team.check@1",
 		types: { Comparison: { head: "Text", base: "Text", repository: "Text", url: "Text" } },
@@ -242,7 +237,7 @@ it("binds a differently named record to an ordinary reviewer input by shape", as
 	const d = { ref: doc.id, revision: 1, published: false, source: JSON.stringify(doc) };
 	render(
 		<QueryClientProvider client={new QueryClient()}>
-			<WorkflowEditor hostId="h" projectId="p" catalogue={{
+			<WorkflowEditor document={{ definition: d }} hostId="h" projectId="p" catalogue={{
 				definitions: [d],
 				contracts: [{ name: "general-reviewer", kind: "agent", inputs: { pr: "PullRequest" }, result: "ReviewResult" }],
 				records: { PullRequest: { url: "Text", repository: "Text", head: "Text", base: "Text" } },
@@ -250,7 +245,6 @@ it("binds a differently named record to an ordinary reviewer input by shape", as
 			}} />
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
 	expect(screen.getByLabelText("Bind pr").querySelector('option[value="$in.pr"]')).toBeTruthy();
 });
 
@@ -273,11 +267,10 @@ it.each(["preset", "inline"])("saves the chosen model and its effort for the %s 
 	const user = userEvent.setup();
 	render(
 		<QueryClientProvider client={client}>
-			<WorkflowEditor hostId="h" projectId="p"
+			<WorkflowEditor document={{ definition: definitions[0] }} hostId="h" projectId="p"
 				catalogue={{ definitions, contracts: [], examples: [], presets, replacement: "{}" }} />
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: "Edit workflows" }));
 	await user.click(screen.getByText(kind === "preset" ? "Task agent presets" : "Custom fresh roles"));
 	if (kind === "preset") await user.click(screen.getByText("writer · previous"));
 	await user.click(screen.getByRole("button", { name: "Model" }));

@@ -71,7 +71,7 @@ it("previews inherited direct settings and the saved queue roster independently 
 	const ref = "team.implementation@2";
 	api.get.mockResolvedValue({ data: {
 		types: [{ type: "implementation", workflowRefs: [ref] }],
-		definitions: [{ ref, source: "{}", published: true, revision: 1 }],
+		definitions: [{ ref, taskType: "implementation", source: "{}", published: true, revision: 1 }],
 		contracts: [], examples: [], presets: [], replacement: "{}",
 	} });
 	api.post.mockResolvedValue({ data: { panelRoles: ["primary", "support"], maxTurns: 2, width: 2 } });
@@ -100,7 +100,7 @@ it.each(["direct", "queued"])("keeps the %s publisher stable across a changed pr
  const user = userEvent.setup();
  api.get.mockResolvedValue({data:{
   types:[{type:"implementation",workflowRefs:[ref]}],
-  definitions:[{ref,published:true,source:"{}",revision:1}],
+  definitions:[{ref,taskType:"implementation",published:true,source:"{}",revision:1}],
   contracts:[],examples:[],presets:[],replacement:"{}",
  }});
  const first = {id:1,login:"first"};
@@ -124,4 +124,56 @@ it.each(["direct", "queued"])("keeps the %s publisher stable across a changed pr
  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(first));
  await user.click(screen.getByRole("button",{name:/Use @second/}));
  expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(second));
+});
+
+it.each([true, false])("offers only eligible project revisions and keeps a missing one visible (compact %s)", async compact => {
+	const user = userEvent.setup();
+	const onChange = vi.fn();
+	const value = { workflowRef: "team.missing@3", workflowPublisher: { id: 1, login: "first" } };
+	api.get.mockResolvedValue({ data: {
+		types: [{ type: "implementation", workflowRefs: ["ao.implementation@1"] }, { type: "planning" }],
+		examples: [{ ref: "team.example@1" }],
+		definitions: [
+			{ ref: "ao.implementation@1", published: true, taskType: "implementation" },
+			{ ref: "team.build@2", published: true, taskType: "implementation" },
+			{ ref: "team.panel@1", published: true },
+			{ ref: "team.plan@1", published: true, taskType: "planning" },
+			{ ref: "team.draft@1", published: false, taskType: "implementation" },
+		],
+	} });
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="h" projectId="p" compact={compact} value={value} onChange={onChange} />
+	</QueryClientProvider>);
+	expect(await screen.findByRole("alert")).toHaveTextContent("team.missing@3");
+	expect(screen.queryByText("Edit workflows")).toBeNull();
+	expect(screen.queryByLabelText("Workflow YAML")).toBeNull();
+	const picker = screen.getByRole(compact ? "button" : "combobox", { name: "Workflow" });
+	if (compact) await user.click(picker);
+	const options = screen.getAllByRole(compact ? "menuitem" : "option").filter(el => compact || el.parentElement === picker);
+	expect(options.map(el => el.textContent)).toEqual(["Default", "Implementation · ao.implementation@1", "Build · team.build@2", "Missing · team.missing@3 · unavailable"]);
+	if (compact) {
+		expect(options[3]).toHaveAttribute("aria-disabled", "true");
+		await user.click(options[2]);
+	} else {
+		expect(options[3]).toBeDisabled();
+		await user.selectOptions(picker, "team.build@2");
+	}
+	expect(onChange).toHaveBeenCalledWith({ workflowRef: "team.build@2", workflowPublisher: undefined });
+	expect(api.post).not.toHaveBeenCalled();
+});
+
+it("keeps a saved Planning revision visible on a host without a catalogue and allows an explicit reset", async () => {
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }] } });
+	const onChange = vi.fn();
+	const value = { taskType: "planning" as const, workflowRef: "team.plan@7", requestedOutput: "plan" as const };
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="old" projectId="p" value={value} onChange={onChange} />
+	</QueryClientProvider>);
+	expect(await screen.findByRole("alert")).toHaveTextContent("team.plan@7");
+	const picker = screen.getByRole("combobox", { name: "Workflow" });
+	expect(picker).toHaveValue("team.plan@7");
+	expect(screen.getByRole("option", { name: /team.plan@7/ })).toBeDisabled();
+	expect(onChange).not.toHaveBeenCalled();
+	await userEvent.setup().selectOptions(picker, "");
+	expect(onChange).toHaveBeenCalledWith({ ...value, workflowRef: undefined, workflowPublisher: undefined });
 });

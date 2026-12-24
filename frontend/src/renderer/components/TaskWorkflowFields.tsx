@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
-import { WorkflowEditor } from "./WorkflowEditor";
+import { workflowName } from "../lib/workflow-definitions";
 import {
 	useCatalogue,
 	taskTypeLabels,
@@ -33,7 +33,7 @@ function WorkflowSelect<T extends string>({
 	return (
 		<div
 			className={
-				compact ? "flex min-w-0 items-center gap-1 text-xs text-muted-foreground" : "flex items-center gap-2"
+				compact ? "flex min-w-0 items-center gap-1 text-xs text-muted-foreground" : "flex min-w-0 items-center gap-2"
 			}
 		>
 			<span>{label}</span>
@@ -50,7 +50,7 @@ function WorkflowSelect<T extends string>({
 			) : (
 				<select
 					aria-label={label}
-					className="rounded-md border border-border bg-background px-2 py-1"
+					className="min-w-0 rounded-md border border-border bg-background px-2 py-1"
 					value={value}
 					disabled={disabled}
 					onChange={(event) => onChange(event.target.value as T)}
@@ -64,6 +64,12 @@ function WorkflowSelect<T extends string>({
 			)}
 		</div>
 	);
+}
+
+function selectedFallback(value: WorkflowDraft, refs: string[]) {
+	return (!value.taskType || value.taskType === "implementation") &&
+		(!value.workflowRef || value.workflowRef === "ao.implementation@1") &&
+		refs.includes("ao.implementation@1");
 }
 
 export function TaskWorkflowFields({
@@ -90,7 +96,10 @@ export function TaskWorkflowFields({
 	const types = useTaskTypes(hostId, true, projectId);
 	const catalogue = useCatalogue(hostId, projectId);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
-	const definition = catalogue.data?.definitions.find((d) => d.published && d.ref === value.workflowRef);
+	const definition = catalogue.data?.definitions.find(
+		(d) => d.published && d.ref === value.workflowRef && refs.includes(d.ref),
+	);
+	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
 	const check = useQuery({
 		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review],
 		enabled: !!hostId && !!projectId && !!definition,
@@ -119,8 +128,8 @@ export function TaskWorkflowFields({
 			disabled={disabled}
 			className={
 				compact
-					? "flex min-w-0 w-full flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"
-					: "flex w-full flex-wrap items-start gap-3 text-sm"
+					? "workflow-selection flex min-w-0 w-full flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"
+					: "workflow-selection flex min-w-0 w-full flex-wrap items-start gap-3 text-sm"
 			}
 		>
 			<WorkflowSelect
@@ -137,18 +146,18 @@ export function TaskWorkflowFields({
 						(!types.data?.some((option) => option.type === type) || (type === "pr_review" && !allowReview)),
 				}))}
 			/>
-			{!types.isPending && (!supported || types.isError) && (
+			{!types.isPending && !(projectId && catalogue.isPending) && (!supported || types.isError) && (
 				<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
 					{types.error?.message ??
 						(value.workflowRef
-							? "This host does not support the selected workflow revision."
-							: "PR Review is temporarily unavailable.")}
+							? `This host does not support ${value.workflowRef} for ${taskTypeLabels[selected]}. Choose another revision or Default.`
+							: `${taskTypeLabels[selected]} is temporarily unavailable.`)}
 				</p>
 			)}
 			{!allowReview && (!compact || types.data?.some((option) => option.type === "pr_review")) && (
 				<p className="text-xs text-muted-foreground">Choose a project to create a PR Review task.</p>
 			)}
-			{catalogue.data && hostId && projectId && selected !== "pr_review" && (
+			{(catalogue.data || (value.workflowRef && !fallback)) && selected !== "pr_review" && (
 				<>
 					<WorkflowSelect
 						label="Workflow"
@@ -161,19 +170,11 @@ export function TaskWorkflowFields({
 							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map(
 								(ref) => ({
 									value: ref,
-									label: ref,
+									label: workflowName(ref) + " · " + ref + (refs.includes(ref) ? "" : " · unavailable"),
 									disabled: !refs.includes(ref),
 								}),
 							),
 						]}
-					/>
-					<WorkflowEditor
-						key={JSON.stringify([hostId, projectId])}
-						hostId={hostId}
-						projectId={projectId}
-						catalogue={catalogue.data}
-						selected={value.workflowRef}
-						review={review}
 					/>
 					{!!check.data?.panelRoles?.length && review?.autoReview !== false && (
 						<div className="flex w-full flex-wrap items-center gap-2">
@@ -226,25 +227,21 @@ export function TaskWorkflowFields({
 					)}
 				</>
 			)}
-			{!catalogue.data &&
-				selected === "implementation" &&
-				(value.workflowRef ||
-					types.data?.some(
-						(option) => option.type === selected && option.workflowRefs?.includes("ao.implementation@1"),
-					)) && (
-					<label className="flex items-center gap-2">
-						<input
-							type="checkbox"
-							className="accent-primary"
-							disabled={!!value.workflowRef && value.workflowRef !== "ao.implementation@1"}
-							checked={!!value.workflowRef}
-							onChange={(event) =>
-								onChange({ workflowRef: event.target.checked ? "ao.implementation@1" : undefined })
-							}
-						/>
-						Use workflow engine (preview)
-					</label>
-				)}
+			{fallback && (
+				<label className="flex items-center gap-2">
+					<input
+						type="checkbox"
+						className="accent-primary"
+						checked={!!value.workflowRef}
+						onChange={(event) => onChange({
+							...value,
+							workflowRef: event.target.checked ? "ao.implementation@1" : undefined,
+							workflowPublisher: undefined,
+						})}
+					/>
+					Use workflow engine (preview)
+				</label>
+			)}
 			{selected === "planning" && (
 				<WorkflowSelect
 					label="Expected output"
