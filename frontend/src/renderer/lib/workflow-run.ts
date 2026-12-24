@@ -158,7 +158,7 @@ function superseded(step?: Step) {
 
 // Retargeting can restart attempts inside the same group. Prefer the
 // newest command revision, using authority and attempt only to break ties.
-function commandOrder(a: Step, b: Step) {
+export function commandOrder(a: Step, b: Step) {
 	const current = (s: Step) => Number(!!s.key && s.key === s.effectKey);
 	return a.revision - b.revision || current(a) - current(b) || Number(superseded(b)) - Number(superseded(a)) || a.attempt - b.attempt;
 }

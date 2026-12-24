@@ -15,7 +15,7 @@ import {
 } from "../lib/workflow-run";
 import { ArrowLeft, GitPullRequest, History, Maximize2, Route, RotateCcw } from "./app-icons";
 import { Badge, Definition, Occurrences, RunMap, Symbol, tones } from "./WorkflowRunMap";
-import { locationOf, occurrenceOf } from "../lib/workflow-run-map";
+import { definitionScope, locationOf, scopeOf, type MapScope } from "../lib/workflow-run-map";
 import { confirmed, targetName } from "../lib/workflow-activity";
 import { ReviewComparison } from "./WorkflowRunReviews";
 import { CopyText, Control, Documents, Evidence, PinnedTargets } from "./WorkflowRunEvidence";
@@ -345,7 +345,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	} : undefined;
 	const [expanded, expand] = useState(false);
 	const [history, setHistory] = useState(false);
-	const [selection, select] = useState<{ id: string; occurrence?: string }>();
+	const [selection, select] = useState<{ id: string } & MapScope>();
 	const choice = selection?.id;
 	const [comparison, compare] = useState<string>();
 	const selected = view.cards.get(choice ?? current.current?.id ?? "");
@@ -395,13 +395,13 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	const choose = useCallback((card: Card, source?: Card) => {
 		pinWindow(previous => previous ?? live);
 		compare(undefined);
-		// A definition (including a possible sibling) has no occurrence of
-		// its own. Carry the selected invocation only inside the same watch.
-		const handler = view.map.paths.get(card.node?.id ?? "")?.findLast(c => c.node?.kind === "watch");
-		const inherit = !source && handler && card === view.definitions.get(card.node!.id) &&
-			view.map.paths.get(selected?.node?.id ?? "")?.includes(handler);
-		const occurrence = inherit ? occurrenceOf(selected) ?? selection?.occurrence : occurrenceOf(source ?? card);
-		select({ id: card.id, occurrence });
+		let scope = scopeOf(source ?? card);
+		if (!source && card.node && card === view.definitions.get(card.node.id)) {
+			const from = view.map.paths.get(selected?.node?.id ?? "") ?? [];
+			const to = view.map.paths.get(card.node.id) ?? [];
+			scope = definitionScope(from, to, scopeOf(selected, selection));
+		}
+		select({ id: card.id, ...scope });
 		const origin = document.activeElement;
 		const narrow = expanded && main.current && main.current.clientWidth > 0 && main.current.clientWidth < 850;
 		if (narrow && origin instanceof HTMLElement && !details.current?.contains(origin)) {
@@ -485,7 +485,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 					</button>)}
 				</div>}
 				<PullRequests run={run} open={openPR} compare={review} />
-				{diagram && <div hidden={history}><RunMap expanded={expanded} manual={!!choice} occurrence={selection?.occurrence} view={view} selected={selected} choose={choose} /></div>}
+				{diagram && <div hidden={history}><RunMap expanded={expanded} manual={!!choice} scope={selection} view={view} selected={selected} choose={choose} /></div>}
 			</div>
 			<div className="wr-columns" data-history={history}>
 				<div className="wr-inspect" ref={details} tabIndex={-1}>

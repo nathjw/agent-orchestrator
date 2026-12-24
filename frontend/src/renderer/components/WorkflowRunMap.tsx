@@ -1,8 +1,8 @@
 import { Fragment, memo, useState, useRef, useLayoutEffect } from "react";
-import { locationOf, occurrenceOf, revisionOf } from "../lib/workflow-run-map";
+import { locationOf, occurrenceOf, revisionOf, scopeOf, type MapScope } from "../lib/workflow-run-map";
 import { confirmed, targetName, targets } from "../lib/workflow-activity";
 import { label } from "../lib/workflow-graph";
-import { type Card, type RunView, type Status, type Tone } from "../lib/workflow-run";
+import { commandOrder, type Card, type RunView, type Status, type Tone } from "../lib/workflow-run";
 import { workflowIcon } from "./WorkflowThumbnail";
 import {
 	Activity, Ban, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus,
@@ -99,7 +99,7 @@ function Trails({ view, selected, choose }: Props) {
 	});
 }
 
-type Navigation = Props & { manual: boolean; expanded: boolean; occurrence?: string };
+type Navigation = Props & { manual: boolean; expanded: boolean; scope?: MapScope };
 
 function Handlers({ view, selected, choose, manual, watches, active }: Navigation & { watches: Card[]; active?: Card }) {
 	const [all, setAll] = useState(false);
@@ -153,7 +153,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 	const { definitions, panels, map } = view;
 	const focus = selected ?? view.current;
 	const loc = locationOf(focus);
-	const occurrence = occurrenceOf(focus) ?? props.occurrence;
+	const { occurrence, iterations: selectedIterations } = scopeOf(focus, props.scope);
 	const panel = panels.get(focus?.group?.id ?? loc?.group ?? "") ??
 		(focus?.step?.reviewPass ? [...panels.values()].find(p => p.split.review?.id === focus.step!.reviewPass) : undefined);
 	const path = map.paths.get(focus?.node?.id ?? "") ?? [];
@@ -170,7 +170,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		for (const parent of parents) {
 			if (parent === definition || !path.includes(parent)) break;
 			if (parent.kind === "repeat") {
-				if (loc?.iterations?.[depth] && here?.iterations?.[depth] !== loc.iterations[depth]) return false;
+				if (selectedIterations?.[depth] && here?.iterations?.[depth] !== selectedIterations[depth]) return false;
 				depth++;
 			}
 		}
@@ -250,12 +250,19 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		const depth = path.slice(0, path.indexOf(parent)).filter(c => c.kind === "repeat").length;
 		const rounds = new Map<number, Card>();
 		for (const record of map.descendants.get(parent.node!.id) ?? []) {
-			const iteration = locationOf(record)?.iterations?.[depth];
+			const indices = locationOf(record)?.iterations;
+			const iteration = indices?.[depth];
 			if (!iteration || !record.step || !matches(record, parent)) continue;
 			const first = rounds.get(iteration);
-			if (!first || (first.node === record.node && first.step!.attempt < record.step.attempt)) rounds.set(iteration, record);
+			// A later inner iteration is not a replacement for the first
+			// command reached in the outer iteration.
+			const prior = locationOf(first)?.iterations;
+			if (!first || (first.node === record.node && prior?.length === indices.length &&
+				prior.every((n, i) => n === indices[i]) && commandOrder(record.step, first.step!) > 0)) {
+				rounds.set(iteration, record);
+			}
 		}
-		return [...rounds].map(([i, card]) => <button type="button" key={i} data-picked={loc?.iterations?.[depth] === i}
+		return [...rounds].map(([i, card]) => <button type="button" key={i} data-picked={selectedIterations?.[depth] === i}
 			onClick={() => choose(card)}>{card.title} {i}</button>);
 	}
 	function repeatExit(parent: Card, items: Card[]) {

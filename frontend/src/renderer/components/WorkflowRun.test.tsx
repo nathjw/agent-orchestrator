@@ -1302,7 +1302,14 @@ it.skipIf(!inspections)("opens engine inspections of nested drafts and retries w
 	await user.type(screen.getByLabelText("Decision notes"), "Keep this draft");
 	await user.click(within(map).getByRole("button", { name: "Draft 1" }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1");
-	expect(map).toHaveTextContent(/Decision.*Revise/);
+	await user.click(within(map).getByRole("button", { name: /^If approve/ }));
+	const approved = within(map).getByText("Then").parentElement!;
+	await user.click(within(approved).getByRole("button", { name: /^Return.*Possible/ }));
+	const decision = within(map).getByRole("button", { name: /^Decision/ });
+	expect(within(decision).getByText("Revise")).toBeVisible();
+	expect(within(map).getByRole("button", { name: "Draft 1" })).toHaveAttribute("data-picked", "true");
+	await user.click(decision);
+	expect(screen.getByLabelText("Step details")).toHaveTextContent(/Iteration 1.*decision · revise/);
 	expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Open current decision" }));
 	expect(screen.getByLabelText("Decision notes")).toHaveValue("Keep this draft");
@@ -1448,4 +1455,63 @@ it("supersedes only the matching wait occurrence and iteration", () => {
 	};
 	const records = projectRun(run as Run).map.occurrences.get(node);
 	expect(records?.map(c => c.text)).toEqual(["Superseded", "Recorded", "Recorded", "Waiting"]);
+});
+
+it.skipIf(!inspections)("opens the replacement draft and retains the earlier command in retargeted engine inspections", async () => {
+	host.POST.mockClear();
+	const run = inspection("retargeted-draft");
+	const drafts = run.steps.filter(s => s.name === "specification-writer" && s.location?.iterations?.[0] === 2);
+	expect(drafts.map(s => s.attempt)).toEqual([1, 1]);
+	expect(drafts[0].location).toEqual(drafts[1].location);
+	expect(drafts[0].effectKey).not.toBe(drafts[1].effectKey);
+	expect(run.steps.find(s => s.control === "decide")?.candidate?.content).toBe("draft-Y");
+	const { user, update } = reader(inspection("original-draft"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = within(screen.getByLabelText("Run overview"));
+	const second = map.getByRole("button", { name: "Draft 2" });
+	await user.click(second);
+	const details = screen.getByLabelText("Step details");
+	expect(details).toHaveTextContent("draft-X");
+	await update(run);
+	const records = screen.getByRole("combobox", { name: "Recorded occurrences" });
+	const previous = await within(records).findByRole("option", { name: /Iteration 2.*Result not applied/ });
+	expect(details).toHaveTextContent("draft-X");
+	await user.click(second);
+	expect(details).toHaveTextContent("draft-Y");
+	await user.selectOptions(records, previous);
+	expect(details).toHaveTextContent("draft-X");
+	await user.click(second);
+	expect(details).toHaveTextContent("draft-Y");
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it("keeps shared outer indices and drops unrelated inner indices across possible steps", async () => {
+	const nodes = [
+		{ id: "outer", arm: "main", kind: "repeat", limit: 4 },
+		{ id: "left", parent: "outer", arm: "body", kind: "repeat", limit: 2 },
+		{ id: "writer", parent: "left", arm: "body", kind: "agent", binding: "writer" },
+		{ id: "optional", parent: "left", arm: "body", kind: "agent", binding: "optional" },
+		{ id: "right", parent: "outer", arm: "body", kind: "repeat", limit: 3 },
+		{ id: "verifier", parent: "right", arm: "body", kind: "agent", binding: "verifier" },
+	];
+	const step = (node: string, iterations: number[], revision: number) => ({
+		kind: "agent", name: node, path: node, revision, effectKey: node + revision, attempt: 1,
+		location: { node, iterations }, status: "settled", received: true,
+	});
+	const { user } = reader({ ...implementationRun, revision: 4, events: [], waitDetails: [],
+		topology: { root: "copy@2", nodes }, steps: [
+			step("writer", [1, 1], 1), step("writer", [1, 2], 2), step("verifier", [1, 2], 3),
+			step("writer", [2, 1], 4),
+		] });
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = within(screen.getByLabelText("Run overview"));
+	// The outer iteration starts at the first writer in the inner repeat.
+	await user.click(map.getAllByRole("button", { name: "Writer 1" })[0]);
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1 › 1");
+	await user.click(map.getByRole("button", { name: /^Optional/ }));
+	await user.click(map.getByRole("button", { name: /^Writer Complete/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1 › 1");
+	await user.click(map.getByRole("button", { name: /^Repeat up to 3 times/ }));
+	await user.click(map.getByRole("button", { name: /^Verifier Complete/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1 › 2");
 });

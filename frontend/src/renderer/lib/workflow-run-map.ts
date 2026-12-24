@@ -9,6 +9,30 @@ export function occurrenceOf(card?: Card) {
 	return locationOf(card)?.occurrence ?? card?.step?.occurrence;
 }
 
+export type MapScope = { occurrence?: string; iterations?: number[] };
+
+export function scopeOf(card?: Card, fallback?: MapScope): MapScope {
+	return {
+		occurrence: occurrenceOf(card) ?? fallback?.occurrence,
+		iterations: locationOf(card)?.iterations ?? fallback?.iterations,
+	};
+}
+
+// A possible step has no location. Keep only the context of the watch
+// and repeats shared with the previously inspected path.
+export function definitionScope(from: Card[], to: Card[], scope: MapScope): MapScope {
+	const watch = to.findLast(c => c.node?.kind === "watch");
+	let depth = 0;
+	for (const [index, parent] of to.entries()) {
+		if (from[index] !== parent) break;
+		if (parent.kind === "repeat") depth++;
+	}
+	return {
+		occurrence: watch && from.includes(watch) ? scope.occurrence : undefined,
+		iterations: scope.iterations?.slice(0, depth),
+	};
+}
+
 export function revisionOf(card: Card) {
 	return card.revision ?? card.step?.revision ?? 0;
 }
