@@ -1,14 +1,14 @@
 import { useRef, useState } from "react";
 import { replaceNode, changeRoleResult } from "../lib/workflow-edits";
-import { label, record, type FlowNode, type Graph } from "../lib/workflow-graph";
+import { label, record, type FlowNode } from "../lib/workflow-graph";
 import { consumers, roleFor, roleNames, safeTypes, usedRoles } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { button, input, WorkflowAgentFields } from "./WorkflowField";
 import { WorkflowBindings } from "./WorkflowBindings";
 import { ContractFields, NamedEntry, ResultShape, TypeChoice } from "./WorkflowContracts";
-import type { RowsProps } from "./WorkflowRows";
+import type { InspectorProps } from "./WorkflowSettings";
 
-type Props = RowsProps & { graph: Graph; node: FlowNode };
+type Props = InspectorProps & { node: FlowNode };
 
 export function WorkflowAgentInspector(props: Props) {
 	const { node, graph, catalogue, doc, draft, edit, update, readOnly, hostId, preview } = props;

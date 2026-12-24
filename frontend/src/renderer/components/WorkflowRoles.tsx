@@ -4,9 +4,9 @@ import { roleNames } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { ContractFields, NamedEntry, TypeChoice } from "./WorkflowContracts";
 import { button, input, WorkflowAgentFields } from "./WorkflowField";
-import type { RowsProps } from "./WorkflowRows";
+import type { InspectorProps } from "./WorkflowSettings";
 
-export function WorkflowRoles({ hostId, catalogue, doc, readOnly, edit }: RowsProps) {
+export function WorkflowRoles({ hostId, catalogue, doc, readOnly, edit }: InspectorProps) {
 	const roles = record(doc.roles);
 	const save = (name: string, role: Fields) => edit({ ...doc, roles: { ...roles, [name]: role } });
 	return <div className="space-y-3 py-2">

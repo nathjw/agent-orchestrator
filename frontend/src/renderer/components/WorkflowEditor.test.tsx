@@ -9,6 +9,7 @@ const host = vi.hoisted(() => ({ POST: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 	host.POST.mockReset();
 });
 
@@ -58,41 +59,12 @@ it("continues editing the reference returned by a direct YAML save without previ
 	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject(saved);
 });
 
-it("builds a local reader in rows and sends the selected contract in the workflow source", async () => {
-	const user = await openDraft();
-	await user.click(action("Rows"));
-	await user.click(screen.getByText("Custom fresh roles"));
-	fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "architect" } });
-	await user.click(screen.getByRole("button", { name: "Add fresh role" }));
-	fireEvent.change(screen.getByLabelText("instructions"), { target: { value: "Assess the architecture." } });
-	fireEvent.change(screen.getByLabelText("returns"), { target: { value: "Assessment" } });
-	await user.selectOptions(screen.getByLabelText("Add step"), "Agent");
-	fireEvent.change(screen.getByLabelText("agent"), { target: { value: "architect" } });
-	host.POST.mockRejectedValue(new Error("$.roles.architect.returns: unknown type Assessment"));
-	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
-	await screen.findByText("$.roles.architect.returns: unknown type Assessment");
-	const body = host.POST.mock.calls[0][1].body;
-	const doc = load(body.definition.source) as typeof body;
-	expect(doc.roles.architect).toMatchObject({
-		instructions: "Assess the architecture.",
-		inputs: { prompt: "Text", files: "Artifact[]" },
-		returns: "Assessment",
-	});
-	expect(doc.steps[0]).toMatchObject({
-		agent: "architect",
-		session: "fresh",
-		with: { prompt: "$in.prompt", files: "$in.files" },
-		returns: "Assessment",
-	});
-	expect(screen.getByRole("button", { name: "Publish" })).toHaveProperty("disabled", true);
-});
-
-it("keeps invalid YAML after a parse error and returns to rows to fix an invalid gate binding", async () => {
+it("keeps invalid YAML after a parse error and returns to Focus to inspect an invalid gate binding", async () => {
 	const user = await openDraft();
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [" } });
 	host.POST.mockRejectedValueOnce(new Error("bad syntax"));
-	await user.click(screen.getByRole("button", { name: "Rows" }));
+	await user.click(screen.getByRole("button", { name: "Focus" }));
 	await screen.findByText("bad syntax");
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue("steps: [");
 	const source = "id: team.a@1\nsteps: []";
@@ -110,15 +82,15 @@ it("keeps invalid YAML after a parse error and returns to rows to fix an invalid
 			definition: { ref: doc.id, source, document: JSON.stringify(doc), revision: 1, published: false },
 		},
 	});
-	await user.click(screen.getByRole("button", { name: "Rows" }));
+	await user.click(screen.getByRole("button", { name: "Focus" }));
 	expect(host.POST.mock.calls[1][1].body.operation).toBe("parse");
-	await screen.findByText(/Bind candidate to Artifact/);
-	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$in.prompt"]')).toBeNull();
+	await user.click(await screen.findByRole("button", { name: /Stage 3 of 3 · Ready/ }));
+	expect(screen.getByLabelText("Bind candidate")).toHaveAttribute("aria-invalid", "true");
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(source);
 });
 
-it("switches typed call versions without losing a valid mapping, then previews the row document", async () => {
+it("switches typed call versions without losing a valid mapping, then previews the updated workflow", async () => {
 	const user = userEvent.setup();
 	const defs = [1, 2].map((n) => {
 		const ref = "team.plan@" + n;
@@ -160,9 +132,12 @@ it("switches typed call versions without losing a valid mapping, then previews t
 			/>
 		</QueryClientProvider>,
 	);
-	await user.click(action("Rows"));
-	fireEvent.change(screen.getByLabelText("call"), { target: { value: defs[1].ref } });
+	await user.click(action("Focus"));
+	await user.click(screen.getByRole("button", { name: /Stage 3 of 4 · Design/ }));
+	await user.selectOptions(screen.getByLabelText("Workflow version"), defs[1].ref);
+	await user.click(action("Replace with team.plan@2"));
 	expect(screen.getByLabelText("Bind files").querySelector('option[value="$analysis"]')).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: /Stage 4 of 4 · Review/ }));
 	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$design.plan"]')).toBeTruthy();
 	host.POST.mockRejectedValue(new Error("preview interrupted"));
 	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
@@ -403,15 +378,14 @@ it("acknowledges an older save without losing new text and retries a disconnecte
 	expect(raw()).toHaveValue("id: team.a@1\nsteps: []");
 });
 
-it("keeps the selected nested row open across typing, YAML, undo and redo", async () => {
+it("keeps the selected nested decision open across typing, YAML, undo and redo", async () => {
 	const user = await openDraft();
-	await user.click(action("Rows"));
-	await user.selectOptions(screen.getByLabelText("Add step"), "Condition");
-	await user.click(screen.getByText(/1\. if/));
-	const nested = screen.getAllByLabelText("Add step")[0];
-	expect(nested).toBeVisible();
-	await user.selectOptions(nested, "Decision");
-	await user.click(screen.getByText(/1\. decision/));
+	await user.click(action("Focus"));
+	await user.click(action("Add first step"));
+	await user.click(await screen.findByRole("menuitem", { name: "Condition" }));
+	await user.click(screen.getByRole("button", { name: /Then.*Continue/ }));
+	await user.click(action("Add first step"));
+	await user.click(await screen.findByRole("menuitem", { name: "Human decision" }));
 	const field = screen.getByLabelText("human");
 	await user.clear(field);
 	await user.type(field, "New decision?");
@@ -419,7 +393,7 @@ it("keeps the selected nested row open across typing, YAML, undo and redo", asyn
 	expect(field).toBeVisible();
 	expect(fireEvent.keyDown(field, { ctrlKey: true, key: "z" })).toBe(true);
 	await user.click(action("YAML"));
-	await user.click(action("Rows"));
+	await user.click(action("Focus"));
 	expect(screen.getByLabelText("human")).toBeVisible();
 	await user.click(action("Undo"));
 	expect(screen.getByLabelText("human")).toHaveValue("Approve this version?");

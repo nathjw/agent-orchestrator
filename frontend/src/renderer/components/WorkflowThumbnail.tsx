@@ -1,13 +1,27 @@
-import { workflowGraph, type Kind } from "../lib/workflow-graph";
+import { workflowGraph, type FlowNode, type Kind } from "../lib/workflow-graph";
 import { projection } from "../lib/workflow-session";
 import { memo } from "react";
-import { ArrowRight, Bot, Check, Clock, Code2, GitBranch, RotateCcw, User, Workflow, Zap } from "./app-icons";
+import { ArrowRight, Bot, FileSearch, GitFork, ShieldCheck, SearchCheck, Check, Clock, Code2, GitBranch, RotateCcw, User, Workflow, Zap } from "./app-icons";
 import type { Definition } from "../lib/workflow-definitions";
+
+export function nodeIcon(node: FlowNode) {
+	if (node.kind === "agent") {
+		switch (node.value.agent) {
+			case "security-reviewer": return ShieldCheck;
+			case "context-reviewer": return FileSearch;
+			case "spec-reviewer": return SearchCheck;
+			case "general-reviewer": return Code2;
+			case "task.lead": return User;
+		}
+	}
+	return stepIcon(node.kind);
+}
 
 export function stepIcon(kind: Kind) {
 	switch (kind) {
 		case "agent": return Bot;
-		case "if": case "parallel": return GitBranch;
+		case "if": return GitBranch;
+		case "parallel": return GitFork;
 		case "repeat": return RotateCcw;
 		case "wait": return Clock;
 		case "end": return Check;

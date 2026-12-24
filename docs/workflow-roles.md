@@ -1,6 +1,8 @@
 # Define a task agent role
 
-Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** to edit its step prompt, role and incoming connections. **Expression** shows the exact binding. Expand **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
+Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** or in **Focus** to edit its step prompt, role and incoming connections. **Expression** shows the exact binding. Expand **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
+
+For a large panel, select the parallel stage in **Focus**. Each card shows the role and connected inputs. Choose a reviewer to edit the step prompt, then use **Previous** or **Next** in the inspector to compare neighbours. Use the up and down controls or the card menu to move a branch. Check the caller’s reviewer order after a move. Switching back to **Canvas** keeps that reviewer selected.
 
 Fresh agents use a preset or a workflow-local role. Harness, model, effort and role instructions apply to all steps using that role. Choose **Make role independent** to copy its settings and contract for one step. **Edit inputs** changes the local role’s contract. Check the connections on every affected step. The task lead keeps the task’s saved settings.
 
