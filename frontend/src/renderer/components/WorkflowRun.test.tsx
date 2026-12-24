@@ -1033,3 +1033,94 @@ it("opens a terminal failed request when the block has no effect key and the nod
 	expect(details).toHaveTextContent("This attempt failed");
 	expect(within(details).getByRole("button", { name: "Open agent conversation" })).toBeVisible();
 });
+
+it("reconnects a split publication only to the panel with the same handler occurrence", async () => {
+	const first = panelRun("first", true);
+	const second = panelRun("second", true);
+	const members = (panel: typeof first, revision: number) => panel.steps.map(s => ({
+		...s, revision, occurrence: s.location.occurrence, agentRequest: s.effectKey,
+	}));
+	const publication = (panel: typeof first, summary: string, revision: number) => ({
+		name: "ao.submitReview", kind: "action", effectKey: summary, status: "settled", received: true,
+		location: { handler: "$/watch/review", node: "$/publish" }, occurrence: panel.groups[0].location.occurrence,
+		report: { summary, approved: false, requiredChanges: 1, suggestions: 0 }, revision, attempt: 1,
+	});
+	const live = { ...first, revision: 138, olderBefore: 11, truncated: true, reviews: [], groups: [],
+		topology: { ...first.topology, nodes: [...first.topology.nodes,
+			{ id: "$/publish", kind: "action", name: "ao.submitReview", parent: "$/watch/review" }] },
+		steps: [publication(first, "Check bounds", 11), publication(second, "Fix permissions", 12)],
+		events: [{ revision: 11, changes: [{ kind: "accepted", key: "Check bounds" }] }] };
+	const { user } = reader(live);
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	host.GET.mockResolvedValueOnce({ data: { ...live, olderBefore: undefined, steps: [...members(first, 2), ...members(second, 4)],
+		events: [], reviews: [...first.reviews, ...second.reviews], groups: [...first.groups, ...second.groups] } });
+	await user.click(screen.getByRole("button", { name: "Load earlier history" }));
+	await user.click(await screen.findByRole("button", { name: "Compare rounds" }));
+	const comparison = screen.getByRole("region", { name: "Review comparison" });
+	await user.click(within(comparison).getByRole("button", { name: "Combined" }));
+	expect(comparison).toHaveTextContent(/Check bounds.*Fix permissions/);
+	expect(within(comparison).getAllByText("Publication recorded")).toHaveLength(2);
+	await user.click(within(comparison).getAllByRole("button", { name: "Inspect outcome" })[0]);
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).toHaveTextContent("Check bounds");
+	expect(details).not.toHaveTextContent("Fix permissions");
+	await user.click(screen.getByRole("button", { name: "Show on map" }));
+	const map = screen.getByRole("region", { name: "Run overview" });
+	// A historical match alone cannot establish the current head.
+	expect(within(map).getByRole("button", { name: /Publish review.*Revision unverified/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("refreshes a cached request when the gate settles outside the live command window", async () => {
+	host.POST.mockClear();
+	const newer = historyWindow(101, 228, Array.from({ length: 128 }, (_, i) => 101 + i));
+	const gate = { ...decision, revision: 2, name: "Confirm delivery" };
+	const run = { ...newer, steps: [gate, ...newer.steps] };
+	const { user, update } = reader(run);
+	await screen.findByRole("button", { name: "approve" });
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	const list = screen.getByRole("region", { name: "Run activity" });
+	for (let i = 0; i < 8; i++) await user.click(within(list).getByRole("button", { name: "Older" }));
+	const past = { ...historyWindow(1, 100, []), revision: 228,
+		events: [{ revision: 2, changes: [{ kind: "requested", key: gate.effectKey }] }],
+		steps: [{ ...gate, key: undefined, control: undefined, evidence: undefined }] };
+	host.GET.mockResolvedValueOnce({ data: past });
+	await user.click(within(list).getByRole("button", { name: "Load earlier history" }));
+	await within(list).findByRole("button", { name: /Confirm delivery.*Decision requested/ });
+	const settled = { ...newer, revision: 229, olderBefore: 102, events: [...newer.events.slice(1),
+		{ revision: 229, changes: [{ kind: "accepted", key: gate.effectKey }] }] };
+	const refreshed = { ...past, revision: 229, steps: [{ ...past.steps[0], status: "settled", received: true,
+		decision: { actor: "daemon-control", choice: "approve", notes: "Verified the recipient" } }] };
+	host.GET.mockResolvedValueOnce({ data: settled }).mockResolvedValueOnce({ data: refreshed });
+	await update(settled);
+	await waitFor(() => expect(host.GET.mock.calls.filter(([, opts]) => opts.params.query?.beforeRevision === 101)).toHaveLength(2));
+	await user.click(within(list).getByRole("button", { name: "Latest" }));
+	await user.click(await within(list).findByRole("button", { name: /Confirm delivery.*Operator chose.*approve/ }));
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).toHaveTextContent("Verified the recipient");
+	await user.click(screen.getByRole("button", { name: "Show on map" }));
+	expect(screen.queryByLabelText("Decision notes")).toBeNull();
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it("offers a read-only retry when the refreshed page belongs to a different run", async () => {
+	host.POST.mockClear();
+	const run = { ...historyWindow(101, 228, []), steps: [decision] };
+	const { user, update } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	const page = { ...historyWindow(1, 100, []), revision: 228, steps: [{ ...decision, control: undefined }] };
+	host.GET.mockResolvedValueOnce({ data: page });
+	await user.click(screen.getByRole("button", { name: "Load earlier history" }));
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Load earlier history" })).toBeNull());
+	const live = historyWindow(102, 229, []);
+	const read = { ...page, revision: 229, steps: [{ ...decision, status: "settled", received: true,
+		decision: { choice: "reject", actor: "daemon-control" } }] };
+	host.GET.mockResolvedValueOnce({ data: live }).mockResolvedValueOnce({ data: { ...read, run: "different" } });
+	await update(live);
+	const retry = await screen.findByRole("button", { name: "Load missing history" });
+	expect(screen.queryByText(/Operator chose/)).toBeNull();
+	host.GET.mockResolvedValueOnce({ data: read });
+	await user.click(retry);
+	await screen.findByText(/Operator chose.*reject/);
+	expect(screen.queryByLabelText("Decision notes")).toBeNull();
+	expect(host.POST).not.toHaveBeenCalled();
+});

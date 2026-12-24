@@ -284,7 +284,7 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 	before := h.view()
 	cursor := out.OlderBefore
 	require.Positive(t, cursor)
-	found := false
+	var gatePage int64
 	for cursor > 0 {
 		page, err := h.InspectHistory(h.ctx, h.id.Root, cursor)
 		must(t, err)
@@ -299,13 +299,37 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 			require.Empty(t, s.Key)
 			require.Empty(t, s.Evidence)
 			if s.EffectKey == gate.Key {
-				found = true
+				gatePage = cursor
+				require.Equal(t, "gate", s.Status)
 			}
 		}
 		cursor = page.OlderBefore
 	}
-	require.True(t, found)
+	require.Positive(t, gatePage)
 	require.Equal(t, before, h.view())
 	_, err := h.InspectHistory(caller.WithAgentScope(h.ctx, "agent", "project"), h.id.Root, 2)
 	require.ErrorIs(t, err, ErrStale)
+
+	// Settling the gate doesn't move its command to the latest window.
+	gate.Notes = "Verified the recipient"
+	live, err := h.InspectRun(h.ctx, h.id.Root, &gate)
+	must(t, err)
+	for _, step := range live.Steps {
+		require.NotEqual(t, gate.Key, step.EffectKey)
+	}
+	require.True(t, slices.ContainsFunc(live.Events, func(event RunEvent) bool {
+		return slices.ContainsFunc(event.Changes, func(change RunChange) bool {
+			return change.Key == gate.Key && change.Kind == "accepted"
+		})
+	}))
+	refreshed, err := h.InspectHistory(h.ctx, h.id.Root, gatePage)
+	must(t, err)
+	index := slices.IndexFunc(refreshed.Steps, func(step StepView) bool { return step.EffectKey == gate.Key })
+	require.GreaterOrEqual(t, index, 0)
+	step := refreshed.Steps[index]
+	require.Equal(t, gate.Revision, step.Revision)
+	require.Equal(t, &DecisionView{Actor: "daemon-control", Choice: gate.Choice, Notes: gate.Notes}, step.Decision)
+	require.Empty(t, step.Control)
+	require.Empty(t, step.Key)
+	require.Empty(t, step.Evidence)
 }

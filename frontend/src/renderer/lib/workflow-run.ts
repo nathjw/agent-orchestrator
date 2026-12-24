@@ -179,7 +179,19 @@ export function projectRun(run: Run) {
 	const groups = new Map(run.groups?.map(g => [g.id, g]));
 	const byGroup = new Map<string, Card[]>();
 	const reviews = new Map(run.reviews?.map(r => [r.id, r]));
+	// A publication can start the next history page, outside the host's
+	// per-page pass lookup. Match only a confirmed reservation or assigned
+	// reviewer in the same occurrence, never a sibling handler invocation.
+	const passes = new Map<string, string>();
+	for (const s of run.steps) {
+		if (s.occurrence && s.reviewPass && (s.agentRequest || (s.name === "ao.reserveReview" && s.received)))
+			passes.set(s.occurrence, s.reviewPass);
+	}
 	const steps = run.steps.map(step => {
+		if (step.name === "ao.submitReview" && !step.reviewPass && step.occurrence) {
+			const reviewPass = passes.get(step.occurrence);
+			if (reviewPass) step = { ...step, reviewPass };
+		}
 		const loc = step.location;
 		const node = nodes.get(loc?.node ?? "");
 		const review = reviews.get(step.reviewPass ?? "");

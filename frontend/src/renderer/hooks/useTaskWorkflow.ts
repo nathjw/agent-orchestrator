@@ -96,7 +96,12 @@ export function withHistory(live: Run, pages: HistoryPage[], reading?: Run) {
 		}
 	}
 	const byRevision = (a: { revision: number }, b: { revision: number }) => a.revision - b.revision;
+	// Live inspection always includes open commands. A newly settled command
+	// keeps its request revision and may immediately fall outside that window.
+	// Refresh its original page once, even if the journal itself has no gaps.
+	const refreshBefore = windows.find(({ data }) => data.revision < live.revision && data.steps.some(s =>
+		s.effectKey && !steps.has(s.effectKey) && s.revision >= (data.olderBefore ?? 0)))?.before;
 	const run: Run = { ...live, events: [...events.values()].sort(byRevision), steps: [...steps.values()].sort(byRevision),
 		groups: [...groups.values()], reviews: [...reviews.values()], olderBefore: oldest || undefined };
-	return { run, gapBefore };
+	return { run, gapBefore, refreshBefore };
 }

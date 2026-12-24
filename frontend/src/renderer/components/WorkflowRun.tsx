@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSelectedAgent, useArchivedAgents, useAgentTurn } from "../lib/task-agent-selection";
 import { sessionUiKey } from "../lib/hosts";
@@ -300,18 +300,32 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	const [pages, setPages] = useState<HistoryPage[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [reading, pinWindow] = useState<Run>();
-	const { run, gapBefore } = useMemo(() => withHistory(live, pages, reading), [live, pages, reading]);
+	const { run, gapBefore, refreshBefore } = useMemo(() => withHistory(live, pages, reading), [live, pages, reading]);
 	const view = useMemo(() => projectRun(run), [run]);
 	const current = useMemo(() => run === live ? view : projectRun(live), [run, live, view]);
+	const readPage = useCallback(async (before: number, signal?: AbortSignal) => {
+		const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workflow/run", {
+			signal, params: { path: { sessionId: id }, query: { beforeRevision: before, knownSnapshot: live.snapshot } },
+		});
+		if (signal?.aborted) return;
+		if (error || data.run !== live.run || data.snapshot !== live.snapshot || data.epoch !== live.epoch ||
+			(data.olderBefore && data.olderBefore >= before)) throw new Error("History changed");
+		setPages(previous => [...previous.filter(page => page.before !== before), { before, data }]);
+	}, [id, hostId, live.run, live.snapshot, live.epoch]);
+	const [failedRefresh, setFailedRefresh] = useState<number>();
+	useEffect(() => {
+		setFailedRefresh(undefined);
+		if (!refreshBefore || stale) return;
+		const controller = new AbortController();
+		readPage(refreshBefore, controller.signal).catch(() => {
+			if (!controller.signal.aborted) setFailedRefresh(refreshBefore);
+		});
+		return () => controller.abort();
+	}, [readPage, refreshBefore, stale]);
 	const loadPage = (before?: number) => before && !stale ? async () => {
 		setLoading(true);
 		try {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workflow/run", {
-				params: { path: { sessionId: id }, query: { beforeRevision: before, knownSnapshot: run.snapshot } },
-			});
-			if (error || data.run !== run.run || data.snapshot !== run.snapshot || data.epoch !== run.epoch ||
-				(data.olderBefore && data.olderBefore >= before)) throw new Error("History changed");
-			setPages(previous => [...previous, { before, data }]);
+			await readPage(before);
 		} finally { setLoading(false); }
 	} : undefined;
 	const [expanded, expand] = useState(false);
@@ -459,7 +473,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 				</div>
 				<div hidden={!expanded && !history}>
 					<Activity view={view} all={history} selected={selected} choose={choose}
-						more={showActivity} older={loadPage(run.olderBefore)} gap={loadPage(gapBefore)} loading={loading} />
+						more={showActivity} older={loadPage(run.olderBefore)} gap={loadPage(failedRefresh ?? gapBefore)} loading={loading} />
 				</div>
 			</div>
 			{!history && run.graphAvailable === undefined && !run.events?.length && <HistoryList view={view} choose={choose} />}
