@@ -1,0 +1,336 @@
+{
+  "watches": [
+    {
+      "location": {
+        "node": "$/watch/allMerged",
+        "handler": "$/watch/allMerged",
+        "event": "ao.allMerged"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/ci",
+        "handler": "$/watch/ci",
+        "event": "ao.ciFailure"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/complete",
+        "handler": "$/watch/complete",
+        "event": "ao.completionCandidate"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/conflict",
+        "handler": "$/watch/conflict",
+        "event": "ao.stackConflict"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/feedback",
+        "handler": "$/watch/feedback",
+        "event": "ao.feedbackReady"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/help",
+        "handler": "$/watch/help",
+        "event": "ao.queueAttention"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/merge",
+        "handler": "$/watch/merge",
+        "event": "ao.mergeEligible"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/observed",
+        "handler": "$/watch/observed",
+        "event": "ao.prOpened"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/readyForHuman",
+        "handler": "$/watch/readyForHuman",
+        "event": "ao.readyForHuman"
+      },
+      "baseline": 1,
+      "cursor": 1
+    },
+    {
+      "location": {
+        "node": "$/watch/review",
+        "handler": "$/watch/review",
+        "event": "ao.reviewBatch"
+      },
+      "baseline": 1,
+      "cursor": 1
+    }
+  ],
+  "snapshot": "242464063ef1002222211d73ec12cfc3f473d0ca24ee217d031348d4de8d7d24",
+  "topology": {
+    "root": "ao.implementation@1",
+    "nodes": [
+      {
+        "id": "$/0",
+        "arm": "main",
+        "workflow": "ao.implementation@1",
+        "kind": "if",
+        "condition": "ctx.assign"
+      },
+      {
+        "id": "$/0/then/0",
+        "parent": "$/0",
+        "arm": "then",
+        "workflow": "ao.implementation@1",
+        "kind": "agent",
+        "binding": "work",
+        "name": "task.lead",
+        "session": "lead"
+      },
+      {
+        "id": "$/1",
+        "arm": "main",
+        "workflow": "ao.implementation@1",
+        "kind": "wait",
+        "binding": "closed",
+        "name": "ao.taskCompleted"
+      },
+      {
+        "id": "$/2",
+        "arm": "main",
+        "workflow": "ao.implementation@1",
+        "kind": "end"
+      },
+      {
+        "id": "$/watch/review",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "review",
+        "name": "ao.reviewBatch"
+      },
+      {
+        "id": "$/watch/review/0",
+        "parent": "$/watch/review",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.requestNativeReview"
+      },
+      {
+        "id": "$/watch/ci",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "ci",
+        "name": "ao.ciFailure"
+      },
+      {
+        "id": "$/watch/ci/0",
+        "parent": "$/watch/ci",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.sendCI"
+      },
+      {
+        "id": "$/watch/feedback",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "feedback",
+        "name": "ao.feedbackReady"
+      },
+      {
+        "id": "$/watch/feedback/0",
+        "parent": "$/watch/feedback",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.sendFeedback"
+      },
+      {
+        "id": "$/watch/conflict",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "conflict",
+        "name": "ao.stackConflict"
+      },
+      {
+        "id": "$/watch/conflict/0",
+        "parent": "$/watch/conflict",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.sendConflict"
+      },
+      {
+        "id": "$/watch/help",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "help",
+        "name": "ao.queueAttention"
+      },
+      {
+        "id": "$/watch/help/0",
+        "parent": "$/watch/help",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.notifySupervisor"
+      },
+      {
+        "id": "$/watch/merge",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "merge",
+        "name": "ao.mergeEligible"
+      },
+      {
+        "id": "$/watch/merge/0",
+        "parent": "$/watch/merge",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.merge"
+      },
+      {
+        "id": "$/watch/observed",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "observed",
+        "name": "ao.prOpened"
+      },
+      {
+        "id": "$/watch/observed/0",
+        "parent": "$/watch/observed",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "emit",
+        "name": "opened"
+      },
+      {
+        "id": "$/watch/readyForHuman",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "readyForHuman",
+        "name": "ao.readyForHuman"
+      },
+      {
+        "id": "$/watch/readyForHuman/0",
+        "parent": "$/watch/readyForHuman",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "emit",
+        "name": "ready"
+      },
+      {
+        "id": "$/watch/allMerged",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "allMerged",
+        "name": "ao.allMerged"
+      },
+      {
+        "id": "$/watch/allMerged/0",
+        "parent": "$/watch/allMerged",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "emit",
+        "name": "merged"
+      },
+      {
+        "id": "$/watch/complete",
+        "arm": "watch",
+        "workflow": "ao.implementation@1",
+        "kind": "watch",
+        "binding": "complete",
+        "name": "ao.completionCandidate"
+      },
+      {
+        "id": "$/watch/complete/0",
+        "parent": "$/watch/complete",
+        "arm": "handler",
+        "workflow": "ao.implementation@1",
+        "kind": "action",
+        "name": "ao.requestCompletion"
+      }
+    ]
+  },
+  "graphAvailable": true,
+  "lifecycle": "open",
+  "epoch": 1,
+  "currentEpoch": true,
+  "active": true,
+  "sequence": 1,
+  "events": [
+    {
+      "revision": 1,
+      "sequence": 1,
+      "recorded": 1700000000000,
+      "changes": [
+        {
+          "location": {
+            "node": "$/0/then/0"
+          },
+          "kind": "requested",
+          "key": "708b62c2bb28a6bb21941401d02d1ed0f85099fd4868c7829e5b3e4c2d6b73c7"
+        }
+      ]
+    }
+  ],
+  "workflowRef": "ao.implementation@1",
+  "selection": [
+    "Lead · codex",
+    "Auto Review off · Auto Merge off",
+    "Primary reviewer · codex",
+    "Native review"
+  ],
+  "run": "fixture-run",
+  "revision": 1,
+  "steps": [
+    {
+      "effectKey": "708b62c2bb28a6bb21941401d02d1ed0f85099fd4868c7829e5b3e4c2d6b73c7",
+      "kind": "agent",
+      "location": {
+        "node": "$/0/then/0"
+      },
+      "path": "$/0/then/0",
+      "name": "task.lead",
+      "status": "pending",
+      "attempt": 1,
+      "revision": 1
+    }
+  ]
+}

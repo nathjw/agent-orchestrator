@@ -2,9 +2,9 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
+	"maps"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -12,11 +12,28 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	core "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type StepView struct {
+	Receipt        string        `json:"receipt,omitempty" enum:"accepted,failed,unknown,checking,unapplied"`
+	ReceiptID      string        `json:"receiptId,omitempty"`
+	EffectKey      string        `json:"effectKey,omitempty"`
+	Kind           string        `json:"kind,omitempty"`
+	Occurrence     string        `json:"occurrence,omitempty"`
+	SourceEvidence string        `json:"sourceEvidence,omitempty"`
+	Subjects       []RunSubject  `json:"subjects,omitempty"`
+	ReviewPass     string        `json:"reviewPass,omitempty"`
+	ReviewBatch    string        `json:"reviewBatch,omitempty"`
+	AgentRequest   string        `json:"agentRequest,omitempty"`
+	ReceivedAt     int64         `json:"receivedAt,omitempty"`
+	Superseded     bool          `json:"superseded,omitempty"`
+	Report         *ReviewReport `json:"report,omitempty"`
+	MergeOutcome   string        `json:"mergeOutcome,omitempty"`
+	Control        string        `json:"control,omitempty" enum:"decide,recheck"`
+
 	Location      flow.Location    `json:"location,omitempty"`
 	Candidate     *DocumentVersion `json:"candidate,omitempty"`
 	Previous      *DocumentVersion `json:"previous,omitempty"`
@@ -40,6 +57,28 @@ type StepView struct {
 	Target        string           `json:"target,omitempty"`
 }
 type Inspection struct {
+	Watches        []RunWatch       `json:"watches,omitempty"`
+	Snapshot       string           `json:"snapshot"`
+	Topology       *flow.Topology   `json:"topology,omitempty"`
+	GraphAvailable bool             `json:"graphAvailable"`
+	Lifecycle      string           `json:"lifecycle"`
+	Epoch          int64            `json:"epoch"`
+	CurrentEpoch   bool             `json:"currentEpoch"`
+	Problems       []RunProblem     `json:"problems,omitempty"`
+	Active         bool             `json:"active"`
+	Hold           string           `json:"hold,omitempty"`
+	Sequence       int64            `json:"sequence"`
+	Item           string           `json:"item,omitempty"`
+	Cycle          int64            `json:"cycle,omitempty"`
+	Contract       string           `json:"contract,omitempty"`
+	Truncated      bool             `json:"truncated,omitempty"`
+	Events         []RunEvent       `json:"events,omitempty"`
+	Groups         []RunGroup       `json:"groups,omitempty"`
+	WaitDetails    []RunWait        `json:"waitDetails,omitempty"`
+	Signals        []RunSignal      `json:"signals,omitempty"`
+	Reviews        []RecordedReview `json:"reviews,omitempty"`
+	PullRequests   []RunPR          `json:"pullRequests,omitempty"`
+
 	WorkflowRef string     `json:"workflowRef,omitempty"`
 	Selection   []string   `json:"selection,omitempty"`
 	Waits       []string   `json:"waits,omitempty"`
@@ -83,14 +122,13 @@ func (c *Coordinator) selection(ctx context.Context, root domain.SessionID) []st
 		return "off"
 	}
 	merge := "unavailable"
-	if policy, err := c.Store.TaskAutoMerge(ctx, root); err == nil {
-		merge = toggle(policy.Enabled)
+	if enabled, err := c.Store.WorkflowMergeSetting(ctx, root); err == nil {
+		merge = toggle(enabled)
 	}
 	rows = append(rows, "Auto Review "+toggle(rec.AutoReviewEnabled)+" · Auto Merge "+merge)
-	if c.Reviewers == nil {
-		return rows
-	}
-	settings, err := c.Reviewers(ctx, root)
+	// Resolve saved settings through storage only, with no live session hooks.
+	reader := core.New(core.Deps{Store: c.Store, Sessions: c.Store, Projects: c.Store})
+	settings, err := reader.TaskReviewerSettings(ctx, root)
 	if err != nil {
 		return append(rows, "Reviewer settings unavailable")
 	}
@@ -116,7 +154,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 	if err != nil {
 		return out, err
 	}
-	if owner.Executor != "engine" || owner.RunID == "" {
+	if owner.Root != string(root) || owner.Executor != "engine" || owner.RunID == "" {
 		return out, ErrStale
 	}
 	id := Run{Root: root, ID: owner.RunID}
@@ -143,8 +181,13 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 	// Decode the immutable graph outside the mutation transaction. Preserve
 	// access to receipts even if a newer host cannot compile this snapshot.
 	var graph flow.Plan
+	var topology *flow.Topology
 	if raw, e := c.Store.WorkflowGraph(ctx, owner.Snapshot); e == nil {
-		graph, _ = flow.Recompile(raw, owner.Snapshot)
+		graph = c.inspectionPlans.load(raw, owner.Snapshot)
+		topology = graph.Topology()
+		if topology != nil && topology.Root != owner.WorkflowRef {
+			return out, ErrStale
+		}
 		if roles := graph.PanelRoles(); len(roles) > 0 {
 			if publisher := graph.Publisher(); publisher.Approved() {
 				selection = append(selection, "Approved GitHub publisher · @"+publisher.Login)
@@ -156,12 +199,23 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			selection = append(selection, "Native review")
 		}
 	}
-	err = c.Store.WorkflowWrite(ctx, root, func(q *gen.Queries) error {
+	err = c.Store.WorkflowRead(ctx, func(q *gen.Queries) error {
 		row, err := q.GetWorkflowRun(ctx, id.ID)
 		if err != nil {
 			return err
 		}
-		if row.Root != string(root) || row.Snapshot != owner.Snapshot {
+		latest, err := q.WorkflowOwner(ctx, root)
+		if err != nil {
+			return err
+		}
+		task, err := q.GetTaskWorkflow(ctx, root)
+		if err != nil {
+			return err
+		}
+		if latest.RunID != row.ID || latest.Root != row.Root || latest.Executor != "engine" ||
+			latest.Snapshot != owner.Snapshot || latest.WorkflowRef != owner.WorkflowRef ||
+			row.Executor != "engine" || row.Root != string(root) || row.Snapshot != owner.Snapshot ||
+			task.TaskID != row.Root || row.Epoch > task.Epoch || row.Active && row.Epoch != task.Epoch {
 			return ErrStale
 		}
 		state, err := checkpoint(row)
@@ -169,14 +223,31 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			return err
 		}
 		out = Inspection{WorkflowRef: owner.WorkflowRef, Selection: selection, Run: id.ID, Revision: row.Revision, Outcome: state.Outcome, Steps: []StepView{}}
-		if owner.Problem != "" {
-			out.Blockers = append(out.Blockers, owner.Problem)
+		out.Snapshot = row.Snapshot
+		out.Topology = topology
+		out.GraphAvailable = out.Topology != nil
+		out.Active, out.Lifecycle, out.Hold, out.Sequence = row.Active, task.Lifecycle, state.Hold, state.Sequence
+		out.Epoch, out.CurrentEpoch = row.Epoch, row.Epoch == task.Epoch
+		out.Item, out.Cycle, out.Contract = row.Item, row.Cycle, row.Contract
+
+		if err := out.history(ctx, q, graph, state); err != nil {
+			return err
 		}
-		for path, problem := range state.Failures {
+		if latest.Problem != "" {
+			out.Blockers = append(out.Blockers, latest.Problem)
+		}
+		for _, path := range slices.Sorted(maps.Keys(state.Failures)) {
+			problem := state.Failures[path]
+			out.Problems = append(out.Problems, RunProblem{Location: graph.Location(path), Reason: problem})
 			out.Blockers = append(out.Blockers, path+" "+problem)
 		}
 		slices.Sort(out.Blockers)
-		cmds, err := q.WorkflowTimeline(ctx, id.ID)
+		cmds, err := q.WorkflowInspectionCommands(ctx, gen.WorkflowInspectionCommandsParams{Run: id.ID, WindowSize: historyWindow + 1})
+		if err != nil {
+			return err
+		}
+		cmds = recentRows(&out, cmds, func(c gen.WorkflowCommand) bool { return c.Status == "settled" || c.Status == "retired" })
+		agents, err := inspectionAgents(ctx, q, row.Root, cmds)
 		if err != nil {
 			return err
 		}
@@ -199,22 +270,29 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				out.Waits = append(out.Waits, w.Reason)
 			}
 		}
+		prs, err := q.ListPRsBySession(ctx, root)
+		if err != nil {
+			return err
+		}
+		heads := prHeads(prs)
 		for _, cmd := range cmds {
 			e, err := request(cmd)
 			if err != nil {
 				return err
 			}
-			step := StepView{Location: graph.Location(e.Path), Path: e.Path, Name: e.Name, Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status}
+			step := StepView{
+				EffectKey: e.Key, Kind: e.Kind, Occurrence: e.Occurrence, SourceEvidence: e.SourceEvidence,
+				Subjects: subjects(state, e.Subjects), ReviewPass: cmd.ReviewPass, AgentRequest: cmd.AgentRequest,
+				Superseded: cmd.Superseded, Location: graph.Location(e.Path), Path: e.Path, Name: e.Name,
+				Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status,
+			}
 			if e.Session == "fresh" {
 				r := graph.Role(e.Name)
 				if r.Agent != nil {
 					step.AgentSettings = agentLabel(r.Harness, r.Agent.Model, r.Agent.Effort, r.Agent.AccountID)
 				}
 				if cmd.AgentRequest != "" {
-					w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
-					if err != nil && !errors.Is(err, sql.ErrNoRows) {
-						return err
-					}
+					w := agents[cmd.AgentRequest]
 					step.AgentSession, step.AgentTurn = w.TargetSessionID, w.TargetTurnID
 					if cmd.Status == "claimed" && w.Phase != "" {
 						step.Status = w.Phase
@@ -224,15 +302,17 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			if cmd.Superseded && cmd.Status != "inspection" && cmd.Status != "checking" {
 				step.Status = "superseded"
 			}
+			if step.Status == "inspection" && !out.CurrentEpoch {
+				step.Status = "unknown"
+			}
 			if step.Status == "inspection" {
+				step.Control = "recheck"
 				step.Key, step.Evidence = e.Key, inspectionEvidence(cmd)
-				if e.Session == "fresh" {
-					e.Inputs, err = agentInputs(ctx, q, root, e.Inputs)
-					if err != nil {
-						return err
-					}
-				}
-				b, _ := json.MarshalIndent(e, "", "  ")
+				// Preserve the immutable request identity for lookup without
+				// copying prompt text, input files or report payloads into diagnostics.
+				original := e
+				original.Prompt, original.Inputs = "", nil
+				b, _ := json.MarshalIndent(original, "", "  ")
 				step.Request = string(b)
 				step.Detail = "Acceptance is unknown. Inspect the original request before taking action."
 				// An unresolved POST has a command receipt but no reducer reply.
@@ -266,7 +346,11 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			}
 			if e.Kind == "human" {
 				step.Decision = decisionReceipt(cmd, e, state)
-				for k, dest := range map[string]**DocumentVersion{"candidate": &step.Candidate, "previous": &step.Previous} {
+				for _, k := range []string{"candidate", "previous"} {
+					dest := &step.Candidate
+					if k == "previous" {
+						dest = &step.Previous
+					}
 					if ref, ok := e.Inputs[k].(flow.Ref); ok && ref.Kind == "Artifact" {
 						content, err := readPin(ctx, q, id.ID, ref.ID)
 						if err != nil {
@@ -278,11 +362,18 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					}
 				}
 			}
-			if step.Status == "gate" && (!e.MatchesEvidence() || !state.GateSourceCurrent(e) || checkPRHeads(ctx, q, id.Root, e.Subjects) != nil) {
-				step.Status = "stale"
-				out.Blockers = append(out.Blockers, "Gate evidence changed. Wait for updated evidence before deciding.")
+			if e.Kind == "human" && (!e.MatchesEvidence() || !state.GateSourceCurrent(e) || checkHeads(heads, e.Subjects) != nil) {
+				step.Superseded = true
+				if step.Status == "gate" {
+					step.Status = "stale"
+					out.Blockers = append(out.Blockers, "Gate evidence changed. Wait for updated evidence before deciding.")
+				}
+			}
+			if step.Status == "gate" && (!out.GraphAvailable || !out.CurrentEpoch || allowed(ctx, q, row, state, e, c.now()) != nil) {
+				step.Status = "blocked"
 			}
 			if step.Status == "gate" {
+				step.Control = "decide"
 				step.Key, step.Evidence, step.Choices, step.RequireNotes = e.Key, e.Evidence, e.Choices, e.RequireNotes
 				evidence := map[string]any{}
 				for k, v := range e.Inputs {
@@ -303,7 +394,12 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					step.Detail = string(b)
 				}
 			} else if reply, ok := state.Replies[e.Key]; ok {
-				_, settled := state.Results[e.Path]
+				value, settled := state.Results[e.Path]
+				step.ReceivedAt = reply.Received
+				if ref, ok := reply.Result.(flow.Ref); ok && ref.Kind == "Receipt" {
+					step.ReceiptID = ref.ID
+				}
+				settled = settled && reflect.DeepEqual(value, reply.Result) && !state.ReaderTimeouts[e.Key]
 				step.Received = settled && step.Status == "settled" && reply.Failure == ""
 				step.Failed = reply.Failure != "" || state.Failures[e.Path] != ""
 				if reply.Failure != "" {
@@ -327,15 +423,13 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					}
 				}
 			}
+			receipt := step.recordedReceipt(cmd)
 			if e.Name == "ao.merge" {
-				var receipt flow.Response
-				if len(cmd.Receipt) > 0 {
-					if err := decode(cmd.Receipt, &receipt); err != nil {
-						return err
-					}
-				}
 				// Never display legacy provider error text. Only the typed
 				// outcome is safe, including after positive reconciliation.
+				if receipt.Merge != nil {
+					step.MergeOutcome = string(receipt.Merge.Outcome)
+				}
 				if m := receipt.Merge; m != nil && m.Outcome != flow.MergeAccepted {
 					step.Detail = m.Reason
 					if m.At > 0 {
@@ -351,33 +445,76 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					step.Detail += ". Merge confirmed on the original head."
 				}
 			}
+			step.review(e, state)
 			out.Steps = append(out.Steps, step)
 		}
-		signals, err := q.WorkflowSignals(ctx, id.ID)
-		if err != nil {
+		out.currentWaits(graph, state, waits)
+		if out.GraphAvailable {
+			for _, path := range slices.Sorted(maps.Keys(state.Watches)) {
+				w := state.Watches[path]
+				out.Watches = append(out.Watches, RunWatch{Location: graph.Location(path), Baseline: w.Baseline, Cursor: w.Cursor, Exit: w.Exit})
+			}
+			out.groups(graph, state)
+		}
+		if err := out.reviewEvidence(ctx, q, root, state, prs); err != nil {
 			return err
 		}
-		for _, sig := range signals {
-			if !slices.Contains(out.Milestones, sig.Name) {
-				out.Milestones = append(out.Milestones, sig.Name)
-			}
-		}
-		if row.Item != "" {
-			// Only one signal per run can have a delivery receipt. Show it
-			// at its emission revision, even after the offer is consumed.
-			for _, sig := range signals {
-				if sig.Receipt == "" {
-					continue
-				}
-				i := sort.Search(len(out.Steps), func(i int) bool { return out.Steps[i].Revision > sig.Revision })
-				out.Steps = slices.Insert(out.Steps, i, StepView{
-					Path: "$/signal/" + sig.Name, Name: sig.Name, Revision: sig.Revision,
-					Status: "delivered", Attempt: 1,
-				})
-				break
-			}
-		}
-		return nil
+		return out.signals(ctx, q, graph, state)
 	})
 	return out, err
+}
+
+func (out *Inspection) signals(ctx context.Context, q *gen.Queries, graph flow.Plan, state flow.RunState) error {
+	signals, err := q.WorkflowInspectionSignals(ctx, gen.WorkflowInspectionSignalsParams{Run: out.Run, WindowSize: historyWindow + 1})
+	if err != nil {
+		return err
+	}
+	signals = recentRows(out, signals, func(s gen.WorkflowSignal) bool { return !s.Offered && s.Receipt == "" })
+	for _, sig := range signals {
+		v := RunSignal{Key: sig.SignalKey, Name: sig.Name, Revision: sig.Revision, Offered: sig.Offered, Consumed: sig.Receipt != ""}
+		var evidence flow.Signal
+		if decode(sig.Evidence, &evidence) == nil && evidence.Key == sig.SignalKey {
+			v.Location = graph.Location(evidence.Path)
+			v.Sequence = evidence.Sequence
+			v.Occurrence = evidence.Occurrence
+			v.Subjects = subjects(state, evidence.Subjects)
+		}
+		out.Signals = append(out.Signals, v)
+		if !slices.Contains(out.Milestones, sig.Name) {
+			out.Milestones = append(out.Milestones, sig.Name)
+		}
+	}
+	if out.Item != "" {
+		// Only one signal per run can have a delivery receipt. Show it
+		// at its emission revision, even after the offer is consumed.
+		for _, sig := range signals {
+			if sig.Receipt == "" {
+				continue
+			}
+			i := sort.Search(len(out.Steps), func(i int) bool { return out.Steps[i].Revision > sig.Revision })
+			out.Steps = slices.Insert(out.Steps, i, StepView{
+				Path: "$/signal/" + sig.Name, Name: sig.Name, Revision: sig.Revision,
+				Status: "delivered", Attempt: 1,
+			})
+			break
+		}
+	}
+
+	return nil
+}
+
+// The queries return one extra historical row plus every open row in
+// revision order. Drop only the oldest historical row on overflow.
+func recentRows[T any](out *Inspection, rows []T, historical func(T) bool) []T {
+	remaining := historyWindow
+	for i, row := range slices.Backward(rows) {
+		if historical(row) {
+			remaining--
+			if remaining < 0 {
+				out.Truncated = true
+				return slices.Delete(rows, i, i+1)
+			}
+		}
+	}
+	return rows
 }

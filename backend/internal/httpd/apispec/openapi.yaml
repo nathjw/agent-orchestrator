@@ -14831,6 +14831,12 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Omit static topology if this exact snapshot is still available.
+        in: query
+        name: knownSnapshot
+        schema:
+          description: Omit static topology if this exact snapshot is still available.
+          type: string
       responses:
         "200":
           content:
@@ -14838,13 +14844,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkflowInspection'
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "409":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: getWorkflowRun
+      summary: Inspect pinned workflow and recorded run evidence
       tags:
       - sessions
     post:
@@ -14870,6 +14882,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkflowInspection'
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "409":
           content:
             application/json:
@@ -31548,16 +31566,56 @@ components:
       type: object
     WorkflowInspection:
       properties:
+        active:
+          type: boolean
         blockers:
           items:
             type: string
           type: array
+        contract:
+          type: string
+        currentEpoch:
+          type: boolean
+        cycle:
+          format: int64
+          type: integer
+        epoch:
+          format: int64
+          type: integer
+        events:
+          items:
+            $ref: '#/components/schemas/WorkflowRunEvent'
+          type: array
+        graphAvailable:
+          type: boolean
+        groups:
+          items:
+            $ref: '#/components/schemas/WorkflowRunGroup'
+          type: array
+        hold:
+          type: string
+        item:
+          type: string
+        lifecycle:
+          type: string
         milestones:
           items:
             type: string
           type: array
         outcome:
           type: string
+        problems:
+          items:
+            $ref: '#/components/schemas/WorkflowRunProblem'
+          type: array
+        pullRequests:
+          items:
+            $ref: '#/components/schemas/WorkflowRunPR'
+          type: array
+        reviews:
+          items:
+            $ref: '#/components/schemas/WorkflowRecordedReview'
+          type: array
         revision:
           format: int64
           type: integer
@@ -31567,17 +31625,45 @@ components:
           items:
             type: string
           type: array
+        sequence:
+          format: int64
+          type: integer
+        signals:
+          items:
+            $ref: '#/components/schemas/WorkflowRunSignal'
+          type: array
+        snapshot:
+          type: string
         steps:
           items:
             $ref: '#/components/schemas/WorkflowStepView'
+          type: array
+        topology:
+          $ref: '#/components/schemas/WorkflowTopology'
+        truncated:
+          type: boolean
+        waitDetails:
+          items:
+            $ref: '#/components/schemas/WorkflowRunWait'
           type: array
         waits:
           items:
             type: string
           type: array
+        watches:
+          items:
+            $ref: '#/components/schemas/WorkflowRunWatch'
+          type: array
         workflowRef:
           type: string
       required:
+      - snapshot
+      - graphAvailable
+      - lifecycle
+      - epoch
+      - currentEpoch
+      - active
+      - sequence
       - run
       - revision
       - steps
@@ -31590,12 +31676,24 @@ components:
           items:
             type: string
           type: array
+        event:
+          type: string
         group:
           type: string
+        handler:
+          type: string
+        iterations:
+          items:
+            type: integer
+          type: array
         members:
           items:
             type: string
           type: array
+        node:
+          type: string
+        occurrence:
+          type: string
         round:
           type: integer
       type: object
@@ -31728,6 +31826,66 @@ components:
       - returns
       - output
       type: object
+    WorkflowRecordedReview:
+      properties:
+        base:
+          type: string
+        batch:
+          type: string
+        comparison:
+          enum:
+          - matching
+          - superseded
+          - unknown
+          type: string
+        created:
+          format: int64
+          type: integer
+        delivered:
+          format: int64
+          type: integer
+        harness:
+          type: string
+        head:
+          type: string
+        id:
+          type: string
+        parent:
+          type: string
+        pr:
+          type: string
+        publication:
+          type: string
+        reviewId:
+          type: string
+        status:
+          type: string
+        verdict:
+          type: string
+      required:
+      - id
+      - batch
+      - pr
+      - head
+      - status
+      - created
+      - comparison
+      type: object
+    WorkflowReviewReport:
+      properties:
+        approved:
+          type: boolean
+        requiredChanges:
+          type: integer
+        suggestions:
+          type: integer
+        summary:
+          type: string
+      required:
+      - approved
+      - requiredChanges
+      - suggestions
+      type: object
     WorkflowReviewerSelection:
       properties:
         autoReview:
@@ -31741,8 +31899,316 @@ components:
         worker:
           type: string
       type: object
+    WorkflowRunChange:
+      properties:
+        key:
+          type: string
+        kind:
+          type: string
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+      required:
+      - kind
+      type: object
+    WorkflowRunCheck:
+      properties:
+        created:
+          format: int64
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+        url:
+          type: string
+      required:
+      - name
+      - status
+      type: object
+    WorkflowRunEvent:
+      properties:
+        changes:
+          items:
+            $ref: '#/components/schemas/WorkflowRunChange'
+          type: array
+        observations:
+          items:
+            $ref: '#/components/schemas/WorkflowRunObservation'
+          type: array
+        recorded:
+          format: int64
+          type: integer
+        revision:
+          format: int64
+          type: integer
+        sequence:
+          format: int64
+          type: integer
+      required:
+      - revision
+      type: object
+    WorkflowRunGroup:
+      properties:
+        completed:
+          items:
+            type: string
+          type: array
+        id:
+          type: string
+        joined:
+          type: boolean
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+        members:
+          items:
+            type: string
+          type: array
+        outstanding:
+          items:
+            type: string
+          type: array
+        superseded:
+          type: boolean
+      required:
+      - id
+      - location
+      - members
+      - joined
+      type: object
+    WorkflowRunNode:
+      properties:
+        arm:
+          enum:
+          - main
+          - watch
+          - handler
+          - then
+          - else
+          - body
+          - branch
+          - call
+          type: string
+        binding:
+          type: string
+        choices:
+          items:
+            type: string
+          type: array
+        condition:
+          type: string
+        forward:
+          items:
+            type: string
+          type: array
+        id:
+          type: string
+        join:
+          type: string
+        kind:
+          enum:
+          - agent
+          - action
+          - call
+          - parallel
+          - transform
+          - if
+          - human
+          - repeat
+          - wait
+          - emit
+          - end
+          - watch
+          type: string
+        limit:
+          type: integer
+        name:
+          type: string
+        parent:
+          type: string
+        session:
+          type: string
+        workflow:
+          type: string
+      required:
+      - id
+      - arm
+      - workflow
+      - kind
+      type: object
+    WorkflowRunObservation:
+      properties:
+        base:
+          type: string
+        event:
+          type: string
+        evidence:
+          type: string
+        head:
+          type: string
+        key:
+          type: string
+        pr:
+          type: string
+        state:
+          enum:
+          - ready
+          - blocked
+          - failed
+          - unknown
+          type: string
+        subjects:
+          items:
+            $ref: '#/components/schemas/WorkflowRunSubject'
+          type: array
+      required:
+      - key
+      - event
+      - state
+      type: object
+    WorkflowRunPR:
+      properties:
+        base:
+          type: string
+        checks:
+          items:
+            $ref: '#/components/schemas/WorkflowRunCheck'
+          type: array
+        ci:
+          type: string
+        head:
+          type: string
+        mergedAt:
+          format: int64
+          type: integer
+        number:
+          format: int64
+          type: integer
+        observed:
+          format: int64
+          type: integer
+        state:
+          type: string
+        url:
+          type: string
+      required:
+      - url
+      - number
+      type: object
+    WorkflowRunProblem:
+      properties:
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+        reason:
+          type: string
+      required:
+      - reason
+      type: object
+    WorkflowRunSignal:
+      properties:
+        consumed:
+          type: boolean
+        key:
+          type: string
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+        name:
+          type: string
+        occurrence:
+          type: string
+        offered:
+          type: boolean
+        revision:
+          format: int64
+          type: integer
+        sequence:
+          format: int64
+          type: integer
+        subjects:
+          items:
+            $ref: '#/components/schemas/WorkflowRunSubject'
+          type: array
+      required:
+      - key
+      - name
+      - revision
+      - offered
+      - consumed
+      type: object
+    WorkflowRunSubject:
+      properties:
+        base:
+          type: string
+        head:
+          type: string
+        identity:
+          type: string
+        pr:
+          type: string
+        scope:
+          type: string
+        superseded:
+          type: boolean
+        version:
+          format: int64
+          type: integer
+      required:
+      - scope
+      - version
+      - identity
+      type: object
+    WorkflowRunWait:
+      properties:
+        evidence:
+          type: string
+        key:
+          type: string
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+        reason:
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        state:
+          enum:
+          - waiting
+          - blocked
+          - failed
+          - unknown
+          - response
+          - decision
+          - receipt
+          - hold
+          type: string
+        subjects:
+          items:
+            $ref: '#/components/schemas/WorkflowRunSubject'
+          type: array
+      required:
+      - state
+      type: object
+    WorkflowRunWatch:
+      properties:
+        baseline:
+          format: int64
+          type: integer
+        cursor:
+          format: int64
+          type: integer
+        exit:
+          format: int64
+          type: integer
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+      required:
+      - location
+      - baseline
+      - cursor
+      type: object
     WorkflowStepView:
       properties:
+        agentRequest:
+          type: string
         agentSession:
           type: string
         agentSettings:
@@ -31757,9 +32223,16 @@ components:
           items:
             type: string
           type: array
+        control:
+          enum:
+          - decide
+          - recheck
+          type: string
         decision:
           $ref: '#/components/schemas/WorkflowDecisionView'
         detail:
+          type: string
+        effectKey:
           type: string
         evidence:
           type: string
@@ -31767,27 +32240,60 @@ components:
           type: boolean
         key:
           type: string
+        kind:
+          type: string
         location:
           $ref: '#/components/schemas/WorkflowLocation'
+        mergeOutcome:
+          type: string
         name:
+          type: string
+        occurrence:
           type: string
         path:
           type: string
         previous:
           $ref: '#/components/schemas/WorkflowDocumentVersion'
+        receipt:
+          enum:
+          - accepted
+          - failed
+          - unknown
+          - checking
+          - unapplied
+          type: string
+        receiptId:
+          type: string
         received:
           type: boolean
+        receivedAt:
+          format: int64
+          type: integer
+        report:
+          $ref: '#/components/schemas/WorkflowReviewReport'
         request:
           type: string
         requireNotes:
           items:
             type: string
           type: array
+        reviewBatch:
+          type: string
+        reviewPass:
+          type: string
         revision:
           format: int64
           type: integer
+        sourceEvidence:
+          type: string
         status:
           type: string
+        subjects:
+          items:
+            $ref: '#/components/schemas/WorkflowRunSubject'
+          type: array
+        superseded:
+          type: boolean
         target:
           type: string
       required:
@@ -31796,6 +32302,18 @@ components:
       - status
       - attempt
       - revision
+      type: object
+    WorkflowTopology:
+      properties:
+        nodes:
+          items:
+            $ref: '#/components/schemas/WorkflowRunNode'
+          type: array
+        root:
+          type: string
+      required:
+      - root
+      - nodes
       type: object
     WorkspaceBranchResponse:
       properties:

@@ -53,9 +53,10 @@ type Observation struct {
 	NextPolicy        int64
 }
 type Coordinator struct {
-	Agents         AgentLauncher
-	ReviewProvider *github.Provider
-	Reviewers      func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)
+	inspectionPlans inspectionCache
+	Agents          AgentLauncher
+	ReviewProvider  *github.Provider
+	Reviewers       func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)
 	// A local reader still owns its result while the adapter is running.
 	// After restart the durable lease and authenticated lookup take over.
 	readers sync.Map

@@ -28,7 +28,7 @@ func TestWorkflowRecheckLostReply(t *testing.T) {
 	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 	must(t, err)
 	s := view.Steps[0]
-	if s.Status != "inspection" || s.Request == "" || s.Key == "" || s.Evidence == "" {
+	if s.Control != "recheck" || s.Status != "inspection" || s.Request == "" || s.Key == "" || s.Evidence == "" {
 		t.Fatal(s)
 	}
 	in := GateInput{Operation: "recheck", Run: view.Run, Key: s.Key, Revision: s.Revision, Evidence: s.Evidence, RequestID: "first"}
@@ -91,7 +91,7 @@ func TestWorkflowGateHistoryAndVersion(t *testing.T) {
 	view, err = h.InspectRun(h.ctx, h.id.Root, nil)
 	must(t, err)
 	second := view.Steps[len(view.Steps)-1]
-	if second.Location.Round != 2 || second.Previous.Version != gate.Candidate.Version || second.Candidate.Content != "draft B" || view.Steps[1].Decision.Notes != in.Notes {
+	if second.Control != "decide" || second.Location.Node != gate.Location.Node || second.EffectKey == gate.EffectKey || second.Location.Round != 2 || second.Previous.Version != gate.Candidate.Version || second.Candidate.Content != "draft B" || view.Steps[1].Decision.Notes != in.Notes {
 		t.Fatal(view)
 	}
 	in.Choice = "approve"
@@ -227,6 +227,10 @@ func TestWorkflowGateHeadChangesBeforeHostWake(t *testing.T) {
 	first := gateChoice(h, pr.URL+" A")
 	pr.HeadSHA = "B"
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	stale := inspectStable(h).Steps[0]
+	if !stale.Superseded || stale.Control != "" || stale.Key != "" || stale.Status != "stale" {
+		t.Fatal(stale)
+	}
 	if _, err := h.InspectRun(h.ctx, h.id.Root, &first); !errors.Is(err, ErrStale) {
 		t.Fatal("accepted old head before host wake", err)
 	}

@@ -1538,6 +1538,327 @@ func (q *Queries) WorkflowInputs(ctx context.Context, root string) ([]WorkflowIn
 	return items, nil
 }
 
+const workflowInspectionAgents = `-- name: WorkflowInspectionAgents :many
+SELECT w.id,w.phase,w.target_session_id,w.target_turn_id
+FROM coordination_work_requests w JOIN sessions s ON s.id=w.target_session_id
+WHERE s.task_parent_id=?1 AND w.caller_session_id=?1
+AND w.id IN (SELECT value FROM json_each(?2))
+`
+
+type WorkflowInspectionAgentsParams struct {
+	Root     sql.NullString
+	Requests interface{}
+}
+
+type WorkflowInspectionAgentsRow struct {
+	ID              string
+	Phase           string
+	TargetSessionID string
+	TargetTurnID    string
+}
+
+func (q *Queries) WorkflowInspectionAgents(ctx context.Context, arg WorkflowInspectionAgentsParams) ([]WorkflowInspectionAgentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionAgents, arg.Root, arg.Requests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowInspectionAgentsRow{}
+	for rows.Next() {
+		var i WorkflowInspectionAgentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Phase,
+			&i.TargetSessionID,
+			&i.TargetTurnID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowInspectionChecks = `-- name: WorkflowInspectionChecks :many
+SELECT c.pr_url,c.name,c.commit_hash,c.status,c.url,c.created_at
+FROM pr_checks c JOIN pr p ON p.url=c.pr_url AND p.head_sha=c.commit_hash
+WHERE p.session_id=? AND c.commit_hash<>''
+ORDER BY c.pr_url,c.name LIMIT ?
+`
+
+type WorkflowInspectionChecksParams struct {
+	SessionID domain.SessionID
+	Limit     int64
+}
+
+type WorkflowInspectionChecksRow struct {
+	PRURL      string
+	Name       string
+	CommitHash string
+	Status     domain.PRCheckStatus
+	URL        string
+	CreatedAt  time.Time
+}
+
+func (q *Queries) WorkflowInspectionChecks(ctx context.Context, arg WorkflowInspectionChecksParams) ([]WorkflowInspectionChecksRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionChecks, arg.SessionID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowInspectionChecksRow{}
+	for rows.Next() {
+		var i WorkflowInspectionChecksRow
+		if err := rows.Scan(
+			&i.PRURL,
+			&i.Name,
+			&i.CommitHash,
+			&i.Status,
+			&i.URL,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowInspectionCommands = `-- name: WorkflowInspectionCommands :many
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE workflow_commands.run_id=?1
+AND (status NOT IN ('settled','retired') OR effect_key IN (
+ SELECT effect_key FROM workflow_commands WHERE run_id=?1 AND status IN ('retired','settled')
+ ORDER BY revision DESC,rowid DESC LIMIT ?2
+)) ORDER BY revision,rowid
+`
+
+type WorkflowInspectionCommandsParams struct {
+	Run        string
+	WindowSize int64
+}
+
+// Inspection keeps unresolved exchanges outside the history window.
+func (q *Queries) WorkflowInspectionCommands(ctx context.Context, arg WorkflowInspectionCommandsParams) ([]WorkflowCommand, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionCommands, arg.Run, arg.WindowSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowCommand{}
+	for rows.Next() {
+		var i WorkflowCommand
+		if err := rows.Scan(
+			&i.EffectKey,
+			&i.RunID,
+			&i.Revision,
+			&i.Superseded,
+			&i.Path,
+			&i.Request,
+			&i.RequestHash,
+			&i.Resource,
+			&i.Final,
+			&i.Status,
+			&i.Generation,
+			&i.Expires,
+			&i.DecisionID,
+			&i.Receipt,
+			&i.AgentRequest,
+			&i.ReviewPass,
+			&i.ResultTurn,
+			&i.ResultJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowInspectionHistory = `-- name: WorkflowInspectionHistory :many
+SELECT revision,recorded,transitions,evidence FROM workflow_history
+WHERE run_id=? AND (transitions NOT IN ('null','[]') OR revision=?)
+ORDER BY revision DESC LIMIT ?
+`
+
+type WorkflowInspectionHistoryParams struct {
+	RunID    string
+	Revision int64
+	Limit    int64
+}
+
+type WorkflowInspectionHistoryRow struct {
+	Revision    int64
+	Recorded    int64
+	Transitions string
+	Evidence    []byte
+}
+
+func (q *Queries) WorkflowInspectionHistory(ctx context.Context, arg WorkflowInspectionHistoryParams) ([]WorkflowInspectionHistoryRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionHistory, arg.RunID, arg.Revision, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowInspectionHistoryRow{}
+	for rows.Next() {
+		var i WorkflowInspectionHistoryRow
+		if err := rows.Scan(
+			&i.Revision,
+			&i.Recorded,
+			&i.Transitions,
+			&i.Evidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowInspectionReviews = `-- name: WorkflowInspectionReviews :many
+SELECT id,review_id,batch_id,parent_run_id,pr_url,target_sha,workflow_base_sha,
+       harness,status,verdict,created_at,github_review_id,delivered_at
+FROM review_run WHERE review_run.session_id=?1 AND (
+ id IN (SELECT value FROM json_each(?2))
+ OR batch_id IN (SELECT value FROM json_each(?3))
+ OR parent_run_id IN (SELECT id FROM review_run WHERE session_id=?1
+ AND batch_id IN (SELECT value FROM json_each(?3))))
+ORDER BY created_at DESC,id LIMIT ?4
+`
+
+type WorkflowInspectionReviewsParams struct {
+	Root       domain.SessionID
+	Passes     interface{}
+	Batches    interface{}
+	WindowSize int64
+}
+
+type WorkflowInspectionReviewsRow struct {
+	ID              string
+	ReviewID        string
+	BatchID         string
+	ParentRunID     string
+	PRURL           string
+	TargetSha       string
+	WorkflowBaseSha string
+	Harness         domain.ReviewerHarness
+	Status          domain.ReviewRunStatus
+	Verdict         domain.ReviewVerdict
+	CreatedAt       time.Time
+	GithubReviewID  string
+	DeliveredAt     sql.NullTime
+}
+
+func (q *Queries) WorkflowInspectionReviews(ctx context.Context, arg WorkflowInspectionReviewsParams) ([]WorkflowInspectionReviewsRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionReviews,
+		arg.Root,
+		arg.Passes,
+		arg.Batches,
+		arg.WindowSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowInspectionReviewsRow{}
+	for rows.Next() {
+		var i WorkflowInspectionReviewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReviewID,
+			&i.BatchID,
+			&i.ParentRunID,
+			&i.PRURL,
+			&i.TargetSha,
+			&i.WorkflowBaseSha,
+			&i.Harness,
+			&i.Status,
+			&i.Verdict,
+			&i.CreatedAt,
+			&i.GithubReviewID,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowInspectionSignals = `-- name: WorkflowInspectionSignals :many
+SELECT run_id, signal_key, name, revision, evidence, offered, receipt FROM workflow_signals WHERE workflow_signals.run_id=?1
+AND (offered OR receipt<>'' OR signal_key IN (
+ SELECT signal_key FROM workflow_signals WHERE run_id=?1 AND NOT offered AND receipt=''
+ ORDER BY revision DESC,rowid DESC LIMIT ?2
+)) ORDER BY revision,rowid
+`
+
+type WorkflowInspectionSignalsParams struct {
+	Run        string
+	WindowSize int64
+}
+
+func (q *Queries) WorkflowInspectionSignals(ctx context.Context, arg WorkflowInspectionSignalsParams) ([]WorkflowSignal, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionSignals, arg.Run, arg.WindowSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowSignal{}
+	for rows.Next() {
+		var i WorkflowSignal
+		if err := rows.Scan(
+			&i.RunID,
+			&i.SignalKey,
+			&i.Name,
+			&i.Revision,
+			&i.Evidence,
+			&i.Offered,
+			&i.Receipt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowObligations = `-- name: WorkflowObligations :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=?1 AND
  (r.blocked=1 OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=r.item

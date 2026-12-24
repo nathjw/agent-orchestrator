@@ -70,24 +70,34 @@ func approvedPlan(ctx context.Context, q *gen.Queries, s flow.RunState, plan flo
 
 // A provider update may reach SQLite before the host has retired the command.
 func checkPRHeads(ctx context.Context, q *gen.Queries, root domain.SessionID, subjects []flow.Subject) error {
-	var heads map[string]string
 	for _, subject := range subjects {
-		if !strings.HasPrefix(subject.Scope, "pr/") && !strings.HasPrefix(subject.Scope, "pr-base/") {
-			continue
-		}
-		if heads == nil {
+		if strings.HasPrefix(subject.Scope, "pr/") || strings.HasPrefix(subject.Scope, "pr-base/") {
 			prs, err := q.ListPRsBySession(ctx, root)
 			if err != nil {
 				return err
 			}
-			heads = make(map[string]string, len(prs))
-			for _, pr := range prs {
-				if pr.HeadSha != "" {
-					target := flow.Target{URL: pr.URL, HeadSHA: pr.HeadSha, Terminal: pr.IsMerged != 0 || pr.IsClosed != 0}
-					heads["pr/"+pr.URL] = target.Subject(nil).Identity
-					heads["pr-base/"+pr.URL] = pr.BaseSha
-				}
-			}
+			return checkHeads(prHeads(prs), subjects)
+		}
+	}
+	return nil
+}
+
+func prHeads(prs []gen.PR) map[string]string {
+	heads := make(map[string]string, len(prs))
+	for _, pr := range prs {
+		if pr.HeadSha != "" {
+			target := flow.Target{URL: pr.URL, HeadSHA: pr.HeadSha, Terminal: pr.IsMerged != 0 || pr.IsClosed != 0}
+			heads["pr/"+pr.URL] = target.Subject(nil).Identity
+			heads["pr-base/"+pr.URL] = pr.BaseSha
+		}
+	}
+	return heads
+}
+
+func checkHeads(heads map[string]string, subjects []flow.Subject) error {
+	for _, subject := range subjects {
+		if !strings.HasPrefix(subject.Scope, "pr/") && !strings.HasPrefix(subject.Scope, "pr-base/") {
+			continue
 		}
 		if heads[subject.Scope] != subject.Identity {
 			return ErrStale

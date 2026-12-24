@@ -413,3 +413,45 @@ DELETE FROM obsolete_workflow_graphs;
 UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',review_pass=''
  WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request);
+
+-- Inspection keeps unresolved exchanges outside the history window.
+-- name: WorkflowInspectionCommands :many
+SELECT * FROM workflow_commands WHERE workflow_commands.run_id=sqlc.arg(run)
+AND (status NOT IN ('settled','retired') OR effect_key IN (
+ SELECT effect_key FROM workflow_commands WHERE run_id=sqlc.arg(run) AND status IN ('retired','settled')
+ ORDER BY revision DESC,rowid DESC LIMIT sqlc.arg(window_size)
+)) ORDER BY revision,rowid;
+
+-- name: WorkflowInspectionHistory :many
+SELECT revision,recorded,transitions,evidence FROM workflow_history
+WHERE run_id=? AND (transitions NOT IN ('null','[]') OR revision=?)
+ORDER BY revision DESC LIMIT ?;
+
+-- name: WorkflowInspectionSignals :many
+SELECT * FROM workflow_signals WHERE workflow_signals.run_id=sqlc.arg(run)
+AND (offered OR receipt<>'' OR signal_key IN (
+ SELECT signal_key FROM workflow_signals WHERE run_id=sqlc.arg(run) AND NOT offered AND receipt=''
+ ORDER BY revision DESC,rowid DESC LIMIT sqlc.arg(window_size)
+)) ORDER BY revision,rowid;
+
+-- name: WorkflowInspectionAgents :many
+SELECT w.id,w.phase,w.target_session_id,w.target_turn_id
+FROM coordination_work_requests w JOIN sessions s ON s.id=w.target_session_id
+WHERE s.task_parent_id=sqlc.arg(root) AND w.caller_session_id=sqlc.arg(root)
+AND w.id IN (SELECT value FROM json_each(sqlc.arg(requests)));
+
+-- name: WorkflowInspectionReviews :many
+SELECT id,review_id,batch_id,parent_run_id,pr_url,target_sha,workflow_base_sha,
+       harness,status,verdict,created_at,github_review_id,delivered_at
+FROM review_run WHERE review_run.session_id=sqlc.arg(root) AND (
+ id IN (SELECT value FROM json_each(sqlc.arg(passes)))
+ OR batch_id IN (SELECT value FROM json_each(sqlc.arg(batches)))
+ OR parent_run_id IN (SELECT id FROM review_run WHERE session_id=sqlc.arg(root)
+ AND batch_id IN (SELECT value FROM json_each(sqlc.arg(batches)))))
+ORDER BY created_at DESC,id LIMIT sqlc.arg(window_size);
+
+-- name: WorkflowInspectionChecks :many
+SELECT c.pr_url,c.name,c.commit_hash,c.status,c.url,c.created_at
+FROM pr_checks c JOIN pr p ON p.url=c.pr_url AND p.head_sha=c.commit_hash
+WHERE p.session_id=? AND c.commit_hash<>''
+ORDER BY c.pr_url,c.name LIMIT ?;

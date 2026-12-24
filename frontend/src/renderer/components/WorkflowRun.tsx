@@ -250,17 +250,24 @@ export function WorkflowRun({
 	const key = sessionUiKey(id, hostId);
 	const [, selectAgent] = useSelectedAgent(key);
 	const [, showArchived] = useArchivedAgents(key);
+	const cache = useQueryClient();
+	const queryKey = ["workflow-run", hostId, id];
 	const params = { path: { sessionId: id } };
 	const query = useQuery({
-		queryKey: ["workflow-run", hostId, id],
+		queryKey,
 		retry: false,
 		refetchInterval: 5000,
 		queryFn: async () => {
+			const previous = cache.getQueryData<components["schemas"]["WorkflowInspection"]>(queryKey);
+			const knownSnapshot = previous?.topology ? previous.snapshot : undefined;
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/workflow/run",
-				{ params },
+				{ params: knownSnapshot ? { ...params, query: { knownSnapshot } } : params },
 			);
 			if (error) throw apiErrorException(error);
+			if (data.graphAvailable && !data.topology && knownSnapshot && data.snapshot === knownSnapshot) {
+				return { ...data, topology: previous?.topology };
+			}
 			return data;
 		},
 	});

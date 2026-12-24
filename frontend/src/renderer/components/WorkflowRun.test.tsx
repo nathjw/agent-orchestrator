@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkflowRun } from "./WorkflowRun";
+import implementationRun from "./testdata/implementation-run.json";
 
 const host = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
@@ -266,4 +267,30 @@ it("refreshes saved reviewer and merge policy after reconnect", async () => {
 	await screen.findByText("Additional reviewer · claude-code · saved");
 	expect(screen.getByText("Auto Review on · Auto Merge off")).toBeInTheDocument();
 	expect(screen.queryByText("Auto Review off · Auto Merge on")).toBeNull();
+});
+
+it("reuses the pinned topology only on the original host while it remains available", async () => {
+	const client = new QueryClient();
+	const queryKey = ["workflow-run", "first", "lead"];
+	const { topology, snapshot, ...evidence } = implementationRun;
+	host.GET.mockReset()
+		.mockResolvedValueOnce({ data: implementationRun })
+		.mockResolvedValueOnce({ data: { ...evidence, snapshot } })
+		.mockResolvedValueOnce({ data: { ...evidence, snapshot, graphAvailable: false } })
+		.mockResolvedValueOnce({ data: implementationRun });
+	const inspector = (hostId: string) => (
+		<QueryClientProvider client={client}>
+			<WorkflowRun hostId={hostId} id="lead" />
+		</QueryClientProvider>
+	);
+	const view = render(inspector("first"));
+	await screen.findByText(/Lead assignment · pending/);
+	await client.invalidateQueries({ queryKey });
+	expect(host.GET.mock.calls[1][1].params.query).toEqual({ knownSnapshot: snapshot });
+	expect(client.getQueryData(queryKey)).toMatchObject({ topology });
+	await client.invalidateQueries({ queryKey });
+	expect(client.getQueryData(queryKey)).not.toHaveProperty("topology");
+	view.rerender(inspector("second"));
+	await screen.findByText(/Lead assignment · pending/);
+	expect(host.GET.mock.calls[3][1].params.query).toBeUndefined();
 });
