@@ -62,6 +62,12 @@ At a decision, compare the pinned candidate with the previous version. Enter not
 
 If acceptance is unknown, inspect **Original request** and the target lead, review or PR. Choose **Recheck receipt**. This queues a lookup by the original identity. The daemon can recover a verified result or apply existing retry policy after confirmed non-acceptance. A timeout, missing reply or idle process proves neither. If the status stays unknown, check the receiver and host settings. Use the existing Stop control to prevent further work. Stopping cannot reverse an accepted operation. Do not manually repeat the effect.
 
+For an Implementation merge, check the PR URL and head in **Run**.
+
+- **Merge not sent** or a definite head or mergeability refusal allows another attempt after fresh checks and backoff. A new head needs its own review where required. If automatic merging pauses, check repository permissions, rate limits and branch rules.
+- **Merge outcome unknown** includes older receipts with a missing response. An open, green PR cannot establish that the provider refused the request. Check provider history for the original PR and head. If they merged, let AO refresh the PR and choose **Recheck receipt**. The lookup reads recorded provider evidence and cannot send another merge.
+- If the provider independently confirms that the original request failed and no merge is pending, an authorised human can resolve blockers, verify current consent, review, checks and stack order, then merge that exact head through the provider. Let AO observe the result. If the outcome remains uncertain, leave the task under inspection and contact the provider or stop the work. Never override a hold, change heads to clear a receipt or edit the database. Closing the PR without merging cannot satisfy the delivery contract.
+
 From an operator CLI, use `ao workflows run SESSION`. Copy the run ID and the affected step’s **revision**, **key** and **evidence** into a JSON file. Supply a unique request ID. For example, replace the sample values below with the exact returned values.
 
 ```json

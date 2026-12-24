@@ -53,6 +53,9 @@ func TestMergePullRequest_MapsGitHubFailures(t *testing.T) {
 		status int
 		want   error
 	}{
+		{name: "access", status: http.StatusForbidden, want: ports.ErrSCMForbidden},
+		{name: "invalid", status: http.StatusUnprocessableEntity, want: ports.ErrSCMRejected},
+		{name: "limited", status: http.StatusTooManyRequests, want: ports.ErrSCMRejected},
 		{name: "not found", status: http.StatusNotFound, want: ports.ErrSCMNotFound},
 		{name: "head changed", status: http.StatusConflict, want: ports.ErrSCMHeadChanged},
 		{name: "merge blocked", status: http.StatusMethodNotAllowed, want: ports.ErrSCMNotMergeable},
@@ -66,6 +69,32 @@ func TestMergePullRequest_MapsGitHubFailures(t *testing.T) {
 			_, err := newProviderForTest(t, f).MergePullRequest(ctx(), validMergeRequest())
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestMergePullRequest_Ambiguous(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"server", 502, `{"message":"not mergeable"}`},
+		{"async", 202, `{"merged":true}`},
+		{"incomplete", 200, `{}`},
+		{"malformed", 200, `{"merged":`},
+		{"unexpected", 200, `{"merged":false,"message":"not mergeable"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeGH(t)
+			f.on(http.MethodPut, "/repos/octocat/hello/pulls/42/merge", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			_, err := newProviderForTest(t, f).MergePullRequest(ctx(), validMergeRequest())
+			if err == nil || errors.Is(err, ports.ErrSCMNotMergeable) || errors.Is(err, ports.ErrSCMRejected) || errors.Is(err, ports.ErrSCMHeadChanged) {
+				t.Fatal(err)
 			}
 		})
 	}

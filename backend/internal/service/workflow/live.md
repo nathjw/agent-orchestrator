@@ -40,6 +40,12 @@ Read `GET /api/v1/sessions/{sessionId}/workflow/run` on the owning host. Send th
 
 A recheck records the request and advances the command generation atomically. The host inspects this command after restart through the existing expired checking claim. A successful POST acknowledges the lookup request only. Policy, account availability, holds and Stop can defer progress. A duplicate returns the current run. A new lookup needs fresh evidence. No request supplies an acceptance verdict, result or retry budget.
 
+### Implementation merge recovery
+
+Direct and queue owners use the same guarded action. A preflight veto or a token lookup failure before HTTP dispatch consumes no provider attempt. A definite head conflict or mergeability refusal ends that command. The watch waits at least 30 seconds after the first refusal and 60 seconds after the second. A newer SCM observation can restore eligibility. If an unchanged poll left the stored observation untouched, the daemon can refresh readiness read-only. It reuses the result for up to a minute while dispatch is deferred. Each new write repeats provider and owner checks. Three refusals for the same occurrence, or an access, validation or rate-limit rejection, pause automatic writes for that occurrence. Inspect **Run** or the queue inspection response for the next action.
+
+A timeout, cancellation during submission, lost commit or legacy inspection without reliable evidence remains uncertain across restarts. The host checks the recorded PR for a confirmed merge on the original owner, URL and head. Duplicate negative lookups leave the receipt alone. An explicit recheck retains the original outcome and advances the lookup generation. The command continues to fence delivery until matching evidence arrives. There is no operator override for acceptance. Follow [receipt recovery](../../../../docs/workflows.md#read-a-run-and-recover-a-receipt) for safe manual resolution.
+
 ## Execution boundaries
 
 1. `workflow.ResolveImplementation` compiles the registered source using

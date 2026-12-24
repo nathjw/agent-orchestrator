@@ -15,11 +15,12 @@ const (
 // Check identifies the first decisive observation. Evidence is a request,
 // member or review run ID. A sibling can block an otherwise ready target.
 type Check struct {
-	State          State
-	Reason         string
-	Evidence       string
-	PRURL, HeadSHA string
-	BaseSHA        string `json:",omitempty"`
+	MergeProbeAfter int64 `json:",omitempty"`
+	State           State
+	Reason          string
+	Evidence        string
+	PRURL, HeadSHA  string
+	BaseSHA         string `json:",omitempty"`
 }
 
 func (c Check) OK() bool { return c.State == Ready }

@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// ErrSCMMergeNotSubmitted is proof that no merge request was sent.
+var ErrSCMMergeNotSubmitted = errors.New("merge not submitted")
+
 // ErrSCMHeadChanged indicates that the pull request advanced beyond the head
 // SHA supplied with the mutation.
 var ErrSCMHeadChanged = errors.New("scm: pull request head changed")

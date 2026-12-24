@@ -515,7 +515,7 @@ func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
 }
 
 func TestImplementationMergeOne(t *testing.T) {
-	for _, name := range []string{"ok", "revoke", "replace", "QA withdrawn", "stale approval", "closed sibling", "feedback partial", "runtime unknown", "budget"} {
+	for _, name := range []string{"ok", "revoke", "replace", "QA withdrawn", "hold", "stop", "alias", "retarget", "stale approval", "closed sibling", "feedback partial", "runtime unknown", "budget"} {
 		t.Run(name, func(t *testing.T) {
 			svc, st, sessions, m := directFixture()
 			st.pr.Number = 1
@@ -533,6 +533,14 @@ func TestImplementationMergeOne(t *testing.T) {
 					st.pr.HeadSHA = "B"
 				case "QA withdrawn":
 					allowed = false
+				case "hold":
+					st.rec.TaskLifecycle = domain.TaskOnHold
+				case "stop":
+					st.interrupted = true
+				case "alias":
+					st.pr.URL = "different"
+				case "retarget":
+					st.pr.TargetBranch = "different"
 				case "stale approval":
 					st.reviews[0].TargetSHA = "stale"
 				case "closed sibling":
@@ -643,8 +651,10 @@ func TestImplementationMergeRefusalOrLostResponse(t *testing.T) {
 		t.Fatal(err, merger.calls)
 	}
 	merger.reject = nil
-	merger.afterAdmission = errors.New("response lost")
-	if err := merge(); !errors.Is(err, merger.afterAdmission) || errors.Is(err, ErrMergeNotSubmitted) || merger.calls != 1 {
-		t.Fatal(err, merger.calls)
+	for i, outcome := range []error{prsvc.ErrPRHeadChanged, prsvc.ErrPRNotMergeable, context.DeadlineExceeded, context.Canceled, errors.New("response lost")} {
+		merger.afterAdmission = outcome
+		if err := merge(); !errors.Is(err, outcome) || errors.Is(err, ErrMergeNotSubmitted) || merger.calls != i+1 {
+			t.Fatal(err, merger.calls)
+		}
 	}
 }

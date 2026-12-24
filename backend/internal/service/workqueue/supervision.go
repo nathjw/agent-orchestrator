@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
@@ -24,11 +25,12 @@ const missingPRAttention = workflowAttentionPrefix + "worker finished its turn w
 
 // Inspection is a read-only, item-scoped view of the saved workflow and receipts.
 type Inspection struct {
-	Item     domain.WorkQueueItem
-	Queue    domain.ProjectWorkQueue
-	Lead     *domain.Session
-	Requests []domain.CoordinationWork
-	Reviews  []domain.CurrentHeadReviewRun
+	mergeAttention string
+	Item           domain.WorkQueueItem
+	Queue          domain.ProjectWorkQueue
+	Lead           *domain.Session
+	Requests       []domain.CoordinationWork
+	Reviews        []domain.CurrentHeadReviewRun
 }
 
 // Progress distinguishes proven ended work from active or uncertain ownership.
@@ -92,6 +94,10 @@ func (s *Service) Inspect(ctx context.Context, id string, caller domain.SessionI
 		return out, err
 	}
 	out.Item = item
+	// Project the receipt without changing queue policy, phase or revision.
+	if out.Item.Error == "" {
+		out.Item.Error = out.mergeAttention
+	}
 	out.Queue, _, err = s.d.Store.GetWorkQueue(ctx, item.ProjectID)
 	return out, err
 }
@@ -122,6 +128,15 @@ func (r SessionRuntime) Inspect(ctx context.Context, item domain.WorkQueueItem) 
 			return out, err
 		}
 		out.Lead = &lead
+		if item.Settings.WorkflowRef != "" && item.Phase == "running" && item.Settings.AutoMerge {
+			task, found, err := r.Store.GetTaskWorkflow(ctx, item.LeadSessionID)
+			if err != nil {
+				return out, err
+			}
+			if found && (task.WaitReason == workflow.MergeUnconfirmed || task.WaitReason == workflow.MergeIntervention) {
+				out.mergeAttention = task.WaitReason + ". " + task.NextAction
+			}
+		}
 		if len(lead.PRs) > 0 {
 			out.Reviews, err = r.Store.ListCurrentHeadReviewRunsForSession(ctx, item.LeadSessionID)
 			if err != nil {

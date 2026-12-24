@@ -219,27 +219,14 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		return MergeResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
-	if err := s.guardStackedMerge(ctx, ref); err != nil {
-		return MergeResult{}, err
-	}
-	fresh, review, err := s.fetchMergeReadiness(ctx, ref)
-	if err != nil {
-		return MergeResult{}, err
-	}
-	if !strings.EqualFold(fresh.PR.HeadSHA, expectedHead) {
-		return MergeResult{}, ErrPRHeadChanged
-	}
-	if base := request.ExpectedBaseSHA; base != "" && (!strings.EqualFold(base, tracked.BaseSHA) || !strings.EqualFold(base, fresh.PR.BaseSHA)) {
-		return MergeResult{}, fmt.Errorf("%w: approved base changed or unavailable", ErrPRPreconditions)
-	}
-	if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, repo, fresh)) {
-		return MergeResult{}, ErrPRPreconditions
-	}
-
-	if request.RequireStackCheck {
-		if err := s.checkStack(ctx, ref, true); err != nil {
+	if !request.RequireStackCheck {
+		if err := s.guardStackedMerge(ctx, ref); err != nil {
 			return MergeResult{}, err
 		}
+	}
+	fresh, err := s.checkMergeTarget(ctx, tracked, ref, request)
+	if err != nil {
+		return MergeResult{}, err
 	}
 	if request.BeforeMerge != nil {
 		if err := request.BeforeMerge(ctx); err != nil {
@@ -271,6 +258,45 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		MergeCommitSHA: out.MergeCommitSHA,
 		StateChangedAt: mergedAt,
 	}, nil
+}
+
+// CheckWorkflowMerge refreshes eligibility when an unchanged observer poll
+// left no new row. It cannot submit a merge or invoke an admission callback.
+func (s *ActionService) CheckWorkflowMerge(ctx context.Context, tracked domain.PullRequest, base string) error {
+	repo, ok := scmRepoForPR(tracked)
+	if !ok || s.reader == nil {
+		return ErrPRPreconditions
+	}
+	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
+	_, err := s.checkMergeTarget(ctx, tracked, ref, MergeRequest{PRURL: tracked.URL, ExpectedHeadSHA: tracked.HeadSHA, ExpectedBaseSHA: base, RequireStackCheck: true, AllowNoChecks: true})
+	return err
+}
+
+func (s *ActionService) checkMergeTarget(ctx context.Context, tracked domain.PullRequest, ref ports.SCMPRRef, request MergeRequest) (ports.SCMObservation, error) {
+	fresh, review, err := s.fetchMergeReadiness(ctx, ref)
+	if err != nil {
+		return ports.SCMObservation{}, err
+	}
+	if !strings.EqualFold(fresh.PR.HeadSHA, strings.TrimSpace(request.ExpectedHeadSHA)) {
+		return ports.SCMObservation{}, ErrPRHeadChanged
+	}
+	if base := request.ExpectedBaseSHA; base != "" && (!strings.EqualFold(base, tracked.BaseSHA) || !strings.EqualFold(base, fresh.PR.BaseSHA)) {
+		return ports.SCMObservation{}, fmt.Errorf("%w: approved base changed or unavailable", ErrPRPreconditions)
+	}
+	if !readyToMerge(fresh, review, request.AllowNoChecks && s.noChecksSettled(ctx, ref.Repo, fresh)) {
+		return ports.SCMObservation{}, ErrPRPreconditions
+	}
+
+	if request.RequireStackCheck {
+		if tracked.URL != request.PRURL || fresh.PR.URL != tracked.URL ||
+			tracked.TargetBranch != "" && fresh.PR.TargetBranch != tracked.TargetBranch {
+			return ports.SCMObservation{}, ErrPRPreconditions
+		}
+		if err := s.checkStack(ctx, ref, true); err != nil {
+			return ports.SCMObservation{}, err
+		}
+	}
+	return fresh, nil
 }
 
 // recordMerge brings AO up to date with a merge the provider confirmed, from

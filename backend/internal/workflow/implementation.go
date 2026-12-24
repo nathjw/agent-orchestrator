@@ -375,3 +375,11 @@ func (p Plan) CheckReviewers(members []domain.TaskReviewer) error {
 	}
 	return nil
 }
+
+// Shared by Run and the read-only queue supervision view.
+const (
+	MergeIntervention       = "Automatic merge paused after provider refusal"
+	MergeInterventionAction = "Check access, rate limits and branch rules. An authorised human can merge the reviewed head after resolving the refusal."
+	MergeUnconfirmed        = "Merge outcome unknown"
+	MergeLookupAction       = "Verify the original PR and head in Run, then Recheck receipt. Do not repeat the merge while acceptance is uncertain."
+)

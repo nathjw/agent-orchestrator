@@ -44,7 +44,28 @@ type Effect struct {
 	Subjects                                         []Subject
 	Deadline                                         int64
 }
+
+// MergeAttempt records the original outcome independently of a later lookup.
+// The immutable command retains the pinned PR and head, including after retirement.
+type MergeAttempt struct {
+	Occurrence string
+	At         int64
+	Reason     string
+	Outcome    MergeOutcome
+}
+
+type MergeOutcome string
+
+const (
+	MergeUnsent   MergeOutcome = "unsent"
+	MergeRefused  MergeOutcome = "refused"
+	MergeDenied   MergeOutcome = "denied"
+	MergeAccepted MergeOutcome = "accepted"
+	MergeUnknown  MergeOutcome = "unknown"
+)
+
 type Response struct {
+	Merge    *MergeAttempt `json:",omitempty"`
 	Key      string
 	Received int64
 	Result   any
