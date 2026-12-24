@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
-import { projection as parse, isRecord, type Fields, type Value } from "../lib/workflow-session";
-import { button, input, Field, sameRecord, WorkflowAgentFields, type Options } from "./WorkflowField";
+import { projection as parse, isRecord, type EditTarget, type Fields, type Value } from "../lib/workflow-session";
+import type { FlowNode } from "../lib/workflow-graph";
+import { replaceNode } from "../lib/workflow-edits";
+import { bindings, button, input, Field, sameRecord, WorkflowAgentFields, type Options } from "./WorkflowField";
 
 function panelCall(handler?: Fields) {
 	if (!Array.isArray(handler?.steps)) return;
@@ -25,21 +27,24 @@ function panelHandler(catalogue: Catalogue, panel: string): Fields {
 	return handler;
 }
 
-export function WorkflowRows({
-	hostId, catalogue, doc, draft, edit, update, readOnly, message, preview, selection, select,
-}: {
+export type RowsProps = {
+	node?: FlowNode;
+	settings?: boolean;
 	hostId: string;
 	catalogue: Catalogue;
 	doc: Fields;
 	draft: Definition;
-	edit: (doc: Fields) => void;
+	edit: (doc: Fields, target?: EditTarget) => void;
 	update: (draft: Definition) => void;
 	readOnly: boolean;
 	message: string;
 	preview?: { issues?: string[] };
 	selection: string;
 	select: (path: string) => void;
-}) {
+};
+export function WorkflowRows({
+	hostId, catalogue, doc, draft, edit, update, readOnly, message, preview, selection, select, node, settings,
+}: RowsProps) {
 	const [roleName, setRoleName] = useState("");
 	const [panel, setPanel] = useState(() => String(panelCall(parse(catalogue.replacement))?.call ?? ""));
 	const activeRoles = new Set<string>();
@@ -92,6 +97,25 @@ export function WorkflowRows({
 	}
 	if (isRecord(doc?.inputs))
 		for (const [k, v] of Object.entries(doc.inputs)) options.ports["$in." + k] = String(v);
+	if (node) {
+		for (const step of node.available) {
+			if (step.event) options.ports.$event = options.contracts.find(c => c.name === step.event)?.result ?? String(step.event);
+			else if (isRecord(step.initial)) {
+				for (const k of Object.keys(step.initial)) options.ports["$state." + k] = "State";
+			} else Object.assign(options.ports, bindings(step, options));
+		}
+		return (
+			<fieldset className="min-w-0 data-[readonly=true]:[&_button]:hidden data-[readonly=true]:[&_select]:hidden"
+				data-readonly={readOnly} disabled={readOnly}>
+				<Field name={node.kind} value={node.value} options={{ ...options, path: node.path, step: true }}
+					change={value => {
+						// The row stayed in place even if another anonymous sibling still
+						// matches its old contents. Preserve the active inspector and caret.
+						if (isRecord(value)) edit(replaceNode(doc, node, value), { selection, inPlace: true });
+					}} />
+			</fieldset>
+		);
+	}
 	return (
 		<fieldset className="min-w-0 space-y-3 data-[readonly=true]:[&_button]:hidden data-[readonly=true]:[&_select]:hidden" data-readonly={readOnly} disabled={readOnly}>
 			{[
@@ -103,8 +127,8 @@ export function WorkflowRows({
 				"roles",
 				"steps",
 				"watch",
-			].map((k) => (
-				<details key={k} open={k === "steps" || options.problem?.startsWith("$." + k) || selection.startsWith("$." + k + ".") || undefined}>
+			].filter(k => !settings || k !== "steps").map((k) => (
+				<details key={k} open={(settings && k === "inputs") || k === "steps" || options.problem?.startsWith("$." + k) || selection.startsWith("$." + k + ".") || undefined}>
 					<summary className="cursor-pointer font-medium">
 						{k === "watch"
 							? "While running"

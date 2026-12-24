@@ -1,38 +1,34 @@
+import { workflowGraph, type Kind } from "../lib/workflow-graph";
+import { projection } from "../lib/workflow-session";
 import { memo } from "react";
 import { ArrowRight, Bot, Check, Clock, Code2, GitBranch, RotateCcw, User, Workflow, Zap } from "./app-icons";
 import type { Definition } from "../lib/workflow-definitions";
 
-type Step = Record<string, unknown>;
-function steps(value: unknown): Step[] {
-	return Array.isArray(value) ? value.filter((v) => v && typeof v === "object") : [];
-}
-
-function symbol(step: Step) {
-	if ("agent" in step) return Bot;
-	if ("if" in step) return GitBranch;
-	if ("repeat" in step) return RotateCcw;
-	if ("wait" in step) return Clock;
-	if ("end" in step) return Check;
-	if ("human" in step) return User;
-	if ("action" in step || "emit" in step) return Zap;
-	if ("transform" in step) return Code2;
-	return Workflow;
+export function stepIcon(kind: Kind) {
+	switch (kind) {
+		case "agent": return Bot;
+		case "if": case "parallel": return GitBranch;
+		case "repeat": return RotateCcw;
+		case "wait": return Clock;
+		case "end": return Check;
+		case "human": return User;
+		case "action": case "emit": case "event": return Zap;
+		case "transform": return Code2;
+		default: return Workflow;
+	}
 }
 
 // Show the first split or a short sequence. Only read the daemon's JSON
 // projection (or locally edited rows), never try to interpret raw YAML.
 function summary(definition: Definition) {
-	let doc;
-	try {
-		doc = JSON.parse(definition.document ?? definition.source);
-	} catch {
-		return;
-	}
-	if (!Array.isArray(doc?.steps)) return;
-	const sequence = steps(doc.steps);
-	const split = sequence.findIndex((step) => Array.isArray(step.parallel));
-	const branches = steps(sequence[split]?.parallel);
-	const events = steps(doc.watch).length;
+	const doc = projection(definition.document ?? definition.source);
+	if (!doc || !Array.isArray(doc.steps)) return;
+	const graph = workflowGraph(doc);
+	if (!graph) return;
+	const sequence = graph.main.nodes;
+	const split = sequence.findIndex(step => step.kind === "parallel");
+	const branches = sequence[split]?.children[0]?.nodes ?? [];
+	const events = graph.watch.nodes.length;
 	const description = [
 		sequence.length + (sequence.length === 1 ? " step" : " steps"),
 		branches.length && branches.length + " parallel branches",
@@ -52,7 +48,7 @@ export const WorkflowThumbnail = memo(function WorkflowThumbnail({ definition }:
 		const last = i === nodes.length - 1;
 		const x = parallel ? (i === 0 ? 26 : last ? 214 : 120) : 120 + (i - (nodes.length - 1) / 2) * Math.min(84, 192 / (nodes.length - 1 || 1));
 		const y = parallel && i && !last ? 60 + (i - (nodes.length - 1) / 2) * 29 : 60;
-		return { x, y, Icon: step ? symbol(step) : last ? Check : ArrowRight };
+		return { x, y, Icon: step ? stepIcon(step.kind) : last ? Check : ArrowRight };
 	});
 	return (
 		<span className="block">

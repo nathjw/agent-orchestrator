@@ -1,3 +1,5 @@
+import { templates } from "../lib/workflow-edits";
+import { operations } from "../lib/workflow-graph";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
@@ -7,6 +9,7 @@ import type { Catalogue } from "../lib/workflow-definitions";
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 
 export type Options = {
+	step?: boolean;
 	selection: string;
 	select: (path: string) => void;
 	readOnly: boolean;
@@ -26,32 +29,6 @@ export type Options = {
 };
 export const input = "max-w-full rounded border border-border bg-background px-2 py-1 min-w-0";
 export const button = "rounded border border-border px-2 py-1 hover:bg-accent disabled:opacity-50";
-const templates: Record<string, Value> = {
-	Agent: {
-		id: "reader",
-		agent: "specification-writer",
-		session: "fresh",
-		prompt: "Write the plan.",
-		with: { brief: "$in.prompt", files: "$in.files", changes: "" },
-		returns: "Artifact",
-	},
-	Action: { action: "ao.sendCI", with: { failure: "$event" } },
-	Call: { id: "build", call: "ao.implementation@1", with: { prompt: "$in.prompt", files: "$in.files" } },
-	Parallel: { id: "reports", parallel: [], join: "all" },
-	Transform: { id: "data", transform: {} },
-	Condition: { if: "$ctx.assign", then: [], else: [] },
-	Wait: { id: "closed", wait: "ao.taskCompleted" },
-	Decision: {
-		id: "decision",
-		human: "Approve this version?",
-		with: { candidate: "" },
-		choices: ["approve", "revise", "reject"],
-		requireNotes: ["revise"],
-	},
-	Repeat: { repeat: 3, initial: {}, steps: [], next: {} },
-	Emit: { emit: "ready", value: "$event" },
-	End: { end: {} },
-};
 const expressions = {
 	Equals: { eq: ["", ""] },
 	All: { all: "" },
@@ -59,22 +36,8 @@ const expressions = {
 	Flatten: { flatten: "" },
 	Concat: { concat: ["", ""] },
 };
-const operations = [
-	"agent",
-	"action",
-	"call",
-	"parallel",
-	"transform",
-	"if",
-	"wait",
-	"human",
-	"repeat",
-	"emit",
-	"end",
-	"event",
-];
 
-function bindings(node: Fields, options: Options) {
+export function bindings(node: Fields, options: Options) {
 	const result: Record<string, string> = {};
 	if (node.id) {
 		const branch = Array.isArray(node.parallel) ? node.parallel[0] : undefined;
@@ -267,7 +230,7 @@ export function Field({
 	if (isRecord(value)) {
 		const agentRole = /^\$\.roles\.[^.]+$/.test(options.path);
 		const contract = options.inputs[String(value.agent ?? value.call ?? value.action)];
-		const child = { ...options, ports: { ...options.ports } };
+		const child = { ...options, step: false, ports: { ...options.ports } };
 		if (value.event)
 			child.ports.$event =
 				options.contracts.find((c) => c.name === value.event)?.result ?? String(value.event);
@@ -291,6 +254,7 @@ export function Field({
 					/>
 				)}
 				{Object.entries(value)
+					.filter(([k]) => !options.step || !["steps", "parallel", "then", "else", "join"].includes(k))
 					.filter(([k]) => !agentRole || !["harness", "model", "effort"].includes(k))
 					.map(([k, v]) => (
 						<div key={k}>
@@ -302,6 +266,7 @@ export function Field({
 								<button
 									type="button"
 									aria-label={"Remove " + k}
+									disabled={options.step && (k === "id" || operations.some(op => op === k))}
 									onClick={() => {
 										const next = { ...value };
 										delete next[k];
@@ -407,7 +372,8 @@ export function Field({
 								...expressions,
 							}}
 							onAdd={(v) => {
-								if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key)) {
+								if (/^[a-zA-Z][\w-]*$/.test(key) && !Object.hasOwn(value, key) &&
+									(!options.step || !["steps", "then", "else", "join", ...operations].includes(key))) {
 									change({ ...value, [key]: v });
 									setKey("");
 								}

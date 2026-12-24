@@ -60,6 +60,7 @@ it("continues editing the reference returned by a direct YAML save without previ
 
 it("builds a local reader in rows and sends the selected contract in the workflow source", async () => {
 	const user = await openDraft();
+	await user.click(action("Rows"));
 	await user.click(screen.getByText("Custom fresh roles"));
 	fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "architect" } });
 	await user.click(screen.getByRole("button", { name: "Add fresh role" }));
@@ -91,7 +92,7 @@ it("keeps invalid YAML after a parse error and returns to rows to fix an invalid
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [" } });
 	host.POST.mockRejectedValueOnce(new Error("bad syntax"));
-	await user.click(screen.getByRole("button", { name: "Visual" }));
+	await user.click(screen.getByRole("button", { name: "Rows" }));
 	await screen.findByText("bad syntax");
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue("steps: [");
 	const source = "id: team.a@1\nsteps: []";
@@ -109,7 +110,7 @@ it("keeps invalid YAML after a parse error and returns to rows to fix an invalid
 			definition: { ref: doc.id, source, document: JSON.stringify(doc), revision: 1, published: false },
 		},
 	});
-	await user.click(screen.getByRole("button", { name: "Visual" }));
+	await user.click(screen.getByRole("button", { name: "Rows" }));
 	expect(host.POST.mock.calls[1][1].body.operation).toBe("parse");
 	await screen.findByText(/Bind candidate to Artifact/);
 	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$in.prompt"]')).toBeNull();
@@ -159,6 +160,7 @@ it("switches typed call versions without losing a valid mapping, then previews t
 			/>
 		</QueryClientProvider>,
 	);
+	await user.click(action("Rows"));
 	fireEvent.change(screen.getByLabelText("call"), { target: { value: defs[1].ref } });
 	expect(screen.getByLabelText("Bind files").querySelector('option[value="$analysis"]')).toBeTruthy();
 	expect(screen.getByLabelText("Bind candidate").querySelector('option[value="$design.plan"]')).toBeTruthy();
@@ -246,6 +248,7 @@ it("binds a differently named record to an ordinary reviewer input by shape", ()
 			}} />
 		</QueryClientProvider>,
 	);
+	fireEvent.click(action("General"));
 	expect(screen.getByLabelText("Bind pr").querySelector('option[value="$in.pr"]')).toBeTruthy();
 });
 
@@ -328,10 +331,10 @@ it("accepts only the latest overlapping parse and ignores a validation that fini
 		.mockReturnValueOnce(validation.promise);
 	await user.click(action("YAML"));
 	typeSource("id: team.slow@1");
-	await user.click(action("Visual"));
+	await user.click(action("Canvas"));
 	const source = "# incomplete\nid: team.latest@1\nsteps: []";
 	typeSource(source);
-	await user.click(action("Visual"));
+	await user.click(action("Canvas"));
 	await act(async () => first.resolve(reply("team.slow@1")));
 	expect(screen.getByLabelText("Revision")).toHaveValue("team.latest@1");
 	await user.click(action("YAML"));
@@ -402,6 +405,7 @@ it("acknowledges an older save without losing new text and retries a disconnecte
 
 it("keeps the selected nested row open across typing, YAML, undo and redo", async () => {
 	const user = await openDraft();
+	await user.click(action("Rows"));
 	await user.selectOptions(screen.getByLabelText("Add step"), "Condition");
 	await user.click(screen.getByText(/1\. if/));
 	const nested = screen.getAllByLabelText("Add step")[0];
@@ -415,7 +419,7 @@ it("keeps the selected nested row open across typing, YAML, undo and redo", asyn
 	expect(field).toBeVisible();
 	expect(fireEvent.keyDown(field, { ctrlKey: true, key: "z" })).toBe(true);
 	await user.click(action("YAML"));
-	await user.click(action("Visual"));
+	await user.click(action("Rows"));
 	expect(screen.getByLabelText("human")).toBeVisible();
 	await user.click(action("Undo"));
 	expect(screen.getByLabelText("human")).toHaveValue("Approve this version?");
@@ -454,7 +458,7 @@ it("recovers the original draft revision when parsing a rename back without savi
 		host.POST.mockResolvedValueOnce(reply(id, 0));
 		await user.click(action("YAML"));
 		typeSource("id: " + id + "\nsteps: []");
-		await user.click(action("Visual"));
+		await user.click(action("Canvas"));
 		await waitFor(() => expect(screen.getByLabelText("Revision")).toHaveValue(id));
 	}
 	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject({ ref: "team.b@1", revision: 0 });
