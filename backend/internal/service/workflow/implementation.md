@@ -53,13 +53,13 @@ go build ./... && go vet ./...
    the exact catalogue and validate `Plan.ImplementationRoute()`. A copied
    definition uses the same compiler and receiver. Allow one route. Only
    grant reader roles when the host can provide the matching approved roster,
-   shared task agents, authenticated result intake and primary publisher.
+   shared task agents, authenticated result intake and an approved GitHub publisher.
    On restart reconcile the original assignment, agent session,
    turn, attempt and submitted result against the private reservation.
    Inspect a lost reservation acknowledgement against the original command
    and keyed pass even if a new head or closure already superseded it.
    With Auto Review off, the pinned GitHub account can still look up a
-   retired publication. This lookup cannot dispatch agents or post reviews.
+   prior publication, including a retired pass. This lookup cannot dispatch agents or post reviews.
    `Publish` must return a `PublicationReceipt` with a matching summary and
    one actionable thread per required change. Use file-level comments for
    unavailable line positions. Require manual recovery if unsupported.

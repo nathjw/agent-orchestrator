@@ -252,9 +252,25 @@ repeat the edit or advance on a turn ending alone.
 Review resolves the registered repository and verifies the provider's
 base and head commits before dispatch and publication.
 
-Set `AO_WORKFLOW_GITHUB_PRIMARY` to the GitHub login of the
-authorised provider account. Enable automatic review and match the enabled
+For a custom automatic panel, enable Auto Review and match the enabled
 primary and three supporting reviewers to the ordered panel presets.
+The primary reviewer is a task agent. The **GitHub publisher** is the
+account authenticated by the daemon’s existing GitHub connection.
+Check the login in preview and choose **Use @login for GitHub review
+comments** before launching or approving the queue item. Operator API
+clients return the preview’s `workflowPublisher` (login and numeric ID)
+with the launch or queue settings. The daemon checks it against a fresh
+provider read before saving the immutable selection. Credentials stay on
+the host. Drafts and Auto Review off grant no publication authority.
+
+In **Run**, expand the workflow revision to see the approved account.
+If the account changes, restore the original sign-in. To use a different
+account, refresh the preview and explicitly select it before launching
+a new task or saving a pending item. If a running task has no approved
+publisher, leave Auto Review off and use manual review or start a newly
+authorised task. Auto Merge is independent. The built-in Implementation
+continues to use native review.
+
 Every reviewer receives the PR record. Intent also gets the brief and files,
 compliance gets the approved spec, and security inspects related source.
 After all four reports validate, the caller submits one COMMENT review
@@ -268,7 +284,10 @@ the requested location in the text. A confirmed GitHub refusal such as
 HTTP 403 or 422 fails the pass and releases its reservation. Check access,
 rate limits and support for file-level comments before another pass.
 If the acknowledgement is uncertain, AO searches review pages for the
-original account, commit and marked body without repeating the POST.
+original account, PR, commit and marked body without repeating the POST.
+Restore the original account and use **Recheck receipt**. A matching
+receipt can still settle with Auto Review off. A retired comparison
+can only supply historical evidence.
 
 ## Reproduce the controlled checks
 
@@ -296,7 +315,11 @@ CI, complete feedback, a new head and automatic review. The queue test
 exercises real scheduling, coordination and lifecycle services with a
 controlled spawner, session facts and merge provider. It checks separate
 receipts, Stop, lane contracts, guarded mutation, observed settlement and
-follow-up. The recovery and adapter suites cover stale proofs, pauses,
+follow-up. `TestWorkflowCataloguePanelUpgrade` checks preview, approval and lane
+admission. `TestWorkflowPublisherFreshCredentialAtWrite` changes the cached
+CLI credential. `TestWorkflowDesignPanel` loses the response, restarts
+with Auto Review off and verifies the original account and receipt.
+The recovery and adapter suites cover stale proofs, pauses,
 lost receipts and panel races. These tests make no provider or model calls.
 
 For live verification use a disposable repository and authorised agents.

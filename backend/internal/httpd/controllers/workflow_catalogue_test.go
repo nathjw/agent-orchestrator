@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -156,7 +157,9 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	db.SetWorkflowAgentResolver(func(_ context.Context, _ domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
 		return flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort, AccountID: "host-account"}, nil
 	})
-	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "operator")
+	account := domain.WorkflowPublisher{ID: 1, Login: "operator"}
+	calls := 0
+	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return account, nil })
 	launch, err := db.ResolveWorkflow(ctx, "demo", selection)
 	if err != nil {
 		t.Fatal(err)
@@ -168,8 +171,11 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if route, err := p.ReviewRoute([]string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"}); route != "ao.reviewTarget" || err != nil {
 		t.Fatal(route, err)
 	}
-	if p.Primary() != "operator" || len(p.Readers()) != 7 {
+	if p.Publisher().Approved() || calls != 0 || len(p.Readers()) != 7 {
 		t.Fatal(p.Readers())
+	}
+	if err = db.CheckWorkflowAgents(ctx, p, true); !errors.Is(err, domain.ErrPublisherMissing) {
+		t.Fatal("Auto Review enabled without publisher", err)
 	}
 	enabled := true
 	selection.Review = &flow.ReviewerSelection{Worker: "codex", AutoReview: &enabled}
@@ -188,9 +194,94 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	for _, role := range p.PanelRoles() {
 		selection.Review.Reviewers = append(selection.Review.Reviewers, domain.ReviewerConfig{Harness: domain.ReviewerHarness(p.Role(role).Harness)})
 	}
-	if _, err = db.ResolveWorkflow(ctx, "demo", selection); err != nil {
+	if _, err = db.ResolveWorkflow(ctx, "demo", selection); !errors.Is(err, domain.ErrPublisherMissing) {
 		t.Fatal(err)
 	}
+	v, err = db.EditWorkflowFor(ctx, "demo", "preview", "", design, selection.Review)
+	if err != nil || v.WorkflowPublisher == nil || *v.WorkflowPublisher != account {
+		t.Fatal(v, err)
+	}
+	selection.Publisher = v.WorkflowPublisher
+	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) {
+		return domain.WorkflowPublisher{}, errors.New("private credential error")
+	})
+	blocked, err := db.EditWorkflowFor(ctx, "demo", "preview", "", design, selection.Review)
+	if err != nil || blocked.WorkflowPublisher != nil || strings.Join(blocked.Issues, "") != domain.ErrPublisherUnavailable.Error() {
+		t.Fatal(blocked.Issues, err)
+	}
+	if _, err = db.ResolveWorkflow(ctx, "demo", selection); !errors.Is(err, domain.ErrPublisherUnavailable) {
+		t.Fatal(err)
+	}
+	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return account, nil })
+	for _, queued := range []bool{false, true} {
+		selection.Queued = queued
+		account.ID = 2
+		if _, err = db.ResolveWorkflow(ctx, "demo", selection); !errors.Is(err, domain.ErrPublisherChanged) {
+			t.Fatal("accepted changed account", err)
+		}
+		account.ID = 1
+		selected, err := db.ResolveWorkflow(ctx, "demo", selection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approved, err := flow.Recompile(selected.Graph, selected.Snapshot)
+		if err != nil || approved.Publisher() != account {
+			t.Fatal(approved.Publisher(), err)
+		}
+	}
+	t.Run("queue approval and admission", func(t *testing.T) {
+		now := time.Now()
+		if err := db.EnsureWorkQueue(ctx, "demo", "lane", now); err != nil {
+			t.Fatal(err)
+		}
+		q, _, err := db.GetWorkQueue(ctx, "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.SetWorkQueueRunning(ctx, "demo", q.Revision, true, "ready", now); err != nil {
+			t.Fatal(err)
+		}
+		reviewers := selection.Review.Reviewers
+		settings := domain.WorkQueueSettings{WorkflowRef: design.Ref, WorkflowPublisher: v.WorkflowPublisher, AutoReview: true, AutoMerge: true, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, Reviewer: reviewers[0], AdditionalReviewers: reviewers[1:]}
+		before := calls
+		item, err := db.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "demo", LaneID: "lane", ID: "draft", Draft: true, Prompt: "brief", Settings: settings, CreatedAt: now, CreationHash: "fixture"})
+		if err != nil || item.Settings.WorkflowPublisher != nil || calls != before {
+			t.Fatal("draft acquired account", err)
+		}
+		item.Draft = false
+		if err = db.EditWorkQueueItem(ctx, item); !errors.Is(err, domain.ErrPublisherMissing) {
+			t.Fatal(err)
+		}
+		item.Settings.WorkflowPublisher = v.WorkflowPublisher
+		account.ID = 2
+		if err = db.EditWorkQueueItem(ctx, item); !errors.Is(err, domain.ErrPublisherChanged) {
+			t.Fatal(err)
+		}
+		account.ID = 1
+		if err = db.EditWorkQueueItem(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		item, _, err = db.GetWorkQueueItem(ctx, item.ID)
+		if err != nil || item.Settings.WorkflowPublisher == nil || *item.Settings.WorkflowPublisher != account {
+			t.Fatal("approval lost", err)
+		}
+		account.ID = 2
+		if _, claimed, err := db.ClaimWorkQueueItem(ctx, "demo", "attempt", "dispatch", now); err != nil || claimed {
+			t.Fatal("admitted wrong publisher", err)
+		}
+		blocked, _, err := db.GetWorkQueueItem(ctx, item.ID)
+		if err != nil || !strings.Contains(blocked.Error, "Restore the approved account") || blocked.Settings.WorkflowSnapshot != item.Settings.WorkflowSnapshot {
+			t.Fatal(blocked.Error, err)
+		}
+		account.ID = 1
+		if err = db.EditWorkQueueItem(ctx, blocked); err != nil {
+			t.Fatal(err)
+		}
+		admitted, claimed, err := db.ClaimWorkQueueItem(ctx, "demo", "attempt", "dispatch", now)
+		if err != nil || !claimed || admitted.Settings.WorkflowSnapshot != item.Settings.WorkflowSnapshot {
+			t.Fatal("failed to admit original selection", err)
+		}
+	})
 	selection.Merge = false
 	selection.Review.Reviewers[1].AgentConfig = domain.AgentConfig{Model: "support-model", Effort: "high"}
 	saved, err := db.ResolveWorkflow(ctx, "demo", selection)
@@ -214,7 +305,11 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	}
 	selection.Merge = true
 	selection.Ref = "team.design-first@1"
+	before := calls
 	old, err := db.ResolveWorkflow(ctx, "demo", selection)
+	if calls != before {
+		t.Fatal("native workflow looked up a publisher")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,5 +319,36 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	}
 	if route, err := native.ImplementationRoute(); err != nil || route != "ao.reviewBatch" {
 		t.Fatal(route, err)
+	}
+}
+
+func TestWorkflowPublisherDirectLaunch(t *testing.T) {
+	svc := newFakeSessionService()
+	router := chi.NewRouter()
+	(&controllers.SessionsController{Svc: svc}).Register(router)
+	for _, test := range []struct {
+		path, fields string
+		status       int
+	}{
+		{"/sessions", `"kind":"worker","harness":"codex","prompt":"fix"`, 201},
+		{"/orchestrators/delegate", `"agent":"codex","brief":"fix"`, 202},
+	} {
+		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
+		req := httptest.NewRequest("POST", test.path, strings.NewReader(body))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req.WithContext(caller.WithAgentScope(t.Context(), "agent", "ao")))
+		if rr.Code != 403 {
+			t.Fatal("agent could confirm publisher", rr.Code)
+		}
+		rr = httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest("POST", test.path, strings.NewReader(body)))
+		if rr.Code != test.status {
+			t.Fatal(rr.Code, rr.Body.String())
+		}
+	}
+	for _, publisher := range []*domain.WorkflowPublisher{svc.lastSpawn.WorkflowPublisher, svc.delegationInput.WorkflowPublisher} {
+		if publisher == nil || publisher.ID != 42 || publisher.Login != "operator" {
+			t.Fatal("publisher lost", publisher)
+		}
 	}
 }

@@ -65,7 +65,7 @@ it("links each attempt to its own task agent and turn", async () => {
 		agentSettings: "codex · model · high",
 	}));
 	host.GET.mockResolvedValue({
-		data: { run: "run", workflowRef: "team.build@1", selection: ["Lead · codex"], revision: 2, steps },
+		data: { run: "run", workflowRef: "team.build@1", selection: ["Lead · codex", "Approved GitHub publisher · @operator"], revision: 2, steps },
 	});
 	render(
 		<QueryClientProvider client={new QueryClient()}>
@@ -76,6 +76,7 @@ it("links each attempt to its own task agent and turn", async () => {
 	expect(screen.getByRole("button", { name: "session-2" })).toBeInTheDocument();
 	expect(screen.getByText("team.build@1")).toBeInTheDocument();
 	expect(screen.getByText("Lead · codex")).toBeInTheDocument();
+	expect(screen.getByText("Approved GitHub publisher · @operator")).toBeInTheDocument();
 	expect(screen.getByText("Turn turn-2")).toBeInTheDocument();
 });
 

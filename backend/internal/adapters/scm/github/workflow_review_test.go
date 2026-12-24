@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,14 +9,19 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/scmtoken"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+var operator = domain.WorkflowPublisher{ID: 1, Login: "operator"}
 
 func TestWorkflowReviewRequiresCurrentIdentityAndHead(t *testing.T) {
 	f := newFakeGH(t)
 	url := "https://github.com/octocat/hello/pull/42"
 	head := strings.Repeat("a", 40)
 	base := strings.Repeat("b", 40)
-	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"login":"operator"}`) })
+	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":1,"login":"operator"}`) })
 	var mismatch atomic.Bool
 	f.on(http.MethodGet, "/repos/octocat/hello/pulls/42", func(w http.ResponseWriter, r *http.Request) {
 		repo := "octocat/hello"
@@ -38,23 +44,41 @@ func TestWorkflowReviewRequiresCurrentIdentityAndHead(t *testing.T) {
 		fmt.Fprint(w, `{"id":42}`)
 	})
 	p := newProviderForTest(t, f)
-	if _, _, err := p.WorkflowTarget(t.Context(), url, head, "other"); err == nil {
+	if _, _, err := p.WorkflowTarget(t.Context(), url, head, domain.WorkflowPublisher{ID: 2, Login: "other"}); err == nil {
 		t.Fatal("wrong principal accepted")
 	}
-	if _, _, err := p.WorkflowTarget(t.Context(), url, base, "operator"); err == nil {
+	if _, _, err := p.WorkflowTarget(t.Context(), url, base, operator); err == nil {
 		t.Fatal("stale head accepted")
 	}
 	mismatch.Store(true)
-	if _, _, err := p.WorkflowTarget(t.Context(), url, head, "operator"); err == nil {
+	if _, _, err := p.WorkflowTarget(t.Context(), url, head, operator); err == nil {
 		t.Fatal("accepted different base repository")
 	}
 	mismatch.Store(false)
-	ref, sha, err := p.WorkflowTarget(t.Context(), url, head, "operator")
+	ref, sha, err := p.WorkflowTarget(t.Context(), url, head, operator)
 	if err != nil || sha != base {
 		t.Fatal(sha, err)
 	}
-	if err = p.PostWorkflowReview(t.Context(), ref, ":robot: report", []WorkflowComment{{Path: "main.go", Line: 1, Side: "RIGHT", Body: ":robot: fix"}}); err != nil || posts.Load() != 1 {
+	if err = p.PostWorkflowReview(t.Context(), ref, operator, ":robot: report", []WorkflowComment{{Path: "main.go", Line: 1, Side: "RIGHT", Body: ":robot: fix"}}, func() error { return nil }); err != nil || posts.Load() != 1 {
 		t.Fatal(err, posts.Load())
+	}
+}
+
+func TestWorkflowReviewRedactsProviderErrors(t *testing.T) {
+	f := newFakeGH(t)
+	denied := func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "private provider details", http.StatusUnauthorized)
+	}
+	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":1,"login":"operator"}`) })
+	f.on(http.MethodGet, "/repos/octocat/hello/pulls/42", denied)
+	f.on(http.MethodPost, "/graphql", denied)
+	p := newProviderForTest(t, f)
+	_, _, target := p.WorkflowTarget(t.Context(), "https://github.com/octocat/hello/pull/42", strings.Repeat("a", 40), operator)
+	_, receipt := p.FetchWorkflowReview(t.Context(), validMergeRequest().PR, operator.Login, "review")
+	for _, err := range []error{target, receipt} {
+		if err != domain.ErrPublisherUnavailable {
+			t.Fatalf("unexpected provider diagnostic %v", err)
+		}
 	}
 }
 
@@ -62,6 +86,7 @@ func TestWorkflowReviewAmbiguousPost(t *testing.T) {
 	for _, status := range []int{http.StatusCreated, http.StatusRequestTimeout, http.StatusBadGateway} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			f := newFakeGH(t)
+			f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":1,"login":"operator"}`) })
 			ref := validMergeRequest().PR
 			path := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews", ref.Repo.Owner, ref.Repo.Name, ref.Number)
 			f.on(http.MethodPost, path, func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +96,7 @@ func TestWorkflowReviewAmbiguousPost(t *testing.T) {
 				w.WriteHeader(status)
 				fmt.Fprint(w, `{"id":`)
 			})
-			err := newProviderForTest(t, f).PostWorkflowReview(t.Context(), ref, "review", nil)
+			err := newProviderForTest(t, f).PostWorkflowReview(t.Context(), ref, operator, "review", nil, func() error { return nil })
 			if err == nil || errors.Is(err, ErrWorkflowReviewRefused) || f.callsTo(http.MethodPost, path) != 1 {
 				t.Fatalf("expected one ambiguous write, got %v", err)
 			}
@@ -97,5 +122,66 @@ func TestWorkflowReviewRejectsRepeatingSummaryCursor(t *testing.T) {
 	_, err := newProviderForTest(t, f).FetchWorkflowReview(t.Context(), validMergeRequest().PR, "owner", "review")
 	if err == nil || f.callsTo(http.MethodPost, "/graphql") != 2 {
 		t.Fatalf("expected incomplete review pagination, got %v", err)
+	}
+}
+
+func TestWorkflowPublisherFreshCredentialAtWrite(t *testing.T) {
+	f := newFakeGH(t)
+	var credential atomic.Value
+	credential.Store("first")
+	source := &scmtoken.EnvCLI{Run: func(context.Context) (string, error) {
+		value := credential.Load().(string)
+		if value == "" {
+			return "", errors.New("private authentication details")
+		}
+		return value, nil
+	}}
+	p, err := NewProvider(ProviderOptions{Token: source, RESTBase: f.server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.on(http.MethodGet, "/user", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			t.Error("cached identity check")
+		}
+		w.Header().Set("ETag", "cached")
+		if r.Header.Get("Authorization") == "Bearer first" {
+			fmt.Fprint(w, `{"id":1,"login":"operator","type":"User"}`)
+		} else {
+			fmt.Fprint(w, `{"id":2,"login":"operator","type":"User"}`)
+		}
+	})
+	ctx := t.Context()
+	if cached, err := p.AuthenticatedIdentity(ctx); err != nil || cached.Login != operator.Login {
+		t.Fatal(cached, err)
+	}
+	approved, err := p.WorkflowPublisher(ctx)
+	if err != nil || approved != operator {
+		t.Fatal(approved, err)
+	}
+	ref := validMergeRequest().PR
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews", ref.Repo.Owner, ref.Repo.Name, ref.Number)
+	f.on(http.MethodPost, path, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer first" {
+			t.Error("posted with an unchecked credential")
+		}
+		fmt.Fprint(w, `{"id":42}`)
+	})
+	revoked := errors.New("consent withdrawn during account check")
+	if err = p.PostWorkflowReview(ctx, ref, approved, "review", nil, func() error { return revoked }); err != revoked {
+		t.Fatal("ignored final guard", err)
+	}
+	for _, test := range []struct {
+		credential string
+		want       error
+	}{{"second", domain.ErrPublisherChanged}, {"", domain.ErrPublisherUnavailable}, {"first", nil}} {
+		credential.Store(test.credential)
+		err = p.PostWorkflowReview(ctx, ref, approved, "review", nil, func() error { credential.Store("second"); return nil })
+		if err != test.want {
+			t.Fatalf("unexpected publisher error %v", err)
+		}
+	}
+	if n := f.callsTo(http.MethodPost, path); n != 1 {
+		t.Fatal(n)
 	}
 }

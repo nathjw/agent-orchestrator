@@ -96,7 +96,7 @@ steps:
 `
 	r := projectRegistry()
 	r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
-	r.Primary = "operator"
+	r.Publisher = domain.WorkflowPublisher{ID: 1, Login: "operator"}
 	for _, name := range readers {
 		role := r.Roles[name]
 		role.Agent = &TaskAgentSettings{}
@@ -135,7 +135,7 @@ func TestRestorePanelWithRenamedPlanInput(t *testing.T) {
 	src[design] = strings.Replace(src[design], "plan: $design.spec", "approvedSpec: $design.spec", 1)
 	r := projectRegistry()
 	r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
-	r.Primary = "operator"
+	r.Publisher = domain.WorkflowPublisher{ID: 1, Login: "operator"}
 	lead := r.Roles["task.lead"]
 	lead.Bindings = map[string]string{"brief": "in.prompt", "files": "in.files"}
 	r.BindLead(lead)

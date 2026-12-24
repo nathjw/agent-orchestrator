@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 
@@ -20,15 +19,15 @@ import (
 )
 
 type publicationTarget struct {
-	provider *github.Provider
-	login    string
-	owner    *Implementation
+	provider  *github.Provider
+	publisher domain.WorkflowPublisher
+	owner     *Implementation
 }
 
 // Resolve the provider identity against AO's registered task worktrees.
 // No source or patch is read to reserve a pass or dispatch an agent.
 func (p publicationTarget) comparison(ctx context.Context, target flow.Check) (flow.Record, error) {
-	ref, base, err := p.provider.WorkflowTarget(ctx, target.PRURL, target.HeadSHA, p.login)
+	ref, base, err := p.provider.WorkflowTarget(ctx, target.PRURL, target.HeadSHA, p.publisher)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +41,7 @@ func (p publicationTarget) comparison(ctx context.Context, target flow.Check) (f
 }
 
 func (p publicationTarget) checkedTarget(ctx context.Context, run domain.ReviewRun, pr flow.Record) (ports.SCMPRRef, error) {
-	ref, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+	ref, base, err := p.provider.WorkflowTarget(ctx, run.PRURL, run.TargetSHA, p.publisher)
 	if err != nil {
 		return ref, err
 	}
@@ -89,15 +88,26 @@ func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s 
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
 	comments := reviewComments(p.anchors(ctx, s), s.Required)
-	if current, err := p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster); err != nil {
-		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
-	} else if current.Status != domain.ReviewRunRunning {
-		return PublicationReceipt{}, errors.Join(errPublicationPreflight, ErrStale)
-	}
 	if err = recheck(); err != nil {
 		return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
 	}
-	if err = p.provider.PostWorkflowReview(ctx, ref, reviewBody(run, s), comments); err != nil {
+	authorize := func() error {
+		current, err := p.owner.Review.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, p.owner.Panel.Roster)
+		if err != nil {
+			return errors.Join(errPublicationPreflight, err)
+		}
+		if current.Status != domain.ReviewRunRunning || current.BatchID != run.BatchID || current.WorkflowBaseSHA != run.WorkflowBaseSHA {
+			return errors.Join(errPublicationPreflight, ErrStale)
+		}
+		if err = recheck(); err != nil {
+			return errors.Join(errPublicationPreflight, err)
+		}
+		return nil
+	}
+	if err = p.provider.PostWorkflowReview(ctx, ref, p.publisher, reviewBody(run, s), comments, authorize); err != nil {
+		if errors.Is(err, domain.ErrPublisherUnavailable) || errors.Is(err, domain.ErrPublisherChanged) || errors.Is(err, domain.ErrPublisherMissing) {
+			return PublicationReceipt{}, errors.Join(errPublicationPreflight, err)
+		}
 		if errors.Is(err, github.ErrWorkflowReviewRefused) {
 			return PublicationReceipt{}, fmt.Errorf("%w: %w", errPublicationRefused, err)
 		}
@@ -107,7 +117,7 @@ func (p publicationTarget) Publish(ctx context.Context, run domain.ReviewRun, s 
 }
 func (p publicationTarget) Lookup(ctx context.Context, run domain.ReviewRun, s PanelSubmission) (PublicationReceipt, error) {
 	if run.Status == domain.ReviewRunFailed {
-		ref, err := p.provider.WorkflowReceiptTarget(ctx, run.PRURL, run.TargetSHA, p.login)
+		ref, err := p.provider.WorkflowReceiptTarget(ctx, run.PRURL, run.TargetSHA, p.publisher)
 		if err != nil {
 			return PublicationReceipt{}, err
 		}
@@ -123,7 +133,7 @@ func (p publicationTarget) receipt(ctx context.Context, ref ports.SCMPRRef, run 
 	// Receipt identity comes from the original pass even when looking up
 	// a retired review against a PR that has since advanced.
 	ref.ReviewTargetSHA = run.TargetSHA
-	v, err := p.provider.FetchWorkflowReview(ctx, ref, p.login, reviewBody(run, s))
+	v, err := p.provider.FetchWorkflowReview(ctx, ref, p.publisher.Login, reviewBody(run, s))
 	if err != nil {
 		return PublicationReceipt{}, err
 	}
@@ -155,16 +165,19 @@ func (p publicationTarget) receipt(ctx context.Context, ref ports.SCMPRRef, run 
 }
 
 func (h *Host) bindReview(ctx context.Context, a *Implementation) error {
-	login := os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY")
-	if h.GitHub == nil || h.Review == nil || login == "" || login != a.Plan.Primary() {
-		return errors.New("set the approved workflow GitHub primary")
+	publisher := a.Plan.Publisher()
+	if !publisher.Approved() {
+		return domain.ErrPublisherMissing
+	}
+	if h.GitHub == nil || h.Review == nil {
+		return domain.ErrPublisherUnavailable
 	}
 	roster, err := h.Review.TaskReviewerSettings(ctx, a.Run.Root)
 	if err != nil {
 		return err
 	}
 	a.repositories = github.NewRepoResolver(h.GitHub)
-	pub := publicationTarget{h.GitHub, login, a}
+	pub := publicationTarget{h.GitHub, publisher, a}
 	panel := &Panel{Roster: roster, Comparison: pub.comparison, Publish: pub.Publish, Lookup: pub.Lookup}
 	panel.Roles = a.Plan.PanelRoles()
 	panel.checkAgent = pub.checkAgent
@@ -220,7 +233,7 @@ func (c *Coordinator) recheckPanelDelivery(ctx context.Context, root domain.Sess
 		return errRevoked
 	}
 	a := &Implementation{Run: Run{Root: root, ID: r.ID}, Coordinator: c, repositories: github.NewRepoResolver(c.ReviewProvider)}
-	pub := publicationTarget{c.ReviewProvider, p.Primary(), a}
+	pub := publicationTarget{c.ReviewProvider, p.Publisher(), a}
 	if err := pub.checkAgent(ctx, run, e); err != nil {
 		if errors.Is(err, errComparisonChanged) {
 			return errRevoked

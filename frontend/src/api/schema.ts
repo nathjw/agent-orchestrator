@@ -7666,6 +7666,7 @@ export interface components {
             trackerProvider?: string;
             /** @description Use shared file memories. Task agents default on when configured; explicit false opts out. */
             useMemories?: null | boolean;
+            workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
         };
         CoordinationWork: {
@@ -7891,6 +7892,7 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
+            workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
         };
         DelegateTaskResponse: {
@@ -10129,6 +10131,7 @@ export interface components {
             trackerProvider?: "github" | "gitlab";
             /** @description Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off. */
             useMemories?: null | boolean;
+            workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
         };
         SpawnSessionResponse: {
@@ -10994,6 +10997,7 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             useMemories?: boolean;
+            workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             workflowRef?: string;
             workflowSnapshot?: string;
         };
@@ -11079,6 +11083,12 @@ export interface components {
             readerContracts?: components["schemas"]["WorkflowReaderContract"][];
             readers?: components["schemas"]["WorkflowPreset"][];
             width: number;
+            workflowPublisher?: components["schemas"]["WorkflowPublisher"];
+        };
+        WorkflowPublisher: {
+            /** Format: int64 */
+            id: number;
+            login: string;
         };
         WorkflowReaderContract: {
             inputs: {

@@ -35,8 +35,8 @@ func TestWorkflowPublishedThreads(t *testing.T) {
 	defer srv.Close()
 	provider, err := github.NewProvider(github.ProviderOptions{GraphQLURL: srv.URL})
 	must(t, err)
-	pub := publicationTarget{provider: provider, login: "owner"}
-	receipt, err := pub.receipt(t.Context(), ports.SCMPRRef{Repo: ports.SCMRepo{Owner: "o", Name: "r"}, Number: 1}, run, submission)
+	pub := publicationTarget{provider: provider, publisher: testPublisher}
+	receipt, err := pub.receipt(t.Context(), ports.SCMPRRef{URL: run.PRURL, Repo: ports.SCMRepo{Owner: "o", Name: "r"}, Number: 1}, run, submission)
 	must(t, err)
 	if receipt.ID != "42" || receipt.Summary.ID != "PRR_node" || len(receipt.Comments) != 1 || receipt.Comments[0].ID != "PRRC_1" {
 		t.Fatalf("wrong review %+v", receipt)

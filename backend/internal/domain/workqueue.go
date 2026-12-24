@@ -21,6 +21,8 @@ var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a n
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
+	WorkflowPublisher *WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	WorkflowSnapshot    string           `json:"workflowSnapshot,omitempty"`
 	WorkflowRef         string           `json:"workflowRef,omitempty"`
 	UseMemories         bool             `json:"useMemories,omitempty"`

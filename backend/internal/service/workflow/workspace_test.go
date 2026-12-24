@@ -26,13 +26,14 @@ import (
 )
 
 type reviewWorkspace struct {
-	root       string
-	base, head map[string]string
-	provider   *github.Provider
-	moved      atomic.Bool
-	conflict   atomic.Bool
-	posts      atomic.Int32
-	body       atomic.Value
+	root                       string
+	base, head                 map[string]string
+	provider                   *github.Provider
+	moved                      atomic.Bool
+	conflict                   atomic.Bool
+	wrongAccount, lostResponse atomic.Bool
+	posts                      atomic.Int32
+	body                       atomic.Value
 }
 
 func sourceGit(t *testing.T, dir string, args ...string) string {
@@ -95,7 +96,11 @@ func workspaceFixture(h *harness) *reviewWorkspace {
 	must(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/user" {
-			fmt.Fprint(rw, `{"login":"owner"}`)
+			if w.wrongAccount.Load() {
+				fmt.Fprint(rw, `{"id":2,"login":"other"}`)
+				return
+			}
+			fmt.Fprint(rw, `{"id":1,"login":"owner"}`)
 			return
 		}
 		switch r.URL.Path {
@@ -107,6 +112,10 @@ func workspaceFixture(h *harness) *reviewWorkspace {
 			assert.Equal(t, "COMMENT", posted["event"])
 			w.body.Store(posted["body"])
 			w.posts.Add(1)
+			if w.lostResponse.Load() {
+				http.Error(rw, "lost acknowledgement", http.StatusBadGateway)
+				return
+			}
 			fmt.Fprint(rw, `{"id":42}`)
 			return
 		case "/graphql":
@@ -136,7 +145,7 @@ func workspaceFixture(h *harness) *reviewWorkspace {
 		t.Errorf("unexpected provider call %s", r.URL.Path)
 	}))
 	t.Cleanup(server.Close)
-	w.provider, err = github.NewProvider(github.ProviderOptions{RESTBase: server.URL, GraphQLURL: server.URL + "/graphql"})
+	w.provider, err = github.NewProvider(github.ProviderOptions{Token: github.StaticTokenSource("fixture"), RESTBase: server.URL, GraphQLURL: server.URL + "/graphql"})
 	must(t, err)
 	return w
 }
@@ -303,7 +312,6 @@ func bindWorkspacePanel(h *harness, w *reviewWorkspace) *Implementation {
 func reserveWorkspacePanel(h *harness, w *reviewWorkspace) (*Implementation, domain.PullRequest) {
 	h.Helper()
 	t := h.T
-	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "owner")
 	p, err := bindTestAgents(workspacePlan(t))
 	must(t, err)
 	h.launch.Plan = p
@@ -333,6 +341,40 @@ func reserveWorkspacePanel(h *harness, w *reviewWorkspace) (*Implementation, dom
 	h.dispatch(a)
 	require.Len(t, h.view().Commands, 4)
 	return a, pr
+}
+
+func TestWorkflowPublisherChangesBeforePost(t *testing.T) {
+	h := fixture(t, implementation, false)
+	w := workspaceFixture(h)
+	a, _ := reserveWorkspacePanel(h, w)
+	testReaders(t, func(string, assignment) string {
+		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+	})
+	for range 4 {
+		h.dispatch(a)
+	}
+	claim := h.claim("ao.submitReview")
+	cached, err := w.provider.AuthenticatedIdentity(h.ctx)
+	must(t, err)
+	require.Equal(t, testPublisher.Login, cached.Login)
+	// Switch during the last local guard, after comparison and report validation.
+	checks := 0
+	a.Authorize = func(context.Context, Claim) error {
+		checks++
+		if checks == 3 {
+			w.wrongAccount.Store(true)
+		}
+		return nil
+	}
+	out := a.Execute(h.ctx, claim)
+	require.True(t, out.retryUnsent)
+	require.Contains(t, out.Failure, domain.ErrPublisherChanged.Error())
+	require.Zero(t, w.posts.Load())
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	require.Len(t, runs, 1)
+	require.Empty(t, runs[0].GithubReviewID)
+	require.NotEqual(t, domain.VerdictApproved, runs[0].Verdict)
 }
 
 func TestSharedWorkspacePublication(t *testing.T) {
@@ -475,7 +517,7 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 func TestConcurrentWorkspaceComparisons(t *testing.T) {
 	h := fixture(t, implementation, false)
 	w := workspaceFixture(h)
-	pub := publicationTarget{w.provider, "owner", bindPanel(h, nil)}
+	pub := publicationTarget{w.provider, testPublisher, bindPanel(h, nil)}
 	type result struct {
 		m    flow.Record
 		name string
@@ -500,8 +542,12 @@ func TestConcurrentWorkspaceComparisons(t *testing.T) {
 // Exercise the published caller, including the transition from unreserved
 // analysis agents to four agents bound to the private comparison.
 func TestWorkflowDesignPanel(t *testing.T) {
+	t.Run("normal", func(t *testing.T) { exerciseDesignPanel(t, false) })
+	t.Run("lost acknowledgement with Auto Review off", func(t *testing.T) { exerciseDesignPanel(t, true) })
+}
+
+func exerciseDesignPanel(t *testing.T, lose bool) {
 	h := fixture(t, implementation, false)
-	t.Setenv("AO_WORKFLOW_GITHUB_PRIMARY", "owner")
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now}))
 	const custom = "team.implementation@1"
 	const caller = "team.design-first@2"
@@ -533,7 +579,8 @@ func TestWorkflowDesignPanel(t *testing.T) {
 			publish(d)
 		}
 	}
-	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: caller, Harness: "codex", Review: review})
+	h.Store.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { return testPublisher, nil })
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Publisher: &testPublisher, Ref: caller, Harness: "codex", Review: review})
 	must(t, err)
 	launch.Files = []domain.WorkflowInput{{Path: ".ao/attachments/request.md", Content: []byte("attachment")}}
 	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: caller, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, ReviewerHarness: harnesses[0], Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
@@ -618,12 +665,42 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	pr.UpdatedAt, pr.ReviewObservedAt = h.now, h.now
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: pr.HeadSHA}}
+	w.lostResponse.Store(lose)
 	for range 6 {
+		advanceLive(h, host)
+		if lose && w.posts.Load() != 0 {
+			break
+		}
+	}
+	if lose {
+		require.Len(t, h.view().Commands, 1)
+		require.Equal(t, int32(1), w.posts.Load())
+		_, err = h.Store.SetSessionAutoReview(h.ctx, rec.ID, false, h.now)
+		must(t, err)
+		h.restart()
+		h.now = h.now.Add(lease + time.Second)
+		host = liveHost(h, sessions, sink, launcher, reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+			if run.TargetSHA != pr.HeadSHA || id != "42" {
+				return ErrStale
+			}
+			return nil
+		}))
+		host.GitHub, host.Sessions = w.provider, lead
+		h.Reviewers, h.ReviewProvider = host.Review.TaskReviewerSettings, w.provider
+		w.wrongAccount.Store(true)
+		advanceLive(h, host)
+		require.Len(t, h.view().Commands, 1)
+		blocked, err := h.InspectRun(h.ctx, rec.ID, nil)
+		must(t, err)
+		require.Contains(t, blocked.Blockers, domain.ErrPublisherChanged.Error())
+		w.wrongAccount.Store(false)
+		advanceLive(h, host)
 		advanceLive(h, host)
 	}
 	view, err := h.InspectRun(h.ctx, rec.ID, nil)
 	must(t, err)
 	require.Empty(t, view.Blockers)
+	require.Contains(t, view.Selection, "Approved GitHub publisher · @owner")
 	require.Equal(t, int32(1), w.posts.Load(), "%+v", view.Steps)
 	require.Zero(t, launcher.launches)
 	require.Empty(t, sink.inputs)

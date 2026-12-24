@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
@@ -118,6 +117,13 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 			automatic = rec.AutoReviewEnabled
 			if automatic {
 				err = h.bindReview(ctx, a)
+				if err == nil && o.RunID == "" {
+					var current domain.WorkflowPublisher
+					current, err = h.GitHub.WorkflowPublisher(ctx)
+					if err == nil {
+						err = p.Publisher().Check(current)
+					}
+				}
 				if err == nil {
 					err = h.Store.CheckPanel(ctx, rec.ProjectID, p, a.Panel.Roster.Reviewers)
 				}
@@ -125,8 +131,9 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 				// The pinned account can still prove a past POST. Leave
 				// dispatch and publication unbound while Auto Review is off.
 				a.Panel = &Panel{}
-				if h.GitHub != nil && p.Primary() != "" {
-					a.Panel.Lookup = publicationTarget{h.GitHub, p.Primary(), a}.Lookup
+				if h.GitHub != nil && p.Publisher().Approved() {
+					a.repositories = github.NewRepoResolver(h.GitHub)
+					a.Panel.Lookup = publicationTarget{h.GitHub, p.Publisher(), a}.Lookup
 				}
 			}
 		}
@@ -177,9 +184,6 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 				}
 			} else if err = p.CheckReviewers(roster.Reviewers); err != nil {
 				return err
-			}
-			if os.Getenv("AO_WORKFLOW_GITHUB_PRIMARY") != p.Primary() {
-				return ErrStale
 			}
 		}
 		if held, err := h.Store.WorkflowLeadHeld(ctx, c.Root); err != nil || held {

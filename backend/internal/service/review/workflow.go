@@ -20,6 +20,16 @@ func (s *Service) ReserveWorkflowPass(ctx context.Context, id domain.SessionID, 
 // WorkflowPass checks authority again before publication and before accepting
 // the provider acknowledgement. Never accept a native run as a reservation.
 func (s *Service) WorkflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (domain.ReviewRun, error) {
+	return s.workflowPass(ctx, id, key, url, sha, approved, true)
+}
+
+// WorkflowReceiptPass verifies an existing reservation for read-only recovery.
+// Withdrawing Auto Review prevents new writes but cannot undo an accepted POST.
+func (s *Service) WorkflowReceiptPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings) (domain.ReviewRun, error) {
+	return s.workflowPass(ctx, id, key, url, sha, approved, false)
+}
+
+func (s *Service) workflowPass(ctx context.Context, id domain.SessionID, key, url, sha string, approved domain.TaskReviewerSettings, dispatch bool) (domain.ReviewRun, error) {
 	var zero domain.ReviewRun
 	run, found, err := s.store.GetReviewRun(ctx, key)
 	if err != nil {
@@ -39,7 +49,7 @@ func (s *Service) WorkflowPass(ctx context.Context, id domain.SessionID, key, ur
 	if err != nil {
 		return zero, err
 	}
-	if !found || !worker.AutoReviewEnabled || worker.ExecutionBlocked() || worker.IsTerminated {
+	if !found || dispatch && !worker.AutoReviewEnabled || worker.ExecutionBlocked() || worker.IsTerminated {
 		return zero, ErrConflict
 	}
 	prs, err := s.store.ListPRsBySession(ctx, id)
@@ -60,7 +70,7 @@ func (s *Service) AcceptWorkflowReview(ctx context.Context, run domain.ReviewRun
 	if authorize == nil || run.ID != review.RunID || review.GithubReviewID == "" {
 		return ErrInvalid
 	}
-	current, err := s.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, approved)
+	current, err := s.WorkflowReceiptPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, approved)
 	if err != nil {
 		return err
 	}
@@ -74,7 +84,7 @@ func (s *Service) AcceptWorkflowReview(ctx context.Context, run domain.ReviewRun
 		if err := authorize(); err != nil {
 			return err
 		}
-		latest, err := s.WorkflowPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, approved)
+		latest, err := s.WorkflowReceiptPass(ctx, run.SessionID, run.ID, run.PRURL, run.TargetSHA, approved)
 		if err != nil {
 			return err
 		}

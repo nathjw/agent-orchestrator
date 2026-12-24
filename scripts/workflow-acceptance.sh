@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export AO_DATA_DIR="$scratch/data" AO_RUN_FILE="$scratch/run.json"
-unset AO_IMPLEMENTATION_PILOT_CASE AO_IMPLEMENTATION_PILOT_BINARY AO_WORKFLOW_GITHUB_PRIMARY
+unset AO_IMPLEMENTATION_PILOT_CASE AO_IMPLEMENTATION_PILOT_BINARY
 case "${1:-controlled}" in
   controlled)
     cd backend

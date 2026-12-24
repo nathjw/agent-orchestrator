@@ -241,6 +241,9 @@ func (c ProjectConfig) Validate() error {
 		return fmt.Errorf("memoryDirectory must be an absolute path on this host")
 	}
 	if c.WorkQueueDefaults != nil {
+		if c.WorkQueueDefaults.WorkflowPublisher != nil {
+			return fmt.Errorf("work item defaults: confirm the GitHub publisher on each work item")
+		}
 		if err := c.WorkQueueDefaults.Validate(); err != nil {
 			return fmt.Errorf("work item defaults: %w", err)
 		}

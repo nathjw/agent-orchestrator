@@ -24,14 +24,15 @@ import (
 // CDC is captured by DB triggers (migration 0001), NOT by this layer: the store
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
-	workflowAgent WorkflowAgentResolver
-	writeDB       *sql.DB
-	readDB        *sql.DB
-	qw            *gen.Queries // bound to the single writer connection
-	qr            *gen.Queries // bound to the reader pool
-	queueReads    *gen.Queries
-	writeMu       *contextMutex
-	taskMutations *taskmutation.Gate
+	workflowAgent     WorkflowAgentResolver
+	workflowPublisher WorkflowPublisherResolver
+	writeDB           *sql.DB
+	readDB            *sql.DB
+	qw                *gen.Queries // bound to the single writer connection
+	qr                *gen.Queries // bound to the reader pool
+	queueReads        *gen.Queries
+	writeMu           *contextMutex
+	taskMutations     *taskmutation.Gate
 	// The session search index lives in its own file, search.db
 	// (storage/sqlite/search_db.go), and is optional: nothing outside search
 	// touches it. searchDB is its single writer; searchReadDB is a separate

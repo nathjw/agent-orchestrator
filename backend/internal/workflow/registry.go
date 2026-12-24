@@ -3,12 +3,17 @@ package workflow
 import (
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // Registry is trusted host configuration. Only granted capabilities should be
 // supplied. Versions bind the semantics of admission, cancellation and recovery.
 type Registry struct {
-	Primary                                      string `json:",omitempty"`
+	// Preserve the digest of pre-binding snapshots, without treating a
+	// configured login as approval of a provider account.
+	LegacyPrimary                                string                   `json:"Primary,omitempty"`
+	Publisher                                    domain.WorkflowPublisher `json:",omitzero"`
 	Version                                      int
 	Types, Validate                              Record
 	Opaque                                       map[string]Record

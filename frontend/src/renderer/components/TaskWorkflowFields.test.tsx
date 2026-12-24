@@ -94,3 +94,34 @@ it("previews inherited direct settings and the saved queue roster independently 
 	expect(api.post.mock.calls.at(-1)?.[1].body.review).toEqual(queued);
 	expect(screen.queryByText(/Auto Review off/)).toBeNull();
 });
+
+it.each(["direct", "queued"])("keeps the %s publisher stable across a changed preview", async (kind) => {
+ const ref = "team.design@2";
+ const user = userEvent.setup();
+ api.get.mockResolvedValue({data:{
+  types:[{type:"implementation",workflowRefs:[ref]}],
+  definitions:[{ref,published:true,source:"{}",revision:1}],
+  contracts:[],examples:[],presets:[],replacement:"{}",
+ }});
+ const first = {id:1,login:"first"};
+ const second = {id:2,login:"second"};
+ const preview = (workflowPublisher:typeof first) => ({data:{workflowPublisher,panelRoles:["primary"],width:1,maxTurns:1}});
+ api.post.mockResolvedValueOnce(preview(first)).mockResolvedValue(preview(second));
+ const review = {worker:"codex",autoReview:true,reviewers:kind==="queued"?[{harness:"codex" as const}]:undefined};
+ const cache = new QueryClient();
+ function Form(){
+  const [value,onChange]=useState<WorkflowDraft>({workflowRef:ref});
+  return <QueryClientProvider client={cache}>
+   <TaskWorkflowFields hostId="h" projectId="p" review={review} value={value} onChange={onChange}/>
+   <output>{JSON.stringify(workflowFields(value).workflowPublisher)}</output>
+  </QueryClientProvider>;
+ }
+ render(<Form/>);
+ await user.click(await screen.findByRole("button",{name:/Use @first/}));
+ expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(first));
+ await user.click(screen.getByRole("button",{name:"Refresh GitHub account"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("GitHub account changed");
+ expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(first));
+ await user.click(screen.getByRole("button",{name:/Use @second/}));
+ expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify(second));
+});

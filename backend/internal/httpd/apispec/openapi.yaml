@@ -22797,6 +22797,8 @@ components:
           type:
           - "null"
           - boolean
+        workflowPublisher:
+          $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
           type: string
       required:
@@ -23385,6 +23387,8 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowPublisher:
+          $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
           type: string
       required:
@@ -29112,6 +29116,8 @@ components:
           type:
           - "null"
           - boolean
+        workflowPublisher:
+          $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
           type: string
       type: object
@@ -31420,6 +31426,8 @@ components:
           type: string
         useMemories:
           type: boolean
+        workflowPublisher:
+          $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
           type: string
         workflowSnapshot:
@@ -31646,11 +31654,24 @@ components:
           type: array
         width:
           type: integer
+        workflowPublisher:
+          $ref: '#/components/schemas/WorkflowPublisher'
       required:
       - definition
       - maxTurns
       - width
       - reactive
+      type: object
+    WorkflowPublisher:
+      properties:
+        id:
+          format: int64
+          type: integer
+        login:
+          type: string
+      required:
+      - id
+      - login
       type: object
     WorkflowReaderContract:
       properties:

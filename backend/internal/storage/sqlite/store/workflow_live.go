@@ -18,8 +18,10 @@ import (
 
 // The digest in a submitted settings object is never trusted. Resolve again
 // when a draft becomes executable or its inputs are edited.
-func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings) (domain.WorkflowLaunch, error) {
+func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool) (domain.WorkflowLaunch, error) {
 	settings.WorkflowSnapshot = ""
+	expected := settings.WorkflowPublisher
+	settings.WorkflowPublisher = nil
 	if settings.WorkflowRef == "" {
 		return domain.WorkflowLaunch{}, nil
 	}
@@ -28,13 +30,16 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Review: &workflow.ReviewerSelection{AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	if err != nil {
 		var invalid workflowSelectionError
 		if !errors.As(err, &invalid) {
 			return domain.WorkflowLaunch{}, err
 		}
 		return domain.WorkflowLaunch{}, fmt.Errorf("%w: %s (%s): %w", domain.ErrWorkQueueWorkflow, settings.WorkflowRef, settings.TaskType.WithDefault(), err)
+	}
+	if l.Publisher.Approved() {
+		settings.WorkflowPublisher = &l.Publisher
 	}
 	settings.WorkflowSnapshot = l.Snapshot
 	return l, nil
@@ -199,6 +204,9 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	}
 	if owner.Problem != "" {
 		t.WaitReason, t.NextAction = owner.Problem, "Check the pinned snapshot and daemon version"
+		if strings.Contains(owner.Problem, "GitHub publisher") {
+			t.NextAction = "Check GitHub sign-in and the approved workflow selection"
+		}
 		return nil
 	}
 	t.WaitReason, t.NextAction = "Preparing lead", "Wait for setup"
@@ -307,5 +315,15 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 			return fmt.Errorf("%s: %w", agent.Role, err)
 		}
 	}
-	return s.CheckWorkflowAgents(ctx, p, cfg.AutoReview)
+	if err = s.CheckWorkflowAgents(ctx, p, cfg.AutoReview); err != nil {
+		return err
+	}
+	if cfg.AutoReview && len(p.PanelRoles()) > 0 {
+		current, err := s.currentPublisher(ctx)
+		if err != nil {
+			return err
+		}
+		return p.Publisher().Check(current)
+	}
+	return nil
 }

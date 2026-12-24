@@ -41,6 +41,8 @@ type SubmitCoordinationRequest struct {
 
 // CoordinationSpawnRequest deliberately excludes internal queue launch flags.
 type CoordinationSpawnRequest struct {
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	WorkflowRef         string                 `json:"workflowRef,omitempty"`
 	UseMemories         *bool                  `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when configured; explicit false opts out."`
 	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
@@ -68,7 +70,7 @@ type CoordinationSpawnRequest struct {
 func (r SubmitCoordinationRequest) input() coordinationsvc.Input {
 	out := coordinationsvc.Input{Purpose: r.Purpose, RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
 	if p := r.Spawn; p != nil {
-		out.Spawn = &coordinationsvc.SpawnSpec{UseMemories: p.UseMemories, Review: p.Review, WorkflowRef: p.WorkflowRef, TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
+		out.Spawn = &coordinationsvc.SpawnSpec{UseMemories: p.UseMemories, Review: p.Review, WorkflowPublisher: p.WorkflowPublisher, WorkflowRef: p.WorkflowRef, TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
 	}
 	return out
 }
@@ -739,6 +741,8 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	WorkflowRef        string                  `json:"workflowRef,omitempty"`
 	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
 	Review             *domain.ReviewLaunch    `json:"review,omitempty"`
@@ -1470,6 +1474,8 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	WorkflowRef     string                  `json:"workflowRef,omitempty"`
 	UseMemories     bool                    `json:"useMemories,omitempty"`
 	RequestedOutput domain.RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`

@@ -1030,10 +1030,11 @@ export function WorkflowEditor({
 										: "Lane release requires readiness or confirmed merge under Auto Merge."}
 								</p>
 							)}
+							{preview.workflowPublisher && <p>GitHub publisher · @{preview.workflowPublisher.login} · COMMENT review</p>}
 							{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}</p>}
 							{preview.actions?.includes("ao.submitReview") && (
 								<p>
-									Agents share the checkout and have separate conversations. Only the authorised primary can publish the combined review to GitHub. Each pass can start{" "}
+									Agents share the checkout and have separate conversations. AO publishes one combined comment review through the approved GitHub account. Each pass can start{" "}
 									{preview.panelRoles?.length} task agents, plus permitted retries.
 								</p>
 							)}

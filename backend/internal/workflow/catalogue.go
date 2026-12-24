@@ -40,6 +40,8 @@ type ReaderContract struct {
 	Output  string            `json:"output"`
 }
 type Preview struct {
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	Issues          []string         `json:"issues,omitempty"`
 	ReaderContracts []ReaderContract `json:"readerContracts,omitempty"`
 	PanelRoles      []string         `json:"panelRoles,omitempty"`
@@ -367,6 +369,8 @@ type ReviewerSelection struct {
 	Override   *domain.ReviewerConfig  `json:"-"`
 }
 type Selection struct {
+	Publisher                           *domain.WorkflowPublisher
+	Draft                               bool
 	Review                              *ReviewerSelection
 	Ref                                 string
 	Task                                domain.TaskType
@@ -392,9 +396,9 @@ func (s Selection) Resolve(docs []Definition) (domain.WorkflowLaunch, error) {
 }
 func (d Definition) EncodePresets() string { b, _ := json.Marshal(d.Presets); return string(b) }
 
-func (p Plan) WithAgents(agents map[string]TaskAgentSettings, primary string) (Plan, error) {
+func (p Plan) WithAgents(agents map[string]TaskAgentSettings, publisher domain.WorkflowPublisher) (Plan, error) {
 	r := p.snapshot.Registry
-	r.Primary = primary
+	r.Publisher = publisher
 	r.Roles = maps.Clone(r.Roles)
 	for name, id := range agents {
 		role := r.Roles[name]
@@ -403,7 +407,7 @@ func (p Plan) WithAgents(agents map[string]TaskAgentSettings, primary string) (P
 	}
 	return Compile(p.snapshot.Root, p.snapshot.Sources, r)
 }
-func (p Plan) Primary() string { return p.snapshot.Registry.Primary }
+func (p Plan) Publisher() domain.WorkflowPublisher { return p.snapshot.Registry.Publisher }
 
 // Preparation returns only settled ancestor results before a monitoring
 // call. Never carry previous-cycle handlers, receipts or delivery proofs.

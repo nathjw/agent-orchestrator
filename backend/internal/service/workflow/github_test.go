@@ -20,6 +20,8 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+var testPublisher = domain.WorkflowPublisher{ID: 1, Login: "owner"}
+
 type comparisonFixture struct {
 	provider               *github.Provider
 	changed                atomic.Bool
@@ -67,10 +69,10 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		switch r.URL.Path {
 		case "/user":
 			if f.wrongAccount.Load() {
-				fmt.Fprint(w, `{"login":"other"}`)
+				fmt.Fprint(w, `{"id":2,"login":"other"}`)
 				return
 			}
-			fmt.Fprint(w, `{"login":"owner"}`)
+			fmt.Fprint(w, `{"id":1,"login":"owner"}`)
 		case "/repos/org/repo/pulls/1":
 			base := original
 			if f.missing.Load() {
@@ -153,7 +155,7 @@ func newComparisonFixture(h *harness, pr *domain.PullRequest, scenario string) *
 		}
 	}))
 	t.Cleanup(srv.Close)
-	f.provider, err = github.NewProvider(github.ProviderOptions{RESTBase: srv.URL, GraphQLURL: srv.URL + "/graphql"})
+	f.provider, err = github.NewProvider(github.ProviderOptions{Token: github.StaticTokenSource("fixture"), RESTBase: srv.URL, GraphQLURL: srv.URL + "/graphql"})
 	must(t, err)
 	return f
 }
@@ -330,7 +332,7 @@ func (target *comparisonFixture) checkSupersededReceipt(h *harness, a *Implement
 	if committed {
 		h.restart()
 		a = bindPanel(h, a.Panel)
-		pub := publicationTarget{target.provider, "owner", a}
+		pub := publicationTarget{target.provider, testPublisher, a}
 		a.Panel.Comparison, a.Panel.Publish, a.Panel.Lookup = pub.comparison, pub.Publish, pub.Lookup
 	}
 	host := &Host{Coordinator: h.Coordinator}

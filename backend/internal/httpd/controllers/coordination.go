@@ -116,6 +116,9 @@ func (c *CoordinationController) submit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if input.Spawn != nil && input.Spawn.WorkflowPublisher != nil && !allowWorkflowPublisher(w, r) {
+		return
+	}
 	work, err := c.Svc.Submit(r.Context(), input.input())
 	if err != nil {
 		if work.ID != "" {

@@ -1690,6 +1690,8 @@ func mapSessionError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, domain.ErrPublisherMissing), errors.Is(err, domain.ErrPublisherChanged), errors.Is(err, domain.ErrPublisherUnavailable):
+		return apierr.Conflict("WORKFLOW_PUBLISHER", err.Error(), nil)
 	case errors.As(err, &containers):
 		message := "Check Docker access on the daemon host, then retry the task operation."
 		if containers.Project {

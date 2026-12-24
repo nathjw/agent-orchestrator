@@ -31,6 +31,18 @@ func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Requ
 	}
 	envelope.WriteJSON(w, 200, result)
 }
+
+// A publisher is an operator confirmation, never an agent-supplied
+// replacement for the host's identity or the approved queue selection.
+func allowWorkflowPublisher(w http.ResponseWriter, r *http.Request) bool {
+	ctx := r.Context()
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "WORKFLOW_CONTROL", "Confirm the GitHub publisher on an operator connection", nil)
+		return false
+	}
+	return true
+}
+
 func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if c.Workflows == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {

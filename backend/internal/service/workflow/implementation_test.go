@@ -231,7 +231,7 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				settings[role] = cfg
 			}
-			h.launch.Plan, err = h.launch.Plan.WithAgents(settings, "owner")
+			h.launch.Plan, err = h.launch.Plan.WithAgents(settings, testPublisher)
 			must(t, err)
 			spec := h.pin("specification")
 			h.launch.Pins = []Pin{spec}
@@ -250,7 +250,7 @@ func TestImplementationPanel(t *testing.T) {
 					}
 					return nil
 				})(a.Review)
-				provider := publicationTarget{target.provider, "owner", a}
+				provider := publicationTarget{target.provider, testPublisher, a}
 				panel.Comparison, panel.Publish, panel.Lookup = provider.comparison, provider.Publish, provider.Lookup
 			}
 			panel.Roster, err = a.Review.TaskReviewerSettings(h.ctx, h.id.Root)

@@ -44,7 +44,7 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  const leadMemories = <MemoryOptIn value={Boolean(settings.useMemories)} onChange={value=>patch({useMemories:value})} harness={settings.lead.agent??""} directory={memoryDirectory}/>;
- const workflow = <TaskWorkflowFields hostId={hostId} projectId={projectId} review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
+ const workflow = <TaskWorkflowFields defaultsOnly hostId={hostId} projectId={projectId} review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
  return <>
  {defaultsLayout && (
   <SettingsSection title="Task defaults" description={projectId ? "Applies to new work items. Saved items and open drafts keep their settings." : undefined} grouped>
@@ -67,7 +67,7 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
  {(implementation||review)&&<SettingsSection title={review?"Reviewers":"Review & merge"} grouped>
   {implementation ? (
    <ReviewOption defaultsLayout={defaultsLayout} label="Automatic review" description="Review the lead’s PR before advancing the lane."
-    checked={settings.autoReview} onChange={autoReview => patch({autoReview})} />
+    checked={settings.autoReview} onChange={autoReview => patch({autoReview,workflowPublisher:undefined})} />
   ) : (
    <div className="settings-content-row">
     <p className="text-sm font-medium">Requested automatic review</p>
