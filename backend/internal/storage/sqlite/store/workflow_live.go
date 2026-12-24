@@ -27,8 +27,15 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	lead := settings.Lead
 	cfg := lead.AgentConfig
 	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Review: &workflow.ReviewerSelection{AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	if err != nil {
+		var invalid workflowSelectionError
+		if !errors.As(err, &invalid) {
+			return domain.WorkflowLaunch{}, err
+		}
+		return domain.WorkflowLaunch{}, fmt.Errorf("%w: %s (%s): %w", domain.ErrWorkQueueWorkflow, settings.WorkflowRef, settings.TaskType.WithDefault(), err)
+	}
 	settings.WorkflowSnapshot = l.Snapshot
-	return l, err
+	return l, nil
 }
 
 func saveGraph(ctx context.Context, q *gen.Queries, l domain.WorkflowLaunch) error {

@@ -83,9 +83,10 @@ func newWorkQueueEditCommand(c *commandContext, project *string) *cobra.Command 
 	var revision int64
 	var title, description, descriptionFile, category, lane string
 	var add, remove, keep []string
-	var dependencies []string
+	var dependencies, workflows []string
+	var clearWorkflow bool
 	var clearFiles, clearDependencies bool
-	cmd := &cobra.Command{Use: "edit <item-id>", Short: "Partially edit an authorized planning draft", Long: "Edit only supplied fields at --revision. Omit dependency flags to keep all links. Repeat --depends-on to replace the entire set or use --clear-dependencies to remove all links. Omitted attachment options preserve all files. --attach adds files; --remove-attachment removes exact saved paths. --keep-attachment replaces the retained set with the listed paths; --clear-attachments retains none. Either replacement option can be combined with --attach. Bounds: 8 resulting files and 10 MiB of new uploads. Conflicts are never retried with a fresh revision.", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "edit <item-id>", Short: "Partially edit an authorized planning draft", Long: "Edit only supplied fields at --revision. Omit workflow flags to preserve the saved choice. A person must approve execution. Omit dependency flags to keep all links. Repeat --depends-on to replace the entire set or use --clear-dependencies to remove all links. Omitted attachment options preserve all files. --attach adds files; --remove-attachment removes exact saved paths. --keep-attachment replaces the retained set with the listed paths; --clear-attachments retains none. Either replacement option can be combined with --attach. Bounds: 8 resulting files and 10 MiB of new uploads. Conflicts are never retried with a fresh revision.", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		path, err := draftPath(*project, args[0])
 		if err != nil {
 			return err
@@ -100,6 +101,16 @@ func newWorkQueueEditCommand(c *commandContext, project *string) *cobra.Command 
 			return usageError{fmt.Errorf("choose removal, keep-list replacement or clear")}
 		}
 		body := map[string]any{"revision": revision}
+		ref, err := draftWorkflow(workflows)
+		if err != nil {
+			return err
+		}
+		if clearWorkflow && ref != "" {
+			return usageError{fmt.Errorf("choose --workflow or --clear-workflow")}
+		}
+		if clearWorkflow || ref != "" {
+			body["workflowRef"] = ref
+		}
 		if clearDependencies && len(dependencies) > 0 {
 			return usageError{fmt.Errorf("choose --depends-on or --clear-dependencies")}
 		}
@@ -205,6 +216,8 @@ func newWorkQueueEditCommand(c *commandContext, project *string) *cobra.Command 
 		return writeJSON(cmd.OutOrStdout(), out)
 	}}
 	cmd.Flags().Int64Var(&revision, "revision", 0, "Revision from work-queue read (required)")
+	cmd.Flags().StringArrayVar(&workflows, "workflow", nil, "Propose one built-in or published project workflow `REF` (e.g. ao.implementation@1) for the saved task type")
+	cmd.Flags().BoolVar(&clearWorkflow, "clear-workflow", false, "Restore the Default workflow choice")
 	cmd.Flags().StringVar(&title, "title", "", "Replace the title")
 	cmd.Flags().StringVar(&description, "description", "", "Replace the description")
 	cmd.Flags().StringVar(&descriptionFile, "description-file", "", "Read a replacement description from a UTF-8 file (100 KiB maximum)")

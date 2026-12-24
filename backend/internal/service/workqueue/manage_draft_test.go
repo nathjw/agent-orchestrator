@@ -217,7 +217,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 				ctx := draftContext(t, actor.ID)
 				if action == "edit" {
 					newFiles := attachmentBytes("loser.txt", "must prune")
-					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Agent loses"), Attachments: &newFiles, DependencyIDs: []string{prerequisite.ID}})
+					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, WorkflowRef: draftString(domain.ImplementationWorkflow), Title: draftString("Agent loses"), Attachments: &newFiles, DependencyIDs: []string{prerequisite.ID}})
 				} else {
 					_, err = s.DeleteDraft(ctx, "p", item.ID, actor.ID, item.Revision)
 				}
@@ -225,7 +225,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 					t.Fatal("race accepted")
 				}
 				current := read(t, s, item.ID)
-				if current.Title == "Agent loses" || len(current.DependencyIDs) != 0 || !reflect.DeepEqual(current.Attachments, item.Attachments) {
+				if current.Title == "Agent loses" || current.Settings.WorkflowRef != "" || len(current.DependencyIDs) != 0 || !reflect.DeepEqual(current.Attachments, item.Attachments) {
 					t.Fatal("human state overwritten", current)
 				}
 				assertQueueFiles(t, root, item.ID, item.Attachments[0].Path)
@@ -399,7 +399,7 @@ func TestHumanDeletionFencesInFlightDraftMutation(t *testing.T) {
 				}
 			}}
 			if action == "edit" {
-				_, err = s.EditDraft(draftContext(t, actor.ID), "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Stale edit")})
+				_, err = s.EditDraft(draftContext(t, actor.ID), "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, WorkflowRef: draftString(domain.ImplementationWorkflow), Title: draftString("Stale edit")})
 			} else {
 				_, err = s.DeleteDraft(draftContext(t, actor.ID), "p", item.ID, actor.ID, item.Revision)
 			}

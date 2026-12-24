@@ -781,3 +781,26 @@ it("keeps the chosen group on a human draft without changing launch defaults",as
  expect(mocks.post.mock.calls[0][1].body).toMatchObject({taskGroup:{id:"release",revision:3},draft:true});
  expect(mocks.post.mock.calls[0][1].body.settings).not.toHaveProperty("taskGroup");
 });
+
+it.each(["ao.implementation@1","team.build@1"])("shows an agent's proposed %s and lets a person change it before approval",async workflowRef=>{
+ const item={...make("first",{draft:true,workflowRef,raisedByAgent:{sessionId:"planner",name:"Planner"}}),prompt:"Saved brief",settings:{...settings,taskType:"implementation",workflowRef,workflowSnapshot:"saved"}};
+ data.items=[item];
+ mocks.get.mockImplementation(async(path:string)=>{
+  if(path==="/api/v1/task-types")return {data:{types:[{type:"implementation",workflowRefs:["ao.implementation@1"]}]}};
+  if(path.endsWith("/workflows"))return {data:{examples:[],presets:[],replacement:"{}",definitions:[{ref:workflowRef,published:true,taskType:"implementation",document:"{}",source:"{}"}]}};
+  return {data:path.includes("/items/")?{item}:data};
+ });
+ const user=await setup();
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const editor=within(await screen.findByRole("dialog",{name:"Work item"}));
+ const workflow=await editor.findByRole("combobox",{name:"Workflow"});
+ expect(workflow).toHaveValue(workflowRef);
+ expect(editor.getByRole("checkbox",{name:"Draft"})).toBeChecked();
+ expect(mocks.put).not.toHaveBeenCalled();
+ await user.selectOptions(workflow,"");
+ await user.click(editor.getByRole("button",{name:"Save changes"}));
+ const body=mocks.put.mock.calls[0][1].body;
+ expect(body).toMatchObject({draft:true,revision:1,settings:{autoReview:true,autoMerge:true}});
+ expect(body.settings.workflowRef).toBeUndefined();
+ expect(body.settings.workflowSnapshot).toBeUndefined();
+});

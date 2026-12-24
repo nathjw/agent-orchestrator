@@ -241,6 +241,14 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if retired {
 			return domain.ErrWorkQueueItemRetired
 		}
+		if item.RaisedByAgent != nil {
+			if !item.Draft {
+				return domain.ErrWorkQueueConflict
+			}
+			if err := authorizeDraftActor(ctx, q, item.ProjectID, item.RaisedByAgent.SessionID); err != nil {
+				return err
+			}
+		}
 		count, err := q.CountPendingWorkQueueItems(ctx, string(item.ProjectID))
 		if err != nil {
 			return err

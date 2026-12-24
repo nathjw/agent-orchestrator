@@ -5995,7 +5995,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Partially edit a planning draft at the supplied revision
+      summary: Edit a draft brief or proposed workflow at the supplied revision
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items:
@@ -6752,7 +6752,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Raise a draft from a project agent using project defaults
+      summary: Raise a draft with project defaults and an optional workflow revision
       tags:
       - projects
   /api/v1/projects/{projectId}/workflows:
@@ -30648,6 +30648,11 @@ components:
           maxLength: 120
           minLength: 1
           type: string
+        workflowRef:
+          description: Compatible built-in or published project revision (ID@VERSION).
+            Omit for project defaults.
+          minLength: 1
+          type: string
       required:
       - clientRequestId
       - title
@@ -30815,6 +30820,10 @@ components:
           type:
           - "null"
           - string
+        workflowRef:
+          description: Compatible built-in or published project revision (ID@VERSION).
+            Omit to preserve or send an empty string for Default.
+          type: string
       required:
       - revision
       type: object

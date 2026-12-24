@@ -12,6 +12,9 @@ import (
 // ErrWorkQueueConflict fences stale edits and workflow transitions.
 var ErrWorkQueueConflict = errors.New("work queue changed; refresh and try again")
 
+// ErrWorkQueueWorkflow identifies invalid queue workflow selections.
+var ErrWorkQueueWorkflow = errors.New("choose a compatible published workflow in this project")
+
 // ErrWorkQueueItemRetired prevents reusing a deleted work item identity.
 var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a new request ID")
 

@@ -11,10 +11,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-// AgentDraftEdit is a partial brief edit, never an execution-settings edit.
+// AgentDraftEdit patches brief fields and an optional workflow proposal.
 // Dependencies and attachments are replacement lists. A nil slice preserves
 // dependencies, a nil attachment pointer preserves files, and [] clears either.
 type AgentDraftEdit struct {
+	WorkflowRef   *string            `json:"workflowRef,omitempty" nullable:"false" description:"Compatible built-in or published project revision (ID@VERSION). Omit to preserve or send an empty string for Default."`
 	Revision      int64              `json:"revision"`
 	Title         *string            `json:"title,omitempty" maxLength:"120"`
 	Description   *string            `json:"description,omitempty" maxLength:"102400"`
@@ -67,7 +68,7 @@ func (s *Service) ReadDraft(ctx context.Context, project domain.ProjectID, id st
 	return item, nil
 }
 
-// EditDraft patches authorized planning content without changing execution intent.
+// EditDraft patches an authorized draft without approving it.
 func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, in AgentDraftEdit) (out AgentDraftEditResult, err error) {
 	unlock := s.lockAttachmentOwner(id)
 	defer unlock()
@@ -80,6 +81,13 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 	}
 	if item.Revision != in.Revision {
 		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	if in.WorkflowRef != nil {
+		item.Settings.WorkflowRef = *in.WorkflowRef
+		if err := item.Settings.Validate(); err != nil {
+			return out, invalid(err)
+		}
+		out.ChangedFields = append(out.ChangedFields, "workflowRef")
 	}
 	if in.Title != nil {
 		if strings.TrimSpace(*in.Title) == "" {

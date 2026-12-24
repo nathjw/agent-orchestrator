@@ -4239,7 +4239,7 @@ func workQueueOperations() []operation {
 	inspect.resps = append(inspect.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	message := makeOp("POST", "/api/v1/work-queue/items/{itemId}/message", "messageWorkQueueLead", "Guide this item's existing lead with a completion callback", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueMessageRequest{}, controllers.CoordinationWorkResponse{}, 202)
 	message.resps = append(message.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
-	raise := makeOp("POST", base+"/raise", "raiseWorkQueueDraft", "Raise a draft from a project agent using project defaults", project, controllers.WorkQueueAgentDraftRequest{}, controllers.WorkQueueItemResponse{}, 201)
+	raise := makeOp("POST", base+"/raise", "raiseWorkQueueDraft", "Raise a draft with project defaults and an optional workflow revision", project, controllers.WorkQueueAgentDraftRequest{}, controllers.WorkQueueItemResponse{}, 201)
 	raise.resps = append(raise.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	draftOp := func(method, id, summary string, params []any, body, response any) operation {
 		op := makeOp(method, base+"/drafts/{itemId}", id, summary, params, body, response, 200)
@@ -4248,7 +4248,7 @@ func workQueueOperations() []operation {
 	}
 	return []operation{
 		draftOp("GET", "readWorkQueueDraft", "Read an authorized planning draft through scoped agent transport", item, nil, controllers.WorkQueueItemResponse{}),
-		draftOp("PUT", "editWorkQueueDraft", "Partially edit a planning draft at the supplied revision", item, controllers.WorkQueueDraftEditRequest{}, controllers.WorkQueueDraftEditResponse{}),
+		draftOp("PUT", "editWorkQueueDraft", "Edit a draft brief or proposed workflow at the supplied revision", item, controllers.WorkQueueDraftEditRequest{}, controllers.WorkQueueDraftEditResponse{}),
 		draftOp("DELETE", "deleteWorkQueueDraft", "Delete a planning draft at the supplied revision; retries return not found", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueDraftDeleteResponse{}),
 		raise,
 		makeOp("GET", base, "getProjectWorkQueue", "Read a project's work queue and frozen defaults", project, nil, controllers.WorkQueueResponse{}, 200),

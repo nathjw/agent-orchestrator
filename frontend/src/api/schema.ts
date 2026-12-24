@@ -2121,7 +2121,7 @@ export interface paths {
         };
         /** Read an authorized planning draft through scoped agent transport */
         get: operations["readWorkQueueDraft"];
-        /** Partially edit a planning draft at the supplied revision */
+        /** Edit a draft brief or proposed workflow at the supplied revision */
         put: operations["editWorkQueueDraft"];
         post?: never;
         /** Delete a planning draft at the supplied revision; retries return not found */
@@ -2296,7 +2296,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Raise a draft from a project agent using project defaults */
+        /** Raise a draft with project defaults and an optional workflow revision */
         post: operations["raiseWorkQueueDraft"];
         delete?: never;
         options?: never;
@@ -10725,6 +10725,8 @@ export interface components {
             description: string;
             laneId?: string;
             title: string;
+            /** @description Compatible built-in or published project revision (ID@VERSION). Omit for project defaults. */
+            workflowRef?: string;
         };
         WorkQueueAttachment: {
             /** Format: int64 */
@@ -10780,6 +10782,8 @@ export interface components {
             /** Format: int64 */
             revision: number;
             title?: null | string;
+            /** @description Compatible built-in or published project revision (ID@VERSION). Omit to preserve or send an empty string for Default. */
+            workflowRef?: string;
         };
         WorkQueueDraftEditResponse: {
             changedFields: string[];
