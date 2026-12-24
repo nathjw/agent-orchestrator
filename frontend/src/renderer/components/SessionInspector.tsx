@@ -1,5 +1,6 @@
 import { WorkflowRun } from "./WorkflowRun";
 import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
+import { version, plain } from "../lib/workflow-run";
 import { useResultWorkflow } from "./TaskResults";
 import { PlanningResults } from "./PlanningResults";
 import { TaskReviewTarget } from "./TaskReviewTarget";
@@ -325,6 +326,7 @@ export const SessionInspector = memo(function SessionInspector({
 						<SummaryView
 							artifactSession={artifactSession ?? session}
 							canOpenReviews={reviewsAvailable}
+							workflow={resultWorkflow.data}
 							hostId={hostId}
 							inspectorVisible={isInspectorVisible}
 							key={sessionUiKey(session.id, hostId)}
@@ -356,6 +358,7 @@ function normalizeReviewerId(value: string | undefined): string {
 }
 
 const SummaryView = memo(function SummaryView({
+	workflow,
 	canOpenReviews,
 	onOpenArtifact,
 	hostId,
@@ -367,6 +370,7 @@ const SummaryView = memo(function SummaryView({
 	session,
 	artifactSession,
 }: {
+	workflow?: ReturnType<typeof useResultWorkflow>["data"];
 	canOpenReviews: boolean;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	hostId?: string;
@@ -530,7 +534,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<>{session.workflowRef && <WorkflowStatus hostId={hostId} id={session.taskParentId ?? session.id} />}{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
+			workers={<>{session.workflowRef && <WorkflowStatus session={session} hostId={hostId} task={workflow} />}{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
 		/>
 	);
 });
@@ -2517,11 +2521,22 @@ function FilesView({ filesView, onOpenFiles }: { filesView?: ReactNode; onOpenFi
 	);
 }
 
-function WorkflowStatus({ hostId, id }: { hostId?: string; id: string }) {
- const { data } = useTaskWorkflow(id, hostId);
- if (!data?.workflowRef) return null;
- return <section className="space-y-1 text-xs">
-  <h4 className="font-medium">Workflow engine · {data.workflowRef}</h4>
-  {data.workflowRun ? <WorkflowRun hostId={hostId} id={id} reason={data.waitReason} nextAction={data.nextAction}/> : <><p>{data.waitReason}</p><p className="text-muted-foreground">{data.nextAction}</p></>}
- </section>;
+function WorkflowStatus({ session, hostId, task }: {
+	session: WorkspaceSession;
+	hostId?: string;
+	task?: ReturnType<typeof useResultWorkflow>["data"];
+}) {
+	const local = useTaskWorkflow(session.taskParentId ?? session.id, hostId, !hostId);
+	if (!hostId) task = local.data;
+	if (!task?.workflowRef) return null;
+	return task.workflowRun ? (
+		<WorkflowRun hostId={hostId} id={session.taskParentId ?? session.id} title={session.title}
+			runId={task.workflowRun} reason={task.waitReason} nextAction={task.nextAction} />
+	) : (
+		<section className="space-y-1 text-xs">
+			<h4 className="font-medium">{version(task.workflowRef)}</h4>
+			<p>{plain(task.waitReason) ?? "Waiting for the workflow to start"}</p>
+			<p className="text-muted-foreground">{plain(task.nextAction)}</p>
+		</section>
+	);
 }

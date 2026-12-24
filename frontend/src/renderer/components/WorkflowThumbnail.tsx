@@ -5,8 +5,12 @@ import { ArrowRight, Bot, FileSearch, GitFork, ShieldCheck, SearchCheck, Check, 
 import type { Definition } from "../lib/workflow-definitions";
 
 export function nodeIcon(node: FlowNode) {
-	if (node.kind === "agent") {
-		switch (node.value.agent) {
+	return workflowIcon(node.kind, node.value.agent);
+}
+
+export function workflowIcon(kind: Kind, agent?: unknown) {
+	if (kind === "agent") {
+		switch (agent) {
 			case "security-reviewer": return ShieldCheck;
 			case "context-reviewer": return FileSearch;
 			case "spec-reviewer": return SearchCheck;
@@ -14,7 +18,7 @@ export function nodeIcon(node: FlowNode) {
 			case "task.lead": return User;
 		}
 	}
-	return stepIcon(node.kind);
+	return stepIcon(kind);
 }
 
 export function stepIcon(kind: Kind) {
