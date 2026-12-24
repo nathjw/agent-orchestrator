@@ -59,6 +59,14 @@ export function dirty(s: Session) {
 		JSON.stringify(s.saved.presets) !== JSON.stringify(d.presets);
 }
 
+// The daemon canonicalises object keys. Ignore key order when matching
+// anonymous steps, but keep list order and distinguish literal values.
+function identityOf(value: Value) {
+	return JSON.stringify(value, (_, item) => isRecord(item)
+		? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+		: item);
+}
+
 // Keep a selected row attached to the same sibling through moves. Fall
 // back to its enclosing group on deletion or ambiguous imported identities.
 export function recoverSelection(path: string, previous: Fields | undefined, next: Fields, structural = false) {
@@ -69,13 +77,15 @@ export function recoverSelection(path: string, previous: Fields | undefined, nex
 		if (Array.isArray(before) && Array.isArray(after)) {
 			const row: Value = before[Number(key)];
 			const identity = isRecord(row) && typeof row.id === "string" ? row.id : undefined;
+			const fingerprint = identity ? undefined : identityOf(row);
 			const matches: Value[] = after.filter((item) => identity
 				? isRecord(item) && item.id === identity
-				: JSON.stringify(item) === JSON.stringify(row));
+				: identityOf(item) === fingerprint);
 			let index: number = matches.length === 1 ? after.indexOf(matches[0]) : -1;
 			// A field change may rename the current step, or change a
 			// condition without an ID. Imported lists have no such guarantee.
-			if (index < 0 && structural && before.length === after.length) index = Number(key);
+			if (index < 0 && before.length === after.length &&
+				(structural || identityOf(before) === identityOf(after))) index = Number(key);
 			if (index < 0) break;
 			before = row;
 			after = after[index];

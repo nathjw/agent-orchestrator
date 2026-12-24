@@ -190,7 +190,10 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		unsaved: dirty(session),
 		endTyping: () => { typing.current = null; },
 		select: (selection: string) => store({ ...latest.current, selection }),
-		edit: (doc: Fields) => change(editFields(latest.current, doc, mergeTyping())),
+		edit: (doc: Fields, selection?: string) => {
+			const next = editFields(latest.current, doc, selection === undefined && mergeTyping());
+			change(selection === undefined ? next : { ...next, selection });
+		},
 		update: (definition: Definition) => change(transact(latest.current, definition, mergeTyping())),
 		history: (redo: boolean) => { invalidate(); store(travel(latest.current, redo)); },
 		mode: (yaml: boolean) => {

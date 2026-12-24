@@ -81,15 +81,15 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	};
 
 	const breadcrumb = (
-		<div className="flex min-w-0 items-center gap-1 @max-2xl:w-full">
+		<div className={`flex min-w-0 items-center gap-1 ${editor ? "" : "@max-2xl:w-full"}`}>
 			<Button ref={back} variant="quiet" size="sm" aria-label={editor ? "Back to workflows" : "Back to workspace"} onClick={leave}>
-				<ArrowLeft />{editor ? "Workflows" : "Back to workspace"}
+				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">Workflows</span> : "Back to workspace"}
 			</Button>
 			{loaded && project && (
 				<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
 					<Folder className="size-4 shrink-0" />
 					<select aria-label="Workflow project" value={project.id} disabled={!connected}
-						className="min-w-0 max-w-40 cursor-pointer bg-transparent text-sm font-medium"
+						className={`min-w-0 max-w-40 ${editor ? "@max-2xl:max-w-22" : ""} cursor-pointer bg-transparent text-sm font-medium`}
 						onChange={(event) => {
 							setChosen(event.target.value);
 							cache.setQueryData(recentKey, event.target.value);
@@ -99,7 +99,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 					</select>
 				</label>
 			)}
-			<span className="truncate text-xs text-muted-foreground" title={host?.label}>on {host?.label ?? hostId}</span>
+			<span className={`truncate text-xs text-muted-foreground ${editor ? "@max-2xl:hidden" : ""}`} title={host?.label}>on {host?.label ?? hostId}</span>
 			{editor && <span aria-hidden="true" className="ml-2 hidden text-muted-foreground @2xl:inline">/</span>}
 		</div>
 	);

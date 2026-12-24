@@ -1,0 +1,167 @@
+import { isRecord, type Fields, type Value } from "./workflow-session";
+import { record, type Graph, type Scope, type FlowNode } from "./workflow-graph";
+
+export const templates = {
+	Agent: {
+		id: "reader",
+		agent: "specification-writer",
+		session: "fresh",
+		prompt: "Write the plan.",
+		with: { brief: "$in.prompt", files: "$in.files", changes: "" },
+		returns: "Artifact",
+	},
+	Action: { action: "ao.sendCI", with: { failure: "$event" } },
+	Call: { id: "build", call: "ao.implementation@1", with: { prompt: "$in.prompt", files: "$in.files" } },
+	Parallel: { id: "reports", parallel: [], join: "all" },
+	Transform: { id: "data", transform: {} },
+	Condition: { if: "$ctx.assign", then: [], else: [] },
+	Wait: { id: "closed", wait: "ao.taskCompleted" },
+	Decision: {
+		id: "decision",
+		human: "Approve this version?",
+		with: { candidate: "" },
+		choices: ["approve", "revise", "reject"],
+		requireNotes: ["revise"],
+	},
+	Repeat: { repeat: 3, initial: {}, steps: [], next: {} },
+	Emit: { emit: "ready", value: "$event" },
+	End: { end: {} },
+} satisfies Record<string, Fields>;
+
+export type StepKind = keyof typeof templates;
+export type GraphEdit = { doc: Fields; selection: string };
+
+function rewrite(doc: Fields, scope: Scope, rows: Value[]): Fields {
+	const parent = scope.parent;
+	const owner = { ...(parent?.value ?? doc), [scope.lane]: rows };
+	if (!rows.length && (scope.lane === "else" || scope.lane === "watch")) delete owner[scope.lane];
+	if (!parent) return owner;
+	return replaceNode(doc, parent, owner);
+}
+export function replaceNode(doc: Fields, node: FlowNode, value: Fields): Fields {
+	const rows = node.scope.rows.slice();
+	rows[node.index] = value;
+	return rewrite(doc, node.scope, rows);
+}
+
+// Use one allocator across the whole document, including nested branches.
+// Anonymous operations stay anonymous, even in the history stack.
+function allocator(graph: Graph) {
+	const used = new Set([...Array.from(graph.nodes.values(), n => n.value.id), "in", "ctx", "event", "state", "value"]);
+	return (base: string) => {
+		const prefix = /^[a-zA-Z][\w-]*$/.test(base) ? base.slice(0, 70) : "step";
+		let id = prefix;
+		for (let i = 2; used.has(id); i++) id = prefix + i;
+		used.add(id);
+		return id;
+	};
+}
+
+function mayEnd(scope: Scope): boolean {
+	if (scope.event !== undefined) return false;
+	const parent = scope.parent;
+	if (parent?.kind !== "if") return true;
+	// Closing the second arm must not strand an existing continuation.
+	return !parent.children.some(child => child !== scope && child.nodes.at(-1)?.terminal) ||
+		(parent.index === parent.scope.nodes.length - 1 && mayEnd(parent.scope));
+}
+
+export function insertKinds(scope: Scope, index: number) {
+	if (!scope.editable || scope.lane === "parallel" || scope.lane === "watch" ||
+		index < 0 || index > scope.rows.length || scope.nodes.slice(0, index).some(n => n.terminal)) return [];
+	return (Object.keys(templates) as StepKind[]).filter(kind =>
+		(kind !== "End" || (index === scope.rows.length && mayEnd(scope))));
+}
+
+function insert(doc: Fields, scope: Scope, index: number, value: Fields): GraphEdit {
+	const rows = scope.rows.slice();
+	rows.splice(index, 0, value);
+	return { doc: rewrite(doc, scope, rows), selection: scope.path + "." + index };
+}
+
+export function insertStep(doc: Fields, graph: Graph, scope: Scope, index: number, kind: StepKind) {
+	if (!insertKinds(scope, index).includes(kind)) return;
+	const allocate = allocator(graph);
+	const value: Fields = structuredClone(templates[kind]);
+	if (typeof value.id === "string") value.id = allocate(value.id);
+	if (kind === "Parallel") {
+		value.parallel = [1, 2].map(() => ({ ...templates.Agent, id: allocate("reader") }));
+	}
+	if (kind === "Condition") delete value.else;
+	if (kind === "Decision") {
+		const candidates = Object.keys(graph.inputs).filter(key => graph.inputs[key] === "Artifact");
+		const [candidate] = candidates;
+		if (candidates.length === 1) value.with = { candidate: "$in." + candidate };
+	}
+	if (kind === "Emit" && !scope.event) value.value = "";
+	if (kind === "Action") return insert(doc, scope, index, { action: "", with: {} });
+	return insert(doc, scope, index, value);
+}
+
+export function canDuplicate(node: FlowNode) {
+	return node.scope.lane === "parallel" && node.scope.rows.length < 8 && typeof node.value.id === "string" &&
+		["agent", "call", "transform", "wait", "human", "parallel"].includes(node.kind) && node.value.session !== "lead";
+}
+
+export function addBranch(doc: Fields, graph: Graph, scope: Scope, source?: FlowNode, index = scope.rows.length) {
+	if (!scope.editable || scope.lane !== "parallel" || scope.rows.length >= 8 ||
+		(source ? source.scope !== scope || !canDuplicate(source) : scope.rows.length > 0)) return;
+	const allocate = allocator(graph);
+	function clone(value: Fields): Fields {
+		const copy: Fields = { ...value, id: allocate(String(value.id)) };
+		if (Array.isArray(value.parallel)) copy.parallel = value.parallel.map(v => isRecord(v) ? clone(v) : v);
+		return copy;
+	}
+	return insert(doc, scope, index, clone(source?.value ?? templates.Agent));
+}
+
+// Offer unused local roles when their declared inputs can be wired
+// directly. Other contracts can be configured from a duplicate.
+export function branchRoles(doc: Fields, graph: Graph, scope: Scope) {
+	const roles = new Map<string, Fields>();
+	const result = scope.nodes[0]?.value.returns;
+	if (!scope.editable || scope.lane !== "parallel" || scope.nodes.length >= 8 || typeof result !== "string") return roles;
+	for (const [name, value] of Object.entries(record(doc.roles))) {
+		if (!isRecord(value) || !isRecord(value.inputs) || value.returns !== result ||
+			scope.nodes.some(n => n.value.agent === name)) continue;
+		const bindings: Fields = {};
+		let complete = true;
+		for (const [key, type] of Object.entries(value.inputs)) {
+			if (graph.inputs[key] === type) bindings[key] = "$in." + key;
+			else if (!String(type).endsWith("?")) complete = false;
+		}
+		if (!complete) continue;
+		roles.set(name, {
+			id: allocator(graph)(name), agent: name, session: "fresh",
+			prompt: "Follow the assigned role instructions and return the declared result.", with: bindings, returns: result,
+		});
+	}
+	return roles;
+}
+
+export function addRoleBranch(doc: Fields, graph: Graph, scope: Scope, name: string) {
+	const value = branchRoles(doc, graph, scope).get(name);
+	return value ? insert(doc, scope, scope.rows.length, value) : undefined;
+}
+
+export function canMove(node: FlowNode, target?: FlowNode) {
+	if (!target || node.scope !== target.scope || node === target || node.terminal) return false;
+	const { nodes } = node.scope;
+	return !nodes.slice(Math.min(node.index, target.index), Math.max(node.index, target.index) + 1).some(n => n.terminal);
+}
+export function moveNode(doc: Fields, node: FlowNode, target: FlowNode): GraphEdit | undefined {
+	if (!canMove(node, target)) return;
+	const rows = node.scope.rows.slice();
+	rows.splice(target.index, 0, ...rows.splice(node.index, 1));
+	return { doc: rewrite(doc, node.scope, rows), selection: target.path };
+}
+
+export function removeNode(doc: Fields, node: FlowNode): GraphEdit | undefined {
+	const { scope, index } = node;
+	if (scope.lane === "parallel" && scope.rows.length === 1) return;
+	const rows = scope.rows.filter((_, i) => i !== index);
+	return {
+		doc: rewrite(doc, scope, rows),
+		selection: rows.length ? scope.path + "." + Math.min(index, rows.length - 1) : scope.parent?.path ?? "$",
+	};
+}

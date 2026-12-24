@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
 import { formatSource, projection } from "../lib/workflow-session";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Code2, Copy, Undo2, Workflow, X } from "./app-icons";
+import { WorkflowCanvas } from "./WorkflowCanvas";
+import type { Viewports } from "./useWorkflowViewport";
 import { WorkflowRows } from "./WorkflowRows";
 import { WorkflowPreview } from "./WorkflowPreview";
 import { WorkflowSource } from "./WorkflowSource";
@@ -12,7 +14,9 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const editor = useWorkflowEditor(props);
 	const { session, readOnly, writing, reading, preview, failure, conflict } = editor;
 	const { definition: draft, yaml, lastParsed } = session;
-	const doc = projection(draft.document);
+	const doc = useMemo(() => projection(draft.document), [draft.document]);
+	const views = useMemo<Viewports>(() => new Map(), [session.localId]);
+	const [rows, setRows] = useState(false);
 	const publishing = writing === "publish";
 	const [confirmation, setConfirmation] = useState<typeof preview>();
 	const [hidden, setHidden] = useState<typeof preview>();
@@ -43,7 +47,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 				editor.history(event.shiftKey || key === "y");
 			}}>
 			<header className="flex max-h-[50%] shrink-0 flex-col overflow-auto border-b border-border">
-				<div className="flex min-h-13 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+				<div className="flex min-h-13 @max-2xl:min-h-10 @max-2xl:py-1 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
 					{props.breadcrumb}
 					<input aria-label="Revision" ref={revision} value={draft.ref}
 						placeholder="team.example@1" title={view ? "Edit id in the YAML source" : "Workflow ID and version"}
@@ -72,10 +76,12 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						</Dialog>
 					)}
 				</div>
-				<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
+				<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 @max-2xl:py-1">
 					<div className="flex items-center rounded-lg bg-muted p-0.5">
-						<Button size="sm" variant="quiet" aria-pressed={!view} disabled={!!writing}
-							onClick={() => editor.mode(false)}><Workflow />Visual</Button>
+						<Button size="sm" variant="quiet" aria-pressed={!view && !rows} disabled={!!writing}
+							onClick={() => { setRows(false); editor.mode(false); }}><Workflow />Canvas</Button>
+						<Button size="sm" variant="quiet" aria-pressed={!view && rows} disabled={!!writing}
+							onClick={() => { setRows(true); editor.mode(false); }}>Rows</Button>
 						<Button size="sm" variant="quiet" aria-pressed={view} disabled={!!writing}
 							onClick={() => editor.mode(true)}><Code2 />YAML</Button>
 					</div>
@@ -109,6 +115,11 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						update={(source) => editor.update({ ...draft, source, document: undefined })}
 						reset={!readOnly && !writing && lastParsed && lastParsed.source !== draft.source ?
 							() => editor.update({ ...lastParsed, presets: draft.presets }) : undefined} />
+				) : !rows ? (
+					<WorkflowCanvas key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
+						draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}
+						edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection}
+						views={views} />
 				) : (
 					<div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
 						<div className="mx-auto max-w-5xl space-y-3">

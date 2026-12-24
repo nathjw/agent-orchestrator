@@ -45,3 +45,11 @@ it("moves a nested selection, falls back on deletion, and keeps revisions out of
 	expect(renamed.future).toEqual([]);
 	expect(travel(renamed).definition.revision).toBe(5);
 });
+
+it("retains a nested anonymous selection when a save reorders fields or preserves identical siblings", () => {
+	const doc = { id: "team.test@1", steps: [{ if: "$ctx.assign", then: [{ emit: "ready", value: "$event" }, { emit: "ready", value: "$event" }] }] };
+	const definition = { ref: doc.id, revision: 1, source: JSON.stringify(doc), document: JSON.stringify(doc), published: false };
+	const start = { ...openSession({ definition }), selection: "$.steps.0.then.1" };
+	const canonical = JSON.stringify({ id: doc.id, steps: [{ then: doc.steps[0].then, if: "$ctx.assign" }] });
+	expect(acknowledge(start, { ...definition, revision: 2, document: canonical }).selection).toBe(start.selection);
+});

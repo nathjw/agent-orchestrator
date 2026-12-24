@@ -243,6 +243,7 @@ it("reloads a competing revision and can fork the preserved local document with 
 		.mockResolvedValue({ data: { ...catalogue, definitions: [newer] } });
 	const { user } = setup();
 	await user.click(await screen.findByRole("button", { name: /Busy/ }));
+	await user.click(button("Rows"));
 	await user.selectOptions(screen.getByLabelText("Add step"), "Decision");
 	api.post.mockRejectedValueOnce(new Error("revision changed or published, reload the draft or choose a new revision"));
 	await user.click(button("Save draft"));
