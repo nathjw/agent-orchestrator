@@ -4,6 +4,7 @@ import { availableSources, fits, typeName, type Source } from "../lib/workflow-p
 import type { Fields, Value } from "../lib/workflow-session";
 import type { Catalogue } from "../lib/workflow-definitions";
 import { input } from "./WorkflowField";
+import { Expression } from "./WorkflowExpression";
 import { X } from "./app-icons";
 
 type Port = {
@@ -44,7 +45,7 @@ function Binding({ name, type, value, doc, sources, change, readOnly }: Port) {
 		<div className="flex flex-wrap items-center gap-x-2">
 			<strong>{label(name)}</strong>
 			<span className="text-xs text-muted-foreground">{expected}{optional && " · Optional"}{base.endsWith("[]") && " · List"}</span>
-			{!missing && <button className="ml-auto text-xs underline" type="button" aria-label={"Expression for " + name} aria-expanded={inspect}
+			{(!missing || !readOnly) && <button className="ml-auto text-xs underline" type="button" aria-label={"Expression for " + name} aria-expanded={inspect}
 				onClick={() => setInspect(!inspect)}>Expression</button>}
 		</div>
 		<div className="flex items-center gap-1">
@@ -74,6 +75,8 @@ function Binding({ name, type, value, doc, sources, change, readOnly }: Port) {
 						if (Number.isSafeInteger(Number(raw))) change(Number(raw));
 					} else change(raw.startsWith("$") ? "$" + raw : raw);
 				}} />)}
+		{inspect && !readOnly && <Expression name={name + " expression"} sources={sources} doc={doc} value={value}
+			expected={expected} change={change} readOnly={readOnly} />}
 		{!missing && (inspect || (readOnly && literal)) &&
 			<code className="block whitespace-pre-wrap rounded bg-muted p-2">{typeof value === "string" ? value : JSON.stringify(value)}</code>}
 		{error && <p id={feedback} className="text-xs text-error">{error}</p>}

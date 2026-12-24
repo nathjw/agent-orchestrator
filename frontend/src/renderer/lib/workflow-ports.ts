@@ -124,7 +124,7 @@ export function fits(source: Source, expected: string, doc: Fields) {
 
 // Suggestions only. Leave operator expressions, validator equivalence and
 // final compatibility to the host compiler.
-export function availableSources(node: FlowNode, doc: Fields, catalogue: Catalogue) {
+export function availableSources(node: Pick<FlowNode, "available">, doc: Fields, catalogue: Catalogue) {
 	const items = new Map<string, Source>();
 	const schemas = { ...catalogue.records, ...record(doc.types) };
 	function add(ref: string, title: string, type: string, types: Fields = schemas,

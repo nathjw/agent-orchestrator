@@ -16,6 +16,7 @@ type WorkflowEdit struct {
 	Definition flow.Definition         `json:"definition"`
 }
 type WorkflowCatalogue struct {
+	Calls       map[string]flow.CallContract `json:"calls,omitempty"`
 	Records     map[string]map[string]string `json:"records,omitempty"`
 	Contracts   []flow.NodeContract          `json:"contracts"`
 	Definitions []flow.Definition            `json:"definitions"`
@@ -74,17 +75,18 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	docs, err := c.Workflows.Store.WorkflowDefinitions(ctx, project)
+	calls := map[string]flow.CallContract{}
 	for i, d := range docs {
 		if doc, e := flow.Import(d.Source); e == nil {
 			docs[i].Document = doc.Canonical()
 		}
 		if d.Published {
-			if p, e := flow.InspectDefinition(d, docs, ""); e == nil {
-				docs[i] = p.Definition
+			if def, contract, e := flow.CatalogueEntry(d, docs); e == nil {
+				docs[i], calls[d.Ref] = def, contract
 			}
 		}
 	}
-	c.workflowControl(w, r, WorkflowCatalogue{Records: flow.RecordContracts(), Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
+	c.workflowControl(w, r, WorkflowCatalogue{Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
 }
 
 type WorkflowAgentRequest struct {

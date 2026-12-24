@@ -1,0 +1,387 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { load } from "js-yaml";
+import { afterEach, expect, it, vi } from "vitest";
+import { fixtureDefinition } from "../lib/workflow-fixtures.test-support";
+import type { Catalogue, Definition } from "../lib/workflow-definitions";
+import { WorkflowEditor } from "./WorkflowEditor";
+
+const host = vi.hoisted(() => ({ POST: vi.fn() }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
+afterEach(() => { cleanup(); host.POST.mockReset(); });
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const field = (name: string) => screen.getByLabelText(name);
+const inspector = () => within(screen.getByRole("complementary", { name: "Step inspector" }));
+const menu = (name: string) => screen.findByRole("menuitem", { name });
+const source = () => load((field("Workflow YAML") as HTMLTextAreaElement).value);
+const fixture = (name: string) => ({ ...fixtureDefinition(name), published: true });
+const implementation = fixture("implementation");
+const spec = fixture("testdata/specification");
+const panel = fixture("testdata/panel");
+const copy = { ...implementation, ref: "team.copy@5",
+	document: implementation.document!.replace(implementation.ref, "team.copy@5").replace("Artifact?", "Artifact") };
+const roster = ["general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"];
+
+function open(definition: Definition, overrides: Partial<Catalogue> = {}) {
+	const catalogue: Catalogue = {
+		definitions: [implementation, copy, panel, spec, { ...spec, ref: "team.specification@2", published: false }],
+		examples: [], presets: [], replacement: fixtureDefinition("testdata/replacement").document!,
+		calls: {
+			[implementation.ref]: { reactive: true, lead: true, signals: ["opened", "ready", "merged"] },
+			[copy.ref]: { reactive: true, lead: true, signals: ["opened", "ready", "merged"] },
+			[spec.ref]: {}, [panel.ref]: { reviewers: roster },
+		},
+		contracts: [
+			{ kind: "event", name: "ao.ciFailure", result: "CIFailure" },
+			{ kind: "event", name: "ao.feedbackReady", result: "FeedbackBatch" },
+			{ kind: "action", name: "ao.sendCI", event: "ao.ciFailure", result: "Receipt", inputs: { failure: "CIFailure" } },
+			{ kind: "action", name: "ao.sendFeedback", event: "ao.feedbackReady", result: "Receipt", inputs: { batch: "FeedbackBatch" } },
+		], ...overrides,
+	};
+	render(<QueryClientProvider client={new QueryClient()}>
+		<WorkflowEditor hostId="fixture" projectId="demo" catalogue={catalogue} document={{ definition }} />
+	</QueryClientProvider>);
+	return userEvent.setup();
+}
+
+it("inspects the published version, requires explicit replacement and preserves the approved specification and signals", async () => {
+	const user = open(fixtureDefinition("testdata/design"));
+	await user.click(button("Build"));
+	await user.selectOptions(field("Workflow version"), copy.ref);
+	expect(within(field("Workflow version")).queryByText("team.specification@2")).toBeNull();
+	expect(button("Undo")).toBeDisabled();
+	await user.click(button("Inspect " + copy.ref));
+	const dialog = screen.getByRole("dialog");
+	expect(within(dialog).getByText(/Read-only/)).toBeVisible();
+	expect(within(dialog).queryByRole("button", { name: /Insert/ })).toBeNull();
+	await user.click(within(dialog).getByRole("button", { name: "Close" }));
+	await waitFor(() => expect(button("Inspect " + copy.ref)).toHaveFocus());
+	expect(field("Workflow version")).toHaveValue(copy.ref);
+	await user.click(button("Replace with " + copy.ref));
+	expect(field("Bind plan")).toHaveValue("$design.spec");
+	await user.click(screen.getByLabelText(/merged · MergeProof/));
+	await user.click(button("YAML"));
+	expect(source()).toMatchObject({ steps: [{}, {}, {}, {
+		call: copy.ref, with: { files: "$in.files", prompt: "$in.prompt", plan: "$design.spec" }, forward: ["opened", "ready"],
+	}, {}] });
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it("shows event and response together, replaces only native review, and undoes the plan and roster in one edit", async () => {
+	const user = open(implementation);
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	expect(button("Request Native Review")).toBeVisible();
+	await user.selectOptions(field("Review workflow"), panel.ref);
+	await user.click(button("Replace native review with panel"));
+	expect(button("Reserve Review")).toBeVisible();
+	expect(button("Submit Review")).toBeVisible();
+	await user.click(button("YAML"));
+	const original = JSON.parse(implementation.document!);
+	const replacement = JSON.parse(fixtureDefinition("testdata/replacement").document!);
+	replacement.steps[1].roster = roster;
+	expect(source()).toEqual({ ...original, id: "team.implementation@1", inputs: { ...original.inputs, plan: "Artifact" },
+		watch: [replacement, ...original.watch.slice(1)] });
+	await user.click(button("Undo"));
+	expect(source()).toEqual({ ...original, id: "team.implementation@1" });
+});
+
+it("inserts only on choosing a version and rules out nested watches and recursive dependencies", async () => {
+	const user = open(fixtureDefinition("implementation"), { calls: {
+		[copy.ref]: { reactive: true }, [spec.ref]: { dependencies: [implementation.ref] }, [panel.ref]: {},
+	} });
+	await user.click(button("While running"));
+	await user.click(button("Feedback Ready"));
+	await user.click(button("Insert before Send Feedback"));
+	await user.click(await menu("Call a workflow…"));
+	const picker = within(field("Workflow version"));
+	expect(picker.getByRole("option", { name: /team.copy/ })).toBeDisabled();
+	expect(picker.getByRole("option", { name: /specification/ })).toBeDisabled();
+	await user.selectOptions(field("Workflow version"), panel.ref);
+	await user.click(button("Insert " + panel.ref));
+	expect(inspector().getByText(panel.ref, { selector: "span" })).toBeVisible();
+	await user.click(button("Undo"));
+	expect(button("Send Feedback")).toBeVisible();
+});
+
+it("switches trigger and repairs the action and event binding using only compatible contracts", async () => {
+	const user = open(implementation);
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	await user.click(button("CI Failure"));
+	await user.selectOptions(field("event"), "ao.feedbackReady");
+	await user.click(button("Send CI"));
+	expect(inspector().getByText(/Choose an action for this trigger/)).toBeVisible();
+	await user.selectOptions(field("action"), "ao.sendFeedback");
+	expect(field("Bind batch")).toHaveValue("$event");
+	expect(inspector().getByText(/already used/)).toBeVisible();
+	await user.click(button("While running"));
+	await user.click(screen.getAllByRole("button", { name: "Feedback Ready" })[1]);
+	await user.click(button("Remove handler"));
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch.1.steps.0", { action: "ao.sendFeedback", with: { batch: "$event" } });
+});
+
+it("edits the loop limit, notes policy, decision condition, state and early exit on one document", async () => {
+	const user = open(fixtureDefinition("testdata/specification"));
+	await user.click(button("Repeat up to 3 times"));
+	fireEvent.change(field("Maximum iterations"), { target: { value: 2 } });
+	expect(screen.getAllByLabelText("Bind previous")[1]).toHaveValue("$draft");
+	await user.click(button(/Steps.*4 steps/));
+	await user.click(button(/^Is this specification/));
+	expect(field("Bind previous")).toHaveValue("$state.previous");
+	expect(field("Bind candidate")).toHaveValue("$draft");
+	await user.click(field("Require notes for reject"));
+	await user.click(screen.getAllByRole("button", { name: "Condition" })[1]);
+	await user.selectOptions(field("Decision choice"), "revise");
+	await user.click(button(/Then.*rejected/));
+	await user.click(button("End · rejected"));
+	await user.selectOptions(field("Outcome"), "insufficient");
+	await user.click(button("YAML"));
+	expect(source()).toMatchObject({ steps: [{ repeat: 2, steps: [{}, { requireNotes: ["revise", "reject"] }, {},
+		{ if: { eq: ["$decision.choice", "revise"] }, then: [{ end: "insufficient" }] }] }, { end: "exhausted" }] });
+});
+
+it("maps ordered projections and guides compiler errors back to the affected field", async () => {
+	const user = open(fixtureDefinition("testdata/panel"));
+	await user.click(button("Combined"));
+	expect(field("Bind approved 1")).toHaveValue("$reviews[].approved");
+	expect(field("Bind suggestions")).toHaveValue("#flatten");
+	await user.selectOptions(field("Bind reports"), "$in.prompt");
+	await user.click(button("Close inspector"));
+	host.POST.mockRejectedValueOnce(new Error("team.review-panel@1:43 $.steps.1.transform.reports: incompatible result"));
+	await user.click(button("Validate and preview"));
+	await user.click(await screen.findByRole("button", { name: "Check Combined" }));
+	await waitFor(() => expect(field("Bind reports")).toHaveFocus());
+	await user.selectOptions(field("Bind reports"), "$reviews");
+	expect(button("Publish")).toBeDisabled();
+	await user.click(button("YAML"));
+	expect(source()).toEqual(JSON.parse(panel.document!));
+});
+
+it("keeps a missing pin visible until the author chooses an available replacement", async () => {
+	const design = fixtureDefinition("testdata/design");
+	const user = open({ ...design, document: design.document!.replace(implementation.ref, "team.missing@7") });
+	await user.click(button("Build"));
+	expect(inspector().getByText(/Missing team.missing@7/)).toBeVisible();
+	await user.selectOptions(field("Workflow version"), copy.ref);
+	expect(button("Undo")).toBeDisabled();
+	await user.click(button("Replace with " + copy.ref));
+	expect(inspector().queryByText(/Missing team.missing@7/)).toBeNull();
+	await user.click(button("Undo"));
+	expect(inspector().getByText(/Missing team.missing@7/)).toBeVisible();
+});
+
+it("edits nested list operations using scoped result paths", async () => {
+	const user = open(fixtureDefinition("testdata/design"));
+	await user.click(button("Context"));
+	expect(field("Bind files")).toHaveValue("#concat");
+	await user.selectOptions(field("Bind files"), "#empty");
+	expect(field("Bind files 1 2")).toHaveValue("$analysis");
+	await user.click(button("Add list"));
+	await user.selectOptions(field("Bind files 1 3"), "$in.files");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("steps.1.transform.files", { empty: { concat: ["$in.files", "$analysis", "$in.files"] } });
+});
+
+it("blocks publication when a local revision collides with an existing host draft", async () => {
+	const user = open(implementation);
+	await user.click(button("Make a copy"));
+	fireEvent.change(field("Revision"), { target: { value: "team.specification@2" } });
+	expect(screen.getByText("Conflicted")).toBeVisible();
+	host.POST.mockResolvedValueOnce({ data: { definition: { ...spec, ref: "team.specification@2", published: false }, width: 1, maxTurns: 1 } });
+	await user.click(button("Validate and preview"));
+	await screen.findByText("Validation passed");
+	expect(button("Publish")).toBeDisabled();
+	expect(field("Revision")).toHaveValue("team.specification@2");
+	expect(button("Undo")).toBeEnabled();
+});
+
+it("links a child compiler path and nested role issue to the caller, even when the path also exists locally", async () => {
+	const design = fixtureDefinition("testdata/design");
+	const user = open(design);
+	host.POST.mockRejectedValueOnce(new Error("ao.implementation@1:4 $.steps.0.if: conflicting writer"));
+	await user.click(button("Validate and preview"));
+	await user.click(await screen.findByRole("button", { name: "Check Build" }));
+	expect(field("Workflow version")).toHaveFocus();
+	host.POST.mockResolvedValueOnce({ data: { definition: design, width: 2, maxTurns: 6,
+		issues: ["specification-writer: unavailable model"] } });
+	await user.click(button("Validate and preview"));
+	await user.click(await screen.findByRole("button", { name: "Check Design" }));
+	expect(inspector().getByText(spec.ref, { selector: "span" })).toBeVisible();
+	expect(button("Publish")).toBeDisabled();
+});
+
+it("opens While running and repairs an empty handler with a missing trigger", async () => {
+	const doc = JSON.parse(implementation.document!);
+	doc.watch = [{ id: "review", steps: [] }];
+	const user = open({ ...implementation, published: false, document: JSON.stringify(doc) });
+	await user.click(button("While running"));
+	await user.click(button(/Incomplete handler/));
+	await user.selectOptions(field("event"), "ao.ciFailure");
+	await user.click(button("Add first step"));
+	await user.click(await menu("Action"));
+	await user.selectOptions(field("action"), "ao.sendCI");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch", [{ id: "review", event: "ao.ciFailure",
+		steps: [{ action: "ao.sendCI", with: { failure: "$event" } }] }]);
+});
+
+it("locks outcomes used in reversed comparisons and nested transform expressions", async () => {
+	const doc = JSON.parse(spec.document!);
+	const body = doc.steps[0].steps;
+	body[3].if = { eq: ["reject", "$decision.choice"] };
+	body.splice(2, 0, { id: "check", transform: { editing: { eq: [{ eq: ["$decision.choice", "revise"] }, true] } } });
+	const user = open({ ...spec, published: false, document: JSON.stringify(doc) });
+	await user.click(button(/Steps.*5 steps/));
+	await user.click(button(/^Is this specification/));
+	expect(field("Choice 3")).toHaveAttribute("readonly");
+	expect(button("Remove choice reject")).toBeDisabled();
+	expect(field("Choice 2")).toHaveAttribute("readonly");
+	expect(button("Remove choice revise")).toBeDisabled();
+});
+
+it("allows a PR-only panel on a manually wired review target but excludes it from the shortcut", async () => {
+	const doc = JSON.parse(panel.document!);
+	doc.inputs = { pr: "PullRequest" };
+	doc.steps[0].parallel = doc.steps[0].parallel.filter((s: { id: string }) => ["general", "security"].includes(s.id));
+	const slim = { ...panel, ref: "team.slim@1", document: JSON.stringify({ ...doc, id: "team.slim@1" }) };
+	const roles = [roster[0], roster[3]];
+	const user = open(implementation, {
+		definitions: [implementation, panel, slim],
+		calls: { [panel.ref]: { reviewers: roster }, [slim.ref]: { reviewers: roles, panelIssue: "Extra template bindings" } },
+	});
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	expect(within(field("Review workflow")).queryByText(slim.ref)).toBeNull();
+	await user.selectOptions(field("Review workflow"), panel.ref);
+	await user.click(button("Replace native review with panel"));
+	await user.click(button("Review Target"));
+	await user.click(button("Panel"));
+	await user.selectOptions(field("Workflow version"), slim.ref);
+	await user.click(button("Replace with " + slim.ref));
+	for (const key of ["prompt", "files", "spec"]) await user.click(button("Disconnect " + key));
+	expect(inspector().queryByText("Extra template bindings")).toBeNull();
+	expect(field("Bind pr")).toHaveValue("$pr");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch.0.steps.1", { id: "panel", call: slim.ref, roster: roles, with: { pr: "$pr" } });
+});
+
+it.each([
+	{ values: ["draft", "final"], compatible: true },
+	{ values: ["final", "draft"], compatible: false },
+	{ values: ["draft", "other"], compatible: false },
+])("compares forwarded enum values and order against $values", async ({ values, compatible }) => {
+	const status = { enum: ["draft", "final"] };
+	const child = { ...spec, document: JSON.stringify({ id: spec.ref, inputs: { status }, outputs: {}, signals: { status },
+		steps: [{ emit: "status", value: "$in.status" }, { end: {} }] }) };
+	const doc = { id: "team.caller@1", inputs: { status }, outputs: {}, signals: { status: { enum: values } },
+		steps: [{ id: "notify", call: spec.ref, with: { status: "$in.status" }, forward: ["status"] }, { end: {} }] };
+	const user = open({ ...spec, published: false, ref: doc.id, document: JSON.stringify(doc) },
+		{ definitions: [child], calls: { [spec.ref]: { signals: ["status"] } } });
+	await user.click(button("Notify"));
+	const warning = inspector().queryByText(/Check forwarded signal/);
+	const toggle = screen.getByLabelText(/status · draft/);
+	await user.click(toggle);
+	if (compatible) {
+		expect(warning).toBeNull();
+		expect(toggle).toBeEnabled();
+		await user.click(toggle);
+		expect(toggle).toBeChecked();
+	} else {
+		expect(warning).not.toBeNull();
+		expect(toggle).toBeDisabled();
+	}
+});
+
+it.each(["Then", "Else"])("excludes later parent results when suggesting a call inside %s", async lane => {
+	const doc = { id: "team.branch@1", inputs: {}, outputs: {}, steps: [
+		{ if: "$ctx.assign", then: [] },
+		{ id: "writer", agent: "specification-writer", returns: "Artifact" },
+		{ end: {} },
+	] };
+	const child = { ...spec, document: JSON.stringify({ id: spec.ref, inputs: { plan: "Artifact" }, outputs: {}, steps: [{ end: {} }] }) };
+	const user = open({ ...spec, ref: doc.id, published: false, document: JSON.stringify(doc) }, { definitions: [child] });
+	await user.click(button(new RegExp("^" + lane + ".*Continue")));
+	await user.click(button("Add first step"));
+	await user.click(await menu("Call a workflow…"));
+	await user.selectOptions(field("Workflow version"), child.ref);
+	await user.click(button("Insert " + child.ref));
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("steps.0." + lane.toLowerCase() + ".0.with", {});
+});
+
+async function validateChanges(user: ReturnType<typeof open>, section: string) {
+	host.POST.mockImplementationOnce(async (_, { body }) => ({ data: {
+		definition: { ...body.definition, document: JSON.stringify(load(body.definition.source)) },
+		width: 0, maxTurns: 1, changes: ["id", section],
+	} }));
+	await user.click(button("Validate and preview"));
+	return within(await screen.findByRole("complementary", { name: "Validation preview" }));
+}
+
+it("reports the deleted middle handler and its action without changing later handlers", async () => {
+	const user = open(implementation);
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	await user.click(button("CI Failure"));
+	await user.click(button("Remove handler"));
+	const preview = await validateChanges(user, "watch");
+	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · CI Failure", "Removed · Send CI"]);
+	expect(preview.queryAllByRole("button", { name: /→|Completion Candidate|Request Completion/ })).toHaveLength(0);
+});
+
+it("matches unchanged anonymous steps after a deletion within one handler", async () => {
+	const doc = JSON.parse(implementation.document!);
+	doc.signals.alsoOpened = "PullRequest";
+	doc.watch.find((row: { id: string }) => row.id === "observed").steps.unshift({ emit: "alsoOpened", value: "$event" });
+	const original = { ...implementation, document: JSON.stringify(doc) };
+	const user = open(original, { definitions: [original] });
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	await user.click(button("PR Opened"));
+	await user.click(button("Actions for Emit alsoOpened"));
+	await user.click(await menu("Remove step"));
+	const preview = await validateChanges(user, "watch");
+	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · Emit alsoOpened"]);
+	expect(preview.queryByRole("button", { name: /Emit opened/ })).toBeNull();
+});
+
+it("keeps reordered parallel branches visible in the preview without claiming removal", async () => {
+	const user = open(panel);
+	await user.click(button("Make a copy"));
+	await user.click(button("Actions for Security"));
+	await user.click(await menu("Move earlier"));
+	const preview = await validateChanges(user, "steps");
+	expect(preview.getByRole("button", { name: /Moved · Security/ })).toBeVisible();
+	expect(preview.queryByText(/^Removed ·/)).toBeNull();
+});
+
+it.each([
+	{ caller: "Entry[]", compatible: true },
+	{ caller: "Entry", compatible: false },
+	{ caller: "Entry[]?", compatible: false },
+	{ caller: "Entry?[]", compatible: false },
+	{ caller: "Entry[][]", compatible: false },
+])("checks the record alias and wrappers when forwarding Item[] to $caller", async ({ caller, compatible }) => {
+	const shape = { name: "Text", ready: "Bool" };
+	const rule = { eq: ["$value.ready", true] };
+	const child = { ...spec, document: JSON.stringify({ id: spec.ref, types: { Item: shape }, validate: { Item: rule },
+		inputs: { items: "Item[]" }, signals: { items: "Item[]" }, outputs: {},
+		steps: [{ emit: "items", value: "$in.items" }, { end: {} }] }) };
+	const doc = { id: "team.caller@1", types: { Entry: shape }, validate: { Entry: rule }, inputs: { items: "Entry[]" },
+		signals: { items: caller }, outputs: {},
+		steps: [{ id: "notify", call: spec.ref, with: { items: "$in.items" }, forward: ["items"] }, { end: {} }] };
+	const user = open({ ...spec, published: false, ref: doc.id, document: JSON.stringify(doc) },
+		{ definitions: [child], calls: { [spec.ref]: { signals: ["items"] } } });
+	await user.click(button("Notify"));
+	const toggle = screen.getByLabelText(/items · Item/);
+	expect(!!inspector().queryByText(/Check forwarded signal/)).toBe(!compatible);
+	await user.click(toggle);
+	if (compatible) {
+		expect(toggle).toBeEnabled();
+		await user.click(toggle);
+		expect(toggle).toBeChecked();
+	} else expect(toggle).toBeDisabled();
+});

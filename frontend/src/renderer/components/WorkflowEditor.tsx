@@ -1,5 +1,6 @@
 import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
+import { messageNode, wireIssues } from "../lib/workflow-composition";
 import { visualNodeLimit, workflowGraph } from "../lib/workflow-graph";
 import { formatSource, projection } from "../lib/workflow-session";
 import { Button } from "./ui/button";
@@ -16,7 +17,19 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const { session, readOnly, writing, reading, preview, failure, conflict } = editor;
 	const { definition: draft, yaml, lastParsed } = session;
 	const doc = useMemo(() => projection(draft.document), [draft.document]);
-	const graph = useMemo(() => doc && workflowGraph(doc, props.catalogue.contracts), [doc, props.catalogue.contracts]);
+	const graph = useMemo(() => {
+		const g = doc && workflowGraph(doc, props.catalogue.contracts);
+		return g && doc ? wireIssues(g, props.catalogue, doc, failure) : undefined;
+	}, [doc, props.catalogue, failure]);
+	const failedStep = graph && messageNode(graph, failure, props.catalogue);
+	const [jump, setJump] = useState<{ path: string }>();
+	function locate(path: string) {
+		setHidden(preview);
+		setRows(false);
+		editor.mode(false);
+		editor.select(path);
+		setJump({ path });
+	}
 	const oversized = !!doc && !graph;
 	const views = useMemo<Viewports>(() => new Map(), [session.localId]);
 	const [rows, setRows] = useState(false);
@@ -34,7 +47,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const status = writing ? publishing ? "Publishing…" : "Saving…" : conflict ? "Conflicted" :
 		readOnly ? session.example ? "Example · Read-only" : "Published · Read-only" :
 		editor.unsaved ? "Unsaved" : "Draft saved";
-	const canPublish = preview && !preview.issues?.length && !writing && !conflict;
+	const canPublish = preview && !preview.issues?.length && !writing && !conflict && !draft.ref.startsWith("ao.");
 	const view = yaml || !doc || !graph;
 
 	return (
@@ -67,7 +80,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 								<DialogDescription className="[overflow-wrap:anywhere]">
 									Publish {draft.ref} to {props.destination ?? props.projectId + " on " + props.hostId}?
 									This version will be immutable. Existing callers keep their pinned versions.
-									Publishing normalises YAML and removes comments.
+									Publishing normalises YAML and removes comments. This will not start a task.
 								</DialogDescription>
 								<DialogFooter>
 									<DialogClose asChild><Button variant="outline">Cancel</Button></DialogClose>
@@ -111,7 +124,12 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						<Button size="sm" disabled={!!writing} onClick={editor.copy}>Make a copy</Button>
 					</div>
 				)}
-				{failure && !view && <p role="alert" className="px-3 pb-2 text-error">{failure}</p>}
+				{failure && !view && (failedStep ? <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+					<button className="underline" onClick={() => locate(failedStep.path)}>Check {failedStep.title}</button>
+					<span role="alert" className="text-error">{failure.split(": ").at(-1)}</span>
+					<details className="text-xs text-muted-foreground"><summary>Details</summary>{failure}</details>
+				</div> : <p role="alert" className="px-3 pb-2 text-error">{failure}</p>)}
+				{!readOnly && draft.ref.startsWith("ao.") && <p className="px-3 pb-2 text-error">Choose a project revision outside the reserved ao. namespace.</p>}
 			</header>
 			<div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
 				{view ? (
@@ -123,7 +141,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					<WorkflowCanvas key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
 						draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}
 						edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection}
-						views={views} graph={graph} />
+						views={views} graph={graph} jump={jump} />
 				) : (
 					<div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
 						<div className="mx-auto max-w-5xl space-y-3">
@@ -149,7 +167,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 							<strong>{preview.issues?.length ? "Check these settings" : "Validation passed"}</strong>
 							<Button size="icon-sm" variant="quiet" aria-label="Close preview" onClick={() => { setHidden(preview); validate.current?.focus(); }}><X /></Button>
 						</div>
-						<WorkflowPreview preview={preview} original={editor.original} draft={draft} />
+						<WorkflowPreview catalogue={props.catalogue} graph={graph} locate={locate} preview={preview} original={editor.original} draft={draft} />
 					</aside>
 				)}
 			</div>

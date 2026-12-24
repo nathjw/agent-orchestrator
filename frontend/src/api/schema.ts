@@ -2311,7 +2311,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** getWorkflowCatalogue */
+        /** List project workflow definitions, callable revisions and event contracts */
         get: operations["getWorkflowCatalogue"];
         put?: never;
         /** editWorkflow */
@@ -7168,6 +7168,9 @@ export interface components {
             inputs?: string;
         };
         ControllersWorkflowCatalogue: {
+            calls?: {
+                [key: string]: components["schemas"]["WorkflowCallContract"];
+            };
             contracts: components["schemas"]["WorkflowNodeContract"][];
             definitions: components["schemas"]["WorkflowDefinition"][];
             examples: components["schemas"]["WorkflowDefinition"][];
@@ -11004,6 +11007,14 @@ export interface components {
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];
         };
+        WorkflowCallContract: {
+            dependencies?: string[];
+            lead?: boolean;
+            panelIssue?: string;
+            reactive?: boolean;
+            reviewers?: string[];
+            signals?: string[];
+        };
         WorkflowDecisionView: {
             actor: string;
             choice: string;
@@ -11055,6 +11066,8 @@ export interface components {
             round?: number;
         };
         WorkflowNodeContract: {
+            barrier?: boolean;
+            event?: string;
             inputs?: {
                 [key: string]: string;
             };
@@ -11075,6 +11088,7 @@ export interface components {
             calls?: string[];
             changes?: string[];
             definition: components["schemas"]["WorkflowDefinition"];
+            delivery?: string[];
             digest?: string;
             issues?: string[];
             maxTurns: number;
@@ -11082,6 +11096,7 @@ export interface components {
             reactive: boolean;
             readerContracts?: components["schemas"]["WorkflowReaderContract"][];
             readers?: components["schemas"]["WorkflowPreset"][];
+            usesLead?: boolean;
             width: number;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
         };
