@@ -4,6 +4,7 @@ import { useMemoryEditorStore } from "../../renderer/stores/memory-editor-store"
 import { OrchestratorResetDialog } from "./OrchestratorContext";
 import { CollapsedSidebar } from "./CollapsedSidebar";
 import { ThinNotifications } from "./NotificationNavigation";
+import { WorkflowLibrary } from "./WorkflowLibrary";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { useChatWidth } from "./chat-width";
@@ -78,6 +79,7 @@ export function ThinShell() {
 	const filters = useRouterState({ select: state => boardFilters(state.location.search) });
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
 	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
+	const searchProject = useRouterState({ select: (state) => (state.location.search as { project?: string }).project });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [panelHostId, setPanelHostId] = useState<string>();
 	const [selectedHost, setSelectedHost] = useState(restartHost);
@@ -296,15 +298,19 @@ export function ThinShell() {
 		retryRemoteHosts: () => void refresh(),
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
-	const homeHost = host ?? hosts[0];
+	const homeHost = (panel === "workflows"
+		? hosts.find((item) => item.hostId === (route.hostId ?? searchHost ?? selectedHost))
+		: host) ?? hosts[0];
 	const manageHost = (target: string) => afterDefaultsSaved(() => {
 		setManagedHost(target);
 		useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true });
 	});
 	const visiblePanel = harnessRequest ? "hostSettings" : panel;
+	const workflowsOpen = visiblePanel === "workflows";
+	const workflowHost = hosts.find((item) => item.hostId === panelHostId);
 	// Host panels cover the mounted route, including its queue editors. Dismiss
 	// the panel first, while dialogs opened above it retain their precedence.
-	useBackNavigation(visiblePanel === "archive", () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
+	useBackNavigation(visiblePanel === "archive" || workflowsOpen, () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
 	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
 	useEffect(() => {
 		if (!globalSettingsOpen) setManagedHost(undefined);
@@ -349,7 +355,7 @@ export function ThinShell() {
 					onPanel={(target, targetHostId) =>
 						afterDefaultsSaved(() => {
 							setPanelHostId(targetHostId);
-							if (targetHostId) setSelectedHost(targetHostId);
+							if (targetHostId && target !== "workflows") setSelectedHost(targetHostId);
 							setPanel(target);
 							closeSettings();
 						})
@@ -370,6 +376,23 @@ export function ThinShell() {
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
  <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />
+					{workflowsOpen && panelHostId && (
+						<WorkflowLibrary
+							key={panelHostId}
+							hostId={panelHostId}
+							host={workflowHost}
+							workspaces={workspaces}
+							preferredProject={(route.hostId || searchHost) === panelHostId ? route.projectId ?? searchProject : undefined}
+							loaded={!!loadedProjectHostIds?.includes(panelHostId)}
+							failed={failedHostIds.includes(panelHostId)}
+							onRetry={() => {
+								void refresh();
+								void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(panelHostId) });
+							}}
+							onClose={() => setPanel(null)}
+						/>
+					)}
+					<div className="contents" inert={workflowsOpen}>
 					<div className="max-h-[25vh] shrink-0 overflow-y-auto" hidden={globalSettingsOpen}>
 						{hosts.map(item => item.updates && (
 							<DaemonUpdateNotice key={item.hostId} host={item} updates={item.updates}
@@ -470,6 +493,7 @@ export function ThinShell() {
 							</RemoteHomeContext.Provider>
 						</CenterPanelShell>
 					)}
+					</div>
 				</main>
 				{creationHost && <CreateProjectFlow
 					key={creationHost.hostId}

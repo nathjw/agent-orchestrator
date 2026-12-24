@@ -18,16 +18,20 @@ export const taskTypeLabels: Record<TaskType, string> = {
 		return "PR Review";
 	},
 };
-export function useCatalogue(hostId?: string, projectId?: string, enabled = true) {
+export function useCatalogue(hostId?: string, projectId?: string, enabled = true, connection?: number) {
 	return useQuery({
-		queryKey: ["workflow-catalogue", hostId, projectId],
+		queryKey: connection === undefined
+			? ["workflow-catalogue", hostId, projectId]
+			: ["workflow-catalogue", hostId, projectId, connection],
 		enabled: enabled && !!hostId && !!projectId,
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/workflows", {
 				params: { path: { projectId: projectId! } },
 			});
-			if (error || !data?.definitions) throw new Error("Could not load workflows.");
+			if (error || !data?.definitions) {
+				throw new Error("Could not load workflows. Check that this host supports the project catalogue and you have access.");
+			}
 			return data;
 		},
 	});
@@ -49,12 +53,9 @@ export function useTaskTypes(hostId?: string, enabled = true, projectId?: string
 		...types,
 		data: types.data.map((t) => ({
 			...t,
-			workflowRefs: [
-				...new Set([
-					...(t.workflowRefs ?? []),
-					...catalogue.data.definitions.filter((d) => d.published && d.taskType === t.type).map((d) => d.ref),
-				]),
-			],
+			workflowRefs: catalogue.data.definitions
+				.filter((d) => d.published && d.taskType === t.type)
+				.map((d) => d.ref),
 		})),
 	};
 }

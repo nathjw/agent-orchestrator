@@ -2678,6 +2678,13 @@ html.sidebar-reordering * {
 	box-shadow: none !important;
 }
 
+/* Keep keyboard navigation visible within the library, editor and launch pickers. */
+.workflow-page :focus-visible,
+.workflow-selection :focus-visible {
+	outline: 2px solid var(--color-foreground) !important;
+	outline-offset: -2px !important;
+}
+
 /* Expanded-only sidebar chrome waits for the rail width transition to finish
  * before painting, so tap-to-expand does not flash labels inside the narrow
  * collapsed rail. */

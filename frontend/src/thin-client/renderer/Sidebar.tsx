@@ -20,6 +20,7 @@ import {
 	Plus,
 	Search,
 	Server,
+	Workflow,
 	Settings,
 	Square,
 } from "../../renderer/components/app-icons";
@@ -48,6 +49,7 @@ import {
 	SidebarMenuSub,
 	SidebarMenuSubItem,
 	SidebarTrigger,
+	useSidebar,
 } from "../../renderer/components/ui/sidebar";
 import { remoteHostStatus, type RemoteHost } from "../../renderer/lib/remote-hosts";
 import { useResizable } from "../../renderer/hooks/useResizable";
@@ -59,7 +61,7 @@ import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "hostSettings" | "archive";
+export type ThinPanel = "hostSettings" | "archive" | "workflows";
 type Props = {
 	hosts: RemoteHost[];
 	notifications?: ReactNode;
@@ -112,6 +114,7 @@ function readCollapsed(): ReadonlySet<string> {
 /** Reuse upstream presentation; every action is supplied by the remote-only shell. */
 export function ThinSidebar(props: Props) {
 	const { hosts, hostId, activeHostId, activeProjectId, activeSessionId, panel } = props;
+	const { setOpenMobile } = useSidebar();
 	const projectCreationPending = useUiStore((state) => state.projectCreationPending);
 	const scope = useRef<HTMLDivElement>(null);
 	const resize = useResizable({
@@ -459,7 +462,8 @@ export function ThinSidebar(props: Props) {
 													<MoreVertical aria-hidden="true" />
 												</Button>
 											</DropdownMenuTrigger>
-											<DropdownMenuContent side="right" align="start" aria-label={`Settings for ${item.label}`}>
+											<DropdownMenuContent side="right" align="start" aria-label={`Settings for ${item.label}`}
+												className={panel === "workflows" ? "data-[state=closed]:animate-none!" : undefined}>
 												<DropdownMenuItem disabled={item.status !== "connected" || projectCreationPending} onSelect={() => props.onCreateProject(item.hostId)}>
 													<Plus aria-hidden="true" />New project
 												</DropdownMenuItem>
@@ -467,6 +471,12 @@ export function ThinSidebar(props: Props) {
 													<Settings aria-hidden="true" />Host settings
 												</DropdownMenuItem>
 												<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onMemories(item.hostId)}><BookOpen aria-hidden="true" />Manage memories</DropdownMenuItem>
+												<DropdownMenuItem onSelect={() => {
+													setOpenMobile(false);
+													props.onPanel("workflows", item.hostId);
+												}}>
+													<Workflow aria-hidden="true" />Workflows
+												</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>
 													<Archive aria-hidden="true" />Archive
 												</DropdownMenuItem>

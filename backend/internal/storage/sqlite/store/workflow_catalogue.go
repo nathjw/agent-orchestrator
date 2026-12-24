@@ -79,7 +79,14 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		}
 		if op != "draft" {
 			agents := map[string]flow.TaskAgentSettings{}
-			v, err := flow.InspectWithChecks(d, docs, base, func(p flow.Plan) error { return s.workflowAccess(ctx, id, p, review, agents) })
+			// Library validation has no launch roster or consent. Resolve the
+			// definition's roles, leaving reviewer and publisher checks to preview.
+			authoring := op == "validate" && review == nil
+			var check func(flow.Plan) error
+			if !authoring {
+				check = func(p flow.Plan) error { return s.workflowAccess(ctx, id, p, review, agents) }
+			}
+			v, err := flow.InspectWithChecks(d, docs, base, check)
 			if err == nil {
 				for i, agent := range v.Readers {
 					cfg, bound := agents[agent.Role]
@@ -99,7 +106,7 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 					}
 					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
 				}
-				if len(v.PanelRoles) > 0 {
+				if !authoring && len(v.PanelRoles) > 0 {
 					automatic, lookup := s.panelAutomatic(ctx, id, review)
 					if lookup != nil {
 						return flow.Preview{}, lookup
