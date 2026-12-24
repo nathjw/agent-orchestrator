@@ -7,10 +7,10 @@ import type { AgentModelCatalog } from "../../renderer/hooks/useAgentModelsQuery
 import { WorkQueue } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
-vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: api.get, POST: api.post }) }));
+vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: api.get, POST: api.post, PUT: api.put }) }));
 vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["fixture-models", agent],
@@ -53,6 +53,7 @@ beforeEach(() => {
 		lanes: [{ id: "lane", name: "Main", maxConcurrency: 2 }], items: [], hasMore: false,
 	} });
 	api.post.mockResolvedValue({ data: {} });
+	api.put.mockResolvedValue({ data: {} });
 });
 afterEach(cleanup);
 
@@ -284,4 +285,118 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	});
 	expect(body.settings.workflowPublisher).toBeUndefined();
 	expect(body.settings.workflowSnapshot).toBeUndefined();
+});
+
+const panelRef = "team.design-first@2";
+const publisher = { id: 9, login: "owner" };
+type QueueSettings = components["schemas"]["WorkQueueSettings"];
+
+function savedPanelFixture() {
+	const previous = api.get.getMockImplementation();
+	const inherited = { harness: "opencode-v2", agentConfig: {} };
+	const preview = (reviewers: QueueSettings["reviewer"][]) => ({
+		data: {
+			maxTurns: 4,
+			width: 2,
+			workflowPublisher: publisher,
+			panel: {
+				active: true,
+				matches: reviewers.length === 2,
+				source: "Work item",
+				key: "account-A",
+				reviewers: [inherited, inherited],
+				rows: [0, 1].map((i) => ({
+					role: "role-" + i,
+					action: reviewers.length === 2 ? "Keep" : i ? "Add" : "Change",
+					required: {
+						harness: inherited.harness,
+						model: (reviewers.length === 2 && reviewers[i]?.agentConfig?.model) || "opencode-v2/alternate",
+						effort: "high",
+					},
+				})),
+			},
+		},
+	});
+	let saved: unknown;
+	api.get.mockImplementation(async (path: string, ...args: unknown[]) => {
+		if (path.endsWith("/task-types"))
+			return { data: { types: [{ type: "implementation", workflowRefs: [panelRef] }] } };
+		if (path.endsWith("/workflows"))
+			return { data: { definitions: [{ ref: panelRef, published: true, source: "{}", taskType: "implementation" }] } };
+		if (path.endsWith("/items/{itemId}")) return { data: { item: saved } };
+		return previous?.(path, ...args);
+	});
+	api.post.mockImplementation(async (path, { body }) =>
+		path.endsWith("/workflows") ? preview(body.review.reviewers) : { data: {} },
+	);
+	return async (settings: QueueSettings, draft: boolean) => {
+		saved = {
+			id: "saved",
+			title: "Fix regression",
+			state: "pending",
+			laneId: "lane",
+			revision: 3,
+			prompt: "Existing brief",
+			draft,
+			settings: { ...settings, workflowSnapshot: "saved", workflowPanelKey: undefined },
+		};
+		const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={cache}>
+				<WorkQueue hostId="host" projectId="project" initialItemId="saved" />
+			</QueryClientProvider>,
+		);
+		const dialog = within(await screen.findByRole("dialog", { name: "Work item" }));
+		await dialog.findByText(/Already matches/);
+		await waitFor(() => expect(dialog.getByRole("button", { name: "Reviewer model" })).toBeEnabled());
+		return dialog;
+	};
+}
+
+it("preserves the project model inherited by both reviewers when a saved panel draft reopens for approval", async () => {
+	const reopen = savedPanelFixture();
+	const { user, dialog } = await editor();
+	await user.click(dialog.getByRole("checkbox", { name: "Draft" }));
+	await user.selectOptions(dialog.getByRole("combobox", { name: "Workflow" }), panelRef);
+	await user.click(await dialog.findByText("Use these reviewers"));
+	const save = dialog.getByText("Save draft");
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	const submitted = api.post.mock.calls.find(([path]) => path.endsWith("/work-queue/items"))![1].body;
+	expect(submitted.settings.reviewer.agentConfig.model).toBeUndefined();
+	expect(submitted.settings.workflowPublisher).toBeUndefined();
+	cleanup();
+	const form = await reopen(submitted.settings, true);
+	await user.click(form.getByText("Compare settings"));
+	expect(form.getAllByText(/alternate/i)).toHaveLength(2);
+	await user.click(form.getByRole("checkbox", { name: "Draft" }));
+	await user.click(await form.findByText(/Use @owner/));
+	await user.click(form.getByText("Save changes"));
+	const approved = api.put.mock.calls[0][1].body;
+	expect(approved.draft).toBe(false);
+	expect(approved.settings.workflowPublisher).toEqual(publisher);
+	expect(approved.settings.reviewer).toEqual(submitted.settings.reviewer);
+	expect(approved.settings.additionalReviewers).toEqual(submitted.settings.additionalReviewers);
+});
+
+it("sends the fresh panel key on brief-only pending edits and retains the edit on account drift", async () => {
+	const reopen = savedPanelFixture();
+	const form = await reopen(
+		{ ...defaults, workflowRef: panelRef, workflowPublisher: publisher, additionalReviewers: [defaults.reviewer] },
+		false,
+	);
+	const user = userEvent.setup();
+	const brief = form.getByRole("textbox", { name: "Work item prompt" });
+	await user.type(brief, " updated");
+	api.put.mockImplementationOnce(async (_path, { body }) =>
+		body.settings.workflowPanelKey === "account-A" ? { error: { message: "Review panel changed" } } : { data: {} },
+	);
+	await user.click(form.getByText("Save changes"));
+	expect(api.put.mock.calls[0][1].body).toMatchObject({
+		revision: 3,
+		settings: { workflowPanelKey: "account-A", workflowPublisher: publisher },
+	});
+	expect(await form.findByText("Review panel changed")).toBeVisible();
+	expect(brief).toHaveValue("Existing brief updated");
 });

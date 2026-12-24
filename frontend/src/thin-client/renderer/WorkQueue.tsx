@@ -279,11 +279,15 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const setForm=initial?setItemDraft:onDraftChange;
  const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
  const [editingGroup,setEditingGroup]=useState(false);
- const [panelValid,setPanelValid]=useState(true);
- const panelKey=useRef<string|undefined>(undefined);
- const validatePanel=useCallback((valid:boolean,key?:string)=>{setPanelValid(valid);panelKey.current=key;},[]);
- const [settingsValid,setSettingsValid]=useState(true);
  const readOnly=Boolean(initial&&initial.state!=="pending");
+ const [panel,setPanel]=useState<{valid:boolean;key?:string;active?:boolean}>({valid:true});
+ const validatePanel=useCallback((valid:boolean,key?:string,active?:boolean)=>setPanel({valid,key,active}),[]);
+ // A saved panel keeps inherited models but loses its preview key. Protect
+ // those fields even while the first preview and model catalogues race.
+ const savedWorkflow=initial?.settings?.workflowRef;
+ const preserveReviewers=readOnly||Boolean(settings.workflowPanelKey||
+  (savedWorkflow&&savedWorkflow===settings.workflowRef&&panel.active!==false));
+ const [settingsValid,setSettingsValid]=useState(true);
  const picker=useRef<HTMLInputElement>(null);
  const onAttachmentsChange=useCallback((attachments:FileAttachment[])=>setForm(current=>({...current,attachments})),[setForm]);
  const files=useFileAttachments({initialKey:attachmentKey(hostId,projectId,requestId),initialAttachments:(initial?itemDraft:draft)?.attachments,onAttachmentsChange});
@@ -291,7 +295,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  useBackNavigation(true,()=>{if(!busy)close();},50);
  const attachmentDisabled=readOnly||busy;
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
- const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings(isDraft?{...settings,workflowPanelKey:panelKey.current,workflowPublisher:undefined}:settings),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
+ const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings({...settings,workflowPanelKey:panel.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
  const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
   <PageTopbar
@@ -356,7 +360,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     </div>
     <aside aria-label="Execution settings" className="min-w-0 space-y-5">
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
-      <InheritReviewerDefaults value={Boolean(settings.workflowPanelKey||readOnly)}>
+      <InheritReviewerDefaults value={preserveReviewers}>
       <WorkItemSettingsFields projectId={projectId} settings={settings} setSettings={setSettings} hostId={hostId} onValidityChange={setSettingsValid}/>
       </InheritReviewerDefaults>
      </fieldset>
@@ -368,7 +372,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
      <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Starts when the queue is running, lane capacity allows it and dependencies are complete."}</p>
-     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||!prompt.trim()||!settingsValid||!panelValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
+     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||!prompt.trim()||!settingsValid||!panel.valid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
     </div>
    </div>
   </footer>
