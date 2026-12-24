@@ -156,6 +156,9 @@ func TestLiveImplementationArchiveAfterBusyMerge(t *testing.T) {
 				}
 			}
 			archived := inspectStable(h)
+			if enabled {
+				recordInspection(t, "archive", archived)
+			}
 			if !archived.GraphAvailable || archived.Outcome != "success" || archived.Active || (archived.Lifecycle == "archived") != enabled {
 				t.Fatal(archived.Lifecycle, archived.Outcome)
 			}

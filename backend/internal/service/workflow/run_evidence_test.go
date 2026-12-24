@@ -3,6 +3,7 @@ package workflow
 import (
 	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,18 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
+
+// The controlled journeys script gives both test processes the same empty
+// scratch directory. Marshal the operator response without rebuilding any
+// events, identities, or statuses in the renderer fixture.
+func recordInspection(t *testing.T, name string, view Inspection) {
+	t.Helper()
+	if dir := os.Getenv("AO_WORKFLOW_TEST_INSPECTIONS"); dir != "" {
+		data, err := json.Marshal(view)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".json"), data, 0600))
+	}
+}
 
 func inspectStable(h *harness) Inspection {
 	h.Helper()
@@ -109,6 +122,7 @@ func TestRunEvidenceRetry(t *testing.T) {
 	require.Equal(t, "hold", held.WaitDetails[0].State)
 	h.observe(Observation{Source: "stop", Stop: "cancelled"})
 	stopped := inspectStable(h)
+	recordInspection(t, "stopped", stopped)
 	require.False(t, stopped.Active)
 	require.Equal(t, "stopped", stopped.Outcome)
 	require.Empty(t, stopped.Steps[2].Control)
@@ -251,6 +265,7 @@ func TestRunEvidencePinnedHistory(t *testing.T) {
 	_, err = db.ExecContext(h.ctx, "DELETE FROM workflow_snapshots WHERE digest=?", v.Snapshot)
 	must(t, err)
 	missing := inspectStable(h)
+	recordInspection(t, "missing", missing)
 	require.False(t, missing.GraphAvailable)
 	require.Nil(t, missing.Topology)
 	require.Equal(t, v.Steps[0].EffectKey, missing.Steps[0].EffectKey)

@@ -104,6 +104,8 @@ The caller binds the result of `ao.reserveReview` as `$pr`, passes `pr: $pr` to 
 
 Copy the four-reviewer panel to `team.review-panel@2`. On **Canvas**, choose **Add branch → Performance · New local role**. The new branch starts with the first compatible reviewer’s harness, model and effort. Check those settings and edit the role instructions and step prompt. Under **Edit inputs**, use **Connect files** to include the supplied attachments if needed.
 
+Keep the **PR** binding to the workflow’s pull request. A missing connection can be saved as a draft. After validation, choose **Check Performance** to return to the step, reconnect the input under **Receives** and validate again. Use **Move earlier** or **Move later** to change the order. Choose **Undo** to keep Performance last for the example below.
+
 For the equivalent YAML with just the PR, keep the panel’s record types and validation. Add this declaration at the top level.
 
 ```yaml
@@ -130,11 +132,11 @@ Replace the illustrative model with the one configured for the fifth reviewer. A
 
 Keep the single mandatory join and aggregation. Bind each branch to the same PR.
 
-Publish the copy. In the [Implementation copy](workflows.md#create-and-use-a-project-workflow), change the panel call and add its ordered roster alongside `with`. Keep the existing pass, evidence bindings and submission action.
+Publish the panel copy. In a fresh [Implementation copy](workflows.md#build-design-first-with-a-review-panel), choose **While running → Review workflow → team.review-panel@2** and **Replace native review with panel**. This fills the roster in branch order. If editing the panel call in YAML, put the ordered roster alongside `with`. Keep the existing pass, evidence bindings and submission action.
 
 ```yaml
 call: team.review-panel@2
 roster: [general-reviewer, context-reviewer, spec-reviewer, security-reviewer, performance-reviewer]
 ```
 
-Match the task's enabled primary and supporting reviewers in this order, including the new harness, model and effort. Confirm the GitHub publisher separately in the task preview. The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.
+Publish the new Implementation revision, then update **Build** in a new Design first revision and publish that caller. Existing tasks and approved items keep their original versions. Match the task's enabled primary and supporting reviewers in this order, including the new harness, model and effort. Confirm the GitHub publisher separately in the task preview. The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.

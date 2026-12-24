@@ -3,6 +3,7 @@ export type RemoteHost = {
 	label: string;
 	url: string;
 	status: "connecting" | "connected" | "offline";
+	revision?: number;
 	failureReason?: "unauthorized" | "incompatible" | "identity" | "restart";
 };
 

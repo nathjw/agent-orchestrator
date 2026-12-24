@@ -728,6 +728,16 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 			must(t, readers[index]())
 		}
 		partial := inspectStable(h)
+		if correction {
+			recordInspection(t, "reviewing", partial)
+			// A work-in-progress revision must not change the active panel or its caller.
+			_, err = h.Store.EditWorkflow(h.ctx, "project", "draft", "", flow.Definition{
+				Ref: "team.design-first@3", Source: "id: team.design-first@3\nsteps: [",
+			})
+			must(t, err)
+			require.Equal(t, launch.Snapshot, partial.Snapshot)
+			require.Equal(t, partial, inspectStable(h))
+		}
 		require.Greater(t, len(partial.Steps), 4)
 		leadStep := partial.Steps[4]
 		require.Equal(t, "task.lead", leadStep.Name)
@@ -760,6 +770,7 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 		must(t, readers[3]())
 		if correction {
 			joined := inspectStable(h)
+			recordInspection(t, "joined", joined)
 			require.True(t, joined.Groups[1].Joined)
 			security := joined.Steps[len(joined.Steps)-2]
 			require.Equal(t, "security", security.Location.Branch)

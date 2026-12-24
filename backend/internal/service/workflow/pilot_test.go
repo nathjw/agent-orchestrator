@@ -219,6 +219,9 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	observe()
 	delivery(0)
 	require.Zero(t, provider.calls)
+	if auto && ref == pilotGate {
+		recordInspection(t, "checks", inspectStable(h))
+	}
 	pr.CI = domain.CIPassing
 	if !auto {
 		// With green CI but readiness still pending, the manual queue
@@ -241,6 +244,7 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 		delivery(0)
 		require.Zero(t, provider.calls)
 		require.Zero(t, calls)
+		recordInspection(t, "decision", inspectStable(h))
 		choice := gateChoice(h, pr.URL+" B")
 		bad := choice
 		bad.Evidence = "different"
@@ -297,6 +301,11 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	}
 	require.Equal(t, 1, consumed)
 	require.Equal(t, !auto, inspection.Active)
+	if auto && ref == pilotGate {
+		recordInspection(t, "settled", inspection)
+	} else if !auto && ref == implementation {
+		recordInspection(t, "manual", inspection)
+	}
 	require.Equal(t, map[bool]string{true: "merged", false: "ready"}[auto], inspection.Contract)
 	require.Equal(t, ref, inspection.WorkflowRef)
 	require.Contains(t, inspection.Selection, "Native review")

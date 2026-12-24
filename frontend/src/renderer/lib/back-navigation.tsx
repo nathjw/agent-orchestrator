@@ -1,4 +1,12 @@
+import { matchesAppShortcut } from "../../shared/shortcuts";
+import { isMacPlatform } from "./platform";
 import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+
+export function isBackShortcut(event: KeyboardEvent) {
+	const chord = { key: event.key, code: event.code, ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey, alt: event.altKey };
+	const browserBack = chord.key === "BrowserBack" && !chord.ctrl && !chord.meta && !chord.shift && !chord.alt;
+	return browserBack || matchesAppShortcut("history-back", chord, isMacPlatform());
+}
 
 export type BackNavigation = {
 	register: (dismiss: () => void, priority: number) => () => void;

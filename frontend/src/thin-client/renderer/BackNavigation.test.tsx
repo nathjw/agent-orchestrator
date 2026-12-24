@@ -6,6 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../../renderer/components/ui/dialog";
 import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { ChatImage, ChatImageViewerScope } from "../../renderer/components/chat/ChatImage";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { WorkflowEditor } from "../../renderer/components/WorkflowEditor";
+import { fixtureDefinition } from "../../renderer/lib/workflow-fixtures.test-support";
 import { ThinBackNavigation } from "./BackNavigation";
 
 const router = vi.hoisted(() => ({ history: undefined as unknown as ReturnType<typeof createHashHistory> }));
@@ -189,4 +192,43 @@ it.each([
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	}
 	expect(router.history.location.href).toBe("/current");
+});
+
+it.each(["mouse", "keyboard"])("backs out of a compact pinned workflow inspector before returning to the caller by %s", async (input) => {
+	const dismiss = () => input === "mouse" ? mouseBack() : fireEvent.keyDown(document.activeElement!, { key: "BrowserBack" });
+	const user = userEvent.setup();
+	vi.stubGlobal("ResizeObserver", class {
+		constructor(private resize: () => void) {}
+		observe(element: Element) {
+			if (element.matches(".wf-canvas")) this.resize();
+		}
+		disconnect() {}
+	});
+	try {
+		const catalogue = {
+			definitions: [{ ...fixtureDefinition("testdata/specification"), published: true }],
+			contracts: [], presets: [], examples: [], replacement: "{}",
+		};
+		mount(<QueryClientProvider client={new QueryClient()}>
+			<WorkflowEditor hostId="h" projectId="p" catalogue={catalogue}
+				document={{ definition: fixtureDefinition("testdata/design") }} />
+		</QueryClientProvider>);
+		const button = (name: string) => screen.getByRole("button", { name });
+		await user.click(button("Design"));
+		const caller = button("Inspect workflow");
+		await user.click(caller);
+		const dialog = screen.getByRole("dialog");
+		const step = button("Repeat up to 3 times");
+		await user.click(step);
+		expect(screen.getByLabelText("Maximum iterations")).toHaveValue(3);
+		dismiss();
+		expect(dialog).toBeVisible();
+		expect(step).toHaveFocus();
+		expect(step).toHaveAttribute("aria-pressed", "true");
+		dismiss();
+		await waitFor(() => expect(caller).toHaveFocus());
+		expect(screen.queryByRole("dialog")).toBeNull();
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

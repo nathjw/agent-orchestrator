@@ -1,4 +1,5 @@
 import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useBackNavigation } from "../lib/back-navigation";
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
 import { messageNode, wireIssues } from "../lib/workflow-composition";
 import { visualNodeLimit, workflowGraph } from "../lib/workflow-graph";
@@ -45,6 +46,12 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const revision = useRef<HTMLInputElement>(null);
 	const copy = useRef<HTMLButtonElement>(null);
 	const validate = useRef<HTMLButtonElement>(null);
+	const previewOpen = !!preview && preview !== hidden;
+	function dismissPreview() {
+		setHidden(preview);
+		validate.current?.focus();
+	}
+	useBackNavigation(previewOpen, dismissPreview, 83);
 	const previous = useRef(session.localId);
 	useLayoutEffect(() => {
 		if (previous.current !== session.localId) (readOnly ? copy.current : revision.current)?.focus();
@@ -60,6 +67,11 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 		<section aria-label="Workflow editor" className="@container flex min-h-0 min-w-0 flex-1 flex-col text-sm [overflow-wrap:anywhere]"
 			onBlurCapture={editor.endTyping}
 			onKeyDown={(event) => {
+				if (previewOpen && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+					event.stopPropagation();
+					dismissPreview();
+					return;
+				}
 				if (readOnly || writing || event.defaultPrevented || event.nativeEvent.isComposing ||
 					!(event.ctrlKey || event.metaKey) || event.altKey ||
 					(event.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) return;
@@ -72,7 +84,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 				<div className="flex min-h-13 @max-2xl:min-h-10 @max-2xl:py-1 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
 					{props.breadcrumb}
 					<input aria-label="Revision" ref={revision} value={draft.ref}
-						placeholder="team.example@1" title={view ? "Edit id in the YAML source" : "Workflow ID and version"}
+						placeholder="team.example@1" title={draft.ref + (view ? " · Edit id in the YAML source" : " · Workflow ID and version")}
 						disabled={readOnly || publishing} readOnly={view}
 						className="min-w-28 flex-1 rounded border border-border bg-transparent px-2 py-1 font-semibold read-only:border-transparent"
 						onChange={(event) => doc && editor.edit({ ...doc, id: event.target.value })} />
@@ -116,7 +128,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					<span role="status" className="ml-auto text-xs text-muted-foreground">{status}</span>
 					<div className="flex flex-wrap gap-2 @max-2xl:ml-auto">
 						{!readOnly && <Button size="sm" variant="outline" disabled={!!writing} onClick={() => editor.submit("draft")}>Save draft</Button>}
-						<Button ref={validate} size="sm" variant="accent" disabled={!!writing} onClick={() => editor.submit("validate")}>
+						<Button ref={validate} size="sm" variant="accent" aria-disabled={reading === "validate"} disabled={!!writing} onClick={() => reading !== "validate" && editor.submit("validate")}>
 							{reading === "validate" ? "Validating…" : "Validate and preview"}
 						</Button>
 					</div>
@@ -149,11 +161,11 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection}
 						views={views} graph={graph} jump={jump} />
 				)}
-				{preview && preview !== hidden && (
+				{preview && previewOpen && (
 					<aside aria-label="Validation preview" className="max-h-[48%] shrink-0 overflow-auto border-t border-border bg-surface p-3 @3xl:max-h-none @3xl:w-88 @3xl:border-t-0 @3xl:border-l">
 						<div className="flex items-center justify-between">
 							<strong>{preview.issues?.length ? "Check these settings" : "Validation passed"}</strong>
-							<Button size="icon-sm" variant="quiet" aria-label="Close preview" onClick={() => { setHidden(preview); validate.current?.focus(); }}><X /></Button>
+							<Button size="icon-sm" variant="quiet" aria-label="Close preview" onClick={dismissPreview}><X /></Button>
 						</div>
 						<WorkflowPreview catalogue={props.catalogue} graph={graph} locate={locate} preview={preview} original={editor.original} draft={draft} />
 					</aside>

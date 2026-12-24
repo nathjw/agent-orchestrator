@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,7 +42,9 @@ it("retains notes and the decision receipt on reconnect and requires feedback to
 	await screen.findByText("Pinned proposal");
 	const revise = screen.getByRole("button", { name: "revise" });
 	expect(revise).toBeDisabled();
-	await user.type(screen.getByLabelText("Decision notes"), "Update tests");
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	await user.type(screen.getByLabelText("Decision notes"), "Update tests{Escape}");
+	expect(screen.getByRole("button", { name: "Back to task" })).toBeVisible();
 	await user.click(revise);
 	await screen.findByText(/Could not confirm the request/);
 	await cache.invalidateQueries({ queryKey: ["workflow-run", "h", "lead"] });
@@ -1123,4 +1127,48 @@ it("offers a read-only retry when the refreshed page belongs to a different run"
 	await screen.findByText(/Operator chose.*reject/);
 	expect(screen.queryByLabelText("Decision notes")).toBeNull();
 	expect(host.POST).not.toHaveBeenCalled();
+});
+
+// Generated in a fresh directory by scripts/workflow-acceptance.sh journeys.
+// Use the same query observer across revision changes, as in the session inspector.
+const inspections = process.env.AO_WORKFLOW_TEST_INSPECTIONS;
+it.skipIf(!inspections)("renders engine inspections from concurrent reports through settlement and recovery", async () => {
+	const read = (name: string) => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	const { user, update } = reader(read("reviewing"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const run = screen.getByRole("region", { name: "Workflow run" });
+	expect(run).toHaveTextContent("Security is reviewing the pull request");
+	expect(run).toHaveTextContent("3 of 4 done");
+	await update(read("joined"));
+	expect(await screen.findByText("1 required change in review")).toBeVisible();
+	expect(run).toHaveTextContent("Publication is pending");
+	expect(run).not.toHaveTextContent("Feedback sent to the lead");
+
+	await update(read("checks"));
+	await screen.findByText("Checks are running");
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	expect(screen.getByLabelText("Run activity")).toHaveTextContent(/Changes requested.*Sent to the lead.*Approved/);
+	await user.click(screen.getByRole("button", { name: "Compare rounds" }));
+	expect(screen.getByLabelText("Review comparison")).toHaveTextContent(/boundary check.*boundary check/);
+	await update(read("decision"));
+	await user.click(await screen.findByRole("button", { name: "Follow current work" }));
+	expect(await screen.findByRole("button", { name: "approve" })).toBeEnabled();
+	await update(read("settled"));
+	await screen.findByRole("heading", { name: "Run complete" });
+	expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+	expect(screen.getByText("Merge milestone delivered to queue")).toBeVisible();
+
+	await update(read("manual"));
+	await screen.findByText(/Queued work can continue/);
+	expect(screen.queryByText("Merged")).toBeNull();
+	await update(read("receipt"));
+	expect(await screen.findByRole("button", { name: "Recheck receipt" })).toBeEnabled();
+	await update(read("stopped"));
+	await screen.findByRole("heading", { name: "Run stopped" });
+	expect(screen.queryByRole("button", { name: "Recheck receipt" })).toBeNull();
+	await update(read("archive"));
+	await screen.findByRole("heading", { name: "Run complete" });
+	await update(read("missing"));
+	await screen.findByText(/History only/);
+	expect(screen.getByLabelText("Run activity")).toHaveTextContent("Brief delivered");
 });

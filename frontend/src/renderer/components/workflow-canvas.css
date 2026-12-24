@@ -13,6 +13,7 @@
 	container-type: inline-size;
 }
 .wf-workspace {
+	container: workspace / inline-size;
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -150,7 +151,9 @@
 }
 .wf-workspace .wf-icon svg { width: 20px; height: 20px; }
 [data-kind=transform] .wf-icon, [data-kind=call] .wf-icon, [data-kind=repeat] .wf-icon { --tint: var(--violet); }
-[data-kind=end] .wf-icon, [data-selected=true] .wf-icon { --tint: var(--route); }
+[data-agent=general-reviewer] .wf-icon { --tint: var(--violet); }
+[data-agent=spec-reviewer] .wf-icon { --tint: var(--color-status-in-review); }
+[data-agent=security-reviewer] .wf-icon, [data-kind=end] .wf-icon, [data-selected=true] .wf-icon { --tint: var(--route); }
 [data-kind=human] .wf-icon, [data-kind=if] .wf-icon { --tint: var(--color-status-in-review); }
 .wf-copy { display: grid; gap: 3px; text-align: left; min-width: 0; flex: 1; }
 .wf-copy strong, .wf-copy span, .wf-exits span, .wf-group header strong {
@@ -254,6 +257,10 @@
 .wf-fields h3 { font-size: 18px; font-weight: 600; }
 .wf-fields > p { margin: 3px 0 12px; }
 .wf-fields summary { cursor: pointer; }
+@container workspace (width < 780px) {
+	.wf-tools { position: static; flex: none; align-self: center; margin: 4px; padding: 0 4px; }
+	.wf-viewport { scroll-padding-bottom: 10px; }
+}
 @container (width < 950px) {
 	.wf-inspector { position: absolute; inset: 0 0 0 auto; z-index: 2; box-shadow: -8px 0 20px #0002; }
 	.wf-workspace[inert] .wf-notice { visibility: hidden; }
@@ -264,7 +271,6 @@
 	.wf-workspace .wf-card:not(.wf-branch) { width: 100%; }
 	.wf-workspace .wf-body, .wf-workspace .wf-origin { padding-block: 7px; }
 	.wf-card:not(.wf-branch) > .wf-grip, .wf-group header .wf-grip { position: static; margin: 0; }
-	.wf-tools { left: 8px; bottom: 6px; }
 	.wf-notice { font-size: 11px; }
 }
 
@@ -350,7 +356,7 @@
 .wf-inspector .wf-fields select { max-width: 100%; }
 .wf-inspector :is(input, textarea, select):disabled { opacity: 1; }
 
-[data-focus=true] .wf-workspace { background-image: none; container: workspace / inline-size; }
+[data-focus=true] .wf-workspace { background-image: none; }
 [data-focus=true] .wf-inspector { width: min(430px, 100%); }
 [data-focus=true] .wf-fields { padding: clamp(14px, 2cqw, 26px); }
 [data-focus=true] .wf-agent textarea { font-size: 14px; min-height: 130px; }
@@ -406,8 +412,8 @@
 [data-focus=true] .wf-drawing {
 	width: min(920px, 100%);
 	margin: auto;
-	padding: 22px 5% 44px;
-	gap: 16px;
+	padding: 18px 5% 32px;
+	gap: 12px;
 }
 .wf-heading { width: 100%; }
 .wf-heading small { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
@@ -449,7 +455,7 @@
 .wf-join-stem:before { border-color: var(--violet); }
 .wf-stem:has([data-active=true]) { --wire: var(--line); }
 .wf-stem svg:has([data-active=true]) { z-index: 1; }
-[data-focus=true] .wf-branch { min-height: 82px; height: auto; padding-inline: 6px; flex-wrap: nowrap; }
+[data-focus=true] .wf-branch { min-height: 74px; height: auto; padding-inline: 6px; flex-wrap: nowrap; }
 [data-focus=true] .wf-branch .wf-body { flex-direction: row; padding: 8px; gap: 12px; }
 [data-focus=true] .wf-branch .wf-copy { gap: 3px; }
 [data-focus=true] .wf-branch .wf-copy strong { font-size: 15px; }

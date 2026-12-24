@@ -12,7 +12,7 @@ import { dirty } from "../../renderer/lib/workflow-session";
 import { WorkflowThumbnail } from "../../renderer/components/WorkflowThumbnail";
 import type { WorkflowWrite } from "../../renderer/hooks/useWorkflowEditor";
 import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
-import { useBackNavigation } from "../../renderer/lib/back-navigation";
+import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
 import {
 	draftKey, newWorkflow, rememberDraft, workflowName,
@@ -51,6 +51,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const editor = opened?.doc;
 	const back = useRef<HTMLButtonElement>(null);
 	const origin = useRef<HTMLElement>(null);
+	const navigation = useBackNavigationAction();
 	const closeEditor = () => setOpened(undefined);
 	useBackNavigation(!!editor, closeEditor, 81);
 	useLayoutEffect(() => {
@@ -87,9 +88,9 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 			</Button>
 			{loaded && project && (
 				<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
-					<Folder className="size-4 shrink-0" />
-					<select aria-label="Workflow project" value={project.id} disabled={!connected}
-						className={`min-w-0 max-w-40 ${editor ? "@max-2xl:max-w-22" : ""} cursor-pointer bg-transparent text-sm font-medium`}
+					<Folder className={editor ? "size-4 shrink-0 @max-2xl:hidden" : "size-4 shrink-0"} />
+					<select aria-label="Workflow project" title={project.name + " on " + (host?.label ?? hostId)} value={project.id} disabled={!connected}
+						className={`min-w-0 max-w-40 ${editor ? "@max-2xl:max-w-24" : ""} cursor-pointer bg-transparent text-sm font-medium`}
 						onChange={(event) => {
 							setChosen(event.target.value);
 							cache.setQueryData(recentKey, event.target.value);
@@ -108,8 +109,9 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
 				event.stopPropagation();
-				if (event.target instanceof HTMLInputElement && event.target.value) return;
-				leave();
+				if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement ||
+					(event.target instanceof HTMLInputElement && (editor || event.target.value))) return;
+				if (!editor || !navigation.dismiss?.()) leave();
 			}}>
 			{!editor && <header className="flex min-h-12 shrink-0 items-center border-b border-border px-3 py-2">{breadcrumb}</header>}
 			{problem ? (
@@ -138,8 +140,12 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 
 const filters = ["All workflows", "Tasks", "Reusable", "Examples", "Drafts"] as const;
 
-function entries(catalogue: Catalogue, local: WorkflowDocument[]) {
+function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof filters[number], search: string) {
 	const groups = new Map<string, Definition[]>();
+	const matches = (d: Definition, kind: string) => {
+		if (/^[^\s@]+@\d+$/.test(search)) return d.ref.toLowerCase() === search;
+		return [workflowName(d.ref), d.ref, d.taskType, kind].join(" ").toLowerCase().includes(search);
+	};
 	const cards: { doc: WorkflowDocument; kind: string; older?: Definition[] }[] = [];
 	const unsaved = local.filter((doc) => !("past" in doc) || dirty(doc) || doc.conflict);
 	for (const doc of unsaved) cards.push({ doc, kind: "Unsaved" });
@@ -152,6 +158,11 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[]) {
 				cards.push({ doc: resumed ?? { definition }, kind: edits.length ? "Host draft" : "Draft" });
 			continue;
 		}
+		// An upgrade may change task eligibility. Search and classify each
+		// immutable revision before grouping the matching versions.
+		if (filter === "Tasks" && !definition.taskType) continue;
+		if (filter === "Reusable" && definition.taskType) continue;
+		if (!matches(definition, definition.ref.startsWith("ao.") ? "Built-in" : "Published")) continue;
 		const name = definition.ref.split("@")[0];
 		const revisions = groups.get(name) ?? [];
 		revisions.push(definition);
@@ -162,7 +173,12 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[]) {
 		cards.push({ doc: { definition }, kind: definition.ref.startsWith("ao.") ? "Built-in" : "Published", older });
 	}
 	for (const definition of catalogue.examples) cards.push({ doc: { definition, example: true }, kind: "Example" });
-	return cards;
+	return cards.filter(({ doc: { definition, example }, kind }) => {
+		if (filter === "Drafts" && (definition.published || example)) return false;
+		if (filter === "Examples" && !example) return false;
+		if ((filter === "Tasks" || filter === "Reusable") && !definition.published) return false;
+		return definition.published || matches(definition, kind);
+	});
 }
 
 function Gallery({ hostId, projectId, catalogue, open }: {
@@ -189,14 +205,7 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 		rememberDraft(cache, key, next);
 		open(next, create.current!);
 	};
-	const cards = entries(catalogue, local).filter(({ doc: { definition: d, example }, kind, older }) => {
-		if (filter === "Drafts" && (d.published || example)) return false;
-		if (filter === "Examples" && !example) return false;
-		if (filter === "Tasks" && (!d.published || !d.taskType)) return false;
-		if (filter === "Reusable" && (!d.published || d.taskType)) return false;
-		return [workflowName(d.ref), d.ref, d.taskType, kind, ...(older ?? []).map((o) => o.ref)]
-			.join(" ").toLowerCase().includes(search.trim().toLowerCase());
-	});
+	const cards = entries(catalogue, local, filter, search.trim().toLowerCase());
 
 	return (
 		<div className="@container mx-auto max-w-7xl p-[clamp(16px,3vw,40px)]">

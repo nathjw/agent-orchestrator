@@ -113,7 +113,7 @@ func TestWorkflowCatalogueControl(t *testing.T) {
 	}
 }
 
-// The same changes as the row editor's Replace handler and call picker.
+// The same changes as the Canvas review replacement and call picker.
 // Published callees and reader profiles must survive a later upgrade.
 func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	ctx := t.Context()
@@ -303,6 +303,11 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 		item, _, err = db.GetWorkQueueItem(ctx, item.ID)
 		if err != nil || item.Settings.WorkflowPublisher == nil || *item.Settings.WorkflowPublisher != account {
 			t.Fatal("approval lost", err)
+		}
+		if _, err = db.EditWorkflow(ctx, "demo", "draft", "", flow.Definition{
+			Ref: "team.implementation@2", Source: "id: team.implementation@2\nsteps: []",
+		}); err != nil {
+			t.Fatal(err)
 		}
 		account.ID = 2
 		if _, claimed, err := db.ClaimWorkQueueItem(ctx, "demo", "attempt", "dispatch", now); err != nil || claimed {

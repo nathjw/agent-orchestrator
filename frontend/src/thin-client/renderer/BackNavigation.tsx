@@ -1,8 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter, type RouterHistory } from "@tanstack/react-router";
-import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
-import { isMacPlatform } from "../../renderer/lib/platform";
-import { matchesAppShortcut } from "../../shared/shortcuts";
+import { BackNavigationContext, isBackShortcut, type BackNavigation } from "../../renderer/lib/back-navigation";
 
 /** Dismiss temporary screens before traversing route history, without ghost entries. */
 export function ThinBackNavigation({ children }: { children: ReactNode }) {
@@ -61,10 +59,7 @@ export function ThinBackNavigation({ children }: { children: ReactNode }) {
 		};
 		const key = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.isComposing || event.repeat) return;
-			const chord = { key: event.key, code: event.code, ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey, alt: event.altKey };
-			const browserBack = chord.key === "BrowserBack" && !chord.ctrl && !chord.meta && !chord.shift && !chord.alt;
-			const back = browserBack || matchesAppShortcut("history-back", chord, isMacPlatform());
-			if (back && navigation.dismiss()) event.preventDefault();
+			if (isBackShortcut(event) && navigation.dismiss()) event.preventDefault();
 		};
 		const mouseEvents = ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick"] as const;
 		for (const type of mouseEvents) window.addEventListener(type, mouse, true);

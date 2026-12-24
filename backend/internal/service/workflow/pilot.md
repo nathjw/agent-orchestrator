@@ -22,8 +22,15 @@ Packaging may need to fetch Electron dependencies. A display is required.
 ```sh
 scripts/workflow-acceptance.sh controlled
 scripts/workflow-acceptance.sh renderer
+scripts/workflow-acceptance.sh journeys
 scripts/workflow-acceptance.sh desktop
 ```
+
+The `journeys` check runs the deterministic service tests and feeds their
+operator inspection JSON to the Run component through the typed client stub.
+The panel, native review, gate and recovery cases use separate fixture runs.
+The script removes its temporary data on exit. These checks establish fixture
+behaviour only. They do not establish adoption or provider readiness.
 
 For the narrower pilot checks from `backend` with Go dependencies cached, use a scratch
 build. The first command group works offline without a daemon. The last
@@ -121,7 +128,7 @@ trial credentials. Leave the shared host and delivery PR alone.
 
 ### Compare copies
 
-In **Edit workflows**, copy `ao.implementation@1` as `team.same@1`.
+From the host’s **…** menu choose **Workflows**, select the test project and copy `ao.implementation@1` as `team.same@1`.
 Preview and publish unchanged. Copy the built-in again as `team.check@1`.
 Before the existing merge action under `ao.mergeEligible`, insert this step
 and publish. The single choice gives permission to proceed to the usual

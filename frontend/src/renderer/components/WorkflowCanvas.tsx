@@ -2,6 +2,7 @@ import { Fragment, useMemo, useLayoutEffect, useRef, useState } from "react";
 import {
 	addBranch, addHandler, insertCall, addRoleBranch, performanceBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit, type StepKind,
 } from "../lib/workflow-edits";
+import { isBackShortcut, useBackNavigation } from "../lib/back-navigation";
 import { label, record, visibleScope, workflowGraph, type FlowNode, type Scope } from "../lib/workflow-graph";
 import { availableSources, roleSettings } from "../lib/workflow-ports";
 import { agentLabel } from "../lib/agent-options";
@@ -23,7 +24,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./ui/dial
 import { activeStage, FocusRoutes, FocusSummary, WorkflowStages } from "./WorkflowFocus";
 import "./workflow-canvas.css";
 
-type Props = InspectorProps & { select: (path: string) => void; views: Viewports; focusMode: boolean; jump?: { path: string } };
+type Props = InspectorProps & { select: (path: string) => void; views: Viewports; focusMode: boolean; inCallee?: boolean; jump?: { path: string } };
 const laneName = (scope: Scope) => scope.lane === "then" ? "Then" : scope.lane === "else" ? "Else" : "Steps";
 const name = (node: FlowNode) => node.kind === "if" ? "Condition" : node.kind === "human" ? "Decision" : label(node.kind);
 const insertLabels: Partial<Record<StepKind, string>> = {
@@ -102,6 +103,9 @@ export function WorkflowCanvas(props: Props) {
 	}
 	const [compact, setCompact] = useState(false);
 	const showInspector = opened ?? !compact;
+	// Dialog depth adds one per level. Place this inspector between its
+	// enclosing dialog (100 at the parent depth) and dialogs opened here.
+	useBackNavigation(compact && showInspector, close, props.inCallee ? 99.5 : 82);
 	const menuAction = useRef(false);
 	const menuDestination = useRef<HTMLElement | null>(null);
 	function menuClosed(event: Event) {
@@ -138,9 +142,11 @@ export function WorkflowCanvas(props: Props) {
 	const main = views.main && (graph.nodes.has(views.main) || graph.scopes.has(views.main)) ? views.main : "$";
 	useLayoutEffect(() => {
 		if (!overview && !handler && !scope.event) views.main = selection;
-		if (views.selections.get(viewKey) === selection) return;
-		if (!graph.nodes.has(selection) || view.reveal(target())) views.selections.set(viewKey, selection);
-	}, [viewKey, selection, view.width, view.zoom]);
+		// A row of branches can become a stack while another view is open.
+		const layout = selection + ":" + view.width + "x" + view.height;
+		if (views.selections.get(viewKey) === layout) return;
+		if (!graph.nodes.has(selection) || view.reveal(target())) views.selections.set(viewKey, layout);
+	}, [viewKey, selection, view.width, view.height, view.zoom]);
 	useLayoutEffect(() => {
 		const fields = inspector.current?.querySelector<HTMLElement>(".wf-fields");
 		if (fields && views.fields?.path === selection) fields.scrollTop = views.fields.top;
@@ -284,7 +290,7 @@ export function WorkflowCanvas(props: Props) {
 		const moves = focusMode && branch && !readOnly && node.scope.nodes.length > 1;
 		const description = [node.title, detail, settings && node.detail, ...node.bindings.map(b => b.name + (b.type ? " · " + b.type : "")), output, ...node.sources].filter(Boolean).join(" · ");
 		return (
-			<div key={node.path} className={branch ? "wf-card wf-branch" : "wf-card"} {...cardProps(node)}>
+			<div key={node.path} data-agent={typeof node.value.agent === "string" ? node.value.agent : undefined} className={branch ? "wf-card wf-branch" : "wf-card"} {...cardProps(node)}>
 				{grip(node)}
 				<button aria-label={node.title} aria-pressed={selection === node.path} data-node={node.path}
 					className="wf-body" aria-description={description} title={description} onClick={e => inspect(node.path, !e.detail)}>
@@ -454,10 +460,10 @@ export function WorkflowCanvas(props: Props) {
 					</div>
 				</div>
 				{!readOnly && draft.source !== formatSource(doc) && <small className="wf-notice">Edits reformat YAML and remove comments. Undo restores them.</small>}
-				{!focusMode && <div className="wf-tools">
-					<button aria-label="Zoom out" disabled={view.zoom <= 0.5} onClick={() => view.scale(view.zoom - 0.1)}><Minus /></button>
-					<button aria-label="Reset zoom" onClick={() => view.fit(true)}>{Math.round(view.zoom * 100)}%</button>
-					<button aria-label="Zoom in" disabled={view.zoom >= 2} onClick={() => view.scale(view.zoom + 0.1)}><Plus /></button>
+				{!focusMode && <div className="wf-tools" role="group" aria-label="Canvas controls">
+					<button aria-label="Zoom out" title="Zoom out" disabled={view.zoom <= 0.5} onClick={() => view.scale(view.zoom - 0.1)}><Minus /></button>
+					<button aria-label="Reset zoom" title="Reset zoom" onClick={() => view.fit(true)}>{Math.round(view.zoom * 100)}%</button>
+					<button aria-label="Zoom in" title="Zoom in" disabled={view.zoom >= 2} onClick={() => view.scale(view.zoom + 0.1)}><Plus /></button>
 					<button aria-label="Fit workflow" title="Fit workflow" onClick={() => view.fit()}><Maximize2 /></button>
 					<button aria-label="Workflow settings" title="Inputs, outputs, roles and handlers" onClick={() => inspect("$.inputs", true)}><PanelRight /></button>
 				</div>}
@@ -496,7 +502,7 @@ export function WorkflowCanvas(props: Props) {
 				</footer>}
 			</aside>}
 			<Dialog open={chooseCall} onOpenChange={value => { if (!value) insert(undefined); }}>
-				<DialogContent className="workflow-page max-h-[90vh] overflow-auto" onKeyDown={e => e.stopPropagation()}
+				<DialogContent className="workflow-page max-h-[90vh] overflow-auto" onKeyDown={e => { if (!isBackShortcut(e.nativeEvent)) e.stopPropagation(); }}
 					onCloseAutoFocus={e => {
 						e.preventDefault();
 						if (!inspector.current?.contains(document.activeElement)) connection.current?.focus();
@@ -530,10 +536,10 @@ function Callee({ definition, focusMode, catalogue, hostId, close, restore }: Pi
 	const [selection, select] = useState("$");
 	const [views] = useState(newViewports);
 	return <Dialog open onOpenChange={value => { if (!value) close(); }}>
-		<DialogContent onCloseAutoFocus={e => { e.preventDefault(); restore(); }} className="workflow-page h-[92vh] max-w-[96vw] p-2 [overflow-wrap:anywhere]" onKeyDown={e => e.stopPropagation()}>
+		<DialogContent onCloseAutoFocus={e => { e.preventDefault(); restore(); }} className="workflow-page h-[92vh] max-w-[96vw] p-2 [overflow-wrap:anywhere]" onKeyDown={e => { if (!isBackShortcut(e.nativeEvent)) e.stopPropagation(); }}>
 			<DialogTitle className="pr-10">{definition.ref} · Read-only</DialogTitle>
 			<DialogDescription>Close to return to the caller.</DialogDescription>
-			{graph && doc ? <WorkflowCanvas focusMode={focusMode} hostId={hostId} catalogue={catalogue} draft={definition} graph={graph} doc={doc}
+			{graph && doc ? <WorkflowCanvas inCallee focusMode={focusMode} hostId={hostId} catalogue={catalogue} draft={definition} graph={graph} doc={doc}
 				selection={selection} select={select} views={views} message="" readOnly edit={() => {}} update={() => {}} /> :
 				<pre className="overflow-auto">{definition.source}</pre>}
 		</DialogContent>

@@ -27,6 +27,7 @@ func TestWorkflowRecheckLostReply(t *testing.T) {
 	must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, a))
 	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 	must(t, err)
+	recordInspection(t, "receipt", view)
 	s := view.Steps[0]
 	if s.Control != "recheck" || s.Status != "inspection" || s.Request == "" || s.Key == "" || s.Evidence == "" {
 		t.Fatal(s)
