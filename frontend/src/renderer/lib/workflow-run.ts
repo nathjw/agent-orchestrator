@@ -4,7 +4,7 @@ import { confirmed, journal, mergeResult, targets } from "./workflow-activity";
 import { workflowName } from "./workflow-definitions";
 import { label, type Edge, type Kind } from "./workflow-graph";
 import {
-	changes, control, describeRun, earlier, plain, possible, reviewStatus, status, superseded, terminal, unknown, verifiedReview,
+	changes, control, describeRun, earlier, plain, possible, reviewStatus, status, superseded, terminal, unknown, verifiedReview, waitReasons,
 } from "./workflow-status";
 export { checks, control, plain } from "./workflow-status";
 
@@ -256,7 +256,7 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		if (!node || ended) continue;
 		if (node.kind === "watch" || (node.kind !== "wait" && wait.location?.handler && wait.state === "waiting")) {
 			const tone = wait.state === "failed" || wait.state === "unknown" || wait.state === "blocked" ? wait.state : "waiting";
-			const reason = wait.reason === "disabled" ? "Disabled" : undefined;
+			const reason = waitReasons.get(wait.reason ?? "");
 			const subject = wait.subjects?.find(s => s.pr);
 			triggers.push(add({ id: JSON.stringify(["trigger", node.id, wait.key || i]), node, kind: "event",
 				location: wait.location, title: nodeTitle(node), note: reason,

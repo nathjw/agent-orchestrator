@@ -133,7 +133,7 @@ function Handlers({ view, selected, choose, manual, watches, active }: Navigatio
 			{(all ? rows : visible).map(({ watch, last, trigger, responses }) => {
 				let state: Status = last ?? watch;
 				if (last?.step?.name === "ao.sendFeedback" && confirmed(last.step)) state = { tone: "done", text: "Sent to lead" };
-				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note === "Disabled" ? "Disabled" : "Condition unmet" };
+				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note ?? "Condition unmet" };
 				return <button type="button" className="wr-node" key={watch.id} data-tone={state.tone}
 					aria-pressed={selected === watch || (selected?.node === watch.node && selected?.kind === "event")} data-context={active === watch}
 					onClick={() => choose(trigger ?? watch, last)}>

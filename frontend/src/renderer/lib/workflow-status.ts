@@ -22,6 +22,36 @@ export function checks(value?: string): Status {
 		default: return unknown;
 	}
 }
+
+// Host reasons can contain arbitrary diagnostics. Only describe known waits.
+export const waitReasons: ReadonlyMap<string, string> = new Map([
+	["disabled", "Disabled"],
+	["approval_required", "Approval required"],
+	["already_approved", "Already approved"],
+	["changes_requested_same_sha", "Changes requested on this revision"],
+	["review_running", "Review in progress"],
+	["reviews_unknown", "Review status unavailable"],
+	["panel_pending", "Waiting for review reports"],
+	["feedback_pending", "Feedback pending"],
+	["feedback_unknown", "Feedback status unavailable"],
+	["feedback_outstanding", "Feedback still open"],
+	["awaiting_response", "Waiting for a response"],
+	["resource_busy", "Waiting for another operation"],
+	["snapshot_pending", "Waiting for a status update"],
+	["manual_merge", "Waiting for a manual merge"],
+	["awaiting_merge", "Waiting for a merge"],
+	["already_merged", "Already merged"],
+	["closed_unmerged", "PR closed without merging"],
+	["no_qualifying_merge", "A merge is required"],
+	["no_pr", "No PR recorded"],
+	["open_pr", "PR still open"],
+	["kanban_not_ready", "PR not ready"],
+	["checkpoint", "Waiting at a checkpoint"],
+	["cost_limit", "Cost limit reached"],
+	["paused", "Paused"],
+	["on_hold", "On hold"],
+]);
+
 export function reviewStatus(review: Review): Status {
 	if (review.comparison === "superseded") return earlier;
 	if (review.comparison !== "matching") return status("unknown", "Revision unverified");
@@ -198,17 +228,23 @@ function prRow(run: Run, pr: PR, steps: Card[]) {
 	}
 	const details = [...pr.checks ?? []].sort((a, b) => order(a.name, b.name) || order(a.url ?? "", b.url ?? ""));
 	const failed = details.filter(c => checks(c.status).tone === "failed");
-	const pending = details.some(c => ["active", "waiting"].includes(checks(c.status).tone));
-	const ci = failed.length || checks(pr.ci).tone === "failed" ? checks("failed") : pending ? checks("pending") : checks(pr.ci);
-	const first = failed[0]?.name;
-	const failure = first && failed.length > 1 ? first + " and " + (failed.length - 1) + " more" : first;
+	const ciNotice = notice("ao.sendCI", "ao.ciFailure");
+	// GitLab includes optional jobs in the details. Only the provider summary
+	// or a current AO failure on this revision establishes actionable failure.
+	let ci = checks(pr.ci);
+	if (ci.tone === "unknown") {
+		const queued = run.waitDetails?.some(w => w.location?.event === "ao.ciFailure" &&
+			(w.reason === "resource_busy" || w.reason === "awaiting_response") && matches(pr, w.subjects));
+		if (failed.length && (ciNotice || queued)) ci = checks("failed");
+		else if (details.some(c => ["active", "waiting"].includes(checks(c.status).tone))) ci = checks("pending");
+	}
+	const failure = ci.tone === "failed" && failed.length === 1 ? failed[0].name : undefined;
 	const state = pr.state === "merged" ? status("merged", "Merged") : pr.state === "closed" ? status("skipped", "Closed") :
 		status(ci.tone, "Checks · " + ci.text);
 	const card: Card = { id: JSON.stringify(["pr", pr.url, pr.head, pr.base]), title: name, kind: "event", at: pr.observed, ...state };
 	const reviews = run.reviews?.filter(r => !r.parent && r.pr === pr.url).map(r => verifiedReview(run, r)) ?? [];
 	const merge = latest("ao.merge");
 	const feedback = notice("ao.sendFeedback", "ao.feedbackReady");
-	const ciNotice = notice("ao.sendCI", "ao.ciFailure");
 	const sent = !!ciNotice?.step && confirmed(ciNotice.step);
 	const publications = related.filter(c => c.step?.name === "ao.submitReview" && confirmed(c.step!) && c.review?.comparison !== "superseded");
 	return { name, pr, ci, card, details, failure, reviews, merge, feedback, ciNotice, sent, publications };
@@ -239,8 +275,8 @@ function reviewMessage(row: Row, native: Card[]) {
 	const matching = reviews.filter(r => r.comparison === "matching");
 	const published = publications.length === 1 ? publications[0] : undefined;
 	if (feedback?.step && confirmed(feedback.step)) {
-		const report = published?.step && published.step.revision <= feedback.step.revision ? published.step.report : undefined;
-		return message("active", "The lead received " + (report?.requiredChanges ? changes(report.requiredChanges) : "review feedback"),
+		// A delivery can batch comments from several reviews or omit resolved findings.
+		return message("active", "The lead received review feedback",
 			"Feedback was delivered for " + name + ".", feedback, "Wait for an update from the lead.");
 	}
 	const change = matching.sort((a, b) => b.created - a.created || order(a.id, b.id)).find(r => ["complete", "delivered"].includes(r.status) && r.verdict === "changes_requested");
@@ -265,11 +301,18 @@ function delivery(run: Run, row: Row) {
 		return message("merged", name + " merged", "The provider confirmed the merge.", card);
 	}
 	if (pr.state === "closed") {
-		return message("blocked", name + " closed without merging", "Check the PR history before continuing.", card);
+		// A direct task can settle with both merged and closed PRs.
+		if (run.contract === "merged" || run.waits?.includes("closed_unmerged") ||
+			run.waitDetails?.some(w => w.state === "blocked" && w.reason === "closed_unmerged"))
+			return message("blocked", name + " closed without merging", "Check the PR history before continuing.", card);
+		return;
 	}
 	if (merge?.step?.mergeOutcome === "accepted" || merge?.step && confirmed(merge.step))
 		return message("waiting", "Waiting for merge confirmation on " + name, "The provider hasn’t confirmed a merge.", merge);
 	if (pr.state !== "open") return;
+	if (run.waitDetails?.some(w => w.location?.event === "ao.mergeEligible" && w.state === "blocked" &&
+		w.reason === "approval_required" && matches(pr, w.subjects)))
+		return message("waiting", "Waiting for approval to merge " + name, "AO needs review approval before it can merge.", card);
 	const waits = run.waitDetails?.filter(w => w.reason === "manual_merge");
 	const manual = waits?.length ? waits.some(w => matches(pr, w.subjects)) : run.waits?.includes("manual_merge");
 	const automatic = run.selection?.some(s => s.startsWith("Auto Review ") && s.endsWith(" · Auto Merge on"));
@@ -383,7 +426,8 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 		}
 		const result = review.find(m => m && m.tone !== "unknown");
 		if (result) return result;
-		const next = review.find(Boolean) ?? deliveries.find(m => m && m.tone !== "merged") ?? deliveries.find(Boolean);
+		const next = deliveries.find(m => m?.tone === "blocked") ?? review.find(Boolean) ??
+			deliveries.find(m => m && m.tone !== "merged") ?? deliveries.find(Boolean);
 		if (next) return next;
 		const posted = open.find(row => row.publications.length);
 		if (posted) return message("done", "Review posted on " + posted.name, "The provider accepted the review.", posted.publications[0]);

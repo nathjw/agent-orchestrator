@@ -500,7 +500,7 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	expect(screen.queryByText("Feedback sent to the lead")).toBeNull();
 	const feedback = { ...publish, effectKey: "feedback", name: "ao.sendFeedback", reviewPass: undefined, report: undefined, received: true, status: "settled" };
 	await update({ ...run, steps: [...run.steps, { ...publish, received: true }, feedback] });
-	expect(await screen.findByRole("heading", { name: "The lead received 1 required change" })).toBeVisible();
+	expect(await screen.findByRole("heading", { name: "The lead received review feedback" })).toBeVisible();
 	expect(screen.getByText("Feedback was delivered for PR #42.")).toBeVisible();
 	expect(document.querySelector(".wr-headline [data-tone]")).toHaveAttribute("data-tone", "active");
 	const prs = [run.pullRequests[0], { url: url + "1", number: 421, state: "open", ci: "failing" }];
@@ -1697,4 +1697,72 @@ it("preserves required notes and request identity across a lost reply and reconn
 	await screen.findByRole("heading", { name: "Run stopped" });
 	expect(screen.queryByRole("button", { name: "revise" })).toBeNull();
 	expect(host.POST).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a failed optional job inspectable without overriding the provider pipeline status", async () => {
+	const optional = { name: "Optional browser tests", status: "failed", url: "https://gitlab.com/jobs/201" };
+	const pr = { ...failing, url: "https://gitlab.com/org/repo/-/merge_requests/42", ci: "passing", checks: [optional] };
+	const { user } = reader({ ...implementationRun, steps: [], pullRequests: [pr], waits: ["awaiting ao.taskCompleted"] });
+	await screen.findByRole("heading", { name: "Waiting for task completion" });
+	expect(screen.getByText("Passed")).toBeVisible();
+	expect(screen.queryByText(/Optional browser tests/)).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Inspect checks on PR #42" }));
+	const job = screen.getByRole("link", { name: optional.name });
+	expect(job).toHaveAttribute("href", optional.url);
+	expect(job.parentElement).toHaveTextContent("Failed");
+	for (const ci of ["pending", "unknown"]) {
+		const view = situation({ pullRequests: [{ ...pr, ci }] });
+		expect(view.headline.tone).not.toBe("failed");
+		expect(view.prs[0].failure).toBeUndefined();
+	}
+	const previous = situation({ pullRequests: [{ ...failing, ci: "passing", checks: [optional] }], steps: [sendCI] });
+	expect(previous.prs[0]).toMatchObject({ sent: false, ci: { text: "Passed" } });
+	const mixed = situation({ pullRequests: [{ ...pr, ci: "failing", checks: [optional, ...failing.checks] }] });
+	expect(mixed.headline.title).toBe("Checks failed on PR #42");
+	expect(mixed.headline.reason).not.toContain(optional.name);
+});
+
+it("keeps counts on the publication when a different feedback batch arrives on the same head", async () => {
+	const publish = { ...sendCI, name: "ao.submitReview", effectKey: "publication", occurrence: "panel",
+		report: { requiredChanges: 2, approved: false, suggestions: 0 }, location: {} };
+	const comment = { ...sendCI, name: "ao.sendFeedback", effectKey: "human-comment", revision: 3,
+		sourceEvidence: "new-comment", occurrence: "comment", location: { node: "$/watch/feedback/0" } };
+	const { user } = reader({ ...implementationRun, pullRequests: [{ ...failing, ci: "passing", checks: [] }],
+		steps: [publish, comment], events: [] });
+	await screen.findByRole("heading", { name: "The lead received review feedback" });
+	expect(document.querySelector(".wr-headline")).not.toHaveTextContent("2 required changes");
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	await user.click(within(screen.getByLabelText("Run activity")).getByRole("button", { name: /Publication confirmed/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Combined report · 2 required changes");
+});
+
+it("explains the approval wait on the selected merge event without exposing unknown diagnostics", async () => {
+	const location = { node: "$/watch/merge", handler: "$/watch/merge", event: "ao.mergeEligible" };
+	const blocked = { location, state: "blocked", reason: "approval_required", key: "eligibility", subjects };
+	const run = { ...implementationRun, steps: [], pullRequests: [{ ...failing, ci: "passing", checks: [] }],
+		selection: ["Auto Review on · Auto Merge on"], waits: ["awaiting ao.taskCompleted", "approval_required"],
+		waitDetails: [blocked, { location: { node: "$/1" }, state: "waiting", reason: "awaiting ao.taskCompleted" }] };
+	const { user, update } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await user.click(screen.getByRole("button", { name: /On Merge eligibility/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Approval required");
+	expect(screen.getByRole("heading")).toHaveTextContent("Waiting for approval to merge PR #42");
+	const older = { ...blocked, subjects: [{ ...subjects[0], head: "earlier" }] };
+	expect(situation({ ...run, waitDetails: [older] }).headline.title).toBe("Waiting for task completion");
+	await update({ ...run, waits: ["awaiting ao.taskCompleted"], waitDetails: [{ ...blocked, reason: "private host error" }] });
+	await screen.findByRole("heading", { name: "Waiting for task completion" });
+	expect(screen.getByLabelText("Step details")).not.toHaveTextContent(/Approval required|private host error/);
+});
+
+it("distinguishes a closed sibling on a direct task from a queue requiring all PRs to merge", () => {
+	const merged = { ...failing, ci: "passing", checks: [], state: "merged" };
+	const closed = { ...merged, number: 43, url: url.replace("42", "43"), state: "closed" };
+	const run = { pullRequests: [merged, closed], waits: ["awaiting ao.taskCompleted"] };
+	const direct = situation(run);
+	expect(direct.headline.title).toBe("PR #42 merged");
+	expect(direct.prs[1].card.text).toBe("Closed");
+	for (const delivery of [{ item: "queue", contract: "merged" }, { waits: ["closed_unmerged"] },
+		{ waitDetails: [{ state: "blocked", reason: "closed_unmerged" }] }]) {
+		expect(situation({ ...run, ...delivery }).headline).toMatchObject({ tone: "blocked", title: "PR #43 closed without merging" });
+	}
 });
