@@ -1007,11 +1007,12 @@ func TestWorkflowQueuePanelSetup(t *testing.T) {
 	_, err = service.Edit(h.ctx, "project", item.ID, edit)
 	require.ErrorContains(t, err, "publisher changed")
 	current = testPublisher
-	h.Store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+	changedAccount := func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
 		a, e := testAgentSettings(ctx, id, r)
 		a.AccountID = "changed"
 		return a, e
-	})
+	}
+	h.Store.SetWorkflowAgentResolver(changedAccount)
 	_, err = service.Edit(h.ctx, "project", item.ID, edit)
 	require.ErrorContains(t, err, "Review panel changed")
 	h.Store.SetWorkflowAgentResolver(testAgentSettings)
@@ -1022,6 +1023,25 @@ func TestWorkflowQueuePanelSetup(t *testing.T) {
 	require.NotEqual(t, item.Settings.WorkflowSnapshot, approved.Settings.WorkflowSnapshot)
 	_, err = service.Edit(h.ctx, "project", item.ID, edit)
 	require.Error(t, err)
+
+	// A saved pending item keeps publisher approval but no transient key.
+	pending, err := service.Item(h.ctx, "project", approved.ID)
+	must(t, err)
+	require.Empty(t, pending.Settings.WorkflowPanelKey)
+	reopened, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", definition, input)
+	must(t, err)
+	pending.Settings.WorkflowPanelKey = reopened.Panel.Key
+	briefEdit := edit
+	briefEdit.Prompt, briefEdit.Settings, briefEdit.Revision = "Updated brief", &pending.Settings, pending.Revision
+	h.Store.SetWorkflowAgentResolver(changedAccount)
+	_, err = service.Edit(h.ctx, "project", pending.ID, briefEdit)
+	require.ErrorContains(t, err, "Review panel changed")
+	h.Store.SetWorkflowAgentResolver(testAgentSettings)
+	unchanged, err := service.Item(h.ctx, "project", pending.ID)
+	must(t, err)
+	require.Equal(t, approved.Settings.WorkflowSnapshot, unchanged.Settings.WorkflowSnapshot)
+	require.Equal(t, approved.Prompt, unchanged.Prompt)
+
 	_, err = h.Store.UpdateProjectSettings(h.ctx, "project", "Project", domain.ProjectConfig{})
 	must(t, err)
 	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: "team.design-first@3", Source: strings.ReplaceAll(definition.Source, definition.Ref, "team.design-first@3")})
@@ -1133,4 +1153,43 @@ func TestWorkflowPanelSelectionChecks(t *testing.T) {
 	missing := preview(nil)
 	require.Empty(t, missing.Key)
 	require.Contains(t, missing.Blocker, "GitHub")
+}
+
+func TestWorkflowPanelReplacementInheritsCompatibleEffort(t *testing.T) {
+	h, source, def, _, _ := setupDesignPanel(t, true)
+	source.AdditionalReviewers = append(source.AdditionalReviewers, domain.ReviewerConfig{
+		Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "old-model", Effort: "high", Permissions: domain.PermissionModeAuto},
+	})
+	_, err := h.Store.UpdateProjectSettings(h.ctx, "project", "Project", source)
+	must(t, err)
+	resolver := func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		if r.Model == "performance-model" {
+			if r.Effort == "high" {
+				return flow.TaskAgentSettings{}, flow.ErrReviewerModel
+			}
+			if r.Effort == "default" {
+				r.Effort = "low"
+			}
+		}
+		return testAgentSettings(ctx, id, r)
+	}
+	h.Store.SetWorkflowAgentResolver(resolver)
+	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, &flow.ReviewerSelection{Worker: "codex"})
+	must(t, err)
+	row := preview.Panel.Rows[4]
+	require.Empty(t, row.Blocker)
+	require.Equal(t, "Change", row.Action)
+	require.Equal(t, "performance-model", row.Required.Model)
+	require.Equal(t, "low", row.Required.Effort)
+	require.NotEmpty(t, preview.Panel.Key)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{PanelKey: preview.Panel.Key, Ref: def.Ref, Harness: "codex", Publisher: preview.WorkflowPublisher})
+	must(t, err)
+	require.Equal(t, domain.AgentConfig{Model: "performance-model", Permissions: domain.PermissionModeAuto}, launch.Reviewers.Reviewers[4].AgentConfig)
+	pinned, err := flow.Recompile(launch.Graph, launch.Snapshot)
+	must(t, err)
+	require.Equal(t, "low", pinned.Role(row.Role).Agent.Effort)
+	h.Store.SetWorkflowAgentResolver(testAgentSettings)
+	compatible, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, &flow.ReviewerSelection{Worker: "codex"})
+	must(t, err)
+	require.Equal(t, "high", compatible.Panel.Rows[4].Required.Effort)
 }

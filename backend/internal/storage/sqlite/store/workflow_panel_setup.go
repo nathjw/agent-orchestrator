@@ -57,15 +57,15 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 	setup := &flow.PanelSetup{Active: true, Source: source, Matches: len(current) == len(roles)}
 	type lookup struct {
 		agent   flow.PanelAgent
-		blocker string
+		blocker error
 	}
 	cache := map[[3]string]lookup{}
 	resolve := func(c domain.ReviewerConfig) lookup {
 		r := reviewerRole(c)
 		key := [3]string{r.Harness, r.Model, r.Effort}
-		v := lookup{blocker: flow.ErrReviewerUnavailable.Error(), agent: flow.PanelAgent{Harness: r.Harness, Model: r.Model, Effort: r.Effort}}
+		v := lookup{blocker: flow.ErrReviewerUnavailable, agent: flow.PanelAgent{Harness: r.Harness, Model: r.Model, Effort: r.Effort}}
 		if c.AgentConfig.Validate() != nil {
-			v.blocker = flow.ErrReviewerModel.Error()
+			v.blocker = flow.ErrReviewerModel
 			return v
 		}
 		if hit, ok := cache[key]; ok {
@@ -75,11 +75,11 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 			a, err := s.resolveAgent(ctx, id, r)
 			switch {
 			case errors.Is(err, flow.ErrReviewerAccount):
-				v.blocker = flow.ErrReviewerAccount.Error()
+				v.blocker = flow.ErrReviewerAccount
 			case errors.Is(err, flow.ErrReviewerModel), err == nil && (r.Model != "default" && r.Model != a.Model || r.Effort != "default" && r.Effort != a.Effort):
-				v.blocker = flow.ErrReviewerModel.Error()
+				v.blocker = flow.ErrReviewerModel
 			case err == nil:
-				v = lookup{flow.PanelAgent{Harness: r.Harness, Model: a.Model, Effort: a.Effort, Account: a.AccountID}, ""}
+				v = lookup{flow.PanelAgent{Harness: r.Harness, Model: a.Model, Effort: a.Effort, Account: a.AccountID}, nil}
 			}
 		}
 		cache[key] = v
@@ -91,7 +91,7 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 		old[i] = resolve(c)
 	}
 	matches := func(i, j int) bool {
-		if j >= len(current) || old[j].blocker != "" || !p.MatchesReader(roles[i], domain.TaskReviewer{Harness: current[j].Harness, AgentConfig: current[j].AgentConfig}) {
+		if j >= len(current) || old[j].blocker != nil || !p.MatchesReader(roles[i], domain.TaskReviewer{Harness: current[j].Harness, AgentConfig: current[j].AgentConfig}) {
 			return false
 		}
 		r := p.Role(roles[i])
@@ -161,9 +161,22 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 			}
 		}
 		result := resolve(c)
+		// A compatible reviewer preference wins over a role default. If a
+		// replacement rejects that tuning, let the host resolve only the
+		// unconstrained fields. Never fall back on account or access failures.
+		if row.Action == "Change" && errors.Is(result.blocker, flow.ErrReviewerModel) {
+			if role.Model == "default" {
+				c.AgentConfig.Model = ""
+			}
+			if role.Effort == "default" {
+				c.AgentConfig.Effort = ""
+			}
+			result = resolve(c)
+		}
 		row.Required = &result.agent
-		row.Blocker = result.blocker
-		if row.Blocker == "" {
+		if result.blocker != nil {
+			row.Blocker = result.blocker.Error()
+		} else {
 			a := result.agent
 			agents[name] = flow.TaskAgentSettings{Model: a.Model, Effort: a.Effort, AccountID: a.Account}
 		}
