@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
-import { projection as parse, isRecord, type Fields, type Value } from "../lib/workflow-session";
+import { projection as parse, isRecord, type EditTarget, type Fields, type Value } from "../lib/workflow-session";
 import type { FlowNode } from "../lib/workflow-graph";
 import { replaceNode } from "../lib/workflow-edits";
 import { bindings, button, input, Field, sameRecord, WorkflowAgentFields, type Options } from "./WorkflowField";
@@ -34,7 +34,7 @@ export type RowsProps = {
 	catalogue: Catalogue;
 	doc: Fields;
 	draft: Definition;
-	edit: (doc: Fields, selection?: string) => void;
+	edit: (doc: Fields, target?: EditTarget) => void;
 	update: (draft: Definition) => void;
 	readOnly: boolean;
 	message: string;
@@ -108,7 +108,11 @@ export function WorkflowRows({
 			<fieldset className="min-w-0 data-[readonly=true]:[&_button]:hidden data-[readonly=true]:[&_select]:hidden"
 				data-readonly={readOnly} disabled={readOnly}>
 				<Field name={node.kind} value={node.value} options={{ ...options, path: node.path, step: true }}
-					change={value => { if (isRecord(value)) edit(replaceNode(doc, node, value)); }} />
+					change={value => {
+						// The row stayed in place even if another anonymous sibling still
+						// matches its old contents. Preserve the active inspector and caret.
+						if (isRecord(value)) edit(replaceNode(doc, node, value), { selection, inPlace: true });
+					}} />
 			</fieldset>
 		);
 	}

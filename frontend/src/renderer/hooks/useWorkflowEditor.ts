@@ -7,7 +7,7 @@ import {
 	draftKey, newWorkflow, rememberDraft, type Catalogue, type Definition, type WorkflowDocument,
 } from "../lib/workflow-definitions";
 import {
-	acknowledge, dirty, editFields, openSession, parsed, projection, transact, travel, type Fields, type Session,
+	acknowledge, dirty, editFields, openSession, parsed, projection, transact, travel, type EditTarget, type Fields, type Session,
 } from "../lib/workflow-session";
 
 type Operation = "validate" | "draft" | "publish" | "parse";
@@ -190,9 +190,9 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		unsaved: dirty(session),
 		endTyping: () => { typing.current = null; },
 		select: (selection: string) => store({ ...latest.current, selection }),
-		edit: (doc: Fields, selection?: string) => {
-			const next = editFields(latest.current, doc, selection === undefined && mergeTyping());
-			change(selection === undefined ? next : { ...next, selection });
+		edit: (doc: Fields, target?: EditTarget) => {
+			const merge = (!target || target.inPlace) && mergeTyping();
+			change(editFields(latest.current, doc, merge, target?.selection));
 		},
 		update: (definition: Definition) => change(transact(latest.current, definition, mergeTyping())),
 		history: (redo: boolean) => { invalidate(); store(travel(latest.current, redo)); },

@@ -88,9 +88,15 @@ function check(source: string, doc: Fields, available: Fields[], event?: string)
 	return !!step && (!field || !isRecord(step.transform) || Object.hasOwn(step.transform, field));
 }
 
+// Draft imports can be much larger than compiled workflows. Reserve space
+// for each complete list before building nodes, binding snapshots or edges.
+// Allow a handler per step on top of the engine's 128-step work limit.
+export const visualNodeLimit = 256;
+
 export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = []) {
 	const ports = new Map<string, Fields>(contracts.map(c => [c.name, c.inputs ?? {}]));
 	for (const [key, role] of Object.entries(record(doc.roles))) ports.set(key, record(record(role).inputs));
+	let remaining = visualNodeLimit;
 	const nodes = new Map<string, FlowNode>();
 	const scopes = new Map<string, Scope>();
 	const edges: Edge[] = [];
@@ -103,6 +109,8 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 			event: parent?.kind === "event" ? String(owner.event) : parent?.scope.event,
 			editable: list === undefined || Array.isArray(list),
 		};
+		remaining -= scope.rows.length;
+		if (remaining < 0) return scope;
 		scopes.set(path, scope);
 		const available = inherited.slice();
 		for (const [index, row] of scope.rows.entries()) {
@@ -157,9 +165,10 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 	}
 	const main = visit("steps", []);
 	const watch = visit("watch", []);
+	if (remaining < 0) return undefined;
 	return { inputs: record(doc.inputs), outputs: record(doc.outputs), main, watch, nodes, scopes, edges };
 }
-export type Graph = ReturnType<typeof workflowGraph>;
+export type Graph = NonNullable<ReturnType<typeof workflowGraph>>;
 
 export function visibleScope(graph: Graph, selection: string): Scope {
 	const selected = graph.nodes.get(selection);

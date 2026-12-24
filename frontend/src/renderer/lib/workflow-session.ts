@@ -119,10 +119,10 @@ function restore(s: Session, next: Frame): Session {
 	};
 }
 
-export function transact(s: Session, definition: Definition, merge = false): Session {
+export function transact(s: Session, definition: Definition, merge = false, selectedPath?: string): Session {
 	const doc = projection(definition.document);
 	const lastParsed = doc ? definition : s.lastParsed;
-	const selection = doc ? recoverSelection(s.selection, projection(s.lastParsed?.document), doc, true) : s.selection;
+	const selection = selectedPath ?? (doc ? recoverSelection(s.selection, projection(s.lastParsed?.document), doc, true) : s.selection);
 	return restore({
 		...s, past: merge ? s.past : [...s.past.slice(-49), frame(s)], future: [],
 	}, { definition, selection, lastParsed });
@@ -139,11 +139,13 @@ export function travel(s: Session, redo = false): Session {
 	}, next);
 }
 
-export function editFields(s: Session, next: Fields, merge = false) {
+export type EditTarget = { selection: string; inPlace?: boolean };
+
+export function editFields(s: Session, next: Fields, merge = false, selectedPath?: string) {
 	return transact(s, {
 		...s.definition, ref: typeof next.id === "string" ? next.id : "",
 		source: formatSource(next), document: JSON.stringify(next),
-	}, merge);
+	}, merge, selectedPath);
 }
 
 export function parsed(s: Session, result: Definition): Session {

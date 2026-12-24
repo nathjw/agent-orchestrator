@@ -1,8 +1,8 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
 	addBranch, addRoleBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit,
 } from "../lib/workflow-edits";
-import { label, visibleScope, workflowGraph, type FlowNode, type Scope } from "../lib/workflow-graph";
+import { label, visibleScope, type Graph, type FlowNode, type Scope } from "../lib/workflow-graph";
 import { formatSource } from "../lib/workflow-session";
 import {
 	ArrowLeft, ArrowRight, Box, ChevronRight, Copy, Ellipsis, GitFork, GripVertical, Maximize2, Minus,
@@ -14,7 +14,7 @@ import { stepIcon } from "./WorkflowThumbnail";
 import { useWorkflowViewport, type Viewports } from "./useWorkflowViewport";
 import "./workflow-canvas.css";
 
-type Props = RowsProps & { views: Viewports };
+type Props = RowsProps & { views: Viewports; graph: Graph };
 const laneName = (scope: Scope) => scope.lane === "then" ? "Then" : scope.lane === "else" ? "Else" : "Steps";
 const name = (node: FlowNode) => node.kind === "if" ? "Condition" : node.kind === "human" ? "Decision" : label(node.kind);
 const branchSummary = (scope: Scope) => scope.nodes.length
@@ -45,8 +45,7 @@ function Routes({ scope, selected, stacked }: { scope: Scope; selected: string; 
 }
 
 export function WorkflowCanvas(props: Props) {
-	const { doc, readOnly, selection, select, views, draft } = props;
-	const graph = useMemo(() => workflowGraph(doc, props.catalogue.contracts), [doc, props.catalogue.contracts]);
+	const { doc, readOnly, selection, select, views, draft, graph } = props;
 	const scope = visibleScope(graph, selection);
 	const parent = scope.parent;
 	const selected = graph.nodes.get(selection) ?? parent;
@@ -86,10 +85,12 @@ export function WorkflowCanvas(props: Props) {
 			target()?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 			const pane = inspector.current;
 			if (pane) {
-				const field = pane.querySelector<HTMLElement>('input[aria-label=human]:enabled') ??
-					pane.querySelector<HTMLElement>('input[aria-label=id]:enabled') ??
-					pane.querySelector<HTMLElement>("textarea:enabled, input:enabled");
-				(field ?? pane).focus();
+				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled"))
+					.filter(el => !el.closest("details:not([open]), [hidden], [inert]") && (el.checkVisibility?.() ?? true));
+				const field = fields.find(el => el.getAttribute("aria-label") === "human") ??
+					fields.find(el => el.getAttribute("aria-label") === "id") ?? fields[0];
+				field?.focus();
+				if (document.activeElement !== field) pane.focus();
 			}
 		} else if (pending === "node") target()?.focus();
 		else if (pending === "scope") root.current?.querySelector<HTMLButtonElement>(".wf-origin")?.focus({ preventScroll: true });
@@ -115,7 +116,7 @@ export function WorkflowCanvas(props: Props) {
 		if (!edit || readOnly) return;
 		focus.current = configure ? "inspector" : "node";
 		if (configure) open(true);
-		props.edit(edit.doc, edit.selection);
+		props.edit(edit.doc, { selection: edit.selection });
 	}
 	function actions(node: FlowNode) {
 		const { index, scope } = node;

@@ -1,14 +1,20 @@
 import { expect, it } from "vitest";
 import { addBranch, addRoleBranch, canMove, insertKinds, insertStep, moveNode, removeNode } from "./workflow-edits";
-import { visibleScope, workflowGraph } from "./workflow-graph";
+import { visibleScope, visualNodeLimit, workflowGraph } from "./workflow-graph";
 import { fixtureDefinition, workflowFixtures } from "./workflow-fixtures.test-support";
 import { editFields, openSession, projection, travel, type Fields } from "./workflow-session";
+
+function graphFor(...args: Parameters<typeof workflowGraph>) {
+	const graph = workflowGraph(...args);
+	if (!graph) throw new Error("Expected a visual projection");
+	return graph;
+}
 
 const fixture = (name: string) => projection(fixtureDefinition(name).document)!;
 
 it.each(workflowFixtures)("projects %s without inventing references, ids or steps", name => {
 	const doc = fixture(name);
-	const graph = workflowGraph(doc);
+	const graph = graphFor(doc);
 	expect(graph.main.nodes.map(n => n.value)).toEqual(doc.steps);
 	expect(Array.from(graph.nodes.values()).flatMap(n => n.problems)).toEqual([]);
 	expect(projection(fixtureDefinition(name).document)).toEqual(doc);
@@ -16,7 +22,7 @@ it.each(workflowFixtures)("projects %s without inventing references, ids or step
 
 it("keeps the ordered join and distinguishes bindings from sequence edges", () => {
 	const doc = fixture("testdata/panel");
-	const graph = workflowGraph(doc);
+	const graph = graphFor(doc);
 	const [fork, combine, end] = graph.main.nodes;
 	const branches = fork.children[0].nodes;
 	expect(branches.map(n => n.title)).toEqual(["General", "Intent", "Compliance", "Security"]);
@@ -28,22 +34,22 @@ it("keeps the ordered join and distinguishes bindings from sequence edges", () =
 	expect(graph.edges).toContainEqual({ from: fork.path + ".join", to: combine.path, meaning: "next" });
 	expect(moveNode(doc, branches[0], combine)).toBeUndefined();
 	expect(moveNode(doc, combine, end)).toBeUndefined();
-	expect(workflowGraph(moveNode(doc, combine, fork)!.doc).main.nodes[0].problems[0]).toContain("$reviews");
-	expect(workflowGraph(removeNode(doc, combine)!.doc).main.nodes[1].problems).toEqual(["Unavailable binding $combined"]);
+	expect(graphFor(moveNode(doc, combine, fork)!.doc).main.nodes[0].problems[0]).toContain("$reviews");
+	expect(graphFor(removeNode(doc, combine)!.doc).main.nodes[1].problems).toEqual(["Unavailable binding $combined"]);
 	expect(insertKinds(graph.main, 2)).not.toContain("End");
 	expect(insertKinds(graph.main, 3)).toEqual([]);
 });
 
 it("creates a named group and limits duplicates to eight independent results", () => {
 	let doc: Fields = { steps: [{ id: "reader", transform: {} }] };
-	let graph = workflowGraph(doc);
+	let graph = graphFor(doc);
 	doc = insertStep(doc, graph, graph.main, 1, "Parallel")!.doc;
 	for (let i = 2; i < 8; i++) {
-		graph = workflowGraph(doc);
+		graph = graphFor(doc);
 		const branches = graph.main.nodes[1].children[0];
 		doc = addBranch(doc, graph, branches, branches.nodes[0])!.doc;
 	}
-	graph = workflowGraph(doc);
+	graph = graphFor(doc);
 	const group = graph.main.nodes[1];
 	const scope = group.children[0];
 	expect(group.value.join).toBe("all");
@@ -56,7 +62,7 @@ it("creates a named group and limits duplicates to eight independent results", (
 
 it("keeps anonymous exits, handler-local events and nested repeats in separate scopes", () => {
 	const doc = fixture("implementation");
-	const graph = workflowGraph(doc);
+	const graph = graphFor(doc);
 	const [review, ci] = graph.watch.nodes;
 	const handler = review.children[0];
 	expect(visibleScope(graph, review.path)).toBe(handler);
@@ -67,7 +73,7 @@ it("keeps anonymous exits, handler-local events and nested repeats in separate s
 	]);
 	expect(canMove(handler.nodes[0], ci.children[0].nodes[0])).toBe(false);
 	const changed = insertStep(doc, graph, handler, 0, "Repeat")!;
-	const nested = workflowGraph(changed.doc).nodes.get(changed.selection)!.children[0];
+	const nested = graphFor(changed.doc).nodes.get(changed.selection)!.children[0];
 	expect(nested.event).toBe("ao.reviewBatch");
 	expect(insertKinds(nested, 0)).not.toContain("End");
 	expect(changed.doc.steps).toEqual(doc.steps);
@@ -77,7 +83,7 @@ it("keeps anonymous exits, handler-local events and nested repeats in separate s
 it("prevents closing both exits before another step, including after an anonymous edit and undo", () => {
 	const definition = fixtureDefinition("testdata/specification");
 	const doc = projection(definition.document)!;
-	const graph = workflowGraph(doc);
+	const graph = graphFor(doc);
 	const body = graph.main.nodes[0].children[0];
 	const [approve, reject] = body.nodes.slice(2);
 	expect(insertKinds(approve.children[1], 0)).not.toContain("End");
@@ -89,7 +95,7 @@ it("prevents closing both exits before another step, including after an anonymou
 	expect(travel(after).selection).toBe(reject.path);
 	expect(travel(travel(after), true).selection).toBe(move.selection);
 	const edit = insertStep(doc, graph, reject.children[1], 0, "End")!;
-	const next = workflowGraph(edit.doc);
+	const next = graphFor(edit.doc);
 	expect(visibleScope(next, edit.selection).lane).toBe("else");
 	expect(next.nodes.get(reject.path)?.terminal).toBe(true);
 	expect(next.nodes.get(approve.path)?.children[0].nodes[0].value).toEqual({ end: { spec: "$draft", approval: "$decision" } });
@@ -100,7 +106,7 @@ it("surfaces missing inputs without confusing literal strings, prompts and scope
 		{ id: "read", agent: "reader", prompt: "$example", with: { brief: "$in.prompt", escaped: "$$quoted" } },
 		{ id: "nested", parallel: [{ id: "left", transform: { title: "$read" } }, { id: "right", transform: { title: "$left" } }], join: "all" },
 	] };
-	const graph = workflowGraph(doc);
+	const graph = graphFor(doc);
 	expect(graph.main.nodes[0].problems).toEqual(["Unavailable binding $in.prompt"]);
 	const [left, right] = graph.main.nodes[1].children[0].nodes;
 	expect(left.problems).toEqual([]);
@@ -114,12 +120,12 @@ it("adds a compatible local reviewer with declared inputs and never rewrites the
 		other: { inputs: { missing: "Artifact" }, returns: "ReviewResult" },
 		reader: { inputs: {}, returns: "Artifact" },
 	};
-	const graph = workflowGraph(doc);
+	const graph = graphFor(doc);
 	const group = graph.main.nodes[0].children[0];
 	expect(addRoleBranch(doc, graph, group, "reader")).toBeUndefined();
 	expect(addRoleBranch(doc, graph, group, "other")).toBeUndefined();
 	const edit = addRoleBranch(doc, graph, group, "reviewer")!;
-	const next = workflowGraph(edit.doc);
+	const next = graphFor(edit.doc);
 	expect(next.nodes.get(edit.selection)?.value).toMatchObject({
 		agent: "reviewer", session: "fresh", returns: "ReviewResult", with: { pr: "$in.pr" },
 	});
@@ -131,10 +137,18 @@ it("opens nested parallel groups and checks missing contract inputs", () => {
 	const doc: Fields = {
 		steps: [{ id: "a", parallel: [{ id: "b", parallel: [{ id: "r", agent: "reader", with: {} }], join: "all" }], join: "all" }],
 	};
-	const graph = workflowGraph(doc, [{ kind: "agent", name: "reader", inputs: { file: "Artifact", hint: "Text?" }, result: "Text" }]);
+	const graph = graphFor(doc, [{ kind: "agent", name: "reader", inputs: { file: "Artifact", hint: "Text?" }, result: "Text" }]);
 	const inner = graph.main.nodes[0].children[0].nodes[0].children[0];
 	expect(visibleScope(graph, inner.path)).toBe(inner);
 	expect(visibleScope(graph, inner.nodes[0].path)).toBe(inner);
 	expect(inner.nodes[0].problems).toEqual(["Missing file · Artifact"]);
 	expect(removeNode(doc, inner.nodes[0])).toBeUndefined();
+});
+
+it("bounds the total visual projection across branches, exits and handlers", () => {
+	const steps = Array.from({ length: visualNodeLimit - 2 }, () => ({ id: "x" }));
+	const watch = [{ event: "ao.reviewBatch", steps: [{ action: "ao.requestNativeReview" }] }];
+	expect(workflowGraph({ steps, watch })).toBeDefined();
+	expect(workflowGraph({ steps: [...steps, { if: true, then: [{ parallel: [{ id: "x" }] }] }], watch })).toBeUndefined();
+	expect(workflowGraph({ steps: [], watch: [{ event: "ao.reviewBatch", steps: [...steps, ...steps] }] })).toBeUndefined();
 });

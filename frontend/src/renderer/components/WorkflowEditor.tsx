@@ -1,5 +1,6 @@
 import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
+import { visualNodeLimit, workflowGraph } from "../lib/workflow-graph";
 import { formatSource, projection } from "../lib/workflow-session";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./ui/dialog";
@@ -15,6 +16,8 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const { session, readOnly, writing, reading, preview, failure, conflict } = editor;
 	const { definition: draft, yaml, lastParsed } = session;
 	const doc = useMemo(() => projection(draft.document), [draft.document]);
+	const graph = useMemo(() => doc && workflowGraph(doc, props.catalogue.contracts), [doc, props.catalogue.contracts]);
+	const oversized = !!doc && !graph;
 	const views = useMemo<Viewports>(() => new Map(), [session.localId]);
 	const [rows, setRows] = useState(false);
 	const publishing = writing === "publish";
@@ -32,7 +35,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 		readOnly ? session.example ? "Example · Read-only" : "Published · Read-only" :
 		editor.unsaved ? "Unsaved" : "Draft saved";
 	const canPublish = preview && !preview.issues?.length && !writing && !conflict;
-	const view = yaml || !doc;
+	const view = yaml || !doc || !graph;
 
 	return (
 		<section aria-label="Workflow editor" className="@container flex min-h-0 min-w-0 flex-1 flex-col text-sm [overflow-wrap:anywhere]"
@@ -78,9 +81,9 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 				</div>
 				<div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 @max-2xl:py-1">
 					<div className="flex items-center rounded-lg bg-muted p-0.5">
-						<Button size="sm" variant="quiet" aria-pressed={!view && !rows} disabled={!!writing}
+						<Button size="sm" variant="quiet" aria-pressed={!view && !rows} disabled={!!writing || oversized}
 							onClick={() => { setRows(false); editor.mode(false); }}><Workflow />Canvas</Button>
-						<Button size="sm" variant="quiet" aria-pressed={!view && rows} disabled={!!writing}
+						<Button size="sm" variant="quiet" aria-pressed={!view && rows} disabled={!!writing || oversized}
 							onClick={() => { setRows(true); editor.mode(false); }}>Rows</Button>
 						<Button size="sm" variant="quiet" aria-pressed={view} disabled={!!writing}
 							onClick={() => editor.mode(true)}><Code2 />YAML</Button>
@@ -99,6 +102,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						</Button>
 					</div>
 				</div>
+				{oversized && <p className="px-3 pb-2">This draft exceeds the visual editor limit of {visualNodeLimit} steps and handlers. Edit it in YAML.</p>}
 				{reading === "parse" && <p className="px-3 pb-2">Parsing YAML…</p>}
 				{conflict && (
 					<div className="flex shrink-0 flex-wrap items-center gap-2 bg-muted px-3 py-2">
@@ -119,7 +123,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					<WorkflowCanvas key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
 						draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}
 						edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection}
-						views={views} />
+						views={views} graph={graph} />
 				) : (
 					<div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
 						<div className="mx-auto max-w-5xl space-y-3">

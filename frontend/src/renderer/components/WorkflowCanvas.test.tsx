@@ -5,6 +5,7 @@ import { load } from "js-yaml";
 import { afterEach, expect, it, vi } from "vitest";
 import { fixtureDefinition } from "../lib/workflow-fixtures.test-support";
 import { WorkflowEditor } from "./WorkflowEditor";
+import { WorkflowThumbnail } from "./WorkflowThumbnail";
 
 const host = vi.hoisted(() => ({ POST: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
@@ -128,4 +129,61 @@ it("returns keyboard focus from the inspector and keeps zoom through YAML", asyn
 	expect(button("Reset zoom")).toHaveTextContent("110%");
 	expect(button("Security")).toHaveAttribute("aria-pressed", "true");
 	expect(button("Undo")).toBeDisabled();
+});
+
+it("keeps the second identical anonymous action selected and groups typing into one undo", async () => {
+	const user = open("testdata/panel");
+	await user.click(button("Insert after Combined"));
+	await user.click(await item("Action"));
+	await user.click(button("Insert after Choose action"));
+	await user.click(await item("Action"));
+	const action = screen.getByLabelText("action");
+	await waitFor(() => expect(action).toHaveFocus());
+	await user.keyboard("ao.present");
+	expect(action).toHaveFocus();
+	expect(action).toHaveValue("ao.present");
+	expect(button("Present")).toHaveAttribute("data-node", "$.steps.3");
+	await user.click(button("Undo"));
+	expect(screen.getByLabelText("action")).toHaveValue("");
+	expect(screen.getAllByRole("button", { name: "Choose action" })[1]).toHaveAttribute("aria-pressed", "true");
+	await user.click(button("Redo"));
+	expect(screen.getByLabelText("action")).toHaveValue("ao.present");
+});
+
+it("focuses visible settings ahead of fields in collapsed event handlers", async () => {
+	const user = open("implementation");
+	await user.click(button("Close inspector"));
+	button("Workflow settings").focus();
+	await user.keyboard("{Enter}");
+	const pane = screen.getByRole("complementary", { name: "Step inspector" });
+	expect(pane.querySelector('details:not([open]) input[aria-label="id"]')).not.toBeNull();
+	expect(pane.querySelector("details[open] input")).toHaveFocus();
+});
+
+it("keeps a 20,000-step uncompiled draft accessible in YAML in both the gallery and editor", async () => {
+	const largeSource = "id: team.large@1\nsteps:\n" + "- id: x\n".repeat(20_000);
+	const definition = { ref: "team.large@1", source: largeSource, document: JSON.stringify(load(largeSource)), published: false, revision: 1 };
+	render(<QueryClientProvider client={new QueryClient()}>
+		<WorkflowThumbnail definition={definition} />
+		<WorkflowEditor hostId="fake" projectId="isolated" document={{ definition }}
+			catalogue={{ definitions: [definition], examples: [], presets: [], contracts: [], replacement: "{}" }} />
+	</QueryClientProvider>);
+	expect(screen.getByText("Open YAML to inspect this draft")).toBeVisible();
+	expect(screen.getByText(/exceeds the visual editor limit/)).toBeVisible();
+	expect(button("Canvas")).toBeDisabled();
+	expect(button("Rows")).toBeDisabled();
+	expect(source()).toBe(largeSource);
+	const yaml = screen.getByLabelText("Workflow YAML");
+	fireEvent.change(yaml, { target: { value: "id: team.large@1\nsteps: []\n" } });
+	expect(button("Canvas")).toBeEnabled();
+	await userEvent.setup().click(button("Undo"));
+	expect(source()).toBe(largeSource);
+});
+
+it("focuses the inspector itself when read-only settings offer no editable field", async () => {
+	const user = open("implementation", true);
+	await user.click(button("Close inspector"));
+	button("Workflow settings").focus();
+	await user.keyboard("{Enter}");
+	expect(screen.getByRole("complementary", { name: "Step inspector" })).toHaveFocus();
 });

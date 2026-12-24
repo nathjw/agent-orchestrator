@@ -24,6 +24,7 @@ function summary(definition: Definition) {
 	const doc = projection(definition.document ?? definition.source);
 	if (!doc || !Array.isArray(doc.steps)) return;
 	const graph = workflowGraph(doc);
+	if (!graph) return;
 	const sequence = graph.main.nodes;
 	const split = sequence.findIndex(step => step.kind === "parallel");
 	const branches = sequence[split]?.children[0]?.nodes ?? [];

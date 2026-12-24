@@ -36,7 +36,7 @@ Select a card to inspect its inputs and result. Use **+** on a connection to ins
 
 Use **Add branch** to start from a branch or a compatible local role. Drag the handle onto a sibling, or use **Move earlier** and **Move later** in the card menu. The join collects all results in the order shown. Duplicating a branch keeps its agent role. Automatic review needs a distinct role per reviewer and a matching caller roster. Check the [reviewer example](workflow-roles.md#add-a-performance-reviewer) before publishing.
 
-Drag the background to pan. Use the zoom controls or hold Ctrl or Command while scrolling. Escape closes the inspector. **Undo** and **Redo** share history with YAML. If a move or removal leaves a missing binding, use the warning to inspect it or undo the edit. Validate on the host to check the full contract.
+Drag the background to pan. Use the zoom controls or hold Ctrl or Command while scrolling. Escape closes the inspector. **Undo** and **Redo** share history with YAML. If a move or removal leaves a missing binding, use the warning to inspect it or undo the edit. Validate on the host to check the full contract. Drafts with more than 256 steps and handlers combined open in **YAML**. Reduce the draft to return to the visual editor.
 
 #### Build Design first with a review panel
 
