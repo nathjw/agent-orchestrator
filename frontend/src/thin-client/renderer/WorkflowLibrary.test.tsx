@@ -88,7 +88,7 @@ it("keeps invalid YAML by host, project and draft and restores a valid recent pr
 	expect(api.post).not.toHaveBeenCalled();
 });
 
-it("groups numeric revisions, opens immutable sources and never overwrites a later edit on save", async () => {
+it("groups numeric revisions, opens immutable sources and keeps a renamed copy", async () => {
 	api.get.mockResolvedValue({ data: catalogue });
 	const { user } = setup();
 	await screen.findByText("Planning");
@@ -104,18 +104,62 @@ it("groups numeric revisions, opens immutable sources and never overwrites a lat
 	await user.click(button(/View template/));
 	await user.click(button("Make a copy"));
 	expect(screen.getByLabelText("Revision")).toHaveValue("team.panel@1");
-	const pending = Promise.withResolvers<unknown>();
-	api.post.mockReturnValueOnce(pending.promise);
-	await user.click(button("Save draft"));
-	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("review");
 	await user.click(button("Back to workflows"));
 	await user.click(button("Drafts"));
 	await user.click(button(/Unsaved/));
 	fireEvent.change(screen.getByLabelText("Revision"), { target: { value: "team.renamed@1" } });
-	await act(async () => pending.resolve({ data: { definition: definition("team.panel@1", false) } }));
 	await user.click(button("Back to workflows"));
 	expect(button(/Unsaved/)).toHaveTextContent("team.renamed@1");
-	expect(api.post).toHaveBeenCalledTimes(1);
+	expect(api.post).not.toHaveBeenCalled();
+});
+
+it("prevents reopening a pending write and uses the returned revision for the next save", async () => {
+	api.get.mockResolvedValue({ data: catalogue });
+	const { user, show } = setup();
+	const pending = Promise.withResolvers<unknown>();
+	api.post.mockReturnValueOnce(pending.promise);
+	await user.click(await screen.findByRole("button", { name: /Broken/ }));
+	const edit = (value: string) => fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value } });
+	edit("steps: [first]");
+	await user.click(button("Save draft"));
+	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("review");
+	expect(api.post.mock.calls[0][1].body.definition.revision).toBe(1);
+	await user.click(button("Back to workflows"));
+	expect(button(/Broken/)).toBeDisabled();
+	expect(button(/Planning/)).toBeEnabled();
+	show("b");
+	expect(await screen.findByRole("button", { name: /Broken/ })).toBeEnabled();
+	show("a");
+	expect(await screen.findByRole("button", { name: /Broken/ })).toBeDisabled();
+	const saved = { ...definition("team.broken@1", false), revision: 2, source: "steps: [first]" };
+	api.get.mockResolvedValue({ data: { ...catalogue, definitions: [saved] } });
+	await act(async () => pending.resolve({ data: { definition: saved } }));
+	await waitFor(() => expect(button(/Broken/)).toBeEnabled());
+	await user.click(button(/Broken/));
+	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(saved.source);
+	edit("steps: [second]");
+	api.post.mockResolvedValueOnce({ data: { definition: { ...saved, revision: 3, source: "steps: [second]" } } });
+	await user.click(button("Save draft"));
+	await screen.findByText("Draft saved");
+	expect(api.post.mock.calls[1][1].body.definition).toMatchObject({ ref: saved.ref, revision: 2, source: "steps: [second]" });
+});
+
+it("offers a newer host draft after a conflict and preserves the stale local edit separately", async () => {
+	api.get.mockResolvedValue({ data: catalogue });
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: /Broken/ }));
+	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [local]" } });
+	const newer = { ...definition("team.broken@1", false), revision: 2, source: "steps: [remote]" };
+	api.get.mockResolvedValue({ data: { ...catalogue, definitions: [newer] } });
+	api.post.mockRejectedValueOnce(new Error("Revision changed"));
+	await user.click(button("Save draft"));
+	await screen.findByText("Revision changed");
+	await user.click(button("Back to workflows"));
+	await user.click(button(/Broken.*Host draft/));
+	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(newer.source);
+	await user.click(button("Back to workflows"));
+	await user.click(button(/Broken.*Unsaved/));
+	expect(screen.getByLabelText("Workflow YAML")).toHaveValue("steps: [local]");
 });
 
 it("does not query absent projects and offers a blank workflow for an empty catalogue", async () => {

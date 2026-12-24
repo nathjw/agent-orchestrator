@@ -3,7 +3,7 @@ import { isLaunchableAgent } from "../lib/agent-select-options";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -18,6 +18,7 @@ type Schema = components["schemas"];
 type Fields = { [key: string]: Value };
 type Value = string | number | boolean | Fields | Value[];
 type Options = {
+	readOnly: boolean;
 	hostId: string;
 	path: string;
 	problem?: string;
@@ -285,6 +286,7 @@ function Field({
 				{agentRole && (
 					<WorkflowAgentFields
 						hostId={options.hostId}
+						readOnly={options.readOnly}
 						name={name}
 						harness={String(value.harness ?? "")}
 						model={String(value.model ?? "default")}
@@ -562,12 +564,6 @@ export function WorkflowEditor({
 	const [doc, setDoc] = useState(() => parse(initial.document ?? initial.source));
 	const [preview, setPreview] = useState<Schema["WorkflowPreview"]>();
 	const [message, setMessage] = useState("");
-	const [busy, setBusy] = useState(false);
-	useLayoutEffect(() => {
-		if (busy) return;
-		if (message) result.current?.focus();
-		else if (preview) validation.current?.focus();
-	}, [busy, message, preview]);
 	const [roleName, setRoleName] = useState("");
 	const [panel, setPanel] = useState(() => String(panelCall(parse(catalogue.replacement))?.call ?? ""));
 	const [yaml, setYaml] = useState(() => opened.yaml || !doc);
@@ -613,9 +609,14 @@ export function WorkflowEditor({
 		}
 	}
 	if (doc) collect(doc);
-	const submit = async (operation: "validate" | "draft" | "publish" | "parse") => {
-		setBusy(true);
-		try {
+	const presets = new Map(catalogue.presets.filter((p) => activeRoles.has(p.role)).map((p) => [p.role, p]));
+	for (const saved of draft.presets ?? []) presets.set(saved.role, saved);
+	// The gallery observes pending writes even if Back unmounts this editor.
+	const { mutate: submit, isPending: busy } = useMutation({
+		mutationKey: [...draftsKey, draft.ref],
+		networkMode: "always",
+		retry: false,
+		mutationFn: async (operation: "validate" | "draft" | "publish" | "parse") => {
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/projects/{projectId}/workflows",
 				{
@@ -642,19 +643,26 @@ export function WorkflowEditor({
 				setDraft(saved);
 				setPreview(undefined);
 				setMessage(operation === "draft" ? "Draft saved" : "Published. Select the revision to use it.");
-				await cache.invalidateQueries({ queryKey: ["workflow-catalogue", hostId, projectId] });
 			} else if (mounted.current) {
 				if (!readOnly) update(saved, savedDoc, false);
 				setYaml(false);
 				if (operation === "validate") setPreview(data);
 			}
-		} catch (e) {
-			setMessage(e instanceof Error ? e.message : String(e));
-		} finally {
-			setBusy(false);
-		}
-	};
+		},
+		onError: (error) => setMessage(error.message),
+		onSettled: async (_, _error, operation) => {
+			// Refresh after conflicts too, so a newer host revision can be reopened.
+			if (operation === "draft" || operation === "publish")
+				await cache.invalidateQueries({ queryKey: ["workflow-catalogue", hostId, projectId] });
+		},
+	});
+	useLayoutEffect(() => {
+		if (busy) return;
+		if (message) result.current?.focus();
+		else if (preview) validation.current?.focus();
+	}, [busy, message, preview]);
 	const options: Options = {
+		readOnly,
 		hostId,
 		path: "$",
 		problem: message.match(/\$[.\w-]+/)?.[0],
@@ -870,17 +878,13 @@ export function WorkflowEditor({
 								))}
 								<details>
 									<summary>Task agent presets</summary>
-									{catalogue.presets
-										.filter(
-											(p) => activeRoles.has(p.role) || draft.presets?.some((saved) => p.role === saved.role),
-										)
-										.map((p) => {
-											const role = draft.presets?.find((r) => r.role === p.role) ?? p;
+									{Array.from(presets.entries())
+										.map(([name, role]) => {
 											return (
-												<details className="p-2" key={p.role}>
+												<details className="p-2" key={name}>
 													<summary>
-														{p.role} · {role.model}
-														{preview?.issues?.some((issue) => issue.startsWith(p.role + ".")) &&
+														{name} · {role.model}
+														{preview?.issues?.some((issue) => issue.startsWith(name + ".")) &&
 															" · unavailable"}
 													</summary>
 													<button
@@ -888,7 +892,7 @@ export function WorkflowEditor({
 														className={button}
 														onClick={() =>
 															update(
-																{ ...draft, presets: draft.presets?.filter((r) => r.role !== p.role) },
+																{ ...draft, presets: draft.presets?.filter((r) => r.role !== name) },
 																doc,
 															)
 														}
@@ -897,7 +901,8 @@ export function WorkflowEditor({
 													</button>
 													<WorkflowAgentFields
 														hostId={hostId}
-														name={role.role}
+														readOnly={readOnly}
+														name={name}
 														harness={role.harness}
 														model={role.model}
 														effort={role.effort}
@@ -906,7 +911,7 @@ export function WorkflowEditor({
 																{
 																	...draft,
 																	presets: [
-																		...(draft.presets?.filter((r) => r.role !== p.role) ?? []),
+																		...(draft.presets?.filter((r) => r.role !== name) ?? []),
 																		{ ...role, ...cfg },
 																	],
 																},
@@ -925,7 +930,7 @@ export function WorkflowEditor({
 																		{
 																			...draft,
 																			presets: [
-																				...(draft.presets?.filter((r) => r.role !== p.role) ?? []),
+																				...(draft.presets?.filter((r) => r.role !== name) ?? []),
 																				{ ...role, [k]: e.target.value },
 																			],
 																		},
@@ -1029,14 +1034,15 @@ export function WorkflowEditor({
 
 type AgentChoice = { harness: string; model: string; effort: string };
 function WorkflowAgentFields({
+	readOnly,
 	hostId,
 	name,
 	harness,
 	model,
 	effort,
 	onChange,
-}: AgentChoice & { hostId: string; name: string; onChange: (value: AgentChoice) => void }) {
-	const agents = useAgentReadinessQuery(true, hostId);
+}: AgentChoice & { readOnly: boolean; hostId: string; name: string; onChange: (value: AgentChoice) => void }) {
+	const agents = useAgentReadinessQuery(!readOnly, hostId);
 	const id = useId();
 	// The task picker reports model and effort synchronously in one event.
 	// Compose both edits before React renders the updated document.
@@ -1044,6 +1050,15 @@ function WorkflowAgentFields({
 	useLayoutEffect(() => {
 		choice.current = { harness, model, effort };
 	}, [harness, model, effort]);
+	if (readOnly) {
+		return (
+			<div className="flex flex-wrap gap-x-4 gap-y-1 py-1">
+				<span>Harness · {harness || "default"}</span>
+				<span>Model · {model || "default"}</span>
+				<span>Effort · {effort || "default"}</span>
+			</div>
+		);
+	}
 	function updateChoice(patch: Partial<AgentChoice>) {
 		choice.current = { ...choice.current, ...patch };
 		onChange(choice.current);

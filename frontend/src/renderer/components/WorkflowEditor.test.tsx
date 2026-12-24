@@ -281,3 +281,25 @@ it.each(["preset", "inline"])("saves the chosen model and its effort for the %s 
 	const role = kind === "preset" ? saved.presets[0] : JSON.parse(saved.source).roles.writer;
 	expect(role).toMatchObject({ model: "replacement", effort: "high" });
 });
+
+it.each(["changed", "removed"])("shows saved published settings when a preset has %s", (state) => {
+	const preset = { role: "writer", harness: "codex", model: "review-model", effort: "high", instructions: "Write" };
+	const definition = {
+		ref: "team.writing@1", source: '{"steps":[{"agent":"writer"}]}', revision: 1, published: true, presets: [preset],
+	};
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<WorkflowEditor document={{ definition }} hostId="h" projectId="p" catalogue={{
+				definitions: [definition], contracts: [], examples: [], replacement: "{}",
+				presets: state === "removed" ? [] : [{ ...preset, harness: "other", model: "default", effort: "low" }],
+			}} />
+		</QueryClientProvider>,
+	);
+	fireEvent.click(screen.getByText("Task agent presets"));
+	fireEvent.click(screen.getByText("writer · review-model"));
+	expect(screen.getByText("Harness · codex")).toBeVisible();
+	expect(screen.getByText("Model · review-model")).toBeVisible();
+	expect(screen.getByText("Effort · high")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Model" })).toBeNull();
+	expect(host.POST).not.toHaveBeenCalled();
+});

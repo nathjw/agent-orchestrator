@@ -1,4 +1,4 @@
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Folder, Lock, Plus, Search, Workflow } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
@@ -53,7 +53,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	useBackNavigation(!!editor, closeEditor, 81);
 	useLayoutEffect(() => {
 		if (origin.current) {
-			const target = !editor && origin.current.isConnected ? origin.current : back.current;
+			const target = !editor && origin.current.isConnected && !origin.current.matches(":disabled") ? origin.current : back.current;
 			target?.focus({ preventScroll: true });
 			target?.scrollIntoView?.({ block: "nearest" });
 			return;
@@ -135,8 +135,9 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[]) {
 	for (const doc of local) cards.push({ doc, kind: "Unsaved" });
 	for (const definition of catalogue.definitions) {
 		if (!definition.published) {
-			if (!local.some((doc) => doc.base === definition.ref && doc.definition.ref === definition.ref))
-				cards.push({ doc: { definition }, kind: "Draft" });
+			const edits = local.filter((doc) => doc.base === definition.ref && doc.definition.ref === definition.ref);
+			if (!edits.some((doc) => doc.definition.revision === definition.revision))
+				cards.push({ doc: { definition }, kind: edits.length ? "Host draft" : "Draft" });
 			continue;
 		}
 		const name = definition.ref.split("@")[0];
@@ -160,6 +161,13 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 }) {
 	const cache = useQueryClient();
 	const key = draftKey(hostId, projectId);
+	const pending = useMutationState({
+		filters: {
+			mutationKey: key, status: "pending",
+			predicate: ({ state }) => state.variables === "draft" || state.variables === "publish",
+		},
+		select: (mutation) => mutation.options.mutationKey?.at(-1),
+	});
 	const { data: local = [] } = useQuery<WorkflowDocument[]>({
 		queryKey: key, queryFn: skipToken, gcTime: Infinity,
 	});
@@ -214,11 +222,12 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 				{cards.map(({ doc, kind, older }) => {
 					const d = doc.definition;
 					const draft = !doc.example && !d.published;
-					const usage = draft ? "Resume draft" : doc.example ? "View template" : !d.taskType ? "Callable only" :
+					const saving = draft && pending.includes(d.ref);
+					const usage = saving ? "Saving…" : draft ? "Resume draft" : doc.example ? "View template" : !d.taskType ? "Callable only" :
 						d.taskType === "planning" ? "Planning task" : d.taskType === "implementation" ? "Implementation task" : d.taskType;
 					return (
 						<article key={doc.localId ?? kind + d.ref} className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-sm hover:border-muted-foreground">
-							<Pressable className="block w-full rounded-xl" onClick={(event) => open(doc, event.currentTarget)}>
+							<Pressable disabled={saving} className="block w-full rounded-xl disabled:cursor-wait" onClick={(event) => open(doc, event.currentTarget)}>
 								<WorkflowThumbnail definition={d} />
 								<span className="flex items-start justify-between gap-2 px-4 pt-1.5">
 									<span className="min-w-0 truncate text-base font-semibold" title={workflowName(d.ref)}>{workflowName(d.ref)}</span>
