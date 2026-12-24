@@ -33,6 +33,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 	const gesture = useRef<Gesture | null>(null);
 	const [drag, setDrag] = useState<{ source?: string; target?: string }>();
 	const [width, setWidth] = useState(0);
+	const [height, setHeight] = useState(0);
 	const [zoom, setZoom] = useState(views.positions.get(path)?.zoom ?? 1);
 	const position = useRef<Position>({ x: 0, y: 0, zoom: 1 });
 
@@ -55,9 +56,10 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		views.positions.set(path, current);
 	}
 	function reveal(target: HTMLElement | null) {
-		// A mode change can commit the saved zoom and measured width on
+		// A mode change can commit the saved zoom and measured size on
 		// the next render. Reveal only against that destination layout.
-		if (!target || !width || width !== viewport.current?.clientWidth || zoom !== position.current.zoom) return false;
+		if (!target || !width || width !== viewport.current?.clientWidth ||
+			height !== viewport.current.clientHeight || zoom !== position.current.zoom) return false;
 		target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 		// ResizeObserver can restore before the browser dispatches scroll.
 		remember();
@@ -92,6 +94,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		const el = viewport.current!;
 		function resize() {
 			setWidth(el.clientWidth);
+			setHeight(el.clientHeight);
 			restore();
 		}
 		resize();
@@ -164,7 +167,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		if (target && canMove(g.source, target)) move(g.source, target);
 	}
 	return {
-		drawing, zoom, width, reveal, scale, fit, drag, cancel,
+		drawing, zoom, width, height, reveal, scale, fit, drag, cancel,
 		viewportProps: {
 			ref: viewport, onScroll: remember, onPointerDown: down, onPointerMove: motion,
 			onPointerUp: up, onLostPointerCapture: cancel, onPointerCancel: cancel,

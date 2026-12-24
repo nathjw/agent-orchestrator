@@ -206,10 +206,10 @@ export function TaskWorkflowFields({
 						<button type="button" className="underline" disabled={check.isFetching} onClick={() => void check.refetch()}>Retry preview</button>
 					</p>}
 					{preview?.issues?.map(problem => {
-						const member = /^reviewers(?:\[(\d+)\])?: (.*)$/.exec(problem);
+						const member = /^reviewers\[(\d+)\]: (.*)$/.exec(problem);
 						return <p key={problem} className="w-full text-error [overflow-wrap:anywhere]" role="alert">
 							{member ? <>
-								{!member[1] ? "Reviewers" : member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1]} · {member[2]}.{" "}
+								{member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1]} · {member[2]}.{" "}
 								{review?.reviewers ? "Check Review & merge." : "Check the project’s reviewer settings."}
 							</> : problem}
 						</p>;

@@ -27,7 +27,7 @@ case "${1:-controlled}" in
   renderer)
     npm --prefix frontend test -- \
       src/renderer/components/{TaskComposer,TaskWorkflowFields,WorkflowEditor,WorkflowCanvas,WorkflowComposition,WorkflowFocus,WorkflowAgentInspector,WorkflowRun}.test.tsx \
-      src/thin-client/renderer/{WorkflowLibrary.test.tsx,ShellBackNavigation.test.tsx,WorkItemSettingsFields.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
+      src/thin-client/renderer/{WorkflowLibrary.test.tsx,BackNavigation.test.tsx,ShellBackNavigation.test.tsx,WorkItemSettingsFields.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
     ;;
   desktop)
     npm --prefix frontend run thin:package

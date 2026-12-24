@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { load } from "js-yaml";
 import { afterEach, expect, it, vi } from "vitest";
@@ -277,4 +277,38 @@ it("edits nested and projected validation sources within the compiler's projecti
 	expect(field("Bind Batch rule 1")).toHaveValue("$value.items[].info.verified");
 	await user.selectOptions(field("Bind Batch rule 1"), "$value.items[].approved");
 	expect(field("Bind Batch rule 1")).toHaveAttribute("aria-invalid", "false");
+});
+
+it("reveals the selected reviewer when a bottom preview reduces only canvas height", async () => {
+	let height = 560;
+	let resize: () => void = () => {};
+	vi.stubGlobal("ResizeObserver", class {
+		constructor(private notify: () => void) {}
+		observe(element: Element) {
+			if (element.matches(".wf-viewport")) resize = this.notify;
+			if (element.matches(".wf-canvas")) this.notify();
+		}
+		disconnect() {}
+	});
+	const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(440);
+	const measured = vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => height);
+	try {
+		const { user } = open(panel);
+		const security = button("Security");
+		await user.click(security);
+		await user.click(button("Close inspector"));
+		const reveal = vi.spyOn(security, "scrollIntoView");
+		host.POST.mockResolvedValue({ data: { definition: panel, width: 4, maxTurns: 4 } });
+		await user.click(button("Validate and preview"));
+		await screen.findByText("Validation passed");
+		height = 300;
+		act(resize);
+		expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+		act(resize);
+		expect(reveal).toHaveBeenCalledTimes(1);
+	} finally {
+		width.mockRestore();
+		measured.mockRestore();
+		vi.unstubAllGlobals();
+	}
 });
