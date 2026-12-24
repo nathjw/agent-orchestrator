@@ -39,7 +39,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
-import { providerQualifiedChoice } from "../../lib/model-labels";
+import { distinctRouteLabels, modelIdLabel, providerQualifiedChoice } from "../../lib/model-labels";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -188,13 +188,13 @@ export function TurnSettingsBar({
 	/** Inline controls on the right model row, before the mode/approval picker — queue vs steer. */
 	children?: ReactNode;
 }) {
-	const displayModels = useMemo(
-		() => models.map((model) => ({
+	const displayModels = useMemo(() => {
+		const labels = distinctRouteLabels(models.map(({ id, displayName }) => ({ id, label: displayName })));
+		return models.map((model) => ({
 			...model,
-			displayName: agentModelDisplayLabel(harness, model.displayName),
-		})),
-		[harness, models],
-	);
+			displayName: labels.get(model.id) ?? agentModelDisplayLabel(harness, model.displayName),
+		}));
+	}, [harness, models]);
 	const claudeLabels = useMemo(() => (harness === "claude-code" ? claudeChoiceLabels(displayModels) : undefined), [harness, displayModels]);
 	const displayConfigOptions = useMemo(
 		() => (configOptions ?? []).map((option) => isModelOption(option) ? {
@@ -215,11 +215,12 @@ export function TurnSettingsBar({
 	// A catalog miss must not relabel an explicit choice or borrow another model's
 	// effort settings. Custom or newly available models may not be listed yet.
 	const chosenLabel =
-		selected?.displayName ?? settings.model ?? fallback?.displayName ?? unsetModelLabel ?? "Choose a model";
+		selected?.displayName ?? (settings.model && modelIdLabel(settings.model)) ?? fallback?.displayName ?? unsetModelLabel ?? "Choose a model";
 	const rerouted = reroute
-		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
+		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? modelIdLabel(reroute.toModel)
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
+	const requestedLabel = reroute?.fromModel ? modelIdLabel(reroute.fromModel) : chosenLabel;
 	const availableEfforts = (selected ?? fallback)?.efforts ?? [];
 	const efforts = availableEfforts.filter((effort) => effort.toLowerCase() !== "default");
 	const selectedEffort =
@@ -234,9 +235,9 @@ export function TurnSettingsBar({
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : APPROVAL_ORDER;
 	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
 	const approvalUnavailable = (mode: ApprovalMode) =>
-		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
+		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${modelIdLabel(approvalModeLimits.model)}` : undefined;
 	const approvalNote = approvalModeLimits?.requested
-		? `${approvalCopy[approvalModeLimits.requested].label} isn't available for ${approvalModeLimits.model}; using ${approvalLabel}.`
+		? `${approvalCopy[approvalModeLimits.requested].label} isn't available for ${modelIdLabel(approvalModeLimits.model)}; using ${approvalLabel}.`
 		: undefined;
 	// Every row of the approval menu reports its pick as one: a Cloud chat keeps
 	// its approval mode unless the change says it came from this menu.
@@ -486,7 +487,7 @@ export function TurnSettingsBar({
 								loading={configPending && !nativeModelMenu}
 								loadingModels={modelsLoading}
 								savedModel={settings.model || lastModel}
-								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
+								title={reroute ? `The provider answered with ${rerouted} instead of ${requestedLabel}` : undefined}
 								extras={pickerExtras}
 								onCloseAutoFocus={restoreComposerFocus}
 							/>
@@ -505,7 +506,7 @@ export function TurnSettingsBar({
 							availability={(selected ?? fallback)?.efforts === undefined ? "unknown" : efforts.length ? "supported" : "unsupported"}
 							reroute={reroute}
 							rerouted={rerouted}
-							chosenLabel={chosenLabel}
+							requestedLabel={requestedLabel}
 							executionMode={inlineExecutionMode}
 							planReturn={planReturn}
 							toggles={grouped.toggles}
@@ -669,11 +670,14 @@ export function TurnSettingsBar({
 }
 
 function dedupeChoicesByName<T extends { value: string; name: string; group?: string; unavailableReason?: string }>(choices: T[], current: string | undefined): (T & { aliases?: string[] })[] {
+	const labels = distinctRouteLabels(choices.map(({ value, name }) => ({ id: value, label: name })));
 	return choices.flatMap((choice) => {
+		const name = labels.get(choice.value);
+		if (name) return [{ ...choice, name }];
 		// One model from two providers (Pi's openai and openai-codex) stays two rows.
 		// So do an alias the CLI can run and a concrete id it is too old for: folding
 		// them would leave only one row, enabled or disabled for both.
-		const twins = choices.filter((other) => other.name === choice.name && other.group === choice.group
+		const twins = choices.filter((other) => other.name === choice.name && !labels.has(other.value) && other.group === choice.group
 			&& Boolean(other.unavailableReason) === Boolean(choice.unavailableReason));
 		const kept = twins.find((other) => other.value === current) ?? twins[0];
 		if (choice !== kept) return [];
@@ -704,7 +708,7 @@ function ModelEffortPicker({
 	availability,
 	reroute,
 	rerouted,
-	chosenLabel,
+	requestedLabel,
 	executionMode,
 	planReturn,
 	toggles = [],
@@ -722,7 +726,7 @@ function ModelEffortPicker({
 	availability: "supported" | "unsupported" | "unknown";
 	reroute?: ModelReroute;
 	rerouted?: string;
-	chosenLabel: string;
+	requestedLabel: string;
 	executionMode?: ChatConfigOption;
 	planReturn?: string;
 	toggles?: ChatConfigOption[];
@@ -742,7 +746,7 @@ function ModelEffortPicker({
 					data-shortcut-target="model-picker"
 					title={
 						reroute
-							? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}${
+							? `The provider answered with ${rerouted} instead of ${requestedLabel}${
 									reroute.reason ? `: ${reroute.reason}` : ""
 								}`
 							: "Model and reasoning effort for the next turn"
@@ -1818,6 +1822,6 @@ function optionCurrentLabel(option: ChatConfigOption): string {
 		return "Selection not reported";
 	}
 	return option.choices.find((choice) => choice.value === option.currentValue)?.name
-		?? option.currentValue
+		?? (isModelOption(option) && option.currentValue ? modelIdLabel(option.currentValue) : option.currentValue)
 		?? option.name;
 }

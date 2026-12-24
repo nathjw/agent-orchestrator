@@ -360,6 +360,37 @@ describe("TurnSettingsBar unset model", () => {
 });
 
 describe("ACP session config options", () => {
+	it("distinguishes namespaced routes for the same model and sends the original ID", async () => {
+		const ids = ['["litellm","team-a/deepseek-v4.1-flash"]', '["litellm","team-b/deepseek-v4.1-flash"]'];
+		const change = vi.fn();
+		render(<TurnSettingsBar harness="deepseek-harness" models={[]} settings={{ model: ids[0] }}
+			configOptions={[{ ...OPTIONS[0], currentValue: ids[0], choices: ids.map(value => ({ value, name: value })) }]}
+			onChangeConfigOption={change} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+
+		expect(agentPicker.current?.modelLabel).toBe("DeepSeek V4.1 Flash (LiteLLM · team-a)");
+		expect(agentPicker.current?.models.map(model => model.label)).toEqual([
+			"DeepSeek V4.1 Flash (LiteLLM · team-a)", "DeepSeek V4.1 Flash (LiteLLM · team-b)",
+		]);
+		agentPicker.current?.onPickModel?.(ids[1]);
+		expect(change).toHaveBeenCalledWith("model", { value: ids[1] });
+	});
+
+	it.each([0, 1])("distinguishes identical ACP names with route %i selected and sends the other ID", async (selected) => {
+		const ids = ['["litellm","team-a/flash"]', '["litellm","team-b/flash"]'];
+		const labels = ["Flash (LiteLLM · team-a)", "Flash (LiteLLM · team-b)"];
+		const change = vi.fn();
+		render(<TurnSettingsBar harness="deepseek-harness" models={[]} settings={{ model: ids[selected] }}
+			configOptions={[{ ...OPTIONS[0], currentValue: ids[selected], choices: ids.map(value => ({ value, name: "Flash" })) }]}
+			onChangeConfigOption={change} />);
+
+		const trigger = screen.getByRole("button", { name: "Model" });
+		expect(trigger).toHaveTextContent(labels[selected]);
+		await userEvent.click(trigger);
+		expect(screen.getByRole("menuitemradio", { name: labels[selected], checked: true })).toBeVisible();
+		await userEvent.click(screen.getByRole("menuitemradio", { name: labels[1 - selected], checked: false }));
+		expect(change).toHaveBeenCalledWith("model", { value: ids[1 - selected] });
+	});
+
 	it("hides a mode with only an implicit default choice", () => {
 		const mode: ChatConfigOption = {
 			id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default",

@@ -15,6 +15,14 @@ describe("groupModelProviders", () => {
 		expect(groups.flatMap((group) => group.models)).toEqual(models);
 	});
 
+	it("groups encoded routes by provider even when a slash split the catalog's provider field", () => {
+		const models = [
+			{ id: '["litellm","org/flash"]', label: "Flash", provider: '["litellm","org' },
+			{ id: '["litellm","pro"]', label: "Pro" },
+		];
+		expect(groupModelProviders(models)).toEqual([{ id: "litellm", configured: false, models }]);
+	});
+
 	it("leaves out providers without models, configured or not", () => {
 		expect(groupModelProviders([], ["configured"])).toEqual([]);
 	});

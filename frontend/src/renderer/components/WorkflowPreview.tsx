@@ -1,5 +1,6 @@
 import type { components } from "../../api/schema";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
+import { modelIdLabel } from "../lib/model-labels";
 import { label, workflowGraph, type FlowNode, type Graph, type Scope } from "../lib/workflow-graph";
 import { messageNode } from "../lib/workflow-composition";
 import { formatSource, identityOf, projection } from "../lib/workflow-session";
@@ -112,7 +113,7 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 			<strong>Host readiness</strong>
 			<p>{preview.issues?.length ? "Resolve host issues before publishing." : preview.readers?.length ? "Agent settings resolved on this host." : "No fresh agents to resolve."}</p>
 			{preview.readers?.map(r => <details key={r.role}>
-				<summary>{r.role} · {r.harness} · {r.model} · {r.effort}</summary>
+				<summary>{r.role} · {r.harness} · {modelIdLabel(r.model)} · {r.effort}</summary>
 				<p className="whitespace-pre-wrap">{r.instructions}</p>
 				{preview.readerContracts?.filter(c => c.role === r.role).map(c => <div key={c.role}>
 					<p>{Object.entries(c.inputs ?? {}).map(([k, t]) => k + " · " + t).join(", ")} → {c.returns}</p>

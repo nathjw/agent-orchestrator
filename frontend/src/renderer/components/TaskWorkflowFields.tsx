@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
+import { modelIdLabel } from "../lib/model-labels";
 import { apiErrorException } from "../lib/api-error-exception";
 import { workflowName } from "../lib/workflow-definitions";
 import {
@@ -230,7 +231,7 @@ export function TaskWorkflowFields({
 							{preview.bindings?.map((line, i) => <p key={i}>{line}</p>)}
 							{preview.readers?.map((reader) => (
 								<p key={reader.role}>
-									{reader.role} · {reader.harness} · {reader.model} · {reader.effort}
+									{reader.role} · {reader.harness} · {modelIdLabel(reader.model)} · {reader.effort}
 								</p>
 							))}
 						</details>

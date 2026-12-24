@@ -28,6 +28,16 @@ function renderCombobox(
 describe("AgentModelCombobox", () => {
 	beforeEach(() => window.localStorage.clear());
 
+	it("labels uncatalogued routes and sends the exact ID selected from the menu", async () => {
+		const id = '["litellm","deepseek-v4.1-flash"]';
+		const { onChange } = renderCombobox([{ id, label: id }], { compact: true, value: '["local","gpt-5.5"]' });
+		const picker = screen.getByRole("button", { name: "Worker model" });
+		expect(picker).toHaveTextContent("GPT-5.5 (Local)");
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: "DeepSeek V4.1 Flash (LiteLLM)" }));
+		expect(onChange).toHaveBeenCalledWith(id);
+	});
+
 	it("shows resolved effort beside the model and keeps effort in the menu", async () => {
 		function Picker() {
 			const [model, setModel] = useState("capable");

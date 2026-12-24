@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	workspaces: [] as Array<Record<string, unknown>>,
 	launchOptions: vi.fn(),
+	chooseTurnSettings: vi.fn(),
 	submit: vi.fn(),
 }));
 
@@ -76,7 +77,7 @@ vi.mock("./TaskComposer", () => ({
 		chatModels: h.chatModels,
 		turnSettings: { model: h.model, reasoningEffort: "high", approvalMode: h.approvalMode },
 		approvalModes: h.approvalModes,
-		chooseTurnSettings: vi.fn(),
+		chooseTurnSettings: h.chooseTurnSettings,
 		agent: { value: h.harness },
 		model: {},
 		effort: {},
@@ -110,6 +111,7 @@ beforeEach(() => {
 	useUiStore.setState({ chatSendKeyMode: "enter" });
 	h.navigate.mockReset();
 	h.launch.mockReset();
+	h.chooseTurnSettings.mockReset();
 	h.launchFallback.mockReset();
 	h.fallbackAction = undefined;
 	h.error = undefined;
@@ -670,6 +672,39 @@ describe("New Chat permission menu capabilities", () => {
 });
 
 describe("New Chat model menu", () => {
+	const teamA = '["litellm","team-a/flash"]';
+	const teamB = '["litellm","team-b/flash"]';
+
+	function renderDeepSeekMenu(offered: string[], saved: string[]) {
+		h.harness = "deepseek-harness";
+		h.chatModels = offered.map(id => ({ id, displayName: "Flash", default: id === teamA }));
+		h.model = teamA;
+		rememberChatSettingsTemplate(h.harness, undefined, { options: [
+			{ id: "model", name: "Model", category: "model", type: "select", currentValue: teamB,
+				choices: saved.map(value => ({ value, name: "Flash" })) },
+		] });
+		const queryClient = renderPage();
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+	}
+
+	it.each([teamB, "flash"])("rejects a stale template choice %s even when an offered route shares its name", (stale) => {
+		renderDeepSeekMenu([teamA], [stale, teamA]);
+		expect(modelPicker.current?.models.map(model => model.id)).toEqual([teamA]);
+		expect(modelPicker.current?.modelId).toBe(teamA);
+		modelPicker.current?.onPickModel?.(stale);
+		expect(h.chooseTurnSettings).not.toHaveBeenCalled();
+		modelPicker.current?.onPickModel?.(teamA);
+		expect(h.chooseTurnSettings).toHaveBeenCalledWith(expect.objectContaining({ model: teamA }));
+	});
+
+	it("falls back to the live catalog when a template lacks a same-name route", () => {
+		renderDeepSeekMenu([teamA, teamB], [teamB]);
+		expect(modelPicker.current?.models.map(model => model.id)).toEqual([teamA, teamB]);
+		expect(modelPicker.current?.modelLabel).toBe("Flash (LiteLLM · team-a)");
+		modelPicker.current?.onPickModel?.(teamB);
+		expect(h.chooseTurnSettings).toHaveBeenCalledWith(expect.objectContaining({ model: teamB }));
+	});
+
 	// This computer's Claude Code defaults to Fable, so its saved bar describes its
 	// Default row as Fable 5.2 beside a Fable 5.2 row of its own.
 	const rememberLocalClaudeBar = () => rememberChatSettingsTemplate("claude-code", undefined, { options: [

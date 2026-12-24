@@ -8,6 +8,7 @@ import { toggleModelFavorite } from "../../lib/model-favorites";
 import { useUiStore } from "../../stores/ui-store";
 import { AgentModelPicker, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
 
+const deepSeekModels: { id: string; label: string }[] = [];
 const unavailableGet = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: unavailableGet }) }));
 vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
@@ -17,7 +18,7 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
 		queryFn: async () => agent === "deepseek-harness" ? {
-			models: [], refreshState: "error",
+			models: deepSeekModels, refreshState: "error",
 			refreshError: "deepseek-harness failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
 		} : ({
 			models: agent === "codex"
@@ -59,6 +60,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 
 describe("AgentModelPicker", () => {
 	beforeEach(() => {
+		deepSeekModels.length = 0;
 		useUiStore.setState({ developerMode: false });
 		unavailableGet.mockReset().mockResolvedValue({ data: { agents: [] }, error: undefined });
 		window.localStorage.clear();
@@ -321,6 +323,31 @@ describe("AgentModelPicker", () => {
 		await user.type(screen.getByPlaceholderText("Search agents and models"), "gpt");
 		await user.click(await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
+	});
+
+	it("finds encoded DeepSeek routes in cross-agent search and keeps the selected ID", async () => {
+		const id = '["litellm", "team-a/flash"]';
+		deepSeekModels.push({ id, label: "Flash" }, { id: '["litellm","team-b/flash"]', label: "Flash" });
+		const user = userEvent.setup();
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.type(screen.getByPlaceholderText("Search agents and models"), "flash");
+		await user.click(await screen.findByRole("menuitemradio", { name: /Flash .*team-a.*DeepSeek/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
+			harness: "deepseek-harness", model: id, modelLabel: "Flash (LiteLLM · team-a)",
+		}));
+	});
+
+	it("qualifies a pending route even when the switch supplied only its catalog name", async () => {
+		const id = '["litellm","team-a/flash"]';
+		deepSeekModels.push({ id, label: "Flash" }, { id: '["litellm","team-b/flash"]', label: "Flash" });
+		const user = userEvent.setup();
+		open({ harness: "deepseek-harness", model: id, modelLabel: "Flash" });
+		const trigger = screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+		await user.click(trigger);
+		await user.click(await screen.findByRole("menuitem", { name: /Model.*Flash .*team-a/ }));
+		expect(screen.getByRole("menuitemradio", { name: /Flash .*team-b/ })).toBeVisible();
+		expect(trigger).toHaveTextContent("Flash (LiteLLM · team-a)");
 	});
 
 	it("shows the pending agent's own model and effort rows", async () => {

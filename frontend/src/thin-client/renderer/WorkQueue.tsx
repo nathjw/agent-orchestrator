@@ -12,6 +12,7 @@ import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import { clientForSessionHost } from "../../renderer/lib/host-clients";
+import { modelIdLabel } from "../../renderer/lib/model-labels";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
 import { Button } from "../../renderer/components/ui/button";
@@ -209,8 +210,9 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
  </section>;
 }
 
-function queueAgentSummary(harness: string, config?: components["schemas"]["AgentConfig"]) {
- return [agentLabel(harness),config?.model||config?.mode,config?.effort].filter(Boolean).join(" · ");
+function queueAgentSummary(harness: string | undefined, config?: components["schemas"]["AgentConfig"]) {
+ const model = config?.model ? modelIdLabel(config.model) : config?.mode;
+ return [harness && agentLabel(harness),model,config?.effort].filter(Boolean).join(" · ");
 }
 
 function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraft,onMove,onUp,onDown,onRetry,onRemove,onCancelFollowup}: {item: Summary; running: boolean; busy: boolean; hostId: string;projectId: string;lanes: Lane[];onOpen:()=>void;onToggleDraft?:()=>void;onMove?:(lane:string)=>void;onUp?:()=>void;onDown?:()=>void;onRetry?:()=>void;onRemove?:()=>void;onCancelFollowup?:()=>void}) {
@@ -233,7 +235,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
     <span className="font-medium">Review:</span>
     {reviewers.map((reviewer,index)=><span key={index} className="inline-flex min-w-0 max-w-full items-center gap-1" title={queueAgentSummary(reviewer.harness,reviewer.agentConfig)}>
      <AgentAvatar provider={reviewer.harness} className="size-3.5 shrink-0"/>
-     <span className="min-w-0 break-words">{[reviewer.agentConfig?.model||reviewer.agentConfig?.mode,reviewer.agentConfig?.effort].filter(Boolean).join(" · ")}</span>
+     <span className="min-w-0 break-words">{queueAgentSummary(undefined,reviewer.agentConfig)}</span>
     </span>)}
    </div>}
    {(item.autoReview||item.autoMerge)&&<div className="flex items-center gap-3 whitespace-nowrap">

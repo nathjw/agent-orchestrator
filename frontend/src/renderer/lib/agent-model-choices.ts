@@ -1,3 +1,4 @@
+import { modelIdLabel } from "./model-labels";
 
 export function isConcreteModelID(id: string): boolean {
 	return id !== "" && id.toLowerCase() !== "default";
@@ -46,11 +47,11 @@ export function isDefaultPlaceholderLabel(label: string): boolean {
 }
 
 export function modelChoiceLabel(choice: { id: string; label: string }): string {
-	return isDefaultPlaceholderLabel(choice.label) ? choice.id : choice.label || choice.id;
+	return modelIdLabel(isDefaultPlaceholderLabel(choice.label) ? choice.id : choice.label || choice.id);
 }
 
 export function agentModelDisplayLabel(agentId: string | undefined, label: string): string {
-	return agentId === "claude-code" ? label.replace(/^Claude\s+/i, "") : label;
+	return agentId === "claude-code" ? label.replace(/^Claude\s+/i, "") : modelIdLabel(label);
 }
 
 const CLAUDE_FAMILIES = ["fable", "opus", "sonnet", "haiku"];
@@ -195,9 +196,9 @@ export function foldClaudeAliasDefault<T extends { id: string; label: string; is
 
 /** A recorded model id by its name in the agent's list, however that agent's chat spells the id. */
 export function recordedModelName(harness: string, model: string, models: Array<{ id: string; label: string }>): string {
-	const id = model.replace(/\[.*$/, "");
+	const id = harness === "claude-code" ? model.replace(/\[.*$/, "") : model;
 	const label = models.find((entry) => entry.id === id)?.label
 		// Claude Code's "opus" is the newest model of that family.
 		?? (harness === "claude-code" ? splitClaudeModels(models).current.find((entry) => entry.id.includes(`-${id}-`))?.label : undefined);
-	return agentModelDisplayLabel(harness, label ?? id);
+	return agentModelDisplayLabel(harness, label || id);
 }

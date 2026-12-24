@@ -5,6 +5,7 @@ import type { components } from "../../api/schema";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { agentLabel } from "../lib/agent-options";
+import { modelIdLabel } from "../lib/model-labels";
 import { isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import {
 	buildRankedAgentOptions,
@@ -310,5 +311,5 @@ function modelOrModeLabel(catalog: AgentModelCatalog | undefined, model: string,
 	const value = isConcreteModelID(configured) ? configured : "";
 	const effective = value || catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id))?.id || "";
 	if (!effective) return emptyLabel;
-	return modelOptions(catalog).find((item) => item.value === effective)?.label || effective;
+	return modelOptions(catalog).find((item) => item.value === effective)?.label || modelIdLabel(effective);
 }

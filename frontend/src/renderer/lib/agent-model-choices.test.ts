@@ -5,6 +5,7 @@ import {
 	foldClaudeAliasDefault,
 	mergeSameNamedModels,
 	offeredCatalogModels,
+	recordedModelName,
 	splitClaudeModels,
 	withoutLocalAvailability,
 } from "./agent-model-choices";
@@ -14,6 +15,15 @@ const model = (label: string, id = label.toLowerCase().replace(/[ .]/g, "-"), ex
 	id,
 	label,
 	...extra,
+});
+
+describe("recordedModelName", () => {
+	it("looks up the whole DeepSeek route and falls back to a readable name without a catalog", () => {
+		const id = '["litellm","deepseek-v4.1-flash"]';
+		expect(recordedModelName("deepseek-harness", id, [{ id, label: "Local Flash" }])).toBe("Local Flash");
+		expect(recordedModelName("deepseek-harness", id, [])).toBe("DeepSeek V4.1 Flash (LiteLLM)");
+		expect(recordedModelName("claude-code", "opus[1m]", [])).toBe("opus");
+	});
 });
 
 describe("splitClaudeModels", () => {

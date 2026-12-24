@@ -6,6 +6,7 @@ import { isBackShortcut, useBackNavigation } from "../lib/back-navigation";
 import { label, record, visibleScope, workflowGraph, type FlowNode, type Scope } from "../lib/workflow-graph";
 import { availableSources, roleSettings } from "../lib/workflow-ports";
 import { agentLabel } from "../lib/agent-options";
+import { modelIdLabel } from "../lib/model-labels";
 import { formatSource } from "../lib/workflow-session";
 import {
 	ArrowLeft, ArrowRight, Box, ChevronRight, Copy, Ellipsis, GitFork, GripVertical, Maximize2, Minus,
@@ -283,7 +284,7 @@ export function WorkflowCanvas(props: Props) {
 			node.sources.some(ref => ref === "$" + prior.value.id || ref.startsWith("$" + prior.value.id + "[]."));
 		const settings = node.kind === "agent" && roleSettings(String(v.agent), doc, draft, props.catalogue);
 		const detail = settings ? [
-			settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : settings.model,
+			settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : modelIdLabel(String(settings.model ?? "")),
 			settings.effort === "default" ? "Default" : label(String(settings.effort)),
 		].join(" · ") : combined ? "Transform · All " + prior.children[0].nodes.length + " results" : node.detail;
 		const inputs = ports.join(" · ") || "No bindings";
