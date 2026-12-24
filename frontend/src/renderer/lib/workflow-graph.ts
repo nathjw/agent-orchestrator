@@ -70,7 +70,7 @@ function describe(v: Fields, kind: Kind, doc: Fields) {
 	}
 }
 
-function references(value?: Value): string[] {
+export function references(value?: Value): string[] {
 	if (Array.isArray(value)) return value.flatMap(references);
 	if (isRecord(value)) return Object.values(value).flatMap(references);
 	return typeof value === "string" && /^\$[a-zA-Z]/.test(value) ? [value] : [];

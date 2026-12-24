@@ -107,7 +107,7 @@ export function AgentModelField({
 
 	if (variant === "task") {
 		return <>
-			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={harnessDisplayName(agentId)}
+			<TaskModelSelection hostId={hostId} id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={harnessDisplayName(agentId)}
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
 				disabled={agentId === "" || (query.isFetching && !catalog)}

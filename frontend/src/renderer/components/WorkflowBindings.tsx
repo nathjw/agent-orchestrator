@@ -1,0 +1,100 @@
+import { useId, useRef, useState } from "react";
+import { label, record, type FlowNode } from "../lib/workflow-graph";
+import { availableSources, fits, typeName, type Source } from "../lib/workflow-ports";
+import type { Fields, Value } from "../lib/workflow-session";
+import type { Catalogue } from "../lib/workflow-definitions";
+import { input } from "./WorkflowField";
+import { X } from "./app-icons";
+
+type Port = {
+	name: string;
+	type?: Value;
+	value?: Value;
+	doc: Fields;
+	sources: Map<string, Source>;
+	change: (v?: Value) => void;
+	readOnly: boolean;
+};
+
+function Binding({ name, type, value, doc, sources, change, readOnly }: Port) {
+	const feedback = useId();
+	const picker = useRef<HTMLSelectElement>(null);
+	const [inspect, setInspect] = useState(false);
+	const expected = typeName(type);
+	const optional = expected.endsWith("?");
+	const base = expected.replace(/\?$/, "");
+	const ref = typeof value === "string" && value.startsWith("$") && !value.startsWith("$$");
+	const source = ref ? sources.get(value) : undefined;
+	const literal = !ref && value !== undefined && typeof value !== "object";
+	const matching: Source[] = [], other: Source[] = [];
+	for (const item of sources.values()) (fits(item, expected, doc) ? matching : other).push(item);
+	const missing = value === undefined;
+	const actualLiteral = typeof value === "boolean" ? "Bool" : typeof value === "number" ? "Int" : "Text";
+	let error = "";
+	if (!type) error = "Undeclared input. Remove it or update the role.";
+	else if (missing && !optional) error = "Required input · Choose a source.";
+	else if (ref && !source) error = "Source unavailable. Check its name and scope.";
+	else if (source && !matching.includes(source)) error = source.type + " may not fit " + expected + ". Check with Validate.";
+	else if (literal && actualLiteral !== base) error = "Choose a " + expected + " source.";
+	const description = source?.title ?? (ref ? value : literal ? "Literal" : missing ? "Choose source" : "Expression");
+	const option = (s: Source, mismatch: boolean) => <option key={s.ref} value={s.ref}
+		disabled={mismatch && !["Expression", "Unknown"].includes(s.type)}>{s.title} · {s.type}</option>;
+	const literalType = ["Bool", "Int", "Text"].includes(base);
+	return <div className="wf-port">
+		<div className="flex flex-wrap items-center gap-x-2">
+			<strong>{label(name)}</strong>
+			<span className="text-xs text-muted-foreground">{expected}{optional && " · Optional"}{base.endsWith("[]") && " · List"}</span>
+			{!missing && <button className="ml-auto text-xs underline" type="button" aria-label={"Expression for " + name} aria-expanded={inspect}
+				onClick={() => setInspect(!inspect)}>Expression</button>}
+		</div>
+		<div className="flex items-center gap-1">
+			{readOnly ? <span>{description}</span> : <>
+				<select ref={picker} title={String(description)} aria-label={"Bind " + name} value={source?.ref ?? ""}
+					aria-describedby={error ? feedback : undefined} aria-invalid={!!error} className={input + " flex-1"}
+					onChange={e => change(e.target.value === "#literal" ?
+						base === "Bool" ? false : base === "Int" ? 0 : "" : e.target.value)}>
+					{!source && <option disabled value="">{description}</option>}
+					{matching.map(s => option(s, false))}
+					{literalType && <option value="#literal">Set {base} literal</option>}
+					{!!other.length && <optgroup label={"Other types · needs " + expected}>{other.map(s => option(s, true))}</optgroup>}
+				</select>
+				{!missing && <button className="p-1" aria-label={"Disconnect " + name} type="button"
+					onClick={() => { picker.current?.focus(); change(); }}><X className="size-4" /></button>}
+			</>}
+		</div>
+		{literal && !readOnly && (typeof value === "boolean" ?
+			<select className={input} value={String(value)} aria-label={name + " literal"} onChange={e => change(e.target.value === "true")}>
+				<option>true</option><option>false</option>
+			</select> : <input aria-label={name + " literal"} className={input + " w-full"}
+				type={typeof value === "number" ? "number" : "text"}
+				value={typeof value === "string" ? value.replace(/^\$\$/, "$") : value}
+				onChange={e => {
+					const raw = e.target.value;
+					if (typeof value === "number") {
+						if (Number.isSafeInteger(Number(raw))) change(Number(raw));
+					} else change(raw.startsWith("$") ? "$" + raw : raw);
+				}} />)}
+		{!missing && (inspect || (readOnly && literal)) &&
+			<code className="block whitespace-pre-wrap rounded bg-muted p-2">{typeof value === "string" ? value : JSON.stringify(value)}</code>}
+		{error && <p id={feedback} className="text-xs text-error">{error}</p>}
+		{missing && (base === "Artifact" || base === "Artifact[]") && <p>Connect a supplied file reference{base.endsWith("[]") ? " list" : ""}.</p>}
+	</div>;
+}
+
+export function WorkflowBindings({ doc, node, catalogue, inputs, change, readOnly }: {
+	doc: Fields; node: FlowNode; catalogue: Catalogue; inputs: Fields; change: (bindings: Fields) => void; readOnly: boolean;
+}) {
+	const sources = availableSources(node, doc, catalogue);
+	const bindings = record(node.value.with);
+	const keys = [...new Set([...Object.keys(inputs), ...Object.keys(bindings)])];
+	return <>
+		{!keys.length && <p>No inputs declared.</p>}
+		{keys.map(name => <Binding key={name} name={name} type={inputs[name]} value={bindings[name]} doc={doc}
+			sources={sources} readOnly={readOnly} change={value => {
+				const next = { ...bindings };
+				if (value === undefined) delete next[name];
+				else next[name] = value;
+				change(next);
+			}} />)}
+	</>;
+}

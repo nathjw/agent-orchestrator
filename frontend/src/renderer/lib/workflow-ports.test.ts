@@ -1,0 +1,58 @@
+import { expect, it } from "vitest";
+import { fixtureDefinition } from "./workflow-fixtures.test-support";
+import type { Catalogue } from "./workflow-definitions";
+import { projection, type Fields } from "./workflow-session";
+import { workflowGraph } from "./workflow-graph";
+import { availableSources, consumers, fits, safeTypes } from "./workflow-ports";
+
+const catalogue: Catalogue = {
+	definitions: [{ ...fixtureDefinition("testdata/architecture"), published: true }],
+	presets: [], examples: [], replacement: "{}",
+	contracts: [{ kind: "event", name: "ao.prOpened", result: "PullRequest", inputs: {} }],
+};
+
+it("offers prior call fields, joined lists and scoped event data without leaking branches", () => {
+	const doc = projection(fixtureDefinition("testdata/panel").document)!;
+	const steps = doc.steps as Fields[];
+	steps.splice(1, 0, { id: "call", call: "team.architecture@1" }, { id: "check", agent: "reader" });
+	doc.watch = [{ event: "ao.prOpened", steps: [{ agent: "reader" }] }];
+	const graph = workflowGraph(doc)!;
+	const [group, , check] = graph.main.nodes;
+	const branch = availableSources(group.children[0].nodes[2], doc, catalogue);
+	expect(branch.has("$general")).toBe(false);
+	expect(branch.has("$reviews")).toBe(false);
+	const options = availableSources(check, doc, catalogue);
+	expect(options.get("$reviews")?.type).toBe("ReviewResult[]");
+	expect(options.get("$reviews[].approved")?.type).toBe("Bool[]");
+	expect(options.get("$reviews[].suggestions")?.type).toBe("Finding[][]");
+	expect(options.has("$reviews[].suggestions[].description")).toBe(false);
+	expect(options.get("$call.assessment.risks[].mitigation")?.type).toBe("Text?[]");
+	expect(options.get("$call.safe")?.type).toBe("Bool");
+	expect(options.has("$event")).toBe(false);
+	const event = availableSources(graph.watch.nodes[0].children[0].nodes[0], doc, catalogue);
+	expect(event.get("$event.head")?.type).toBe("Text");
+	expect(event.has("$reviews")).toBe(false);
+	expect(consumers(graph, group.value).map(n => n.title)).toEqual(["Combined"]);
+});
+
+it("keeps optional and list shapes distinct and tracks loop consumers", () => {
+	const doc = projection(fixtureDefinition("testdata/specification").document)!;
+	const graph = workflowGraph(doc)!;
+	const [draft] = graph.main.nodes[0].children[0].nodes;
+	const options = availableSources(draft, doc, catalogue);
+	const previous = options.get("$state.previous")!;
+	expect(previous.type).toBe("Artifact?");
+	expect(fits(previous, "Artifact", doc)).toBe(false);
+	expect(fits(previous, "Artifact?", doc)).toBe(true);
+	expect(fits(options.get("$in.files")!, "Artifact?", doc)).toBe(false);
+	expect(options.get("$state.notes")?.type).toBe("Text");
+	expect(consumers(graph, draft.value)).toContain(graph.main.nodes[0]);
+	expect(availableSources(graph.main.nodes[1], doc, catalogue).has("$state.notes")).toBe(false);
+});
+
+it("excludes service receipts, decisions, cycles and unsafe nested records from agent choices", () => {
+	expect(safeTypes({ types: {
+		Bad: { proof: "Receipt?" }, AlsoBad: { votes: "Decision[]" }, Wrapper: { nested: "Bad[]" },
+		Loop: { next: "Loop" }, Good: { citations: "Artifact[]", level: { enum: ["low", "high"] } },
+	} })).toEqual(["Text", "Bool", "Int", "Artifact", "Good"]);
+});

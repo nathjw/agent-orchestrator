@@ -1,5 +1,7 @@
 import { templates } from "../lib/workflow-edits";
 import { operations } from "../lib/workflow-graph";
+import { useQuery } from "@tanstack/react-query";
+import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
@@ -477,6 +479,12 @@ export function WorkflowAgentFields({
 }: AgentChoice & { readOnly: boolean; hostId: string; name: string; onChange: (value: AgentChoice) => void }) {
 	const agents = useAgentReadinessQuery(!readOnly, hostId);
 	const id = useId();
+	const offered = agents.data?.agents.filter(a => isLaunchableAgent(a) && a.effectiveReadiness !== "not_ready");
+	const unavailable = harness && offered && !offered.some(a => a.id === harness);
+	const catalog = useQuery(agentModelsQueryOptions(readOnly || unavailable ? "" : harness, hostId)).data;
+	const modeOnly = catalog?.selectionMode === "mode";
+	const missing = model && model !== "default" && catalog?.customModelEntry === "none" &&
+		!catalog.models?.some(item => item.id === model);
 	// TaskModelSelection reports model then effort synchronously for one
 	// menu choice. Commit both values in the final callback for one Undo.
 	const pendingModel = useRef<string | undefined>(undefined);
@@ -498,12 +506,18 @@ export function WorkflowAgentFields({
 				variant="settings-control"
 				value={harness}
 				hostId={hostId}
-				agents={agents.data?.agents.filter(isLaunchableAgent)}
+				agents={offered}
 				disabled={!agents.data}
-				onChange={(next) => onChange({ harness: next, model: "default", effort: "default" })}
+				onChange={(next) => next !== harness && onChange({ harness: next, model: "default", effort: "default" })}
 			/>
-			{harness && (
+			{agents.isLoading && <span>Loading harnesses…</span>}
+			{agents.isError && <button type="button" className={button} onClick={() => agents.refetch()}>Harnesses unavailable · Retry</button>}
+			{unavailable && <p className="text-error">{harness} unavailable. Check Host settings.</p>}
+			{missing && <p className="text-error">{model} unavailable. Choose another model or use defaults.</p>}
+			{modeOnly && <p>Native modes follow the harness default for workflow agents.</p>}
+			{harness && !unavailable && !modeOnly && (
 				<AgentModelField
+					key={harness}
 					role="worker"
 					roleLabel={name}
 					variant="task"
@@ -516,7 +530,10 @@ export function WorkflowAgentFields({
 					onModelChange={(next) => { pendingModel.current = next || "default"; }}
 					onModeChange={() => {}}
 					onEffortChange={(next) => {
-						const selected = pendingModel.current ?? model;
+						// Ignore tuning resets from catalogue refreshes. Only a
+						// deliberate picker action starts a model/effort transaction.
+						if (pendingModel.current === undefined) return;
+						const selected = pendingModel.current;
 						pendingModel.current = undefined;
 						onChange({ harness, model: selected, effort: next || "default" });
 					}}
@@ -524,6 +541,11 @@ export function WorkflowAgentFields({
 					onValidityChange={() => {}}
 				/>
 			)}
+			{harness && <div className="flex w-full flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+				<span>Model · {model || "unset"} / Effort · {effort || "unset"}</span>
+				{(model !== "default" || effort !== "default") && <button type="button" className="underline"
+					onClick={() => onChange({ harness, model: "default", effort: "default" })}>Use defaults</button>}
+			</div>}
 		</div>
 	);
 }

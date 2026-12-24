@@ -26,11 +26,11 @@ const source = () => (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElem
 it("adds, reorders and undoes a branch, focuses a decision, and saves exactly the shared YAML", async () => {
 	const user = open("testdata/panel");
 	await user.click(button("Security"));
-	expect(screen.getByLabelText("pr")).toHaveValue("$in.pr");
+	expect(screen.getByLabelText("Bind pr")).toHaveValue("$in.pr");
 	await user.click(button("Add branch"));
 	await user.click(await item("Start from Security"));
-	await waitFor(() => expect(screen.getByLabelText("id")).toHaveFocus());
-	expect(screen.getByLabelText("id")).toHaveValue("security2");
+	await waitFor(() => expect(screen.getByLabelText("Step ID")).toHaveFocus());
+	expect(screen.getByLabelText("Step ID")).toHaveValue("security2");
 	await user.click(button("Actions for Security2"));
 	await user.click(await item("Move earlier"));
 	expect(screen.getByText(/Branch 4 of 5/)).toBeVisible();
@@ -118,7 +118,7 @@ it("returns keyboard focus from the inspector and keeps zoom through YAML", asyn
 	const user = open("testdata/panel");
 	button("Security").focus();
 	await user.keyboard("{Enter}");
-	expect(screen.getByLabelText("id")).toHaveFocus();
+	expect(screen.getByLabelText("Step ID")).toHaveFocus();
 	await user.keyboard("{Escape}");
 	expect(button("Security")).toHaveFocus();
 	await user.tab();

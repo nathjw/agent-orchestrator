@@ -1,3 +1,7 @@
+import { ContractFields, RecordTypes } from "./WorkflowContracts";
+import { WorkflowRoles } from "./WorkflowRoles";
+import { primitives } from "../lib/workflow-ports";
+import { record } from "../lib/workflow-graph";
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { projection as parse, isRecord, type EditTarget, type Fields, type Value } from "../lib/workflow-session";
@@ -42,9 +46,10 @@ export type RowsProps = {
 	selection: string;
 	select: (path: string) => void;
 };
-export function WorkflowRows({
-	hostId, catalogue, doc, draft, edit, update, readOnly, message, preview, selection, select, node, settings,
-}: RowsProps) {
+export function WorkflowRows(props: RowsProps) {
+	const {
+		hostId, catalogue, doc, draft, edit, update, readOnly, message, preview, selection, select, node, settings,
+	} = props;
 	const [roleName, setRoleName] = useState("");
 	const [panel, setPanel] = useState(() => String(panelCall(parse(catalogue.replacement))?.call ?? ""));
 	const activeRoles = new Set<string>();
@@ -56,6 +61,8 @@ export function WorkflowRows({
 		}
 	}
 	if (doc) collect(doc);
+	const workflowTypes = [...new Set([...primitives, ...Object.keys(record(doc.types)), "Decision", "Receipt",
+		...catalogue.contracts.filter(c => c.kind === "event" && !catalogue.records?.[c.result]).map(c => c.result)])];
 	const presets = new Map(catalogue.presets.filter((p) => activeRoles.has(p.role)).map((p) => [p.role, p]));
 	for (const saved of draft.presets ?? []) presets.set(saved.role, saved);
 	const options: Options = {
@@ -136,8 +143,13 @@ export function WorkflowRows({
 								? "Steps"
 								: k === "roles"
 									? "Custom fresh roles"
-									: k}
+									: settings ? k === "types" ? "Record types" : k[0].toUpperCase() + k.slice(1) : k}
 					</summary>
+					{settings && (k === "inputs" || k === "outputs") ? (
+						<ContractFields workflowTypes={workflowTypes} name={k === "inputs" ? "workflow input" : "workflow output"} doc={doc}
+							fields={record(doc[k])} change={fields => edit({ ...doc, [k]: fields })} />
+					) : settings && k === "types" ? <RecordTypes doc={doc} edit={edit} /> :
+						settings && k === "roles" ? <WorkflowRoles {...props} /> : <>
 					{k === "roles" && (
 						<div className="space-y-2 py-2">
 							<p>
@@ -163,7 +175,7 @@ export function WorkflowRows({
 										roles: {
 											...options.localRoles,
 											[roleName]: {
-												harness: "deepseek-harness",
+												harness: "",
 												model: "default",
 												effort: "default",
 												instructions: "Write a concise assessment.",
@@ -235,6 +247,7 @@ export function WorkflowRows({
 							edit(next);
 						}}
 					/>
+					</>}
 				</details>
 			))}
 			<details>

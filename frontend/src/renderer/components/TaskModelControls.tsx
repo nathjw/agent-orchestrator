@@ -122,6 +122,7 @@ export function TaskModelPicker({
 
 /** New Task's model and effort controls, with selection state owned by the caller. */
 export function TaskModelSelection(props: TaskComposerModelControl & {
+	hostId?: string;
 	effort: string;
 	onEffortChange: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
