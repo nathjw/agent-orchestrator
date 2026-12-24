@@ -161,8 +161,12 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	automatic := true
-	if len(plan.PanelRoles()) > 0 {
+	// Forking copies the workflow revision, never consent to publish from
+	// the new root. Native review keeps its usual project default.
+	panel := len(plan.PanelRoles()) > 0
+	manualFork := selection.Fork && panel
+	automatic := !manualFork
+	if panel && automatic {
 		if selection.Review == nil {
 			selection.Review = &flow.ReviewerSelection{Worker: selection.Harness}
 		}
@@ -188,7 +192,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		agents[preset.Role] = cfg
 	}
 	var publisher domain.WorkflowPublisher
-	if automatic && len(plan.PanelRoles()) > 0 && !selection.Draft {
+	if panel && automatic && !selection.Draft {
 		if selection.Publisher == nil || !selection.Publisher.Approved() {
 			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPublisherMissing}
 		}
@@ -204,7 +208,7 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	return domain.WorkflowLaunch{Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher}, nil
+	return domain.WorkflowLaunch{Snapshot: bound.Digest(), Graph: bound.Snapshot(), Publisher: publisher, ManualPanelFork: manualFork}, nil
 }
 
 func (s *Store) panelAutomatic(ctx context.Context, id domain.ProjectID, review *flow.ReviewerSelection) (bool, error) {

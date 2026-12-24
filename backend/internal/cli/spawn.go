@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,7 @@ const maxDisplayNameLen = 100
 type spawnOptions struct {
 	useMemories     bool
 	workflowRef     string
+	publisher       string
 	taskType        string
 	preset          string
 	permission      string
@@ -74,6 +76,9 @@ type spawnRequest struct {
 	RequestedOutput     string `json:"requestedOutput,omitempty"`
 	DisplayName         string `json:"displayName"`
 	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
+
+	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -119,6 +124,21 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if err := domain.TaskType(opts.taskType).ValidateWorkflow(opts.workflowRef); err != nil {
 				return usageError{err}
+			}
+			var publisher *domain.WorkflowPublisher
+			if cmd.Flags().Changed("workflow-publisher") {
+				if callerSession() != "" {
+					return usageError{fmt.Errorf("--workflow-publisher requires an operator connection")}
+				}
+				if opts.workflowRef == "" || domain.TaskType(opts.taskType).WithDefault() != domain.TaskImplementation {
+					return usageError{fmt.Errorf("--workflow-publisher requires an Implementation --workflow")}
+				}
+				raw, login, ok := strings.Cut(opts.publisher, ":")
+				id, err := strconv.ParseInt(raw, 10, 64)
+				if !ok || err != nil || id <= 0 || login == "" || strings.ContainsAny(login, ": \t\r\n") {
+					return usageError{fmt.Errorf("use --workflow-publisher ID:LOGIN from the workflow preview")}
+				}
+				publisher = &domain.WorkflowPublisher{ID: id, Login: login}
 			}
 			if opts.workflowRef != "" && opts.kind == "orchestrator" {
 				return usageError{fmt.Errorf("--workflow requires a worker")}
@@ -265,6 +285,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Effort:              strings.TrimSpace(opts.effort),
 				AccountID:           strings.TrimSpace(opts.account),
 				WorkflowRef:         opts.workflowRef,
+				WorkflowPublisher:   publisher,
 				TaskType:            opts.taskType,
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
@@ -347,6 +368,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
+	f.StringVar(&opts.publisher, "workflow-publisher", "", "Confirm the GitHub publisher ID:LOGIN from the automatic panel preview for this launch")
 	f.StringVar(&opts.workflowRef, "workflow", "", "Select a published workflow revision for this task")
 	f.StringVar(&opts.taskType, "task-type", "", "Saved task workflow: implementation (default), planning or pr_review")
 	f.StringVar(&opts.output, "output", "", "Output preference: artifact, plan, exploration or work_proposals")

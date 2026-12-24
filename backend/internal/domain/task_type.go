@@ -205,6 +205,7 @@ func (p WorkflowPublisher) Check(current WorkflowPublisher) error {
 type WorkflowLaunch struct {
 	Publisher                               WorkflowPublisher
 	ReserveChatOpening                      bool
+	ManualPanelFork                         bool
 	Sender                                  SessionID
 	Files                                   []WorkflowInput
 	Snapshot, Graph, Item, Brief, RequestID string

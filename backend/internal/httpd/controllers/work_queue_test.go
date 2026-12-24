@@ -118,6 +118,36 @@ func TestWorkQueueHTTPRenameRejectsConcurrencyFields(t *testing.T) {
 	}
 }
 
+func TestWorkflowPublisherQueueRequiresOperator(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		t.Run(method, func(t *testing.T) {
+			f := &queueHTTPFake{}
+			r := chi.NewRouter()
+			r.Use(caller.Middleware)
+			(&WorkQueueController{Svc: f}).Register(r)
+			path, status := "/projects/p/work-queue/items", http.StatusCreated
+			if method == http.MethodPut {
+				path, status = path+"/item", http.StatusOK
+			}
+			send := func(session string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, strings.NewReader(`{"draft":false,"settings":{"workflowRef":"team.panel@1","autoReview":true,"workflowPublisher":{"id":7,"login":"owner"}}}`))
+				if session != "" {
+					req.Header.Set(caller.Header, session)
+				}
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				return w
+			}
+			if w := send("agent"); w.Code != http.StatusForbidden || f.input.Settings != nil || !strings.Contains(w.Body.String(), "WORKFLOW_CONTROL") {
+				t.Fatal("caller could confirm a publisher", w.Code, w.Body.String())
+			}
+			if w := send(""); w.Code != status || f.input.Settings == nil || f.input.Settings.WorkflowPublisher == nil || f.input.Settings.WorkflowPublisher.ID != 7 {
+				t.Fatal("operator confirmation lost", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestWorkQueueHTTPAcceptsParallelisable(t *testing.T) {
 	f := &queueHTTPFake{}
 	r := chi.NewRouter()

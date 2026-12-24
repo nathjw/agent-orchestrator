@@ -1341,10 +1341,13 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			if !ok {
 				return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
 			}
-			cfg.WorkflowLaunch, err = resolver.ResolveWorkflow(ctx, cfg.ProjectID, flow.Selection{Publisher: cfg.WorkflowPublisher, Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride}, Ref: cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness), Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions), Merge: cfg.AutoMergeEnabled})
-			cfg.WorkflowLaunch.RequestID, cfg.WorkflowLaunch.Brief = saved.RequestID, saved.Brief
+			cfg.WorkflowLaunch, err = resolver.ResolveWorkflow(ctx, cfg.ProjectID, flow.Selection{Fork: cfg.Fork != nil, Publisher: cfg.WorkflowPublisher, Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride}, Ref: cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness), Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions), Merge: cfg.AutoMergeEnabled})
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, err
+			}
+			cfg.WorkflowLaunch.RequestID, cfg.WorkflowLaunch.Brief = saved.RequestID, saved.Brief
+			if cfg.WorkflowLaunch.ManualPanelFork {
+				cfg.AutoReviewOverride = new(bool)
 			}
 		}
 		for i, file := range cfg.Attachments {

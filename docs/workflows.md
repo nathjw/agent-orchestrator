@@ -54,7 +54,9 @@ For a project task from the CLI, substitute your project and brief.
 ao spawn --project demo --name "Check imports" --prompt "Check the imports and report locally" --workflow ao.implementation@1 --notify none
 ```
 
-Use `--standalone --agent <harness>` in place of `--project demo` for a general session. Omit `--workflow` to opt out. Omitting the prompt opens an interactive session. A fork of a preview task retains the workflow without repeating the brief.
+Use `--standalone --agent <harness>` in place of `--project demo` for a general session. Omit `--workflow` to opt out. Omitting the prompt opens an interactive session. A fork of a preview task retains the workflow without repeating the brief. Root forks of custom panels start with Auto Review off because publisher consent belongs to the original task. Native review forks keep the project default.
+
+For a custom automatic panel, run `ao workflows preview --project demo --file workflow.yaml` on an operator connection. Check the returned `workflowPublisher.id` and `workflowPublisher.login`. Confirm those values for this launch with `ao spawn --project demo --name "Implement the plan" --workflow team.design-first@2 --workflow-publisher ID:LOGIN --notify none`. Replace the revision, ID and login with the previewed values. If the host sign-in changed, restore the approved account or preview and confirm again.
 
 #### Read a run and recover a receipt
 

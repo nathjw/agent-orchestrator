@@ -370,7 +370,7 @@ type ReviewerSelection struct {
 }
 type Selection struct {
 	Publisher                           *domain.WorkflowPublisher
-	Draft                               bool
+	Draft, Fork                         bool
 	Review                              *ReviewerSelection
 	Ref                                 string
 	Task                                domain.TaskType
