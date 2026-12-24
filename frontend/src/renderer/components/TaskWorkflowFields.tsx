@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { WorkflowPanelComparison } from "./WorkflowPanelComparison";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -69,12 +71,40 @@ function WorkflowSelect<T extends string>({
 }
 
 function selectedFallback(value: WorkflowDraft, refs: string[]) {
-	return (!value.taskType || value.taskType === "implementation") &&
+	return (
+		(!value.taskType || value.taskType === "implementation") &&
 		(!value.workflowRef || value.workflowRef === "ao.implementation@1") &&
-		refs.includes("ao.implementation@1");
+		refs.includes("ao.implementation@1")
+	);
+}
+
+type Reviewer = components["schemas"]["DomainReviewerConfig"];
+export type PanelUndo = {
+	scope: string;
+	previous: Reviewer[];
+	original: Reviewer[];
+	edited?: boolean;
+	panel: components["schemas"]["WorkflowPanelPreview"];
+};
+
+// Review & merge replaces just the edited member and keeps references for
+// untouched ones. Retain independent edits when leaving the workflow.
+function originalRoster(undo: PanelUndo, reviewers: Reviewer[]) {
+	const applied = undo.panel.reviewers ?? [];
+	const restored = reviewers.flatMap((member, i) => {
+		const index = applied[i] === member ? i : applied.indexOf(member);
+		if (index < 0) return [member];
+		return undo.original[index] ? [undo.original[index]] : [];
+	});
+	return [...restored, ...undo.original.slice(applied.length)];
 }
 
 export function TaskWorkflowFields({
+	draft = false,
+	readOnly = false,
+	lead,
+	undo,
+	onValidityChange,
 	value,
 	onChange,
 	hostId,
@@ -86,7 +116,12 @@ export function TaskWorkflowFields({
 	compact = false,
 }: {
 	value: WorkflowDraft;
-	onChange: (value: WorkflowDraft) => void;
+	onChange: (value: WorkflowDraft, reviewers?: Reviewer[], undo?: PanelUndo) => void;
+	draft?: boolean;
+	readOnly?: boolean;
+	lead?: string;
+	undo?: PanelUndo;
+	onValidityChange?: (valid: boolean, key?: string) => void;
 	hostId?: string;
 	projectId?: string;
 	review?: components["schemas"]["WorkflowReviewerSelection"];
@@ -103,18 +138,31 @@ export function TaskWorkflowFields({
 		(d) => d.published && d.ref === value.workflowRef && refs.includes(d.ref),
 	);
 	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
+	const scope = JSON.stringify([
+		hostId,
+		connection,
+		projectId,
+		value.workflowRef,
+		value.taskType,
+		lead,
+		review?.worker,
+		review?.autoReview,
+	]);
+	const target = JSON.stringify([scope, review?.reviewers, draft, disabled]);
 	const check = useQuery({
-		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection],
+		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead],
 		enabled: !!hostId && !!projectId && !!definition,
 		retry: false,
 		queryFn: async () => {
-			const { data, error } = await clientForSessionHost(hostId).POST(
-				"/api/v1/projects/{projectId}/workflows",
-				{
-					params: { path: { projectId: projectId! } },
-					body: { operation: "preview", definition: { ...definition!, document: undefined }, review },
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows", {
+				params: { path: { projectId: projectId! } },
+				// Direct preview and launch both use the host's current project policy.
+				body: {
+					operation: "preview",
+					definition: { ...definition!, document: undefined },
+					review: review?.reviewers ? review : review && { worker: review.worker },
 				},
-			);
+			});
 			if (error || !data) throw apiErrorException(error);
 			return data;
 		},
@@ -122,7 +170,81 @@ export function TaskWorkflowFields({
 	const preview = definition && !check.isError ? check.data : undefined;
 	const publisher = preview?.workflowPublisher;
 	const selectedPublisher = value.workflowPublisher;
-	const samePublisher = publisher && publisher.id === selectedPublisher?.id && publisher.login === selectedPublisher.login;
+	const samePublisher =
+		publisher && publisher.id === selectedPublisher?.id && publisher.login === selectedPublisher.login;
+	const panel = preview?.panel;
+	const queued = !!review?.reviewers;
+	const active = panel?.active ?? (!!preview?.panelRoles?.length && review?.autoReview !== false);
+	const applied =
+		!!panel?.key &&
+		value.workflowPanelKey === panel.key &&
+		(queued ? !!undo && !undo.edited && panel.matches : !panel.matches);
+	const ready = !panel || (!!panel.key && (panel.matches || applied));
+	const valid = !definition || (!check.isFetching && !!preview && (!active || (ready && (draft || !!samePublisher))));
+	useLayoutEffect(() => onValidityChange?.(valid, panel?.key), [onValidityChange, valid, panel?.key]);
+
+	// A refetch may finish after a different project, item or manual roster has replaced this one.
+	const attempt = useRef(0);
+	const [notice, setNotice] = useState("");
+	const previous = useRef({ scope, roster: JSON.stringify(review?.reviewers) });
+	const roster = JSON.stringify(review?.reviewers);
+	useLayoutEffect(() => {
+		setNotice("");
+		return () => {
+			attempt.current++;
+		};
+	}, [target]);
+	const reset = (next: WorkflowDraft, reverting = false) => {
+		const cleared = { ...next, workflowPublisher: undefined, workflowPanelKey: undefined };
+		if (undo) onChange(cleared, reverting ? undo.previous : originalRoster(undo, review?.reviewers ?? []));
+		else onChange(cleared);
+	};
+	useLayoutEffect(() => {
+		if (readOnly || defaultsOnly || disabled) return;
+		const changed = previous.current.scope !== scope || (undo && undo.scope !== scope);
+		const edited = previous.current.roster !== roster && (!undo || JSON.stringify(undo.panel.reviewers) !== roster);
+		previous.current = { scope, roster };
+		if (changed && (undo || value.workflowPanelKey || selectedPublisher)) {
+			reset(value);
+		} else if (edited && (undo || value.workflowPanelKey || selectedPublisher)) {
+			onChange(
+				{ ...value, workflowPublisher: undefined, workflowPanelKey: undefined },
+				undefined,
+				undo && { ...undo, edited: true },
+			);
+		} else if (check.isError && selectedPublisher && value.workflowPanelKey) {
+			onChange({ ...value, workflowPublisher: undefined }, undefined, undo);
+		} else if (value.workflowPanelKey && preview && !check.isFetching && panel?.key !== value.workflowPanelKey) {
+			reset(value);
+			setNotice("The panel changed. Check the reviewers again.");
+		} else if (selectedPublisher && panel && (draft || !active || !samePublisher)) {
+			onChange({ ...value, workflowPublisher: undefined }, undefined, undo);
+			if (!draft && active) setNotice("GitHub account changed. Check the account before confirming again.");
+		}
+	});
+	const apply = async () => {
+		if (!panel?.key || check.isFetching || readOnly || disabled) return;
+		const id = ++attempt.current;
+		const fresh = await check.refetch();
+		if (attempt.current !== id || fresh.isError) return;
+		const next = fresh.data?.panel;
+		if (!next?.reviewers?.length || next.key !== panel.key) {
+			setNotice("The panel changed. Check the reviewers again.");
+			return;
+		}
+		onChange(
+			{ ...value, workflowPanelKey: next.key, workflowPublisher: undefined },
+			queued ? next.reviewers : undefined,
+			review?.reviewers
+				? {
+						scope,
+						previous: review.reviewers,
+						original: undo ? originalRoster(undo, review.reviewers) : review.reviewers,
+						panel: next,
+					}
+				: undefined,
+		);
+	};
 	const selected = value.taskType ?? "implementation";
 	const supported =
 		workflowSupported(value, types.data) &&
@@ -141,7 +263,7 @@ export function TaskWorkflowFields({
 				value={selected}
 				compact={compact}
 				disabled={disabled}
-				onChange={(type) => onChange(changeWorkflow(type))}
+				onChange={(type) => reset(changeWorkflow(type))}
 				options={(Object.keys(taskTypeLabels) as TaskType[]).map((type) => ({
 					value: type,
 					label: taskTypeLabels[type],
@@ -168,64 +290,155 @@ export function TaskWorkflowFields({
 						compact={compact}
 						disabled={disabled}
 						value={value.workflowRef ?? ""}
-						onChange={(ref) => onChange({ ...value, workflowRef: ref || undefined, workflowPublisher: undefined })}
+						onChange={(ref) => reset({ ...value, workflowRef: ref || undefined })}
 						options={[
 							{ value: "", label: "Default" },
-							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map(
-								(ref) => ({
-									value: ref,
-									label: workflowName(ref) + " · " + ref + (refs.includes(ref) ? "" : " · unavailable"),
-									disabled: !refs.includes(ref),
-								}),
-							),
+							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map((ref) => ({
+								value: ref,
+								label: workflowName(ref) + " · " + ref + (refs.includes(ref) ? "" : " · unavailable"),
+								disabled: !refs.includes(ref),
+							})),
 						]}
 					/>
-					{!!preview?.panelRoles?.length && review?.autoReview !== false && (
-						<div className="flex w-full flex-wrap items-center gap-2">
-							{selectedPublisher && <span>Selected GitHub publisher · @{selectedPublisher.login}</span>}
-							{defaultsOnly && publisher && <span>GitHub publisher · @{publisher.login} · Confirm on each work item</span>}
-							{!defaultsOnly && publisher && !samePublisher && (
+					{notice && (
+						<p role="alert" className="w-full">
+							{notice}
+						</p>
+					)}
+					{panel && !active && (
+						<p className="w-full text-muted-foreground">
+							Auto Review off · Manual review available. No automatic panel or GitHub publisher is needed.
+						</p>
+					)}
+					{panel && active && !defaultsOnly && (
+						<WorkflowPanelComparison
+							key={scope + applied}
+							hostId={hostId}
+							panel={applied && undo ? undo.panel : panel}
+							applied={applied}
+							queued={queued}
+							pending={check.isFetching}
+							apply={readOnly ? undefined : apply}
+							undo={applied && !readOnly ? () => reset(value, true) : undefined}
+						/>
+					)}
+					{active && !panel && !defaultsOnly && (
+						<p className="w-full text-muted-foreground">
+							This host requires manual matching. Check {queued ? "Review & merge" : "the project’s reviewer settings"}{" "}
+							or update the host for one-step setup.
+						</p>
+					)}
+					{active && (
+						<div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border p-3 text-[13px] text-foreground [overflow-wrap:anywhere]">
+							<div className="min-w-0 flex-1 basis-56">
+								<p className="font-medium">GitHub comments {publisher && <>· @{publisher.login}</>}</p>
+								<p className="text-muted-foreground">
+									One GitHub account posts the combined review comment, separately from the reviewer agents.
+								</p>
+								{defaultsOnly && <p>Confirm on each work item.</p>}
+								{draft && (
+									<p>
+										Saving a draft grants no consent. Clear Draft to confirm the publisher and mark the item pending.
+									</p>
+								)}
+								{!draft && !ready && !defaultsOnly && <p>Confirm the account after the panel matches.</p>}
+							</div>
+							{!defaultsOnly && !draft && selectedPublisher && (
+								<span>Selected GitHub publisher · @{selectedPublisher.login}</span>
+							)}
+							{!readOnly && !defaultsOnly && !draft && ready && publisher && !samePublisher && (
 								<>
-									{selectedPublisher && <span role="alert">GitHub account changed. Restore the selected account or choose the new publisher.</span>}
+									{selectedPublisher && (
+										<span role="alert">
+											GitHub account changed. Restore the selected account or choose the new publisher.
+										</span>
+									)}
 									<button
 										type="button"
-										className="rounded-md border border-border px-2 py-1 text-foreground hover:bg-muted"
+										className="rounded-md border border-border px-2 py-1 hover:bg-muted"
 										disabled={check.isFetching || check.isError}
-										onClick={() => onChange({ ...value, workflowPublisher: publisher })}
+										onClick={() => {
+											setNotice("");
+											onChange(
+												{ ...value, workflowPublisher: publisher, workflowPanelKey: panel?.key },
+												undefined,
+												undo,
+											);
+										}}
 									>
 										Use @{publisher.login} for GitHub review comments
 									</button>
 								</>
 							)}
-							<button type="button" className="underline" disabled={check.isFetching} onClick={() => void check.refetch()}>
-								Refresh GitHub account
-							</button>
+							{!readOnly && samePublisher && !draft && !defaultsOnly && (
+								<button
+									type="button"
+									className="underline"
+									onClick={() => onChange({ ...value, workflowPublisher: undefined }, undefined, undo)}
+								>
+									Clear
+								</button>
+							)}
+							{!readOnly && (
+								<button
+									type="button"
+									className="underline"
+									disabled={check.isFetching}
+									onClick={() => void check.refetch()}
+								>
+									Refresh GitHub account
+								</button>
+							)}
 						</div>
 					)}
-					{definition && check.error && <p role="alert" className="w-full">
-						{check.error.message}{" "}
-						<button type="button" className="underline" disabled={check.isFetching} onClick={() => void check.refetch()}>Retry preview</button>
-					</p>}
-					{preview?.issues?.map(problem => {
-						const member = /^reviewers\[(\d+)\]: (.*)$/.exec(problem);
-						return <p key={problem} className="w-full text-error [overflow-wrap:anywhere]" role="alert">
-							{member ? <>
-								{member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1]} · {member[2]}.{" "}
-								{review?.reviewers ? "Check Review & merge." : "Check the project’s reviewer settings."}
-							</> : problem}
-						</p>;
-					})}
+					{definition && check.error && (
+						<p role="alert" className="w-full">
+							{check.error.message}{" "}
+							<button
+								type="button"
+								className="underline"
+								disabled={check.isFetching}
+								onClick={() => void check.refetch()}
+							>
+								Retry preview
+							</button>
+						</p>
+					)}
+					{preview?.issues
+						?.filter(
+							(issue) =>
+								defaultsOnly ||
+								(issue !== panel?.currentIssue &&
+									issue !== panel?.blocker &&
+									!panel?.rows?.some((row) => row.blocker && issue === row.role + ": " + row.blocker)),
+						)
+						.map((problem) => {
+							const member = /^reviewers\[(\d+)\]: (.*)$/.exec(problem);
+							return (
+								<p key={problem} className="w-full text-error [overflow-wrap:anywhere]" role="alert">
+									{member ? (
+										<>
+											{member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1]} ·{" "}
+											{member[2]}.{" "}
+											{review?.reviewers ? "Check Review & merge." : "Check the project’s reviewer settings."}
+										</>
+									) : (
+										problem
+									)}
+								</p>
+							);
+						})}
 					{preview && (
 						<details className="w-full [overflow-wrap:anywhere]">
 							<summary>
 								Preview · {preview.maxTurns} initial {preview.maxTurns === 1 ? "turn" : "turns"} at most
 								{preview.width > 0 && <> · up to {preview.width} parallel branches</>}
 							</summary>
-							{!!preview.panelRoles?.length && (
+							{!!preview.panelRoles?.length && !panel && (
 								<p>
 									{review?.autoReview === false && "Auto Review off · Manual review available. "}
-									Shared worktree · Primary then supporting reviewers · {preview.panelRoles.join(" → ")}.
-									Each pass can incur new charges.
+									Shared worktree · Primary then supporting reviewers · {preview.panelRoles.join(" → ")}. Each pass can
+									incur new charges.
 								</p>
 							)}
 							{preview.bindings?.map((line, i) => <p key={i}>{line}</p>)}
@@ -244,11 +457,14 @@ export function TaskWorkflowFields({
 						type="checkbox"
 						className="accent-primary"
 						checked={!!value.workflowRef}
-						onChange={(event) => onChange({
-							...value,
-							workflowRef: event.target.checked ? "ao.implementation@1" : undefined,
-							workflowPublisher: undefined,
-						})}
+						onChange={(event) =>
+							onChange({
+								...value,
+								workflowPanelKey: undefined,
+								workflowRef: event.target.checked ? "ao.implementation@1" : undefined,
+								workflowPublisher: undefined,
+							})
+						}
 					/>
 					Use workflow engine (preview)
 				</label>
@@ -259,9 +475,7 @@ export function TaskWorkflowFields({
 					value={value.requestedOutput ?? ""}
 					compact={compact}
 					disabled={disabled}
-					onChange={(requestedOutput) =>
-						onChange({ ...value, requestedOutput: requestedOutput || undefined })
-					}
+					onChange={(requestedOutput) => onChange({ ...value, requestedOutput: requestedOutput || undefined })}
 					options={[
 						{ value: "", label: "No preference" },
 						{ value: "plan", label: "Plan" },
@@ -287,8 +501,8 @@ export function TaskWorkflowFields({
 						/>
 					</label>
 					<p className="text-xs leading-relaxed text-muted-foreground">
-						Enter the review brief in the task prompt. One automatic review is requested; later commits
-						require a new explicit request. The task stays open after review.
+						Enter the review brief in the task prompt. One automatic review is requested; later commits require a new
+						explicit request. The task stays open after review.
 					</p>
 					<div className={compact ? "flex flex-wrap items-center gap-x-4 gap-y-2" : "space-y-2"}>
 						<label className="flex items-center gap-2">

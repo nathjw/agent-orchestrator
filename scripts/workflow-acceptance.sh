@@ -21,8 +21,8 @@ case "${1:-controlled}" in
   journeys)
     export AO_WORKFLOW_TEST_INSPECTIONS="$scratch"
     (cd backend && go test -count=1 ./internal/service/workflow \
-      -run '^Test(WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
-    npm --prefix frontend test -- src/renderer/components/WorkflowRun.test.tsx -t 'engine inspections'
+      -run '^Test(WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
+    npm --prefix frontend test -- src/renderer/components/{WorkflowRun,TaskWorkflowFields}.test.tsx -t 'engine inspections'
     ;;
   renderer)
     npm --prefix frontend test -- \

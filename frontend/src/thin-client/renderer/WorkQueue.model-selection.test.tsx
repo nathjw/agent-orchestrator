@@ -213,3 +213,75 @@ it("saves an unset primary DeepSeek reviewer permission without granting Auto", 
  expect(api.post.mock.calls[0][1].body.settings.reviewer).toMatchObject({harness:"deepseek-harness",agentConfig:{model:"deepseek-harness/default"}});
  expect(api.post.mock.calls[0][1].body.settings.reviewer.agentConfig.permissions).toBeUndefined();
 });
+
+it("applies and undoes the panel in Review & merge, then saves a draft without consent", async () => {
+	const previous = api.get.getMockImplementation();
+	const ref = "team.design-first@2";
+	api.get.mockImplementation(async (path: string, ...args: unknown[]) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation", workflowRefs: [ref] }] } };
+		if (path.endsWith("/workflows"))
+			return { data: { definitions: [{ ref, published: true, source: "{}", taskType: "implementation" }] } };
+		return previous?.(path, ...args);
+	});
+	const reviewer = { harness: "claude-code", agentConfig: { model: "claude-code/default", effort: "high" } };
+	const reviewers = [reviewer, reviewer, reviewer, reviewer, reviewer];
+	api.post.mockImplementation(async (path, { body }) => {
+		if (!path.endsWith("/workflows")) return { data: {} };
+		const matches = body.review.reviewers.length === 5;
+		return {
+			data: {
+				maxTurns: 3,
+				width: 5,
+				workflowPublisher: { id: 9, login: "owner" },
+				panel: {
+					active: true,
+					matches,
+					source: "Work item",
+					key: "checked",
+					reviewers,
+					rows: reviewers.map((r, i) => ({
+						role: "role-" + i,
+						action: matches ? "Keep" : i ? "Add" : "Change",
+						required: { harness: r.harness, ...r.agentConfig },
+					})),
+				},
+			},
+		};
+	});
+	const { user, dialog } = await editor();
+	await user.click(dialog.getByRole("checkbox", { name: "Draft" }));
+	const picker = dialog.getByRole("combobox", { name: "Workflow" });
+	await user.selectOptions(picker, ref);
+	const apply = async () => {
+		await user.click(await dialog.findByRole("button", { name: "Use these reviewers" }));
+		await waitFor(() => expect(dialog.getByLabelText("Reviewer harness")).toHaveValue("claude-code"));
+		expect(dialog.getByText("Additional reviewers")).toHaveTextContent("4");
+	};
+	await apply();
+	await user.click(await dialog.findByRole("button", { name: "Undo" }));
+	expect(dialog.getByLabelText("Reviewer harness")).toHaveValue(defaults.reviewer.harness);
+	await apply();
+	await user.click(dialog.getByText("Additional reviewers", { exact: true }));
+	await user.click(dialog.getByRole("button", { name: "Remove additional reviewer 1" }));
+	expect(dialog.queryByRole("button", { name: "Undo" })).toBeNull();
+	await user.selectOptions(picker, "");
+	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
+	expect(dialog.getByLabelText("Reviewer harness")).toHaveValue(defaults.reviewer.harness);
+	await user.selectOptions(picker, ref);
+	await apply();
+	expect(dialog.queryByText(/Use @owner/)).toBeNull();
+	expect(dialog.getByRole("textbox", { name: "Work item prompt" })).toHaveValue("Fix the regression");
+	const save = dialog.getByRole("button", { name: "Save draft" });
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	const body = api.post.mock.calls.at(-1)![1].body;
+	expect(body.draft).toBe(true);
+	expect(body.settings).toMatchObject({
+		reviewer,
+		additionalReviewers: reviewers.slice(1),
+		lead: defaults.lead,
+		workflowPanelKey: "checked",
+	});
+	expect(body.settings.workflowPublisher).toBeUndefined();
+	expect(body.settings.workflowSnapshot).toBeUndefined();
+});

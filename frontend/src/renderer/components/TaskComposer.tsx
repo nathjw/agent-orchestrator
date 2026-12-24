@@ -179,6 +179,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
+	const [panelValid, setPanelValid] = useState(true);
+	const validatePanel = useCallback((valid: boolean) => setPanelValid(valid), []);
 	const [workflow, setWorkflow] = useState<WorkflowDraft>({});
  const types = useTaskTypes(hostId, hostConnected && !taskParentId, projectId===STANDALONE_WORKSPACE_ID?undefined:projectId);
  const type = workflow.taskType ?? "implementation";
@@ -709,7 +711,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, retryPending, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
-		if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? "Unable to start task");
+		if (!replay && !panelValid && !taskParentId) throw new Error("Check the workflow preview and GitHub publisher.");
+  if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? "Unable to start task");
 
 		setIsSubmitting(true);
 		setError(undefined);
@@ -822,7 +825,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
 			let message = err instanceof Error ? err.message : "Unable to start task";
 			if (err instanceof TaskCreateError) {
-				if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
+				if (err.code === "WORKFLOW_PANEL_CHANGED" || err.code === "INVALID_WORKFLOW_PANEL") {
+     void queryClient.invalidateQueries({queryKey:["workflow-preview",hostId,projectId]});
+    } else if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
 					// Only a definitive refusal may replace the route snapshot. An
 					// uncertain send still owns its original request ID and selection.
 					message = "This group changed. Review your selection.";
@@ -968,7 +973,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	};
 
 	return {
-		workflowControl: taskParentId ? undefined : {value:workflow, review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType!==workflow.taskType)setAutoMerge(false);setError(undefined);}},
+		workflowControl: taskParentId ? undefined : {value:workflow, onValidityChange:validatePanel, lead:JSON.stringify([requestedModel,requestedEffort,accountId]), review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType!==workflow.taskType)setAutoMerge(false);if(value.workflowRef!==workflow.workflowRef||value.workflowPublisher)setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
    compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
    value={requestedReviewer} onValidityChange={setReviewerValid}
@@ -1027,9 +1032,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
-		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && workflowSupported(workflow, types.data) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
+		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (panelValid && workflowValid(workflow) && workflowSupported(workflow, types.data) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
 		isSubmitting,
-		isDirty: Boolean(taskGroup) || editingGroup || (!useMemories && memoriesAvailable) || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: Boolean(workflow.workflowRef || taskGroup) || editingGroup || (!useMemories && memoriesAvailable) || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1178,7 +1183,7 @@ export function TaskComposer({
 				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
 			/>
 		</div> : null}
-		{task.workflowControl ? <div className="px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}/>{task.reviewerControl}</div> : null}
+		{task.workflowControl ? <div className="has-[section]:max-h-[45vh] has-[section]:overflow-y-auto px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}/>{task.reviewerControl}</div> : null}
 		{task.memories ? <div className="px-3 py-2"><MemoryOptIn {...task.memories} /></div> : null}
 		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} compact /></div> : null}
 		{task.groupControl ? <div className="px-3 py-2"><TaskGroupPicker {...task.groupControl} disabled={task.isSubmitting} /></div> : null}

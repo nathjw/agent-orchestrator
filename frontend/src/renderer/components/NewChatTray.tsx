@@ -46,7 +46,7 @@ export function NewChatTray({ children, task, frozen, replay }: {
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 				{children}
 				{task.workflowControl ? (
-					<fieldset disabled={frozen} className="min-w-0 max-w-full space-y-3">
+					<fieldset disabled={frozen} className="min-w-0 max-w-full space-y-3 has-[section]:w-full has-[section]:max-h-[45vh] has-[section]:overflow-y-auto">
 						<TaskWorkflowFields {...task.workflowControl} disabled={frozen} compact />
 						{task.reviewerControl}
 					</fieldset>
