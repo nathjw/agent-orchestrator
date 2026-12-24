@@ -2236,7 +2236,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	}
 
 	return (
-		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
+		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail" data-session-workspace="">
 			{!hostId && session?.mode !== "chat" && sessionAgentExited(session) && autoResume.variables === sessionId && autoResume.isError ? (
 				<p className="px-4 py-2 text-xs text-error" role="alert">
 					{apiErrorMessage(autoResume.error)}

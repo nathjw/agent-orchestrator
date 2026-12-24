@@ -1,12 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { useUiStore } from "../stores/ui-store";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { aoBridge } from "../lib/bridge";
+import { useSelectedAgent } from "../lib/task-agent-selection";
+import { sessionUiKey } from "../lib/hosts";
 import { WorkflowRun } from "./WorkflowRun";
 import implementationRun from "./testdata/implementation-run.json";
 
-const host = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
+const host = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), connected: true }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
+vi.mock("../hooks/useHostConnection", () => ({ useConnectedHosts: () => host.connected ? ["h", "one", "two", "host", "first", "second"] : [] }));
 afterEach(cleanup);
 
 it("retains notes and the decision receipt on reconnect and requires feedback to revise", async () => {
@@ -68,17 +74,26 @@ it("links each attempt to its own task agent and turn", async () => {
 	host.GET.mockResolvedValue({
 		data: { run: "run", workflowRef: "team.build@1", selection: ["Lead · codex", "Approved GitHub publisher · @operator"], revision: 2, steps },
 	});
+	function Agent() {
+		const [agent] = useSelectedAgent(sessionUiKey("lead", "h"));
+		return <output>{agent}</output>;
+	}
 	render(
 		<QueryClientProvider client={new QueryClient()}>
-			<WorkflowRun hostId="h" id="lead" />
+			<WorkflowRun hostId="h" id="lead" /><Agent />
 		</QueryClientProvider>,
 	);
-	expect(await screen.findByRole("button", { name: "session-1" })).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "session-2" })).toBeInTheDocument();
-	expect(screen.getByText("team.build@1")).toBeInTheDocument();
+	const user = userEvent.setup();
+	for (const n of [1, 2]) {
+		await user.click(await screen.findByRole("button", { name: new RegExp("Architect.*Attempt " + n) }));
+		await user.click(screen.getByRole("button", { name: "Open agent conversation" }));
+		expect(screen.getByRole("status")).toHaveTextContent("session-" + n);
+	}
+	expect(screen.getByText("Build v1")).toBeVisible();
 	expect(screen.getByText("Lead · codex")).toBeInTheDocument();
 	expect(screen.getByText("Approved GitHub publisher · @operator")).toBeInTheDocument();
-	expect(screen.getByText("Turn turn-2")).toBeInTheDocument();
+		await user.click(screen.getByText("Diagnostics"));
+	expect(await screen.findByText(/turn-2/)).toBeVisible();
 });
 
 it("shows ordered branch progress for the pinned pass and keeps reports inspectable", async () => {
@@ -108,9 +123,10 @@ it("shows ordered branch progress for the pinned pass and keeps reports inspecta
 			<WorkflowRun hostId="h" id="lead" />
 		</QueryClientProvider>,
 	);
-	await screen.findByText("3 of 4 reports received, waiting for security on PR 42 at head B");
-	expect(screen.getAllByRole("listitem").map((i) => i.textContent?.split(" ")[0])).toEqual(members);
-	await userEvent.setup().click(screen.getByText("intent report · Attempt 1"));
+	await screen.findByRole("button", { name: /3 of 4 done/ });
+	expect(screen.getByText(/Pinned target · org\/repo#42 · Revision B/)).toBeVisible();
+	expect(screen.getAllByRole("listitem").map(i => i.textContent?.toLowerCase().replace(/complete|in progress/g, ""))).toEqual(members);
+	await userEvent.setup().click(screen.getByRole("button", { name: /Intent.*Attempt 1/ }));
 	expect(screen.getByText("Assessment intent")).toBeVisible();
 	expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
 });
@@ -119,20 +135,20 @@ it.each([
 	{
 		state: "joined",
 		result: { joined: true, completed: ["general", "intent", "compliance", "security"] },
-		progress: "4 of 4 reports received",
-		missing: "received",
+		progress: "4 of 4 done",
+		missing: "Received",
 	},
 	{
 		state: "in progress",
 		result: { joined: false, completed: ["general", "security"], outstanding: ["intent", "compliance"] },
-		progress: "2 of 4 reports received, waiting for intent, compliance",
-		missing: "pending",
+		progress: "2 of 4 done",
+		missing: "Waiting",
 	},
 	{
 		state: "superseded",
 		result: { joined: false, completed: ["general", "security"], superseded: true },
-		progress: "2 of 4 reports received · superseded",
-		missing: "superseded",
+		progress: "2 of 4 done",
+		missing: "Superseded",
 	},
 ])("uses $state group results when the command window contains only one reader", async ({ result, progress, missing }) => {
 	const members = ["general", "intent", "compliance", "security"];
@@ -155,12 +171,10 @@ it.each([
 			<WorkflowRun hostId="h" id="lead" />
 		</QueryClientProvider>,
 	);
-	await screen.findByText(progress);
-	expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-		"general · received",
-		"intent · " + missing,
-		"compliance · " + missing,
-		"security · received · attempt 1",
+	const group = await screen.findByRole("button", { name: new RegExp("Parallel work.*" + progress) });
+	expect(within(group.parentElement!).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+		"General" + (result.superseded ? "Superseded" : "Received"),
+		"Intent" + missing, "Compliance" + missing, "Security" + (result.superseded ? "Superseded" : "Complete"),
 	]);
 });
 
@@ -296,10 +310,9 @@ it("keeps settled reports on a superseded pass and only waits for the new head",
 			<WorkflowRun hostId="h" id="lead" />
 		</QueryClientProvider>,
 	);
-	await screen.findByText(/waiting for security on PR 42 at head B/);
-	expect(screen.queryByText(/waiting for security on PR 42 at head A/)).toBeNull();
-	expect(screen.getByText("3 of 4 reports received · superseded on PR 42 at head A")).toBeVisible();
-	await userEvent.setup().click(screen.getAllByText("intent report · Attempt 1")[0]);
+	await screen.findByRole("button", { name: /3 of 4 done.*Waiting for 1/ });
+	expect(screen.getByRole("button", { name: /3 of 4 done.*Superseded/ })).toBeVisible();
+	await userEvent.setup().click(screen.getAllByRole("button", { name: /Intent.*Attempt 1/ })[0]);
 	expect(screen.getByText("A intent")).toBeVisible();
 });
 
@@ -333,13 +346,357 @@ it("reuses the pinned topology only on the original host while it remains availa
 		</QueryClientProvider>
 	);
 	const view = render(inspector("first"));
-	await screen.findByText(/Lead assignment · pending/);
+	await screen.findByText(/Lead assignment · Queued/);
 	await client.invalidateQueries({ queryKey });
 	expect(host.GET.mock.calls[1][1].params.query).toEqual({ knownSnapshot: snapshot });
 	expect(client.getQueryData(queryKey)).toMatchObject({ topology });
 	await client.invalidateQueries({ queryKey });
 	expect(client.getQueryData(queryKey)).not.toHaveProperty("topology");
 	view.rerender(inspector("second"));
-	await screen.findByText(/Lead assignment · pending/);
+	await screen.findByText(/Lead assignment · Queued/);
 	expect(host.GET.mock.calls[3][1].params.query).toBeUndefined();
+});
+
+const url = "https://github.com/org/repo/pull/42";
+const subjects = [{ pr: url, head: "a".repeat(40), identity: "secret", version: 1, scope: "pr/" + url }];
+// Reduced to the inspection fields exercised by TestWorkflowDesignPanel.
+// In particular, the panel pass and the handler occurrence are distinct.
+function panelRun(pass: string, joined = false) {
+	const members = ["general", "intent", "compliance", "security"];
+	const group = "group/" + pass;
+	const location = { occurrence: "handler/" + pass, node: "$/split", handler: "$/watch/review", event: "ao.reviewTarget" };
+	const steps = members.map((branch, i) => {
+		const received = i < 3 || joined;
+		return {
+			path: "$/" + pass + "/" + branch, effectKey: pass + branch, name: branch + "-reviewer", kind: "agent",
+			attempt: 1, status: received ? "settled" : "claimed", received, revision: 1, subjects,
+			reviewPass: pass, location: { ...location, group, branch, members, node: "$/" + branch },
+			report: received ? { approved: i < 3, requiredChanges: i < 3 ? 0 : 1, suggestions: 0 } : undefined,
+			detail: received ? JSON.stringify({ summary: pass + " " + branch, requiredChanges: [], suggestions: [] }) : undefined,
+		};
+	});
+	const nodes = [
+		{ id: "$/split", arm: "main", workflow: "team.panel@2", kind: "parallel", join: "all" },
+		...steps.map(s => ({ id: s.location.node, parent: "$/split", arm: "branch", kind: "agent", name: s.name,
+			binding: s.location.branch, workflow: "team.panel@2" })),
+	];
+	return {
+		...implementationRun, workflowRef: "team.panel@2", topology: { nodes, root: "team.panel@2" },
+		selection: ["Auto Review on · Auto Merge off"], steps,
+		pullRequests: [{ url, number: 42, head: subjects[0].head, ci: "pending", state: "open" }],
+		reviews: [{ id: pass, batch: "batch", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }],
+		groups: [{ id: group, location, members, joined, completed: members.slice(0, joined ? 4 : 3), outstanding: joined ? [] : ["security"] }],
+		events: [{ revision: 1, recorded: 1700000000000, changes: steps.map(s => ({ key: s.effectKey, kind: "requested" })) }],
+	};
+}
+
+function reader(data: unknown) {
+	const cache = new QueryClient();
+	host.GET.mockReset().mockResolvedValue({ data });
+	const page = () => <QueryClientProvider client={cache}>
+		<div data-session-workspace="">
+			<div className="session-split">
+				<textarea aria-label="Chat draft" />
+				<WorkflowRun id="lead" hostId="h" title="Harden validation" />
+			</div>
+		</div>
+	</QueryClientProvider>;
+	const rendered = render(page());
+	return {
+		user: userEvent.setup(),
+		rerender: () => rendered.rerender(page()),
+		update: (updated: unknown) => act(async () => {
+			host.GET.mockResolvedValue({ data: updated });
+			await cache.invalidateQueries({ queryKey: ["workflow-run", "h", "lead"] });
+		}),
+	};
+}
+
+it("keeps one host observer, chat position, keyboard focus and the chosen pass across expansion and new evidence", async () => {
+	const first = panelRun("first");
+	const { user, update } = reader(first);
+	await screen.findByRole("heading", { name: "Security is reviewing the pull request" });
+	const chat = screen.getByLabelText("Chat draft");
+	await user.type(chat, "unsubmitted");
+	chat.scrollTop = 83;
+	const overview = screen.getByRole("region", { name: "Run overview" });
+	expect(overview).toHaveTextContent("3 of 4 done");
+	expect(overview).toHaveTextContent("Waiting for 1");
+	await user.click(within(overview).getByRole("button", { name: /Intent.*Approved/ }));
+	const open = screen.getByRole("button", { name: "Open Run" });
+	open.focus();
+	await user.keyboard("{Enter}");
+	expect(screen.getByRole("button", { name: "Back to task" })).toHaveFocus();
+	expect(screen.getByText("Harden validation")).toBeVisible();
+	expect(screen.getByText("first intent")).toBeVisible();
+	expect(host.GET).toHaveBeenCalledTimes(1);
+	const card = within(overview).getByRole("button", { name: /Intent.*Approved/ });
+	card.focus();
+	const second = panelRun("second");
+	await update({
+		...second, revision: 2,
+		groups: [{ ...first.groups[0], superseded: true, outstanding: [] }, ...second.groups],
+		reviews: [{ ...first.reviews[0], comparison: "superseded" }, ...second.reviews],
+		steps: [...first.steps.map(s => ({ ...s, superseded: true })), ...second.steps],
+	});
+	await waitFor(() => expect(card).toHaveTextContent("Superseded"));
+	expect(card).toHaveFocus();
+	expect(screen.getByText("first intent")).toBeVisible();
+	expect(within(overview).queryByText("Approved")).toBeNull();
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(open).toHaveFocus());
+	expect(chat).toHaveValue("unsubmitted");
+	expect(chat.scrollTop).toBe(83);
+	expect(screen.getByText("first intent")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(within(overview).getByRole("button", { name: /Security.*Reviewing/ })).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByRole("region", { name: "Workflow run" }).textContent).not.toMatch(/\$\/|[a-f0-9]{24}|\{"|ao\.|claimed|dispatching|manual_merge/);
+});
+
+it("keeps a decision and notes mounted across expansion, disconnection, reconciliation and a rejection", async () => {
+	const step = { ...implementationRun.steps[0], status: "gate", control: "decide", name: "Proceed?", kind: "human",
+		choices: ["reject"], key: "gate", evidence: "gate-proof" };
+	const run = { ...implementationRun, steps: [step] };
+	const { user, rerender, update } = reader(run);
+	await screen.findByText("Waiting for your decision");
+	const notes = screen.getByLabelText("Decision notes");
+	await user.type(notes, "Wrong target");
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	const reject = screen.getByRole("button", { name: "reject" });
+	try {
+		host.connected = false;
+		rerender();
+		expect(screen.getByText(/last known state/)).toBeVisible();
+		expect(reject).toBeDisabled();
+		expect(notes).toHaveValue("Wrong target");
+	} finally {
+		host.connected = true;
+		rerender();
+	}
+	await waitFor(() => expect(reject).toBeEnabled());
+	host.POST.mockResolvedValueOnce({ error: { message: "This decision expired" } });
+	await user.click(reject);
+	await screen.findByRole("alert");
+	expect(notes).toHaveValue("Wrong target");
+	await update({ ...run, steps: [{ ...step, status: "stale", control: undefined }] });
+	await waitFor(() => expect(screen.queryByRole("button", { name: "reject" })).toBeNull());
+	expect(screen.getByText("Run blocked")).toBeVisible();
+});
+
+it("distinguishes publication from feedback, concurrent checks, delivery and confirmed settlement", async () => {
+	const run = panelRun("first", true);
+	const publish = { ...run.steps[3], effectKey: "publish", name: "ao.submitReview", location: {}, status: "pending", received: false };
+	const { user, update } = reader({ ...run, steps: [...run.steps, publish] });
+	await screen.findByText("1 required change in review");
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).not.toHaveTextContent(/Received|Receipt/);
+	expect(details).toHaveTextContent("Pinned target · org/repo#42 · Revision aaaaaaaa");
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	expect(screen.queryByText("Feedback sent to the lead")).toBeNull();
+	const feedback = { ...publish, effectKey: "feedback", name: "ao.sendFeedback", reviewPass: undefined, report: undefined, received: true, status: "settled" };
+	await update({ ...run, steps: [...run.steps, { ...publish, received: true }, feedback] });
+	expect(await screen.findByRole("heading", { name: "Feedback sent to the lead" })).toBeVisible();
+	expect(screen.getByText("1 required change in the published review.")).toBeVisible();
+	const prs = [run.pullRequests[0], { url: url + "1", number: 421, state: "open", ci: "failing" }];
+	await update({ ...run, pullRequests: prs, milestones: ["ready"] });
+	expect(await screen.findByText("Waiting for final settlement")).toBeVisible();
+	expect(screen.getByRole("link", { name: /PR #421/ })).toBeVisible();
+	expect(screen.queryByText("Merged")).toBeNull();
+	await update({ ...run, active: false, outcome: "success", pullRequests: [{ ...prs[0], state: "merged", ci: "passing" }] });
+	expect(await screen.findByText("Run complete")).toBeVisible();
+	expect(screen.getByText("Merged")).toHaveAttribute("data-tone", "merged");
+	expect(screen.getByText("Passed")).toBeVisible();
+});
+
+it("keeps a keyless publication settlement in the earlier pass of a shared handler", async () => {
+	const first = panelRun("first", true);
+	const next = panelRun("next");
+	const head = "b".repeat(40);
+	const location = { ...first.groups[0].location, node: "$/publish" };
+	const publish = { ...first.steps[3], kind: "action", name: "ao.submitReview", location, effectKey: "publish",
+		receivedAt: 1700000000000 };
+	const node = { id: location.node, parent: location.handler, arm: "handler", kind: "action", name: publish.name };
+	const { user } = reader({
+		...next, topology: { ...next.topology, nodes: [...next.topology.nodes, node] },
+		pullRequests: [{ ...next.pullRequests[0], head }],
+		reviews: [{ ...first.reviews[0], comparison: "superseded" }, { ...next.reviews[0], head }],
+		steps: [...first.steps, publish, ...next.steps.map(s => ({ ...s, subjects: [{ ...subjects[0], head }] }))],
+		groups: [...first.groups, ...next.groups],
+		events: [{ revision: 2, changes: [{ kind: "settled", location }] }],
+	});
+	const map = await screen.findByRole("region", { name: "Run overview" });
+	expect(map).toHaveTextContent("3 of 4 done");
+	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).toHaveTextContent("Revision bbbbbbbb");
+	await user.click(screen.getByText(/Steps and attempts/));
+	await user.click(screen.getByRole("button", { name: /Publish review.*Attempt 1/ }));
+	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Superseded");
+	await user.click(within(details).getByText(/Pinned target · org\/repo#42 · Revision aaaaaaaa/));
+	expect(await within(details).findByText(subjects[0].head)).toBeVisible();
+	expect(details).toHaveTextContent("Receipt");
+	expect(details).not.toHaveTextContent("bbbbbbbb");
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	expect(details).toHaveTextContent("Revision bbbbbbbb");
+});
+
+it("matches native review by batch and target, keeps unknowns distinct and handles stopped and no-PR history", async () => {
+	const run = { ...implementationRun, pullRequests: [{ url, number: 42, head: "b".repeat(40) }],
+		steps: [{ ...implementationRun.steps[0], status: "settled", received: true,
+		name: "ao.requestNativeReview", reviewBatch: "batch", subjects }],
+		reviews: [{ batch: "batch", id: "native", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }] };
+	const { update } = reader(run);
+	await screen.findByText("Native review is running");
+	expect(screen.getByRole("region", { name: "Step details" })).toHaveTextContent("Pinned target · org/repo#42 · Revision aaaaaaaa");
+	await update({ ...run, reviews: [{ ...run.reviews[0], comparison: "unknown", verdict: "approved" }] });
+	expect(await screen.findByText("Review revision unverified")).toBeVisible();
+	expect(screen.queryByText("Approved")).toBeNull();
+	expect(screen.getByRole("region", { name: "Step details" })).toHaveTextContent("Revision aaaaaaaa");
+	await update({ ...run, graphAvailable: false, topology: undefined, outcome: "stopped" });
+	expect(await screen.findByRole("heading", { name: "Run stopped" })).toBeVisible();
+	expect(screen.getByText(/History only/)).toBeVisible();
+	await update({ ...implementationRun, workflowRef: "ao.planning@1", steps: [], outcome: "success", topology: undefined });
+	expect(await screen.findByText("Planning v1")).toBeVisible();
+	expect(await screen.findByText("Run complete")).toBeVisible();
+	expect(screen.queryByText("Merged")).toBeNull();
+});
+
+const decision = {
+	path: "$/0", key: "approval", effectKey: "approval", evidence: "proof", attempt: 1, revision: 1,
+	name: "Approve?", kind: "human", control: "decide", status: "gate", choices: ["approve"],
+};
+
+it("keeps each parallel approval beside its full question, independently of its map label", async () => {
+	const prompts = ["Approve changes to src/api?", "Release the client with {debug: false}?"];
+	const members = ["api", "client"];
+	const steps = prompts.map((name, i) => ({
+		...decision, name, key: members[i], effectKey: members[i], path: "$/" + i,
+		location: { group: "pair", branch: members[i], members },
+	}));
+	const { user } = reader({ ...implementationRun, steps });
+	const approvals = await screen.findAllByRole("button", { name: "approve" });
+	expect(approvals).toHaveLength(2);
+	for (const [i, button] of approvals.entries()) {
+		const section = button.closest("section")!;
+		expect(within(section).getByText(prompts[i])).toBeVisible();
+		expect(section).not.toHaveTextContent(prompts[1 - i]);
+	}
+	host.POST.mockResolvedValueOnce({ data: {} });
+	await user.click(approvals[1]);
+	expect(host.POST.mock.lastCall?.[1].body.key).toBe("client");
+});
+
+it.each(["subjects", "target"])("distinguishes same-number pinned PRs and revisions using %s", async source => {
+	const a = "https://github.com/org/a/pull/1";
+	const b = "https://github.com/org/b/pull/1";
+	const headA = "123abcde" + "0".repeat(32);
+	const headB = "567def01" + "1".repeat(32);
+	const pins = source === "subjects" ? { subjects: [{ pr: a, head: headA }, { pr: a, base: "base" }, { pr: b, head: headB }] } :
+		{ target: a + " " + headA + ", " + b + " " + headB };
+	const { user } = reader({ ...implementationRun, steps: [{ ...decision, ...pins }],
+		pullRequests: [{ url: a, number: 1, head: "changed" }, { url: b, number: 1, head: "new" }] });
+	const section = (await screen.findByRole("button", { name: "approve" })).closest("section")!;
+	for (const [repo, head] of [["org/a#1", headA], ["org/b#1", headB]]) {
+		const summary = within(section).getByText(new RegExp(repo), { selector: "summary" });
+		expect(summary).toHaveTextContent(head.slice(0, 8));
+		await user.click(summary);
+		expect(await within(summary.parentElement!).findByText(head)).toBeVisible();
+	}
+});
+
+it("shows all named gate inputs even when one is called content", async () => {
+	const detail = JSON.stringify({ content: "Draft", risks: ["Data loss"], files: ["src/db.ts"] });
+	reader({ ...implementationRun, steps: [{ ...decision, detail }] });
+	const section = (await screen.findByRole("button", { name: "approve" })).closest("section")!;
+	for (const text of ["Draft", "risks", "Data loss", "src/db.ts"]) expect(within(section).getByText(text)).toBeVisible();
+});
+
+it("keeps version as a named gate input and hides only pinned artifact identifiers", async () => {
+	const detail = JSON.stringify({ content: "Draft", version: "Release candidate" });
+	const { update } = reader({ ...implementationRun, steps: [{ ...decision, detail }] });
+	expect(await screen.findByText("Release candidate")).toBeVisible();
+	const nested = JSON.stringify({
+		draft: { version: "artifact-id", content: "Pinned draft" },
+		request: { Kind: "Receipt", ID: "receipt-id", Fields: { reason: "Check src/app.ts" } },
+	});
+	await update({ ...implementationRun, steps: [{ ...decision, detail: nested }] });
+	expect(await screen.findByText("Pinned draft")).toBeVisible();
+	expect(screen.getByText("Check src/app.ts")).toBeVisible();
+	expect(screen.queryByText(/artifact-id|receipt-id/)).toBeNull();
+});
+
+it("preserves authored paths and code in earlier artifacts, decisions and review findings", async () => {
+	const steps = [
+		{ name: "writer", kind: "agent", detail: "Update src/api.ts and return {ok: true}" },
+		{ name: "ao.present", kind: "action", detail: "Plan in docs/plan.md" },
+		{ name: "Proceed?", kind: "human", decision: { choice: "revise", notes: "Fix src/api.ts" } },
+		{ name: "reviewer", kind: "agent", detail: JSON.stringify({ summary: "See lib/review.ts", suggestions: [],
+			requiredChanges: [{ description: "Validate /api", recommendation: "Use check_id()" }] }) },
+	].map((step, i) => ({ ...step, path: "$/" + i, attempt: i + 1, status: "settled", received: true, revision: i + 1 }));
+	const { user } = reader({ run: "old", steps });
+	await screen.findByText(/History only/);
+	const details = screen.getByRole("region", { name: "Step details" });
+	for (const [i, text] of ["Update src/api.ts and return {ok: true}", "Plan in docs/plan.md", "Fix src/api.ts", "See lib/review.ts"].entries()) {
+		await user.click(screen.getByRole("button", { name: new RegExp("Attempt " + (i + 1)) }));
+		expect(details).toHaveTextContent(text);
+	}
+	expect(details).toHaveTextContent("Validate /api");
+	expect(details).toHaveTextContent("Use check_id()");
+});
+
+it.each([false, true])("opens PRs using the configured tab preview (%s)", async enabled => {
+	const { developerMode, prView } = useUiStore.getState();
+	useUiStore.setState({ developerMode: true, prView: enabled });
+	const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+	const key = sessionUiKey("lead", "h");
+	const { result } = renderHook(() => ({ agent: useSelectedAgent(key), tabs: usePRTabs(key) }));
+	try {
+		act(() => result.current.agent[1]("reader"));
+		const { user } = reader(panelRun("preview"));
+		await user.click(await screen.findByRole("button", { name: "Open Run" }));
+		const pr = screen.getByRole(enabled ? "button" : "link", { name: "#42" });
+		await user.click(pr);
+		if (enabled) {
+			expect(external).not.toHaveBeenCalled();
+			expect(result.current.tabs.active).toBe(url);
+			expect(result.current.agent[0]).toBeUndefined();
+			expect(screen.getByRole("button", { name: "Open Run" })).toBeVisible();
+		} else {
+			expect(external).toHaveBeenCalledWith(url);
+			expect(result.current.tabs.active).toBeNull();
+			expect(result.current.agent[0]).toBe("reader");
+			expect(screen.getByRole("button", { name: "Back to task" })).toBeVisible();
+		}
+	} finally {
+		external.mockRestore();
+		act(() => {
+			result.current.agent[1](undefined);
+			resetPRTabs();
+			useUiStore.setState({ developerMode, prView });
+		});
+	}
+});
+
+it("shows one native review when its batch is reused by a targetless reconciliation", async () => {
+	const request = { ...implementationRun.steps[0], name: "ao.requestNativeReview", reviewBatch: "batch", received: true, status: "settled" };
+	reader({ ...implementationRun, steps: [{ ...request, subjects }, { ...request, effectKey: "reconcile", revision: 2 }],
+		reviews: [{ batch: "batch", id: "native", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }] });
+	const map = await screen.findByRole("region", { name: "Run overview" });
+	expect(within(map).getAllByRole("button", { name: /Native review.*Reviewing/ })).toHaveLength(1);
+});
+
+it("distinguishes offered, withdrawn and consumed readiness while retaining old host support", async () => {
+	const run = { ...implementationRun, steps: [], milestones: ["ready"], pullRequests: [{ url, number: 42, ci: "failing" }] };
+	const signal = { key: "offer", name: "ready", offered: true, consumed: false, revision: 3 };
+	const { update } = reader({ ...run, signals: [signal] });
+	await screen.findByRole("heading", { name: "Waiting for final settlement" });
+	await update({ ...run, signals: [{ ...signal, offered: false }] });
+	await screen.findByRole("heading", { name: "Checks failed" });
+	await update({ ...run, signals: [{ ...signal, offered: false, consumed: true }] });
+	await screen.findByText("Readiness delivered to queue");
+	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
+	await update(run);
+	await waitFor(() => expect(screen.queryByText("Readiness delivered to queue")).toBeNull());
+	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
 });
