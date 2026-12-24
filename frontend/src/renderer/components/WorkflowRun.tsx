@@ -10,7 +10,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useWorkflowRun, withHistory, type HistoryPage } from "../hooks/useTaskWorkflow";
 import {
-	blocker, checks, control, plain, projectRun, version,
+	checks, control, plain, projectRun, version,
 	type Card, type Run, type RunView,
 } from "../lib/workflow-run";
 import { ArrowLeft, GitPullRequest, History, Maximize2, Route, RotateCcw } from "./app-icons";
@@ -54,6 +54,7 @@ function Details({ card, view, agent, choose, hostId }: {
 	choose: (card: Card) => void;
 }) {
 	const { step, review, group, node } = card;
+	const row = view.prs.find(r => r.card === card);
 	const [, jumpToTurn] = useAgentTurn(sessionUiKey(step?.agentSession ?? "", hostId));
 	const location = locationOf(card);
 	const elapsed = card.started && step?.receivedAt && step.receivedAt > card.started ?
@@ -63,6 +64,13 @@ function Details({ card, view, agent, choose, hostId }: {
 	const caller = node && view.map.paths.get(node.id)?.findLast(c => c.kind === "call" && c.node !== node);
 	return <section aria-label="Step details" className="wr-box wr-detail">
 		<header><Symbol card={card} /><strong>{card.title}</strong><Badge {...card} /></header>
+		{row && <>
+			{row.pr.observed && <p>Last checked <Time at={row.pr.observed} /></p>}
+			{row.details.map((check, i) => <p key={i}>
+				{check.url ? <ProductExternalLink href={check.url}>{check.name}</ProductExternalLink> : check.name}
+				{" "}<Badge {...checks(check.status)} /> <Time at={check.created} />
+			</p>)}
+		</>}
 		<Occurrences view={view} selected={card} choose={choose} />
 		{location?.calls?.length ? <p>{location.calls.map(s => version(s.split(" · ").at(-1))).join(" › ")}</p> : null}
 		{location?.iterations?.length ? <p>Iteration {location.iterations.join(" › ")}</p> : null}
@@ -90,7 +98,7 @@ function Details({ card, view, agent, choose, hostId }: {
 		{step?.failed && <p>This attempt failed. Review the conversation and check for a later attempt in Activity.</p>}
 		{step?.request && !view.actions.includes(card) && <details><summary>Original request</summary><pre tabIndex={0}>{step.request}</pre></details>}
 		{step?.name === "ao.merge" && step.mergeOutcome === "refused" && <p>Check the PR head and branch rules. AO needs fresh evidence before another attempt.</p>}
-		{step?.status === "gate" && !view.actions.includes(card) && <p>This gate is read-only. Refresh the run to check for a current decision.</p>}
+		{step?.status === "gate" && !view.actions.includes(card) && <p>This decision is read-only. Open the current version to respond.</p>}
 		{step?.status === "finished" && !step.received && <p>The turn ended without a confirmed result.</p>}
 		{review && !step && <>
 			{["complete", "delivered"].includes(review.status) && <p>{review.verdict === "approved" ? "Approved" :
@@ -98,11 +106,12 @@ function Details({ card, view, agent, choose, hostId }: {
 			<p>{review.publication ? "Publication recorded" : "Publication unconfirmed"}</p>
 		</>}
 		{step?.name === "ao.sendFeedback" && confirmed(step) && <p>Feedback delivered to the lead for this revision.</p>}
+		{step?.name === "ao.sendCI" && confirmed(step) && <p>The lead received this failure. Check the PR for updated results.</p>}
 		{step?.name === "ao.submitReview" && confirmed(step) && <p>Publication confirmed</p>}
 		{review?.body && <p className="whitespace-pre-wrap">{review.body}</p>}
 		{step?.report && <p>{step.name === "ao.submitReview" ? "Combined report" : "Result"} · {step.report.requiredChanges} required {step.report.requiredChanges === 1 ? "change" : "changes"} · {step.report.suggestions} suggestions</p>}
 		{review && <p>{review.comparison === "matching" ? "Matches the recorded PR revision" :
-			review.comparison === "superseded" ? "Earlier revision" : "Could not verify the revision"}</p>}
+			review.comparison === "superseded" ? "Review refers to an earlier version" : "Could not verify the revision"}</p>}
 		{group && <p>{group.superseded || review?.comparison === "superseded" ? "This group was superseded." : group.joined ? "All results joined." :
 			group.outstanding?.length ? "Waiting for " + group.outstanding.map(m => plain(m) ?? "a branch").join(", ") + " before joining." :
 			"No join recorded."}</p>}
@@ -192,19 +201,26 @@ function PRLink({ url, number, open, compact, qualify }: {
 		<ProductExternalLink href={url}>{label}</ProductExternalLink>;
 }
 
-function PullRequests({ run, open, compare }: { run: Run; open?: (url: string) => void; compare: (url: string) => void }) {
-	return run.pullRequests?.map(pr => {
-		const reviews = run.reviews?.filter(r => r.pr === pr.url && !r.parent);
-		return <div key={pr.url} className="wr-pr">
-			{run.pullRequests!.length > 1 && <PRLink url={pr.url} number={pr.number} qualify={run.pullRequests!.some(other => other !== pr && other.number === pr.number)} open={open} />}
+function PullRequests({ view, open, compare, history, inspect }: {
+	view: RunView; history: Run; inspect: (id: string) => void; open?: (url: string) => void; compare: (url: string) => void;
+}) {
+	return view.prs.map(({ pr, ci, details, card, sent, reviewing, highlighted, failure, name, issue }) => {
+		const rounds = history.reviews?.filter(r => r.pr === pr.url && !r.parent).length ?? 0;
+		return <div key={pr.url} className="wr-pr" data-current={highlighted}>
+			<PRLink url={pr.url} number={pr.number} compact={view.prs.length === 1}
+				qualify={view.prs.some(other => other.pr !== pr && other.pr.number === pr.number)} open={open} />
 			{pr.state === "merged" ? <Badge tone="merged" text="Merged" /> : pr.state === "closed" ? "Closed" : null}
-			<span>Checks <Badge {...checks(pr.ci)} /></span>
-			{!!reviews?.length && <button type="button" onClick={() => compare(pr.url)}>
-				<History />{reviews.length > 1 ? "Compare rounds" : "Review details"}
+			<span>Checks <Badge {...ci} /></span>
+			{failure && (!highlighted || view.current !== card && !sent) && <span>{failure}</span>}
+			{sent && <span>With the lead</span>}
+			{issue?.focus && <button type="button" onClick={() => inspect(issue.focus!.id)}>{issue.focus.text}</button>}
+			{!!details.length && <button type="button" aria-label={"Inspect checks on " + name} onClick={() => inspect(card.id)}>
+				Inspect {details.length} {details.length === 1 ? "check" : "checks"}
 			</button>}
-			{!!pr.checks?.length && <details><summary>{pr.checks.length} {pr.checks.length === 1 ? "check" : "checks"}</summary>
-				{pr.checks.map((check, i) => <p key={i}>{plain(check.name) ?? "Check"} <Badge {...checks(check.status)} /></p>)}
-			</details>}
+			{reviewing && <span>Review in progress</span>}
+			{rounds > 0 && <button type="button" onClick={() => compare(pr.url)}>
+				<History />{rounds > 1 ? "Compare rounds" : "Review details"}
+			</button>}
 		</div>;
 	});
 }
@@ -299,7 +315,8 @@ export function WorkflowRun(props: Props) {
 	useLayoutEffect(() => {
 		if (disconnected) setLastOffline(query.dataUpdatedAt);
 	}, [disconnected, query.dataUpdatedAt]);
-	if (!run || (runId && runId !== run.run)) return <p>{disconnected ?
+	if (run && runId && runId !== run.run) return <p>Earlier run · Refresh the task to see current work.</p>;
+	if (!run) return <p>{disconnected ?
 		"Run unavailable. Check the session host and reconnect." : "Loading workflow…"}</p>;
 	return <RunReader {...props} key={JSON.stringify([hostId, id, run.run, run.epoch, run.snapshot])} run={run}
 		stale={disconnected || !query.isFetchedAfterMount || lastOffline === query.dataUpdatedAt}
@@ -316,8 +333,8 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	const [loading, setLoading] = useState(false);
 	const [reading, pinWindow] = useState<Run>();
 	const { run, gapBefore, refreshBefore } = useMemo(() => withHistory(live, pages, reading), [live, pages, reading]);
-	const view = useMemo(() => projectRun(run), [run]);
-	const current = useMemo(() => run === live ? view : projectRun(live), [run, live, view]);
+	const current = useMemo(() => projectRun(live, stale), [live, stale]);
+	const view = useMemo(() => run === live ? current : projectRun(run, stale, current.presentation), [run, live, current, stale]);
 	const readPage = useCallback(async (before: number, signal?: AbortSignal) => {
 		const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workflow/run", {
 			signal, params: { path: { sessionId: id }, query: { beforeRevision: before, knownSnapshot: live.snapshot } },
@@ -369,11 +386,11 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 		openPRTab(key, url);
 	} : undefined;
 	const openAgent = (agent: string) => { goBack(); showArchived(true); selectAgent(agent); };
-	const showAdvice = !run.outcome && !current.actions.length &&
-		plain(nextAction) && !nextAction?.startsWith("Wait for ") && (reason?.startsWith("Lead assignment failed") ||
-			nextAction?.startsWith("Check access") || nextAction?.startsWith("Check delivery"));
+	const assignmentFailed = !stale && run.currentEpoch !== false && run.active !== false && !run.hold && !run.outcome &&
+		!current.actions.length && reason === "Lead assignment failed before dispatch" && (nextAction === "Relaunch the Terminal and send the brief manually" ||
+			nextAction === "Check the tracked request and send the brief manually");
 	const policy = run.selection?.find(s => s.startsWith("Auto Review") && plain(s));
-	const singlePR = run.pullRequests?.length === 1 ? run.pullRequests[0] : undefined;
+
 	const details = useRef<HTMLDivElement>(null);
 	const main = useRef<HTMLDivElement>(null);
 	const revealMap = (follow = false) => {
@@ -410,8 +427,8 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 		requestAnimationFrame(() => {
 			// Expanding the inspector can replace the compact card before paint.
 			if (document.activeElement !== origin && document.activeElement !== document.body) return;
-			if (narrow || !origin?.isConnected || origin.closest(".wr-activity")) details.current?.focus({ preventScroll: true });
-			if (!expanded || narrow || origin?.closest(".wr-activity")) reveal(details.current, "start");
+			if (narrow || !origin?.isConnected || origin.closest(".wr-activity, .wr-pr")) details.current?.focus({ preventScroll: true });
+			if (!expanded || narrow || origin?.closest(".wr-activity, .wr-pr")) reveal(details.current, "start");
 			else if (details.current?.parentElement) details.current.parentElement.scrollTop = 0;
 		});
 	}, [live, expanded, view, selected, selection]);
@@ -438,11 +455,12 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 		});
 	};
 
-	const follow = (history || choice || comparison) && <>
+	const showingPR = view.prs.some(row => row.card === selected);
+	const follow = (history || choice || comparison) ? <>
 		<button type="button" onClick={() => revealMap(true)}><RotateCcw />Follow current work</button>
-		{(history || comparison || !current.actions.some(c => c.id === choice)) && current.actions.length > 0 &&
-			<button className="wr-action" type="button" onClick={() => revealMap(true)}>{current.actions[0].step?.status === "gate" ? "Open current decision" : "Inspect current receipt"}</button>}
-	</>;
+		{(history || comparison || !current.actions.some(c => c.id === choice)) && !stale && current.actions.length > 0 &&
+			<button className="wr-action" type="button" onClick={() => revealMap(true)}>{current.actions[0].step?.status === "gate" ? "Open current decision" : "Check original request"}</button>}
+	</> : null;
 
 	return <RunSurface expanded={expanded} close={dismiss}>
 		<header className="wr-toolbar">
@@ -456,21 +474,17 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 		<div className="wr-main" ref={main} data-history={history}>
 			<div className="wr-primary">
 				<div className="wr-overview">
-					{stale && <p role="alert">Showing the last known state. Reconnect to refresh.</p>}
-					<div className="wr-headline" aria-live="polite">
-						<Badge tone={headline.tone} text={stale ? "Last known" :
-							headline.tone === "attention" && !current.actions.length ? "Changes requested" : tones[headline.tone]} />
+					<div className="wr-headline" aria-live="polite" aria-atomic="true">
+						<Badge tone={headline.tone} text={stale ? "Last known" : ["failed", "done", "merged"].includes(headline.tone) ? "" : tones[headline.tone]} />
 						<h2>{headline.title}</h2>
-						{headline.reason && <p>{headline.reason}</p>}
-						{showAdvice && <p>{plain(reason) && reason + " · "}{nextAction}</p>}
+						<p>{headline.reason}</p>
+						{expanded && headline.next && <p className="wr-next">{headline.next}</p>}
 					</div>
+					{assignmentFailed && <p>{reason} · {nextAction}</p>}
 					<div className="wr-meta">
 						{expanded && <strong>{version(run.workflowRef)}</strong>}
-						{singlePR && <PRLink compact url={singlePR.url} number={singlePR.number} open={openPR} />}
 						{policy && <span>{policy}</span>}
-						{run.signals?.filter(s => s.consumed).map(s => <span key={s.key}>
-							{s.name === "ready" ? "Readiness" : s.name === "planAccepted" ? "Plan acceptance" : s.name === "merged" ? "Merge milestone" : "Milestone"} delivered to queue
-						</span>)}
+						{current.queue.map(text => <span key={text}>{text}</span>)}
 						{!expanded && follow}
 					</div>
 				</div>
@@ -478,13 +492,13 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 				{!diagram && <p>History only · The pinned map is unavailable.</p>}
 				{view.partial && <p>Some steps have no pinned context. Check Activity for their records.</p>}
 				{run.truncated && <p>{run.olderBefore ? "Earlier records are available in Activity." : "Some evidence may be missing."}</p>}
-				{current.concurrent.length > 1 && <div className="wr-meta">
-					{current.concurrent.map(c => <button key={c.id} type="button" onClick={() => choose(c)}>
+				{current.concurrent.some(c => c !== current.current) && <div className="wr-meta">
+					{current.concurrent.filter(c => c !== current.current).map(c => <button key={c.id} type="button" onClick={() => choose(view.cards.get(c.id)!)}>
 						{c.title} {run.pullRequests?.filter(p => p.url === c.review?.pr || c.step?.subjects?.some(s => s.pr === p.url))
 							.map(p => targetName(p.url)).join(", ")} <Badge {...c} />
 					</button>)}
 				</div>}
-				<PullRequests run={run} open={openPR} compare={review} />
+				<PullRequests view={current} history={run} inspect={cardId => choose(view.cards.get(cardId)!)} open={openPR} compare={review} />
 				{diagram && <div hidden={history}><RunMap expanded={expanded} manual={!!choice} scope={selection} view={view} selected={selected} choose={choose} /></div>}
 			</div>
 			<div className="wr-columns" data-history={history}>
@@ -493,17 +507,19 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 					<div hidden={history || !!comparison || (!!choice && !current.actions.some(c => c.id === choice))}>
 						{current.actions.map(card => {
 							const step = card.step!;
-							const identity = JSON.stringify([hostId, id, run.run, run.epoch, run.snapshot, step.path, step.revision, step.attempt, step.status, step.key, step.evidence]);
+							const pins = step.subjects?.map(s => JSON.stringify([s.scope, s.version, s.identity, s.pr, s.head, s.base])).sort();
+							const identity = JSON.stringify([hostId, id, run.run, run.epoch, run.snapshot, step.path, step.revision,
+								step.attempt, step.status, step.key, step.evidence, step.candidate?.version, step.previous?.version, step.target, pins]);
 							const question = step.status === "gate" ? step.name : undefined;
 							return <section key={identity} className="wr-box space-y-2" aria-label={question}>
 								{question && step.location?.branch && <p>{card.title}</p>}
 								<strong className="whitespace-pre-wrap">{question || card.title}</strong>
 								<PinnedTargets step={step} />
 								{step.location?.iterations?.length ? <p>Iteration {step.location.iterations.join(" › ")}</p> : null}
-								{step.status === "inspection" && blocker(live) && <p>{blocker(live)}</p>}
+								{step.status === "inspection" && current.advice && <p>{current.advice}</p>}
 								{step.previous && current.steps.filter(c => c.step?.decision?.notes && c.step.candidate?.version === step.previous?.version)
 									.map(c => <p key={c.id}>Previous decision · {c.step!.decision!.choice} · {c.step!.decision!.notes}</p>)}
-								<Control step={step} identity={identity} disabled={stale} send={async action => {
+								<Control step={step} identity={identity} disabled={stale} explained={expanded && !stale && headline.focus === card} send={async action => {
 									if (stale || !control(live, step)) throw new Error("Refresh the run before continuing.");
 									try {
 										const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/workflow/run", {
@@ -526,7 +542,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 					{choice && !selected && <p>This step is outside the latest history window.</p>}
 					{history && selected && diagram && !comparison && <button type="button" className="wr-link" onClick={() => revealMap()}><Route />Show on map</button>}
 					{comparison ? <ReviewComparison key={comparison} url={comparison} run={run} view={view} choose={choose} /> :
-						selected && <Details card={selected} view={view} choose={choose} agent={openAgent} hostId={hostId} />}
+						selected && (!showingPR || expanded || choice) && <Details card={selected} view={view} choose={choose} agent={openAgent} hostId={hostId} />}
 				</div>
 				<div hidden={!expanded && !history}>
 					<Activity view={view} all={history} selected={selected} choose={choose}

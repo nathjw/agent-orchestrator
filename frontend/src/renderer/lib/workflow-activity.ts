@@ -5,6 +5,18 @@ export function confirmed(step: Step) {
 	return !!step.received && !step.failed && (!step.receipt || step.receipt === "accepted");
 }
 
+// An accepted merge request is distinct from a merged PR. Use the
+// recorded outcome here even after a later revision replaces this attempt.
+export function mergeResult(step: Step) {
+	if (step.name !== "ao.merge") return;
+	switch (step.mergeOutcome) {
+		case "unsent": return { tone: "blocked", text: "Merge not sent" } as const;
+		case "refused": case "denied": return { tone: "blocked", text: "Merge refused" } as const;
+		case "accepted": return { tone: "done", text: "Request accepted" } as const;
+		default: return undefined;
+	}
+}
+
 export function targetName(url: string, head?: string) {
 	const number = url.match(/\/(?:pull|merge_requests)\/(\d+)/)?.[1];
 	const repo = prRepositoryFromUrl(url);
@@ -34,10 +46,13 @@ const outcomes: Record<string, string> = {
 
 function result(card: Card) {
 	const s = card.step!;
+	const merge = mergeResult(s);
+	if (merge) return merge.text;
 	if (s.failed || s.receipt === "failed") return "Failed";
 	if (s.decision) return "Operator chose “" + s.decision.choice + "”";
 	if (!confirmed(s)) return card.text;
 	if (s.name === "ao.sendFeedback") return "Sent to the lead";
+	if (s.name === "ao.sendCI") return "The lead received the failing check";
 	if (s.name === "ao.submitReview") return "Publication confirmed";
 	if (s.report) return s.report.approved ? "Approved" : s.report.requiredChanges + " required change" + (s.report.requiredChanges === 1 ? "" : "s");
 	if (s.name === "task.lead") return "Brief delivered";
@@ -49,7 +64,7 @@ function result(card: Card) {
 
 function context(card: Card) {
 	const s = card.step!;
-	const pins = [...targets(s)].map(([url, head]) => targetName(url, head));
+	const pins = [...targets(s)].map(([url]) => targetName(url));
 	return [...pins, s.location?.iterations?.length && "Iteration " + s.location.iterations.join(" › "),
 		s.attempt > 1 && "Attempt " + s.attempt].filter(Boolean).join(" · ");
 }
@@ -91,8 +106,8 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			// the original observation remains selectable on the map.
 			record(card);
 			if (obs.state === "ready" && dispatched.has(obs.key)) continue;
-			entries.set(id, { id, revision, card, title,
-				text: [text, obs.pr && targetName(obs.pr, obs.head)].filter(Boolean).join(" · "), at });
+			entries.set(id, { id, revision, card, title: obs.event === "ao.ciFailure" && obs.state === "ready" ? "Checks failed" : title,
+				text: [text, obs.pr && targetName(obs.pr)].filter(Boolean).join(" · "), at });
 		}
 		for (const [i, change] of (event.changes ?? []).entries()) {
 			const effect = effects.get(change.key ?? "");
@@ -127,7 +142,7 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 							const verdict = ["complete", "delivered"].includes(r.status) ?
 								r.verdict === "approved" ? "Approved" : r.verdict === "changes_requested" ? "Changes requested" : "No verdict" : card.text;
 							entries.set(id, { id, revision, at: r.created, card, title: "Native review · " + verdict,
-								text: "Started on " + targetName(r.pr, r.head) });
+								text: "Started on " + targetName(r.pr) });
 						}
 						continue;
 					}

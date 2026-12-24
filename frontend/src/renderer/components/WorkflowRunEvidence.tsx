@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { diffLines } from "diff";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
+import { recovery } from "../lib/workflow-status";
 import { targets } from "../lib/workflow-activity";
 import { aoBridge } from "../lib/bridge";
 import { prRepositoryFromUrl } from "../lib/pr-display";
@@ -32,7 +33,7 @@ export function Documents({ step }: { step: Step }) {
 		) : null;
 	return (
 		<div className="space-y-1">
-			<p>Pinned candidate{plain(candidate.version) && " · " + candidate.version}</p>
+			<p>Draft for this decision{plain(candidate.version) && " · " + candidate.version}</p>
 			<pre className={paper}>{candidate.content}</pre>
 			{previous && (
 				<>
@@ -105,11 +106,13 @@ export function Control({
 	step,
 	identity,
 	disabled,
+	explained,
 	send,
 }: {
 	step: Step;
 	identity: string;
 	disabled: boolean;
+	explained: boolean;
 	send: (action: Request) => Promise<void>;
 }) {
 	const cache = useQueryClient();
@@ -118,6 +121,7 @@ export function Control({
 	const requestKey = ["workflow-request", identity];
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
+	const lookup = recovery(step);
 	const recheck = step.status === "inspection";
 	const tooLong = new TextEncoder().encode(notes).length > 16384;
 	async function submit(choice?: string) {
@@ -144,27 +148,22 @@ export function Control({
 		<fieldset disabled={pending || disabled} className="space-y-2">
 			{recheck ? (
 				<>
-					<p>
-						{step.name === "ao.merge" ? "The provider hasn’t confirmed a merge on this head. Check the PR history." :
-							step.name === "ao.submitReview" ? "Publication is unconfirmed. Check the review on the original PR." :
-							"The receiver may have accepted this request. Check its history before continuing."}
-						{" "}Recheck looks for the original receipt without repeating the operation.
-					</p>
+					{!explained && <p>{lookup.reason} {lookup.next}</p>}
 					<details>
 						<summary>Original request</summary>
 						{step.request ? <><CopyText text={step.request} label="request" />
 							<pre tabIndex={0} className={paper}>{step.request}</pre></> : <p>Request details unavailable.</p>}
 					</details>
-					<button type="button" className={button} onClick={() => submit()}>
-						Recheck receipt
+					<button type="button" className={button} onClick={event => { if (event.detail < 2) void submit(); }}>
+						{lookup.action}
 					</button>
 					<p className="text-muted-foreground">
-						Only confirmed non-acceptance permits a policy retry. Stop prevents further work and cannot undo an accepted operation.
+						Stop prevents further work. It cannot undo an accepted request.
 					</p>
 				</>
 			) : (
 				<>
-					<p>This choice applies only to this workflow step. Merge, Planning acceptance and switching to Implementation are separate.</p>
+					<p>Your choice applies only to this version. It won’t merge a PR or switch task type.</p>
 					<Documents step={step} />
 					{step.detail && <Evidence step={step} />}
 					<label className="block">
@@ -186,7 +185,7 @@ export function Control({
 								type="button"
 								key={choice}
 								disabled={(step.requireNotes?.includes(choice) && !notes.trim()) || tooLong}
-								onClick={() => submit(choice)}
+								onClick={event => { if (event.detail < 2) void submit(choice); }}
 							>
 								{choice}
 							</button>
