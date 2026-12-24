@@ -56,11 +56,22 @@ export function useWorkflowRun(id: string, hostId?: string) {
 
 // Retain the window being read when a poll advances the journal. Only
 // the live response supplies pending work, permissions and current targets.
-export function withHistory(live: Run, pages: Run[], reading?: Run): Run {
+export type HistoryPage = { before: number; data: Run };
+export function withHistory(live: Run, pages: HistoryPage[], reading?: Run) {
 	const pinned = reading && reading !== live && live.truncated ? reading : undefined;
-	if (!pages.length && !pinned) return live;
-	const sources = [...pages].reverse();
-	if (pinned) sources.push(pinned);
+	if (!pages.length && !pinned) return { run: live };
+	// A page reports the current run revision, even when its journal stops
+	// much earlier. Its request cursor is the exclusive upper bound.
+	const windows = [...pages];
+	if (pinned) windows.push({ before: pinned.revision + 1, data: pinned });
+	windows.sort((a, b) => b.before - a.before);
+	let oldest = live.olderBefore ?? 0;
+	let gapBefore: number | undefined;
+	for (const { before, data } of windows) {
+		if (before < oldest) gapBefore ??= oldest;
+		oldest = Math.min(oldest, data.olderBefore ?? 0);
+	}
+	const sources = windows.reverse().map(page => page.data);
 	sources.push(live);
 	const steps = new Map<string, Run["steps"][number]>();
 	const events = new Map<number, NonNullable<Run["events"]>[number]>();
@@ -85,6 +96,7 @@ export function withHistory(live: Run, pages: Run[], reading?: Run): Run {
 		}
 	}
 	const byRevision = (a: { revision: number }, b: { revision: number }) => a.revision - b.revision;
-	return { ...live, events: [...events.values()].sort(byRevision), steps: [...steps.values()].sort(byRevision),
-		groups: [...groups.values()], reviews: [...reviews.values()], olderBefore: pages.length ? pages.at(-1)?.olderBefore : pinned?.olderBefore ?? live.olderBefore };
+	const run: Run = { ...live, events: [...events.values()].sort(byRevision), steps: [...steps.values()].sort(byRevision),
+		groups: [...groups.values()], reviews: [...reviews.values()], olderBefore: oldest || undefined };
+	return { run, gapBefore };
 }

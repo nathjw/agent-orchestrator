@@ -110,7 +110,10 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			const text = joined ? "Results combined" : outcomes[change.kind];
 			if (!text || (!effect && change.kind === "superseded" && !node)) continue;
 			const card = effect ?? panel?.join ?? node;
-			if (effect) represented.add(effect);
+			// Receiver failures can end in a keyless block. Keep the failed
+			// attempt inspectable even when only its request has an effect key.
+			if (effect && !(change.kind === "requested" && (effect.step?.failed || effect.step?.receipt === "failed")))
+				represented.add(effect);
 			const id = revision + ":" + i;
 			const outcome = effect && change.kind === "accepted" ? result(effect) :
 				effect?.step?.kind === "human" && change.kind === "requested" ? "Decision requested" : text;

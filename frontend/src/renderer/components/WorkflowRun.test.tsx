@@ -937,3 +937,86 @@ it("keeps a selected report and expanded location across a rolling inspection wi
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
 	expect(details).not.toHaveTextContent("Earlier finding");
 });
+
+it("pairs native drafts by saved roster identity across launches sharing a harness", async () => {
+	const launches = ["A", "B"].flatMap((head, i) => {
+		const base = { pr: url, head, harness: "codex", status: "complete", verdict: "approved", comparison: i ? "matching" : "superseded" };
+		const primary = { ...base, created: i * 10, id: head, batch: head, expectedReports: 2 };
+		const drafts = ["security", "general"].map((settingId, j) => ({
+			...base, settingId, created: i * 10 + (i ? 2 - j : j + 1), parent: head, id: head + j,
+			reviewId: "launch-" + head + j, batch: head + j, body: head + " " + settingId,
+		}));
+		return [primary, ...drafts];
+	});
+	const { user } = reader({ ...implementationRun, steps: [], pullRequests: [{ url, number: 42, head: "B" }], reviews: launches });
+	await user.click(await screen.findByRole("button", { name: "Compare rounds" }));
+	const comparison = screen.getByRole("region", { name: "Review comparison" });
+	const members = within(comparison).getAllByRole("button", { name: /codex/ });
+	expect(members).toHaveLength(2);
+	for (const [i, member] of members.entries()) {
+		await user.click(member);
+		const role = i === 0 ? "security" : "general";
+		expect(within(comparison).getAllByText("codex · " + (i + 1))).toHaveLength(3);
+		expect(comparison).toHaveTextContent("A " + role);
+		expect(comparison).toHaveTextContent("B " + role);
+		expect(comparison).not.toHaveTextContent("Unavailable");
+	}
+});
+
+function historyWindow(first: number, last: number, visible: number[]) {
+	const steps = visible.map(revision => ({ ...decision, name: "Gate " + revision, revision, effectKey: "gate" + revision,
+		status: "settled", received: true, decision: { choice: "reject", actor: "daemon-control" } }));
+	const events = Array.from({ length: last - first + 1 }, (_, i) => ({
+		revision: first + i, changes: steps.filter(s => s.revision === first + i).map(s => ({ key: s.effectKey, kind: "accepted" })),
+	}));
+	return { ...implementationRun, steps, events, revision: last, truncated: first > 1, olderBefore: first > 1 ? first : undefined };
+}
+
+it("keeps the older page boundary when the journal replaces an attempt fallback", async () => {
+	const run = historyWindow(121, 248, [101, ...Array.from({ length: 20 }, (_, i) => i + 121)]);
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	await user.click(screen.getByRole("button", { name: "Older" }));
+	const list = screen.getByRole("region", { name: "Run activity" });
+	expect(list).toHaveTextContent("Gate 101");
+	host.GET.mockResolvedValueOnce({ data: historyWindow(1, 120, Array.from({ length: 101 }, (_, i) => i + 1)) });
+	await user.click(screen.getByRole("button", { name: "Load earlier history" }));
+	await waitFor(() => expect(list).toHaveTextContent("Gate 100"));
+	expect(list).toHaveTextContent("Gate 85");
+	expect(list).not.toHaveTextContent("Gate 140");
+	await user.click(within(list).getByRole("button", { name: "Newer" }));
+	expect(list).toHaveTextContent("Gate 101");
+});
+
+it("can fill a gap after polling moves beyond both a pinned window and an earlier page", async () => {
+	const { user, update } = reader(historyWindow(101, 228, [101, 228]));
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	host.GET.mockResolvedValueOnce({ data: historyWindow(1, 100, [1, 100]) });
+	await user.click(screen.getByRole("button", { name: "Load earlier history" }));
+	const list = screen.getByRole("region", { name: "Run activity" });
+	await waitFor(() => expect(list).toHaveTextContent("Gate 100"));
+	await update(historyWindow(301, 428, [301, 428]));
+	host.GET.mockResolvedValueOnce({ data: { ...historyWindow(173, 300, [228, 229, 300]), revision: 428 } });
+	await user.click(await within(list).findByRole("button", { name: "Load missing history" }));
+	expect(host.GET.mock.lastCall?.[1].params.query.beforeRevision).toBe(301);
+	await waitFor(() => expect(list).toHaveTextContent(/Gate 1.*Gate 100.*Gate 101.*Gate 228.*Gate 229.*Gate 300.*Gate 301.*Gate 428/));
+	expect(within(list).getAllByText("Gate 228")).toHaveLength(1);
+	expect(list).not.toHaveTextContent(/Load missing history|Load earlier history/);
+});
+
+it("opens a terminal failed request when the block has no effect key and the node is shared", async () => {
+	const location = { node: "$/agent" };
+	const step = { name: "writer", kind: "agent", location, path: "$/agent", status: "settled", attempt: 1 };
+	const { user } = reader({ ...implementationRun, topology: { nodes: [{ id: location.node, name: "writer", kind: "agent" }] },
+		steps: [{ ...step, effectKey: "first", revision: 1, failed: true, agentSession: "failed-agent" },
+			{ ...step, effectKey: "other", revision: 3, received: true }],
+		events: [{ revision: 1, changes: [{ location, key: "first", kind: "requested" }] },
+			{ revision: 2, changes: [{ location, kind: "blocked" }] },
+			{ revision: 3, changes: [{ location, key: "other", kind: "requested" }] }] });
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	const list = screen.getByRole("region", { name: "Run activity" });
+	await user.click(within(list).getByRole("button", { name: /Writer.*Failed/ }));
+	const details = screen.getByRole("region", { name: "Step details" });
+	expect(details).toHaveTextContent("This attempt failed");
+	expect(within(details).getByRole("button", { name: "Open agent conversation" })).toBeVisible();
+});

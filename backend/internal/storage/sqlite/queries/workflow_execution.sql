@@ -454,7 +454,14 @@ SELECT id,review_id,batch_id,parent_run_id,pr_url,target_sha,workflow_base_sha,
        harness,status,verdict,created_at,github_review_id,delivered_at,body,
        CAST(CASE WHEN json_valid(panel_snapshot)
             THEN (SELECT count(*) FROM json_each(panel_snapshot,'$.MemberSettings'))
-            ELSE 0 END AS INTEGER) AS expected_reports
+            ELSE 0 END AS INTEGER) AS expected_reports,
+       CAST(coalesce((
+           SELECT member.value FROM review_run AS parent,
+                  json_each(CASE WHEN json_valid(parent.panel_snapshot) THEN parent.panel_snapshot END,
+                            '$.MemberSettings') AS member
+           WHERE parent.id=review_run.parent_run_id AND parent.session_id=review_run.session_id
+             AND member.key=review_run.review_id AND member.type='text'
+       ), '') AS TEXT) AS setting_id
 FROM review_run WHERE review_run.session_id=sqlc.arg(root) AND (
  id IN (SELECT value FROM json_each(sqlc.arg(passes)))
  OR batch_id IN (SELECT value FROM json_each(sqlc.arg(batches)))

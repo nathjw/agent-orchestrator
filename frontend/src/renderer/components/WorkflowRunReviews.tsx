@@ -55,13 +55,28 @@ function roundsFor(run: Run, view: RunView, url: string) {
 			const parents = new Set(reviews.filter(r => !r.parent && r.batch === review.batch).map(r => r.id));
 			const drafts = reviews.filter(r => r.parent && parents.has(r.parent) && r.pr === url && r.head === review.head)
 				.sort((a, b) => a.created - b.created);
-			const votes = drafts.map((r, i) => nativeVote(r, r.reviewId || r.id,
-				(plain(r.harness) ?? "Reviewer") + (drafts.some(d => d !== r && d.harness === r.harness) ? " · " + (i + 1) : "")));
+			// The launch creates new review rows. Only the saved roster entry
+			// can pair two supporting reviewers across launches.
+			const votes = drafts.map(r => nativeVote(r, r.settingId ? "setting:" + r.settingId : "launch:" + (r.reviewId || r.id),
+				plain(r.harness) ?? "Reviewer"));
 			if (!votes.length && native && !review.expectedReports) votes.push({ ...primary, key: "primary", title: "Primary" });
 			rounds.push({ review, revision, votes, combined: primary });
 		}
 	}
-	return rounds.sort((a, b) => a.revision - b.revision || a.review.created - b.review.created);
+	rounds.sort((a, b) => a.revision - b.revision || a.review.created - b.review.created);
+	// Number same-harness reviewers once across rounds, regardless of draft arrival order.
+	const members = new Map<string, string[]>();
+	const drafts = rounds.flatMap(r => r.votes).filter(v => v.review && v.key !== "primary");
+	for (const { title, key } of drafts) {
+		const keys = members.get(title) ?? [];
+		if (!keys.includes(key)) keys.push(key);
+		members.set(title, keys);
+	}
+	for (const vote of drafts) {
+		const keys = members.get(vote.title)!;
+		if (keys.length > 1) vote.title += " · " + (keys.indexOf(vote.key) + 1);
+	}
+	return rounds;
 }
 
 function Report({ vote, choose }: { vote: Vote; choose: (card: Card) => void }) {

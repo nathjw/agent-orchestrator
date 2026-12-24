@@ -31881,6 +31881,8 @@ components:
           type: string
         reviewId:
           type: string
+        settingId:
+          type: string
         status:
           type: string
         verdict:

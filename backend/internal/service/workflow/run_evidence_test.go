@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
@@ -28,6 +29,51 @@ func inspectStable(h *harness) Inspection {
 	require.Equal(h.T, before.State.Sequence, a.Sequence)
 	require.NotEmpty(h.T, a.Events)
 	return a
+}
+
+func TestRunEvidenceNativeRoster(t *testing.T) {
+	h := fixture(t, implementation, false)
+	var out Inspection
+	for _, head := range []string{"A", "B"} {
+		main := domain.ReviewRun{ID: "main-" + head, BatchID: head, ReviewID: "primary", SessionID: h.id.Root,
+			Harness: domain.ReviewerCodex, PRURL: "https://github.com/org/r/pull/1", TargetSHA: head,
+			Status: domain.ReviewRunRunning, CreatedAt: h.now}
+		settings := map[string]string{"primary": "general", "launch-" + head: "security"}
+		snapshot, err := json.Marshal(map[string]any{"MemberSettings": settings, "Main": "private settings"})
+		must(t, err)
+		main.PanelSnapshot = string(snapshot)
+		if head == "A" {
+			must(t, h.Store.UpsertReview(h.ctx, domain.Review{ID: main.ReviewID, SessionID: h.id.Root,
+				ProjectID: "project", Harness: main.Harness, CreatedAt: h.now, UpdatedAt: h.now}))
+		}
+		must(t, h.Store.InsertReviewRun(h.ctx, main))
+		out.Steps = append(out.Steps, StepView{ReviewBatch: head})
+		for id, role := range settings {
+			if id != main.ReviewID {
+				must(t, h.Store.UpsertReview(h.ctx, domain.Review{ID: id, Slot: id, SessionID: h.id.Root,
+					ProjectID: "project", Harness: main.Harness, CreatedAt: h.now, UpdatedAt: h.now}))
+			}
+			child := main
+			child.ID, child.ReviewID, child.ParentRunID, child.PanelSnapshot = role+head, id, main.ID, ""
+			child.BatchID = child.ID
+			must(t, h.Store.InsertReviewRun(h.ctx, child))
+		}
+	}
+	must(t, h.Store.WorkflowRead(h.ctx, func(q *gen.Queries) error {
+		return out.reviewEvidence(h.ctx, q, h.id.Root, flow.RunState{}, nil)
+	}))
+	require.Len(t, out.Reviews, 6)
+	for _, row := range out.Reviews {
+		if row.Parent == "" {
+			require.Empty(t, row.SettingID)
+			require.EqualValues(t, 2, row.ExpectedReports)
+		} else {
+			require.Equal(t, strings.TrimSuffix(row.ID, row.Head), row.SettingID)
+		}
+	}
+	raw, err := json.Marshal(out)
+	must(t, err)
+	require.NotContains(t, string(raw), "private settings")
 }
 
 func TestRunEvidenceRetry(t *testing.T) {

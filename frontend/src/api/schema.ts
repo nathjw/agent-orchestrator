@@ -11163,6 +11163,7 @@ export interface components {
             pr: string;
             publication?: string;
             reviewId?: string;
+            settingId?: string;
             status: string;
             verdict?: string;
         };

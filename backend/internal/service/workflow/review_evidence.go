@@ -26,6 +26,7 @@ type RecordedReview struct {
 	Body            string `json:"body,omitempty"`
 	ID              string `json:"id"`
 	ReviewID        string `json:"reviewId,omitempty"`
+	SettingID       string `json:"settingId,omitempty"`
 	Batch           string `json:"batch"`
 	Parent          string `json:"parent,omitempty"`
 	PR              string `json:"pr"`
@@ -177,7 +178,7 @@ func (out *Inspection) reviewEvidence(ctx context.Context, q *gen.Queries, root 
 	}
 	for _, r := range rows {
 		v := RecordedReview{
-			ID: r.ID, ReviewID: r.ReviewID, Parent: r.ParentRunID, Batch: r.BatchID,
+			ID: r.ID, ReviewID: r.ReviewID, SettingID: r.SettingID, Parent: r.ParentRunID, Batch: r.BatchID,
 			PR: link(r.PRURL), Head: r.TargetSha, Base: r.WorkflowBaseSha,
 			Harness: string(r.Harness), Status: string(r.Status), Verdict: string(r.Verdict),
 			Created: r.CreatedAt.UnixMilli(), Publication: r.GithubReviewID, Comparison: "unknown",

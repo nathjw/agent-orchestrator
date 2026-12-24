@@ -7,7 +7,7 @@ import { usePRViewEnabled } from "../lib/pr-view";
 import { openPRTab } from "../lib/pr-tabs";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
-import { useWorkflowRun, withHistory } from "../hooks/useTaskWorkflow";
+import { useWorkflowRun, withHistory, type HistoryPage } from "../hooks/useTaskWorkflow";
 import {
 	blocker, checks, control, plain, projectRun, version,
 	type Card, type Run, type RunView,
@@ -108,24 +108,28 @@ function Details({ card, view, agent, choose, hostId }: {
 }
 
 const pageSize = 16;
-function Activity({ view, all, choose, more, selected, older, loading }: {
+function Activity({ view, all, choose, more, selected, older, gap, loading }: {
 	view: RunView;
 	all: boolean;
 	choose: (card: Card) => void;
 	more: () => void;
 	selected?: Card;
 	older?: () => Promise<void>;
+	gap?: () => Promise<void>;
 	loading: boolean;
 }) {
-	const [anchor, setAnchor] = useState<string>();
+	const [anchor, setAnchor] = useState<Pick<RunView["activity"][number], "id" | "revision">>();
 	const [previousPage, setPreviousPage] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const { activity } = view;
-	const offset = activity.findIndex(e => e.id === anchor);
+	// A loaded transition replaces its command-only fallback. Keep paging
+	// relative to that revision even when the old entry ID no longer exists.
+	let offset = anchor ? activity.findIndex(e => e.id === anchor.id) : -1;
+	if (anchor && offset < 0) offset = activity.findIndex(e => e.revision >= anchor.revision);
 	const start = all && offset >= 0 ? Math.max(0, offset - (previousPage ? pageSize : 0)) : Math.max(0, activity.length - (all ? pageSize : 5));
 	useLayoutEffect(() => {
 		if (previousPage && !loading) {
-			setAnchor(activity[start]?.id);
+			setAnchor(activity[start]);
 			setPreviousPage(false);
 		}
 	}, [activity, start, previousPage, loading]);
@@ -135,26 +139,30 @@ function Activity({ view, all, choose, more, selected, older, loading }: {
 		<header><strong>{all ? "Activity" : "Recent activity"}</strong>
 			{all ? <small>Local time</small> : <button type="button" onClick={more}><History />All activity</button>}
 		</header>
-		{all && (older || activity.length > pageSize || failed) && <div className="wr-meta">
+		{all && (older || gap || activity.length > pageSize || failed) && <div className="wr-meta">
 			<button type="button" disabled={loading || !start && !older} onClick={async () => {
 				setFailed(false);
-				if (start) setAnchor(activity[Math.max(0, start - pageSize)].id);
+				if (start) setAnchor(activity[Math.max(0, start - pageSize)]);
 				else {
 					try {
 						await older?.();
-						setAnchor(activity[0]?.id);
+						setAnchor(activity[0]);
 						setPreviousPage(true);
 					} catch { setFailed(true); }
 				}
-			}}>{loading ? "Loading…" : start ? "Older" : "Load earlier history"}</button>
-			<button type="button" disabled={recent} onClick={() => setAnchor(activity[start + pageSize]?.id)}>Newer</button>
+			}}>{loading ? "Loading…" : start || !older ? "Older" : "Load earlier history"}</button>
+			<button type="button" disabled={recent} onClick={() => setAnchor(activity[start + pageSize])}>Newer</button>
 			<button type="button" disabled={recent} onClick={() => setAnchor(undefined)}>Latest</button>
+			{gap && <button type="button" disabled={loading} onClick={async () => {
+				setFailed(false);
+				try { await gap(); } catch { setFailed(true); }
+			}}>Load missing history</button>}
 		</div>}
 		{failed && <p role="alert">Earlier records unavailable. Check the connection and try again.</p>}
 		{entries.map(item => {
 			const body = <>{item.card ? <Symbol card={item.card} /> : <span className="wr-symbol"><History /></span>}<span>{item.title}<small>{item.text}</small></span><Time at={item.at} /></>;
 			return item.card ? <button type="button" key={item.id} className="wr-line" aria-pressed={selected === item.card}
-				onFocus={() => { if (all) setAnchor(entries[0]?.id); }}
+				onFocus={() => { if (all) setAnchor(entries[0]); }}
 				onClick={() => choose(item.card!)}>{body}</button> :
 				<div key={item.id} className="wr-line">{body}</div>;
 		})}
@@ -289,21 +297,21 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	const key = sessionUiKey(id, hostId);
 	const [, selectAgent] = useSelectedAgent(key);
 	const [, showArchived] = useArchivedAgents(key);
-	const [pages, setPages] = useState<Run[]>([]);
+	const [pages, setPages] = useState<HistoryPage[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [reading, pinWindow] = useState<Run>();
-	const run = useMemo(() => withHistory(live, pages, reading), [live, pages, reading]);
+	const { run, gapBefore } = useMemo(() => withHistory(live, pages, reading), [live, pages, reading]);
 	const view = useMemo(() => projectRun(run), [run]);
 	const current = useMemo(() => run === live ? view : projectRun(live), [run, live, view]);
-	const older = run.olderBefore && !stale ? async () => {
+	const loadPage = (before?: number) => before && !stale ? async () => {
 		setLoading(true);
 		try {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workflow/run", {
-				params: { path: { sessionId: id }, query: { beforeRevision: run.olderBefore, knownSnapshot: run.snapshot } },
+				params: { path: { sessionId: id }, query: { beforeRevision: before, knownSnapshot: run.snapshot } },
 			});
 			if (error || data.run !== run.run || data.snapshot !== run.snapshot || data.epoch !== run.epoch ||
-				(data.olderBefore && data.olderBefore >= run.olderBefore!)) throw new Error("History changed");
-			setPages(previous => [...previous, data]);
+				(data.olderBefore && data.olderBefore >= before)) throw new Error("History changed");
+			setPages(previous => [...previous, { before, data }]);
 		} finally { setLoading(false); }
 	} : undefined;
 	const [expanded, expand] = useState(false);
@@ -448,7 +456,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 				</div>
 				<div hidden={!expanded && !history}>
 					<Activity view={view} all={history} selected={selected} choose={choose}
-						more={showActivity} older={older} loading={loading} />
+						more={showActivity} older={loadPage(run.olderBefore)} gap={loadPage(gapBefore)} loading={loading} />
 				</div>
 			</div>
 			{!history && run.graphAvailable === undefined && !run.events?.length && <HistoryList view={view} choose={choose} />}
