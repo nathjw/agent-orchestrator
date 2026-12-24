@@ -52,6 +52,16 @@ func (p Plan) Topology() *Topology {
 			switch n.kind {
 			case "agent", "action", "call", "wait", "emit":
 				v.Name = n.name
+			case "transform":
+				// A single concatenation can name the collection it produces
+				// without exposing any input expressions or literal values.
+				if len(n.inputs) == 1 {
+					for key, value := range n.inputs {
+						if value.op == "concat" {
+							v.Name = "concat " + key
+						}
+					}
+				}
 			case "end":
 				v.Name = n.outcome
 			case "parallel":

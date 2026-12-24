@@ -1,5 +1,6 @@
 import type { components } from "../../api/schema";
-import { journal } from "./workflow-activity";
+import { indexMap, recordedPaths } from "./workflow-run-map";
+import { confirmed, journal, targets } from "./workflow-activity";
 import { workflowName } from "./workflow-definitions";
 import { label, type Edge, type Kind } from "./workflow-graph";
 
@@ -20,6 +21,9 @@ export type Card = Status & {
 	group?: Group;
 	review?: Review;
 	requestId?: string;
+	revision?: number;
+	location?: Schema["WorkflowLocation"];
+	pin?: [string, string];
 	at?: number;
 	started?: number;
 	note?: string;
@@ -58,7 +62,10 @@ export function nodeTitle(node: Node) {
 		case "watch": return "On " + name(node.name ?? "event");
 		case "wait": return name(node.name ?? "event");
 		case "call": return version(node.name);
-		case "if": return "Condition";
+		case "if": return node.condition === "ctx.assign" ? "If assigning a lead" :
+			node.condition?.includes(".choice = ") ? "If " + node.condition.split(".choice = ")[1] : "Condition";
+		case "transform": return node.name?.startsWith("concat ") ? "Combine " + name(node.name.slice(7)).toLowerCase() :
+			"Transform · " + name(node.binding || "inputs");
 		case "repeat": return "Repeat up to " + node.limit + " times";
 		case "end": return node.name ? "End · " + name(node.name) : "Return";
 		case "emit": return "Signal · " + name(node.name ?? "result");
@@ -115,7 +122,7 @@ function stepStatus(run: Run, step: Step, review?: Review): Status {
 		return status("done", "Request accepted");
 	if (step.received && step.name === "ao.requestCompletion") return status("done", "Requested");
 	if (step.status === "delivered") return status("done", "Delivered to queue");
-	if (step.superseded || ["superseded", "retired"].includes(step.status) ||
+	if (superseded(step) ||
 		step.subjects?.some(s => s.superseded && s.pr) || review?.comparison === "superseded") return earlier;
 	if (step.failed || step.receipt === "failed") return status("failed", "Failed");
 	if (step.receipt === "unapplied") return status("unknown", "Result not applied");
@@ -123,7 +130,8 @@ function stepStatus(run: Run, step: Step, review?: Review): Status {
 	if (step.status === "missing evidence") return status("blocked", "Evidence missing");
 	if (step.status === "gate" || step.status === "blocked") return status("blocked", "Blocked");
 	if (step.reviewPass && review?.comparison !== "matching") return status("unknown", "Revision unverified");
-	if (step.received) {
+	if (confirmed(step)) {
+		if (step.name === "task.lead") return status("done", "Brief delivered");
 		if (step.report) return step.report.approved ? status("done", "Approved") :
 			status("attention", changes(step.report.requiredChanges));
 		if (step.decision) return status(step.decision.choice === "revise" ? "attention" : "done", label(step.decision.choice));
@@ -133,7 +141,8 @@ function stepStatus(run: Run, step: Step, review?: Review): Status {
 		return status("done", "Complete");
 	}
 	if (["skipped", "cancelled"].includes(step.status)) return status("skipped", label(step.status));
-	if (run.outcome || run.active === false) return unknown;
+	if (run.outcome || run.active === false || run.currentEpoch === false) return unknown;
+	if (run.hold || run.lifecycle === "on_hold") return status("blocked", "On hold");
 	if (step.status === "finished" || step.status === "settled") return status("unknown", "Result unconfirmed");
 	if (step.status === "pending" || step.status === "queued") return status("waiting", "Queued");
 	if (["running", "claimed", "dispatching"].includes(step.status))
@@ -143,21 +152,33 @@ function stepStatus(run: Run, step: Step, review?: Review): Status {
 function changes(n: number) {
 	return n + " required change" + (n === 1 ? "" : "s");
 }
-function legacyGroup(id: string, steps: Step[]): Group {
-	const latest = new Map(steps.map(s => [s.location?.branch, s]));
-	const location = steps[0].location!;
+function superseded(step?: Step) {
+	return !!step && (step.superseded || step.status === "superseded" || step.status === "retired");
+}
+
+// Retargeting can restart attempts inside the same group. Prefer the
+// newest command revision, using authority and attempt only to break ties.
+export function commandOrder(a: Step, b: Step) {
+	const current = (s: Step) => Number(!!s.key && s.key === s.effectKey);
+	return a.revision - b.revision || current(a) - current(b) || Number(superseded(b)) - Number(superseded(a)) || a.attempt - b.attempt;
+}
+
+function legacyGroup(id: string, location: Group["location"], latest: Map<string, Card>): Group {
 	const members = location.members ?? [];
-	const completed = members.filter(m => latest.get(m)?.received);
+	const completed = members.filter(m => {
+		const step = latest.get(m)?.step;
+		return step && !superseded(step) && confirmed(step) && (!step.reviewPass || step.report);
+	});
 	const outstanding = members.filter(m => !completed.includes(m));
-	const superseded = outstanding.length > 0 && outstanding.every(m => ["retired", "superseded"].includes(latest.get(m)?.status ?? ""));
-	return { id, location, members, completed, outstanding: superseded ? [] : outstanding, superseded, joined: false };
+	const stale = outstanding.length > 0 && outstanding.every(m => superseded(latest.get(m)?.step));
+	return { id, location, members, completed, outstanding: stale ? [] : outstanding, superseded: stale, joined: false };
 }
 
 // A node can occur many times. An effect is one attempt, a group is one
 // split, and an observation is neither. Never decode a journal path.
 export function projectRun(run: Run) {
-	const graph = run.graphAvailable ? run.topology : undefined;
-	const nodes = new Map(graph?.nodes.map(node => [node.id, node]));
+	const graph = run.graphAvailable && Array.isArray(run.topology?.nodes) ? run.topology : undefined;
+	const nodes = new Map(graph?.nodes.filter(n => n?.id && n.kind).map(node => [node.id, node]));
 	const cards = new Map<string, Card>();
 	const add = (card: Card) => { cards.set(card.id, card); return card; };
 	const definitions = new Map<string, Card>();
@@ -177,7 +198,10 @@ export function projectRun(run: Run) {
 	}
 	const effects = new Map<string, Card>();
 	const groups = new Map(run.groups?.map(g => [g.id, g]));
-	const byGroup = new Map<string, Card[]>();
+	const byGroup = new Map<string, { latest: Map<string, Card>; revision: number }>();
+	const requests = new Map<string, Card | undefined>();
+	const reservations = new Map<string, Card>();
+	const publications = new Map<string, Card>();
 	const reviews = new Map(run.reviews?.map(r => [r.id, r]));
 	// A publication can start the next history page, outside the host's
 	// per-page pass lookup. Match only a confirmed reservation or assigned
@@ -201,73 +225,116 @@ export function projectRun(run: Run) {
 		const card = add({ id, node, step, title, review, kind: definitions.get(node?.id ?? "")?.kind ?? "unknown",
 			at: step.receivedAt, ...stepStatus(run, step, review) });
 		if (step.effectKey) effects.set(step.effectKey, card);
-		if (loc?.group) {
-			if (!byGroup.has(loc.group)) byGroup.set(loc.group, []);
-			byGroup.get(loc.group)!.push(card);
+		if (step.name === "ao.requestNativeReview" && step.reviewBatch) {
+			for (const [url, head] of targets(step)) {
+				const key = JSON.stringify([step.reviewBatch, url, head]);
+				const prior = requests.get(key);
+				if (!requests.has(key) || prior?.step && !confirmed(prior.step) && confirmed(step)) requests.set(key, card);
+				else if (prior?.step && confirmed(prior.step) === confirmed(step)) requests.set(key, undefined);
+			}
+		}
+		if (step.name === "ao.reserveReview" && step.reviewPass) reservations.set(step.reviewPass, card);
+		if (step.name === "ao.submitReview" && step.reviewPass) publications.set(step.reviewPass, card);
+		if (loc?.group && loc.branch) {
+			let group = byGroup.get(loc.group);
+			if (!group) {
+				group = { latest: new Map(), revision: step.revision };
+				byGroup.set(loc.group, group);
+			}
+			// Retrying a branch does not move the split in the PR history.
+			group.revision = Math.min(group.revision, step.revision);
+			const previous = group.latest.get(loc.branch);
+			if (!previous || commandOrder(step, previous.step!) > 0) group.latest.set(loc.branch, card);
 		}
 		return card;
 	});
-	for (const [id, members] of byGroup) {
-		if (!groups.has(id) && members[0].step?.location?.members?.length) groups.set(id, legacyGroup(id, members.map(c => c.step!)));
+	for (const [id, { latest }] of byGroup) {
+		const location = latest.values().next().value?.step?.location;
+		if (!groups.has(id) && location?.members?.length) groups.set(id, legacyGroup(id, location, latest));
 	}
 	const panels = new Map<string, Panel>();
+	const declared = new Map<string, Node>();
+	for (const node of nodes.values()) {
+		if (node.arm === "branch") declared.set(JSON.stringify([node.parent, node.binding]), node);
+	}
 	for (const group of groups.values()) {
-		const members = byGroup.get(group.id) ?? [];
-		const pass = members.find(c => c.step?.reviewPass)?.step?.reviewPass ??
-			(group.location?.occurrence ? steps.find(c => c.step?.occurrence === group.location.occurrence && c.step?.reviewPass)?.step?.reviewPass : undefined);
+		const commands = byGroup.get(group.id);
+		const latest = commands?.latest;
+		const members = Array.from(latest?.values() ?? []);
+		const pass = members.find(c => c.step?.reviewPass)?.step?.reviewPass ?? passes.get(group.location?.occurrence ?? "");
 		const review = reviews.get(pass ?? "");
-		const node = nodes.get(group.location?.node ?? "");
+		const anchor = nodes.get(group.location?.node ?? "");
+		const node = anchor?.kind !== "parallel" && anchor?.arm === "branch" ? nodes.get(anchor.parent ?? "") : anchor;
 		const count = group.completed?.length ?? 0;
 		const left = group.outstanding?.length ?? 0;
 		const stale = group.superseded || review?.comparison === "superseded";
-		const state = stale ? earlier : group.joined ? status("done", "Joined") :
-			left && run.active !== false && !run.outcome ? status("waiting", "Waiting for " + left) : unknown;
+		const state = group.joined ? status("done", "Joined") : stale ? earlier :
+			left && run.active !== false && run.currentEpoch !== false && !run.outcome ? status("waiting", "Waiting for " + left) : status("unknown", "No join recorded");
 		const split = add({ id: "split:" + group.id, kind: "parallel", node, group, review,
+			revision: commands?.revision,
 			title: pass ? "Review panel" : node ? nodeTitle(node) : "Parallel work",
 			tone: state.tone, text: count + " of " + group.members.length + " done" });
 		const join = add({ ...split, id: "join:" + group.id, title: pass ? "Combine feedback" : "Join results", ...state });
 		const branches = group.members.map(m => {
-			const card = members.filter(c => c.step?.location?.branch === m)
-				.sort((a, b) => b.step!.attempt - a.step!.attempt)[0];
+			const card = latest?.get(m);
 			if (card) {
 				card.group = group;
 				if (stale && !control(run, card.step!)) Object.assign(card, earlier);
+				else if (group.outstanding?.includes(m) && card.step?.received && !card.step.failed)
+					Object.assign(card, status("unknown", pass ? "Report unconfirmed" : "Result unconfirmed"));
 				return card;
 			}
 			const result = group.completed?.includes(m) ? status("done", "Received") :
-				group.outstanding?.includes(m) ? status("waiting", "Waiting") : unknown;
-			return add({ id: JSON.stringify([group.id, m]), title: name(m), kind: "agent", group, ...(stale ? earlier : result) });
+				state.tone === "waiting" && group.outstanding?.includes(m) ? status("waiting", "Waiting") : unknown;
+			const branch = node && declared.get(JSON.stringify([node.id, m]));
+			return add({ id: JSON.stringify([group.id, m]), title: name(m), kind: definitions.get(branch?.id ?? "")?.kind ?? "agent", node: branch, group, ...(stale ? earlier : result) });
 		});
-		const before = pass ? steps.findLast(c => c.step?.reviewPass === pass && c.step.name === "ao.reserveReview") : undefined;
-		const after = pass ? steps.findLast(c => c.step?.reviewPass === pass && c.step.name === "ao.submitReview") : undefined;
+		const before = pass ? reservations.get(pass) : undefined;
+		const after = pass ? publications.get(pass) : undefined;
 		panels.set(group.id, { split, branches, join, before, after });
 	}
 	const waiting: Card[] = [];
+	const triggers: Card[] = [];
 	for (const [i, wait] of (run.waitDetails ?? []).entries()) {
 		const node = nodes.get(wait.location?.node ?? "");
-		if (!node || run.outcome || node.kind !== "wait") continue;
+		if (!node || run.outcome || run.active === false || run.currentEpoch === false) continue;
+		if (node.kind === "watch" || (node.kind !== "wait" && wait.location?.handler && wait.state === "waiting")) {
+			const tone = wait.state === "failed" || wait.state === "unknown" || wait.state === "blocked" ? wait.state : "waiting";
+			const reason = plain(label(wait.reason ?? ""));
+			const subject = wait.subjects?.find(s => s.pr);
+			triggers.push(add({ id: JSON.stringify(["trigger", node.id, wait.key || i]), node, kind: "event",
+				location: wait.location, title: nodeTitle(node), note: reason,
+				pin: subject?.pr ? [subject.pr, subject.head ?? ""] : undefined,
+				...status(tone, tone === "blocked" ? "Condition unmet" : label(tone)) }));
+			continue;
+		}
+		if (node.kind !== "wait") continue;
 		const tone = wait.state === "failed" || wait.state === "blocked" || wait.state === "unknown" ? wait.state : "waiting";
-		waiting.push(add({ id: JSON.stringify(["wait", node.id, wait.key || i]), kind: "wait", node,
+		waiting.push(add({ id: JSON.stringify(["wait", node.id, wait.key || i]), kind: "wait", node, location: wait.location,
 			title: nodeTitle(node), ...status(tone, label(tone)) }));
 	}
 	const native: Card[] = [];
 	for (const review of reviews.values()) {
-		if (review.parent) continue;
-		const request = steps.find(c => c.step?.reviewBatch === review.batch && review.head && review.pr &&
-			(c.step.subjects?.some(s => s.pr === review.pr && s.head === review.head) ||
-				c.step.target?.split(", ").includes(review.pr + " " + review.head)));
+		if (review.parent || !review.batch || !review.head || !review.pr) continue;
+		const request = requests.get(JSON.stringify([review.batch, review.pr, review.head]));
 		if (!request) continue;
 		native.push(add({ id: "review:" + review.id, kind: "agent", review, node: request.node, requestId: request.id,
-			title: "Native review", at: review.created, ...reviewStatus(review) }));
+			title: "Native review", at: review.created, location: request.step?.location, revision: request.step?.revision,
+			...((run.outcome || run.active === false || run.currentEpoch === false || run.hold) && review.status === "running" ? unknown : reviewStatus(review)) }));
 	}
-	const activity = journal(run, steps, effects, definitions, panels, native, name);
+	const transitions: Card[] = [];
+	const activity = journal(run, steps, effects, definitions, panels, native, name, card => transitions.push(add(card)));
+	const map = indexMap(definitions, [...steps, ...native, ...triggers, ...transitions], panels, waiting);
+	const partial = definitions.size > 0 && (map.detached.length > 0 || nodes.size !== graph?.nodes.length ||
+		steps.some(c => c.step?.location?.node && !c.node));
+	const trails = recordedPaths(run, steps, native, panels, transitions);
 	const actions = steps.filter(c => control(run, c.step!)).sort((a, b) =>
 		Number(b.step?.status === "gate") - Number(a.step?.status === "gate"));
 	const live = steps.filter(c => c.tone === "active" || c.tone === "waiting");
 	const activePanels = [...panels.values()].filter(p => p.join.tone === "waiting");
 	const runningReviews = native.filter(c => c.tone === "active");
 	const blocked = steps.filter(c => c.tone === "blocked" || c.tone === "failed");
-	const feedback = steps.findLast(c => c.step?.name === "ao.sendFeedback" && c.step.received &&
+	const feedback = steps.findLast(c => c.step?.name === "ao.sendFeedback" && confirmed(c.step) &&
 		(c.tone === "attention" || c.step.subjects?.some(s => s.pr && s.head && !s.superseded &&
 			run.pullRequests?.some(pr => pr.url === s.pr && pr.head === s.head && pr.state !== "merged" && pr.state !== "closed"))));
 	const headline = describeRun(run, actions, live, activePanels, runningReviews, feedback);
@@ -277,7 +344,7 @@ export function projectRun(run: Run) {
 		live[0] ?? runningReviews[0] ?? activePanels[0]?.join ?? feedback ?? waiting[0] ?? native[0] ?? steps.at(-1);
 	const concurrent = [...live, ...runningReviews, ...activePanels.filter(p =>
 		!live.some(c => c.group === p.split.group)).map(p => p.join)];
-	return { cards, definitions, edges, outcome, steps, panels, waiting, native, activity, current, actions, headline, concurrent };
+	return { cards, map, partial, trails, definitions, edges, outcome, steps, panels, waiting, native, activity, current, actions, headline, concurrent };
 }
 
 export type RunView = ReturnType<typeof projectRun>;

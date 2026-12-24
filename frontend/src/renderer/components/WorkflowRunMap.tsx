@@ -1,9 +1,12 @@
-import { Fragment, memo, useState } from "react";
-import { type Card, type RunView, type Status, type Tone } from "../lib/workflow-run";
+import { Fragment, memo, useState, useRef, useLayoutEffect } from "react";
+import { locationOf, occurrenceOf, revisionOf, scopeOf, type MapScope } from "../lib/workflow-run-map";
+import { confirmed, targetName, targets } from "../lib/workflow-activity";
+import { label } from "../lib/workflow-graph";
+import { commandOrder, type Card, type RunView, type Status, type Tone } from "../lib/workflow-run";
 import { workflowIcon } from "./WorkflowThumbnail";
 import {
 	Activity, Ban, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus,
-	CircleX, Clock, GitFork, GitMerge, RotateCcw,
+	CircleX, Clock, GitMerge, ChevronRight, Zap, History, Route,
 } from "./app-icons";
 
 const icons = {
@@ -27,7 +30,7 @@ export function Symbol({ card }: { card: Card }) {
 type Props = {
 	view: RunView;
 	selected?: Card;
-	choose: (card: Card) => void;
+	choose: (card: Card, source?: Card) => void;
 };
 
 // The branch paths terminate at the centres of equal tracks. Each side
@@ -43,116 +46,300 @@ function Wires({ branches, selected }: { branches: Card[]; selected?: Card }) {
 	</svg>;
 }
 
-export const RunMap = memo(function RunMap({ view, selected, choose }: Props) {
-	const { current, steps, panels, native, waiting, definitions } = view;
-	const focus = selected ?? current;
-	const pass = focus?.step?.reviewPass;
-	const panel = panels.get(focus?.group?.id ?? focus?.step?.location?.group ?? "") ??
-		(pass ? [...panels.values()].find(p => p.split.review?.id === pass) : undefined);
-	function button(card: Card) {
+function evidenceLabel(card: Card) {
+	const pin = card.pin ?? (card.step && [...targets(card.step)][0]);
+	const iterations = locationOf(card)?.iterations;
+	return [card.review && !card.step && !card.group && "Review", card.review ? targetName(card.review.pr, card.review.head) : pin && targetName(...pin),
+		iterations?.length && "Iteration " + iterations.join(" › "), card.step && "Attempt " + card.step.attempt,
+		card.text].filter(Boolean).join(" · ");
+}
+
+export function Occurrences({ view, selected, choose }: Props) {
+	const occurrences = view.map.occurrences.get(selected?.node?.id ?? "");
+	const records = selected?.id.startsWith("join:") ? occurrences?.map(c => view.panels.get(c.group?.id ?? "")?.join ?? c) : occurrences;
+	if (!records?.length || records.length === 1 && records[0] === selected) return null;
+	if (records.length === 1) return <button type="button" className="wr-link" onClick={() => choose(records[0])}>
+		Recorded occurrence · {evidenceLabel(records[0])}
+	</button>;
+	return <label className="wr-pick">Recorded occurrences
+		<select value={selected?.id} onChange={event => choose(view.cards.get(event.target.value)!)}>
+			<option value={selected?.node && view.definitions.get(selected.node.id)?.id}>Definition</option>
+			{records.map((c, i) => <option key={c.id} value={c.id}>{i + 1} · {evidenceLabel(c)}</option>)}
+		</select>
+	</label>;
+}
+
+function Trails({ view, selected, choose }: Props) {
+	const [expanded, expand] = useState<Set<string>>(() => new Set());
+	return [...view.trails].map(([url, trail]) => {
+		const all = expanded.has(url);
+		const compact = trail.length > 8 && !all;
+		return <section className="wr-trail" key={url} aria-label={"Recorded on " + targetName(url)}>
+			<strong><History /> Recorded on {targetName(url)}</strong>
+			{trail.length > 8 && <button type="button" className="wr-link" aria-expanded={all} onClick={() => {
+				const next = new Set(expanded);
+				if (all) next.delete(url);
+				else next.add(url);
+				expand(next);
+			}}>{all ? "Show summary" : "Show all " + trail.length + " records"}</button>}
+			<div>{trail.map(({ card, title, detail, head, revision }, i) => {
+				if (compact && i > 0 && i < trail.length - 3 && selected !== card) return null;
+				const prior = trail[i - 1];
+				const changed = prior?.head && head && prior.head !== head && prior.revision < revision;
+				return <button type="button" key={card.id} className="wr-node" data-tone={card.tone}
+					aria-pressed={selected === card} onClick={() => choose(card)}>
+					<Symbol card={card} /><span>
+						<small>{changed ? "Different revision" : "Revision"} · {head.slice(0, 8) || "Unknown"}</small>
+						<strong>{title}</strong>
+						<small>{detail}{card.review?.publication && !card.group && " · Published"}</small>
+					</span>
+				</button>;
+			})}</div>
+		</section>;
+	});
+}
+
+type Navigation = Props & { manual: boolean; expanded: boolean; scope?: MapScope };
+
+function Handlers({ view, selected, choose, manual, watches, active }: Navigation & { watches: Card[]; active?: Card }) {
+	const [all, setAll] = useState(false);
+	const previous = useRef<string[]>([]);
+	const rows = watches.map(watch => {
+		const records = view.map.descendants.get(watch.node!.id) ?? [];
+		const work = records.filter(c => c.step || c.review || c.group || c.node?.kind === "emit");
+		const current = work.find(c => c.tone === "active" || view.actions.includes(c)) ?? work.find(c => c.tone === "waiting");
+		const last = current ?? work.findLast(c => c.review || c.step?.name !== "ao.requestNativeReview" || c.step?.target) ??
+			work.at(-1) ?? records.at(-1);
+		const responses = view.map.children.get(watch.node!.id) ?? [];
+		const rank = current ? 0 : last?.tone === "failed" || last?.tone === "blocked" && last.step ? 1 :
+			work.length ? 2 : last?.tone === "blocked" ? 3 : last ? 4 : 5;
+		const occurrence = occurrenceOf(last);
+		const trigger = last?.node === watch.node ? last : occurrence ?
+			records.findLast(c => c.node === watch.node && occurrenceOf(c) === occurrence) : undefined;
+		return { watch, last, trigger, rank, responses };
+	});
+	rows.sort((a, b) => a.rank - b.rank || revisionOf(b.last ?? b.watch) - revisionOf(a.last ?? a.watch));
+	// Keep the buttons under the reader's pointer while inspecting history.
+	if (manual && previous.current.length) {
+		const positions = new Map(previous.current.map((id, i) => [id, i]));
+		rows.sort((a, b) => (positions.get(a.watch.id) ?? Infinity) - (positions.get(b.watch.id) ?? Infinity));
+	}
+	useLayoutEffect(() => { previous.current = rows.map(r => r.watch.id); });
+	const visible = rows.filter(({ watch, rank }, i) => i < 6 || rank <= 3 || watch === active);
+	return <div className="wr-events">
+		<header><strong><Zap /> While the task is open</strong><span>Independent events · Can repeat</span></header>
+		<div className="wr-event-grid">
+			{(all ? rows : visible).map(({ watch, last, trigger, responses }) => {
+				let state: Status = last ?? watch;
+				if (last?.step?.name === "ao.sendFeedback" && confirmed(last.step)) state = { tone: "done", text: "Sent to lead" };
+				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note === "Disabled" ? "Disabled" : "Condition unmet" };
+				return <button type="button" className="wr-node" key={watch.id} data-tone={state.tone}
+					aria-pressed={selected === watch || (selected?.node === watch.node && selected?.kind === "event")} data-context={active === watch}
+					onClick={() => choose(trigger ?? watch, last)}>
+					<Symbol card={watch} /><span><strong>{watch.title}</strong>
+						<small>{responses.map(c => c.title).join(" · ") || "Response unavailable"}</small></span>
+					<Badge {...state} /><ChevronRight />
+				</button>;
+			})}
+		</div>
+		{rows.length > visible.length && <button type="button" className="wr-link" aria-expanded={all} onClick={() => setAll(!all)}>
+			{all ? "Show fewer events" : "Show " + (rows.length - visible.length) + " other events"}
+		</button>}
+	</div>;
+}
+
+export const RunMap = memo(function RunMap(props: Navigation) {
+	const { view, selected, choose, expanded } = props;
+	const { definitions, panels, map } = view;
+	const focus = selected ?? view.current;
+	const loc = locationOf(focus);
+	const { occurrence, iterations: selectedIterations } = scopeOf(focus, props.scope);
+	const panel = panels.get(focus?.group?.id ?? loc?.group ?? "") ??
+		(focus?.step?.reviewPass ? [...panels.values()].find(p => p.split.review?.id === focus.step!.reviewPass) : undefined);
+	const path = map.paths.get(focus?.node?.id ?? "") ?? [];
+	const parallel = path.findLast(c => c.kind === "parallel") ?? (panel?.split.node && definitions.get(panel.split.node.id));
+	const watch = path.findLast(c => c.node?.kind === "watch");
+	const children = (card?: Card) => map.children.get(card?.node?.id ?? "") ?? [];
+	// Match only the common enclosing calls, event and repeat iterations.
+	// An earlier iteration must never borrow a sibling from the current one.
+	function matches(card: Card, definition: Card) {
+		const here = locationOf(card);
+		const parents = map.paths.get(definition.node!.id) ?? [];
+		if (watch && parents.includes(watch) && occurrenceOf(card) !== occurrence) return false;
+		let depth = 0;
+		for (const parent of parents) {
+			if (parent === definition || !path.includes(parent)) break;
+			if (parent.kind === "repeat") {
+				if (selectedIterations?.[depth] && here?.iterations?.[depth] !== selectedIterations[depth]) return false;
+				depth++;
+			}
+		}
+		return true;
+	}
+	function latest(definition: Card) {
+		if (definition.node === focus?.node && focus && !focus.group) return focus;
+		if (panel?.split.node === definition.node && panel) return panel.split;
+		const items = map.occurrences.get(definition.node!.id) ?? [];
+		if (definition.node?.name === "ao.requestNativeReview") {
+			const target = items.findLast(c => matches(c, definition) && (c.review || c.step?.target || c.step?.subjects?.some(s => s.pr)));
+			if (target) return target;
+		}
+		return items.findLast(c => matches(c, definition)) ?? definition;
+	}
+	function button(card: Card, title = card.title, context?: string, state: Status = card) {
 		return <button type="button" key={card.id} className="wr-node" aria-pressed={card === selected}
-			data-tone={card.tone} onClick={() => choose(card)}>
-			<Symbol card={card} /><strong>{card.title}</strong><Badge {...card} />
+			data-context={!!card.node && path.some(c => c.node === card.node) && card.node !== focus?.node}
+			data-tone={state.tone} onClick={() => choose(card)}>
+			<Symbol card={card} /><span><strong>{title}</strong>{context && <small>{context}</small>}</span>{" "}<Badge {...state} />
 		</button>;
 	}
-	const shown: Card[] = [];
-	let map;
-	if (panel) {
-		const { split, join } = panel;
-		// A retry in the same branch must not replace the selected attempt.
-		const branches = panel.branches.map((c, i) => focus && focus.step?.location?.group === split.group?.id &&
-			focus?.step?.location?.branch === split.group?.members[i] ? focus : c);
-		const before = focus?.step?.name === "ao.reserveReview" ? focus : panel.before;
-		const after = focus?.step?.name === "ao.submitReview" ? focus : panel.after;
-		const start = before ?? split;
-		// Show publication as contingent only if this handler actually declares it.
-		const handler = split.group?.location?.handler;
-		const publication = after ?? (handler && split.review ? [...definitions.values()].find(c =>
-			c.node?.parent === handler && c.node.name === "ao.submitReview") : undefined);
-		shown.push(start, ...branches, join);
-		if (publication) shown.push(publication);
-		map = <div className="wr-panel">
-			{button(start)}
+	function sequence(items: Card[]) {
+		return <div className="wr-strip" data-long={items.length > 5}>
+			{items.map((definition, i) => {
+				const node = definition.node!;
+				const card = latest(definition);
+				const nested = children(definition);
+				const lead = nested.length === 1 && nested[0].node?.name === "task.lead" ? latest(nested[0]) : undefined;
+				const hint = node.kind === "if" ? nested.slice(0, 2).map(c => (c.node?.arm === "else" ? "Else " : "") + c.title).join(" · ") :
+					node.choices?.map(label).join(" · ") ?? (node.kind === "parallel" ? nested.length + " branches" : undefined);
+				const work = card === definition && nested.length ? map.descendants.get(node.id)?.findLast(c => matches(c, definition)) : undefined;
+				const state = lead ?? (work ? {
+					tone: work.tone, text: work.tone === "active" || work.tone === "waiting" || view.actions.includes(work) ? work.text : "Work recorded",
+				} : card);
+				return <Fragment key={node.id}>
+					{i > 0 && items[i - 1].kind !== "end" && <i className="wr-edge" data-tone={state.tone} />}
+					{button(card, definition.title, hint, state)}
+				</Fragment>;
+			})}
+		</div>;
+	}
+	function split(definition: Card) {
+		const record = latest(definition);
+		const group = record.group;
+		const current = group && panels.get(group.id);
+		const start = current?.split ?? definition;
+		const join = current?.join;
+		const branches = current?.branches.map((c, i) => {
+			if (focus?.step && loc?.group === group?.id && loc?.branch === group?.members[i]) return focus;
+			return focus?.node === c.node && focus && !focus.step && !focus.group ? focus : c;
+		}) ?? children(definition);
+		const missing = group?.outstanding?.map(member => label(member)).join(", ");
+		const failures = current?.branches.filter(c => c.tone === "failed").map(c => c.title).join(", ");
+		const requirements = [missing && "Outstanding · " + missing, failures && "Failed · " + failures].filter(Boolean).join(" · ");
+		return <div className="wr-panel">
+			{button(start, current ? start.title : "Split · " + start.title)}
 			<div className="wr-split">
-				<button type="button" className="wr-split-title" onClick={() => choose(split)} aria-pressed={selected === split}>
-					<GitFork /><strong>{split.title}</strong><span>{split.text}</span>
-				</button>
 				<div className="wr-branches">
 					<Wires branches={branches} selected={selected} />
-					{branches.map(button)}
+					{branches.map((c, i) => {
+						const latest = current?.branches[i];
+						const attempt = c.step?.attempt;
+						const hint = attempt && latest?.step && latest !== c ?
+							(attempt === latest.step.attempt ? "Earlier command · Latest · " : "Attempt " + attempt + " · Latest " + latest.step.attempt + " · ") + latest.text :
+							attempt && attempt > 1 ? "Attempt " + attempt : undefined;
+						return button(c, c.title, hint);
+					})}
 					<Wires branches={branches} selected={selected} />
 				</div>
 			</div>
-			{button(join)}
-			{publication && <><i className="wr-edge" data-tone={publication.tone} />{button(publication)}</>}
-		</div>;
-	} else {
-		// A strip of recorded work, never a guessed sequence of future effects.
-		const recorded = steps.flatMap(c => {
-			if (c.group || c.step?.status === "delivered") return [];
-			if (c.step?.name !== "ao.requestNativeReview") return [c];
-			const reviews = native.filter(r => r.requestId === c.id);
-			return reviews.length ? reviews : c.step.target || c === focus ? [c] : [];
-		});
-		if (view.outcome) recorded.push(view.outcome);
-		else if (focus?.step?.name !== "ao.sendFeedback") recorded.push(...waiting);
-		if (focus && !recorded.includes(focus)) {
-			const node = focus.node;
-			const lane = [...definitions.values()].filter(c => c.node?.parent === node?.parent && c.node?.arm === node?.arm);
-			const offset = Math.max(0, lane.indexOf(focus) - 1);
-			shown.push(...(lane.includes(focus) && node?.arm !== "watch" && node?.arm !== "branch" ?
-				lane.slice(offset, offset + 4) : [focus]));
-		} else {
-			if (focus?.step?.name === "ao.sendFeedback" && focus.step.received) {
-				const prior = recorded.slice(0, recorded.indexOf(focus));
-				const lead = prior.findLast(c => c.step?.name === "task.lead");
-				if (lead) shown.push(lead);
-				shown.push(...prior.filter(c => c !== lead).slice(-2), focus);
-			} else {
-				const end = Math.min(recorded.length, Math.max(4, recorded.indexOf(focus!) + 2));
-				shown.push(...recorded.slice(Math.max(0, end - 4), end));
-			}
-		}
-		if (!shown.length) shown.push(...[...definitions.values()].filter(c => c.node?.arm === "main").slice(0, 4));
-		map = <div className="wr-strip" data-count={shown.length}>
-			{shown.map((card, i) => <Fragment key={card.id}>
-				{i > 0 && <i className="wr-edge" data-tone={card.tone} />}{button(card)}
-			</Fragment>)}
+			{join ? button(join, join.title, requirements || "All results required") :
+				button(definition, "Join all results")}
 		</div>;
 	}
-	const feedback = focus?.step?.name === "ao.sendFeedback" && focus.step.received && focus.tone === "attention" ? focus : undefined;
-	if (!shown.length) return null;
+	function iterations(parent: Card) {
+		const depth = path.slice(0, path.indexOf(parent)).filter(c => c.kind === "repeat").length;
+		const rounds = new Map<number, Card>();
+		for (const record of map.descendants.get(parent.node!.id) ?? []) {
+			const indices = locationOf(record)?.iterations;
+			const iteration = indices?.[depth];
+			if (!iteration || !record.step || !matches(record, parent)) continue;
+			const first = rounds.get(iteration);
+			// A later inner iteration is not a replacement for the first
+			// command reached in the outer iteration.
+			const prior = locationOf(first)?.iterations;
+			if (!first || (first.node === record.node && prior?.length === indices.length &&
+				prior.every((n, i) => n === indices[i]) && commandOrder(record.step, first.step!) > 0)) {
+				rounds.set(iteration, record);
+			}
+		}
+		return [...rounds].map(([i, card]) => <button type="button" key={i} data-picked={selectedIterations?.[depth] === i}
+			onClick={() => choose(card)}>{card.title} {i}</button>);
+	}
+	function repeatExit(parent: Card, items: Card[]) {
+		// Only explain a fall-through choice when the entire tail consists
+		// of simple equality tests that immediately return.
+		const decision = items.findLast(c => c.kind === "human");
+		if (!decision?.node?.binding || !decision.node.choices) return;
+		const tests = items.slice(items.indexOf(decision) + 1);
+		const choices = new Set(decision.node.choices);
+		for (const test of tests) {
+			const exit = children(test);
+			const choice = decision.node.choices.find(value => test.node?.condition === decision.node!.binding + ".choice = " + value);
+			if (!choice || exit.length !== 1 || exit[0].node?.arm !== "then" || exit[0].kind !== "end") return;
+			choices.delete(choice);
+		}
+		if (choices.size !== 1) return;
+		const next = view.edges.find(edge => edge.meaning === "next" && edge.from === parent.node?.id);
+		const end = next && definitions.get(next.to);
+		return <p>{label([...choices][0])} repeats this group up to the limit.
+			{end?.node?.name === "exhausted" && end.kind === "end" && " At the limit the run ends as exhausted."}</p>;
+	}
+	function level(parent?: Card) {
+		const items = children(parent);
+		const lanes = Map.groupBy(items.filter(c => c.node?.arm !== "watch"), c => c.node!.arm);
+		return <section className="wr-level" key={parent?.id ?? "root"}>
+			{parent && <header><button type="button" className="wr-link" onClick={() => choose(parent)}>
+				<Symbol card={parent} />{parent.title}
+			</button>{parent.kind === "parallel" && panel?.split.review && <span>{targetName(panel.split.review.pr, panel.split.review.head)} · All reports required</span>}
+			{parent.kind === "repeat" && <div className="wr-meta">{iterations(parent)}</div>}</header>}
+			{parent?.kind === "parallel" ? split(parent) : [...lanes].map(([arm, lane]) =>
+				<div key={arm}>{(arm === "then" || arm === "else") && <strong>{label(arm)}</strong>}{sequence(lane)}</div>)}
+			{parent?.kind === "repeat" && repeatExit(parent, items)}
+		</section>;
+	}
+	const groups = path.filter(c => children(c).length > 0);
+	const handlers = [undefined, ...groups].map(parent => {
+		const watches = children(parent).filter(c => c.node?.arm === "watch");
+		return watches.length ? <Handlers key={parent?.id ?? "root"} {...props} watches={watches} active={watch} /> : null;
+	});
+	if (!expanded) {
+		const handler = panel?.split.group?.location?.handler;
+		const publication = handler && panel?.split.review ? [...definitions.values()].find(c =>
+			c.node?.parent === handler && c.node.name === "ao.submitReview") : undefined;
+		return <section className="wr-map" aria-label="Run overview">
+			{parallel ? split(parallel) : focus && button(focus)}
+			{publication && button(focus?.node === publication.node && focus ? focus : panel?.after ?? publication)}
+		</section>;
+	}
+	const onTrail = focus && [...view.trails.values()].some(items => items.some(item => item.card === focus));
+	// A one-action handler is already expanded on its PR trail. Leave the
+	// trigger selectable without repeating the same receipt on another row.
+	const openGroups = groups.filter(c => c !== parallel &&
+		!(onTrail && c === watch && children(c).length === 1 && children(c)[0].node === focus.node));
 	return <section className="wr-map" aria-label="Run overview">
-		{map}
-		{feedback && <div className="wr-loop">
-			<svg viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden>
-				<path d="M98 0 V13 Q98 28 93 28 H7 Q2 28 2 13 V0" vectorEffect="non-scaling-stroke" />
-			</svg>
-			<button type="button" className="wr-return" onClick={() => choose(feedback)}>
-				<RotateCcw /> Feedback sent to the lead
-			</button>
-		</div>}
-		<div className="wr-legend">
-			{[...new Set(shown.map(c => c.tone))].map(tone =>
-				<Badge key={tone} tone={tone} text={tone === "attention" ? "Decision or change" : tones[tone]} />)}
-		</div>
+		<header><strong><Route /> Main flow</strong>
+			{path.slice(0, -1).map(c => <button key={c.id} type="button" className="wr-link" onClick={() => choose(c)}>{c.title}</button>)}
+		</header>
+		{level()}
+		{parallel && level(parallel)}
+		{view.trails.size > 0 && <Trails {...props} />}
+		{openGroups.map(level)}
+		{handlers}
+		{map.detached.length > 0 && <section className="wr-level">
+			<strong>Parent context unavailable</strong>
+			{map.detached.map(c => button(latest(c)))}
+		</section>}
+		{focus && !path.length && !onTrail && button(focus)}
 	</section>;
 });
 
-// The full, immutable structure is always accessible, including unobserved
-// alternatives and handlers. An absent command is not evidence of a skip.
+// An optional linear alternative uses the same index and occurrence keys.
 export function Definition({ view, selected, choose }: Props) {
 	const [open, setOpen] = useState(false);
-	const children = new Map<string, Card[]>();
-	for (const card of view.definitions.values()) {
-		const parent = card.node?.parent ?? "";
-		if (!children.has(parent)) children.set(parent, []);
-		children.get(parent)!.push(card);
-	}
 	function branch(id: string) {
-		return children.get(id)?.map(card => {
+		return view.map.children.get(id)?.map(card => {
 			const node = card.node!;
-			const records = [...view.steps, ...view.waiting].filter(c => c.node === node);
+			const records = view.map.occurrences.get(node.id) ?? [];
 			const state = records.at(-1) ?? card;
 			return <li key={node.id}>
 				<button type="button" className="wr-line" aria-pressed={selected === card} onClick={() => choose(card)}>
@@ -160,7 +347,7 @@ export function Definition({ view, selected, choose }: Props) {
 					{node.arm === "then" ? "Then · " : node.arm === "else" ? "Else · " : ""}
 					{card.title}<Badge tone={state.tone} text={records.length > 1 ? records.length + " records" : state.text} />
 				</button>
-				{children.has(node.id) && <ol>{branch(node.id)}</ol>}
+				{view.map.children.has(node.id) && <ol>{branch(node.id)}</ol>}
 			</li>;
 		});
 	}

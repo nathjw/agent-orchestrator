@@ -1,6 +1,10 @@
 import type { Card, Panel, Run, Step } from "./workflow-run";
 import { prRepositoryFromUrl } from "./pr-display";
 
+export function confirmed(step: Step) {
+	return !!step.received && !step.failed && (!step.receipt || step.receipt === "accepted");
+}
+
 export function targetName(url: string, head?: string) {
 	const number = url.match(/\/(?:pull|merge_requests)\/(\d+)/)?.[1];
 	const repo = prRepositoryFromUrl(url);
@@ -32,7 +36,7 @@ function result(card: Card) {
 	const s = card.step!;
 	if (s.failed || s.receipt === "failed") return "Failed";
 	if (s.decision) return "Operator chose “" + s.decision.choice + "”";
-	if (!s.received) return card.text;
+	if (!confirmed(s)) return card.text;
 	if (s.name === "ao.sendFeedback") return "Sent to the lead";
 	if (s.name === "ao.submitReview") return "Publication confirmed";
 	if (s.report) return s.report.approved ? "Approved" : s.report.requiredChanges + " required change" + (s.report.requiredChanges === 1 ? "" : "s");
@@ -53,10 +57,21 @@ function context(card: Card) {
 // Journal revisions are ordered even when receiver clocks disagree. Rebuild
 // from the inspection on every read. Only command keys identify attempts.
 export function journal(run: Run, steps: Card[], effects: Map<string, Card>, definitions: Map<string, Card>,
-	panels: Map<string, Panel>, native: Card[], name: (raw: string) => string) {
+	panels: Map<string, Panel>, native: Card[], name: (raw: string) => string, record: (card: Card) => void) {
 	const entries = new Map<string, Entry>();
 	const observations = new Set<string>();
 	const represented = new Set<Card>();
+	const dispatched = new Set<string>();
+	const watches = Map.groupBy([...definitions.values()].filter(c => c.kind === "event"), c => c.node?.name);
+	const batches = Map.groupBy(native, c => c.requestId);
+	// A wait or split can recur inside a single handler invocation.
+	const locationKey = (loc: Step["location"]) => JSON.stringify([loc?.node, loc?.occurrence, loc?.iterations]);
+	const settlements = new Map<string, Card>();
+	const joins = Map.groupBy([...panels.values()], p => locationKey(p.join.group?.location));
+	for (const card of steps) {
+		const key = card.step?.location?.occurrence ?? card.step?.occurrence;
+		if (key) dispatched.add(key);
+	}
 	const events = [...(run.events ?? [])].sort((a, b) => a.revision - b.revision);
 	for (const event of events) {
 		const { revision, recorded: at } = event;
@@ -64,22 +79,46 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			const id = JSON.stringify([obs.event, obs.key, obs.state, obs.evidence, obs.pr, obs.head, obs.base]);
 			if (observations.has(id) || obs.state === "blocked") continue;
 			observations.add(id);
-			const card = steps.find(c => c.step!.occurrence === obs.key);
-			if (card && obs.state === "ready") continue;
-			entries.set(id, { id, revision, card, title: name(obs.event),
-				text: [obs.state === "ready" ? "Observed" : obs.state === "failed" ? "Failed" : "Unconfirmed",
-					obs.pr && targetName(obs.pr, obs.head)].filter(Boolean).join(" · "), at });
+			const candidates = watches.get(obs.event);
+			const node = candidates?.length === 1 ? candidates[0].node : undefined;
+			const title = name(obs.event);
+			const text = obs.state === "ready" ? "Observed" : obs.state === "failed" ? "Failed" : "Unconfirmed";
+			const card: Card = { id: "observation:" + id, title, text, node, kind: "event", revision, at,
+				location: { node: node?.id, handler: node?.id, occurrence: obs.key, event: obs.event },
+				tone: obs.state === "ready" ? "done" : obs.state === "failed" ? "failed" : "unknown",
+				pin: obs.pr ? [obs.pr, obs.head ?? ""] : undefined };
+			// Dispatch folds the observation into Activity's command row, but
+			// the original observation remains selectable on the map.
+			record(card);
+			if (obs.state === "ready" && dispatched.has(obs.key)) continue;
+			entries.set(id, { id, revision, card, title,
+				text: [text, obs.pr && targetName(obs.pr, obs.head)].filter(Boolean).join(" · "), at });
 		}
 		for (const [i, change] of (event.changes ?? []).entries()) {
 			const effect = effects.get(change.key ?? "");
 			const loc = change.location;
 			const node = definitions.get(loc?.node ?? "");
-			if (!effect && change.kind === "settled" && node && !["action", "agent", "human"].includes(node.kind))
-				Object.assign(node, { tone: "done", text: "Recorded", at });
+			if (change.kind === "wait_superseded") {
+				const key = locationKey(loc);
+				const previous = settlements.get(key);
+				if (previous) {
+					previous.tone = "skipped";
+					previous.text = "Superseded";
+					settlements.delete(key);
+				}
+			}
+			let transition: Card | undefined;
+			if (!effect && node && ["settled", "emitted"].includes(change.kind) && !["action", "agent", "human", "parallel"].includes(node.kind)) {
+				transition = { ...node, id: JSON.stringify(["transition", revision, i]), location: loc, revision, at,
+					tone: node.kind === "if" ? "unknown" : "done",
+					text: node.kind === "if" ? "Evaluated" : change.kind === "emitted" ? "Emitted" : "Recorded" };
+				if (change.kind === "settled") settlements.set(locationKey(loc), transition);
+				record(transition);
+			}
 			if (effect && change.kind === "requested") {
 				effect.started = at;
 				if (effect.step?.name === "ao.requestNativeReview" && effect.step.received) {
-					const batch = native.filter(c => c.requestId === effect.id);
+					const batch = batches.get(effect.id) ?? [];
 					if (!targets(effect.step).size || batch.length) {
 						represented.add(effect);
 						for (const card of batch) {
@@ -103,13 +142,13 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 				}
 			}
 			if (effect?.step?.name === "ao.requestNativeReview" && represented.has(effect) &&
-				effect.step.received && change.kind === "accepted" && (!targets(effect.step).size || native.some(c => c.requestId === effect.id))) continue;
-			const panel = node?.kind === "parallel" && loc?.occurrence ?
-				[...panels.values()].find(p => p.join.node === node.node && p.join.group?.location?.occurrence === loc.occurrence) : undefined;
+				effect.step.received && change.kind === "accepted" && (!targets(effect.step).size || batches.has(effect.id))) continue;
+			const groups = node?.kind === "parallel" ? joins.get(locationKey(loc)) : undefined;
+			const panel = groups?.length === 1 ? groups[0] : undefined;
 			const joined = change.kind === "settled" && panel?.join.group?.joined;
 			const text = joined ? "Results combined" : outcomes[change.kind];
 			if (!text || (!effect && change.kind === "superseded" && !node)) continue;
-			const card = effect ?? panel?.join ?? node;
+			const card = effect ?? panel?.join ?? transition ?? node;
 			// Receiver failures can end in a keyless block. Keep the failed
 			// attempt inspectable even when only its request has an effect key.
 			if (effect && !(change.kind === "requested" && (effect.step?.failed || effect.step?.receipt === "failed")))

@@ -259,6 +259,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	if len(lead.inputs) != 0 {
 		t.Fatal("early assignment")
 	}
+	recordInspection(t, "draft-one", inspectStable(h))
 	change := h.gate("revise")
 	change.Notes = "add a boundary test"
 	must(t, h.Decide(h.ctx, h.id, change))
@@ -269,6 +270,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	if drafts.Load() != 2 || len(lead.inputs) != 0 {
 		t.Fatal("wrong draft or premature assignment")
 	}
+	recordInspection(t, "draft-two", inspectStable(h))
 	approval := h.gate("approve")
 	must(t, h.Decide(h.ctx, h.id, approval))
 	must(t, h.Decide(h.ctx, h.id, approval))
@@ -335,18 +337,61 @@ func TestWorkflowPublishedHandlerReader(t *testing.T) {
 	}
 }
 
+func TestRunEvidenceRetargetedDraft(t *testing.T) {
+	h := fixture(t, implementation, false)
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == "team.specification@1" {
+			_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+			must(t, err)
+		}
+	}
+	testReaders(t, func(_ string, data assignment) string {
+		if data.Inputs["changes"] == "" {
+			return `{"content":"original"}`
+		}
+		return `{"content":"draft-` + data.Inputs["changes"].(string) + `"}`
+	})
+	host, pr := publishedOnOpen(h, "      - {id: design, call: team.specification@1, with: {prompt: $in.prompt, files: $in.files}}")
+	revise := func(notes string) Inspection {
+		t.Helper()
+		for range 3 {
+			advanceLive(h, host)
+		}
+		change := h.gate("revise")
+		change.Notes = notes
+		must(t, h.Decide(h.ctx, h.id, change))
+		for range 3 {
+			advanceLive(h, host)
+		}
+		v := inspectStable(h)
+		last := v.Steps[len(v.Steps)-1]
+		if last.Control != "decide" || last.Candidate == nil || last.Candidate.Content != "draft-"+notes {
+			t.Fatal("expected a decision on draft-" + notes)
+		}
+		return v
+	}
+	recordInspection(t, "original-draft", revise("X"))
+	pr.HeadSHA = "B"
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	recordInspection(t, "retargeted-draft", revise("Y"))
+}
+
 func publishedHandlerReader(h *harness) (*Host, domain.PullRequest) {
 	h.Helper()
-	t := h.T
-	const ref = "team.on-open@1"
-	source := strings.Replace(flow.Implementation, implementation, ref, 1)
-	source = strings.Replace(source, "      - {emit: opened", `      - id: reader
+	return publishedOnOpen(h, `      - id: reader
         agent: specification-writer
         session: fresh
         prompt: "Write the plan."
         with: {brief: $in.prompt, files: $in.files, changes: ""}
-        returns: Artifact
-      - {emit: opened`, 1)
+        returns: Artifact`)
+}
+
+func publishedOnOpen(h *harness, steps string) (*Host, domain.PullRequest) {
+	h.Helper()
+	t := h.T
+	const ref = "team.on-open@1"
+	source := strings.Replace(flow.Implementation, implementation, ref, 1)
+	source = strings.Replace(source, "      - {emit: opened", steps+"\n      - {emit: opened", 1)
 	_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: source})
 	must(t, err)
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})

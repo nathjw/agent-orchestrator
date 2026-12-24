@@ -165,6 +165,9 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 		advanceLive(h, host)
 		inspection, err := h.InspectRun(h.ctx, root, nil)
 		must(t, err)
+		if auto && ref == implementation && pass == 2 {
+			recordInspection(t, "recheck", inspection)
+		}
 		require.NotEmpty(t, inspection.Steps)
 		last := inspection.Steps[len(inspection.Steps)-1]
 		require.Equal(t, "ao.requestNativeReview", last.Name)
@@ -191,6 +194,9 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	pr.ReviewPartial = true
 	observe()
 	require.Empty(t, sink.targets)
+	if auto && ref == implementation {
+		recordInspection(t, "published", inspectStable(h))
+	}
 	pr.ReviewPartial = false
 	// Record publication before allowing a subsequent complete snapshot.
 	pr.ReviewObservedAt = time.Time{}
@@ -219,6 +225,9 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	observe()
 	delivery(0)
 	require.Zero(t, provider.calls)
+	if auto && ref == implementation {
+		recordInspection(t, "native-checks", inspectStable(h))
+	}
 	if auto && ref == pilotGate {
 		recordInspection(t, "checks", inspectStable(h))
 	}
