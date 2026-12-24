@@ -1,4 +1,5 @@
 import type { AgentModelCatalog } from "../hooks/useAgentModelsQuery";
+import { modelRoute } from "./model-labels";
 
 type Model = AgentModelCatalog["models"][number];
 
@@ -10,7 +11,8 @@ type Model = AgentModelCatalog["models"][number];
 export function groupModelProviders(models: Model[], configuredProviders: string[] = []) {
 	const buckets = new Map<string, Model[]>();
 	for (const model of models) {
-		const provider = model.provider?.trim() ?? "";
+		// A catalog splitting IDs at the first slash can report a partial JSON string.
+		const provider = modelRoute(model.id)?.provider ?? model.provider?.trim() ?? "";
 		const bucket = buckets.get(provider) ?? [];
 		bucket.push(model);
 		buckets.set(provider, bucket);

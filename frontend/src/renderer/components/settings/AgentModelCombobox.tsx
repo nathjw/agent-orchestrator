@@ -5,6 +5,7 @@ import { useEdgeFade } from "../../hooks/useEdgeFade";
 import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useSuppressStrayFocusRing } from "../../hooks/useSuppressStrayFocusRing";
 import { isConcreteModelID, modelChoiceLabel, splitClaudeModels } from "../../lib/agent-model-choices";
+import { modelIdLabel, modelRoute } from "../../lib/model-labels";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
 import { EffortPicker, formatEffortLabel } from "./EffortPicker";
@@ -185,13 +186,8 @@ export function AgentModelCombobox({
 	const effortInMenu = showEffort && !effortChip;
 	const selected = searchIndex.byID.get(normalizeSearch(shownModel));
 	const hasMultipleProviders = useMemo(
-		() =>
-			new Set(
-				concreteModels
-					.map((model) => model.provider?.trim().toLocaleLowerCase())
-					.filter((provider): provider is string => Boolean(provider)),
-			).size > 1,
-		[concreteModels],
+		() => new Set(searchIndex.models.map(item => item.normalizedProvider)).size > 1,
+		[searchIndex],
 	);
 
 	const claude = useMemo(
@@ -230,7 +226,7 @@ export function AgentModelCombobox({
 	const customSearchValue = search.trim();
 	const showCustomSearchAction = allowDirectCustom && customSearchValue !== "" && rankedModels.length === 0;
 	// With no identified model, nothing is selected and the menu just lists models.
-	const currentLabel = (triggerLabel ?? selected?.label ?? explicitModel) || emptyLabel || "Select model";
+	const currentLabel = (triggerLabel ?? selected?.label ?? modelIdLabel(explicitModel)) || emptyLabel || "Select model";
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const effortTriggerRef = useRef<HTMLDivElement>(null);
@@ -436,7 +432,7 @@ export function AgentModelCombobox({
 											<div className="min-w-0 flex-1">
 												<span className="truncate text-settings-label">{item.label}</span>
 													{shouldShowModelID(item, visibleModels, normalizedSearch) && (
-														<p className="truncate text-xs text-settings-muted">{item.id}</p>
+														<p className="truncate text-xs text-settings-muted">{modelIdLabel(item.id)}</p>
 													)}
 													{item.model.unavailableReason && (
 														<p className="text-xs text-settings-muted">{item.model.unavailableReason}</p>
@@ -639,7 +635,7 @@ function rememberRecentModel(scope: string, modelID: string): string[] {
 }
 
 function shouldShowModelID(item: IndexedModel, siblings: IndexedModel[], search: string): boolean {
-	if (item.id === item.label) return false;
+	if (modelIdLabel(item.id) === item.label) return false;
 
 	const label = normalizeSearch(item.label);
 	const duplicateLabel = siblings.some(
@@ -651,6 +647,7 @@ function shouldShowModelID(item: IndexedModel, siblings: IndexedModel[], search:
 }
 
 function providerFromModelID(modelID: string): string {
+	if (modelID.trimStart().startsWith("[")) return "";
 	const slash = modelID.indexOf("/");
 	return slash > 0 ? modelID.slice(0, slash) : "";
 }
@@ -658,7 +655,7 @@ function providerFromModelID(modelID: string): string {
 export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 	const indexedModels = models.map((model, index) => {
 		const label = modelChoiceLabel(model);
-		const provider = model.provider?.trim() || providerFromModelID(model.id) || "Other";
+		const provider = modelRoute(model.id)?.provider || model.provider?.trim() || providerFromModelID(model.id) || "Other";
 		return {
 			model,
 			id: model.id,

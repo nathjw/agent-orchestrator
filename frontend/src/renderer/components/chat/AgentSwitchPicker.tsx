@@ -20,6 +20,7 @@ import { clientForSessionHost } from "../../lib/host-clients";
 import { toggleModelFavorite, useModelFavorites, type ModelFavorite } from "../../lib/model-favorites";
 import {
 	modelGroupLabel,
+	modelIdLabel,
 	readableModelLabel,
 } from "../../lib/model-labels";
 import { cn } from "../../lib/utils";
@@ -330,7 +331,7 @@ export function AgentModelPicker({
 			else currentSource.onPickModel?.(favorite.model);
 		} else {
 			onPendingChange({
-				harness: favorite.harness, model: favorite.model, modelLabel: favorite.label, shownEffort: favorite.effort, fast: favorite.fast,
+				harness: favorite.harness, model: favorite.model, modelLabel: modelIdLabel(favorite.label), shownEffort: favorite.effort, fast: favorite.fast,
 				// Restore the saved model tuning.
 				effort: favorite.effort, fastMode: favorite.fast,
 			});
@@ -437,7 +438,7 @@ export function AgentModelPicker({
 									className="group/model text-xs text-foreground"
 								>
 									<ProviderMark provider={favorite.harness} className="mr-2 size-3.5" />
-									<span className="min-w-0 truncate">{favorite.label}</span>
+									<span className="min-w-0 truncate">{modelIdLabel(favorite.label)}</span>
 									{favorite.fast ? <Zap aria-label="Fast mode" className="ml-1.5 size-3 shrink-0 fill-current" /> : null}
 									{favorite.thinking ? <Brain aria-label="Thinking" className="ml-1.5 size-3 shrink-0" /> : null}
 									{favorite.effortLabel ? <span className="ml-1.5 shrink-0 text-muted-foreground">{favorite.effortLabel}</span> : null}

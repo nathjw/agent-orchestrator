@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { isLaunchableAgent } from "../lib/agent-select-options";
+import { modelIdLabel } from "../lib/model-labels";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { useId, useRef } from "react";
@@ -24,6 +25,7 @@ export function WorkflowAgentFields({
 	const offered = agents.data?.agents.filter(a => isLaunchableAgent(a) && a.effectiveReadiness !== "not_ready");
 	const unavailable = harness && offered && !offered.some(a => a.id === harness);
 	const catalog = useQuery(agentModelsQueryOptions(readOnly || unavailable ? "" : harness, hostId)).data;
+	const modelLabel = modelIdLabel(model);
 	const modeOnly = catalog?.selectionMode === "mode";
 	const missing = model && model !== "default" && catalog?.customModelEntry === "none" &&
 		!catalog.models?.some(item => item.id === model);
@@ -34,7 +36,7 @@ export function WorkflowAgentFields({
 		return (
 			<div className="flex flex-wrap gap-x-4 gap-y-1 py-1">
 				<span>Harness · {harness || "default"}</span>
-				<span>Model · {model || "default"}</span>
+				<span>Model · {modelLabel || "default"}</span>
 				<span>Effort · {effort || "default"}</span>
 			</div>
 		);
@@ -55,7 +57,7 @@ export function WorkflowAgentFields({
 			{agents.isLoading && <span>Loading harnesses…</span>}
 			{agents.isError && <button type="button" className={button} onClick={() => agents.refetch()}>Harnesses unavailable · Retry</button>}
 			{unavailable && <p className="text-error">{harness} unavailable. Check Host settings.</p>}
-			{missing && <p className="text-error">{model} unavailable. Choose another model or use defaults.</p>}
+			{missing && <p className="text-error">{modelLabel} unavailable. Choose another model or use defaults.</p>}
 			{modeOnly && <p>Native modes follow the harness default for workflow agents.</p>}
 			{harness && !unavailable && !modeOnly && (
 				<AgentModelField
@@ -84,7 +86,7 @@ export function WorkflowAgentFields({
 				/>
 			)}
 			{harness && <div className="flex w-full flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
-				<span>Model · {model || "unset"} / Effort · {effort || "unset"}</span>
+				<span>Model · {modelLabel || "unset"} / Effort · {effort || "unset"}</span>
 				{(model !== "default" || effort !== "default") && <button type="button" className="underline"
 					onClick={() => onChange({ harness, model: "default", effort: "default" })}>Use defaults</button>}
 			</div>}

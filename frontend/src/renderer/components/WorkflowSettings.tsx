@@ -1,4 +1,5 @@
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
+import { modelIdLabel } from "../lib/model-labels";
 import { record, type Graph } from "../lib/workflow-graph";
 import { primitives, validationSources } from "../lib/workflow-ports";
 import type { EditTarget, Fields } from "../lib/workflow-session";
@@ -76,7 +77,7 @@ export function WorkflowSettings(props: InspectorProps) {
 					}
 					return <details className="p-2" key={name}>
 						<summary>
-							{name} · {role.model}
+							{name} · {modelIdLabel(role.model)}
 							{preview?.issues?.some(issue => issue.startsWith(name + ".")) && " · unavailable"}
 						</summary>
 						<button type="button" className={button}

@@ -82,6 +82,14 @@ it("shows saved lead effort and all reviewers, with full details on hover",async
  expect(reviewers).not.toHaveTextContent(/Codex|Claude Code/);
  expect(card.queryByText(/sonnet/)).not.toBeInTheDocument();
 });
+it("names routed models on lead and reviewer rows and their tooltips",async()=>{
+ const agentConfig={model:'["litellm","deepseek-v4.1-flash"]',effort:"max"};
+ data.items=[make("routed",{lead:{agent:"deepseek-harness",agentConfig},reviewer:{harness:"deepseek-harness",agentConfig}})];
+ await setup();
+ const summary="DeepSeek · DeepSeek V4.1 Flash (LiteLLM) · max";
+ expect(screen.getByTitle("Lead: "+summary)).toHaveTextContent(summary);
+ expect(screen.getByTitle("Reviewers (primary first): "+summary)).toHaveTextContent("DeepSeek V4.1 Flash (LiteLLM) · max");
+});
 it("omits disabled reviewers and missing model or effort values",async()=>{
  data.items=[make("mode-only",{lead:{agent:"codex"},autoReview:false})];
  await setup();

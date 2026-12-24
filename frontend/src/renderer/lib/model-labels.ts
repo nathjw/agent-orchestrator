@@ -1,5 +1,5 @@
 const UPPERCASE_WORDS = new Set(["gpt", "glm", "ai", "api"]);
-const GROUP_NAMES: Record<string, string> = { openai: "OpenAI", xai: "xAI", deepseek: "DeepSeek", "z.ai": "Z.ai", opencode: "OpenCode", zai: "Z.ai" };
+const GROUP_NAMES: Record<string, string> = { litellm: "LiteLLM", openai: "OpenAI", xai: "xAI", deepseek: "DeepSeek", "z.ai": "Z.ai", opencode: "OpenCode", zai: "Z.ai" };
 
 /** A readable name for a model listed only by id ("gpt-5.3-codex-spark" is "GPT-5.3 Codex Spark"); written-out labels are kept. */
 export function readableModelLabel(label: string): string {
@@ -11,6 +11,8 @@ export function readableModelLabel(label: string): string {
 		const previous = words[words.length - 1];
 		if (/^\d/.test(part) && previous && UPPERCASE_WORDS.has(previous.toLowerCase())) {
 			words[words.length - 1] = `${previous}-${part}`;
+		} else if (part === "deepseek") {
+			words.push("DeepSeek");
 		} else {
 			words.push(UPPERCASE_WORDS.has(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1));
 		}
@@ -18,10 +20,34 @@ export function readableModelLabel(label: string): string {
 	return words.join(" ");
 }
 
+/** DeepSeek stores a route as JSON. Keep the original value for selection and persistence. */
+export function modelRoute(id: string): { provider: string; model: string } | undefined {
+	if (!id.trimStart().startsWith("[")) return undefined;
+	try {
+		const pair: unknown = JSON.parse(id);
+		if (Array.isArray(pair) && pair.length === 2 && pair.every(part => typeof part === "string" && part.trim())) {
+			return { provider: pair[0].trim(), model: pair[1].trim() };
+		}
+	} catch {
+		// An opaque custom ID may also begin with a bracket.
+	}
+	return undefined;
+}
+
+/** Use when there is no catalog label. Plain IDs and authored names retain their spelling. */
+export function modelIdLabel(id: string): string {
+	const route = modelRoute(id);
+	if (!route) return id;
+	const provider = readableProviderName(route.provider) || route.provider;
+	const slash = route.model.lastIndexOf("/");
+	const source = slash > 0 ? `${provider} · ${route.model.slice(0, slash)}` : provider;
+	return `${readableModelLabel(route.model) || route.model} (${source})`;
+}
+
 /** A running agent's "<provider>/<model>" choice named as its catalog shows it, under its provider. */
 export function providerQualifiedChoice<T extends { value: string; name: string; group?: string; groupName?: string }>(choice: T, harness: string): T {
 	const slash = choice.value.indexOf("/");
-	if (slash <= 0 || choice.group || choice.groupName) return choice;
+	if (slash <= 0 || choice.group || choice.groupName || modelRoute(choice.value)) return choice;
 	const provider = choice.value.slice(0, slash);
 	const namedByProvider = choice.name.toLowerCase().startsWith(`${provider.toLowerCase()}/`);
 	const isOpenCode = harness === "opencode-v2";
@@ -54,5 +80,5 @@ function readableProviderName(raw: string): string {
 	// Vendor names from a variant catalog are already written out.
 	if (/[A-Z]/.test(raw)) return raw;
 	const id = raw.slice(raw.lastIndexOf(":") + 1).toLowerCase();
-	return id.split(/[-_\s]+/).map((word) => GROUP_NAMES[word] ?? word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+	return id.split(/[-_\s]+/).map((word) => Object.hasOwn(GROUP_NAMES, word) ? GROUP_NAMES[word] : word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }

@@ -13,17 +13,29 @@ vi.mock("./settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: ({
 
 const inherited: AgentPreset[] = [{ name: "Deepseek", harness: "opencode-v2", agentConfig: { model: "local/deepseek", effort: "high", permissions: "auto" } }];
 
-function setup(scope: "global" | "project", initial: AgentPreset[] | undefined) {
+function setup(scope: "global" | "project", initial: AgentPreset[] | undefined, defaults = inherited) {
 	const validity = vi.fn();
 	function Host() {
 		const [value, setValue] = useState(initial);
-		return <><GeneralAgentPresetsEditor value={value} inherited={inherited} scope={scope} hostId="box-a" onChange={setValue} onValidityChange={validity} /><output aria-label="Saved presets">{JSON.stringify(value) ?? "inherit"}</output></>;
+		return <><GeneralAgentPresetsEditor value={value} inherited={defaults} scope={scope} hostId="box-a" onChange={setValue} onValidityChange={validity} /><output aria-label="Saved presets">{JSON.stringify(value) ?? "inherit"}</output></>;
 	}
 	render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Host /></QueryClientProvider>);
 	return { validity, saved: () => screen.getByLabelText("Saved presets").textContent! };
 }
 
 describe("General agent presets", () => {
+	it("shows a readable inherited model and keeps the encoded route on customization", async () => {
+		const model = '["litellm","deepseek-v4.1-flash"]';
+		const { saved } = setup("project", undefined, [
+			{ name: "Deepseek Max", harness: "deepseek-harness", agentConfig: { model, effort: "max", permissions: "auto" } },
+		]);
+		const name = "DeepSeek V4.1 Flash (LiteLLM)";
+		expect(screen.getByText(name)).toHaveAttribute("title", name);
+		expect(screen.queryByText(model)).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Customize" }));
+		expect(JSON.parse(saved())[0].agentConfig.model).toBe(model);
+	});
+
 	it("inherits until customization, supports an empty override, and returns to global defaults", async () => {
 		const { saved } = setup("project", undefined);
 		expect(screen.getByText("Using project defaults")).toBeInTheDocument();

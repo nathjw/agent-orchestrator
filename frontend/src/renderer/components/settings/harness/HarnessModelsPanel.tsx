@@ -80,9 +80,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				if (queuedSaves.current === 0) setDisabledDraft(undefined);
 			});
 	};
-	const initialModel = allModels?.find((model) => model.isDefault);
-	const initialProviderID = initialModel ? initialModel.provider?.trim() ?? "" : undefined;
-	const initialProvider = providers.find((provider) => provider.id === initialProviderID) ?? providers[0];
+	const initialProvider = providers.find((provider) => provider.models.some(model => model.isDefault)) ?? providers[0];
 	const selectedProvider = (providerChoice?.scope === scope ? providers.find((provider) => provider.id === providerChoice.id) : undefined) ?? initialProvider;
 	useEffect(() => { setPage(0); setModelSearch(""); }, [scope, selectedProvider?.id]);
 	const agent = agentLabel(agentId);
@@ -101,7 +99,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const providerModels = claude ? [...claude.current, ...claude.other] : catalogModels;
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
 	const models = normalizedModelSearch
-		? providerModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
+		? providerModels.filter((model) => `${agentModelDisplayLabel(agentId, model.label)} ${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
 		: providerModels;
 	const switchableModels = models.filter((model) => isConcreteModelID(model.id));
 	// Enable all and Disable all cover every provider's models, or only the search results.

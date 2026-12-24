@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
+import { modelIdLabel } from "../lib/model-labels";
 import { staleSavedTuning } from "../lib/stale-agent-tuning";
 import { useUiStore } from "../stores/ui-store";
 
@@ -97,8 +98,8 @@ export function useResetStaleProjectTuning(args: {
 		useUiStore.getState().showGlobalToast(
 			"Saved model settings need attention",
 			stale.model
-				? `${model} is not listed for ${agentLabel}. Reset this project's saved model and effort?`
-				: `${model || "Agent default"} does not support ${effort} effort. Reset this project's saved effort?`,
+				? `${modelIdLabel(model)} is not listed for ${agentLabel}. Reset this project's saved model and effort?`
+				: `${modelIdLabel(model) || "Agent default"} does not support ${effort} effort. Reset this project's saved effort?`,
 			{
 				tone: "info", durationMs: 0, dismissible: true,
 				action: {

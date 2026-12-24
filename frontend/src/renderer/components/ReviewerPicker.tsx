@@ -5,6 +5,7 @@ import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAge
 import { useAgentManagementMenu } from "../hooks/useAgentManagementMenu";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
+import { modelIdLabel } from "../lib/model-labels";
 import { agentLabel } from "../lib/agent-options";
 import { buildRankedAgentOptions, isLaunchableAgent, isReadyAgent, unknownAgentReadiness, type AgentInfo } from "../lib/agent-select-options";
 import { KNOWN_REVIEWER_HARNESS_IDS } from "../lib/reviewer-harnesses";
@@ -101,7 +102,7 @@ export function ReviewerPicker({
 	const inheritedEffort = inherited.effort ?? "";
 	const shownEffort = effort || inheritedEffort;
 	const runsWith = shownMode || shownModel || defaultID;
-	const runsWithLabel = rows.find((row) => row.id === runsWith)?.label || runsWith;
+	const runsWithLabel = rows.find((row) => row.id === runsWith)?.label || modelIdLabel(runsWith);
 
 	// Effort belongs to the model the reviewer runs with.
 	const effortModel = catalogModel(catalog, runsWith);

@@ -3,7 +3,9 @@ import { ProjectSettingsRow, ProjectSettingsSection } from "@aoagents/product-ui
 import type { components } from "../../api/schema";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { agentLabel } from "../lib/agent-options";
+import { modelIdLabel } from "../lib/model-labels";
 import { isLaunchableAgent } from "../lib/agent-select-options";
+import { AgentAvatar } from "./AgentAvatar";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { Plus, Trash2 } from "./app-icons";
 import { formatEffortLabel } from "./settings/EffortPicker";
@@ -29,6 +31,16 @@ export function generalAgentPresetsError(presets: AgentPreset[]): string | undef
 		if (!preset.agentConfig.permissions) return `Choose an approval setting for ${name}.`;
 	}
 	return undefined;
+}
+
+function PresetModel({ preset }: { preset: AgentPreset }) {
+	const { harness, agentConfig: config } = preset;
+	const label = config.model ? modelIdLabel(config.model) : config.mode;
+	return <span className="inline-flex min-w-0 items-center gap-1.5">
+		<span title={agentLabel(harness)}><AgentAvatar provider={harness} className="size-4" decorative /></span>
+		<span className="sr-only">{agentLabel(harness)}</span>
+		<span className="max-w-72 truncate font-medium text-settings-label" title={label}>{label}</span>
+	</span>;
 }
 
 /** Shares the project's catalog/effort/permission controls and save lifecycle. */
@@ -66,8 +78,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 		{inherits ? presets.length ? <div className="settings-grouped-rows">
 			{presets.map((preset) => <ProjectSettingsRow key={preset.name} label={preset.name} className="flex-wrap gap-x-4 gap-y-1">
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm text-settings-muted">
-					<span>{agentLabel(preset.harness)}</span><span aria-hidden="true">·</span>
-					<span className="max-w-72 truncate" title={preset.agentConfig.model || preset.agentConfig.mode}>{preset.agentConfig.model || preset.agentConfig.mode}</span>
+					<PresetModel preset={preset} />
 					{preset.agentConfig.effort && <><span aria-hidden="true">·</span><span>{`${formatEffortLabel(preset.agentConfig.effort)} effort`}</span></>}
 					<span aria-hidden="true">·</span><span>{preset.agentConfig.permissions === "bypass-permissions" ? "Bypass permissions" : preset.agentConfig.permissions === "accept-edits" ? "Accept edits" : preset.agentConfig.permissions === "auto" ? "Auto" : "Agent default"}</span>
 				</div>
