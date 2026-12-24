@@ -462,3 +462,56 @@ it("recovers the original draft revision when parsing a rename back without savi
 	await user.click(action("Save draft"));
 	expect(host.POST.mock.calls[2][1].body.definition).toMatchObject({ ref: "team.a@1", revision: 4 });
 });
+
+it.each([
+	{ id: "team.a@1", revision: 4 },
+	{ id: "team.c@1", revision: 0 },
+	{ id: "team.new@1", revision: 0 },
+])("resolves a direct YAML save to $id after an unsaved visual rename", async ({ id, revision }) => {
+	const user = await openDraft(4);
+	fireEvent.change(screen.getByLabelText("Revision"), { target: { value: "team.new@1" } });
+	await user.click(action("YAML"));
+	const source = "# preserve this comment\nid: " + id + "\nsteps: []";
+	typeSource(source);
+	const result = reply(id, revision + 1);
+	result.data.definition.source = source;
+	host.POST.mockResolvedValueOnce(reply(id, 0)).mockResolvedValueOnce(result);
+	await user.click(action("Save draft"));
+	await screen.findByText("Draft saved");
+	expect(host.POST.mock.calls.map(([, { body }]) => body)).toMatchObject([
+		{ operation: "parse", definition: { ref: "team.new@1", revision: 0, source } },
+		{ operation: "draft", definition: { ref: id, revision, source } },
+	]);
+	expect(raw()).toHaveValue(source);
+});
+
+it("can still save broken YAML under the unsaved visual ID without borrowing the original revision", async () => {
+	const user = await openDraft(4);
+	fireEvent.change(screen.getByLabelText("Revision"), { target: { value: "team.new@1" } });
+	await user.click(action("YAML"));
+	const source = "id: team.a@1\nsteps: [";
+	typeSource(source);
+	host.POST.mockImplementation(async (_, { body }) => body.operation === "parse"
+		? { error: { message: "bad syntax" }, response: { status: 409 } }
+		: { data: { definition: { ...body.definition, revision: 1 } } });
+	await user.click(action("Save draft"));
+	await screen.findByText("Draft saved");
+	expect(raw()).toHaveValue(source);
+	expect(host.POST.mock.calls.at(-1)?.[1].body).toMatchObject({
+		operation: "draft", definition: { ref: "team.new@1", revision: 0, source },
+	});
+});
+
+it("does not write when the host disconnects while resolving a direct save", async () => {
+	const user = await openDraft(4);
+	fireEvent.change(screen.getByLabelText("Revision"), { target: { value: "team.new@1" } });
+	await user.click(action("YAML"));
+	const source = "id: team.a@1\nsteps: []";
+	typeSource(source);
+	host.POST.mockRejectedValueOnce(new Error("Host disconnected"));
+	await user.click(action("Save draft"));
+	await screen.findByText("Host disconnected");
+	expect(raw()).toHaveValue(source);
+	expect(host.POST).toHaveBeenCalledTimes(1);
+	expect(host.POST.mock.calls[0][1].body.operation).toBe("parse");
+});

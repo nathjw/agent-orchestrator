@@ -91,8 +91,8 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		await cache.invalidateQueries({ queryKey });
 	}
 
-	async function request(operation: Operation, snapshot: Session) {
-		const { data, error } = await clientForSessionHost(hostId).POST(
+	function post(operation: Operation, snapshot: Session) {
+		return clientForSessionHost(hostId).POST(
 			"/api/v1/projects/{projectId}/workflows", {
 				params: { path: { projectId } },
 				body: {
@@ -103,8 +103,26 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 				},
 			},
 		);
+	}
+
+	async function request(operation: Operation, snapshot: Session) {
+		const { data, error } = await post(operation, snapshot);
 		if (error || !data) throw apiErrorException(error);
 		return data;
+	}
+
+	async function draftTarget(snapshot: Session) {
+		const { definition, saved } = snapshot;
+		if (definition.document || !saved || definition.ref === saved.ref) return snapshot;
+
+		// After an unsaved rename, raw text may name the acknowledged draft
+		// again. Resolve the ID without switching modes or replacing the text.
+		const { data, error, response } = await post("parse", snapshot);
+		if (data) return parsed(snapshot, data.definition);
+		// A rejected import can still be saved under the provisional ID.
+		// Transport failures must leave the write for an explicit retry.
+		if (response.status === 409) return snapshot;
+		throw apiErrorException(error);
 	}
 
 	// Keep writes observable to the gallery even after navigating away.
@@ -113,8 +131,10 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		networkMode: "always",
 		retry: false,
 		mutationFn: async ({ operation, snapshot }: WorkflowWrite) => {
+			let target = snapshot;
 			try {
-				const { definition } = await request(operation, snapshot);
+				if (operation === "draft") target = await draftTarget(snapshot);
+				const { definition } = await request(operation, target);
 				if (definition.published) {
 					cache.setQueryData<WorkflowDocument[]>(key, (items) =>
 						items?.filter((item) => item.localId !== snapshot.localId));
@@ -127,13 +147,13 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 				if (/revision changed|already published/i.test(message)) {
 					// A direct source save can propose a different ID. Resolve it
 					// through the same host even if Back has closed this editor.
-					let target = snapshot.definition.ref;
-					if (!snapshot.definition.document) {
+					let ref = target.definition.ref;
+					if (!target.definition.document) {
 						const imported = await request("parse", snapshot).catch(() => undefined);
-						if (imported) target = imported.definition.ref;
+						if (imported) ref = imported.definition.ref;
 					}
 					if (latest.current.definition.ref === snapshot.definition.ref)
-						store({ ...latest.current, conflict: target });
+						store({ ...latest.current, conflict: ref });
 					await refresh();
 				}
 			}
