@@ -185,6 +185,9 @@ func inspectParallelPRs(t *testing.T, separate bool) {
 	first := h.claim("ao.sendCI")
 	must(t, h.finish(h.ctx, first, Result{Value: ref("Receipt", "accepted")}))
 	v = inspectStable(h)
+	if separate {
+		recordInspection(t, "two-dispatched", v)
+	}
 	require.Len(t, v.Steps, 2)
 	require.False(t, v.Truncated)
 	require.Contains(t, v.Events, last)
@@ -199,14 +202,45 @@ func inspectParallelPRs(t *testing.T, separate bool) {
 	require.Positive(t, v.Events[0].Sequence)
 }
 
-func TestRunEvidenceClosedParallelGates(t *testing.T) {
-	src := strings.Replace(flow.Implementation, "      - {emit: opened, value: $event}", `      - id: approvals
+func parallelApprovalSource() string {
+	return strings.Replace(flow.Implementation, "      - {emit: opened, value: $event}", `      - id: approvals
         parallel:
           - {id: first, human: First, with: {target: $event}, choices: [approve]}
           - {id: second, human: Second, with: {target: $event}, choices: [approve]}
         join: all
       - {emit: opened, value: $event}`, 1)
-	h, host, pr := liveGateSource(t, src)
+}
+
+func TestRunEvidenceRetarget(t *testing.T) {
+	h, host, pr := liveGateSource(t, parallelApprovalSource())
+	write := func(h *harness, host *Host, pr domain.PullRequest) {
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+		advanceLive(h, host)
+	}
+	write(h, host, pr)
+	choice := gateChoice(h, pr.URL+" A")
+	_, err := h.InspectRun(h.ctx, h.id.Root, &choice)
+	must(t, err)
+	pr.HeadSHA = "B"
+	write(h, host, pr)
+	gates := inspectStable(h)
+	require.Len(t, gates.Groups, 1)
+	require.Len(t, gates.Steps, 4)
+	require.Len(t, gates.Groups[0].Outstanding, 2)
+	recordInspection(t, "retarget", gates)
+
+	h, host, pr = livePRGate(t, "wait")
+	write(h, host, pr)
+	gateChoice(h, pr.URL+" A")
+	pr.Closed = true
+	write(h, host, pr)
+	wait := inspectStable(h)
+	require.Contains(t, wait.Waits, "awaiting ao.prOpened")
+	recordInspection(t, "reopened", wait)
+}
+
+func TestRunEvidenceClosedParallelGates(t *testing.T) {
+	h, host, pr := liveGateSource(t, parallelApprovalSource())
 	write := func(p domain.PullRequest) {
 		must(t, h.Store.WriteSCMObservation(h.ctx, p, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	}

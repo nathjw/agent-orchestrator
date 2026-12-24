@@ -1,5 +1,5 @@
 import { Fragment, memo, useState, useRef, useLayoutEffect } from "react";
-import { locationOf, revisionOf } from "../lib/workflow-run-map";
+import { locationOf, occurrenceOf, revisionOf } from "../lib/workflow-run-map";
 import { confirmed, targetName, targets } from "../lib/workflow-activity";
 import { label } from "../lib/workflow-graph";
 import { type Card, type RunView, type Status, type Tone } from "../lib/workflow-run";
@@ -30,7 +30,7 @@ export function Symbol({ card }: { card: Card }) {
 type Props = {
 	view: RunView;
 	selected?: Card;
-	choose: (card: Card) => void;
+	choose: (card: Card, source?: Card) => void;
 };
 
 // The branch paths terminate at the centres of equal tracks. Each side
@@ -99,7 +99,7 @@ function Trails({ view, selected, choose }: Props) {
 	});
 }
 
-type Navigation = Props & { manual: boolean; expanded: boolean };
+type Navigation = Props & { manual: boolean; expanded: boolean; occurrence?: string };
 
 function Handlers({ view, selected, choose, manual, watches, active }: Navigation & { watches: Card[]; active?: Card }) {
 	const [all, setAll] = useState(false);
@@ -113,7 +113,10 @@ function Handlers({ view, selected, choose, manual, watches, active }: Navigatio
 		const responses = view.map.children.get(watch.node!.id) ?? [];
 		const rank = current ? 0 : last?.tone === "failed" || last?.tone === "blocked" && last.step ? 1 :
 			work.length ? 2 : last?.tone === "blocked" ? 3 : last ? 4 : 5;
-		return { watch, last, rank, responses };
+		const occurrence = occurrenceOf(last);
+		const trigger = last?.node === watch.node ? last : occurrence ?
+			records.findLast(c => c.node === watch.node && occurrenceOf(c) === occurrence) : undefined;
+		return { watch, last, trigger, rank, responses };
 	});
 	rows.sort((a, b) => a.rank - b.rank || revisionOf(b.last ?? b.watch) - revisionOf(a.last ?? a.watch));
 	// Keep the buttons under the reader's pointer while inspecting history.
@@ -126,13 +129,13 @@ function Handlers({ view, selected, choose, manual, watches, active }: Navigatio
 	return <div className="wr-events">
 		<header><strong><Zap /> While the task is open</strong><span>Independent events · Can repeat</span></header>
 		<div className="wr-event-grid">
-			{(all ? rows : visible).map(({ watch, last, responses }) => {
+			{(all ? rows : visible).map(({ watch, last, trigger, responses }) => {
 				let state: Status = last ?? watch;
 				if (last?.step?.name === "ao.sendFeedback" && confirmed(last.step)) state = { tone: "done", text: "Sent to lead" };
 				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note === "Disabled" ? "Disabled" : "Condition unmet" };
 				return <button type="button" className="wr-node" key={watch.id} data-tone={state.tone}
 					aria-pressed={selected === watch || (selected?.node === watch.node && selected?.kind === "event")} data-context={active === watch}
-					onClick={() => choose(last && last.node === watch.node ? last : watch)}>
+					onClick={() => choose(trigger ?? watch, last)}>
 					<Symbol card={watch} /><span><strong>{watch.title}</strong>
 						<small>{responses.map(c => c.title).join(" · ") || "Response unavailable"}</small></span>
 					<Badge {...state} /><ChevronRight />
@@ -150,6 +153,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 	const { definitions, panels, map } = view;
 	const focus = selected ?? view.current;
 	const loc = locationOf(focus);
+	const occurrence = occurrenceOf(focus) ?? props.occurrence;
 	const panel = panels.get(focus?.group?.id ?? loc?.group ?? "") ??
 		(focus?.step?.reviewPass ? [...panels.values()].find(p => p.split.review?.id === focus.step!.reviewPass) : undefined);
 	const path = map.paths.get(focus?.node?.id ?? "") ?? [];
@@ -161,8 +165,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 	function matches(card: Card, definition: Card) {
 		const here = locationOf(card);
 		const parents = map.paths.get(definition.node!.id) ?? [];
-		const occurrence = loc?.occurrence ?? focus?.step?.occurrence;
-		if (occurrence && watch && parents.includes(watch) && (here?.occurrence ?? card.step?.occurrence) !== occurrence) return false;
+		if (watch && parents.includes(watch) && occurrenceOf(card) !== occurrence) return false;
 		let depth = 0;
 		for (const parent of parents) {
 			if (parent === definition || !path.includes(parent)) break;
@@ -217,7 +220,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		const start = current?.split ?? definition;
 		const join = current?.join;
 		const branches = current?.branches.map((c, i) => {
-			if (focus && loc?.group === group?.id && loc?.branch === group?.members[i]) return focus;
+			if (focus?.step && loc?.group === group?.id && loc?.branch === group?.members[i]) return focus;
 			return focus?.node === c.node && focus && !focus.step && !focus.group ? focus : c;
 		}) ?? children(definition);
 		const missing = group?.outstanding?.map(member => label(member)).join(", ");
@@ -231,7 +234,8 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 					{branches.map((c, i) => {
 						const latest = current?.branches[i];
 						const attempt = c.step?.attempt;
-						const hint = attempt && latest?.step && latest !== c ? "Attempt " + attempt + " · Latest " + latest.step.attempt + " · " + latest.text :
+						const hint = attempt && latest?.step && latest !== c ?
+							(attempt === latest.step.attempt ? "Earlier command · Latest · " : "Attempt " + attempt + " · Latest " + latest.step.attempt + " · ") + latest.text :
 							attempt && attempt > 1 ? "Attempt " + attempt : undefined;
 						return button(c, c.title, hint);
 					})}

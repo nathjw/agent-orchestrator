@@ -15,7 +15,7 @@ import {
 } from "../lib/workflow-run";
 import { ArrowLeft, GitPullRequest, History, Maximize2, Route, RotateCcw } from "./app-icons";
 import { Badge, Definition, Occurrences, RunMap, Symbol, tones } from "./WorkflowRunMap";
-import { locationOf } from "../lib/workflow-run-map";
+import { locationOf, occurrenceOf } from "../lib/workflow-run-map";
 import { confirmed, targetName } from "../lib/workflow-activity";
 import { ReviewComparison } from "./WorkflowRunReviews";
 import { CopyText, Control, Documents, Evidence, PinnedTargets } from "./WorkflowRunEvidence";
@@ -345,7 +345,8 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 	} : undefined;
 	const [expanded, expand] = useState(false);
 	const [history, setHistory] = useState(false);
-	const [choice, select] = useState<string>();
+	const [selection, select] = useState<{ id: string; occurrence?: string }>();
+	const choice = selection?.id;
 	const [comparison, compare] = useState<string>();
 	const selected = view.cards.get(choice ?? current.current?.id ?? "");
 	const { headline } = current;
@@ -391,21 +392,29 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 			reveal(target, "center");
 		});
 	};
-	const choose = useCallback((card: Card) => {
+	const choose = useCallback((card: Card, source?: Card) => {
 		pinWindow(previous => previous ?? live);
 		compare(undefined);
-		select(card.id);
+		// A definition (including a possible sibling) has no occurrence of
+		// its own. Carry the selected invocation only inside the same watch.
+		const handler = view.map.paths.get(card.node?.id ?? "")?.findLast(c => c.node?.kind === "watch");
+		const inherit = !source && handler && card === view.definitions.get(card.node!.id) &&
+			view.map.paths.get(selected?.node?.id ?? "")?.includes(handler);
+		const occurrence = inherit ? occurrenceOf(selected) ?? selection?.occurrence : occurrenceOf(source ?? card);
+		select({ id: card.id, occurrence });
 		const origin = document.activeElement;
 		const narrow = expanded && main.current && main.current.clientWidth > 0 && main.current.clientWidth < 850;
 		if (narrow && origin instanceof HTMLElement && !details.current?.contains(origin)) {
 			setOrigin({ element: origin, scroll: main.current?.closest(".wr-surface")?.scrollTop ?? 0 });
 		}
 		requestAnimationFrame(() => {
+			// Expanding the inspector can replace the compact card before paint.
+			if (document.activeElement !== origin && document.activeElement !== document.body) return;
 			if (narrow || !origin?.isConnected || origin.closest(".wr-activity")) details.current?.focus({ preventScroll: true });
 			if (!expanded || narrow || origin?.closest(".wr-activity")) reveal(details.current, "start");
 			else if (details.current?.parentElement) details.current.parentElement.scrollTop = 0;
 		});
-	}, [live, expanded]);
+	}, [live, expanded, view, selected, selection]);
 	const showActivity = () => {
 		setOrigin(undefined);
 		const origin = document.activeElement;
@@ -476,7 +485,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 					</button>)}
 				</div>}
 				<PullRequests run={run} open={openPR} compare={review} />
-				{diagram && <div hidden={history}><RunMap expanded={expanded} manual={!!choice} view={view} selected={selected} choose={choose} /></div>}
+				{diagram && <div hidden={history}><RunMap expanded={expanded} manual={!!choice} occurrence={selection?.occurrence} view={view} selected={selected} choose={choose} /></div>}
 			</div>
 			<div className="wr-columns" data-history={history}>
 				<div className="wr-inspect" ref={details} tabIndex={-1}>

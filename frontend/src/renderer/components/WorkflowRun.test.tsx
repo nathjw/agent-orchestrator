@@ -1334,3 +1334,118 @@ it("keeps disconnected nodes reachable and never reuses an omitted topology acro
 	await user.click(screen.getByRole("button", { name: "Activity" }));
 	expect(screen.getByLabelText("Run activity")).toHaveTextContent("Lead assignment");
 });
+
+it("expands the running review handler without borrowing a settled call or publication from another PR", async () => {
+	const first = panelRun("first", true);
+	const next = panelRun("next");
+	const handler = next.groups[0].location.handler;
+	const review = { ...next.reviews[0], pr: url + "1" };
+	const action = (run: typeof first, node: string, name: string, revision: number, pr: string) => ({
+		name, revision, kind: "action", attempt: 1, status: "settled", received: true,
+		path: node, effectKey: node + revision, reviewPass: run.reviews[0].id, subjects: [{ ...subjects[0], pr }],
+		location: { ...run.groups[0].location, node },
+	});
+	const { user } = reader({
+		...next, revision: 6,
+		topology: { ...next.topology, nodes: [
+			{ id: handler, arm: "watch", kind: "watch", name: "ao.reviewTarget" },
+			{ id: "reserve", parent: handler, arm: "handler", kind: "action", name: "ao.reserveReview" },
+			{ id: "panel", parent: handler, arm: "handler", kind: "call", name: "team.panel@2" },
+			{ id: "publish", parent: handler, arm: "handler", kind: "action", name: "ao.submitReview" },
+			{ ...next.topology.nodes[0], arm: "call", parent: "panel" }, ...next.topology.nodes.slice(1),
+		] },
+		groups: [...first.groups, ...next.groups],
+		reviews: [{ ...first.reviews[0], status: "complete", verdict: "approved" }, review],
+		events: [{ revision: 3, changes: [{ kind: "settled", location: { ...first.groups[0].location, node: "panel" } }] }],
+		steps: [
+			action(first, "reserve", "ao.reserveReview", 1, url), ...first.steps,
+			{ ...action(first, "publish", "ao.submitReview", 4, url), report: { approved: true } },
+			action(next, "reserve", "ao.reserveReview", 5, review.pr),
+			...next.steps.map(s => ({ ...s, revision: 6, subjects: [{ ...subjects[0], pr: review.pr }] })),
+		],
+	});
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = within(screen.getByLabelText("Run overview"));
+	await user.click(map.getByRole("button", { name: /On Review target.*Reviewing/ }));
+	const publication = map.getByRole("button", { name: /^Publish review/ });
+	expect(publication).toHaveTextContent("Possible");
+	await user.click(publication);
+	expect(map.getByRole("button", { name: /^Reserve review/ })).toHaveTextContent("Complete");
+	expect(map.getByRole("button", { name: /^Panel v2/ })).not.toHaveTextContent("Recorded");
+	await user.click(map.getByRole("button", { name: /^Panel v2/ }));
+	expect(map.getByRole("button", { name: /^Publish review/ })).toHaveTextContent("Possible");
+});
+
+function inspection(name: string): Run {
+	return JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+}
+
+it.skipIf(!inspections)("selects replacement gates with equal attempts in retargeted engine inspections", async () => {
+	const run = inspection("retarget");
+	const keys = run.steps.slice(-2).map(s => s.effectKey);
+	for (const groups of [run.groups, undefined]) {
+		const earlierRetry = run.steps.map(s => s.superseded || s.status === "superseded" ? { ...s, attempt: 2 } : s);
+		for (const steps of [run.steps, run.steps.toReversed(), earlierRetry]) {
+			const [panel] = projectRun({ ...run, groups, steps }).panels.values();
+			expect(panel.branches.map(c => c.step?.effectKey)).toEqual(keys);
+			expect(panel.join.group?.outstanding).toEqual(["first", "second"]);
+		}
+	}
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = screen.getByLabelText("Run overview");
+	await user.click(map.querySelector<HTMLButtonElement>(".wr-panel > button")!);
+	const branches = within(map.querySelector<HTMLElement>(".wr-branches")!);
+	await user.click(branches.getByRole("button", { name: /First.*Decision needed/ }));
+	const records = screen.getByRole("combobox", { name: "Recorded occurrences" });
+	await user.selectOptions(records, within(records).getByRole("option", { name: /Superseded/ }));
+	expect(branches.getByRole("button", { name: /First.*Superseded/ })).toHaveAttribute("aria-pressed", "true");
+	expect(branches.getByRole("button", { name: /Second.*Decision needed/ })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Open current decision" })).toBeVisible();
+});
+
+it.skipIf(!inspections)("retains the selected CI observation when engine inspections add its command", async () => {
+	host.POST.mockClear();
+	const { user, update } = reader(inspection("two-prs"));
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const trail = within(screen.getByLabelText("Recorded on org/r#1"));
+	await user.click(trail.getByRole("button", { name: /Check failure/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("org/r#1 · same");
+	await update(inspection("two-dispatched"));
+	await trail.findByRole("button", { name: /Send CI failure.*Queued/ });
+	expect(screen.queryByText(/outside the latest history window/)).toBeNull();
+	expect(trail.getByRole("button", { name: /Check failure/ })).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByLabelText("Step details")).toHaveTextContent(/Check failure.*Observed.*org\/r#1 · same/);
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it.skipIf(!inspections)("keeps a reopened wait live in engine inspections while another node is selected", async () => {
+	const run = inspection("reopened");
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const map = within(screen.getByLabelText("Run overview"));
+	await user.click(map.getByRole("button", { name: /^Return/ }));
+	const wait = map.getByRole("button", { name: /^PR opened/ });
+	expect(wait).toHaveTextContent("Waiting");
+	await user.click(wait);
+	const records = screen.getByRole("combobox", { name: "Recorded occurrences" });
+	await user.selectOptions(records, within(records).getByRole("option", { name: /Superseded/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Superseded");
+	expect(projectRun({ ...run, waitDetails: [] }).map.occurrences.get(run.waitDetails![0].location!.node!)?.at(-1)?.text)
+		.toBe("Superseded");
+});
+
+it("supersedes only the matching wait occurrence and iteration", () => {
+	const node = implementationRun.topology.nodes.find(n => n.kind === "wait")!.id;
+	const location = { node, occurrence: "one", iterations: [1, 1] };
+	const run = {
+		...implementationRun, steps: [], waitDetails: [{ state: "waiting", location }],
+		events: [{ revision: 1, changes: [
+			{ kind: "settled", location },
+			{ kind: "settled", location: { ...location, iterations: [1, 2] } },
+			{ kind: "settled", location: { ...location, occurrence: "two" } },
+		] }, { revision: 2, changes: [{ kind: "wait_superseded", location }] }],
+	};
+	const records = projectRun(run as Run).map.occurrences.get(node);
+	expect(records?.map(c => c.text)).toEqual(["Superseded", "Recorded", "Recorded", "Waiting"]);
+});

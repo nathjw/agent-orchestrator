@@ -5,6 +5,10 @@ export function locationOf(card?: Card) {
 	return card?.location ?? card?.step?.location ?? card?.group?.location;
 }
 
+export function occurrenceOf(card?: Card) {
+	return locationOf(card)?.occurrence ?? card?.step?.occurrence;
+}
+
 export function revisionOf(card: Card) {
 	return card.revision ?? card.step?.revision ?? 0;
 }
@@ -17,7 +21,7 @@ function append<K, V>(index: Map<K, V[]>, key: K, value: V) {
 
 // Only use the immutable parent relation. Treat disconnected components as
 // separate roots, never as continuations of the main sequence.
-export function indexMap(definitions: Map<string, Card>, records: Card[], panels: Map<string, Panel>) {
+export function indexMap(definitions: Map<string, Card>, records: Card[], panels: Map<string, Panel>, waiting: Card[]) {
 	const children = new Map<string, Card[]>();
 	const paths = new Map<string, Card[]>();
 	const occurrences = new Map<string, Card[]>();
@@ -39,6 +43,9 @@ export function indexMap(definitions: Map<string, Card>, records: Card[], panels
 	}
 	for (const panel of panels.values()) records.push(panel.split);
 	records.sort((a, b) => revisionOf(a) - revisionOf(b));
+	// Live waits describe the current inspection, even when the last
+	// settlement at the same location is still in the journal.
+	records.push(...waiting);
 	for (const card of records) {
 		if (!card.node) continue;
 		append(occurrences, card.node.id, card);
