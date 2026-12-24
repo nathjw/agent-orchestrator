@@ -3,7 +3,7 @@ import {
 	addBranch, addRoleBranch, performanceBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit,
 } from "../lib/workflow-edits";
 import { label, visibleScope, type Graph, type FlowNode, type Scope } from "../lib/workflow-graph";
-import { roleFor } from "../lib/workflow-ports";
+import { roleSettings } from "../lib/workflow-ports";
 import { agentLabel } from "../lib/agent-options";
 import { formatSource } from "../lib/workflow-session";
 import {
@@ -192,7 +192,7 @@ export function WorkflowCanvas(props: Props) {
 		const prior = node.scope.nodes[node.index - 1];
 		const combined = node.kind === "transform" && prior?.kind === "parallel" && prior.value.join === "all" &&
 			node.sources.some(ref => ref === "$" + prior.value.id || ref.startsWith("$" + prior.value.id + "[]."));
-		const settings = node.kind === "agent" && roleFor(String(v.agent), doc, draft, props.catalogue).settings;
+		const settings = node.kind === "agent" && roleSettings(String(v.agent), doc, draft, props.catalogue);
 		const detail = settings ? [
 			settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : settings.model,
 			settings.effort === "default" ? "Default" : label(String(settings.effort)),

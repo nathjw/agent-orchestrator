@@ -3,7 +3,7 @@ import { fixtureDefinition } from "./workflow-fixtures.test-support";
 import type { Catalogue } from "./workflow-definitions";
 import { projection, type Fields } from "./workflow-session";
 import { workflowGraph } from "./workflow-graph";
-import { availableSources, consumers, fits, safeTypes } from "./workflow-ports";
+import { availableSources, consumers, fits, roleFor, safeTypes } from "./workflow-ports";
 
 const catalogue: Catalogue = {
 	definitions: [{ ...fixtureDefinition("testdata/architecture"), published: true }],
@@ -63,4 +63,20 @@ it("keeps uncertain fields selectable without accepting a missing field or known
 	expect(fits({ ...source, fields: { items: "Expression", approved: "Bool" } }, "Output", doc)).toBe(true);
 	expect(fits({ ...source, fields: { items: "Expression", approved: "Text" } }, "Output", doc)).toBe(false);
 	expect(fits({ ...source, fields: { items: "Expression", renamed: "Unknown" } }, "Output", doc)).toBe(false);
+});
+
+it("prefers the current compatible result and compares every nested list and optional marker", () => {
+	const host: Catalogue = {
+		...catalogue,
+		records: { Record: { items: "Entry[]?" }, Entry: { notes: "Text?" } },
+		contracts: [{ kind: "agent", name: "reader", result: "Record", inputs: { extra: "Record[]?" } }],
+	};
+	const doc = { types: {
+		WrongList: { items: "Item?" }, WrongOptional: { items: "Item[]" }, WrongField: { items: "Required[]?" },
+		Record: { items: "Item[]?" }, Alias: { items: "Item[]?" },
+		Item: { notes: "Text?" }, Required: { notes: "Text" },
+	}, inputs: { extra: "Alias[]?" } };
+	const resolve = (result: string) => roleFor("reader", doc, fixtureDefinition("testdata/research"), host, result);
+	expect(resolve("Alias")).toMatchObject({ result: "Alias", inputs: { extra: "Alias[]?" } });
+	for (const wrong of ["WrongList", "WrongOptional", "WrongField"]) expect(resolve(wrong).result).toBe("Record");
 });

@@ -1,5 +1,5 @@
 import type { Catalogue, Definition } from "./workflow-definitions";
-import { roleFor, roleNames } from "./workflow-ports";
+import { roleSettings, roleNames } from "./workflow-ports";
 import { isRecord, type Fields, type Value } from "./workflow-session";
 import { record, type Graph, type Scope, type FlowNode } from "./workflow-graph";
 
@@ -176,7 +176,7 @@ export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, draft
 	const role = "performance-reviewer";
 	if (!source || !canDuplicate(source) || !isRecord(record(doc.types).ReviewResult) ||
 		!graph.inputs.pr || roleNames(doc, catalogue).has(role) || scope.nodes.some(n => n.value.agent === role)) return;
-	const { settings } = roleFor(String(source.value.agent), doc, draft, catalogue);
+	const settings = roleSettings(String(source.value.agent), doc, draft, catalogue);
 	if (!settings || !settings.harness || !settings.model || !settings.effort) return;
 	const { harness, model, effort } = settings;
 	const declaration = {

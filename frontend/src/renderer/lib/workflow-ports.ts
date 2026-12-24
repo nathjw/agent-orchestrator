@@ -31,26 +31,58 @@ export function sameRecord(a: Value | undefined, b: Value | undefined) {
 	return shape(a) === shape(b);
 }
 
-// Presets use host record names. A local declaration must use names
-// from the workflow, which can give the same record a different name.
-function presetInputs(inputs: Record<string, string>, doc: Fields, catalogue: Catalogue) {
+// Presets name records in the host catalogue. Local declarations and
+// step results must name records in the document. Compare the two namespaces
+// independently, including field wrappers and the catalogue's encoded enums.
+// Validation rules remain the compiler's responsibility.
+function presetType(type: string, preferred: Value | undefined, doc: Fields, catalogue: Catalogue) {
 	const types = record(doc.types);
-	return Object.fromEntries(Object.entries(inputs).map(([port, type]) => {
-		const base = baseName(type);
-		const schema = catalogue.records?.[base];
-		if (!schema) return [port, type];
-		const preferred = baseName(String(record(doc.inputs)[port] ?? ""));
-		const alias = [preferred, base, ...Object.keys(types)].find(name => sameRecord(types[name], schema));
-		return [port, alias ? alias + type.slice(base.length) : type];
-	}));
+	const records = catalogue.records ?? {};
+	const base = baseName(type);
+	if (!Object.hasOwn(records, base)) {
+		return primitives.includes(base) || base === "Receipt" || Object.hasOwn(types, base) ? type : undefined;
+	}
+
+	function matches(local: Value, expected: string, depth: number): boolean {
+		if (depth > 16) return false;
+		if (isRecord(local)) return sameRecord(local, projection(expected));
+		if (typeof local !== "string") return false;
+		const target = baseName(expected);
+		if (!Object.hasOwn(records, target)) return local === expected;
+		const name = baseName(local);
+		if (local.slice(name.length) !== expected.slice(target.length)) return false;
+		const fields = types[name];
+		const schema = records[target];
+		return isRecord(fields) && Object.keys(fields).length === Object.keys(schema).length &&
+			Object.entries(schema).every(([key, field]) => Object.hasOwn(fields, key) &&
+				matches(fields[key], field, depth + 1));
+	}
+
+	const current = typeof preferred === "string" ? baseName(preferred) : "";
+	const alias = [current, base, ...Object.keys(types)].find(name => matches(name, base, 0));
+	return alias ? alias + type.slice(base.length) : undefined;
 }
 
-export function roleFor(name: string, doc: Fields, draft: Definition, catalogue: Catalogue) {
+export function roleSettings(name: string, doc: Fields, draft: Definition, catalogue: Catalogue) {
 	const local = record(doc.roles)[name];
-	if (isRecord(local)) return { local: true, settings: local, inputs: record(local.inputs), result: String(local.returns ?? "") };
-	const settings = draft.presets?.find(p => p.role === name) ?? catalogue.presets.find(p => p.role === name);
+	return isRecord(local) ? local : draft.presets?.find(p => p.role === name) ?? catalogue.presets.find(p => p.role === name);
+}
+
+export function roleFor(name: string, doc: Fields, draft: Definition, catalogue: Catalogue, currentResult?: Value) {
+	const settings = roleSettings(name, doc, draft, catalogue);
+	const local = record(doc.roles)[name];
+	if (isRecord(local)) return { local: true, settings, inputs: record(local.inputs), result: String(local.returns ?? "") };
 	const contract = catalogue.contracts.find(c => c.kind === "agent" && c.name === name);
-	return { local: false, settings, inputs: presetInputs(contract?.inputs ?? {}, doc, catalogue), result: contract?.result };
+	const inputs: Fields = {};
+	const missing = new Set<string>();
+	for (const [port, type] of Object.entries(contract?.inputs ?? {})) {
+		const alias = presetType(type, record(doc.inputs)[port], doc, catalogue);
+		if (!alias) missing.add(type);
+		inputs[port] = alias ?? type;
+	}
+	const result = contract && presetType(contract.result, currentResult, doc, catalogue);
+	if (contract && !result) missing.add(contract.result);
+	return { local: false, settings, inputs, result, presetResult: contract?.result, missing: [...missing] };
 }
 
 export function roleNames(doc: Fields, catalogue: Catalogue) {

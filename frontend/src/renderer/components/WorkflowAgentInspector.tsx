@@ -14,7 +14,7 @@ export function WorkflowAgentInspector(props: Props) {
 	const { node, graph, catalogue, doc, draft, edit, update, readOnly, hostId, preview } = props;
 	const step = node.value;
 	const name = String(step.agent);
-	const role = roleFor(name, doc, draft, catalogue);
+	const role = roleFor(name, doc, draft, catalogue, step.returns);
 	const { settings, local, inputs, result } = role;
 	const lead = name === "task.lead";
 	const roles = record(doc.roles);
@@ -51,7 +51,7 @@ export function WorkflowAgentInspector(props: Props) {
 		// Detaching changes who owns the settings. It must never expand
 		// the data sent to this step, even for a matching optional input.
 		if (!declaration) {
-			const nextRole = roleFor(next, doc, draft, catalogue);
+			const nextRole = roleFor(next, doc, draft, catalogue, step.returns);
 			const bindings = { ...record(step.with) };
 			for (const [key, t] of Object.entries(nextRole.inputs)) {
 				if (Object.hasOwn(bindings, key)) continue;
@@ -116,11 +116,14 @@ export function WorkflowAgentInspector(props: Props) {
 			</details>
 			{!readOnly && <>
 				<button ref={independent} className="text-left underline" aria-expanded={copy} onClick={() => setCopy(!copy)}>Make role independent</button>
-				{copy && !local && result !== "ReviewResult" && <p>
+				{!!role.missing?.length && <p className="text-error">
+					Define compatible records in Workflow settings for {role.missing.join(", ")} before copying this role.
+				</p>}
+				{copy && !local && role.presetResult !== "ReviewResult" && <p>
 					The local role loses the preset’s instruction to leave the checkout unchanged.
 					Add that instruction to the role if needed.
 				</p>}
-				{copy && <NamedEntry name="role" taken={names} add={key => {
+				{copy && !role.missing?.length && <NamedEntry name="role" taken={names} add={key => {
 					const { harness, model, effort, instructions } = settings;
 					assign(key, { harness, model, effort, instructions, inputs, returns: resultType });
 				}} />}

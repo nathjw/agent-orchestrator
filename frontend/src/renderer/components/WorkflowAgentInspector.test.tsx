@@ -14,7 +14,13 @@ afterEach(() => { cleanup(); host.POST.mockReset(); });
 const reviewers = ["general-reviewer", "security-reviewer"];
 const catalogue: Catalogue = {
 	definitions: [], examples: [], replacement: "{}",
-	records: { PullRequest: { base: "Text", head: "Text", repository: "Text", url: "Text" } },
+	records: {
+		PullRequest: { base: "Text", head: "Text", repository: "Text", url: "Text" },
+		Claim: { locator: "Text", source: "Artifact", statement: "Text", stance: '{"enum":["supports","challenges","uncertain"]}' },
+		Evidence: { claims: "Claim[]", gaps: "Text[]" },
+		Finding: { file: "Text", line: "Int?", severity: '{"enum":["low","medium","high","critical"]}', description: "Text", recommendation: "Text" },
+		ReviewResult: { approved: "Bool", requiredChanges: "Finding[]", suggestions: "Finding[]", summary: "Text" },
+	},
 	presets: [...reviewers, "research-writer"].map(role => ({ role, harness: "codex", instructions: role, model: "default", effort: "default" })),
 	contracts: [
 		{ name: "research-writer", kind: "agent", inputs: { question: "Text", evidence: "Evidence", sources: "Artifact[]" }, result: "Artifact" },
@@ -280,4 +286,57 @@ it("reconnects the Research transform after disconnecting evidence", async () =>
 	await user.selectOptions(field("Bind evidence"), "$material");
 	const saved = projection((await save()).document)!;
 	expect((saved.steps as Fields[])[4].with).toMatchObject({ evidence: "$material" });
+});
+
+it("resolves nested Research record aliases when detaching Report", async () => {
+	const definition = fixtureDefinition("testdata/research");
+	const source = definition.document!.replaceAll("Evidence", "ResearchData").replaceAll("Claim", "Citation");
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Report"));
+	await user.click(button("Make role independent"));
+	set("role name", "local-writer");
+	await user.click(button("Add role"));
+	const saved = projection((await save()).document)!;
+	expect(saved.roles).toMatchObject({ "local-writer": { inputs: { evidence: "ResearchData" }, returns: "Artifact" } });
+	expect(saved.types).toMatchObject({ ResearchData: { claims: "Citation[]" } });
+	expect((saved.steps as Fields[])[4].with).toMatchObject({ evidence: "$material" });
+});
+
+it("keeps Vote when switching reviewer presets and offers no spurious result repair", async () => {
+	const definition = fixtureDefinition("testdata/panel");
+	const source = definition.document!.replaceAll("ReviewResult", "Vote");
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Security"));
+	expect(screen.queryByRole("button", { name: /Match role result/ })).toBeNull();
+	await user.selectOptions(field("Role"), "general-reviewer");
+	await user.click(button("General"));
+	await user.selectOptions(field("Role"), "security-reviewer");
+	const saved = projection((await save()).document)!;
+	const branches = (saved.steps as Fields[])[0].parallel as Fields[];
+	expect(branches.map(branch => branch.returns)).toEqual(["Vote", "Vote", "Vote", "Vote"]);
+	expect(saved.validate).toEqual(projection(source)!.validate);
+});
+
+it("repairs a mismatched step result with the local Vote alias", async () => {
+	const definition = fixtureDefinition("testdata/panel");
+	const doc = projection(definition.document!.replaceAll("ReviewResult", "Vote"))!;
+	((doc.steps as Fields[])[0].parallel as Fields[])[3].returns = "Text";
+	const source = JSON.stringify(doc);
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Security"));
+	await user.click(screen.getByRole("button", { name: /Match role result/ }));
+	const saved = projection((await save()).document)!;
+	expect(((saved.steps as Fields[])[0].parallel as Fields[])[3].returns).toBe("Vote");
+});
+
+it("does not copy a preset with an incompatible nested enum into the workflow", async () => {
+	const definition = fixtureDefinition("testdata/research");
+	const source = definition.document!.replaceAll("Evidence", "ResearchData").replaceAll("Claim", "Citation")
+		.replace("uncertain", "unknown");
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Report"));
+	await user.click(button("Make role independent"));
+	expect(screen.getByText(/Define compatible records.*Evidence/)).toBeVisible();
+	expect(screen.queryByLabelText("role name")).toBeNull();
+	expect(button("Undo")).toBeDisabled();
 });
