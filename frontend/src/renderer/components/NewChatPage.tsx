@@ -282,7 +282,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			if (saved && saved.projectId !== target.projectId) throw new Error("Unable to start task");
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
+			const ready = () => saved ? taskRef.current.canRetryPending : taskRef.current.canSubmit;
+			if (!(await until(() => !mounted.current || ready() || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !ready()) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
 				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? "Unable to start task"), { code: "TASK_NOT_READY" });

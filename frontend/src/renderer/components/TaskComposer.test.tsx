@@ -2871,8 +2871,11 @@ describe("saved workflow creation", () => {
   await act(async()=>{await task.launch("Ordinary");});
   expect(delegated().at(-1)).not.toHaveProperty("workflowPanelKey");
   expect(delegated().at(-1)).not.toHaveProperty("workflowPublisher");
-  await act(async()=>{await task.launch("Run",{replay});});
-  expect(delegated().at(-1)).toMatchObject(picked);
+  act(()=>task.workflowControl!.onValidityChange(false));
+  expect(task.canSubmit).toBe(false);
+  expect(task.canRetryPending).toBe(true);
+  await act(async()=>{await task.launch("Run",{replay, retryPending:true, clientRequestId:"panel-retry"});});
+  expect(delegated().at(-1)).toMatchObject({...picked,clientRequestId:"panel-retry"});
  });
  it("blocks a PR Review draft with a target when the host omits PR Review",async()=>{
   setupTypes(types.filter(option=>option.type!=="pr_review"));
