@@ -122,24 +122,46 @@ export function fits(source: Source, expected: string, doc: Fields) {
 	));
 }
 
-// Suggestions only. Leave operator expressions, validator equivalence and
-// final compatibility to the host compiler.
-export function availableSources(node: Pick<FlowNode, "available">, doc: Fields, catalogue: Catalogue) {
+function sourceTree(schemas: Fields, validation = false) {
 	const items = new Map<string, Source>();
-	const schemas = { ...catalogue.records, ...record(doc.types) };
-	function add(ref: string, title: string, type: string, types: Fields = schemas,
-		fields = types[baseName(type)], projected = false, depth = 0) {
+	function add(ref: string, title: string, value: Value, types: Fields = schemas,
+		fields?: Value, projected = false, depth = 0) {
 		if (depth > 16 || items.size >= 4096) return;
-		const entry = { ref, title, type: type + (projected ? "[]" : ""), fields: isRecord(fields) ? fields : undefined };
+		// In a validation expression enum operands compare as Text. Keep
+		// the choices visible without treating their label as a type.
+		const enumeration = validation && Array.isArray(record(value).enum);
+		const type = enumeration ? "Text" : typeName(value);
+		const shape = fields ?? types[baseName(type)];
+		const entry = {
+			ref, title: enumeration ? title + " · " + typeName(value) : title,
+			type: type + (projected ? "[]" : ""), fields: isRecord(shape) ? shape : undefined,
+		};
 		items.set(ref, entry);
 		const list = type.endsWith("[]");
 		if (!entry.fields || type.endsWith("?") || (list && (projected || /[?\]]\[\]$/.test(type)))) return;
 		for (const [key, child] of Object.entries(entry.fields)) {
 			if (items.size >= 4096) break;
-			add(ref + (list ? "[]." : ".") + key, title + (list ? " · Each " : " · ") + label(key),
-				typeName(child), types, undefined, projected || list, depth + 1);
+			const path = ref + (list ? "[]." : ".") + key;
+			add(path, validation ? path : title + (list ? " · Each " : " · ") + label(key),
+				child, types, undefined, projected || list, depth + 1);
 		}
 	}
+	return { items, add };
+}
+
+export function validationSources(name: string, doc: Fields, catalogue: Catalogue) {
+	const types = { ...catalogue.records, ...record(doc.types) };
+	const { items, add } = sourceTree(types, true);
+	add("$value", "$value", name);
+	items.delete("$value");
+	return items;
+}
+
+// Suggestions only. Leave operator expressions, validator equivalence and
+// final compatibility to the host compiler.
+export function availableSources(node: Pick<FlowNode, "available">, doc: Fields, catalogue: Catalogue) {
+	const schemas = { ...catalogue.records, ...record(doc.types) };
+	const { items, add } = sourceTree(schemas);
 	function hint(v: Value) {
 		if (typeof v === "boolean") return "Bool";
 		if (typeof v === "number") return "Int";

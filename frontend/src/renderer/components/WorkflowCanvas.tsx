@@ -131,16 +131,16 @@ export function WorkflowCanvas(props: Props) {
 		return () => observer.disconnect();
 	}, []);
 	function target() {
+		const path = scope.lane === "parallel" && selection === scope.path ? parent?.path : selection;
 		return Array.from(root.current!.querySelectorAll<HTMLButtonElement>("[data-node]"))
-			.find(el => el.dataset.node === selection) ?? root.current!.querySelector<HTMLButtonElement>(".wf-origin, [aria-current=step]");
+			.find(el => el.dataset.node === path) ?? root.current!.querySelector<HTMLButtonElement>(".wf-origin, [aria-current=step]");
 	}
 	const main = views.main && (graph.nodes.has(views.main) || graph.scopes.has(views.main)) ? views.main : "$";
 	useLayoutEffect(() => {
 		if (!overview && !handler && !scope.event) views.main = selection;
-		if (!view.width || views.selections.get(viewKey) === selection) return;
-		views.selections.set(viewKey, selection);
-		if (graph.nodes.has(selection)) target()?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-	}, [viewKey, selection, view.width]);
+		if (views.selections.get(viewKey) === selection) return;
+		if (!graph.nodes.has(selection) || view.reveal(target())) views.selections.set(viewKey, selection);
+	}, [viewKey, selection, view.width, view.zoom]);
 	useLayoutEffect(() => {
 		const fields = inspector.current?.querySelector<HTMLElement>(".wf-fields");
 		if (fields && views.fields?.path === selection) fields.scrollTop = views.fields.top;
@@ -306,7 +306,7 @@ export function WorkflowCanvas(props: Props) {
 				</div>}
 				{actions(node)}
 				{branch && node.children.length > 0 && <button className="wf-nested" onClick={() => enter(node.children[0].path)}>
-					{node.children[0].nodes.length} branches <ChevronRight />
+					{node.children[0].nodes.length === 1 ? "1 branch" : node.children[0].nodes.length + " branches"} <ChevronRight />
 				</button>}
 				{!branch && !!node.children.length && <div className="wf-exits">
 					{node.children.map(child => <button key={child.path} onClick={() => enter(child.path)}

@@ -54,6 +54,15 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		current.y = el.scrollTop - (focusMode ? 0 : el.clientHeight / 2);
 		views.positions.set(path, current);
 	}
+	function reveal(target: HTMLElement | null) {
+		// A mode change can commit the saved zoom and measured width on
+		// the next render. Reveal only against that destination layout.
+		if (!target || !width || width !== viewport.current?.clientWidth || zoom !== position.current.zoom) return false;
+		target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+		// ResizeObserver can restore before the browser dispatches scroll.
+		remember();
+		return true;
+	}
 	function scale(factor: number, x = 0, y = 0) {
 		const current = position.current;
 		const next = Math.max(0.5, Math.min(2, factor));
@@ -153,7 +162,7 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		if (target && canMove(g.source, target)) move(g.source, target);
 	}
 	return {
-		drawing, zoom, width, scale, fit, drag, cancel,
+		drawing, zoom, width, reveal, scale, fit, drag, cancel,
 		viewportProps: {
 			ref: viewport, onScroll: remember, onPointerDown: down, onPointerMove: motion,
 			onPointerUp: up, onLostPointerCapture: cancel, onPointerCancel: cancel,

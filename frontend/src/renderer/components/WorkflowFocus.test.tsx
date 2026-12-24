@@ -182,3 +182,99 @@ it("shows partial steps, an invalid join and record rules without invoking anoth
 		validate: { ReviewResult: { eq: ["$value.approved", true] } },
 	});
 });
+
+it("reveals the new stage after returning to a zoomed Canvas without waiting for a scroll event", async () => {
+	const doc = { id: panel.ref, steps: Array.from({ length: 50 }, (_, i) => ({ id: "step" + i, transform: {} })) };
+	const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+		if (!this.matches(".wf-viewport")) return 0;
+		return this.closest("[data-focus=true]") ? 800 : 900;
+	});
+	const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+	const reveals: string[] = [];
+	// jsdom has no layout. Model the synchronous position change and leave the
+	// browser's later scroll event undelivered through the zoom and width effects.
+	Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: HTMLElement) {
+		const canvas = this.closest<HTMLElement>('[aria-label="Workflow canvas"]');
+		if (!canvas || this.dataset.node !== "$.steps.49") return;
+		reveals.push(this.closest<HTMLElement>(".wf-drawing")!.style.zoom);
+		canvas.scrollTop = 6000;
+	} });
+	try {
+		const { user } = open({ ...panel, document: JSON.stringify(doc), source: formatSource(doc) });
+		await user.click(button("Zoom in"));
+		await user.click(button("Focus"));
+		stage(1).focus();
+		await user.keyboard("{End}");
+		await user.click(button("Canvas"));
+		expect(reveals).toEqual(["1.1"]);
+		expect(field("Workflow canvas").scrollTop).toBe(6000);
+	} finally {
+		width.mockRestore();
+		if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+		else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+	}
+});
+
+it("focuses the inner parallel group on keyboard entry and on Escape from its inspector", async () => {
+	const doc = { id: panel.ref, steps: [
+		{ id: "a", parallel: [{ id: "b", parallel: [{ id: "r", agent: "reader", with: {} }], join: "all" }], join: "all" },
+	] };
+	const { user } = open({ ...panel, document: JSON.stringify(doc), source: formatSource(doc) });
+	await user.click(button("Focus"));
+	await user.click(stage(2));
+	button("1 branch").focus();
+	await user.keyboard("{Enter}");
+	const group = button(/Group settings/);
+	expect(group).toHaveAttribute("data-node", "$.steps.0.parallel.0");
+	expect(group).toHaveFocus();
+	await user.keyboard("{Enter}");
+	expect(field("Step ID")).toHaveValue("b");
+	expect(field("Step ID")).toHaveFocus();
+	await user.keyboard("{Escape}");
+	expect(group).toHaveFocus();
+});
+
+it("compares enum fields as text while showing the declared choices in validation rules", async () => {
+	const { user } = open(fixtureDefinition("testdata/architecture"));
+	await user.click(screen.getByText("Validation rules"));
+	const verdict = field("Bind Assessment rule 1 1");
+	expect(verdict).toHaveValue("$value.verdict");
+	expect(verdict).toHaveTextContent("clear | revise");
+	expect(field("Assessment rule 1 2 value")).toHaveValue("clear");
+	expect(inspector().querySelector('[aria-invalid="true"]')).toBeNull();
+});
+
+it("edits nested and projected validation sources within the compiler's projection limits", async () => {
+	const doc = {
+		id: panel.ref, steps: [], types: {
+			Batch: { items: "Item[]", single: "Item", maybe: "Item?", optionalList: "Item[]?", optionalItems: "Item?[]" },
+			Item: { approved: "Bool", info: "Info", more: "Info[]" }, Info: { verified: "Bool" },
+		}, validate: { Batch: { all: "$value.items[].approved" } },
+	};
+	const { user } = open({ ...panel, document: JSON.stringify(doc), source: formatSource(doc) });
+	host.POST.mockImplementation((_path, { body }) => ({ data: { definition: {
+		...body.definition, document: JSON.stringify(load(body.definition.source)),
+	} } }));
+	await user.click(screen.getByText("Validation rules"));
+	const operand = field("Bind Batch rule 1");
+	expect(operand).toHaveAttribute("aria-invalid", "false");
+	const refs = Array.from(operand.querySelectorAll("option"), option => option.value);
+	expect(refs).toContain("$value.single.info.verified");
+	expect(refs).toContain("$value.single.more[].verified");
+	expect(refs).not.toContain("$value.items[].more[].verified");
+	expect(refs).not.toContain("$value.maybe.approved");
+	expect(refs).not.toContain("$value.optionalList[].approved");
+	expect(refs).not.toContain("$value.optionalItems[].approved");
+	await user.selectOptions(operand, "$value.items[].info.verified");
+	expect(operand).toHaveAttribute("aria-invalid", "false");
+	await user.click(button("YAML"));
+	expect(load((field("Workflow YAML") as HTMLTextAreaElement).value)).toMatchObject({
+		validate: { Batch: { all: "$value.items[].info.verified" } },
+	});
+	fireEvent.change(field("Workflow YAML"), { target: { value: (field("Workflow YAML") as HTMLTextAreaElement).value + "\n" } });
+	await user.click(button("Focus"));
+	await user.click(await screen.findByText("Validation rules"));
+	expect(field("Bind Batch rule 1")).toHaveValue("$value.items[].info.verified");
+	await user.selectOptions(field("Bind Batch rule 1"), "$value.items[].approved");
+	expect(field("Bind Batch rule 1")).toHaveAttribute("aria-invalid", "false");
+});

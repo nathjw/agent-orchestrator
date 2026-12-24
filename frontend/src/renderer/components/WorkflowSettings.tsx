@@ -1,6 +1,6 @@
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { record, type Graph } from "../lib/workflow-graph";
-import { primitives, typeName, type Source } from "../lib/workflow-ports";
+import { primitives, validationSources } from "../lib/workflow-ports";
 import type { EditTarget, Fields } from "../lib/workflow-session";
 import { ContractFields, RecordTypes } from "./WorkflowContracts";
 import { Expression } from "./WorkflowExpression";
@@ -30,11 +30,6 @@ export function WorkflowSettings(props: InspectorProps) {
 	for (const saved of draft.presets ?? []) presets.set(saved.role, saved);
 	const rules = record(doc.validate);
 	function rule(name: string) {
-		const sources = new Map<string, Source>();
-		for (const [key, type] of Object.entries(record(record(doc.types)[name]))) {
-			const ref = "$value." + key;
-			sources.set(ref, { ref, title: ref, type: typeName(type) });
-		}
 		function save(next: Fields) {
 			const updated = { ...doc };
 			if (Object.keys(next).length) updated.validate = next;
@@ -44,7 +39,7 @@ export function WorkflowSettings(props: InspectorProps) {
 		return <div key={name} className="wf-agent py-2">
 			<strong>{name}</strong>
 			{Object.hasOwn(rules, name) ? <>
-				<Expression sources={sources} doc={doc} readOnly={readOnly} name={name + " rule"} expected="Bool"
+				<Expression sources={validationSources(name, doc, catalogue)} doc={doc} readOnly={readOnly} name={name + " rule"} expected="Bool"
 					value={rules[name]} change={value => save({ ...rules, [name]: value })} />
 				{!readOnly && <button className={button} onClick={() => {
 					const next = { ...rules };
