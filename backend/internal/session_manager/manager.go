@@ -6766,6 +6766,19 @@ func (m *Manager) cleanupAttachments(ctx context.Context, id domain.SessionID) {
 	}
 }
 
+// WorkflowPrompt removes only the exact lead-only attachment footer. Fresh
+// steps receive the corresponding pins through their declared file ports.
+func WorkflowPrompt(brief string, refs []string) string {
+	if len(refs) == 0 {
+		return brief
+	}
+	footer := appendAttachmentReferences("", refs)
+	if text, ok := strings.CutSuffix(brief, footer); ok {
+		return strings.TrimSuffix(text, "\n\n")
+	}
+	return brief
+}
+
 // appendAttachmentReferences appends a block listing the attached file paths so
 // the agent knows to read them. Placed after the human's brief.
 func appendAttachmentReferences(prompt string, refs []string) string {

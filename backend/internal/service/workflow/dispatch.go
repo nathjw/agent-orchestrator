@@ -60,6 +60,10 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 	if err := checkAdmission(ctx, q, r, s, e, now); err != nil {
 		return err
 	}
+	if e.Session == "fresh" {
+		_, err := assignmentFiles(ctx, q, r.ID, e)
+		return err
+	}
 	return verifyPins(ctx, q, r.ID, e.Inputs)
 }
 

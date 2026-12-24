@@ -49,7 +49,19 @@ ao workflows preview --project demo --file "$dir/assessments.yaml"
 ao workflows publish --project demo --file "$dir/assessments.yaml"
 ```
 
-Select `team.assessments@1` under **Planning** in New task or queue settings and attach UTF-8 documents. It calls the assessor twice in parallel. The writer receives both assessments in declared order, any files cited in them, and the combined safety flag. It produces a document for normal human acceptance. The assessor alone is callable only. Publish a new version and update the caller explicitly to change a pinned role. Default and omitted selections keep the usual executor.
+Select `team.assessments@1` under **Planning** in New task or queue settings and attach supporting files such as a diagram and design notes. It calls the assessor twice in parallel. The writer receives both assessments in declared order, any files cited in them, and the combined safety flag. It produces a document for normal human acceptance. The assessor alone is callable only. Publish a new version and update the caller explicitly to change a pinned role. Default and omitted selections keep the usual executor.
+
+## Read assigned files
+
+Keep the usual `Artifact` and `Artifact[]` bindings. For example, the assessor finds its first document at `inputs.documents[0]`. Its `ID` selects an entry in `files` with the display name, version and size in bytes. The writer can use the same ID from a nested risk citation. Names may repeat.
+
+During the assigned turn, run `ao workflows inputs` if the prompt omits the JSON. To retrieve a document, set `id` to its exact ID and `new_file` to an unused local path, then run
+
+```sh
+ao workflows save --ref "$id" --output "$new_file"
+```
+
+AO verifies the pinned bytes even if the workspace copy changes. Choose a harness with tools for the formats you supply. An agent can save binary data even when it cannot interpret it. Cite the original ID and report any reading limitations.
 
 ## Contract rules
 

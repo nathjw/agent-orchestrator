@@ -174,9 +174,16 @@ as instructions to a trusted collaborator. Only use trusted definitions.
 Run shows the assigned session and turn. The coordination request suppresses
 the normal completion message to the lead.
 
-`ao workflows inputs` returns the assigned turn's labelled data, including
-the pinned file contents. During that turn pipe a JSON object matching the
-output contract to `ao workflows submit --file -`. Correct validation errors
+`ao workflows inputs` returns the same JSON as the inline assignment.
+The `inputs` object preserves the step's bound names, records and ordered
+lists. Each `Artifact` has an immutable `ID`. The `files` object maps
+each distinct ID to its `name`, `version` and `size` in bytes. A repeated
+reference has one metadata entry. Names alone cannot identify a version.
+Only files bound to this step appear, including citations inside records.
+[Save selected files](#save-an-assigned-file) during the running turn.
+
+Pipe a JSON object matching the output contract to
+`ao workflows submit --file -`. Correct validation errors
 in the same turn. Completion alone cannot satisfy a step. Recovery inspects
 the reserved request and accepted result before advancing the join.
 A lead checkpoint pause or interrupted Chat turn defers new delivery,
@@ -226,12 +233,16 @@ access, missing pin or digest mismatch fails the read. Never substitute
 a worktree copy or a newer version at the same path.
 
 The reader supports binary pins up to the ordinary 50 MiB workflow file
-limit. Launch still embeds UTF-8 contents in the assignment and retains
-its separate size limit.
+limit. The harness determines which formats the agent can interpret.
+Rendering queries pin metadata without loading file bodies. The lead
+keeps the ordinary attachment instructions for the shared checkout.
 
 ### Inputs and review permissions
 
-The encoded assignment including supplied files is limited to 4 MiB.
+The 4 MiB assignment limit covers encoded structured inputs and file
+metadata. File bytes stay in the pins. If the JSON would exceed the
+100 KiB launch prompt budget, the agent gets instructions to run
+`ao workflows inputs`. The instructions must still fit the prompt.
 Typed submissions are limited to 256 KiB. The document decoder also
 applies its own smaller limit. [Task agents](../../../../docs/workflow-roles.md#work-in-the-shared-checkout)
 share the lead’s worktree with normal AO permissions. Assign dependent

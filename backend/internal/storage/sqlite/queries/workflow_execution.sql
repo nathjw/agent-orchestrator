@@ -115,6 +115,10 @@ AND v.sha256=sqlc.arg(sha) AND v.size=sqlc.arg(size) AND COALESCE(s.task_parent_
 -- name: WorkflowPin :one
 SELECT * FROM workflow_pins WHERE run_id=? AND ref=?;
 
+-- name: WorkflowPinMetadata :one
+SELECT artifact,session,path,version,sha,CAST(length(content) AS INTEGER) AS size
+FROM workflow_pins WHERE run_id=? AND ref=?;
+
 -- name: WorkflowObligations :one
 SELECT EXISTS(SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root) AND
  (r.blocked=1 OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=r.item
@@ -201,7 +205,8 @@ SELECT path,sha FROM workflow_inputs WHERE root=? ORDER BY position;
 -- name: PinWorkflowInputs :exec
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)
 SELECT sqlc.arg(run_id),'input/'||path||'/'||sha,path,root,path,1,sha,content
-FROM workflow_inputs WHERE root=sqlc.arg(root);
+FROM workflow_inputs WHERE root=sqlc.arg(root)
+ON CONFLICT(run_id,ref) DO NOTHING;
 
 -- name: PriorWorkflowReceipt :one
 SELECT r.id FROM workflow_runs r JOIN workflow_commands c ON c.run_id=r.id

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -70,7 +72,13 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 		return err
 	}
 	for i, file := range l.Files {
-		err := q.SaveWorkflowInput(ctx, gen.SaveWorkflowInputParams{Root: string(rec.ID), Position: int64(i), Path: file.Path, Sha: fmt.Sprintf("%x", sha256.Sum256(file.Content)), Content: file.Content})
+		// Only a display name belongs in a new input ID. Existing IDs are
+		// read verbatim from their immutable workflow_inputs rows.
+		name := path.Base(strings.ReplaceAll(file.Path, "\\", "/"))
+		if name == "." || name == ".." || name == "/" || strings.TrimSpace(name) == "" || len(file.Content) > attachmentstore.MaxFileBytes {
+			return fmt.Errorf("invalid workflow attachment %d", i+1)
+		}
+		err := q.SaveWorkflowInput(ctx, gen.SaveWorkflowInputParams{Root: string(rec.ID), Position: int64(i), Path: name, Sha: fmt.Sprintf("%x", sha256.Sum256(file.Content)), Content: file.Content})
 		if err != nil {
 			return err
 		}

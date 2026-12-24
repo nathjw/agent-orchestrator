@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -27,9 +29,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Seed the normal workflow inputs and bind a running turn directly. The current
-// launch renderer cannot yet put large or non-UTF-8 files into a prompt.
-func pinnedTurn(t *testing.T, dir string, files []domain.WorkflowInput) (domain.SessionID, []string) {
+// Bind a running turn directly so the scoped CLI can reconnect after restart.
+func pinnedTurn(t *testing.T, dir string, brief string, files []domain.WorkflowInput) (domain.SessionID, []string) {
 	t.Helper()
 	ctx, now := t.Context(), time.Now().UTC()
 	db, err := sqlitetest.Open(dir)
@@ -51,7 +52,7 @@ func pinnedTurn(t *testing.T, dir string, files []domain.WorkflowInput) (domain.
 	launch.Files = files
 	root, err := db.CreateSession(ctx, domain.SessionRecord{ProjectID: "demo", Metadata: domain.SessionMetadata{WorkspacePath: dir}, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowLaunch: launch, CreatedAt: now, UpdatedAt: now})
 	require.NoError(t, err)
-	require.NoError(t, db.ProvisionWorkflow(ctx, root.ID, "draft", true))
+	require.NoError(t, db.ProvisionWorkflow(ctx, root.ID, brief, true))
 	task, _, err := db.GetTaskWorkflow(ctx, root.ID)
 	require.NoError(t, err)
 	plan, err := flow.Recompile(launch.Graph, launch.Snapshot)
@@ -60,7 +61,7 @@ func pinnedTurn(t *testing.T, dir string, files []domain.WorkflowInput) (domain.
 	require.NoError(t, err)
 	coordinator := svc.Coordinator{Store: db}
 	run := svc.Run{Root: root.ID, ID: "run"}
-	require.NoError(t, coordinator.Start(ctx, svc.Launch{Run: run, Live: true, Timeout: time.Hour, Epoch: task.Epoch, Plan: plan, Policy: 1, Inputs: flow.Record{"prompt": "draft", "files": refs}, Context: flow.Record{"assign": true}}))
+	require.NoError(t, coordinator.Start(ctx, svc.Launch{Run: run, Live: true, Timeout: time.Hour, Epoch: task.Epoch, Plan: plan, Policy: 1, Inputs: flow.Record{"prompt": brief, "files": refs}, Context: flow.Record{"assign": true}}))
 	view, err := coordinator.View(ctx, run)
 	require.NoError(t, err)
 	require.Len(t, view.Commands, 1)
@@ -109,7 +110,8 @@ func TestWorkflowSaveScoped(t *testing.T) {
 	}
 	original := filepath.Join(dir, files[0].Path)
 	require.NoError(t, os.WriteFile(original, files[0].Content, 0600))
-	child, refs := pinnedTurn(t, dir, files)
+	brief := strings.Repeat("q", 110<<10)
+	child, refs := pinnedTurn(t, dir, brief, files)
 	require.NoError(t, os.WriteFile(original, []byte("replacement"), 0600))
 
 	db, err := sqlite.Open(dir)
@@ -166,6 +168,33 @@ func TestWorkflowSaveScoped(t *testing.T) {
 	replies, err := filepath.Glob(filepath.Join(dir, "agent-cli", "journal", "*.reply"))
 	require.NoError(t, err)
 	require.Empty(t, replies)
+	inputs, stderr, err := executeCLI(t, Deps{}, "workflows", "inputs")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	require.Less(t, len(inputs), len(brief)+2048)
+	require.NotContains(t, inputs, "original")
+	require.NotContains(t, inputs, "replacement")
+	require.NotContains(t, inputs, base64.StdEncoding.EncodeToString(files[1].Content))
+	var data struct {
+		Inputs struct {
+			Brief string
+			Files []flow.Ref
+		}
+		Files map[string]struct {
+			Name          string
+			Version, Size int
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(inputs), &data))
+	require.Equal(t, brief, data.Inputs.Brief)
+	require.Len(t, data.Inputs.Files, len(files))
+	require.Len(t, data.Files, len(files))
+	for i, ref := range refs {
+		require.Equal(t, ref, data.Inputs.Files[i].ID)
+		require.Equal(t, files[i].Path, data.Files[ref].Name)
+		require.Equal(t, 1, data.Files[ref].Version)
+		require.Equal(t, len(files[i].Content), data.Files[ref].Size)
+	}
 	require.Error(t, save(refs[1], original))
 	body, err := os.ReadFile(original)
 	require.NoError(t, err)
