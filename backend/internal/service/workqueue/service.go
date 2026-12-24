@@ -183,6 +183,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 	} else {
 		out, err = s.d.Defaults(ctx, p)
 	}
+	out.WorkflowPanelKey = ""
 	out.WorkflowPublisher = nil
 	out.TaskType = out.TaskType.WithDefault()
 	out.Mode = domain.NormalizeSessionMode(out.Mode)

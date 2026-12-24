@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/assert"
@@ -591,18 +592,22 @@ func TestWorkflowDesignPanel(t *testing.T) {
 	t.Run("lost acknowledgement with Auto Review off", func(t *testing.T) { exerciseDesignPanel(t, true, false) })
 }
 
-func exerciseDesignPanel(t *testing.T, lose, correction bool) {
+func setupDesignPanel(t *testing.T, five bool) (*harness, domain.ProjectConfig, flow.Definition, []string, []domain.ReviewerHarness) {
 	h := fixture(t, implementation, false)
-	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now}))
+	source := domain.ProjectConfig{AutoReview: true, Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}, AdditionalReviewers: []domain.ReviewerConfig{
+		{Harness: domain.ReviewerClaudeCode}, {Harness: domain.ReviewerDeepSeek}, {Harness: domain.ReviewerClaudeCode},
+	}}
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now, Config: source}))
 	const custom = "team.implementation@1"
 	const caller = "team.design-first@2"
 	roles := []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"}
 	harnesses := []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerDeepSeek, domain.ReviewerOpenCodeV2}
-	enabled := true
-	review := &flow.ReviewerSelection{AutoReview: &enabled}
-	for _, name := range harnesses {
-		review.Reviewers = append(review.Reviewers, domain.ReviewerConfig{Harness: name})
+
+	sources := panelSources(t)
+	if five {
+		sources = performancePanel(t)
 	}
+	var definition flow.Definition
 	publish := func(d flow.Definition) {
 		t.Helper()
 		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
@@ -614,23 +619,87 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 			for i, role := range roles {
 				d.Presets = append(d.Presets, flow.Preset{Role: role, Harness: string(harnesses[i]), Model: "default", Effort: "default", Instructions: role})
 			}
+			d.Source = sources[d.Ref]
 			publish(d)
-			publish(flow.Definition{Ref: custom, Source: panelSources(t)[custom]})
+			publish(flow.Definition{Ref: custom, Source: sources[custom]})
 		case design:
 			d.Ref = caller
 			d.Source = strings.NewReplacer(design, caller, implementation, custom).Replace(d.Source)
+			definition = d
 			publish(d)
 		case "team.specification@1":
 			publish(d)
 		}
 	}
 	h.Store.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { return testPublisher, nil })
-	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Publisher: &testPublisher, Ref: caller, Harness: "codex", Review: review})
+	if five {
+		roles = append(roles, "performance-reviewer")
+		harnesses = append(harnesses, domain.ReviewerClaudeCode)
+	}
+	docs, err := h.Store.WorkflowDefinitions(h.ctx, "project")
 	must(t, err)
+	for _, d := range docs {
+		if d.Ref == definition.Ref {
+			definition, _, err = flow.CatalogueEntry(d, docs)
+			must(t, err)
+		}
+	}
+	return h, source, definition, roles, harnesses
+}
+
+func exerciseDesignPanel(t *testing.T, lose, correction bool) {
+	five := !lose && !correction
+	h, source, definition, roles, harnesses := setupDesignPanel(t, five)
+	const custom = "team.implementation@1"
+	caller := definition.Ref
+	review := &flow.ReviewerSelection{Worker: "codex"}
+	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", definition, review)
+	must(t, err)
+	require.NotNil(t, preview.Panel)
+	require.NotEmpty(t, preview.Panel.Key)
+	require.Equal(t, roles, preview.PanelRoles)
+	if five {
+		var actions []string
+		for _, row := range preview.Panel.Rows {
+			actions = append(actions, row.Action)
+		}
+		require.Equal(t, []string{"Keep", "Change", "Keep", "Change", "Add"}, actions)
+		recordInspection(t, "panel-setup", preview)
+	}
+	choice := flow.Selection{PanelKey: preview.Panel.Key, Ref: caller, Harness: "codex", Review: review}
+	_, err = h.Store.ResolveWorkflow(h.ctx, "project", choice)
+	require.ErrorIs(t, err, domain.ErrPublisherMissing)
+	choice.Publisher = preview.WorkflowPublisher
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
+	must(t, err)
+	require.NotNil(t, launch.Reviewers)
+	pinned, err := flow.Recompile(launch.Graph, launch.Snapshot)
+	must(t, err)
+	require.Equal(t, roles, pinned.PanelRoles())
+	must(t, h.Store.CheckPanel(h.ctx, "project", pinned, launch.Reviewers.Reviewers))
 	launch.Files = []domain.WorkflowInput{{Path: ".ao/attachments/request.md", Content: []byte("attachment")}}
-	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: caller, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, ReviewerHarness: harnesses[0], Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	seed := domain.SessionRecord{WorkflowRef: caller, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, ReviewerHarness: harnesses[0], Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now}
+	seed.ClientRequestID, seed.ClientRequestHash = "direct-panel", "original"
+	failed := seed
+	failed.WorkflowLaunch.Files = []domain.WorkflowInput{{Path: ".."}}
+	_, _, err = h.Store.CreateClientRequestSession(h.ctx, failed)
+	require.Error(t, err)
+	_, exists, err := h.Store.GetSessionByClientRequestID(h.ctx, seed.ClientRequestID)
 	must(t, err)
+	require.False(t, exists)
+	rec, fresh, err := h.Store.CreateClientRequestSession(h.ctx, seed)
+	must(t, err)
+	require.True(t, fresh)
+	must(t, h.Store.CommitClientRequestSession(h.ctx, rec.ID))
+	duplicate, fresh, err := h.Store.CreateClientRequestSession(h.ctx, seed)
+	must(t, err)
+	require.False(t, fresh)
+	require.Equal(t, rec.ID, duplicate.ID)
 	h.id.Root = rec.ID
+	project, ok, err := h.Store.GetProject(h.ctx, "project")
+	must(t, err)
+	require.True(t, ok)
+	require.Equal(t, source, project.Config)
 	w := workspaceFixture(h)
 	rec.Metadata.WorkspacePath = w.root
 	sessions := &observedSessions{current: domain.Session{SessionRecord: rec}}
@@ -645,11 +714,7 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 	h.Reviewers, h.ReviewProvider = host.Review.TaskReviewerSettings, w.provider
 	roster, err := host.Review.TaskReviewerSettings(h.ctx, rec.ID)
 	must(t, err)
-	for i, name := range harnesses[1:] {
-		roster.Reviewers = append(roster.Reviewers, domain.TaskReviewer{ID: roles[i+1], Harness: name})
-	}
-	_, err = host.Review.SaveTaskReviewerSettings(h.ctx, rec.ID, roster)
-	must(t, err)
+	require.Equal(t, *launch.Reviewers, roster)
 	const footer = "Attached files (read these files in the workspace for context):\n- .ao/attachments/request.md"
 	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "original brief\n\n"+footer, true))
 	pr := domain.PullRequest{SessionID: rec.ID, Number: 1, URL: "https://github.com/org/alpha/pull/1", HeadSHA: w.head["alpha"], BaseSHA: w.base["alpha"]}
@@ -723,7 +788,10 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 				break
 			}
 		}
-		require.Len(t, readers, 4)
+		require.Len(t, readers, len(roles))
+		if five {
+			must(t, readers[4]())
+		}
 		for _, index := range []int{2, 0, 1} {
 			must(t, readers[index]())
 		}
@@ -746,7 +814,11 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 		require.Equal(t, "approved spec", leadStep.Plan.Content)
 		require.Len(t, partial.Groups, 2)
 		group := partial.Groups[1]
-		require.Equal(t, []string{"general", "intent", "compliance"}, group.Completed)
+		completed := []string{"general", "intent", "compliance"}
+		if five {
+			completed = append(completed, "performance")
+		}
+		require.Equal(t, completed, group.Completed)
 		require.Equal(t, []string{"security"}, group.Outstanding)
 		require.False(t, group.Joined)
 		require.Equal(t, "ao.reviewTarget", group.Location.Event)
@@ -871,11 +943,194 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 	require.Equal(t, "42", runs[0].GithubReviewID)
 	require.Equal(t, pr.HeadSHA, runs[0].TargetSHA)
 	require.Equal(t, pr.BaseSHA, runs[0].WorkflowBaseSHA)
-	require.Equal(t, int32(8), readChecks.Load())
-	require.Len(t, seen, 7)
+	require.Equal(t, int32(len(roles)*2), readChecks.Load())
+	require.Len(t, seen, len(roles)+3)
 	for i, role := range roles {
 		require.Equal(t, domain.AgentHarness(harnesses[i]), seen[role])
 	}
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
+	if five {
+		h.restart()
+		host = liveHost(h, sessions, sink, launcher)
+		later, err := host.Review.TaskReviewerSettings(h.ctx, rec.ID)
+		must(t, err)
+		require.Equal(t, roster, later)
+		must(t, h.Store.CheckPanel(h.ctx, "project", pinned, later.Reviewers))
+		pr.HeadSHA = "later"
+		pr.UpdatedAt = h.now.Add(time.Minute)
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+		sessions.current.PRs = []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: pr.HeadSHA}}
+		pass, err := host.Review.ReserveWorkflowPass(h.ctx, rec.ID, "next", "second", pr.URL, pr.HeadSHA, pr.BaseSHA, later)
+		must(t, err)
+		require.True(t, pass.Created)
+		require.Equal(t, harnesses[0], pass.Run.Harness)
+	}
+
+}
+
+func TestWorkflowQueuePanelSetup(t *testing.T) {
+	h, source, definition, roles, _ := setupDesignPanel(t, true)
+	enabled := true
+	input := &flow.ReviewerSelection{AutoReview: &enabled, Worker: "codex", Reviewers: append(source.Reviewers, source.AdditionalReviewers...)}
+	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", definition, input)
+	must(t, err)
+	require.Len(t, preview.Panel.Reviewers, 5)
+	require.False(t, preview.Panel.Matches)
+	recordInspection(t, "queue-setup", preview)
+	input.Reviewers = preview.Panel.Reviewers
+	check, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", definition, input)
+	must(t, err)
+	require.True(t, check.Panel.Matches)
+	require.Equal(t, preview.Panel.Key, check.Panel.Key)
+	recordInspection(t, "queue-matched", check)
+	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
+	service := workqueue.New(workqueue.Deps{Store: h.Store, Now: func() time.Time { return h.now }})
+	settings := domain.WorkQueueSettings{WorkflowRef: definition.Ref, WorkflowPanelKey: check.Panel.Key, AutoReview: true, AutoMerge: true, Reviewer: input.Reviewers[0], AdditionalReviewers: input.Reviewers[1:], Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
+	draft := true
+	edit := workqueue.ItemInput{Draft: &draft, Settings: &settings, LaneID: "lane", ClientRequestID: "panel", Title: "Review", Prompt: "saved test"}
+	item, err := service.Create(h.ctx, "project", edit)
+	must(t, err)
+	item, err = service.Item(h.ctx, "project", item.ID)
+	must(t, err)
+	require.Nil(t, item.Settings.WorkflowPublisher)
+	require.Empty(t, item.Settings.WorkflowPanelKey)
+	require.Equal(t, settings.AdditionalReviewers, item.Settings.AdditionalReviewers)
+	draft = false
+	edit.Revision = item.Revision
+	_, err = service.Edit(h.ctx, "project", item.ID, edit)
+	require.ErrorContains(t, err, "publisher")
+	settings.WorkflowPublisher = check.WorkflowPublisher
+	current := testPublisher
+	h.Store.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { return current, nil })
+	current.ID++
+	_, err = service.Edit(h.ctx, "project", item.ID, edit)
+	require.ErrorContains(t, err, "publisher changed")
+	current = testPublisher
+	h.Store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		a, e := testAgentSettings(ctx, id, r)
+		a.AccountID = "changed"
+		return a, e
+	})
+	_, err = service.Edit(h.ctx, "project", item.ID, edit)
+	require.ErrorContains(t, err, "Review panel changed")
+	h.Store.SetWorkflowAgentResolver(testAgentSettings)
+	approved, err := service.Edit(h.ctx, "project", item.ID, edit)
+	must(t, err)
+	require.False(t, approved.Draft)
+	require.Equal(t, &testPublisher, approved.Settings.WorkflowPublisher)
+	require.NotEqual(t, item.Settings.WorkflowSnapshot, approved.Settings.WorkflowSnapshot)
+	_, err = service.Edit(h.ctx, "project", item.ID, edit)
+	require.Error(t, err)
+	_, err = h.Store.UpdateProjectSettings(h.ctx, "project", "Project", domain.ProjectConfig{})
+	must(t, err)
+	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: "team.design-first@3", Source: strings.ReplaceAll(definition.Source, definition.Ref, "team.design-first@3")})
+	must(t, err)
+	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
+	must(t, err)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+	must(t, err)
+	current.ID++
+	_, claimed, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "stale", "stale", h.now)
+	must(t, err)
+	require.False(t, claimed)
+	blocked, err := service.Item(h.ctx, "project", item.ID)
+	must(t, err)
+	require.Contains(t, blocked.Error, "Restore the approved account")
+	require.Equal(t, approved.Settings.WorkflowSnapshot, blocked.Settings.WorkflowSnapshot)
+	current = testPublisher
+	edit.Revision = blocked.Revision
+	renewed, err := service.Edit(h.ctx, "project", item.ID, edit)
+	must(t, err)
+	require.Equal(t, approved.Settings.WorkflowSnapshot, renewed.Settings.WorkflowSnapshot)
+	live := admitTestQueue(h, q, true, beforeTick, workspaceFixture(h))
+	require.Equal(t, approved.Settings.WorkflowSnapshot, live.item.Settings.WorkflowSnapshot)
+	raw, err := h.Store.WorkflowGraph(h.ctx, approved.Settings.WorkflowSnapshot)
+	must(t, err)
+	plan, err := flow.PinnedImplementation(raw, approved.Settings.WorkflowSnapshot, definition.Ref, true, true)
+	must(t, err)
+	require.Equal(t, roles, plan.PanelRoles())
+	roster, err := live.host.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	must(t, h.Store.CheckPanel(h.ctx, "project", plan, roster.Reviewers))
+	testReaders(t, func(string, assignment) string { return `{"content":"analysis"}` })
+	advanceLive(h, live.host)
+	require.Equal(t, approved.Settings.WorkflowSnapshot, h.view().State.Plan)
+}
+
+func TestWorkflowPanelSelectionChecks(t *testing.T) {
+	h, _, def, _, _ := setupDesignPanel(t, true)
+	preview := func(review *flow.ReviewerSelection) *flow.PanelSetup {
+		t.Helper()
+		v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, review)
+		must(t, err)
+		require.NotNil(t, v.Panel)
+		return v.Panel
+	}
+	input := &flow.ReviewerSelection{Worker: "codex"}
+	proposal := preview(input)
+	valid := flow.Selection{Ref: def.Ref, Harness: "codex", PanelKey: proposal.Key, Publisher: &testPublisher}
+	for _, modify := range []func(*flow.Selection){
+		func(s *flow.Selection) { s.PanelKey = "forged" },
+		func(s *flow.Selection) { s.Harness = "claude-code" },
+		func(s *flow.Selection) { s.Fork = true },
+		func(s *flow.Selection) { s.Ref = implementation },
+	} {
+		stale := valid
+		modify(&stale)
+		_, err := h.Store.ResolveWorkflow(h.ctx, "project", stale)
+		require.ErrorIs(t, err, domain.ErrPanelChanged)
+	}
+	h.Store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		a, e := testAgentSettings(ctx, id, r)
+		a.AccountID = "changed"
+		return a, e
+	})
+	_, err := h.Store.ResolveWorkflow(h.ctx, "project", valid)
+	require.ErrorIs(t, err, domain.ErrPanelChanged)
+	h.Store.SetWorkflowAgentResolver(testAgentSettings)
+	members := proposal.Reviewers
+	members[1].AgentConfig = domain.AgentConfig{Model: "selected", Effort: "high"}
+	input.Reviewers = members
+	match := preview(input)
+	require.True(t, match.Matches)
+	require.Equal(t, members, match.Reviewers)
+	members[0], members[1] = members[1], members[0]
+	input.Reviewers = append(members, domain.ReviewerConfig{Harness: domain.ReviewerCodex})
+	swap := preview(input)
+	require.Equal(t, 2, swap.Rows[0].From)
+	require.Equal(t, 1, swap.Rows[1].From)
+	require.Equal(t, "Remove", swap.Rows[5].Action)
+	require.Equal(t, match.Reviewers, swap.Reviewers)
+	input.Reviewers[4], input.Reviewers[5] = input.Reviewers[5], input.Reviewers[4]
+	moved := preview(input)
+	require.Equal(t, "Move", moved.Rows[4].Action)
+	require.Equal(t, 6, moved.Rows[4].From)
+	require.Equal(t, "Remove", moved.Rows[5].Action)
+	require.Equal(t, 5, moved.Rows[5].From)
+	require.Equal(t, match.Reviewers, moved.Reviewers)
+	input.Reviewers[4], input.Reviewers[5] = input.Reviewers[5], input.Reviewers[4]
+	h.Store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		if r.Model == "performance-model" {
+			return flow.TaskAgentSettings{}, fmt.Errorf("%w: private credential error", flow.ErrReviewerAccount)
+		}
+		if r.Harness == string(domain.ReviewerOpenCodeV2) {
+			return flow.TaskAgentSettings{}, flow.ErrReviewerModel
+		}
+		return testAgentSettings(ctx, id, r)
+	})
+	unavailable := preview(input)
+	require.Empty(t, unavailable.Key)
+	require.Equal(t, flow.ErrReviewerModel.Error(), unavailable.Rows[3].Blocker)
+	require.Equal(t, flow.ErrReviewerAccount.Error(), unavailable.Rows[4].Blocker)
+	require.NotContains(t, unavailable.Rows[4].Blocker, "private")
+	input.AutoReview = new(bool)
+	inactive := preview(input)
+	require.False(t, inactive.Active)
+	require.Empty(t, inactive.Reviewers)
+	h.Store.SetWorkflowAgentResolver(testAgentSettings)
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RegisteredAt: h.now, Config: domain.ProjectConfig{AutoReview: true}}))
+	missing := preview(nil)
+	require.Empty(t, missing.Key)
+	require.Contains(t, missing.Blocker, "GitHub")
 }

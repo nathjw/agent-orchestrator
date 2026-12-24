@@ -515,3 +515,28 @@ func TestTaskReviewerSettingsAppendOverridesQueueSnapshot(t *testing.T) {
 		t.Fatalf("task edit changed admission snapshot: %+v %v", snapshot, err)
 	}
 }
+
+func TestWorkflowReservationRejectsChangedSupportingReviewer(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	engine := New(Deps{Store: st, Sessions: st, PRs: prAt("head"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}, {Harness: domain.ReviewerCodex}}}}})
+	ctx := t.Context()
+	approved, err := engine.TaskReviewerSettings(ctx, worker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := approved
+	changed.Reviewers = append([]domain.TaskReviewer(nil), approved.Reviewers...)
+	changed.Reviewers[2].Disabled = true
+	if _, err = engine.SaveTaskReviewerSettings(ctx, worker.ID, changed); err != nil {
+		t.Fatal(err)
+	}
+	result, err := engine.ReserveWorkflowPass(ctx, worker.ID, "pass", "batch", "https://github.com/o/r/pull/1", "head", "base", approved)
+	if !errors.Is(err, ErrInvalid) || !result.NotAccepted {
+		t.Fatalf("reserved with outdated roster: %+v %v", result, err)
+	}
+	if runs, err := st.ListReviewRunsBySession(ctx, worker.ID); err != nil || len(runs) != 0 {
+		t.Fatal(runs, err)
+	}
+}

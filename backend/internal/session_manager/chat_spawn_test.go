@@ -2144,3 +2144,41 @@ func TestImplementationProvisionUsesSavedComposerWithoutAssignment(t *testing.T)
 func (s *workflowStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
 	return selection.Resolve(flow.Builtins())
 }
+
+type panelLaunchStore struct {
+	*workflowStore
+	choice flow.Selection
+	roster domain.TaskReviewerSettings
+}
+
+func (s *panelLaunchStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
+	s.choice = selection
+	launch, err := selection.Resolve(flow.Builtins())
+	launch.Reviewers = &s.roster
+	return launch, err
+}
+
+func TestWorkflowPanelSeedPrecedesProvision(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(launcher)
+	store := &panelLaunchStore{workflowStore: &workflowStore{fakeStore: st}}
+	for i := range 5 {
+		store.roster.Reviewers = append(store.roster.Reviewers, domain.TaskReviewer{ID: fmt.Sprintf("r%d", i), Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "chosen"}})
+	}
+	m.store = store
+	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		RequestedMode: domain.SessionModeChat, WorkflowRef: domain.ImplementationWorkflow, Prompt: "brief", ClientRequestID: "panel", ClientRequestHash: "hash",
+		WorkflowPanelKey: "checked", WorkflowPublisher: &domain.WorkflowPublisher{ID: 7, Login: "owner"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.choice.PanelKey != "checked" || store.choice.Publisher == nil || store.choice.Review.Worker != "codex" {
+		t.Fatalf("selection: %+v", store.choice)
+	}
+	seed := st.sessions[store.id]
+	if store.id != rec.ID || seed.ReviewerHarness != domain.ReviewerClaudeCode || seed.ReviewerConfig.Model != "chosen" || !reflect.DeepEqual(seed.WorkflowLaunch.Reviewers, &store.roster) || len(launcher.turns) != 0 {
+		t.Fatal("workflow provisioned without the complete initial roster")
+	}
+}

@@ -377,9 +377,16 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 		{"/sessions", `"kind":"worker","harness":"codex","prompt":"fix"`, 201},
 		{"/orchestrators/delegate", `"agent":"codex","brief":"fix"`, 202},
 	} {
-		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
-		req := httptest.NewRequest("POST", test.path, strings.NewReader(body))
+		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowPanelKey":"checked","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
+		keyOnly := strings.Replace(body, `"workflowPublisher":{"id":42,"login":"operator"},`, "", 1)
+		req := httptest.NewRequest("POST", test.path, strings.NewReader(keyOnly))
 		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req.WithContext(caller.WithAgentScope(t.Context(), "agent", "ao")))
+		if rr.Code != 403 {
+			t.Fatal("agent could select a panel", rr.Code)
+		}
+		req = httptest.NewRequest("POST", test.path, strings.NewReader(body))
+		rr = httptest.NewRecorder()
 		router.ServeHTTP(rr, req.WithContext(caller.WithAgentScope(t.Context(), "agent", "ao")))
 		if rr.Code != 403 {
 			t.Fatal("agent could confirm publisher", rr.Code)
@@ -389,6 +396,9 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 		if rr.Code != test.status {
 			t.Fatal(rr.Code, rr.Body.String())
 		}
+	}
+	if svc.lastSpawn.WorkflowPanelKey != "checked" || svc.delegationInput.WorkflowPanelKey != "checked" {
+		t.Fatal("lost panel confirmation")
 	}
 	for _, publisher := range []*domain.WorkflowPublisher{svc.lastSpawn.WorkflowPublisher, svc.delegationInput.WorkflowPublisher} {
 		if publisher == nil || publisher.ID != 42 || publisher.Login != "operator" {

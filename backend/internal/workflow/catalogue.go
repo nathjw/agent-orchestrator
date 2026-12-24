@@ -40,6 +40,7 @@ type ReaderContract struct {
 	Output  string            `json:"output"`
 }
 type Preview struct {
+	Panel             *PanelSetup               `json:"panel,omitempty"`
 	UsesLead          bool                      `json:"usesLead,omitempty"`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
@@ -372,6 +373,7 @@ type ReviewerSelection struct {
 	Override   *domain.ReviewerConfig  `json:"-"`
 }
 type Selection struct {
+	PanelKey                            string
 	Publisher                           *domain.WorkflowPublisher
 	Draft, Fork                         bool
 	Review                              *ReviewerSelection

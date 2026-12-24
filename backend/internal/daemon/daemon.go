@@ -597,10 +597,13 @@ func Run(version, commit string) (retErr error) {
 		}
 		out, err = workflowAgentSettings(cfg, project.Config, models)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("%w: %w", flow.ErrReviewerModel, err)
 		}
 		out.AccountID, err = agentAccountSvc.NewSessionAccountID(ctx, h)
-		return out, err
+		if err != nil {
+			return out, flow.ErrReviewerAccount
+		}
+		return out, nil
 	})
 	go agentAccountSvc.KeepReadingLimits(ctx, time.Minute)
 	// The mode-aware messenger, so a Chat original is told as a chat message.

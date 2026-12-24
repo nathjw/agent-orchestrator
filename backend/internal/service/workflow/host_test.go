@@ -240,7 +240,6 @@ func launchQueueWithReviewer(t *testing.T, merge bool, interrupt launchInterrupt
 func launchQueueOn(h *harness, merge bool, interrupt launchInterruption, ref string, task domain.TaskType, reviewer domain.ReviewerHarness, definitions ...flow.Definition) liveQueue {
 	t := h.T
 	t.Helper()
-	caller := h.id.Root
 	for _, d := range definitions {
 		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
 		must(t, err)
@@ -266,6 +265,12 @@ func launchQueueOn(h *harness, merge bool, interrupt launchInterruption, ref str
 		},
 	})
 	must(t, err)
+	return admitTestQueue(h, q, merge, interrupt, nil)
+}
+
+func admitTestQueue(h *harness, q domain.ProjectWorkQueue, merge bool, interrupt launchInterruption, workspace *reviewWorkspace) liveQueue {
+	t := h.T
+	caller := h.id.Root
 	item, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
 	must(t, err)
 	if !ok || item.Settings.WorkflowSnapshot == "forged" || item.Settings.WorkflowSnapshot == "" {
@@ -278,6 +283,9 @@ func launchQueueOn(h *harness, merge bool, interrupt launchInterruption, ref str
 	svc := coordination.New(coordination.Deps{Store: lead, Spawner: liveSpawner{h, lead}, Messenger: lead, InputGate: lead})
 	sessions := &observedSessions{}
 	host := liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
+	if workspace != nil {
+		host.GitHub = workspace.provider
+	}
 	host.Merge.Runtime.Coordination = svc
 	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
 	must(t, err)
