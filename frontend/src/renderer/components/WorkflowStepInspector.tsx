@@ -14,6 +14,17 @@ function strings(value: Value) {
 	return Array.isArray(value) ? value.map(String) : [];
 }
 
+function comparedChoices(reference: string, expression: Value): string[] {
+	if (Array.isArray(expression)) return expression.flatMap(item => comparedChoices(reference, item));
+	if (!isRecord(expression)) return [];
+	const { eq } = expression;
+	if (Array.isArray(eq) && eq.length === 2 && eq.includes(reference)) {
+		const literal = eq[eq[0] === reference ? 1 : 0];
+		if (typeof literal === "string" && !literal.startsWith("$")) return [literal];
+	}
+	return Object.values(expression).flatMap(item => comparedChoices(reference, item));
+}
+
 type Props = RowsProps & { graph: Graph; node: FlowNode; inspect: (definition: Definition) => void; remove: () => void };
 
 export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, edit, selection, inspect, remove }: Props) {
@@ -30,10 +41,9 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 	const options = strings(v.choices);
 	const required = strings(v.requireNotes);
 	const initial = record(v.initial);
-	const compared = new Set(dependents.flatMap(n => {
-		const eq = record(n.value.if).eq;
-		return Array.isArray(eq) && eq[0] === "$" + v.id + ".choice" ? [eq[1]] : [];
-	}));
+	const compared = new Set(node.kind === "human" ? dependents.flatMap(n =>
+		["with", "transform", "end", "initial", "next", "if", "value"].flatMap(key =>
+			comparedChoices("$" + v.id + ".choice", n.value[key]))) : []);
 	const nextSources = node.kind === "repeat" ? availableSources({ available: [...node.available, v, ...node.children[0].nodes.map(n => n.value)] }, doc, catalogue) : sources;
 	function change(value: Fields) {
 		if (!readOnly) edit(replaceNode(doc, node, value), { selection, inPlace: true });

@@ -328,7 +328,7 @@ export function WorkflowCanvas(props: Props) {
 	}
 	const origin = overview ? "$.watch" : parent?.path ?? "$.inputs";
 	const title = overview ? "While running" : parent ? parent.kind === "event" ? "On " + parent.title : parent.title + " · " + laneName(scope) : "Workflow inputs";
-	const detail = overview ? "Independent triggers · Select a response to edit" : parent ? parent.kind === "event" ? [String(parent.value.event), trigger?.result].filter(Boolean).join(" · ") : branchSummary(scope)
+	const detail = overview ? "Independent triggers · Select a response to edit" : parent ? parent.kind === "event" ? [String(parent.value.event || "Choose a trigger"), trigger?.result].filter(Boolean).join(" · ") : branchSummary(scope)
 		: Object.keys(graph.inputs).map(label).join(" · ") || "No inputs declared";
 	const siblings = selected?.kind === "agent" && selected.scope.lane === "parallel" ? selected.scope.nodes : undefined;
 	const InspectorIcon = selected ? stepIcon(selected.kind) : Box;
@@ -378,18 +378,21 @@ export function WorkflowCanvas(props: Props) {
 								<span className="wf-copy"><strong>{title}</strong><span>{detail}</span></span>
 							</button>
 							{overview ? <div className="wf-events">
-								{scope.nodes.map(n => <div key={n.path} className="wf-event">
-									<button data-node={n.path} onClick={() => enter(n.path)}><Zap /><strong>{n.title}</strong></button>
-									<ArrowRight />
-									<div>
-										{n.children[0].nodes.map(step => <button key={step.path} onClick={() => inspect(step.path, true)}
-											aria-label={step.title + (step.kind === "call" ? " · " + step.detail : "")} aria-description={step.problems[0]}>
-											{step.title}{step.kind === "call" && " · " + step.detail}
-											{step.problems.length > 0 && <span className="text-error">Check</span>}
-										</button>)}
-										{!n.children[0].nodes.length && <button onClick={() => enter(n.path)}>Open empty handler</button>}
-									</div>
-								</div>)}
+								{scope.nodes.map(n => {
+									const responses = n.children[0]?.nodes ?? [];
+									return <div key={n.path} className="wf-event">
+										<button data-node={n.path} onClick={() => n.value.event ? enter(n.path) : inspect(n.path, true)}><Zap /><strong>{n.title}</strong></button>
+										<ArrowRight />
+										<div>
+											{responses.map(step => <button key={step.path} onClick={() => inspect(step.path, true)}
+												aria-label={step.title + (step.kind === "call" ? " · " + step.detail : "")} aria-description={step.problems[0]}>
+												{step.title}{step.kind === "call" && " · " + step.detail}
+												{step.problems.length > 0 && <span className="text-error">Check</span>}
+											</button>)}
+											{!responses.length && <button onClick={() => enter(n.path)}>Open empty handler</button>}
+										</div>
+									</div>;
+								})}
 								{!scope.nodes.length && <p>No handlers. Add a trigger to build a response.</p>}
 							</div> : scope.lane === "parallel" && parent ? group(parent) : <>
 								{scope.nodes.map(n => <Fragment key={n.path}>

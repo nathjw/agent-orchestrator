@@ -278,43 +278,51 @@ func pureAggregation(nodes []*node) bool {
 	return true
 }
 
-func (b block) checkPanel(path string, call *node, m Record) {
+// panelReviewers checks the compiled callee independently of any caller's bindings.
+func (r Registry) panelReviewers(steps []*node, expected *schema) ([]string, bool, error) {
 	var readers []string
 	custom := false
-	expected := b.contracts.resolve(path, "ReviewResult", 0)
-	for i, step := range call.child.steps {
+	for i, step := range steps {
 		if step.kind == "transform" {
 			continue
 		}
 		if step.kind != "parallel" {
-			b.fail(path, "only pure transforms may prepare the mandatory review group")
+			return nil, false, fmt.Errorf("only pure transforms may prepare the mandatory review group")
 		}
-		if !pureAggregation(call.child.steps[i+1:]) {
-			b.fail(path, "only pure aggregation is allowed after the mandatory review group")
+		if !pureAggregation(steps[i+1:]) {
+			return nil, false, fmt.Errorf("only pure aggregation is allowed after the mandatory review group")
 		}
 		for _, branch := range step.body {
-			role := b.Registry.Roles[branch.name]
+			role := r.Roles[branch.name]
 			if branch.kind != "agent" || branch.session != "fresh" || role.Result != "ReviewResult" || !expected.same(branch.result) || slices.Contains(readers, branch.name) {
-				b.fail(path, "each panel branch needs a distinct fresh reviewer returning the validated ReviewResult")
+				return nil, false, fmt.Errorf("each panel branch needs a distinct fresh reviewer returning the validated ReviewResult")
 			}
 			readers = append(readers, branch.name)
 			custom = custom || role.Owner != ""
 			if branch.inputs["pr"] == nil {
-				b.fail(path, branch.name+" requires pr")
+				return nil, false, fmt.Errorf("%s requires pr", branch.name)
 			}
 			// Match the same evidence ports as preset reviewers. A custom role
 			// cannot smuggle additional context under a different port name.
 			for _, key := range keys(branch.inputs) {
 				source := map[string]string{"pr": "pr", "brief": "prompt", "files": "files", "spec": "spec"}[key]
 				if source == "" || branch.inputs[key].inputPort != source {
-					b.fail(path, branch.name+" requires direct panel evidence for "+key)
+					return nil, false, fmt.Errorf("%s requires direct panel evidence for %s", branch.name, key)
 				}
 			}
 		}
 		break
 	}
 	if len(readers) == 0 {
-		b.fail(path, "missing mandatory review group")
+		return nil, false, fmt.Errorf("missing mandatory review group")
+	}
+	return readers, custom, nil
+}
+
+func (b block) checkPanel(path string, call *node, m Record) {
+	readers, custom, err := b.Registry.panelReviewers(call.child.steps, b.contracts.resolve(path, "ReviewResult", 0))
+	if err != nil {
+		b.fail(path, err.Error())
 	}
 	if v, ok := m["roster"]; ok || custom {
 		if !ok || !slices.Equal(b.names(path+".roster", v), readers) {

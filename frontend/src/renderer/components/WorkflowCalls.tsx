@@ -119,7 +119,8 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 				record(steps[0]).action === "ao.requestNativeReview";
 		}) ||
 		!replacement || !isRecord(call)) return null;
-	const panels = catalogue.definitions.filter(d => d.published && catalogue.calls?.[d.ref]?.reviewers?.length && !catalogue.calls[d.ref].dependencies?.includes(String(doc.id)));
+	const panels = catalogue.definitions.filter(d => d.published && catalogue.calls?.[d.ref]?.reviewers?.length &&
+		!catalogue.calls[d.ref].panelIssue && !catalogue.calls[d.ref].dependencies?.includes(String(doc.id)));
 	const reviewers = panels.find(d => d.ref === panel) && catalogue.calls?.[panel]?.reviewers;
 	return <section className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
 		<strong>Native review</strong>
@@ -142,6 +143,8 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 			}}>Replace native review with panel</button>
 		</> : <p>Publish a compatible review panel in this project first.</p>}
 		{Object.entries(catalogue.calls ?? {}).map(([ref, meta]) => meta.panelIssue &&
-			<details key={ref}><summary>Check {ref}</summary>{meta.panelIssue}</details>)}
+			<details key={ref}><summary>Check {ref}</summary>
+				{meta.reviewers?.length && <p>Wire this panel manually. It cannot use the replacement handler.</p>}
+				{meta.panelIssue}</details>)}
 	</section>;
 }

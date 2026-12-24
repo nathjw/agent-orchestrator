@@ -1,6 +1,6 @@
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, workflowGraph, type Graph, type Scope } from "./workflow-graph";
-import { availableSources, fits, typeName, validName, type Source } from "./workflow-ports";
+import { availableSources, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
 import { isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export function published(catalogue: Catalogue, ref: Value) {
@@ -44,6 +44,7 @@ export function signalProblem(doc: Fields, child: Fields, key: string, emitted?:
 	const signal = record(child.signals)[key];
 	const declared = record(doc.signals)[key];
 	if (!signal || !declared || (emitted && !emitted.includes(key))) return true;
+	if (isRecord(signal) || isRecord(declared)) return !sameRecord(signal, declared);
 	return signal !== declared && !record(child.types)[String(signal)] && !record(doc.types)[String(declared)];
 }
 

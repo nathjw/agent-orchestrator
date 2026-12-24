@@ -1,6 +1,8 @@
 package workflow
 
 import (
+	"fmt"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -11,8 +13,10 @@ type CallContract struct {
 	Signals      []string `json:"signals,omitempty"`
 	Reactive     bool     `json:"reactive,omitempty"`
 	Lead         bool     `json:"lead,omitempty"`
-	Reviewers    []string `json:"reviewers,omitempty"`
-	PanelIssue   string   `json:"panelIssue,omitempty"`
+	// Reviewers are valid for manual wiring. PanelIssue also covers extra
+	// constraints imposed by the one-click Implementation replacement.
+	Reviewers  []string `json:"reviewers,omitempty"`
+	PanelIssue string   `json:"panelIssue,omitempty"`
 }
 
 func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract, error) {
@@ -20,11 +24,13 @@ func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract
 	preview, err := InspectWithChecks(def, docs, "", func(p Plan) error {
 		contract.Signals = keys(p.root.emitted)
 		if p.root.outputs["report"] != nil {
-			reviewers, err := p.replacementRoster(def.Ref, docs)
+			reviewers, err := p.manualRoster()
+			contract.Reviewers = reviewers
+			if err == nil {
+				err = checkReplacement(def.Ref, docs, reviewers)
+			}
 			if err != nil {
 				contract.PanelIssue = err.Error()
-			} else {
-				contract.Reviewers = reviewers
 			}
 		}
 		return nil
@@ -38,25 +44,27 @@ func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract
 	return preview.Definition, contract, nil
 }
 
-// Test the actual replacement with the compiler, including validated record
-// shapes, evidence sources and the declared order of custom reviewers.
-func (p Plan) replacementRoster(ref string, docs []Definition) ([]string, error) {
+func (p Plan) manualRoster() ([]string, error) {
+	r := p.snapshot.Registry
+	_, schemas := r.schemas()
+	if !p.root.inputs["pr"].accepts(schemas.resolve("pr", "PullRequest", 0)) ||
+		!schemas.resolve("report", "PanelReport", 0).accepts(p.root.outputs["report"]) {
+		return nil, fmt.Errorf("a panel must accept the reserved PR and return a validated panel report")
+	}
+	readers, _, err := r.panelReviewers(p.root.steps, schemas.resolve("review", "ReviewResult", 0))
+	return readers, err
+}
+
+// Check the full shortcut separately. Manual callers can bind a different
+// input set and are validated when their own graph is compiled.
+func checkReplacement(ref string, docs []Definition, roster []string) error {
 	caller, err := Import(Implementation)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	replacement, err := Import(ReviewReplacement())
 	if err != nil {
-		return nil, err
-	}
-	var roster []any
-	for _, n := range p.root.steps {
-		if n.kind == "parallel" {
-			for _, branch := range n.body {
-				roster = append(roster, branch.name)
-			}
-			break
-		}
+		return err
 	}
 	for _, step := range replacement.Fields["steps"].([]any) {
 		if row := step.(Record); row["call"] != nil {
@@ -70,11 +78,8 @@ func (p Plan) replacementRoster(ref string, docs []Definition) ([]string, error)
 		}
 	}
 	def := Definition{Ref: domain.ImplementationWorkflow, Source: caller.Canonical()}
-	plan, err := build(def, docs, Role{Harness: "task", Model: "saved"}, false, false, "")
-	if err != nil {
-		return nil, err
-	}
-	return plan.PanelRoles(), nil
+	_, err = build(def, docs, Role{Harness: "task", Model: "saved"}, false, false, "")
+	return err
 }
 
 // Check the same delivery requirements as selection without a task, roster,

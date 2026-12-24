@@ -212,3 +212,85 @@ it("links a child compiler path and nested role issue to the caller, even when t
 	expect(inspector().getByText(spec.ref, { selector: "span" })).toBeVisible();
 	expect(button("Publish")).toBeDisabled();
 });
+
+it("opens While running and repairs an empty handler with a missing trigger", async () => {
+	const doc = JSON.parse(implementation.document!);
+	doc.watch = [{ id: "review", steps: [] }];
+	const user = open({ ...implementation, published: false, document: JSON.stringify(doc) });
+	await user.click(button("While running"));
+	await user.click(button(/Incomplete handler/));
+	await user.selectOptions(field("event"), "ao.ciFailure");
+	await user.click(button("Add first step"));
+	await user.click(await menu("Action"));
+	await user.selectOptions(field("action"), "ao.sendCI");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch", [{ id: "review", event: "ao.ciFailure",
+		steps: [{ action: "ao.sendCI", with: { failure: "$event" } }] }]);
+});
+
+it("locks outcomes used in reversed comparisons and nested transform expressions", async () => {
+	const doc = JSON.parse(spec.document!);
+	const body = doc.steps[0].steps;
+	body[3].if = { eq: ["reject", "$decision.choice"] };
+	body.splice(2, 0, { id: "check", transform: { editing: { eq: [{ eq: ["$decision.choice", "revise"] }, true] } } });
+	const user = open({ ...spec, published: false, document: JSON.stringify(doc) });
+	await user.click(button(/Steps.*5 steps/));
+	await user.click(button(/^Is this specification/));
+	expect(field("Choice 3")).toHaveAttribute("readonly");
+	expect(button("Remove choice reject")).toBeDisabled();
+	expect(field("Choice 2")).toHaveAttribute("readonly");
+	expect(button("Remove choice revise")).toBeDisabled();
+});
+
+it("allows a PR-only panel on a manually wired review target but excludes it from the shortcut", async () => {
+	const doc = JSON.parse(panel.document!);
+	doc.inputs = { pr: "PullRequest" };
+	doc.steps[0].parallel = doc.steps[0].parallel.filter((s: { id: string }) => ["general", "security"].includes(s.id));
+	const slim = { ...panel, ref: "team.slim@1", document: JSON.stringify({ ...doc, id: "team.slim@1" }) };
+	const roles = [roster[0], roster[3]];
+	const user = open(implementation, {
+		definitions: [implementation, panel, slim],
+		calls: { [panel.ref]: { reviewers: roster }, [slim.ref]: { reviewers: roles, panelIssue: "Extra template bindings" } },
+	});
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	expect(within(field("Review workflow")).queryByText(slim.ref)).toBeNull();
+	await user.selectOptions(field("Review workflow"), panel.ref);
+	await user.click(button("Replace native review with panel"));
+	await user.click(button("Review Target"));
+	await user.click(button("Panel"));
+	await user.selectOptions(field("Workflow version"), slim.ref);
+	await user.click(button("Replace with " + slim.ref));
+	for (const key of ["prompt", "files", "spec"]) await user.click(button("Disconnect " + key));
+	expect(inspector().queryByText("Extra template bindings")).toBeNull();
+	expect(field("Bind pr")).toHaveValue("$pr");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch.0.steps.1", { id: "panel", call: slim.ref, roster: roles, with: { pr: "$pr" } });
+});
+
+it.each([
+	{ values: ["draft", "final"], compatible: true },
+	{ values: ["final", "draft"], compatible: false },
+	{ values: ["draft", "other"], compatible: false },
+])("compares forwarded enum values and order against $values", async ({ values, compatible }) => {
+	const status = { enum: ["draft", "final"] };
+	const child = { ...spec, document: JSON.stringify({ id: spec.ref, inputs: { status }, outputs: {}, signals: { status },
+		steps: [{ emit: "status", value: "$in.status" }, { end: {} }] }) };
+	const doc = { id: "team.caller@1", inputs: { status }, outputs: {}, signals: { status: { enum: values } },
+		steps: [{ id: "notify", call: spec.ref, with: { status: "$in.status" }, forward: ["status"] }, { end: {} }] };
+	const user = open({ ...spec, published: false, ref: doc.id, document: JSON.stringify(doc) },
+		{ definitions: [child], calls: { [spec.ref]: { signals: ["status"] } } });
+	await user.click(button("Notify"));
+	const warning = inspector().queryByText(/Check forwarded signal/);
+	const toggle = screen.getByLabelText(/status · draft/);
+	await user.click(toggle);
+	if (compatible) {
+		expect(warning).toBeNull();
+		expect(toggle).toBeEnabled();
+		await user.click(toggle);
+		expect(toggle).toBeChecked();
+	} else {
+		expect(warning).not.toBeNull();
+		expect(toggle).toBeDisabled();
+	}
+});

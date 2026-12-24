@@ -15,7 +15,7 @@ func TestAuthoringContracts(t *testing.T) {
 		docs = append(docs, Definition{Ref: ref, Source: src[ref], Published: true})
 	}
 	def, contract, err := CatalogueEntry(docs[3], docs)
-	if err != nil || !slices.Equal(contract.Reviewers, readers) || def.TaskType != "" {
+	if err != nil || !slices.Equal(contract.Reviewers, readers) || contract.PanelIssue != "" || def.TaskType != "" {
 		t.Fatal(err, contract, def.TaskType)
 	}
 	if _, err := (Selection{Ref: panel, Harness: "codex", Task: domain.TaskImplementation}).Resolve(docs); err == nil {
@@ -73,5 +73,35 @@ func TestAuthoringDecisionRequiresRejectionNotes(t *testing.T) {
 		if x.s.Outcome != "rejected" || x.s.Outputs != nil {
 			t.Fatal(x.s.Outcome)
 		}
+	}
+}
+
+func TestAuthoringManualReviewPanel(t *testing.T) {
+	src := catalogue(t)
+	doc, err := Import(src[panel])
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Fields["inputs"] = Record{"pr": "PullRequest"}
+	group := doc.Fields["steps"].([]any)[0].(Record)
+	branches := group["parallel"].([]any)
+	group["parallel"] = []any{branches[0], branches[3]}
+	slim := Definition{Ref: panel, Source: doc.Canonical(), Published: true}
+	docs := append(Builtins(), slim)
+	caller, err := Import(src[custom])
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := caller.Fields["watch"].([]any)[0].(Record)["steps"].([]any)[1].(Record)
+	call["with"] = Record{"pr": "$pr"}
+	want := []string{"general-reviewer", "security-reviewer"}
+	call["roster"] = []any{want[0], want[1]}
+	v, err := InspectDefinition(Definition{Ref: custom, Source: caller.Canonical()}, docs, "")
+	if err != nil || !slices.Equal(v.PanelRoles, want) {
+		t.Fatalf("manual call: %v, %v", err, v.PanelRoles)
+	}
+	_, contract, err := CatalogueEntry(slim, docs)
+	if err != nil || !slices.Equal(contract.Reviewers, v.PanelRoles) || contract.PanelIssue == "" {
+		t.Fatalf("manual panel should be available outside the replacement shortcut: %+v, %v", contract, err)
 	}
 }

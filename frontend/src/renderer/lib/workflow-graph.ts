@@ -68,7 +68,7 @@ function describe(v: Fields, kind: Kind, doc: Fields) {
 		case "wait": return ["Wait for " + label(String(v.wait)), id || "Event"];
 		case "emit": return ["Emit " + v.emit, expression(v.value)];
 		case "action": return [label(String(v.action)) || "Choose action", Object.entries(record(v.with)).map(([k, source]) => label(k) + " ← " + expression(source)).join(" · ") || "Action"];
-		case "event": return [label(String(v.event)), "On event"];
+		case "event": return v.event ? [label(String(v.event)), "On event"] : ["Incomplete handler · " + id, "Choose a trigger"];
 		case "transform": return [id || "Transform", "Transform · " + Object.keys(record(v.transform)).join(", ")];
 		default: return [id || "Incomplete step", "Check fields in YAML"];
 	}
@@ -110,7 +110,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 		const path = (parent?.path ?? "$") + "." + lane;
 		const scope: Scope = {
 			path, lane, parent, inherited, rows: Array.isArray(list) ? list : [], nodes: [],
-			event: parent?.kind === "event" ? String(owner.event) : parent?.scope.event,
+			event: parent?.kind === "event" ? String(owner.event ?? "") : parent?.scope.event,
 			editable: list === undefined || Array.isArray(list),
 		};
 		remaining -= scope.rows.length;
@@ -119,10 +119,12 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 		const available = inherited.slice();
 		for (const [index, row] of scope.rows.entries()) {
 			const value = record(row);
-			const kind = operations.find(key => Object.hasOwn(value, key)) ?? "unknown";
+			// A draft handler can lose its trigger while its response is still editable.
+			const kind = lane === "watch" ? "event" : operations.find(key => Object.hasOwn(value, key)) ?? "unknown";
 			const [title, detail] = describe(value, kind, doc);
 			const sources = [...new Set(["with", "transform", "end", "initial", "if", "value"].flatMap(k => references(value[k])))];
 			const problems = sources.filter(source => !check(source, doc, available, scope.event)).map(s => "Unavailable binding " + s);
+			if (lane === "watch" && !value.event) problems.push("Choose a trigger for this handler.");
 			if (lane === "parallel" && value.returns === "ReviewResult" && scope.nodes.some(other => other.value.agent === value.agent))
 				problems.push("Choose a distinct reviewer role before using this panel for automatic review");
 			const expected = ports.get(String(value.agent ?? value.action)) ?? {};
