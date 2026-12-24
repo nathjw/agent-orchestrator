@@ -1,7 +1,7 @@
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, workflowGraph, type Graph, type Scope } from "./workflow-graph";
-import { availableSources, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
-import { isRecord, projection, type Fields, type Value } from "./workflow-session";
+import { availableSources, baseName, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
+import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export function published(catalogue: Catalogue, ref: Value) {
 	return catalogue.definitions.find(d => d.published && d.ref === ref);
@@ -44,8 +44,23 @@ export function signalProblem(doc: Fields, child: Fields, key: string, emitted?:
 	const signal = record(child.signals)[key];
 	const declared = record(doc.signals)[key];
 	if (!signal || !declared || (emitted && !emitted.includes(key))) return true;
-	if (isRecord(signal) || isRecord(declared)) return !sameRecord(signal, declared);
-	return signal !== declared && !record(child.types)[String(signal)] && !record(doc.types)[String(declared)];
+	// Signals require the same wrappers in both directions. Record names are
+	// local to each document, including those used by nested fields.
+	const checked = new Set<string>();
+	function matches(from: Value, to: Value): boolean {
+		if (typeof from !== "string" || typeof to !== "string") return sameRecord(from, to);
+		const source = baseName(from), target = baseName(to);
+		if (from.slice(source.length) !== to.slice(target.length)) return false;
+		const fields = record(child.types)[source], expected = record(doc.types)[target];
+		if (!isRecord(fields) || !isRecord(expected)) return from === to;
+		const pair = source + ":" + target;
+		if (checked.has(pair)) return true;
+		checked.add(pair);
+		return identityOf(record(child.validate)[source]) === identityOf(record(doc.validate)[target]) &&
+			Object.keys(fields).length === Object.keys(expected).length &&
+			Object.entries(fields).every(([k, type]) => Object.hasOwn(expected, k) && matches(type, expected[k]));
+	}
+	return !matches(signal, declared);
 }
 
 export function actionOptions(catalogue: Catalogue, scope: Scope) {

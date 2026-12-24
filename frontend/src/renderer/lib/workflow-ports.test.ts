@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { fixtureDefinition } from "./workflow-fixtures.test-support";
 import type { Catalogue } from "./workflow-definitions";
 import { projection, type Fields } from "./workflow-session";
+import { signalProblem } from "./workflow-composition";
 import { workflowGraph } from "./workflow-graph";
 import { availableSources, consumers, fits, roleFor, safeTypes } from "./workflow-ports";
 
@@ -79,4 +80,16 @@ it("prefers the current compatible result and compares every nested list and opt
 	const resolve = (result: string) => roleFor("reader", doc, fixtureDefinition("testdata/research"), host, result);
 	expect(resolve("Alias")).toMatchObject({ result: "Alias", inputs: { extra: "Alias[]?" } });
 	for (const wrong of ["WrongList", "WrongOptional", "WrongField"]) expect(resolve(wrong).result).toBe("Record");
+});
+
+it("preserves nested signal record fields and validation across aliases", () => {
+	const rule = { eq: ["$value.ready", true] };
+	const child = { signals: { items: "Group[]?" }, types: { Group: { list: "Item[]" }, Item: { ready: "Bool" } },
+		validate: { Item: rule } };
+	const caller = { signals: { items: "Batch[]?" }, types: { Batch: { list: "Entry[]" }, Entry: { ready: "Bool" } },
+		validate: { Entry: rule } };
+	expect(signalProblem(caller, child, "items")).toBe(false);
+	expect(signalProblem({ ...caller, validate: {} }, child, "items")).toBe(true);
+	expect(signalProblem({ ...caller, types: { ...caller.types, Entry: { ready: "Text" } } }, child, "items")).toBe(true);
+	expect(signalProblem({ ...caller, signals: { items: "Batch?[]" } }, child, "items")).toBe(true);
 });

@@ -294,3 +294,94 @@ it.each([
 		expect(toggle).toBeDisabled();
 	}
 });
+
+it.each(["Then", "Else"])("excludes later parent results when suggesting a call inside %s", async lane => {
+	const doc = { id: "team.branch@1", inputs: {}, outputs: {}, steps: [
+		{ if: "$ctx.assign", then: [] },
+		{ id: "writer", agent: "specification-writer", returns: "Artifact" },
+		{ end: {} },
+	] };
+	const child = { ...spec, document: JSON.stringify({ id: spec.ref, inputs: { plan: "Artifact" }, outputs: {}, steps: [{ end: {} }] }) };
+	const user = open({ ...spec, ref: doc.id, published: false, document: JSON.stringify(doc) }, { definitions: [child] });
+	await user.click(button(new RegExp("^" + lane + ".*Continue")));
+	await user.click(button("Add first step"));
+	await user.click(await menu("Call a workflow…"));
+	await user.selectOptions(field("Workflow version"), child.ref);
+	await user.click(button("Insert " + child.ref));
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("steps.0." + lane.toLowerCase() + ".0.with", {});
+});
+
+async function validateChanges(user: ReturnType<typeof open>, section: string) {
+	host.POST.mockImplementationOnce(async (_, { body }) => ({ data: {
+		definition: { ...body.definition, document: JSON.stringify(load(body.definition.source)) },
+		width: 0, maxTurns: 1, changes: ["id", section],
+	} }));
+	await user.click(button("Validate and preview"));
+	return within(await screen.findByRole("complementary", { name: "Validation preview" }));
+}
+
+it("reports the deleted middle handler and its action without changing later handlers", async () => {
+	const user = open(implementation);
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	await user.click(button("CI Failure"));
+	await user.click(button("Remove handler"));
+	const preview = await validateChanges(user, "watch");
+	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · CI Failure", "Removed · Send CI"]);
+	expect(preview.queryAllByRole("button", { name: /→|Completion Candidate|Request Completion/ })).toHaveLength(0);
+});
+
+it("matches unchanged anonymous steps after a deletion within one handler", async () => {
+	const doc = JSON.parse(implementation.document!);
+	doc.signals.alsoOpened = "PullRequest";
+	doc.watch.find((row: { id: string }) => row.id === "observed").steps.unshift({ emit: "alsoOpened", value: "$event" });
+	const original = { ...implementation, document: JSON.stringify(doc) };
+	const user = open(original, { definitions: [original] });
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	await user.click(button("PR Opened"));
+	await user.click(button("Actions for Emit alsoOpened"));
+	await user.click(await menu("Remove step"));
+	const preview = await validateChanges(user, "watch");
+	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · Emit alsoOpened"]);
+	expect(preview.queryByRole("button", { name: /Emit opened/ })).toBeNull();
+});
+
+it("keeps reordered parallel branches visible in the preview without claiming removal", async () => {
+	const user = open(panel);
+	await user.click(button("Make a copy"));
+	await user.click(button("Actions for Security"));
+	await user.click(await menu("Move earlier"));
+	const preview = await validateChanges(user, "steps");
+	expect(preview.getByRole("button", { name: /Moved · Security/ })).toBeVisible();
+	expect(preview.queryByText(/^Removed ·/)).toBeNull();
+});
+
+it.each([
+	{ caller: "Entry[]", compatible: true },
+	{ caller: "Entry", compatible: false },
+	{ caller: "Entry[]?", compatible: false },
+	{ caller: "Entry?[]", compatible: false },
+	{ caller: "Entry[][]", compatible: false },
+])("checks the record alias and wrappers when forwarding Item[] to $caller", async ({ caller, compatible }) => {
+	const shape = { name: "Text", ready: "Bool" };
+	const rule = { eq: ["$value.ready", true] };
+	const child = { ...spec, document: JSON.stringify({ id: spec.ref, types: { Item: shape }, validate: { Item: rule },
+		inputs: { items: "Item[]" }, signals: { items: "Item[]" }, outputs: {},
+		steps: [{ emit: "items", value: "$in.items" }, { end: {} }] }) };
+	const doc = { id: "team.caller@1", types: { Entry: shape }, validate: { Entry: rule }, inputs: { items: "Entry[]" },
+		signals: { items: caller }, outputs: {},
+		steps: [{ id: "notify", call: spec.ref, with: { items: "$in.items" }, forward: ["items"] }, { end: {} }] };
+	const user = open({ ...spec, published: false, ref: doc.id, document: JSON.stringify(doc) },
+		{ definitions: [child], calls: { [spec.ref]: { signals: ["items"] } } });
+	await user.click(button("Notify"));
+	const toggle = screen.getByLabelText(/items · Item/);
+	expect(!!inspector().queryByText(/Check forwarded signal/)).toBe(!compatible);
+	await user.click(toggle);
+	if (compatible) {
+		expect(toggle).toBeEnabled();
+		await user.click(toggle);
+		expect(toggle).toBeChecked();
+	} else expect(toggle).toBeDisabled();
+});

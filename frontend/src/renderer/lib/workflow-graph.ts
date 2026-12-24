@@ -109,7 +109,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 		const list = owner[lane];
 		const path = (parent?.path ?? "$") + "." + lane;
 		const scope: Scope = {
-			path, lane, parent, inherited, rows: Array.isArray(list) ? list : [], nodes: [],
+			path, lane, parent, inherited: inherited.slice(), rows: Array.isArray(list) ? list : [], nodes: [],
 			event: parent?.kind === "event" ? String(owner.event ?? "") : parent?.scope.event,
 			editable: list === undefined || Array.isArray(list),
 		};

@@ -1,8 +1,52 @@
 import type { components } from "../../api/schema";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
-import { label, workflowGraph, type Graph } from "../lib/workflow-graph";
+import { label, workflowGraph, type FlowNode, type Graph, type Scope } from "../lib/workflow-graph";
 import { messageNode } from "../lib/workflow-composition";
-import { formatSource, projection } from "../lib/workflow-session";
+import { formatSource, identityOf, projection } from "../lib/workflow-session";
+
+// Paths locate the current selection, but indices shift after an edit.
+// Match only among siblings of the same parent and branch.
+function compareSteps(before: Graph, after: Graph) {
+	const previous = new Map<FlowNode, FlowNode>();
+	const removed: FlowNode[] = [];
+	const moved = new Set<FlowNode>();
+	function remove(node: FlowNode) {
+		removed.push(node);
+		for (const child of node.children) child.nodes.forEach(remove);
+	}
+	function compare(old: Scope, current: Scope) {
+		const key = (n: FlowNode) => n.value.id ? "id:" + n.value.id : identityOf(n.value);
+		const unmatched = new Set(old.nodes);
+		const byKey = new Map<string, FlowNode[]>();
+		for (const node of old.nodes) {
+			const id = key(node);
+			const group = byKey.get(id) ?? [];
+			group.push(node);
+			byKey.set(id, group);
+		}
+		for (const node of current.nodes) {
+			const match = byKey.get(key(node))?.shift();
+			if (!match) continue;
+			unmatched.delete(match);
+			previous.set(node, match);
+			for (const child of node.children) {
+				const prior = match.children.find(c => c.lane === child.lane);
+				if (prior) compare(prior, child);
+			}
+		}
+		// A modified anonymous step has no reliable identity. Leave its
+		// removal ambiguous and show the field comparison instead.
+		const unknown = current.nodes.some(n => !n.value.id && !previous.has(n));
+		for (const node of unmatched) if (node.value.id || !unknown) remove(node);
+		const retained = old.nodes.filter(n => !unmatched.has(n));
+		current.nodes.filter(n => previous.has(n)).forEach((node, i) => {
+			if (previous.get(node) !== retained[i]) moved.add(node);
+		});
+	}
+	compare(before.main, after.main);
+	compare(before.watch, after.watch);
+	return { previous, removed, moved };
+}
 
 export function WorkflowPreview({ preview, original, draft, graph, locate, catalogue }: {
 	catalogue: Catalogue;
@@ -17,12 +61,14 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 	const doc = projection(draft.document);
 	const calls = preview.calls?.filter(ref => ref !== draft.ref) ?? [];
 	const task = preview.definition.taskType;
+	const comparison = before && graph && compareSteps(before, graph);
 	const changes = graph && [...graph.nodes.values()].flatMap(n => {
-		const old = before?.nodes.get(n.path);
-		if (old && JSON.stringify(old.value) === JSON.stringify(n.value)) return [];
+		const old = comparison?.previous.get(n);
+		const moved = comparison?.moved.has(n);
+		if (old && !moved && identityOf(old.value) === identityOf(n.value)) return [];
 		if (!old && !before && !["call", "event", "human", "parallel", "repeat"].includes(n.kind)) return [];
 		return <button className="block text-left hover:underline" key={n.path} onClick={() => locate?.(n.path)}>
-			{old && old.title !== n.title && old.title + " → "}{n.title} · {n.detail}
+			{moved && "Moved · "}{old && old.title !== n.title && old.title + " → "}{n.title} · {n.detail}
 		</button>;
 	});
 	return <div className="wf-agent mt-2 text-[13px]">
@@ -44,7 +90,7 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 			<strong>{original && preview.changes?.length ? "Changes from " + original.ref : "Version · " + draft.ref}</strong>
 			{original && !preview.changes?.length && <p>No changes since the saved version.</p>}
 			{changes}
-			{before && graph && [...before.nodes.values()].filter(n => !graph.nodes.has(n.path)).map(n =>
+			{comparison?.removed.map(n =>
 				<span key={n.path}>Removed · {n.title}</span>)}
 			{preview.changes?.map(k => <details key={k}>
 				<summary>{label(k)} · Compare fields</summary>

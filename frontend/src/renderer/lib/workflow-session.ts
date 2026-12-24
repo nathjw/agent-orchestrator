@@ -61,7 +61,7 @@ export function dirty(s: Session) {
 
 // The daemon canonicalises object keys. Ignore key order when matching
 // anonymous steps, but keep list order and distinguish literal values.
-function identityOf(value: Value) {
+export function identityOf(value: Value) {
 	return JSON.stringify(value, (_, item) => isRecord(item)
 		? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
 		: item);
