@@ -86,7 +86,7 @@ export const RunMap = memo(function RunMap({ view, selected, choose }: Props) {
 		const recorded = steps.flatMap(c => {
 			if (c.group || c.step?.status === "delivered") return [];
 			if (c.step?.name !== "ao.requestNativeReview") return [c];
-			const reviews = native.filter(r => r.review?.batch === c.step?.reviewBatch);
+			const reviews = native.filter(r => r.requestId === c.id);
 			return reviews.length ? reviews : c.step.target || c === focus ? [c] : [];
 		});
 		if (view.outcome) recorded.push(view.outcome);

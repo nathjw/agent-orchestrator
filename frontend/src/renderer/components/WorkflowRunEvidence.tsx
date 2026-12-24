@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
+import { prRepositoryFromUrl } from "../lib/pr-display";
 import { plain, type Step } from "../lib/workflow-run";
 
 type Action = components["schemas"]["WorkflowGateInput"];
@@ -61,6 +62,31 @@ export function Documents({ step }: { step: Step }) {
 			)}
 		</div>
 	);
+}
+
+// Use the command's pins, never a later SCM observation. Older hosts
+// serialize batches as comma-separated URL and head pairs.
+export function PinnedTargets({ step }: { step: Step }) {
+	const pins = new Map<string, string>();
+	for (const subject of step.subjects ?? []) {
+		if (subject.pr && (subject.head || !pins.has(subject.pr))) pins.set(subject.pr, subject.head ?? "");
+	}
+	for (const target of step.target?.split(", ") ?? []) {
+		const [url, head] = target.trim().split(/\s+/);
+		if (url && !pins.get(url)) {
+			pins.set(url, head === "unknown" || head === "removed" ? "" : head?.replace(/^closed\//, "") ?? "");
+		}
+	}
+	return [...pins].map(([url, head]) => {
+		const repository = prRepositoryFromUrl(url);
+		const number = url.match(/\/(?:pull|merge_requests)\/(\d+)/)?.[1];
+		const target = repository && number ? repository + "#" + number : url;
+		return <details key={url}>
+			<summary>{target} · {head ? "Revision " + head.slice(0, 8) : "Revision unknown"}</summary>
+			<p>{url}</p>
+			{head && <code>{head}</code>}
+		</details>;
+	});
 }
 
 export function Control({
@@ -155,32 +181,42 @@ export function Control({
 
 // Keep all gate inputs inspectable without printing serialized objects or
 // using a server-supplied identifier as a document title.
-function Value({ value }: { value: unknown }) {
-	if (value == null) return null;
-	if (typeof value !== "object") return <span>{plain(String(value)) ?? "See Diagnostics"}</span>;
-	if ("content" in value && typeof value.content === "string") return <pre className={paper}>{value.content}</pre>;
-	return <dl>{Object.entries(value).filter(([, v]) => v != null).map(([key, item]) =>
-		<div key={key}><dt className="font-medium">{plain(key) ?? "Input"}</dt>
-			<dd className="pl-2"><Value value={item} /></dd></div>)}</dl>;
+function Value({ value, context }: { value: unknown; context?: "inputs" | "pin" }) {
+	if (value == null) return <span>Not supplied</span>;
+	if (typeof value !== "object") return <span className="whitespace-pre-wrap">{String(value)}</span>;
+	if (Array.isArray(value)) return !value.length ? <span>None</span> : <ul>{value.map((item, i) => <li key={i}><Value value={item} /></li>)}</ul>;
+	// Only a named input can be a daemon-resolved pin. The outer object
+	// contains arbitrary names, including "content" and "version".
+	if (context === "pin" && "content" in value && typeof value.content === "string" && "version" in value &&
+		typeof value.version === "string" && Object.keys(value).length === 2)
+		return <pre className={paper}>{value.content}</pre>;
+	if (context !== "inputs" && "Kind" in value && "ID" in value && "Fields" in value &&
+		typeof value.Kind === "string" && Object.keys(value).length === 3) {
+		return <><span>{plain(value.Kind) ?? "Reference"}</span>{value.Fields != null && <Value value={value.Fields} />}</>;
+	}
+	return <dl>{Object.entries(value).map(([key, item]) =>
+		<div key={key}><dt className="font-medium">{key}</dt>
+			<dd className="pl-2"><Value value={item} context={context === "inputs" ? "pin" : undefined} /></dd></div>)}</dl>;
 }
 export function Evidence({ step }: { step: Step }) {
 	if (!step.detail || step.failed || step.decision) return null;
 	try {
 		const data = JSON.parse(step.detail);
-		if (typeof data?.summary === "string" && Array.isArray(data.requiredChanges) && Array.isArray(data.suggestions)) {
+		if (step.status !== "gate" && typeof data?.summary === "string" && Array.isArray(data.requiredChanges) && Array.isArray(data.suggestions)) {
 			return <div className="space-y-1">
-				<p>{plain(data.summary)}</p>
+				<p className="whitespace-pre-wrap">{data.summary}</p>
 				{["requiredChanges", "suggestions"].map(key =>
 					data[key].map((finding: Record<string, string>, i: number) => (
 						<div key={key + i}>
-							<p>{key === "suggestions" ? "Suggestion" : "Required"} · {plain(finding?.description) ?? "See Diagnostics"} {plain(finding?.recommendation)}</p>
-							<details><summary>Location</summary>{String(finding?.file)} {String(finding?.line ?? "")}</details>
+							<p className="whitespace-pre-wrap">{key === "suggestions" ? "Suggestion" : "Required"} · {String(finding?.description ?? "")} {String(finding?.recommendation ?? "")}</p>
+							{finding?.file && <details><summary>Location</summary>{String(finding.file)} {String(finding.line ?? "")}</details>}
 						</div>
 					)))}
 			</div>;
 		}
-		return <Value value={data} />;
+		return <Value value={data} context={step.status === "gate" ? "inputs" : undefined} />;
 	} catch {
-		return plain(step.detail) ? <pre className={paper}>{step.detail}</pre> : null;
+		const authored = step.kind === "agent" || step.name === "ao.present" || step.status === "gate" || !step.kind;
+		return authored || plain(step.detail) ? <pre className={paper}>{step.detail}</pre> : null;
 	}
 }

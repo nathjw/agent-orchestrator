@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import { createPortal } from "react-dom";
 import { useSelectedAgent, useArchivedAgents } from "../lib/task-agent-selection";
 import { sessionUiKey } from "../lib/hosts";
+import { ProductExternalLink } from "./ProductExternalLink";
+import { usePRViewEnabled } from "../lib/pr-view";
 import { openPRTab } from "../lib/pr-tabs";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -12,7 +14,7 @@ import {
 } from "../lib/workflow-run";
 import { ArrowLeft, GitPullRequest, History, Maximize2, Route, RotateCcw } from "./app-icons";
 import { Badge, Definition, RunMap, Symbol, tones } from "./WorkflowRunMap";
-import { Control, Documents, Evidence } from "./WorkflowRunEvidence";
+import { Control, Documents, Evidence, PinnedTargets } from "./WorkflowRunEvidence";
 import "./workflow-run.css";
 
 type Props = {
@@ -77,7 +79,7 @@ function Details({ card, view, agent, choose }: {
 		{group && <p>{group.superseded || review?.comparison === "superseded" ? "This group was superseded." : group.joined ? "All results joined." :
 			group.outstanding?.length ? "Waiting for " + group.outstanding.map(m => plain(m) ?? "a branch").join(", ") + " before joining." :
 			"No join recorded."}</p>}
-		{step?.decision && <p>{step.decision.choice} · {plain(step.decision.actor)} {plain(step.decision.notes)}</p>}
+		{step?.decision && <p className="whitespace-pre-wrap">{step.decision.choice} · {plain(step.decision.actor)} {step.decision.notes}</p>}
 		{step && !["gate", "inspection"].includes(step.status) && <>
 			<Documents step={step} /><Evidence step={step} />
 		</>}
@@ -112,13 +114,19 @@ function Activity({ view, all, choose, more }: {
 	</section>;
 }
 
-function PullRequests({ run, open }: { run: Run; open: (url: string) => void }) {
+function PRLink({ url, number, open, compact }: {
+	url: string; number: number; open?: (url: string) => void; compact?: boolean;
+}) {
+	const label = <><GitPullRequest />{compact ? "#" : "PR #"}{number}</>;
+	return open ? <button type="button" onClick={() => open(url)}>{label}</button> :
+		<ProductExternalLink href={url}>{label}</ProductExternalLink>;
+}
+
+function PullRequests({ run, open }: { run: Run; open?: (url: string) => void }) {
 	return run.pullRequests?.map(pr => {
 		const reviews = run.reviews?.filter(r => r.pr === pr.url && !run.steps.some(s => s.reviewPass === r.id));
 		return <div key={pr.url} className="wr-pr">
-			{run.pullRequests!.length > 1 && <button type="button" onClick={() => open(pr.url)}>
-				<GitPullRequest />PR #{pr.number}
-			</button>}
+			{run.pullRequests!.length > 1 && <PRLink url={pr.url} number={pr.number} open={open} />}
 			{pr.state === "merged" ? <Badge tone="merged" text="Merged" /> : pr.state === "closed" ? "Closed" : null}
 			<span>Checks <Badge {...checks(pr.ci)} /></span>
 			{reviews?.map(r => <span key={r.id}>{plain(r.harness) ?? "Review"} <Badge {...reviewStatus(r)} /></span>)}
@@ -237,7 +245,11 @@ function RunReader({ run, hostId, id, title, reason, nextAction, stale, refresh 
 	const { headline } = view;
 	const diagram = !!view.definitions.size;
 	const goBack = () => expand(false);
-	const openPR = (url: string) => { goBack(); selectAgent(undefined); openPRTab(key, url); };
+	const openPR = usePRViewEnabled() ? (url: string) => {
+		goBack();
+		selectAgent(undefined);
+		openPRTab(key, url);
+	} : undefined;
 	const openAgent = (agent: string) => { goBack(); showArchived(true); selectAgent(agent); };
 	const showAdvice = !run.outcome && !view.actions.length &&
 		plain(nextAction) && !nextAction?.startsWith("Wait for ") && (reason?.startsWith("Lead assignment failed") ||
@@ -278,9 +290,7 @@ function RunReader({ run, hostId, id, title, reason, nextAction, stale, refresh 
 			</div>
 			<div className="wr-meta">
 				{expanded && <strong>{version(run.workflowRef)}</strong>}
-				{singlePR && <button type="button" onClick={() => openPR(singlePR.url)}>
-					<GitPullRequest />#{singlePR.number}
-				</button>}
+				{singlePR && <PRLink compact url={singlePR.url} number={singlePR.number} open={openPR} />}
 				{policy && <span>{policy}</span>}
 				{run.signals?.filter(s => s.consumed).map(s => <span key={s.key}>
 					{s.name === "ready" ? "Readiness" : s.name === "planAccepted" ? "Plan acceptance" : s.name === "merged" ? "Merge milestone" : "Milestone"} delivered to queue
@@ -290,11 +300,12 @@ function RunReader({ run, hostId, id, title, reason, nextAction, stale, refresh 
 			<div>
 				{view.actions.map(card => {
 					const step = card.step!;
-					const targets = [...new Set(step.target?.match(/\/pull\/\d+/g)?.map(value => "#" + value.split("/").at(-1)))];
 					const identity = JSON.stringify([hostId, id, run.run, step.path, step.revision, step.attempt, step.key, step.evidence]);
-					return <section key={identity} className="wr-box space-y-2">
-						<strong>{card.title}</strong>
-						{step.target && <p>Target · {targets.join(", ") || "See Diagnostics"}</p>}
+					const question = step.status === "gate" ? step.name : undefined;
+					return <section key={identity} className="wr-box space-y-2" aria-label={question}>
+						{question && step.location?.branch && <p>{card.title}</p>}
+						<strong className="whitespace-pre-wrap">{question || card.title}</strong>
+						<PinnedTargets step={step} />
 						{step.location?.iterations?.length ? <p>Iteration {step.location.iterations.join(" › ")}</p> : null}
 						<Control step={step} identity={identity} disabled={stale} send={async action => {
 							if (stale || !control(run, step)) throw new Error("Refresh the run before continuing.");

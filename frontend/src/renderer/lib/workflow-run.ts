@@ -18,6 +18,7 @@ export type Card = Status & {
 	step?: Step;
 	group?: Group;
 	review?: Review;
+	requestId?: string;
 	at?: number;
 	started?: number;
 	note?: string;
@@ -250,7 +251,7 @@ export function projectRun(run: Run) {
 			(c.step.subjects?.some(s => s.pr === review.pr && s.head === review.head) ||
 				c.step.target?.split(", ").includes(review.pr + " " + review.head)));
 		if (!request) continue;
-		native.push(add({ id: "review:" + review.id, kind: "agent", review, node: request.node,
+		native.push(add({ id: "review:" + review.id, kind: "agent", review, node: request.node, requestId: request.id,
 			title: "Native review", at: review.created, ...reviewStatus(review) }));
 	}
 	const activity: Activity[] = [];
@@ -332,7 +333,11 @@ function describeRun(run: Run, actions: Card[], live: Card[], panels: Panel[], n
 		return summary("attention", "Feedback sent to the lead", report?.report ?
 			changes(report.report.requiredChanges) + " in the published review." : "Check the lead’s conversation for the response.");
 	}
-	if (run.signals?.some(s => s.consumed) || run.milestones?.includes("ready"))
+	// Milestones retain emitted names even if the queue withdraws the offer.
+	const deliveredOrReady = run.signals
+		? run.signals.some(s => s.consumed || (s.name === "ready" && s.offered))
+		: run.milestones?.includes("ready");
+	if (deliveredOrReady)
 		return summary("waiting", "Waiting for final settlement", "The delivery milestone is recorded. The run is still open.");
 	if (prs.some(p => p.ci === "failing")) return summary("failed", "Checks failed", "Inspect the failing checks on the pull request.");
 	if (prs.some(p => p.ci === "pending")) return summary("active", "Checks are running", "Waiting for the provider’s results.");

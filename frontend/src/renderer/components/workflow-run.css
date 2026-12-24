@@ -55,7 +55,7 @@
 	flex-wrap: wrap;
 }
 .wr-toolbar strong { flex: 1; min-width: 0; }
-.wr-toolbar button, .wr-meta button, .wr-pr button, .wr-activity header button, .wr-link, .wr-return {
+.wr-toolbar button, .wr-meta :is(button, a), .wr-pr :is(button, a), .wr-activity header button, .wr-link, .wr-return {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -73,10 +73,10 @@
 .wr-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--tone); font-weight: 500; }
 .wr-badge svg { width: 14px; height: 14px; }
 .wr-meta, .wr-pr, .wr-legend { font-size: 12px; flex-wrap: wrap; gap: 6px 14px; }
-.wr-meta button { color: var(--blue); }
+.wr-meta :is(button, a) { color: var(--blue); }
 .wr-pr { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
 .wr-pr .wr-badge { vertical-align: middle; }
-.wr-pr button, .wr-link { color: var(--blue); padding-left: 0; }
+.wr-pr :is(button, a), .wr-link { color: var(--blue); padding-left: 0; }
 .wr-pr details[open] { width: 100%; }
 .wr-map {
 	border: 1px solid var(--line);

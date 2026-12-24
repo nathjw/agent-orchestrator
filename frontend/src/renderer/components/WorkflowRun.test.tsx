@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { useUiStore } from "../stores/ui-store";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { aoBridge } from "../lib/bridge";
 import { useSelectedAgent } from "../lib/task-agent-selection";
 import { sessionUiKey } from "../lib/hosts";
 import { WorkflowRun } from "./WorkflowRun";
@@ -494,7 +497,7 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	const prs = [run.pullRequests[0], { url: url + "1", number: 421, state: "open", ci: "failing" }];
 	await update({ ...run, pullRequests: prs, milestones: ["ready"] });
 	expect(await screen.findByText("Waiting for final settlement")).toBeVisible();
-	expect(screen.getByRole("button", { name: /PR #421/ })).toBeVisible();
+	expect(screen.getByRole("link", { name: /PR #421/ })).toBeVisible();
 	expect(screen.queryByText("Merged")).toBeNull();
 	await update({ ...run, active: false, outcome: "success", pullRequests: [{ ...prs[0], state: "merged", ci: "passing" }] });
 	expect(await screen.findByText("Run complete")).toBeVisible();
@@ -518,4 +521,143 @@ it("matches native review by batch and target, keeps unknowns distinct and handl
 	expect(await screen.findByText("Planning v1")).toBeVisible();
 	expect(await screen.findByText("Run complete")).toBeVisible();
 	expect(screen.queryByText("Merged")).toBeNull();
+});
+
+const decision = {
+	path: "$/0", key: "approval", effectKey: "approval", evidence: "proof", attempt: 1, revision: 1,
+	name: "Approve?", kind: "human", control: "decide", status: "gate", choices: ["approve"],
+};
+
+it("keeps each parallel approval beside its full question, independently of its map label", async () => {
+	const prompts = ["Approve changes to src/api?", "Release the client with {debug: false}?"];
+	const members = ["api", "client"];
+	const steps = prompts.map((name, i) => ({
+		...decision, name, key: members[i], effectKey: members[i], path: "$/" + i,
+		location: { group: "pair", branch: members[i], members },
+	}));
+	const { user } = reader({ ...implementationRun, steps });
+	const approvals = await screen.findAllByRole("button", { name: "approve" });
+	expect(approvals).toHaveLength(2);
+	for (const [i, button] of approvals.entries()) {
+		const section = button.closest("section")!;
+		expect(within(section).getByText(prompts[i])).toBeVisible();
+		expect(section).not.toHaveTextContent(prompts[1 - i]);
+	}
+	host.POST.mockResolvedValueOnce({ data: {} });
+	await user.click(approvals[1]);
+	expect(host.POST.mock.lastCall?.[1].body.key).toBe("client");
+});
+
+it.each(["subjects", "target"])("distinguishes same-number pinned PRs and revisions using %s", async source => {
+	const a = "https://github.com/org/a/pull/1";
+	const b = "https://github.com/org/b/pull/1";
+	const headA = "123abcde" + "0".repeat(32);
+	const headB = "567def01" + "1".repeat(32);
+	const pins = source === "subjects" ? { subjects: [{ pr: a, head: headA }, { pr: a, base: "base" }, { pr: b, head: headB }] } :
+		{ target: a + " " + headA + ", " + b + " " + headB };
+	const { user } = reader({ ...implementationRun, steps: [{ ...decision, ...pins }],
+		pullRequests: [{ url: a, number: 1, head: "changed" }, { url: b, number: 1, head: "new" }] });
+	const section = (await screen.findByRole("button", { name: "approve" })).closest("section")!;
+	for (const [repo, head] of [["org/a#1", headA], ["org/b#1", headB]]) {
+		const summary = within(section).getByText(new RegExp(repo), { selector: "summary" });
+		expect(summary).toHaveTextContent(head.slice(0, 8));
+		await user.click(summary);
+		expect(within(summary.parentElement!).getByText(head)).toBeVisible();
+	}
+});
+
+it("shows all named gate inputs even when one is called content", async () => {
+	const detail = JSON.stringify({ content: "Draft", risks: ["Data loss"], files: ["src/db.ts"] });
+	reader({ ...implementationRun, steps: [{ ...decision, detail }] });
+	const section = (await screen.findByRole("button", { name: "approve" })).closest("section")!;
+	for (const text of ["Draft", "risks", "Data loss", "src/db.ts"]) expect(within(section).getByText(text)).toBeVisible();
+});
+
+it("keeps version as a named gate input and hides only pinned artifact identifiers", async () => {
+	const detail = JSON.stringify({ content: "Draft", version: "Release candidate" });
+	const { update } = reader({ ...implementationRun, steps: [{ ...decision, detail }] });
+	expect(await screen.findByText("Release candidate")).toBeVisible();
+	const nested = JSON.stringify({
+		draft: { version: "artifact-id", content: "Pinned draft" },
+		request: { Kind: "Receipt", ID: "receipt-id", Fields: { reason: "Check src/app.ts" } },
+	});
+	await update({ ...implementationRun, steps: [{ ...decision, detail: nested }] });
+	expect(await screen.findByText("Pinned draft")).toBeVisible();
+	expect(screen.getByText("Check src/app.ts")).toBeVisible();
+	expect(screen.queryByText(/artifact-id|receipt-id/)).toBeNull();
+});
+
+it("preserves authored paths and code in earlier artifacts, decisions and review findings", async () => {
+	const steps = [
+		{ name: "writer", kind: "agent", detail: "Update src/api.ts and return {ok: true}" },
+		{ name: "ao.present", kind: "action", detail: "Plan in docs/plan.md" },
+		{ name: "Proceed?", kind: "human", decision: { choice: "revise", notes: "Fix src/api.ts" } },
+		{ name: "reviewer", kind: "agent", detail: JSON.stringify({ summary: "See lib/review.ts", suggestions: [],
+			requiredChanges: [{ description: "Validate /api", recommendation: "Use check_id()" }] }) },
+	].map((step, i) => ({ ...step, path: "$/" + i, attempt: i + 1, status: "settled", received: true, revision: i + 1 }));
+	const { user } = reader({ run: "old", steps });
+	await screen.findByText(/History only/);
+	const details = screen.getByRole("region", { name: "Step details" });
+	for (const [i, text] of ["Update src/api.ts and return {ok: true}", "Plan in docs/plan.md", "Fix src/api.ts", "See lib/review.ts"].entries()) {
+		await user.click(screen.getByRole("button", { name: new RegExp("Attempt " + (i + 1)) }));
+		expect(details).toHaveTextContent(text);
+	}
+	expect(details).toHaveTextContent("Validate /api");
+	expect(details).toHaveTextContent("Use check_id()");
+});
+
+it.each([false, true])("opens PRs using the configured tab preview (%s)", async enabled => {
+	const { developerMode, prView } = useUiStore.getState();
+	useUiStore.setState({ developerMode: true, prView: enabled });
+	const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+	const key = sessionUiKey("lead", "h");
+	const { result } = renderHook(() => ({ agent: useSelectedAgent(key), tabs: usePRTabs(key) }));
+	try {
+		act(() => result.current.agent[1]("reader"));
+		const { user } = reader(panelRun("preview"));
+		await user.click(await screen.findByRole("button", { name: "Open Run" }));
+		const pr = screen.getByRole(enabled ? "button" : "link", { name: "#42" });
+		await user.click(pr);
+		if (enabled) {
+			expect(external).not.toHaveBeenCalled();
+			expect(result.current.tabs.active).toBe(url);
+			expect(result.current.agent[0]).toBeUndefined();
+			expect(screen.getByRole("button", { name: "Open Run" })).toBeVisible();
+		} else {
+			expect(external).toHaveBeenCalledWith(url);
+			expect(result.current.tabs.active).toBeNull();
+			expect(result.current.agent[0]).toBe("reader");
+			expect(screen.getByRole("button", { name: "Back to task" })).toBeVisible();
+		}
+	} finally {
+		external.mockRestore();
+		act(() => {
+			result.current.agent[1](undefined);
+			resetPRTabs();
+			useUiStore.setState({ developerMode, prView });
+		});
+	}
+});
+
+it("shows one native review when its batch is reused by a targetless reconciliation", async () => {
+	const request = { ...implementationRun.steps[0], name: "ao.requestNativeReview", reviewBatch: "batch", received: true, status: "settled" };
+	reader({ ...implementationRun, steps: [{ ...request, subjects }, { ...request, effectKey: "reconcile", revision: 2 }],
+		reviews: [{ batch: "batch", id: "native", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }] });
+	const map = await screen.findByRole("region", { name: "Run overview" });
+	expect(within(map).getAllByRole("button", { name: /Native review.*Reviewing/ })).toHaveLength(1);
+});
+
+it("distinguishes offered, withdrawn and consumed readiness while retaining old host support", async () => {
+	const run = { ...implementationRun, steps: [], milestones: ["ready"], pullRequests: [{ url, number: 42, ci: "failing" }] };
+	const signal = { key: "offer", name: "ready", offered: true, consumed: false, revision: 3 };
+	const { update } = reader({ ...run, signals: [signal] });
+	await screen.findByRole("heading", { name: "Waiting for final settlement" });
+	await update({ ...run, signals: [{ ...signal, offered: false }] });
+	await screen.findByRole("heading", { name: "Checks failed" });
+	await update({ ...run, signals: [{ ...signal, offered: false, consumed: true }] });
+	await screen.findByText("Readiness delivered to queue");
+	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
+	await update(run);
+	await waitFor(() => expect(screen.queryByText("Readiness delivered to queue")).toBeNull());
+	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
 });
