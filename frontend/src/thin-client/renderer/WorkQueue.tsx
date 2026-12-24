@@ -291,13 +291,14 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  // The comparison follows role order, but the pickers follow current slots.
  // Surplus members can appear as a removal or move from a later position.
  const rows=panel.preview?.rows;
- const inheritedReviewers=panel.active&&rows?[settings.reviewer,...settings.additionalReviewers??[]].map((_,index)=>{
+ const inheritedReviewers=preserveReviewers&&[settings.reviewer,...settings.additionalReviewers??[]].map((_,index)=>{
+  if(!panel.active||!rows)return undefined;
   const row=rows[index];
   if(row&&row.action!=="Remove")return row.current;
   const source=rows.find(candidate=>candidate.from===index+1);
   if(source?.action==="Move")return source.required;
   return source?.action==="Remove"?source.current:undefined;
- }):preserveReviewers;
+ });
  const [settingsValid,setSettingsValid]=useState(true);
  const picker=useRef<HTMLInputElement>(null);
  const onAttachmentsChange=useCallback((attachments:FileAttachment[])=>setForm(current=>({...current,attachments})),[setForm]);

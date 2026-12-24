@@ -66,8 +66,12 @@ export function AgentModelField({
 	const catalog: AgentModelCatalog | undefined = query.data;
 	const catalogFetching = query.isFetching && !catalog;
 	const defaults = useContext(InheritReviewerDefaults);
-	const reviewer = role === "reviewer" && typeof defaults !== "boolean" ? defaults[reviewerIndex] : undefined;
-	const resolved = !model && reviewer?.harness === agentId && isConcreteModelID(reviewer.model) ? reviewer : undefined;
+	const panelReviewer = role === "reviewer" && typeof defaults !== "boolean";
+	const reviewer = panelReviewer ? defaults[reviewerIndex] : undefined;
+	// Effort can inherit even when the model is explicit. Ignore a host row
+	// for the previous model while the new selection is being validated.
+	const resolved = reviewer?.harness === agentId && isConcreteModelID(reviewer.model) &&
+		(!model || model === reviewer.model) ? reviewer : undefined;
 	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode, resolved?.model] });
 	const revalidationQuery = useQuery({
 		queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, catalog?.validatedAt ?? ""],
@@ -183,7 +187,7 @@ export function AgentModelField({
 	// editable ID blank so a preview refresh isn't treated as a manual change.
 	const models = offeredModels.map((item) => ({
 		...item,
-		isDefault: resolved ? item.id === resolved.model : item.isDefault,
+		isDefault: !model && resolved ? item.id === resolved.model : item.isDefault,
 		defaultEffort: !effort && resolved?.model === item.id && resolved.effort && resolved.effort !== "default"
 			? resolved.effort : item.defaultEffort,
 		label: item.id === "auto" ? "Auto" : agentModelDisplayLabel(agentId, item.label),
@@ -208,6 +212,7 @@ export function AgentModelField({
 			<AgentModelCombobox
 				hostId={hostId}
 				aria-label={label}
+				inheritDefaults={panelReviewer}
 				value={model}
 				models={models}
 				allowCustom={catalog?.allowCustom}

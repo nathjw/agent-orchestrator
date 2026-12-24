@@ -21,7 +21,7 @@ vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 			allowCustom: false, fetchedAt: "2026-11-26T00:00:00Z", source: "native", stale: false,
 			models: [
 				{ id: `${agent}/default`, label: "Default model", isDefault: true, efforts: agent === "codex" ? ["low"] : ["low", "high"], defaultEffort: "low" },
-				{ id: `${agent}/alternate`, label: "Alternate model", efforts: ["low", "high"] },
+				{ id: `${agent}/alternate`, label: "Alternate model", efforts: ["low", "high"], defaultEffort: agent === "opencode-v2" ? "low" : undefined },
 				...(agent === "codex" ? [{id:"codex/support",label:"Support model",efforts:["high"]}] : []),
 			],
 		}),
@@ -316,14 +316,14 @@ function savedPanelFixture(inherited: QueueSettings["reviewer"] = { harness: "op
 						model:
 							reviewers[i].agentConfig?.model ||
 							(i === 1 && reviewers[i].harness === "codex" ? "codex/support" : reviewers[i].harness + "/alternate"),
-						effort: "high",
+						effort: reviewers[i].agentConfig?.effort || "high",
 					},
 					required: {
 						harness: inherited.harness,
 						model:
 							(reviewers.length === 2 && reviewers[i]?.agentConfig?.model) ||
 							(i === 1 && inherited.harness === "codex" ? "codex/support" : inherited.harness + "/alternate"),
-						effort: "high",
+						effort: reviewers[i]?.agentConfig?.effort || "high",
 					},
 				})),
 			},
@@ -445,4 +445,47 @@ it("validates high effort on both inherited host models while the catalogue defa
 	const settings = api.put.mock.calls[0][1].body.settings;
 	expect(settings.reviewer).toEqual(reviewer);
 	expect(settings.additionalReviewers).toEqual([reviewer]);
+});
+
+async function reopenExplicitReviewer() {
+	const model = "opencode-v2/alternate";
+	const reviewer = { harness: "opencode-v2", agentConfig: { model } };
+	const supporting = { harness: "opencode-v2", agentConfig: {} };
+	const reopen = savedPanelFixture();
+	const form = await reopen({ ...defaults, workflowRef: panelRef, reviewer, additionalReviewers: [supporting] }, true);
+	const user = userEvent.setup();
+	const save = async () => {
+		const button = form.getByRole("button", { name: "Save changes" });
+		await waitFor(() => expect(button).toBeEnabled());
+		await user.click(button);
+		const settings = api.put.mock.calls[0][1].body.settings;
+		expect(settings.additionalReviewers).toEqual([supporting]);
+		expect(api.post.mock.calls.at(-1)?.[1].body.review.reviewers).toEqual([settings.reviewer, supporting]);
+		return settings.reviewer.agentConfig;
+	};
+	return { user, form, save, model };
+}
+
+it("keeps one explicit click on the catalogue default model through panel refresh and save", async () => {
+	const { user, form, save } = await reopenExplicitReviewer();
+	const picker = form.getByRole("button", { name: "Reviewer model" });
+	expect(picker).toHaveTextContent("Alternate model");
+	await user.click(picker);
+	await user.click(screen.getByRole("menuitem", { name: "Default model" }));
+	await form.findByText(/Already matches/);
+	expect(picker).toHaveTextContent("Default model");
+	const saved = await save();
+	expect(saved.model).toBe("opencode-v2/default");
+	expect(saved.effort).toBeUndefined();
+});
+
+it.each(["Low", "High"])("shows inherited effort for an explicit model and saves an explicit click on %s", async (level) => {
+	const { user, form, save, model } = await reopenExplicitReviewer();
+	const picker = form.getByRole("button", { name: "Reviewer Effort" });
+	expect(picker).toHaveTextContent("High");
+	await user.click(picker);
+	await user.click(screen.getByRole("menuitemradio", { name: level }));
+	await form.findByText(/Already matches/);
+	expect(picker).toHaveTextContent(level);
+	expect(await save()).toEqual({ model, effort: level.toLowerCase() });
 });
