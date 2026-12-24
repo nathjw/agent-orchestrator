@@ -36,7 +36,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 	const original = catalogue.definitions.find((item) => item.ref === session.base);
 	const preview = validated?.catalogue === catalogue ? validated.result : undefined;
 	const remote = catalogue.definitions.find((d) => d.ref === session.definition.ref);
-	const conflict = session.conflict || (!readOnly && remote && session.definition.revision > 0 &&
+	const conflict = session.conflict || (!readOnly && remote &&
 		(remote.published || remote.revision > session.definition.revision) ? remote.ref : undefined);
 
 	useLayoutEffect(() => {

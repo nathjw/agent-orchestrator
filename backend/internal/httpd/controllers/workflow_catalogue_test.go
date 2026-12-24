@@ -143,6 +143,27 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 		}
 		publish(d)
 	}
+	controller := controllers.SessionsController{Workflows: &svc.Coordinator{Store: db}}
+	router := chi.NewRouter()
+	controller.Register(router)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", "/projects/demo/workflows", nil))
+	var catalogue controllers.WorkflowCatalogue
+	if err := json.Unmarshal(response.Body.Bytes(), &catalogue); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalogue.Calls["team.review-panel@1"].Reviewers) != 4 || !catalogue.Calls["team.design-first@1"].Reactive {
+		t.Fatal(catalogue.Calls)
+	}
+	found := false
+	for _, contract := range catalogue.Contracts {
+		if contract.Name == "ao.submitReview" && contract.Event == "ao.reviewTarget" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing action context")
+	}
 	copy, err := flow.Import(flow.Implementation)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +196,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	calls := 0
 	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return account, nil })
 	library, err := db.EditWorkflow(ctx, "demo", "validate", "", design)
-	if err != nil || len(library.Issues) != 0 || len(library.PanelRoles) != 4 || library.WorkflowPublisher != nil || calls != 0 {
+	if err != nil || len(library.Issues) != 0 || len(library.PanelRoles) != 4 || library.WorkflowPublisher != nil || calls != 0 || len(library.Delivery) != 2 || !library.UsesLead {
 		t.Fatalf("library validation should describe the panel without a launch roster or publisher: %+v, %v", library, err)
 	}
 	launch, err := db.ResolveWorkflow(ctx, "demo", selection)

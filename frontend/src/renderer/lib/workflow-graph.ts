@@ -11,6 +11,7 @@ export type Scope = {
 	lane: Lane;
 	parent?: FlowNode;
 	rows: Value[];
+	inherited: Fields[];
 	nodes: FlowNode[];
 	event?: string;
 	editable: boolean;
@@ -38,7 +39,8 @@ export type Edge = {
 
 export function label(value: string) {
 	const text = value.replace(/^ao\./, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ");
-	return text === "pr" ? "PR" : text.charAt(0).toUpperCase() + text.slice(1);
+	if (/^(pr|ci)( |$)/.test(text)) return text.slice(0, 2).toUpperCase() + text.slice(2);
+	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 export function record(value?: Value): Fields {
 	return isRecord(value) ? value : {};
@@ -49,6 +51,8 @@ function describe(v: Fields, kind: Kind, doc: Fields) {
 	const types = outputs.map(k => record(doc.outputs)[k] || record(v.end)[k]);
 	const expression = (value: Value) => {
 		if (!isRecord(value)) return String(value);
+		if (Array.isArray(value.eq) && typeof value.eq[0] === "string" && /^\$[\w-]+\.choice$/.test(value.eq[0]))
+			return label(value.eq[0].slice(1, -7)) + " is " + String(value.eq[1]);
 		if (Array.isArray(value.eq)) return value.eq.map(v => isRecord(v) ? JSON.stringify(v) : String(v)).join(" = ");
 		if (typeof value.empty === "string") return value.empty + " is empty";
 		return JSON.stringify(value);
@@ -63,7 +67,7 @@ function describe(v: Fields, kind: Kind, doc: Fields) {
 		case "human": return [String(v.human) || "Human decision", "Human decision · " + [v.choices].flat().join(" / ")];
 		case "wait": return ["Wait for " + label(String(v.wait)), id || "Event"];
 		case "emit": return ["Emit " + v.emit, expression(v.value)];
-		case "action": return [label(String(v.action)) || "Choose action", "Action"];
+		case "action": return [label(String(v.action)) || "Choose action", Object.entries(record(v.with)).map(([k, source]) => label(k) + " ← " + expression(source)).join(" · ") || "Action"];
 		case "event": return [label(String(v.event)), "On event"];
 		case "transform": return [id || "Transform", "Transform · " + Object.keys(record(v.transform)).join(", ")];
 		default: return [id || "Incomplete step", "Check fields in YAML"];
@@ -105,7 +109,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 		const list = owner[lane];
 		const path = (parent?.path ?? "$") + "." + lane;
 		const scope: Scope = {
-			path, lane, parent, rows: Array.isArray(list) ? list : [], nodes: [],
+			path, lane, parent, inherited, rows: Array.isArray(list) ? list : [], nodes: [],
 			event: parent?.kind === "event" ? String(owner.event) : parent?.scope.event,
 			editable: list === undefined || Array.isArray(list),
 		};

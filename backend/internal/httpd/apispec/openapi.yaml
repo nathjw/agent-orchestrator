@@ -6777,7 +6777,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: getWorkflowCatalogue
+      summary: List project workflow definitions, callable revisions and event contracts
       tags:
       - sessions
     post:
@@ -21501,6 +21501,10 @@ components:
       type: object
     ControllersWorkflowCatalogue:
       properties:
+        calls:
+          additionalProperties:
+            $ref: '#/components/schemas/WorkflowCallContract'
+          type: object
         contracts:
           items:
             $ref: '#/components/schemas/WorkflowNodeContract'
@@ -31446,6 +31450,27 @@ components:
       required:
       - queue
       type: object
+    WorkflowCallContract:
+      properties:
+        dependencies:
+          items:
+            type: string
+          type: array
+        lead:
+          type: boolean
+        panelIssue:
+          type: string
+        reactive:
+          type: boolean
+        reviewers:
+          items:
+            type: string
+          type: array
+        signals:
+          items:
+            type: string
+          type: array
+      type: object
     WorkflowDecisionView:
       properties:
         actor:
@@ -31576,6 +31601,10 @@ components:
       type: object
     WorkflowNodeContract:
       properties:
+        barrier:
+          type: boolean
+        event:
+          type: string
         inputs:
           additionalProperties:
             type: string
@@ -31630,6 +31659,10 @@ components:
           type: array
         definition:
           $ref: '#/components/schemas/WorkflowDefinition'
+        delivery:
+          items:
+            type: string
+          type: array
         digest:
           type: string
         issues:
@@ -31652,6 +31685,8 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowPreset'
           type: array
+        usesLead:
+          type: boolean
         width:
           type: integer
         workflowPublisher:

@@ -1,93 +1,82 @@
 import type { components } from "../../api/schema";
-import type { Definition } from "../lib/workflow-definitions";
+import type { Catalogue, Definition } from "../lib/workflow-definitions";
+import { label, workflowGraph, type Graph } from "../lib/workflow-graph";
+import { messageNode } from "../lib/workflow-composition";
 import { formatSource, projection } from "../lib/workflow-session";
 
-export function WorkflowPreview({ preview, original, draft }: {
+export function WorkflowPreview({ preview, original, draft, graph, locate, catalogue }: {
+	catalogue: Catalogue;
 	preview: components["schemas"]["WorkflowPreview"];
 	original?: Definition;
 	draft: Definition;
+	graph?: Graph;
+	locate?: (path: string) => void;
 }) {
 	const defaults = projection(original?.document ?? original?.source);
+	const before = defaults && preview.changes?.length ? workflowGraph(defaults) : undefined;
 	const doc = projection(draft.document);
-	return (
-		<div className="space-y-2">
-			{preview.issues?.map((issue) => (
-				<p key={issue} role="alert" className="text-error">
-					{issue}
-				</p>
-			))}
-			<section className="space-y-1 break-words border-t border-border p-2">
-				<h3>Preview · {preview.definition.taskType ?? "Callable only"}</h3>
-				{original && <p>Changes from {original.ref} · {preview.changes?.join(", ") || "None"}</p>}
-				{preview.changes?.map((k) => (
-					<details key={k}>
-						<summary>{k}</summary>
-						<div className="grid gap-2">
-							<pre className="overflow-auto max-h-56">
-								Before{"\n"}{formatSource(k === "presets" ? original?.presets : defaults?.[k]) || "—"}
-							</pre>
-							<pre className="overflow-auto max-h-56">
-								After{"\n"}{formatSource(k === "presets" ? draft.presets : doc?.[k]) || "—"}
-							</pre>
-						</div>
-					</details>
-				))}
+	const calls = preview.calls?.filter(ref => ref !== draft.ref) ?? [];
+	const task = preview.definition.taskType;
+	const changes = graph && [...graph.nodes.values()].flatMap(n => {
+		const old = before?.nodes.get(n.path);
+		if (old && JSON.stringify(old.value) === JSON.stringify(n.value)) return [];
+		if (!old && !before && !["call", "event", "human", "parallel", "repeat"].includes(n.kind)) return [];
+		return <button className="block text-left hover:underline" key={n.path} onClick={() => locate?.(n.path)}>
+			{old && old.title !== n.title && old.title + " → "}{n.title} · {n.detail}
+		</button>;
+	});
+	return <div className="wf-agent mt-2 text-[13px]">
+		{preview.issues?.map(issue => {
+			const step = graph && messageNode(graph, issue, catalogue);
+			return <p key={issue} role="alert" className="text-error">
+				{issue} {step && <button className="underline" onClick={() => locate?.(step.path)}>Check {step.title}</button>}
+			</p>;
+		})}
+		<section>
+			<strong>{task ? label(task) + " task" : "Callable only"}</strong>
+			{!task && <p>Use this version inside a caller. It cannot start a task.</p>}
+			<span>{preview.maxTurns} initial {preview.maxTurns === 1 ? "turn" : "turns"} at most · {preview.width} parallel branches</span>
+			{preview.reactive && <p>Event handlers can run repeatedly. Later events and retries are outside the initial bound.</p>}
+			{(preview.maxTurns > 0 || !!preview.readers?.length) && <p>Reported costs count toward applicable task and group limits. Turn counts do not predict USD.</p>}
+			{preview.delivery?.map(rule => <div key={rule}>Queue release · {rule}</div>)}
+		</section>
+		<section>
+			<strong>{original && preview.changes?.length ? "Changes from " + original.ref : "Version · " + draft.ref}</strong>
+			{original && !preview.changes?.length && <p>No changes since the saved version.</p>}
+			{changes}
+			{before && graph && [...before.nodes.values()].filter(n => !graph.nodes.has(n.path)).map(n =>
+				<span key={n.path}>Removed · {n.title}</span>)}
+			{preview.changes?.map(k => <details key={k}>
+				<summary>{label(k)} · Compare fields</summary>
+				<pre className="whitespace-pre-wrap">Before{"\n"}{formatSource(k === "presets" ? original?.presets : defaults?.[k]) || "—"}
+					{"\n"}After{"\n"}{formatSource(k === "presets" ? draft.presets : doc?.[k]) || "—"}</pre>
+			</details>)}
+		</section>
+		{!!calls.length && <section><strong>Pinned workflows</strong>{calls.map(ref => <span key={ref}>{ref}</span>)}</section>}
+		{(task || preview.panelRoles || preview.usesLead) && <section>
+			<strong>Checked at selection</strong>
+			{preview.usesLead && <p>The task supplies the lead and its permissions.</p>}
+			{preview.actions?.includes("ao.requestNativeReview") && <span>Native review</span>}
+			{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}. Match the primary and enabled reviewers, harnesses, models, effort and accounts.</p>}
+			{preview.actions?.includes("ao.submitReview") && <p>Automatic passes can start {preview.panelRoles?.length} reviewers plus corrections. Confirm the GitHub publisher for one combined COMMENT review.</p>}
+			{preview.workflowPublisher && <p>GitHub publisher · @{preview.workflowPublisher.login}</p>}
+			{(task === "implementation" || preview.panelRoles) && <p>Auto Review and Auto Merge stay separate on the task or queue item. Publishing grants no provider access.</p>}
+		</section>}
+		<section>
+			<strong>Host readiness</strong>
+			<p>{preview.issues?.length ? "Resolve host issues before publishing." : preview.readers?.length ? "Agent settings resolved on this host." : "No fresh agents to resolve."}</p>
+			{preview.readers?.map(r => <details key={r.role}>
+				<summary>{r.role} · {r.harness} · {r.model} · {r.effort}</summary>
+				<p className="whitespace-pre-wrap">{r.instructions}</p>
+				{preview.readerContracts?.filter(c => c.role === r.role).map(c => <div key={c.role}>
+					<p>{Object.entries(c.inputs ?? {}).map(([k, t]) => k + " · " + t).join(", ")} → {c.returns}</p>
+					<p className="font-mono text-xs">{c.output}</p>
+				</div>)}
+			</details>)}
+			<details><summary>Bindings and actions</summary>
 				{preview.bindings?.map((b, i) => <p key={i}>{b}</p>)}
-				{preview.definition.taskType === "implementation" && (
-					<p>
-						The lead keeps the task’s permissions. Review publication and merge still require the saved
-						policy and current access.
-					</p>
-				)}
-				{preview.definition.taskType && (
-					<p>
-						{preview.definition.taskType === "planning"
-							? "Lane release requires explicit acceptance."
-							: "Lane release requires readiness or confirmed merge under Auto Merge."}
-					</p>
-				)}
-				{preview.workflowPublisher && <p>GitHub publisher · @{preview.workflowPublisher.login} · COMMENT review</p>}
-				{preview.panelRoles && <p>Required reviewers in order · {preview.panelRoles.join(" → ")}. Check the roster and GitHub account when selecting this workflow for a task.</p>}
-				{preview.actions?.includes("ao.submitReview") && (
-					<p>
-						Agents share the checkout and have separate conversations. AO publishes one combined comment review through the approved GitHub account. Each pass can start{" "}
-						{preview.panelRoles?.length} task agents, plus permitted retries.
-					</p>
-				)}
-				{!!preview.readers?.length && (
-					<p>
-						Each agent shares the task worktree and uses its usual tools. Reported USD counts toward
-						task and group limits when enabled for the harness.
-					</p>
-				)}
-				<p>
-					{preview.maxTurns} initial turns at most · {preview.width} parallel branches{" "}
-					{preview.reactive && "· Event handlers can run repeatedly"}
-				</p>
-				<p>{preview.calls?.join(" · ")}</p>
-				<p>{preview.actions?.join(" · ")}</p>
-				{preview.readers?.map((r) => (
-					<details key={r.role}>
-						<summary className="cursor-pointer">
-							{r.role} · {r.harness} · {r.model} · {r.effort}
-						</summary>
-						<p className="whitespace-pre-wrap">{r.instructions}</p>
-						{preview.readerContracts
-							?.filter((c) => c.role === r.role)
-							.map((c) => (
-								<div key={c.role}>
-									<p>
-										{Object.entries(c.inputs ?? {})
-											.map(([k, t]) => k + " · " + t)
-											.join(", ")}{" "}
-										→ {c.returns}
-									</p>
-									<p className="font-mono text-xs">{c.output}</p>
-								</div>
-							))}
-					</details>
-				))}
-			</section>
-		</div>
-	);
+				{preview.actions?.map((a, i) => <p key={i}>{label(a)}</p>)}
+			</details>
+		</section>
+	</div>;
 }

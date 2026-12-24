@@ -1,0 +1,150 @@
+import type { Definition } from "../lib/workflow-definitions";
+import { actionOptions, suggest } from "../lib/workflow-composition";
+import { replaceNode } from "../lib/workflow-edits";
+import { label, record, type Graph, type FlowNode } from "../lib/workflow-graph";
+import { availableSources, consumers, typeName, validName } from "../lib/workflow-ports";
+import { isRecord, type Fields, type Value } from "../lib/workflow-session";
+import { ReviewReplacement, WorkflowCalls } from "./WorkflowCalls";
+import { NamedEntry } from "./WorkflowContracts";
+import { Expression, Mappings } from "./WorkflowExpression";
+import { button, input } from "./WorkflowField";
+import type { RowsProps } from "./WorkflowRows";
+
+function strings(value: Value) {
+	return Array.isArray(value) ? value.map(String) : [];
+}
+
+type Props = RowsProps & { graph: Graph; node: FlowNode; inspect: (definition: Definition) => void; remove: () => void };
+
+export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, edit, selection, inspect, remove }: Props) {
+	const v = node.value;
+	const dependents = v.id && node.kind !== "event" ? consumers(graph, v) : [];
+	const sources = availableSources(node, doc, catalogue);
+	const choices = new Map(node.available.filter(s => Array.isArray(s.choices)).map(s => ["$" + s.id + ".choice", s.choices as Value[]]));
+	const context = { doc, sources, readOnly, choices };
+	const events = catalogue.contracts.filter(c => c.kind === "event");
+	const event = events.find(c => c.name === node.scope.event);
+	const actions = actionOptions(catalogue, node.scope);
+	const action = actions.find(c => c.name === v.action);
+	const bindings = record(v.with);
+	const options = strings(v.choices);
+	const required = strings(v.requireNotes);
+	const initial = record(v.initial);
+	const compared = new Set(dependents.flatMap(n => {
+		const eq = record(n.value.if).eq;
+		return Array.isArray(eq) && eq[0] === "$" + v.id + ".choice" ? [eq[1]] : [];
+	}));
+	const nextSources = node.kind === "repeat" ? availableSources({ available: [...node.available, v, ...node.children[0].nodes.map(n => n.value)] }, doc, catalogue) : sources;
+	function change(value: Fields) {
+		if (!readOnly) edit(replaceNode(doc, node, value), { selection, inPlace: true });
+	}
+	function patch(fields: Fields) { change({ ...v, ...fields }); }
+	function decision(names: string[], notes: string[]) {
+		const result: Fields = { ...v, choices: names, requireNotes: notes };
+		if (!notes.length) delete result.requireNotes;
+		change(result);
+	}
+	function selectField(key: string, title: string, items: string[], changeValue = (name: string) => patch({ [key]: name })) {
+		const current = String(v[key] ?? "");
+		return <label>{title}
+			<select className={input + " w-full"} aria-label={key} disabled={readOnly} value={current} onChange={e => changeValue(e.target.value)}>
+				{!items.includes(current) && <option disabled value={current}>{current || "Choose " + key}</option>}
+				{items.map(name => <option key={name} value={name}>{label(name)}</option>)}
+			</select>
+		</label>;
+	}
+	return <div className="wf-agent wf-step">
+		{(["parallel", "human", "transform", "wait", "event", "call", "action"].includes(node.kind) &&
+			(node.kind !== "action" || !!action || !!v.id)) && <label>
+			{node.kind === "event" ? "Handler ID" : node.kind === "action" ? "Result ID · Optional" : "Step ID"}
+			<input className={input + " w-full"} aria-label="Step ID" value={String(v.id ?? "")} readOnly={readOnly || dependents.length > 0}
+				onChange={e => {
+					const updated: Fields = { ...v, id: e.target.value };
+					if (node.kind === "action" && !updated.id) delete updated.id;
+					change(updated);
+				}} />
+			{!!dependents.length && <p>Used by {dependents.map(d => d.title).join(", ")}. Disconnect before renaming.</p>}
+			{v.id && !validName(String(v.id)) && <p className="text-error">Use a letter first, then letters, numbers, underscores or hyphens.</p>}
+		</label>}
+		{node.kind === "call" && <WorkflowCalls {...context} scope={node.scope} catalogue={catalogue} step={v} change={change} inspect={inspect} />}
+		{node.kind === "event" && <>
+			{selectField("event", "When this happens", events.map(c => c.name))}
+			<p>The trigger supplies the current event. Each occurrence can start these steps while the workflow is active.</p>
+			{!readOnly && v.event === "ao.reviewBatch" && <ReviewReplacement catalogue={catalogue} doc={doc} edit={edit} />}
+			{!readOnly && <button className={button} onClick={remove}>Remove handler</button>}
+		</>}
+		{node.kind === "action" && <>
+			{actions.length ? selectField("action", "Action", actions.map(c => c.name), name => {
+				const contract = actions.find(c => c.name === name)!;
+				patch({ action: name, with: suggest(contract.inputs ?? {}, sources, doc) });
+			}) : <label>Action<input aria-label="action" className={input + " w-full"} disabled={readOnly}
+				value={String(v.action)} onChange={e => patch({ action: e.target.value })} /></label>}
+			{event && <p>Current event · {label(event.name)} · {event.result}</p>}
+			<Mappings {...context} title="Receives" fields={bindings} expected={action?.inputs} change={fields => patch({ with: fields })} />
+			{action && <p>Returns {action.result}</p>}
+		</>}
+		{node.kind === "wait" && <>
+			{selectField("wait", "Resume on", events.map(c => c.name))}
+			<p>Returns {events.find(c => c.name === v.wait)?.result ?? "an event result"}</p>
+		</>}
+		{node.kind === "emit" && <>
+			{selectField("emit", "Signal", Object.keys(record(doc.signals)))}
+			<p>Declare signals under Workflow settings. Guarded offers require the matching current event.</p>
+			<Expression {...context} name="signal value" expected={typeName(record(doc.signals)[String(v.emit)])} value={v.value} change={value => patch({ value })} />
+		</>}
+		{node.kind === "parallel" && <section>
+			<strong>Join all · Declaration order</strong>
+			{node.children[0].nodes.map(branch => <span key={branch.path}>{branch.index + 1}. {branch.title} · {String(branch.value.returns ?? branch.detail)}</span>)}
+			{v.join !== "all" && !readOnly && <button className={button} onClick={() => patch({ join: "all" })}>Join all branches</button>}
+		</section>}
+		{node.kind === "transform" && <Mappings {...context} title="Result fields" fields={record(v.transform)} add="field" change={transform => patch({ transform })} />}
+		{node.kind === "human" && <>
+			<label>Question<textarea className={input + " w-full"} aria-label="human" readOnly={readOnly} value={String(v.human)}
+				onChange={e => patch({ human: e.target.value })} /></label>
+			<section>
+				<strong>Choices</strong>
+				{options.map((name, i) => <div key={i} className="grid gap-1">
+					<div className="flex gap-1">
+						<input aria-label={"Choice " + (i + 1)} className={input + " flex-1"} value={name} readOnly={readOnly || compared.has(name)} onChange={e => {
+							const text = e.target.value;
+							decision(options.map((s, j) => j === i ? text : s), required.map(s => s === name ? text : s));
+						}} />
+						{!readOnly && <button aria-label={"Remove choice " + name} disabled={options.length === 1 || compared.has(name)}
+							onClick={() => decision(options.filter((_, j) => j !== i), required.filter(k => k !== name))}>Remove</button>}
+					</div>
+					<label><input type="checkbox" aria-label={"Require notes for " + name} disabled={readOnly}
+						checked={required.includes(name)} onChange={e => decision(options, e.target.checked ?
+							[...required, name] : required.filter(k => k !== name))} /> Require notes</label>
+				</div>)}
+				{!readOnly && <NamedEntry name="choice" taken={options} add={name => decision([...options, name], required)} />}
+				<p>The decision returns the selected name and notes.</p>
+				{!!compared.size && <p>Choices in use are locked. Add a choice and switch the condition before removing the old one.</p>}
+			</section>
+			<Mappings {...context} title="Evidence" fields={bindings} expected={{ candidate: "Artifact?", previous: "Artifact?" }}
+				add="evidence" change={fields => patch({ with: fields })} />
+		</>}
+		{node.kind === "if" && <section>
+			<strong>Continue when</strong>
+			<Expression {...context} name="condition" value={v.if} expected="Bool" change={value => patch({ if: value })} />
+			<p>True takes Then. False takes Else. An empty Else continues to the next step.</p>
+		</section>}
+		{node.kind === "repeat" && <>
+			<label>Maximum iterations<input className={input + " w-full"} aria-label="Maximum iterations" type="number" min={1} max={10} value={Number(v.repeat) || ""}
+				readOnly={readOnly} onChange={e => patch({ repeat: Number(e.target.value) })} /></label>
+			<p>An end inside the loop exits the workflow. At the limit, continue to the next step.</p>
+			<Mappings {...context} title="Initial state" fields={initial} add="state" change={fields => patch({ initial: fields })} />
+			<Mappings {...context} title="Next iteration" fields={record(v.next)} sources={nextSources}
+				expected={Object.fromEntries(Object.keys(initial).map(key => [key, nextSources.get("$state." + key)?.type ?? "Unknown"]))}
+				change={next => patch({ next })} />
+		</>}
+		{node.kind === "end" && <>
+			<label>Outcome<select className={input + " w-full"} value={isRecord(v.end) ? "success" : String(v.end)} disabled={readOnly}
+				onChange={e => patch({ end: e.target.value === "success" ? suggest(record(doc.outputs), sources, doc) : e.target.value })}>
+				<option value="success">Return outputs</option><option value="rejected">Rejected</option>
+				<option value="insufficient">Insufficient</option><option value="exhausted">Exhausted</option>
+			</select></label>
+			{isRecord(v.end) ? <Mappings {...context} title="Return values" expected={record(doc.outputs)} fields={v.end}
+				change={end => patch({ end })} /> : <p>Exit immediately without returning outputs.</p>}
+		</>}
+	</div>;
+}

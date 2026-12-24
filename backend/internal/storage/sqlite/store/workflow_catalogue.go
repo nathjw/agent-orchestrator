@@ -96,6 +96,9 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 			}
 			v, err := flow.InspectWithChecks(d, docs, base, check)
 			if err == nil {
+				if authoring {
+					v.CheckDelivery(docs)
+				}
 				for i, agent := range v.Readers {
 					cfg, bound := agents[agent.Role]
 					var e error

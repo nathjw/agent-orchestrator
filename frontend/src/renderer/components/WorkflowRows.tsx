@@ -9,27 +9,7 @@ import type { FlowNode } from "../lib/workflow-graph";
 import { replaceNode } from "../lib/workflow-edits";
 import { bindings, button, input, Field, WorkflowAgentFields, type Options } from "./WorkflowField";
 
-function panelCall(handler?: Fields) {
-	if (!Array.isArray(handler?.steps)) return;
-	return handler.steps.find((step): step is Fields => isRecord(step) && typeof step.call === "string");
-}
-
-function panelHandler(catalogue: Catalogue, panel: string): Fields {
-	const handler = JSON.parse(catalogue.replacement) as Fields;
-	const call = panelCall(handler);
-	if (!call) return handler;
-	call.call = panel;
-	const selected = catalogue.definitions.find((d) => d.published && d.ref === panel);
-	const doc = selected && parse(selected.document ?? selected.source);
-	if (isRecord(doc?.roles) && Array.isArray(doc.steps)) {
-		const group = doc.steps.find((step) => isRecord(step) && Array.isArray(step.parallel));
-		if (isRecord(group) && Array.isArray(group.parallel)) {
-			const roster = group.parallel.filter(isRecord).map((branch) => branch.agent);
-			if (roster.every((role) => typeof role === "string")) call.roster = roster;
-		}
-	}
-	return handler;
-}
+import { ReviewReplacement } from "./WorkflowCalls";
 
 export type RowsProps = {
 	node?: FlowNode;
@@ -51,7 +31,6 @@ export function WorkflowRows(props: RowsProps) {
 		hostId, catalogue, doc, draft, edit, update, readOnly, message, preview, selection, select, node, settings,
 	} = props;
 	const [roleName, setRoleName] = useState("");
-	const [panel, setPanel] = useState(() => String(panelCall(parse(catalogue.replacement))?.call ?? ""));
 	const activeRoles = new Set<string>();
 	function collect(v: Value) {
 		if (Array.isArray(v)) v.forEach(collect);
@@ -138,15 +117,15 @@ export function WorkflowRows(props: RowsProps) {
 				<details key={k} open={(settings && k === "inputs") || k === "steps" || options.problem?.startsWith("$." + k) || selection.startsWith("$." + k + ".") || undefined}>
 					<summary className="cursor-pointer font-medium">
 						{k === "watch"
-							? "While running"
+							? settings ? "Handler details" : "While running"
 							: k === "steps"
 								? "Steps"
 								: k === "roles"
 									? "Custom fresh roles"
 									: settings ? k === "types" ? "Record types" : k[0].toUpperCase() + k.slice(1) : k}
 					</summary>
-					{settings && (k === "inputs" || k === "outputs") ? (
-						<ContractFields workflowTypes={workflowTypes} name={k === "inputs" ? "workflow input" : "workflow output"} doc={doc}
+					{settings && (k === "inputs" || k === "outputs" || k === "signals") ? (
+						<ContractFields workflowTypes={workflowTypes} name={k === "inputs" ? "workflow input" : k === "signals" ? "signal" : "workflow output"} doc={doc}
 							fields={record(doc[k])} change={fields => edit({ ...doc, [k]: fields })} />
 					) : settings && k === "types" ? <RecordTypes doc={doc} edit={edit} /> :
 						settings && k === "roles" ? <WorkflowRoles {...props} /> : <>
@@ -191,52 +170,7 @@ export function WorkflowRows(props: RowsProps) {
 							</button>
 						</div>
 					)}
-					{k === "watch" &&
-						Array.isArray(doc.watch) &&
-						doc.watch.some((h) => isRecord(h) && h.event === "ao.reviewBatch") && (
-							<div className="flex flex-wrap items-center gap-2 py-2">
-								<label>
-									Review workflow{" "}
-									<select
-										aria-label="Review workflow"
-										className={input}
-										value={panel}
-										onChange={(e) => setPanel(e.target.value)}
-									>
-										{Array.from(
-											new Set([
-												panel,
-												...options.calls.filter(
-													(ref) => options.outputs[ref]?.report === "PanelReport",
-												),
-											]),
-										).map((ref) => (
-											<option key={ref} value={ref}>
-												{ref}
-												{!options.calls.includes(ref) && " · publish first"}
-											</option>
-										))}
-									</select>
-								</label>
-								<button
-									className={button}
-									type="button"
-									onClick={() =>
-										edit({
-											...doc,
-											inputs: { ...(isRecord(doc.inputs) ? doc.inputs : {}), plan: "Artifact" },
-											watch: (doc.watch as Value[]).map((h) =>
-												isRecord(h) && h.event === "ao.reviewBatch"
-													? panelHandler(catalogue, panel)
-													: h,
-											),
-										})
-									}
-								>
-									Replace native review with panel
-								</button>
-							</div>
-						)}
+					{k === "watch" && !readOnly && <ReviewReplacement catalogue={catalogue} doc={doc} edit={edit} />}
 					<Field
 						name={k}
 						value={doc[k] ?? (k === "steps" || k === "watch" ? [] : {})}

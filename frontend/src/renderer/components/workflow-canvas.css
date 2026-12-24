@@ -280,6 +280,8 @@
 	overflow: auto;
 	overflow-wrap: anywhere;
 }
+.wf-popup.wf-insert { max-height: min(540px, var(--radix-dropdown-menu-content-available-height)); }
+.wf-insert [role=menuitem] { padding-block: 4px; line-height: 16px; }
 .wf-group header { position: relative; z-index: 1; }
 .wf-group header button { background: var(--background); }
 .wf-group .wf-nested { position: absolute; bottom: 6px; left: 10px; font-size: 12px; }
@@ -307,3 +309,40 @@
 .wf-port select { background: color-mix(in srgb, var(--route) 9%, var(--background)); }
 .wf-port option, .wf-port optgroup { background: var(--background); color: var(--foreground); }
 .wf-port option:disabled { color: var(--muted-foreground); }
+
+.wf-events {
+	display: grid;
+	gap: 10px;
+	padding: 16px 0 60px;
+	width: 100%;
+}
+.wf-event {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.6fr);
+	align-items: center;
+	gap: 8px;
+	color: var(--muted-foreground);
+}
+.wf-event > div { display: grid; gap: 6px; min-width: 0; }
+.wf-workspace .wf-event button {
+	justify-content: start;
+	min-height: 46px;
+	padding: 8px 12px;
+	color: var(--foreground);
+	border-radius: 12px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	text-align: left;
+}
+.wf-event button svg { color: var(--violet); }
+.wf-event button:hover { border-color: var(--route); }
+.wf-step select:disabled { opacity: 1; color: var(--foreground); }
+.wf-step input[type=checkbox] { accent-color: var(--route); }
+.wf-step :is(select, input)[aria-invalid=true] { border-color: var(--color-error); }
+.wf-step .wf-port { grid-template-columns: minmax(0, 1fr); }
+.wf-step .wf-port p { font-size: 12px; }
+.wf-canvas :focus-visible { outline: 2px solid var(--route); outline-offset: 2px; }
+@container (width < 540px) {
+	.wf-event { gap: 6px; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.25fr); }
+	.wf-workspace .wf-event button { padding: 6px; }
+}

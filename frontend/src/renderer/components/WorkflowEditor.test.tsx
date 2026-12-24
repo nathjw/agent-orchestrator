@@ -178,7 +178,7 @@ it("copies Implementation and replaces only its review handler with the selected
 	const original = {
 		id: "ao.implementation@1",
 		inputs: { prompt: "Text" },
-		watch: [other, { event: "ao.reviewBatch", steps: [{ action: "ao.nativeReview" }] }],
+		watch: [other, { event: "ao.reviewBatch", steps: [{ action: "ao.requestNativeReview" }] }],
 	};
 	const roster = ["general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer", "performance"];
 	const panel = {
@@ -204,7 +204,7 @@ it("copies Implementation and replaces only its review handler with the selected
 				document={{ definition: definitions[0] }}
 				hostId="h"
 				projectId="p"
-				catalogue={{ definitions, contracts: [], examples: [], presets: [], replacement }}
+				catalogue={{ definitions, calls: { [panel.id]: { reviewers: roster } }, contracts: [], examples: [], presets: [], replacement }}
 			/>
 		</QueryClientProvider>,
 	);

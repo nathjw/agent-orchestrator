@@ -81,6 +81,18 @@ function insert(doc: Fields, scope: Scope, index: number, value: Fields): GraphE
 	return { doc: rewrite(doc, scope, rows), selection: scope.path + "." + index };
 }
 
+export function addHandler(doc: Fields, graph: Graph, event: string) {
+	if (!graph.watch.editable) return;
+	return insert(doc, graph.watch, graph.watch.rows.length, {
+		id: allocator(graph)(event.replace(/^ao\./, "")), event, steps: [],
+	});
+}
+
+export function insertCall(doc: Fields, graph: Graph, scope: Scope, index: number, value: Fields) {
+	if (!insertKinds(scope, index).includes("Call")) return;
+	return insert(doc, scope, index, { ...value, id: allocator(graph)("call") });
+}
+
 export function insertStep(doc: Fields, graph: Graph, scope: Scope, index: number, kind: StepKind) {
 	if (!insertKinds(scope, index).includes(kind)) return;
 	const allocate = allocator(graph);
@@ -89,11 +101,18 @@ export function insertStep(doc: Fields, graph: Graph, scope: Scope, index: numbe
 	if (kind === "Parallel") {
 		value.parallel = [1, 2].map(() => ({ ...templates.Agent, id: allocate("reader") }));
 	}
-	if (kind === "Condition") delete value.else;
+	if (kind === "Condition") {
+		delete value.else;
+		const human = scope.nodes.slice(0, index).findLast(n => n.kind === "human")?.value;
+		if (human && Array.isArray(human.choices) && human.choices.length)
+			value.if = { eq: ["$" + human.id + ".choice", human.choices[0]] };
+	}
 	if (kind === "Decision") {
 		const candidates = Object.keys(graph.inputs).filter(key => graph.inputs[key] === "Artifact");
 		const [candidate] = candidates;
-		if (candidates.length === 1) value.with = { candidate: "$in." + candidate };
+		const prior = scope.nodes.slice(0, index).findLast(n => n.value.returns === "Artifact");
+		if (prior) value.with = { candidate: "$" + prior.value.id };
+		else if (candidates.length === 1) value.with = { candidate: "$in." + candidate };
 	}
 	if (kind === "Emit" && !scope.event) value.value = "";
 	if (kind === "Action") return insert(doc, scope, index, { action: "", with: {} });

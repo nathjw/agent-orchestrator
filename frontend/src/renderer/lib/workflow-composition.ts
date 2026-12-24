@@ -1,0 +1,178 @@
+import type { Catalogue, Definition } from "./workflow-definitions";
+import { record, workflowGraph, type Graph, type Scope } from "./workflow-graph";
+import { availableSources, fits, typeName, validName, type Source } from "./workflow-ports";
+import { isRecord, projection, type Fields, type Value } from "./workflow-session";
+
+export function published(catalogue: Catalogue, ref: Value) {
+	return catalogue.definitions.find(d => d.published && d.ref === ref);
+}
+
+export function callDocument(def?: Definition) {
+	return projection(def?.document ?? def?.source);
+}
+
+function repeated(scope: Scope): boolean {
+	const parent = scope.parent;
+	return !!parent && (parent.kind === "repeat" && Number(parent.value.repeat) > 1 || repeated(parent.scope));
+}
+
+// A lead in another branch or another expanded call is still a second writer.
+function otherLead(owner: Fields, catalogue: Catalogue, replacing?: Fields): boolean {
+	if (owner === replacing) return false;
+	if (owner.session === "lead" || (typeof owner.call === "string" && catalogue.calls?.[owner.call]?.lead)) return true;
+	return ["steps", "watch", "parallel", "then", "else"].some(key => {
+		const rows = owner[key];
+		return Array.isArray(rows) && rows.some(row => isRecord(row) && otherLead(row, catalogue, replacing));
+	});
+}
+
+export function callProblem(def: Definition, catalogue: Catalogue, doc: Fields, scope: Scope, replacing?: Fields) {
+	const meta = catalogue.calls?.[def.ref];
+	const child = callDocument(def);
+	if (doc.id === def.ref || meta?.dependencies?.includes(String(doc.id))) return "Recursive call. Choose a different revision.";
+	if (!child || (catalogue.calls && !meta)) return "This version could not compile. Publish a corrected revision.";
+	if (scope.event && (meta?.reactive || child.watch)) return "A handler cannot start another watch. Call from the main flow.";
+	if (meta?.lead && (scope.event || scope.lane === "parallel" || repeated(scope)))
+		return "The lead needs a single main-flow assignment.";
+	if (meta?.lead && otherLead(doc, catalogue, replacing)) return "A lead is already assigned. Replace the existing assignment instead.";
+	if (scope.event === "ao.reviewTarget" && !meta?.reviewers?.length)
+		return meta?.panelIssue ?? "Choose a validated review panel.";
+	return undefined;
+}
+
+export function signalProblem(doc: Fields, child: Fields, key: string, emitted?: string[]) {
+	const signal = record(child.signals)[key];
+	const declared = record(doc.signals)[key];
+	if (!signal || !declared || (emitted && !emitted.includes(key))) return true;
+	return signal !== declared && !record(child.types)[String(signal)] && !record(doc.types)[String(declared)];
+}
+
+export function actionOptions(catalogue: Catalogue, scope: Scope) {
+	return catalogue.contracts.filter(c => c.kind === "action" &&
+		(!c.event || (scope.event === c.event && !repeated(scope))));
+}
+
+// Suggest direct, unambiguous wires. Never substitute an optional input for
+// required evidence or pick among competing results.
+export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Fields) {
+	const result: Fields = {};
+	for (const [key, type] of Object.entries(inputs)) {
+		const matches = [...sources.values()].filter(s => fits(s, typeName(type), doc));
+		const same = matches.find(s => s.ref === "$in." + key);
+		if (same) result[key] = same.ref;
+		else if (matches.length === 1 && !String(type).endsWith("?")) result[key] = matches[0].ref;
+	}
+	return result;
+}
+
+export function pinCall(step: Fields, def: Definition, scope: Scope, catalogue: Catalogue, doc: Fields, sources: Map<string, Source>) {
+	const target = callDocument(def)!;
+	const inputs = record(target.inputs);
+	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc), ...record(step.with) } };
+	const reviewers = catalogue.calls?.[def.ref]?.reviewers;
+	if (scope.event === "ao.reviewTarget" && reviewers) next.roster = reviewers;
+	else delete next.roster;
+	return next;
+}
+
+export function messageNode(graph: Graph, message: string, catalogue: Catalogue) {
+	if (!message) return;
+	const nodes = [...graph.nodes.values()];
+	const calls = nodes.filter(n => n.kind === "call");
+	const dependencies = (ref: string) => catalogue.calls?.[ref]?.dependencies ?? [];
+	// Compiler paths are local to the named revision. A nested error can
+	// otherwise point to an unrelated step at the same index in the caller.
+	const ref = message.match(/([\w.-]+@\d+):/)?.[1];
+	if (ref) {
+		const call = calls.find(n => n.value.call === ref) ?? calls.find(n => dependencies(String(n.value.call)).includes(ref));
+		if (call) return call;
+	}
+	const path = message.match(/\$[.\w-]+/)?.[0];
+	if (path) return nodes.reverse().find(n => path === n.path || path.startsWith(n.path + "."));
+	const role = message.match(/^([\w-]+):/)?.[1];
+	if (!role) return;
+	const local = nodes.find(n => n.kind === "agent" && n.value.agent === role);
+	return local ?? calls.find(n => {
+		const target = String(n.value.call);
+		return [...new Set([target, ...dependencies(target)])].some(id => {
+			const doc = callDocument(published(catalogue, id));
+			const child = doc && workflowGraph(doc);
+			return child && [...child.nodes.values()].some(step => step.value.agent === role);
+		});
+	});
+}
+
+export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, message: string) {
+	for (const n of graph.nodes.values()) {
+		const v = n.value;
+		let inputs: Fields | undefined;
+		if (n.kind === "call") {
+			const def = published(catalogue, v.call);
+			const problem = def ? callProblem(def, catalogue, doc, n.scope, v) :
+				(v.call === doc.id ? "Recursive call. Choose a different revision." : "Missing " + v.call + ". Publish it here or replace the call.");
+			if (problem) n.problems.push(problem);
+			const child = callDocument(def);
+			if (!child) continue;
+			inputs = record(child.inputs);
+			const meta = catalogue.calls?.[String(v.call)];
+			if (Array.isArray(v.forward)) for (const key of v.forward.map(String)) {
+				if (signalProblem(doc, child, key, meta?.signals)) n.problems.push("Check forwarded signal " + key);
+			}
+			const roster = catalogue.calls?.[String(v.call)]?.reviewers;
+			if (v.roster && (n.scope.event !== "ao.reviewTarget" || JSON.stringify(v.roster) !== JSON.stringify(roster)))
+				n.problems.push("Check reviewer order. Pin the panel again to use its declared order.");
+		}
+		if (n.kind === "if") {
+			const eq = record(v.if).eq;
+			if (Array.isArray(eq)) {
+				const decision = n.available.find(step => step.human && "$" + step.id + ".choice" === eq[0]);
+				if (Array.isArray(decision?.choices) && typeof eq[1] === "string" && !eq[1].startsWith("$") && !decision.choices.includes(eq[1]))
+					n.problems.push("Choose an existing decision outcome.");
+			}
+			if (!n.children[0].nodes.length) n.problems.push("Add a step under Then.");
+		}
+		if (n.kind === "event" && !n.children[0].nodes.length) n.problems.push("Add a response to this trigger.");
+		if (n.kind === "emit") {
+			const type = record(doc.signals)[String(v.emit)];
+			const guarded = catalogue.contracts.find(c => c.kind === "event" && c.barrier && c.result === type);
+			if (!type) n.problems.push("Declare this signal in Workflow settings.");
+			else if (guarded && (guarded.name !== n.scope.event || v.value !== "$event"))
+				n.problems.push("Use the current event inside " + guarded.name + ".");
+		}
+		if (n.kind === "action") {
+			const action = actionOptions(catalogue, n.scope).find(c => c.name === v.action);
+			if (!action) n.problems.push("Choose an action for this trigger.");
+			else if (action.event) {
+				if ([...graph.nodes.values()].some(other => other !== n && other.value.action === v.action))
+					n.problems.push("This event action is already used. Keep only one response with this action.");
+				const trigger = catalogue.contracts.find(c => c.kind === "event" && c.name === action.event);
+				for (const [key, type] of Object.entries(action.inputs ?? {})) {
+					if (trigger?.result === type && record(v.with)[key] !== "$event")
+						n.problems.push("Connect " + key + " to the current event.");
+				}
+			}
+		}
+		if (n.kind === "human") {
+			const names = Array.isArray(v.choices) ? v.choices : [];
+			if (!names.length || names.some(k => !validName(String(k))) || new Set(names).size !== names.length) n.problems.push("Give each choice a distinct name.");
+			if (Array.isArray(v.requireNotes) && v.requireNotes.some(k => !names.includes(k))) n.problems.push("Required notes refer to a missing choice.");
+		}
+		if (n.kind === "repeat" && !(Number.isInteger(v.repeat) && Number(v.repeat) >= 1 && Number(v.repeat) <= 10)) n.problems.push("Use a limit from 1 to 10.");
+		if (n.kind === "end" && isRecord(v.end)) inputs = record(doc.outputs);
+		if (inputs) {
+			const values = record(n.kind === "end" ? v.end : v.with);
+			for (const key of Object.keys(values)) {
+				if (!Object.hasOwn(inputs, key)) n.problems.push("Undeclared field " + key);
+			}
+			const sources = availableSources(n, doc, catalogue);
+			for (const [name, type] of Object.entries(inputs)) {
+				const source = sources.get(String(values[name]));
+				if (!Object.hasOwn(values, name) && !String(type).endsWith("?")) n.problems.push("Missing " + name + " · " + type);
+				if (source && !["Unknown", "Expression"].includes(source.type) && !fits(source, typeName(type), doc))
+					n.problems.push("Check " + name + " · " + source.type + " → " + type);
+			}
+		}
+	}
+	if (message) messageNode(graph, message, catalogue)?.problems.push(message);
+	return graph;
+}

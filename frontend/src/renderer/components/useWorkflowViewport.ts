@@ -75,7 +75,12 @@ export function useWorkflowViewport(views: Viewports, path: string, graph: Graph
 		observer.observe(drawing.current!);
 		return () => observer.disconnect();
 	}, []);
-	useLayoutEffect(restore, [zoom, width]);
+	useLayoutEffect(() => {
+		// Wide parallel lanes collapse into one column as the window narrows.
+		if (width > 0 && width < 610 && position.current.zoom <= 1) position.current.x = 0;
+		restore();
+	}, [width]);
+	useLayoutEffect(restore, [zoom]);
 	useLayoutEffect(() => {
 		const el = viewport.current!;
 		function wheel(e: WheelEvent) {

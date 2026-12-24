@@ -26,7 +26,10 @@ function definition(name, published = false) {
 const examples = ["specification", "research", "panel", "design"].map((name) => definition("testdata/" + name));
 const implementation = definition("implementation", true);
 const replacement = load(source("testdata/replacement"));
+const roster = JSON.parse(examples.find(d => d.ref === "team.review-panel@1").document).steps[0].parallel.map(branch => branch.agent);
 const catalogue = {
+	contracts: [],
+	calls: {},
 	definitions: [
 		{ ...implementation, taskType: "implementation" },
 		{ ...definition("planning", true), taskType: "planning" },
@@ -52,10 +55,9 @@ export function workflowCatalogueFixture(input) {
 	};
 	if (publishing) {
 		if (doc.id === "team.implementation@1") {
-			assert.deepEqual(
-				doc.watch.find((h) => h.id === "review"),
-				replacement,
-			);
+			const handler = structuredClone(replacement);
+			handler.steps.find(step => step.call).roster = roster;
+			assert.deepEqual(doc.watch.find(h => h.id === "review"), handler);
 			assert.equal(doc.inputs.plan, "Artifact");
 		} else if (doc.id === "team.design-first@2") {
 			assert.equal(doc.steps[3].call, "team.implementation@1");
@@ -69,6 +71,10 @@ export function workflowCatalogueFixture(input) {
 	if (publishing || operation === "draft") {
 		catalogue.definitions = catalogue.definitions.filter((d) => d.ref !== saved.ref);
 		catalogue.definitions.push(saved);
+		if (publishing) catalogue.calls[saved.ref] = {
+			signals: Object.keys(doc.signals ?? {}),
+			reviewers: saved.ref === "team.review-panel@1" ? roster : undefined,
+		};
 	}
 	return { definition: saved, width: 0, maxTurns: 0, reactive: !!doc.watch };
 }
@@ -124,15 +130,18 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		await copy();
 		await expect(workflows.getByLabel("Revision")).toHaveValue("team.implementation@1");
 		await workflows.getByText("While running", { exact: true }).click();
+		await workflows.getByLabel("Review workflow").selectOption("team.review-panel@1");
 		await workflows.getByRole("button", { name: "Replace native review with panel" }).click();
-		await expect(workflows.getByText(/ao.reviewTarget/).first()).toBeVisible();
+		await expect(workflows.getByRole("button", { name: "Review Target", exact: true })).toBeVisible();
 		await shot("editor");
 		await publish();
 		await back();
 		await card("team.design-first@1", "Published").click();
 		await workflows.getByRole("button",{name:"Make a copy"}).click();
-		await workflows.locator("summary").filter({hasText:/build · call ao.implementation/}).click();
-		await workflows.getByRole("combobox",{name:"call",exact:true}).fill("team.implementation@1");
+		await workflows.getByRole("button", { name: "Build", exact: true }).click();
+		await workflows.getByLabel("Workflow version").selectOption("team.implementation@1");
+		await workflows.getByRole("button", { name: "Replace with team.implementation@1" }).click();
+		await expect(workflows.getByLabel("Bind plan")).toHaveValue("$design.spec");
 		await publish();
 		assert.equal(catalogue.definitions.length, 8);
 		await back();
