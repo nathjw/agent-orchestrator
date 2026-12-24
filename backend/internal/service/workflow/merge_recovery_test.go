@@ -347,6 +347,17 @@ func TestImplementationUncertainMerge(t *testing.T) {
 			}
 			_, err = h.Replay(h.ctx, h.id)
 			must(t, err)
+			resolved, err := h.InspectRun(h.ctx, h.id.Root, nil)
+			must(t, err)
+			var detail string
+			for _, step := range resolved.Steps {
+				if step.Name == "ao.merge" && step.Revision == input.Revision {
+					detail = step.Detail
+				}
+			}
+			if !strings.Contains(detail, reason) || !strings.Contains(detail, "Merge confirmed on the original head") {
+				t.Fatal("missing merge recovery detail", detail)
+			}
 			if len(p.calls) != 1 || receipts != 1 || completed != 1 || h.view().State.Outcome != "success" {
 				t.Fatal("unsettled", p.calls, receipts, completed, h.view().State.Failures)
 			}

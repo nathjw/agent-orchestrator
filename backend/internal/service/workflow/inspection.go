@@ -321,7 +321,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				}
 				// Never display legacy provider error text. Only the typed
 				// outcome is safe, including after positive reconciliation.
-				if m := receipt.Merge; m != nil {
+				if m := receipt.Merge; m != nil && m.Outcome != flow.MergeAccepted {
 					step.Detail = m.Reason
 					if m.At > 0 {
 						step.Detail += " (" + time.UnixMilli(m.At).UTC().Format(time.RFC3339) + ")"
