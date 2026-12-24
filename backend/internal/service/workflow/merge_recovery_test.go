@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -412,10 +415,140 @@ func TestImplementationMergeFreshProbe(t *testing.T) {
 	}
 	scm.pr.CI = domain.CIPassing
 	h.now = h.now.Add(time.Minute)
+	// Hold dispatch while continuing to collect eligibility, as when
+	// another obligation prevents claiming a guarded command.
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	for tick := range 4 {
+		h.candidates(a, fmt.Sprintf("deferred-%d", tick))
+		h.now = h.now.Add(2 * time.Second)
+	}
+	if scm.reads != 3 || scm.writes != 1 {
+		t.Fatal("repeated successful probe", scm.reads, scm.writes)
+	}
+	h.restart()
+	host = run()
 	for range 3 {
 		advanceLive(h, host)
 	}
 	if scm.reads != 4 || scm.writes != 2 || h.view().State.Outcome != "" {
 		t.Fatal("retry must probe then guard, never settle on submission", scm.reads, scm.writes)
+	}
+}
+
+type mergeTransport struct {
+	puts int
+	fail error
+}
+
+func (m *mergeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPut {
+		panic("unexpected merge request")
+	}
+	m.puts++
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"merged":true,"sha":"merged"}`))}, nil
+}
+
+func TestImplementationMergeTokenFailure(t *testing.T) {
+	for _, transportFailure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("transport=%t", transportFailure), func(t *testing.T) {
+			h, s := previewRoot(t, false)
+			_, err := h.Store.SetTaskAutoMerge(h.ctx, h.id.Root, true, 0)
+			must(t, err)
+			pr := readyPR(h, s, 1, strings.Repeat("a", 40))
+			pr.Repo = "a/b"
+			saveMergePR(h, pr)
+			reader := &mergeSCM{pr: pr}
+			transport := &mergeTransport{}
+			host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
+			bind := func(token string) {
+				provider, err := github.NewProvider(github.ProviderOptions{HTTPClient: &http.Client{Transport: transport}, Token: github.StaticTokenSource(token), SkipTokenPreflight: true})
+				must(t, err)
+				host.Merge.Runtime.Merger = prsvc.NewActionService(prsvc.ActionDeps{Store: h.Store, Reader: reader, Stacker: reader, Merger: provider})
+			}
+			if transportFailure {
+				// The same error after handing off to HTTP cannot establish non-submission.
+				transport.fail = github.ErrAuthFailed
+				bind("test")
+			} else {
+				bind("")
+			}
+			advanceLive(h, host)
+			v := h.view()
+			if transportFailure {
+				if transport.puts != 1 || len(v.Commands) != 1 || v.Commands[0].Status != "inspection" {
+					t.Fatal("lost response", transport.puts, len(v.Commands))
+				}
+			} else {
+				if transport.puts != 0 || reader.reads != 1 || len(v.Commands) != 0 || len(v.State.Replies) != 1 {
+					t.Fatal("unsent merge still in flight", transport.puts, reader.reads, len(v.Commands))
+				}
+				for _, reply := range v.State.Replies {
+					if reply.Merge == nil || reply.Merge.Outcome != flow.MergeUnsent {
+						t.Fatal(reply)
+					}
+				}
+			}
+			transport.fail = nil
+			bind("test")
+			h.now = h.now.Add(time.Minute)
+			for range 3 {
+				advanceLive(h, host)
+			}
+			if transport.puts != 1 {
+				t.Fatal("unexpected PUT count", transport.puts)
+			}
+		})
+	}
+}
+
+func TestImplementationMergeCancellationDuringReceipt(t *testing.T) {
+	h, s := previewRoot(t, false)
+	_, err := h.Store.SetTaskAutoMerge(h.ctx, h.id.Root, true, 0)
+	must(t, err)
+	host := liveHost(h, s, &reactionSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	readyPR(h, s, 1, "A")
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	h.candidates(a, "ready")
+	claim := h.claim("ao.merge")
+	ctx, cancel := context.WithCancel(h.ctx)
+	defer cancel()
+	writing := make(chan struct{})
+	go func() {
+		select {
+		case <-writing:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	adapter := fake{execute: func(c Claim) Result {
+		r := mergeResult(c, ports.ErrSCMNotMergeable)
+		// The confirmation hook runs inside the acquired SQLite transaction,
+		// after the provider returned and before the receipt is written.
+		r.confirm = func(writer context.Context, _ *gen.Queries) (bool, error) {
+			close(writing)
+			<-ctx.Done()
+			if _, bounded := writer.Deadline(); !bounded {
+				return false, errors.New("unbounded receipt commit")
+			}
+			return true, writer.Err()
+		}
+		return r
+	}}
+	must(t, h.perform(ctx, claim, adapter))
+	h.restart()
+	v := h.view()
+	reply := v.State.Replies[claim.Effect.Key]
+	if len(v.Commands) != 0 || reply.Merge == nil || reply.Merge.Outcome != flow.MergeRefused || !reply.Retryable {
+		t.Fatal("refusal lost at shutdown", reply)
 	}
 }

@@ -267,8 +267,8 @@ func (c *Coordinator) perform(ctx context.Context, claim Claim, a Adapter) error
 		}
 		result = a.Execute(ctx, claim)
 	}
-	if result.merge != nil && ctx.Err() != nil {
-		// Cancellation during provider I/O must not discard the outcome.
+	if result.merge != nil {
+		// Shutdown can race with acquiring the task or SQLite writer lock.
 		// Detach only the bounded local receipt commit, never the write.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

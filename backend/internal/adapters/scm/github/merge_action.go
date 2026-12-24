@@ -42,6 +42,9 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 		repoPath(request.PR.Repo.Owner, request.PR.Repo.Name, "pulls", strconv.Itoa(request.PR.Number), "merge"),
 		nil, payload)
 	if err != nil {
+		if resp.notSent {
+			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMMergeNotSubmitted, err)
+		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return ports.SCMMergeResult{}, ports.ErrSCMForbidden

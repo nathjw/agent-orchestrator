@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -119,8 +120,8 @@ func (r SessionRuntime) queueCurrent(ctx context.Context, item domain.WorkQueueI
 	return nil
 }
 
-// ErrMergeNotSubmitted means the final provider admission was never granted.
-var ErrMergeNotSubmitted = errors.New("merge not submitted")
+// ErrMergeNotSubmitted covers both admission vetoes and proven pre-send failures.
+var ErrMergeNotSubmitted = ports.ErrSCMMergeNotSubmitted
 
 // MergeOne is shared by direct and queued workflow claims. The extra guard
 // resolves current workflow ownership and any QA decisions for this exact

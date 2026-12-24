@@ -128,6 +128,9 @@ func NewClient(opts ClientOptions) *Client {
 // means the cached body is being served; the byte slice is unchanged from
 // the previous fresh fetch.
 type RESTResponse struct {
+	// Only set for failures before the HTTP transport takes ownership.
+	// A zero status alone can also mean a lost response.
+	notSent     bool
 	StatusCode  int
 	NotModified bool
 	ETag        string
@@ -199,18 +202,18 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return RESTResponse{}, fmt.Errorf("github scm: encode %s %s body: %w", method, path, err)
+			return RESTResponse{notSent: true}, fmt.Errorf("github scm: encode %s %s body: %w", method, path, err)
 		}
 		rdr = bytes.NewReader(b)
 	}
 
 	u, err := c.restURL(path, q)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: build %s URL: %w", path, err)
+		return RESTResponse{notSent: true}, fmt.Errorf("github scm: build %s URL: %w", path, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
 	if err != nil {
-		return RESTResponse{}, fmt.Errorf("github scm: build %s %s request: %w", method, path, err)
+		return RESTResponse{notSent: true}, fmt.Errorf("github scm: build %s %s request: %w", method, path, err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -222,7 +225,7 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 		req.Header.Set("If-None-Match", prevETag)
 	}
 	if err := c.authorize(ctx, req); err != nil {
-		return RESTResponse{}, err
+		return RESTResponse{notSent: true}, err
 	}
 
 	resp, err := c.http.Do(req)

@@ -97,16 +97,23 @@ func (a *Implementation) guardMergeRetry(ctx context.Context, s flow.RunState, f
 	probe, ok := a.Merge.Runtime.Merger.(interface {
 		CheckWorkflowMerge(context.Context, domain.PullRequest, string) error
 	})
-	next := s.Facts[key].Check.MergeProbeAfter
-	now := a.Coordinator.now()
-	if !ok || now < next {
+	if !ok {
 		block(waiting)
-		f.Check.MergeProbeAfter = next
+		return nil
+	}
+	// Another obligation may defer dispatch even after a successful read.
+	// Reuse it only for the same check. MergeOne still repeats preflight.
+	previous := s.Facts[key].Check
+	if a.Coordinator.now() < previous.MergeProbeAfter {
+		f.Check.MergeProbeAfter = previous.MergeProbeAfter
+		if f.Check != previous {
+			block(waiting)
+		}
 		return nil
 	}
 	if err := probe.CheckWorkflowMerge(ctx, pr, f.Check.BaseSHA); err != nil {
 		block(waiting)
-		f.Check.MergeProbeAfter = a.Coordinator.now() + time.Minute.Milliseconds()
 	}
+	f.Check.MergeProbeAfter = a.Coordinator.now() + time.Minute.Milliseconds()
 	return nil
 }
