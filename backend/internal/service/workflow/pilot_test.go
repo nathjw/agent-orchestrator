@@ -276,6 +276,7 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	require.Empty(t, inspection.PullRequests[0].Checks)
 	require.NotEqual(t, inspection.Reviews[0].Batch, inspection.Reviews[1].Batch)
 	for _, r := range inspection.Reviews {
+		require.Equal(t, "boundary check", r.Body)
 		if r.Head == "A" {
 			require.Equal(t, "superseded", r.Comparison)
 			require.Equal(t, string(domain.VerdictChangesRequested), r.Verdict)

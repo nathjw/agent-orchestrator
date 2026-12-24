@@ -1,7 +1,9 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { chatFixtureLongHistory } from "../../lib/chat-fixture";
+import { useAgentTurn } from "../../lib/task-agent-selection";
+import { sessionUiKey } from "../../lib/hosts";
 import { renderChat } from "../../test/render-chat";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { ChatCostProvider, type TurnCost } from "./ChatCosts";
@@ -123,4 +125,15 @@ it("does no cost IO for other harnesses and handles failed cost reads", async ()
 	view.rerender(provider("claude-code"));
 	await waitFor(() => expect(get).toHaveBeenCalledOnce());
 	expect(view.container.querySelector(".chat-cost")).toBeNull();
+});
+
+it("reveals the assigned workflow turn only on the selected host", async () => {
+	load();
+	const { result } = renderHook(() => useAgentTurn(sessionUiKey(snapshot.sessionId, "worker-host")));
+	const view = renderChat(<ChatWorkspace snapshot={snapshot} remoteHostId="other-host" />);
+	act(() => result.current[1](first.id));
+	expect(result.current[0]).toBe(first.id);
+	view.rerender(<ChatWorkspace snapshot={snapshot} remoteHostId="worker-host" />);
+	await screen.findByRole("button", { name: "Reported increase +$0.50" });
+	await waitFor(() => expect(result.current[0]).toBeUndefined());
 });

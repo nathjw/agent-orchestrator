@@ -14831,6 +14831,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Read earlier journal entries before this revision, without controls.
+        in: query
+        name: beforeRevision
+        schema:
+          description: Read earlier journal entries before this revision, without
+            controls.
+          format: int64
+          type: integer
       - description: Omit static topology if this exact snapshot is still available.
         in: query
         name: knownSnapshot
@@ -14844,6 +14852,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkflowInspection'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "403":
           content:
             application/json:
@@ -14856,7 +14870,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: Inspect pinned workflow and recorded run evidence
+      summary: Inspect pinned workflow and recorded run evidence or read an earlier
+        page
       tags:
       - sessions
     post:
@@ -31602,6 +31617,9 @@ components:
           items:
             type: string
           type: array
+        olderBefore:
+          format: int64
+          type: integer
         outcome:
           type: string
         problems:
@@ -31832,6 +31850,8 @@ components:
           type: string
         batch:
           type: string
+        body:
+          type: string
         comparison:
           enum:
           - matching
@@ -31842,6 +31862,9 @@ components:
           format: int64
           type: integer
         delivered:
+          format: int64
+          type: integer
+        expectedReports:
           format: int64
           type: integer
         harness:
@@ -31857,6 +31880,8 @@ components:
         publication:
           type: string
         reviewId:
+          type: string
+        settingId:
           type: string
         status:
           type: string
@@ -32252,6 +32277,10 @@ components:
           type: string
         path:
           type: string
+        plan:
+          $ref: '#/components/schemas/WorkflowDocumentVersion'
+        planApproved:
+          type: boolean
         previous:
           $ref: '#/components/schemas/WorkflowDocumentVersion'
         receipt:

@@ -34,6 +34,8 @@ type StepView struct {
 	MergeOutcome   string        `json:"mergeOutcome,omitempty"`
 	Control        string        `json:"control,omitempty" enum:"decide,recheck"`
 
+	Plan          *DocumentVersion `json:"plan,omitempty"`
+	PlanApproved  bool             `json:"planApproved,omitempty"`
 	Location      flow.Location    `json:"location,omitempty"`
 	Candidate     *DocumentVersion `json:"candidate,omitempty"`
 	Previous      *DocumentVersion `json:"previous,omitempty"`
@@ -57,6 +59,7 @@ type StepView struct {
 	Target        string           `json:"target,omitempty"`
 }
 type Inspection struct {
+	OlderBefore    int64            `json:"olderBefore,omitempty"`
 	Watches        []RunWatch       `json:"watches,omitempty"`
 	Snapshot       string           `json:"snapshot"`
 	Topology       *flow.Topology   `json:"topology,omitempty"`
@@ -146,6 +149,19 @@ func (c *Coordinator) selection(ctx context.Context, root domain.SessionID) []st
 }
 
 func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in *GateInput) (Inspection, error) {
+	return c.inspect(ctx, root, in, 0)
+}
+
+// InspectHistory uses the same ownership, epoch and evidence checks as Run.
+// A history page is never a source of actionable gate identities.
+func (c *Coordinator) InspectHistory(ctx context.Context, root domain.SessionID, before int64) (Inspection, error) {
+	if before < 1 {
+		return Inspection{}, ErrStale
+	}
+	return c.inspect(ctx, root, nil, before)
+}
+
+func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *GateInput, before int64) (Inspection, error) {
 	var out Inspection
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return out, ErrStale
@@ -230,7 +246,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 		out.Epoch, out.CurrentEpoch = row.Epoch, row.Epoch == task.Epoch
 		out.Item, out.Cycle, out.Contract = row.Item, row.Cycle, row.Contract
 
-		if err := out.history(ctx, q, graph, state); err != nil {
+		if err := out.history(ctx, q, graph, state, before); err != nil {
 			return err
 		}
 		if latest.Problem != "" {
@@ -242,11 +258,31 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			out.Blockers = append(out.Blockers, path+" "+problem)
 		}
 		slices.Sort(out.Blockers)
-		cmds, err := q.WorkflowInspectionCommands(ctx, gen.WorkflowInspectionCommandsParams{Run: id.ID, WindowSize: historyWindow + 1})
+		var cmds []gen.WorkflowCommand
+		if before > 0 {
+			if len(out.Events) == 0 {
+				return nil
+			}
+			cmds, err = q.WorkflowPageCommands(ctx, gen.WorkflowPageCommandsParams{Run: id.ID, FirstRevision: out.Events[0].Revision, BeforeRevision: before})
+		} else {
+			cmds, err = q.WorkflowInspectionCommands(ctx, gen.WorkflowInspectionCommandsParams{Run: id.ID, WindowSize: historyWindow + 1})
+			// A fan-out can fill the command window sooner than the journal.
+			// Include the full boundary revision when paging backwards.
+			n := len(cmds)
+			historical := func(c gen.WorkflowCommand) bool { return c.Status == "settled" || c.Status == "retired" }
+			cmds = recentRows(&out, cmds, historical)
+			if len(cmds) < n {
+				for _, cmd := range cmds {
+					if historical(cmd) {
+						out.OlderBefore = max(out.OlderBefore, cmd.Revision+1)
+						break
+					}
+				}
+			}
+		}
 		if err != nil {
 			return err
 		}
-		cmds = recentRows(&out, cmds, func(c gen.WorkflowCommand) bool { return c.Status == "settled" || c.Status == "retired" })
 		agents, err := inspectionAgents(ctx, q, row.Root, cmds)
 		if err != nil {
 			return err
@@ -326,6 +362,21 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					}
 				}
 			}
+			if pin, ok := e.Inputs["plan"].(flow.Ref); e.Name == "task.lead" && ok && pin.Kind == "Artifact" {
+				if content, readErr := readPin(ctx, q, id.ID, pin.ID); readErr == nil {
+					step.Plan = &DocumentVersion{pin.ID, string(content)}
+					decisions, err := q.WorkflowInspectionDecisions(ctx, gen.WorkflowInspectionDecisionsParams{RunID: id.ID, Revision: cmd.Revision})
+					if err != nil {
+						return err
+					}
+					step.PlanApproved, err = matchingApproval(decisions, state, pin)
+					if err != nil {
+						return err
+					}
+				} else {
+					out.Blockers = append(out.Blockers, readErr.Error())
+				}
+			}
 			if e.Kind == "human" && e.Prompt != "" {
 				step.Name = e.Prompt
 			}
@@ -384,7 +435,12 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 					if ref, ok := v.(flow.Ref); ok && ref.Kind == "Artifact" {
 						content, err := readPin(ctx, q, id.ID, ref.ID)
 						if err != nil {
-							return err
+							step.Status = "missing evidence"
+							step.Control, step.Key, step.Evidence = "", "", ""
+							step.Choices, step.RequireNotes = nil, nil
+							out.Blockers = append(out.Blockers, err.Error())
+							delete(evidence, k)
+							continue
 						}
 						evidence[k] = map[string]string{"version": ref.ID, "content": string(content)}
 					}
@@ -446,6 +502,10 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 				}
 			}
 			step.review(e, state)
+			if before > 0 {
+				step.Control, step.Key, step.Evidence = "", "", ""
+				step.Choices, step.RequireNotes = nil, nil
+			}
 			out.Steps = append(out.Steps, step)
 		}
 		out.currentWaits(graph, state, waits)
@@ -458,6 +518,9 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 		}
 		if err := out.reviewEvidence(ctx, q, root, state, prs); err != nil {
 			return err
+		}
+		if before > 0 {
+			return nil
 		}
 		return out.signals(ctx, q, graph, state)
 	})

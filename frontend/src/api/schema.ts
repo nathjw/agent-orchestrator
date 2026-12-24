@@ -4812,7 +4812,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Inspect pinned workflow and recorded run evidence */
+        /** Inspect pinned workflow and recorded run evidence or read an earlier page */
         get: operations["getWorkflowRun"];
         put?: never;
         /** Decide a pinned workflow gate or request a receipt recheck */
@@ -11062,6 +11062,8 @@ export interface components {
             item?: string;
             lifecycle: string;
             milestones?: string[];
+            /** Format: int64 */
+            olderBefore?: number;
             outcome?: string;
             problems?: components["schemas"]["WorkflowRunProblem"][];
             pullRequests?: components["schemas"]["WorkflowRunPR"][];
@@ -11145,12 +11147,15 @@ export interface components {
         WorkflowRecordedReview: {
             base?: string;
             batch: string;
+            body?: string;
             /** @enum {string} */
             comparison: "matching" | "superseded" | "unknown";
             /** Format: int64 */
             created: number;
             /** Format: int64 */
             delivered?: number;
+            /** Format: int64 */
+            expectedReports?: number;
             harness?: string;
             head: string;
             id: string;
@@ -11158,6 +11163,7 @@ export interface components {
             pr: string;
             publication?: string;
             reviewId?: string;
+            settingId?: string;
             status: string;
             verdict?: string;
         };
@@ -11314,6 +11320,8 @@ export interface components {
             name: string;
             occurrence?: string;
             path: string;
+            plan?: components["schemas"]["WorkflowDocumentVersion"];
+            planApproved?: boolean;
             previous?: components["schemas"]["WorkflowDocumentVersion"];
             /** @enum {string} */
             receipt?: "accepted" | "failed" | "unknown" | "checking" | "unapplied";
@@ -29860,6 +29868,8 @@ export interface operations {
     getWorkflowRun: {
         parameters: {
             query?: {
+                /** @description Read earlier journal entries before this revision, without controls. */
+                beforeRevision?: number;
                 /** @description Omit static topology if this exact snapshot is still available. */
                 knownSnapshot?: string;
             };
@@ -29879,6 +29889,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowInspection"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Forbidden */

@@ -127,6 +127,7 @@ import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useUiStore } from "../../stores/ui-store";
+import { useAgentTurn } from "../../lib/task-agent-selection";
 import { sessionUiKey } from "../../lib/hosts";
 import type { TerminalTarget } from "../../types/terminal";
 import {
@@ -4640,11 +4641,23 @@ export function Timeline({
 	const virtualRows = virtualizer.getVirtualItems();
 	const virtualHeight = virtualizer.getTotalSize();
 	const costNavigation = useContext(ChatCosts);
+	const [agentTurn, clearAgentTurn] = useAgentTurn(sessionUiKey(sourceSnapshot.sessionId, useContext(ChatHostId)));
+	const turnPage = useRef<string | undefined>(undefined);
+	const targetTurn = sideChat ? undefined : agentTurn;
+	const jumpTarget = targetTurn ?? costNavigation?.target;
 	useEffect(() => {
-		if (!costNavigation?.target) return;
-		const index = groups.findIndex(group => group.turnId === costNavigation.target);
+		if (!jumpTarget) return;
+		const finish = () => targetTurn ? clearAgentTurn(undefined) : costNavigation?.jump(undefined);
+		const index = groups.findIndex(group => group.turnId === jumpTarget);
 		if (index < 0) {
-			costNavigation.jump(undefined);
+			if (targetTurn && loadingOlder) return;
+			const page = targetTurn + ":" + groups.length;
+			if (targetTurn && hasOlder && onLoadOlder && turnPage.current !== page) {
+				turnPage.current = page;
+				onLoadOlder();
+				return;
+			}
+			finish();
 			return;
 		}
 		releaseFollow();
@@ -4665,10 +4678,10 @@ export function Timeline({
 				markWritten(node.scrollTop);
 				row.querySelector<HTMLElement>(".chat-worked-trigger, .chat-cost")?.focus({ preventScroll: true });
 			}
-			costNavigation.jump(undefined);
+			finish();
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [costNavigation, groups, virtualRows, virtualized, virtualizer, releaseFollow, activityDisclosureOverrides, markWritten]);
+	}, [jumpTarget, targetTurn, clearAgentTurn, loadingOlder, hasOlder, onLoadOlder, costNavigation, groups, virtualRows, virtualized, virtualizer, releaseFollow, activityDisclosureOverrides, markWritten]);
 	useEffect(() => {
 		if (!findTarget) return;
 		if (!find.open || !find.engaged || !find.active || occurrenceKey(find.active) !== occurrenceKey(findTarget)) {

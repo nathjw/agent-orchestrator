@@ -33,6 +33,7 @@ export function useWorkflowRun(id: string, hostId?: string) {
 	const query = useQuery({
 		queryKey,
 		retry: false,
+		staleTime: 0,
 		enabled: connected,
 		refetchInterval: connected ? 5000 : false,
 		queryFn: async ({ signal }) => {
@@ -51,4 +52,56 @@ export function useWorkflowRun(id: string, hostId?: string) {
 		},
 	});
 	return { query, connected };
+}
+
+// Retain the window being read when a poll advances the journal. Only
+// the live response supplies pending work, permissions and current targets.
+export type HistoryPage = { before: number; data: Run };
+export function withHistory(live: Run, pages: HistoryPage[], reading?: Run) {
+	const pinned = reading && reading !== live && live.truncated ? reading : undefined;
+	if (!pages.length && !pinned) return { run: live };
+	// A page reports the current run revision, even when its journal stops
+	// much earlier. Its request cursor is the exclusive upper bound.
+	const windows = [...pages];
+	if (pinned) windows.push({ before: pinned.revision + 1, data: pinned });
+	windows.sort((a, b) => b.before - a.before);
+	let oldest = live.olderBefore ?? 0;
+	let gapBefore: number | undefined;
+	for (const { before, data } of windows) {
+		if (before < oldest) gapBefore ??= oldest;
+		oldest = Math.min(oldest, data.olderBefore ?? 0);
+	}
+	const sources = windows.reverse().map(page => page.data);
+	sources.push(live);
+	const steps = new Map<string, Run["steps"][number]>();
+	const events = new Map<number, NonNullable<Run["events"]>[number]>();
+	const groups = new Map<string, NonNullable<Run["groups"]>[number]>();
+	const reviews = new Map<string, NonNullable<Run["reviews"]>[number]>();
+	for (const source of sources) {
+		for (const s of source.steps) {
+			const key = s.effectKey ?? JSON.stringify([s.path, s.attempt, s.revision]);
+			if (source !== live && !["settled", "retired", "superseded", "delivered", "cancelled"].includes(s.status)) continue;
+			steps.set(key, s);
+		}
+		for (const event of source.events ?? []) events.set(event.revision, event);
+		for (const group of source.groups ?? []) groups.set(group.id, group);
+		for (const review of source.reviews ?? []) {
+			// A historical match never establishes currency after a head change.
+			if (source !== live && review.comparison === "matching") {
+				const pr = live.pullRequests?.find(p => p.url === review.pr);
+				const changed = (pr?.head && review.head && pr.head !== review.head) ||
+					(pr?.base && review.base && pr.base !== review.base);
+				reviews.set(review.id, { ...review, comparison: changed ? "superseded" : "unknown" });
+			} else reviews.set(review.id, review);
+		}
+	}
+	const byRevision = (a: { revision: number }, b: { revision: number }) => a.revision - b.revision;
+	// Live inspection always includes open commands. A newly settled command
+	// keeps its request revision and may immediately fall outside that window.
+	// Refresh its original page once, even if the journal itself has no gaps.
+	const refreshBefore = windows.find(({ data }) => data.revision < live.revision && data.steps.some(s =>
+		s.effectKey && !steps.has(s.effectKey) && s.revision >= (data.olderBefore ?? 0)))?.before;
+	const run: Run = { ...live, events: [...events.values()].sort(byRevision), steps: [...steps.values()].sort(byRevision),
+		groups: [...groups.values()], reviews: [...reviews.values()], olderBefore: oldest || undefined };
+	return { run, gapBefore, refreshBefore };
 }
