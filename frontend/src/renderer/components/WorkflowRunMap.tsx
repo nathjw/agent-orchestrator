@@ -85,11 +85,12 @@ function Trails({ view, selected, choose }: Props) {
 			<div>{trail.map(({ card, title, detail, head, revision }, i) => {
 				if (compact && i > 0 && i < trail.length - 3 && selected !== card) return null;
 				const prior = trail[i - 1];
+				const revisionLabel = head && !/^[a-f0-9]{16,}$/i.test(head) ? " · " + head.slice(0, 8) : "";
 				const changed = prior?.head && head && prior.head !== head && prior.revision < revision;
 				return <button type="button" key={card.id} className="wr-node" data-tone={card.tone}
 					aria-pressed={selected === card} onClick={() => choose(card)}>
 					<Symbol card={card} /><span>
-						<small>{changed ? "Different revision" : "Revision"} · {head.slice(0, 8) || "Unknown"}</small>
+						<small>{changed ? "Different revision" : head ? "Recorded revision" : "Revision unknown"}{revisionLabel}</small>
 						<strong>{title}</strong>
 						<small>{detail}{card.review?.publication && !card.group && " · Published"}</small>
 					</span>
@@ -132,7 +133,7 @@ function Handlers({ view, selected, choose, manual, watches, active }: Navigatio
 			{(all ? rows : visible).map(({ watch, last, trigger, responses }) => {
 				let state: Status = last ?? watch;
 				if (last?.step?.name === "ao.sendFeedback" && confirmed(last.step)) state = { tone: "done", text: "Sent to lead" };
-				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note === "Disabled" ? "Disabled" : "Condition unmet" };
+				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note ?? "Condition unmet" };
 				return <button type="button" className="wr-node" key={watch.id} data-tone={state.tone}
 					aria-pressed={selected === watch || (selected?.node === watch.node && selected?.kind === "event")} data-context={active === watch}
 					onClick={() => choose(trigger ?? watch, last)}>
@@ -290,7 +291,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		return <section className="wr-level" key={parent?.id ?? "root"}>
 			{parent && <header><button type="button" className="wr-link" onClick={() => choose(parent)}>
 				<Symbol card={parent} />{parent.title}
-			</button>{parent.kind === "parallel" && panel?.split.review && <span>{targetName(panel.split.review.pr, panel.split.review.head)} · All reports required</span>}
+			</button>{parent.kind === "parallel" && panel?.split.review && <span>{targetName(panel.split.review.pr)} · All reports required</span>}
 			{parent.kind === "repeat" && <div className="wr-meta">{iterations(parent)}</div>}</header>}
 			{parent?.kind === "parallel" ? split(parent) : [...lanes].map(([arm, lane]) =>
 				<div key={arm}>{(arm === "then" || arm === "else") && <strong>{label(arm)}</strong>}{sequence(lane)}</div>)}
@@ -320,6 +321,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		<header><strong><Route /> Main flow</strong>
 			{path.slice(0, -1).map(c => <button key={c.id} type="button" className="wr-link" onClick={() => choose(c)}>{c.title}</button>)}
 		</header>
+		{focus && !path.length && !onTrail && button(focus)}
 		{level()}
 		{parallel && level(parallel)}
 		{view.trails.size > 0 && <Trails {...props} />}
@@ -329,7 +331,6 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 			<strong>Parent context unavailable</strong>
 			{map.detached.map(c => button(latest(c)))}
 		</section>}
-		{focus && !path.length && !onTrail && button(focus)}
 	</section>;
 });
 
@@ -351,7 +352,7 @@ export function Definition({ view, selected, choose }: Props) {
 			</li>;
 		});
 	}
-	return <details className="wr-tree" onToggle={event => setOpen(event.currentTarget.open)}><summary><Activity /> Pinned workflow · {view.definitions.size} steps</summary>
+	return <details className="wr-tree" onToggle={event => setOpen(event.currentTarget.open)}><summary><Activity /> Workflow used for this run · {view.definitions.size} steps</summary>
 		<p>Possible steps depend on the workflow. Some run only when an event occurs.</p>
 		{open && <ol>{branch("")}</ol>}
 	</details>;

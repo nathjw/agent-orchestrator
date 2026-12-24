@@ -202,7 +202,7 @@ it("sends only a recheck bound to the inspection and never replays an effect", a
 		</QueryClientProvider>,
 	);
 	const user = userEvent.setup();
-	await user.click(await screen.findByRole("button", { name: "Recheck receipt" }));
+	await user.click(await screen.findByRole("button", { name: "Check original merge" }));
 	expect(host.POST.mock.calls[0][1].body).toEqual({
 		operation: "recheck",
 		run: "prior",
@@ -235,7 +235,7 @@ it("compares pinned documents and isolates feedback across hosts and evidence", 
 		</QueryClientProvider>
 	);
 	const view = render(page("one"));
-	await screen.findByText("Pinned candidate · B");
+	await screen.findByText("Draft for this decision · B");
 	expect(screen.getByText("− Old")).toBeVisible();
 	expect(screen.getByText("+ New")).toBeVisible();
 	await userEvent.setup().type(screen.getByLabelText("Decision notes"), "private");
@@ -420,7 +420,7 @@ function reader(data: unknown) {
 it("keeps one host observer, chat position, keyboard focus and the chosen pass across expansion and new evidence", async () => {
 	const first = panelRun("first");
 	const { user, update } = reader(first);
-	await screen.findByRole("heading", { name: "Security is reviewing the pull request" });
+	await screen.findByRole("heading", { name: "Security is reviewing PR #42" });
 	const chat = screen.getByLabelText("Chat draft");
 	await user.type(chat, "unsubmitted");
 	chat.scrollTop = 83;
@@ -463,7 +463,7 @@ it("keeps a decision and notes mounted across expansion, disconnection, reconcil
 		choices: ["reject"], key: "gate", evidence: "gate-proof" };
 	const run = { ...implementationRun, steps: [step] };
 	const { user, rerender, update } = reader(run);
-	await screen.findByText("Waiting for your decision");
+	await screen.findByText("Your decision needed");
 	const notes = screen.getByLabelText("Decision notes");
 	await user.type(notes, "Wrong target");
 	await user.click(screen.getByRole("button", { name: "Open Run" }));
@@ -471,7 +471,7 @@ it("keeps a decision and notes mounted across expansion, disconnection, reconcil
 	try {
 		host.connected = false;
 		rerender();
-		expect(screen.getByText(/last known state/)).toBeVisible();
+		expect(screen.getByText(/Last known state/)).toBeVisible();
 		expect(reject).toBeDisabled();
 		expect(notes).toHaveValue("Wrong target");
 	} finally {
@@ -485,14 +485,14 @@ it("keeps a decision and notes mounted across expansion, disconnection, reconcil
 	expect(notes).toHaveValue("Wrong target");
 	await update({ ...run, steps: [{ ...step, status: "stale", control: undefined }] });
 	await waitFor(() => expect(screen.queryByRole("button", { name: "reject" })).toBeNull());
-	expect(screen.getByText("Run blocked")).toBeVisible();
+	expect(screen.getByText("This draft has changed")).toBeVisible();
 });
 
 it("distinguishes publication from feedback, concurrent checks, delivery and confirmed settlement", async () => {
 	const run = panelRun("first", true);
 	const publish = { ...run.steps[3], effectKey: "publish", name: "ao.submitReview", location: {}, status: "pending", received: false };
 	const { user, update } = reader({ ...run, steps: [...run.steps, publish] });
-	await screen.findByText("1 required change in review");
+	await screen.findByText("1 required change in review on PR #42");
 	const details = screen.getByRole("region", { name: "Step details" });
 	expect(details).not.toHaveTextContent(/Received|Receipt/);
 	expect(details).toHaveTextContent("Pinned target · org/repo#42 · Revision aaaaaaaa");
@@ -500,11 +500,13 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	expect(screen.queryByText("Feedback sent to the lead")).toBeNull();
 	const feedback = { ...publish, effectKey: "feedback", name: "ao.sendFeedback", reviewPass: undefined, report: undefined, received: true, status: "settled" };
 	await update({ ...run, steps: [...run.steps, { ...publish, received: true }, feedback] });
-	expect(await screen.findByRole("heading", { name: "Feedback sent to the lead" })).toBeVisible();
-	expect(screen.getByText("1 required change in the published review.")).toBeVisible();
+	expect(await screen.findByRole("heading", { name: "The lead received review feedback" })).toBeVisible();
+	expect(screen.getByText("Feedback was delivered for PR #42.")).toBeVisible();
+	expect(document.querySelector(".wr-headline [data-tone]")).toHaveAttribute("data-tone", "active");
 	const prs = [run.pullRequests[0], { url: url + "1", number: 421, state: "open", ci: "failing" }];
 	await update({ ...run, pullRequests: prs, milestones: ["ready"] });
-	expect(await screen.findByText("Waiting for final settlement")).toBeVisible();
+	expect(await screen.findByText("Checks failed on PR #421")).toBeVisible();
+	expect(screen.getByText("Readiness recorded")).toBeVisible();
 	expect(screen.getByRole("link", { name: /PR #421/ })).toBeVisible();
 	expect(screen.queryByText("Merged")).toBeNull();
 	await update({ ...run, active: false, outcome: "success", pullRequests: [{ ...prs[0], state: "merged", ci: "passing" }] });
@@ -549,7 +551,7 @@ it("keeps a keyless publication settlement in the earlier pass of a shared handl
 });
 
 it("matches native review by batch and target, keeps unknowns distinct and handles stopped and no-PR history", async () => {
-	const run = { ...implementationRun, pullRequests: [{ url, number: 42, head: "b".repeat(40) }],
+	const run = { ...implementationRun, pullRequests: [{ url, number: 42, head: subjects[0].head }],
 		steps: [{ ...implementationRun.steps[0], status: "settled", received: true,
 		name: "ao.requestNativeReview", reviewBatch: "batch", subjects }],
 		reviews: [{ batch: "batch", id: "native", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }] };
@@ -602,7 +604,7 @@ it.each(["subjects", "target"])("distinguishes same-number pinned PRs and revisi
 	const pins = source === "subjects" ? { subjects: [{ pr: a, head: headA }, { pr: a, base: "base" }, { pr: b, head: headB }] } :
 		{ target: a + " " + headA + ", " + b + " " + headB };
 	const { user } = reader({ ...implementationRun, steps: [{ ...decision, ...pins }],
-		pullRequests: [{ url: a, number: 1, head: "changed" }, { url: b, number: 1, head: "new" }] });
+		pullRequests: [{ url: a, number: 1, head: headA }, { url: b, number: 1, head: headB }] });
 	const section = (await screen.findByRole("button", { name: "approve" })).closest("section")!;
 	for (const [repo, head] of [["org/a#1", headA], ["org/b#1", headB]]) {
 		const summary = within(section).getByText(new RegExp(repo), { selector: "summary" });
@@ -697,15 +699,21 @@ it("distinguishes offered, withdrawn and consumed readiness while retaining old 
 	const run = { ...implementationRun, steps: [], milestones: ["ready"], pullRequests: [{ url, number: 42, ci: "failing" }] };
 	const signal = { key: "offer", name: "ready", offered: true, consumed: false, revision: 3 };
 	const { update } = reader({ ...run, signals: [signal] });
-	await screen.findByRole("heading", { name: "Waiting for final settlement" });
+	await screen.findByRole("heading", { name: "Checks failed on PR #42" });
+	expect(screen.getByText("Readiness offered to queue")).toBeVisible();
+	expect(screen.queryByText(/Queued work can continue/)).toBeNull();
 	await update({ ...run, signals: [{ ...signal, offered: false }] });
-	await screen.findByRole("heading", { name: "Checks failed" });
+	await waitFor(() => expect(screen.queryByText("Readiness offered to queue")).toBeNull());
+	expect(screen.queryByText("Readiness recorded")).toBeNull();
+	await screen.findByRole("heading", { name: "Checks failed on PR #42" });
 	await update({ ...run, signals: [{ ...signal, offered: false, consumed: true }] });
 	await screen.findByText("Readiness delivered to queue");
-	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
+	expect(screen.getByText(/Queued work can continue/)).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Checks failed on PR #42" })).toBeVisible();
 	await update(run);
 	await waitFor(() => expect(screen.queryByText("Readiness delivered to queue")).toBeNull());
-	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
+	expect(screen.getByText("Readiness recorded")).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Checks failed on PR #42" })).toBeVisible();
 });
 
 it("compares the two pinned passes of one PR, independently of arrival order, feedback and other PRs", async () => {
@@ -909,18 +917,18 @@ it("retains the identical receipt lookup across remount after an unknown reply, 
 	const first = page();
 	await user.click(await screen.findByText("Original request"));
 	expect(screen.getByText("Merge head A")).toBeVisible();
-	await user.click(screen.getByRole("button", { name: "Recheck receipt" }));
+	await user.click(screen.getByRole("button", { name: "Check original merge" }));
 	await screen.findByRole("alert");
 	first.unmount();
 	page();
-	await waitFor(() => expect(screen.getByRole("button", { name: "Recheck receipt" })).toBeEnabled());
-	await user.click(screen.getByRole("button", { name: "Recheck receipt" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Check original merge" })).toBeEnabled());
+	await user.click(screen.getByRole("button", { name: "Check original merge" }));
 	await screen.findByRole("alert");
 	expect(host.POST.mock.calls[1][1].body).toEqual(host.POST.mock.calls[0][1].body);
 	host.GET.mockResolvedValue({ data: { ...data, steps: [{ ...step, evidence: "changed" }] } });
 	await act(async () => { await client.invalidateQueries({ queryKey: ["workflow-run"] }); });
 	await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-	await user.click(screen.getByRole("button", { name: "Recheck receipt" }));
+	await user.click(screen.getByRole("button", { name: "Check original merge" }));
 	expect(host.POST).toHaveBeenCalledTimes(3);
 	const lookup = host.POST.mock.calls[2][1].body;
 	expect(lookup).toMatchObject({ operation: "recheck", evidence: "changed" });
@@ -946,10 +954,12 @@ it("keeps a selected report and expanded location across a rolling inspection wi
 	await user.click(await screen.findByRole("button", { name: /Security.*1 required/ }));
 	await user.click(screen.getByText("Location"));
 	const next = panelRun("next");
+	next.reviews[0].head = "new";
+	next.steps = next.steps.map(s => ({ ...s, subjects: [{ ...subjects[0], head: "new" }] }));
 	await update({ ...next, truncated: true, olderBefore: 200, revision: 327,
 		events: [{ revision: 327 }], pullRequests: [{ ...next.pullRequests[0], head: "new" }] });
 	const details = screen.getByRole("region", { name: "Step details" });
-	await waitFor(() => expect(details).toHaveTextContent("Earlier revision"));
+	await waitFor(() => expect(details).toHaveTextContent("Review refers to an earlier version"));
 	expect(details).toHaveTextContent("Earlier finding");
 	expect(within(details).getByText("Location").parentElement).toHaveAttribute("open");
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
@@ -1139,10 +1149,10 @@ it.skipIf(!inspections)("renders engine inspections from concurrent reports thro
 	const { user, update } = reader(read("reviewing"));
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	const run = screen.getByRole("region", { name: "Workflow run" });
-	expect(run).toHaveTextContent("Security is reviewing the pull request");
+	expect(run).toHaveTextContent("Security is reviewing PR #1");
 	expect(run).toHaveTextContent("3 of 4 done");
 	await update(read("joined"));
-	expect(await screen.findByText("1 required change in review")).toBeVisible();
+	expect(await screen.findByText("1 required change in review on PR #1")).toBeVisible();
 	expect(run).toHaveTextContent("Publication is pending");
 	expect(run).not.toHaveTextContent("Feedback sent to the lead");
 
@@ -1161,13 +1171,14 @@ it.skipIf(!inspections)("renders engine inspections from concurrent reports thro
 	expect(screen.getByText("Merge milestone delivered to queue")).toBeVisible();
 
 	await update(read("manual"));
+	await screen.findByRole("heading", { name: "PR #1 is ready for you to merge" });
 	await screen.findByText(/Queued work can continue/);
 	expect(screen.queryByText("Merged")).toBeNull();
 	await update(read("receipt"));
-	expect(await screen.findByRole("button", { name: "Recheck receipt" })).toBeEnabled();
+	expect(await screen.findByRole("button", { name: "Check original request" })).toBeEnabled();
 	await update(read("stopped"));
 	await screen.findByRole("heading", { name: "Run stopped" });
-	expect(screen.queryByRole("button", { name: "Recheck receipt" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Check original request" })).toBeNull();
 	await update(read("archive"));
 	await screen.findByRole("heading", { name: "Run complete" });
 	await update(read("missing"));
@@ -1277,7 +1288,7 @@ it.skipIf(!inspections)("follows engine inspections from native publication thro
 	expect(details).toHaveTextContent("Feedback delivered to the lead");
 	expect(map).toHaveTextContent("On Review feedback");
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
-	expect(details).toHaveTextContent("Task completion");
+	expect(details).toHaveTextContent("Checks · In progress");
 	await update(read("local"));
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	expect(screen.getByLabelText("Run overview")).not.toHaveTextContent(/Recorded on|Brief delivered/);
@@ -1415,11 +1426,15 @@ it.skipIf(!inspections)("retains the selected CI observation when engine inspect
 	host.POST.mockClear();
 	const { user, update } = reader(inspection("two-prs"));
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	expect(screen.getByRole("heading", { name: "Checks failed on PR #1" })).toBeVisible();
+	expect(screen.getByRole("link", { name: "unit" })).toHaveAttribute("href", "https://github.com/org/r/pull/1/checks");
 	const trail = within(screen.getByLabelText("Recorded on org/r#1"));
 	await user.click(trail.getByRole("button", { name: /Check failure/ }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("org/r#1 · same");
 	await update(inspection("two-dispatched"));
 	await trail.findByRole("button", { name: /Send CI failure.*Queued/ });
+	expect(screen.getByText("With the lead").closest(".wr-pr")).toHaveTextContent("PR #2");
+	expect(screen.getByRole("heading", { name: "Checks failed on PR #1" })).toBeVisible();
 	expect(screen.queryByText(/outside the latest history window/)).toBeNull();
 	expect(trail.getByRole("button", { name: /Check failure/ })).toHaveAttribute("aria-pressed", "true");
 	expect(screen.getByLabelText("Step details")).toHaveTextContent(/Check failure.*Observed.*org\/r#1 · same/);
@@ -1514,4 +1529,310 @@ it("keeps shared outer indices and drops unrelated inner indices across possible
 	await user.click(map.getByRole("button", { name: /^Repeat up to 3 times/ }));
 	await user.click(map.getByRole("button", { name: /^Verifier Complete/ }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1 › 2");
+});
+
+const failing = { url, head: subjects[0].head, number: 42, state: "open", ci: "failing",
+	checks: [{ name: "import_test.ts", status: "failed", url: url + "/checks" }] };
+const sendCI = { ...implementationRun.steps[0], name: "ao.sendCI", subjects, effectKey: "ci", occurrence: "first",
+	location: { node: "$/watch/ci/0", handler: "$/watch/ci", occurrence: "first" },
+	status: "settled", received: true, receipt: "accepted" };
+const lostMerge = { ...sendCI, name: "ao.merge", effectKey: "merge", received: false, receipt: "unknown",
+	status: "inspection", control: "recheck", key: "merge", evidence: "original", mergeOutcome: "unknown",
+	location: { node: "$/watch/merge/0", handler: "$/watch/merge", occurrence: "merge" } };
+
+function situation(overrides: object, stale = false) {
+	return projectRun({ ...implementationRun, steps: [], pullRequests: [failing], ...overrides } as unknown as Run, stale);
+}
+
+it("uses stable PR ties and requires confirmed delivery of the same failure and revision", () => {
+	const other = { ...failing, url: "https://github.com/org/other/pull/42" };
+	for (const pullRequests of [[failing, other], [other, failing]]) {
+		expect(situation({ pullRequests }).headline.title).toBe("Checks failed on org/other#42");
+		expect(situation({ pullRequests, steps: [sendCI] }).headline.title).toBe("Checks failed on org/other#42");
+	}
+	const sent = situation({ steps: [sendCI] });
+	expect(sent.current?.step).toBe(sendCI);
+	expect(sent.headline).toMatchObject({ tone: "active", title: "The lead received the failing check" });
+	expect(sent.headline.reason).toContain("import_test.ts failed on PR #42");
+	for (const change of [{ received: false }, { receipt: "unapplied" }, { failed: true }, { superseded: true },
+		{ subjects: [{ ...subjects[0], head: "older" }] }, { subjects: [{ ...subjects[0], pr: other.url }] },
+		{ subjects: [...subjects, { scope: "failure", superseded: true }] }, { subjects: [] }]) {
+		expect(situation({ steps: [{ ...sendCI, ...change }] }).headline.title).toBe("Checks failed on PR #42");
+	}
+	const rerun = situation({ steps: [sendCI], events: [{ revision: 4, observations: [
+		{ key: "second", event: "ao.ciFailure", pr: url, head: failing.head, state: "ready" },
+	] }] });
+	expect(rerun.prs[0].sent).toBe(false);
+	expect(rerun.headline.tone).toBe("failed");
+});
+
+it("qualifies cached results, replaced runs and terminal states before considering controls", () => {
+	expect(projectRun(panelRun("active") as unknown as Run, true).headline.title).toBe("Connection lost during review");
+	const replaced = situation({ outcome: "success", currentEpoch: false, steps: [lostMerge] });
+	expect(replaced.headline.title).toBe("Earlier run");
+	expect(replaced.actions).toHaveLength(0);
+	for (const [outcome, title] of [["success", "Run complete"], ["rejected", "Decision rejected"],
+		["exhausted", "Revision limit reached"], ["stopped", "Run stopped"]]) {
+		const result = situation({ outcome, steps: [decision, lostMerge] });
+		expect(result.headline.title).toBe(title);
+		expect(result.headline.reason).not.toMatch(/merged|working/i);
+		expect(result.actions.map(c => c.step)).toEqual([lostMerge]);
+		expect(result.concurrent).toHaveLength(0);
+	}
+	expect(situation({ hold: "paused", steps: [decision, lostMerge] }).headline.title).toBe("Run on hold");
+	expect(situation({ lifecycle: "archived", steps: [decision] }).actions).toHaveLength(0);
+	expect(situation({ graphAvailable: false }).headline.title).toBe("Checks failed on PR #42");
+	expect(situation({ steps: [{ ...decision, subjects: [{ ...subjects[0], head: "other" }] }] }).actions).toHaveLength(0);
+});
+
+it("requires applicable readiness and provider confirmation, independent of queue delivery", () => {
+	const pr = { ...failing, checks: [], ci: "passing" };
+	const run = { pullRequests: [pr], waits: ["manual_merge"] };
+	const signal = { name: "ready", offered: true, consumed: false, revision: 2, key: "ready", subjects };
+	expect(situation({ ...run, signals: [signal] }).headline.title).toBe("PR #42 is ready for you to merge");
+	for (const change of [{ subjects: [] }, { offered: false }, { subjects: [{ ...subjects[0], superseded: true }] },
+		{ subjects: [{ ...subjects[0], head: "old" }] }]) {
+		expect(situation({ ...run, signals: [{ ...signal, ...change }] }).headline.title).not.toContain("ready for you");
+	}
+	for (const [mergeOutcome, title] of [["unsent", "Merge not sent for PR #42"], ["refused", "The provider declined the merge of PR #42"],
+		["accepted", "Waiting for merge confirmation on PR #42"]]) {
+		const result = situation({ ...run, steps: [{ ...sendCI, name: "ao.merge", mergeOutcome }] });
+		expect(result.headline.title).toBe(title);
+		expect(result.headline.tone).not.toBe("merged");
+	}
+	const merged = situation({ pullRequests: [{ ...pr, state: "merged" }] });
+	expect(merged.headline).toMatchObject({ tone: "merged", title: "PR #42 merged" });
+	expect(merged.headline.reason).not.toMatch(/queue|closed/i);
+	expect(situation({ pullRequests: [], waits: ["awaiting ao.planAccepted"] }).headline.title).toBe("Waiting for Planning acceptance");
+	expect(situation({ pullRequests: [] }).headline.reason).not.toMatch(/PR|review|queue/);
+});
+
+it("reports missing panel output without treating a finished turn as a valid report", () => {
+	const run = panelRun("missing");
+	const step = run.steps[3];
+	const { headline } = situation({ ...run, steps: [...run.steps.slice(0, 3), { ...step, status: "finished" }] });
+	expect(headline.reason).toMatch(/3 of 4 reports received.*Security/);
+	expect(headline.title).not.toContain("is reviewing");
+});
+
+it("keeps the current failure in both views and Activity while reading old feedback", async () => {
+	const feedback = { ...sendCI, name: "ao.sendFeedback", location: { node: "$/watch/feedback/0", handler: "$/watch/feedback" } };
+	const run = { ...implementationRun, steps: [feedback], pullRequests: [{ ...failing, ci: "passing", checks: [] }] };
+	const { user, update } = reader(run);
+	await screen.findByRole("heading", { name: "The lead received review feedback" });
+	const title = "Checks failed on PR #42";
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	const prior = within(screen.getByLabelText("Run activity")).getByRole("button", { name: /Sent to the lead/ });
+	await user.click(prior);
+	await update({ ...run, truncated: true, olderBefore: 2, revision: 3, steps: [], pullRequests: [{ ...failing, head: "new" }] });
+	const heading = await screen.findByRole("heading", { name: title });
+	expect(heading.parentElement).toHaveAttribute("aria-live", "polite");
+	expect(heading.parentElement).toHaveTextContent("import_test.ts failed");
+	expect(prior).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Feedback delivered");
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	const map = screen.getByLabelText("Run overview");
+	expect(within(map).getByRole("button", { name: /PR #42.*Checks · Failed/ })).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByRole("link", { name: "import_test.ts" })).toHaveAttribute("href", url + "/checks");
+	await user.click(screen.getByRole("button", { name: "Back to task" }));
+	expect(screen.getByRole("heading", { name: title })).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Inspect checks on PR #42" }));
+	expect(screen.getByRole("link", { name: "import_test.ts" })).toBeVisible();
+});
+
+it("keeps both decisions and original-request lookup reachable beside failing CI and after Stop only as authorised", async () => {
+	const run = { ...implementationRun, steps: [lostMerge, decision, { ...decision, key: "b", effectKey: "b", name: "Publish?" }],
+		pullRequests: [failing] };
+	const { update, user } = reader(run);
+	expect(await screen.findAllByRole("button", { name: "approve" })).toHaveLength(2);
+	expect(screen.getByText(/won’t send another merge/)).toBeVisible();
+	expect(screen.getByText("Failed")).toBeVisible();
+	await update({ ...run, outcome: "stopped", active: false });
+	await screen.findByRole("heading", { name: "Run stopped" });
+	expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+	const check = screen.getByRole("button", { name: "Check original merge" });
+	host.POST.mockReset().mockRejectedValue(new Error("lost"));
+	await user.click(check);
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ operation: "recheck", evidence: "original" });
+	await update({ ...run, outcome: "stopped", active: false, steps: [{ ...lostMerge, control: undefined }] });
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Check original merge" })).toBeNull());
+	expect(host.POST).toHaveBeenCalledTimes(1);
+});
+
+it("preserves required notes and request identity across a lost reply and reconnect, then resets on a new draft and Stop", async () => {
+	const gate = { ...decision, choices: ["revise"], requireNotes: ["revise"], candidate: { version: "A", content: "First" } };
+	const run = { ...implementationRun, steps: [gate] };
+	host.POST.mockReset().mockRejectedValue(new Error("private failure"));
+	const { user, rerender, update } = reader(run);
+	const notes = await screen.findByLabelText("Decision notes");
+	const revise = screen.getByRole("button", { name: "revise" });
+	await user.type(notes, "  ");
+	expect(revise).toBeDisabled();
+	await user.type(notes, "Test src/file.ts");
+	await user.dblClick(revise);
+	await screen.findByRole("alert");
+	expect(host.POST).toHaveBeenCalledTimes(1);
+	const reconnect = Promise.withResolvers<{ data: typeof run }>();
+	try {
+		host.connected = false;
+		rerender();
+		expect(revise).toBeDisabled();
+		host.GET.mockReturnValueOnce(reconnect.promise);
+	} finally {
+		host.connected = true;
+		rerender();
+	}
+	expect(revise).toBeDisabled();
+	reconnect.resolve({ data: run });
+	await waitFor(() => expect(revise).toBeEnabled());
+	expect(notes).toHaveValue("  Test src/file.ts");
+	await user.click(revise);
+	await screen.findByRole("alert");
+	expect(host.POST.mock.calls[1][1].body).toEqual(host.POST.mock.calls[0][1].body);
+	await update({ ...run, steps: [{ ...gate, candidate: { version: "B", content: "Second" } }] });
+	await waitFor(() => expect(screen.getByLabelText("Decision notes")).toHaveValue(""));
+	expect(screen.getByRole("button", { name: "revise" })).toBeDisabled();
+	await update({ ...run, outcome: "stopped", active: false });
+	await screen.findByRole("heading", { name: "Run stopped" });
+	expect(screen.queryByRole("button", { name: "revise" })).toBeNull();
+	expect(host.POST).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a failed optional job inspectable without overriding the provider pipeline status", async () => {
+	const optional = { name: "Optional browser tests", status: "failed", url: "https://gitlab.com/jobs/201" };
+	const pr = { ...failing, url: "https://gitlab.com/org/repo/-/merge_requests/42", ci: "passing", checks: [optional] };
+	const { user } = reader({ ...implementationRun, steps: [], pullRequests: [pr], waits: ["awaiting ao.taskCompleted"] });
+	await screen.findByRole("heading", { name: "Waiting for task completion" });
+	expect(screen.getByText("Passed")).toBeVisible();
+	expect(screen.queryByText(/Optional browser tests/)).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Inspect checks on PR #42" }));
+	const job = screen.getByRole("link", { name: optional.name });
+	expect(job).toHaveAttribute("href", optional.url);
+	expect(job.parentElement).toHaveTextContent("Failed");
+	for (const ci of ["pending", "unknown"]) {
+		const view = situation({ pullRequests: [{ ...pr, ci }] });
+		expect(view.headline.tone).not.toBe("failed");
+		expect(view.prs[0].failure).toBeUndefined();
+	}
+	const previous = situation({ pullRequests: [{ ...failing, ci: "passing", checks: [optional] }], steps: [sendCI] });
+	expect(previous.prs[0]).toMatchObject({ sent: false, ci: { text: "Passed" } });
+	const mixed = situation({ pullRequests: [{ ...pr, ci: "failing", checks: [optional, ...failing.checks] }] });
+	expect(mixed.headline.title).toBe("Checks failed on PR #42");
+	expect(mixed.headline.reason).not.toContain(optional.name);
+});
+
+it("keeps counts on the publication when a different feedback batch arrives on the same head", async () => {
+	const publish = { ...sendCI, name: "ao.submitReview", effectKey: "publication", occurrence: "panel",
+		report: { requiredChanges: 2, approved: false, suggestions: 0 }, location: {} };
+	const comment = { ...sendCI, name: "ao.sendFeedback", effectKey: "human-comment", revision: 3,
+		sourceEvidence: "new-comment", occurrence: "comment", location: { node: "$/watch/feedback/0" } };
+	const { user } = reader({ ...implementationRun, pullRequests: [{ ...failing, ci: "passing", checks: [] }],
+		steps: [publish, comment], events: [] });
+	await screen.findByRole("heading", { name: "The lead received review feedback" });
+	expect(document.querySelector(".wr-headline")).not.toHaveTextContent("2 required changes");
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	await user.click(within(screen.getByLabelText("Run activity")).getByRole("button", { name: /Publication confirmed/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Combined report · 2 required changes");
+});
+
+it("explains the approval wait on the selected merge event without exposing unknown diagnostics", async () => {
+	const location = { node: "$/watch/merge", handler: "$/watch/merge", event: "ao.mergeEligible" };
+	const blocked = { location, state: "blocked", reason: "approval_required", key: "eligibility", subjects };
+	const run = { ...implementationRun, steps: [], pullRequests: [{ ...failing, ci: "passing", checks: [] }],
+		selection: ["Auto Review on · Auto Merge on"], waits: ["awaiting ao.taskCompleted", "approval_required"],
+		waitDetails: [blocked, { location: { node: "$/1" }, state: "waiting", reason: "awaiting ao.taskCompleted" }] };
+	const { user, update } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await user.click(screen.getByRole("button", { name: /On Merge eligibility/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Approval required");
+	expect(screen.getByRole("heading")).toHaveTextContent("Waiting for approval to merge PR #42");
+	const older = { ...blocked, subjects: [{ ...subjects[0], head: "earlier" }] };
+	expect(situation({ ...run, waitDetails: [older] }).headline.title).toBe("Waiting for task completion");
+	await update({ ...run, waits: ["awaiting ao.taskCompleted"], waitDetails: [{ ...blocked, reason: "private host error" }] });
+	await screen.findByRole("heading", { name: "Waiting for task completion" });
+	expect(screen.getByLabelText("Step details")).not.toHaveTextContent(/Approval required|private host error/);
+});
+
+it("distinguishes a closed sibling on a direct task from a queue requiring all PRs to merge", () => {
+	const merged = { ...failing, ci: "passing", checks: [], state: "merged" };
+	const closed = { ...merged, number: 43, url: url.replace("42", "43"), state: "closed" };
+	const run = { pullRequests: [merged, closed], waits: ["awaiting ao.taskCompleted"] };
+	const direct = situation(run);
+	expect(direct.headline.title).toBe("PR #42 merged");
+	expect(direct.prs[1].card.text).toBe("Closed");
+	for (const delivery of [{ item: "queue", contract: "merged" }, { waits: ["closed_unmerged"] },
+		{ waitDetails: [{ state: "blocked", reason: "closed_unmerged" }] }]) {
+		expect(situation({ ...run, ...delivery }).headline).toMatchObject({ tone: "blocked", title: "PR #43 closed without merging" });
+	}
+});
+
+it("keeps a same-head merge conflict ahead of consumed readiness until the conflict clears", async () => {
+	const episode = { scope: "conflict/" + url, identity: "conflict", version: 3 };
+	const conflict = { ...sendCI, name: "ao.sendConflict", effectKey: "conflict", subjects: [...subjects, episode],
+		location: { node: "$/watch/conflict/0", handler: "$/watch/conflict", occurrence: "first" } };
+	const pr = { ...failing, ci: "passing", checks: [] };
+	const signal = { name: "ready", offered: false, consumed: true, revision: 1, key: "ready", subjects };
+	const run = { ...implementationRun, pullRequests: [pr], steps: [conflict], signals: [signal], waits: ["manual_merge"],
+		selection: ["Auto Review on · Auto Merge off"], events: [] };
+	const { user, update } = reader(run);
+	await screen.findByRole("heading", { name: "Merge conflict on PR #42" });
+	expect(document.querySelector(".wr-headline")).toHaveTextContent("The lead received the conflict");
+	expect(screen.getByText("Readiness delivered to queue")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	expect(screen.getByRole("heading")).toHaveTextContent("Merge conflict on PR #42");
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Sent to lead");
+	const pending = { ...conflict, received: false, receipt: undefined, status: "pending" };
+	expect(situation({ ...run, steps: [pending] }).headline.reason).not.toContain("lead received");
+	const observed = { key: "first", event: "ao.stackConflict", pr: url, head: pr.head, state: "ready", subjects: conflict.subjects };
+	expect(situation({ ...run, steps: [], events: [{ revision: 3, observations: [observed] }] }).headline.title)
+		.toBe("Merge conflict on PR #42");
+	await update({ ...run, pullRequests: [failing] });
+	await screen.findByRole("heading", { name: "Checks failed on PR #42" });
+	await user.click(screen.getByRole("button", { name: "Merge conflict" }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Sent to lead");
+	const cleared = [...subjects, { ...episode, superseded: true }];
+	await update({ ...run, steps: [{ ...conflict, subjects: cleared }],
+		events: [{ revision: 3, observations: [{ ...observed, subjects: cleared }] }] });
+	await screen.findByRole("heading", { name: "PR #42 is ready for you to merge" });
+	expect(screen.getByText("Readiness delivered to queue")).toBeVisible();
+	for (const change of [{ superseded: true }, { subjects: [{ ...subjects[0], head: "old" }, episode] }]) {
+		expect(situation({ ...run, steps: [{ ...conflict, ...change }] }).headline.title).toContain("ready for you");
+	}
+});
+
+it("uses the blocking approval observation across merge candidates and falls back when ambiguous", () => {
+	const approved = { ...failing, ci: "passing", checks: [] };
+	const missing = { ...approved, number: 43, url: url.replace("42", "43"), head: "b".repeat(40) };
+	const event = "ao.mergeEligible";
+	const waitDetails = [approved, missing].map(pr => ({
+		location: { event, node: "$/watch/merge" }, state: "blocked", reason: "approval_required", sequence: 9,
+		key: "candidate-" + pr.number, subjects: [{ ...subjects[0], scope: "pr/" + pr.url, pr: pr.url, head: pr.head }],
+	}));
+	const observations = waitDetails.map(w => ({ event, state: "blocked", key: w.key, subjects: w.subjects,
+		pr: missing.url, head: missing.head }));
+	const current = { sequence: 9, revision: 15, observations };
+	const old = { sequence: 8, revision: 14, observations: observations.map(o => ({ ...o, pr: url, head: approved.head })) };
+	const run = { waitDetails, pullRequests: [approved, missing], waits: ["approval_required", "awaiting ao.taskCompleted"],
+		reviews: [{ id: "approved", pr: url, head: approved.head, comparison: "matching", status: "complete", verdict: "approved" }] };
+	for (const events of [[old, current], [current, old]]) {
+		const view = situation({ ...run, events });
+		expect(view.headline.title).toBe("Waiting for approval to merge PR #43");
+		expect(view.prs.filter(r => r.highlighted).map(r => r.name)).toEqual(["PR #43"]);
+		expect(view.current).toBe(view.prs[1].card);
+		const triggers = view.map.occurrences.get("$/watch/merge");
+		expect(triggers?.map(c => c.pin)).toEqual([[missing.url, missing.head], [missing.url, missing.head]]);
+	}
+	for (const events of [[], [old], [{ ...current, observations: observations.map(o => ({ ...o, head: "old" })) }],
+		[{ ...current, observations: [{ ...observations[0], key: "unrelated" }] }],
+		[{ ...current, observations: [{ ...observations[0], subjects: [{ ...subjects[0], superseded: true }] }] }],
+		[{ ...current, observations: [observations[0], old.observations[1]] }]]) {
+		const view = situation({ ...run, events });
+		expect(view.headline.title).toBe("Waiting for review approval");
+		expect(view.prs.some(r => r.highlighted)).toBe(false);
+	}
+	const partial = situation({ ...run, events: [] });
+	const history = projectRun({ ...implementationRun, ...run, events: [current] } as unknown as Run, false, partial.presentation);
+	expect(history.headline.title).toBe("Waiting for review approval");
+	expect(history.map.occurrences.get("$/watch/merge")?.map(c => c.pin)).toEqual([undefined, undefined]);
 });

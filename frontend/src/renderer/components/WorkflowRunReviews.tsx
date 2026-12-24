@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { confirmed, targets, targetName } from "../lib/workflow-activity";
 import { plain, type Card, type Review, type Run, type RunView, type Status } from "../lib/workflow-run";
+import { verifiedReview } from "../lib/workflow-status";
 import { Badge } from "./WorkflowRunMap";
 import { Evidence } from "./WorkflowRunEvidence";
 
@@ -23,7 +24,7 @@ function panelVote(card: Card, key: string, title: string, combined = false): Vo
 	const step = card.step;
 	const report = step?.report;
 	const vote = { card, key, title };
-	if (report && (step.received || combined)) {
+	if (report && (confirmed(step) || combined && !step.failed)) {
 		const n = report.requiredChanges;
 		const suggestions = report.suggestions;
 		return { ...vote, valid: true, tone: n ? "attention" : "done",
@@ -38,11 +39,11 @@ function panelVote(card: Card, key: string, title: string, combined = false): Vo
 // the first primary of a possibly multi-PR batch, not necessarily this PR.
 function roundsFor(run: Run, view: RunView, url: string) {
 	const rounds: Round[] = [];
-	const reviews = run.reviews ?? [];
+	const reviews = (run.reviews ?? []).map(r => verifiedReview(run, r));
 	for (const review of reviews) {
 		if (!url || review.pr !== url || review.parent) continue;
 		const panel = [...view.panels.values()].find(p => p.split.review?.id === review.id);
-		const native = view.native.find(c => c.review === review);
+		const native = view.native.find(c => c.review?.id === review.id);
 		const start = view.steps.find(c => c.id === native?.requestId || c.step?.reviewPass === review.id);
 		const revision = start?.step?.revision ?? 0;
 		const primary = nativeVote(review, "combined", "Combined", native ?? panel?.join);
@@ -102,7 +103,7 @@ function Progress({ round, choose }: { round: Round; choose: (card: Card) => voi
 		<strong>{count ? votes.filter(v => v.valid).length + " of " + count + (count === 1 ? " valid report" : " valid reports") : "Reports unavailable"}</strong>
 		{count > votes.length && <p>Missing reports · {count - votes.length}</p>}
 		{review.base && <p>Base · {review.base.slice(0, 8)}</p>}
-		<p>{review.comparison === "superseded" ? "Earlier revision" : review.comparison === "matching" ? "Matching revision" : "Revision unverified"}</p>
+		<p>{review.comparison === "superseded" ? "Review refers to an earlier version" : review.comparison === "matching" ? "Matching revision" : "Revision unverified"}</p>
 		{!!working.length && <p>Reviewing · {working.join(", ")}</p>}
 		{votes.length === 1 && votes[0].key === "primary" && plain(review.harness) && <p>Primary · {review.harness}</p>}
 		<p>{review.publication || publication?.name === "ao.submitReview" && confirmed(publication) ?
@@ -157,6 +158,6 @@ export function ReviewComparison({ run, view, url, choose }: {
 		})}</div>}
 		{feedback.length ? feedback.map(c => <button type="button" className="wr-link" key={c.id} onClick={() => choose(c)}>
 			{c.step && confirmed(c.step) ? "Feedback sent to lead" : "Feedback delivery unconfirmed"} · {targets(c.step!).get(url)?.slice(0, 8)}
-		</button>) : <p>No lead feedback receipt recorded for these revisions.</p>}
+		</button>) : <p>No confirmed delivery to the lead for these revisions.</p>}
 	</section>;
 }
