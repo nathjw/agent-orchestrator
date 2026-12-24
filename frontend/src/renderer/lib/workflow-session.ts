@@ -95,9 +95,13 @@ function frame({ definition, selection, lastParsed }: Frame): Frame {
 
 // Revision authority belongs to the acknowledged identity, never to an
 // undo frame or another local copy of a template.
+function revisionFor(s: Session, ref: string) {
+	return s.saved?.ref === ref ? s.saved.revision : 0;
+}
+
 function restore(s: Session, next: Frame): Session {
 	const d = next.definition;
-	const revision = s.saved?.ref === d.ref ? s.saved.revision : 0;
+	const revision = revisionFor(s, d.ref);
 	return {
 		...s, ...next, definition: { ...d, revision },
 		yaml: s.yaml || !d.document,
@@ -137,7 +141,7 @@ export function parsed(s: Session, result: Definition): Session {
 	if (!doc) return s;
 	// Validation returns normalised YAML. Keep the exact submitted source,
 	// including comments, until a structural change or explicit publication.
-	const definition = { ...s.definition, ref: result.ref, revision: result.revision, document: result.document };
+	const definition = { ...s.definition, ref: result.ref, revision: revisionFor(s, result.ref), document: result.document };
 	return {
 		...s, definition, lastParsed: definition,
 		conflict: s.conflict === result.ref ? s.conflict : undefined,
@@ -145,13 +149,21 @@ export function parsed(s: Session, result: Definition): Session {
 	};
 }
 
-export function acknowledge(s: Session, saved: Definition, newerEdit: boolean): Session {
+export function acknowledge(s: Session, saved: Definition, submitted = s.definition): Session {
 	if (saved.published) return openSession({ definition: saved });
 	const base = { ...s, base: saved.ref, saved, conflict: undefined };
-	if (newerEdit) {
-		const current = frame(s);
-		if (!s.definition.document && saved.document) current.lastParsed = saved;
-		return restore(base, current);
+	if (s.definition !== submitted) {
+		// Typing during a direct YAML save moves the submitted text into
+		// history. Apply the acknowledged identity to that frame and any
+		// later raw edits, keeping their sources and selections intact.
+		function reconcile(entry: Frame): Frame {
+			if (entry.definition.document) return entry;
+			const definition = entry.definition === submitted ? saved : { ...entry.definition, ref: saved.ref };
+			return { ...entry, definition, lastParsed: saved.document ? saved : entry.lastParsed };
+		}
+		const start = s.past.findIndex((entry) => entry.definition === submitted);
+		if (start >= 0) base.past = s.past.map((entry, i) => i < start ? entry : reconcile(entry));
+		return restore(base, reconcile(frame(s)));
 	}
 	const definition = { ...saved, document: saved.document ?? s.definition.document };
 	return parsed({ ...base, definition }, definition);

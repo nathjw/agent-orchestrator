@@ -12,10 +12,10 @@ afterEach(() => {
 	host.POST.mockReset();
 });
 
-async function openDraft() {
+async function openDraft(revision = 1) {
 	const definitions = ["team.a@1", "team.b@1"].map((ref) => {
 		const source = JSON.stringify({ apiVersion: "ao/v1", id: ref, inputs: { prompt: "Text", files: "Artifact[]" }, outputs: {}, steps: [] });
-		return { ref, source, document: source, revision: 1, published: false };
+		return { ref, source, document: source, revision, published: false };
 	});
 	const user = userEvent.setup();
 	render(
@@ -276,6 +276,13 @@ it.each(["preset", "inline"])("saves the chosen model and its effort for the %s 
 	if (kind === "preset") await user.click(screen.getByText("writer · previous"));
 	await user.click(screen.getByRole("button", { name: "Model" }));
 	await user.click(await screen.findByText("Replacement"));
+	await user.click(action("Undo"));
+	expect(action("Model")).toHaveTextContent("Previous");
+	expect(action("Undo")).toBeDisabled();
+	expect(screen.getByText("Draft saved")).toBeVisible();
+	await user.click(action("Redo"));
+	expect(action("Model")).toHaveTextContent("Replacement");
+	expect(action("Redo")).toBeDisabled();
 	host.POST.mockRejectedValue(new Error("Conflict"));
 	await user.click(screen.getByRole("button", { name: "Save draft" }));
 	const saved = host.POST.mock.calls[0][1].body.definition;
@@ -414,4 +421,44 @@ it("keeps the selected nested row open across typing, YAML, undo and redo", asyn
 	expect(screen.getByLabelText("human")).toHaveValue("Approve this version?");
 	await user.click(action("Redo"));
 	expect(screen.getByLabelText("human")).toHaveValue("New decision?");
+});
+
+it("keeps a direct YAML rename's acknowledged revision while typing during save", async () => {
+	const user = await openDraft(4);
+	const pending = Promise.withResolvers<unknown>();
+	const saved = reply("team.new@1");
+	const source = "id: team.new@1\nsteps: []\n";
+	saved.data.definition.source = source;
+	host.POST.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply("team.new@1", 2));
+	await user.click(action("YAML"));
+	typeSource(source);
+	await user.click(action("Save draft"));
+	const latest = source + "# still editing";
+	typeSource(latest);
+	await act(async () => pending.resolve(saved));
+	await screen.findByText("Unsaved");
+	expect(raw()).toHaveValue(latest);
+	expect(screen.getByLabelText("Revision")).toHaveValue("team.new@1");
+	await user.click(action("Undo"));
+	expect(raw()).toHaveValue(source);
+	expect(screen.getByLabelText("Revision")).toHaveValue("team.new@1");
+	expect(screen.getByText("Draft saved")).toBeVisible();
+	await user.click(action("Redo"));
+	await user.click(action("Save draft"));
+	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject({ ref: "team.new@1", revision: 1, source: latest });
+});
+
+it("recovers the original draft revision when parsing a rename back without saving", async () => {
+	const user = await openDraft(4);
+	for (const id of ["team.b@1", "team.a@1"]) {
+		host.POST.mockResolvedValueOnce(reply(id, 0));
+		await user.click(action("YAML"));
+		typeSource("id: " + id + "\nsteps: []");
+		await user.click(action("Visual"));
+		await waitFor(() => expect(screen.getByLabelText("Revision")).toHaveValue(id));
+	}
+	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject({ ref: "team.b@1", revision: 0 });
+	host.POST.mockResolvedValueOnce(reply("team.a@1", 5));
+	await user.click(action("Save draft"));
+	expect(host.POST.mock.calls[2][1].body.definition).toMatchObject({ ref: "team.a@1", revision: 4 });
 });

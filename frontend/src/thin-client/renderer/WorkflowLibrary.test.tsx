@@ -260,3 +260,30 @@ it("reloads a competing revision and can fork the preserved local document with 
 	await user.click(button("Save draft"));
 	expect(api.post.mock.calls[1][1].body.definition).toMatchObject({ ref: "team.busy@2", revision: 0 });
 });
+
+it("reloads the submitted YAML ID when a conflicting rename returns after Back", async () => {
+	const a = definition("team.alpha@1", false);
+	const b = definition("team.beta@1", false);
+	api.get.mockResolvedValue({ data: { ...catalogue, definitions: [a, b] } });
+	const pending = Promise.withResolvers<unknown>();
+	const source = "id: team.beta@1\nsteps: []\n# local";
+	api.post.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+		data: { definition: { ...b, revision: 0, source, document: JSON.stringify({ id: b.ref, steps: [] }) } },
+	});
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: /Alpha/ }));
+	await user.click(button("YAML"));
+	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: source } });
+	await user.click(button("Save draft"));
+	await user.click(button("Back to workflows"));
+	await act(async () => pending.reject(new Error("revision changed or published")));
+	await waitFor(() => expect(button(/Unsaved/)).toBeEnabled());
+	await user.click(button(/Unsaved/));
+	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(source);
+	await user.click(button("Reload host version"));
+	await waitFor(() => expect(screen.queryByText("Conflicted")).toBeNull());
+	expect(screen.getByLabelText("Revision")).toHaveValue(b.ref);
+	expect(api.post.mock.calls[1][1]).toMatchObject({
+		params: { path: { projectId: "other" } }, body: { operation: "parse", definition: { source } },
+	});
+});

@@ -33,7 +33,7 @@ it("moves a nested selection, falls back on deletion, and keeps revisions out of
 	expect(moved.selection).toBe("$.steps.0.parallel.0");
 	const removed = editFields(moved, { ...initial, steps: [{ id: "fork", parallel: [a] }] });
 	expect(removed.selection).toBe("$.steps.0.parallel");
-	const saved = acknowledge(removed, { ...removed.definition, revision: 5 }, false);
+	const saved = acknowledge(removed, { ...removed.definition, revision: 5 });
 	expect(dirty(saved)).toBe(false);
 	const undone = travel(saved);
 	expect(undone.selection).toBe(moved.selection);

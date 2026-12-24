@@ -2,7 +2,7 @@ import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { Catalogue } from "../lib/workflow-definitions";
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 
@@ -511,12 +511,9 @@ export function WorkflowAgentFields({
 }: AgentChoice & { readOnly: boolean; hostId: string; name: string; onChange: (value: AgentChoice) => void }) {
 	const agents = useAgentReadinessQuery(!readOnly, hostId);
 	const id = useId();
-	// The task picker reports model and effort synchronously in one event.
-	// Compose both edits before React renders the updated document.
-	const choice = useRef({ harness, model, effort });
-	useLayoutEffect(() => {
-		choice.current = { harness, model, effort };
-	}, [harness, model, effort]);
+	// TaskModelSelection reports model then effort synchronously for one
+	// menu choice. Commit both values in the final callback for one Undo.
+	const pendingModel = useRef<string | undefined>(undefined);
 	if (readOnly) {
 		return (
 			<div className="flex flex-wrap gap-x-4 gap-y-1 py-1">
@@ -525,10 +522,6 @@ export function WorkflowAgentFields({
 				<span>Effort · {effort || "default"}</span>
 			</div>
 		);
-	}
-	function updateChoice(patch: Partial<AgentChoice>) {
-		choice.current = { ...choice.current, ...patch };
-		onChange(choice.current);
 	}
 	return (
 		<div className="flex flex-wrap items-center gap-2">
@@ -541,7 +534,7 @@ export function WorkflowAgentFields({
 				hostId={hostId}
 				agents={agents.data?.agents.filter(isLaunchableAgent)}
 				disabled={!agents.data}
-				onChange={(next) => updateChoice({ harness: next, model: "default", effort: "default" })}
+				onChange={(next) => onChange({ harness: next, model: "default", effort: "default" })}
 			/>
 			{harness && (
 				<AgentModelField
@@ -554,9 +547,13 @@ export function WorkflowAgentFields({
 					mode=""
 					effort={effort === "default" ? "" : effort}
 					keepDefaultSelection
-					onModelChange={(next) => updateChoice({ model: next || "default", effort: "default" })}
+					onModelChange={(next) => { pendingModel.current = next || "default"; }}
 					onModeChange={() => {}}
-					onEffortChange={(next) => updateChoice({ effort: next || "default" })}
+					onEffortChange={(next) => {
+						const selected = pendingModel.current ?? model;
+						pendingModel.current = undefined;
+						onChange({ harness, model: selected, effort: next || "default" });
+					}}
 					onPresetDefault={() => {}}
 					onValidityChange={() => {}}
 				/>

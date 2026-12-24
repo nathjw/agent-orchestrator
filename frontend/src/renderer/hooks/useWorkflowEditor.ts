@@ -119,17 +119,16 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 					cache.setQueryData<WorkflowDocument[]>(key, (items) =>
 						items?.filter((item) => item.localId !== snapshot.localId));
 				}
-				const changed = latest.current.definition !== snapshot.definition;
-				store(acknowledge(latest.current, definition, changed));
+				store(acknowledge(latest.current, definition, snapshot.definition));
 				await refresh();
 			} catch (error) {
 				const message = (error as Error).message;
 				if (mounted.current) setFailure(message);
 				if (/revision changed|already published/i.test(message)) {
 					// A direct source save can propose a different ID. Resolve it
-					// through the same host before offering to reload that version.
+					// through the same host even if Back has closed this editor.
 					let target = snapshot.definition.ref;
-					if (!snapshot.definition.document && mounted.current) {
+					if (!snapshot.definition.document) {
 						const imported = await request("parse", snapshot).catch(() => undefined);
 						if (imported) target = imported.definition.ref;
 					}
