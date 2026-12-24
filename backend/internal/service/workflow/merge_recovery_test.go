@@ -79,7 +79,7 @@ func TestImplementationMergeSameBranchRecovery(t *testing.T) {
 	h.now = h.now.Add(2 * time.Minute)
 	second := readyPR(h, q.sessions, 2, "B")
 	launcher := &nativeLauncher{}
-	q.host = liveHost(h, q.sessions, &reactionSink{}, launcher, reviews.WithPublicationVerifier(func(context.Context, domain.ReviewRun, string) error { return nil }))
+	q.host = liveHost(h, q.sessions, &reactionSink{}, launcher, reviews.WithPublicationVerifier(func(context.Context, domain.ReviewRun, string, ports.SCMReviewPublicationVerifier) error { return nil }))
 	advanceLive(h, q.host)
 	reviewsOnHead, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
 	must(t, err)
