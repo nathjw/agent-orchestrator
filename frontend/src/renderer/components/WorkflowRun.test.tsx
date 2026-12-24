@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { aoBridge } from "../lib/bridge";
-import { useSelectedAgent } from "../lib/task-agent-selection";
+import { useArchivedAgents, useAgentTurn, useSelectedAgent } from "../lib/task-agent-selection";
 import { sessionUiKey } from "../lib/hosts";
 import { WorkflowRun } from "./WorkflowRun";
 import implementationRun from "./testdata/implementation-run.json";
@@ -42,7 +42,7 @@ it("retains notes and the decision receipt on reconnect and requires feedback to
 	expect(revise).toBeDisabled();
 	await user.type(screen.getByLabelText("Decision notes"), "Update tests");
 	await user.click(revise);
-	await screen.findByText("Lost response");
+	await screen.findByText(/Could not confirm the request/);
 	await cache.invalidateQueries({ queryKey: ["workflow-run", "h", "lead"] });
 	expect(screen.getByLabelText("Decision notes")).toHaveValue("Update tests");
 	await user.click(revise);
@@ -529,15 +529,17 @@ it("keeps a keyless publication settlement in the earlier pass of a shared handl
 	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
 	const details = screen.getByRole("region", { name: "Step details" });
 	expect(details).toHaveTextContent("Revision bbbbbbbb");
-	await user.click(screen.getByText(/Steps and attempts/));
-	await user.click(screen.getByRole("button", { name: /Publish review.*Attempt 1/ }));
-	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Superseded");
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	await user.click(screen.getByRole("button", { name: /Publish review.*Publication confirmed/ }));
+	await user.click(screen.getByRole("button", { name: "Show on map" }));
+	const earlier = screen.getByRole("region", { name: "Run overview" });
+	expect(within(earlier).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Superseded");
 	await user.click(within(details).getByText(/Pinned target · org\/repo#42 · Revision aaaaaaaa/));
 	expect(await within(details).findByText(subjects[0].head)).toBeVisible();
 	expect(details).toHaveTextContent("Receipt");
 	expect(details).not.toHaveTextContent("bbbbbbbb");
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
-	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	expect(within(earlier).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
 	expect(details).toHaveTextContent("Revision bbbbbbbb");
 });
 
@@ -699,4 +701,239 @@ it("distinguishes offered, withdrawn and consumed readiness while retaining old 
 	await update(run);
 	await waitFor(() => expect(screen.queryByText("Readiness delivered to queue")).toBeNull());
 	expect(screen.getByRole("heading", { name: "Waiting for final settlement" })).toBeVisible();
+});
+
+it("compares the two pinned passes of one PR, independently of arrival order, feedback and other PRs", async () => {
+	const first = panelRun("before", true);
+	const next = panelRun("after");
+	const head = "b".repeat(40);
+	const unrelated = "https://github.com/other/repo/pull/42";
+	const firstReport = JSON.stringify({ summary: "Check input", requiredChanges: [
+		{ description: "Missing validation", recommendation: "Reject invalid input", file: "app.ts", line: 4 },
+	], suggestions: [{ description: "Rename parameter" }] });
+	const data = {
+		...next,
+		reviews: [{ ...next.reviews[0], head }, { ...first.reviews[0], comparison: "superseded", status: "complete", verdict: "changes_requested" },
+			{ ...first.reviews[0], id: "elsewhere", pr: unrelated, body: "Unrelated review" }],
+		pullRequests: [{ ...next.pullRequests[0], head }, { url: unrelated, number: 42 }],
+		groups: [...next.groups, ...first.groups],
+		steps: [
+			...first.steps.map((s, i) => i === 3 ? { ...s, detail: firstReport, report: { ...s.report, suggestions: 1 } } : s),
+			{ ...first.steps[3], name: "ao.submitReview", effectKey: "publish", location: {}, received: false, status: "pending" },
+			...next.steps.map(s => ({ ...s, revision: 9, subjects: [{ ...subjects[0], head }] })).reverse(),
+		],
+	};
+	const { user, update } = reader(data);
+	await user.click(await screen.findByRole("button", { name: "Compare rounds" }));
+	const detail = screen.getByRole("region", { name: "Review comparison" });
+	expect(detail).toHaveTextContent("4 of 4 valid reports");
+	expect(detail).toHaveTextContent("3 of 4 valid reports");
+	expect(detail).toHaveTextContent("Reviewing · Security");
+	expect(detail).toHaveTextContent("Missing validation");
+	expect(detail).toHaveTextContent("Suggestion · Rename parameter");
+	expect(detail).not.toHaveTextContent(/Unrelated review|Publication recorded|Feedback sent|Resolved/);
+	await user.click(within(detail).getByText("Location"));
+	const feedback = { name: "ao.sendFeedback", status: "settled", received: true, effectKey: "send", revision: 8, subjects };
+	await update({ ...data, steps: [...data.steps, feedback] });
+	await waitFor(() => expect(detail).toHaveTextContent("Feedback sent to lead · aaaaaaaa"));
+	expect(within(detail).getByText("Location").parentElement).toHaveAttribute("open");
+	expect(detail).not.toHaveTextContent("Resolved");
+	await user.click(within(detail).getByRole("button", { name: "General" }));
+	expect(detail).toHaveTextContent("before general");
+	expect(detail).toHaveTextContent("after general");
+});
+
+it("keeps native drafts tied to their primary batch and head and separates the final verdict", async () => {
+	const base = { pr: url, head: subjects[0].head, comparison: "matching", status: "complete", verdict: "approved" };
+	const primary = { ...base, batch: "batch", id: "main", body: "Final report", expectedReports: 3 };
+	const draft = { ...base, parent: "main", batch: "member", id: "child", harness: "codex", body: "First draft" };
+	reader({ ...implementationRun, pullRequests: [{ url, number: 42, head: base.head }],
+		steps: [{ ...implementationRun.steps[0], name: "ao.requestNativeReview", reviewBatch: "batch", subjects }],
+		reviews: [draft, { ...draft, head: "old", id: "other", body: "Stale" }, primary,
+			{ ...draft, id: "second", harness: "claude-code", status: "running", body: undefined, verdict: undefined }] });
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Review details" }));
+	const comparison = screen.getByRole("region", { name: "Review comparison" });
+	expect(comparison).toHaveTextContent("1 of 3 valid reports");
+	expect(comparison).toHaveTextContent("Missing reports · 1");
+	expect(comparison).toHaveTextContent("First draft");
+	expect(comparison).not.toHaveTextContent("Stale");
+	await user.click(within(comparison).getByRole("button", { name: "Combined" }));
+	expect(comparison).toHaveTextContent("Final report");
+});
+
+it("opens a failed attempt from Activity by keyboard and returns to the live retry without replay", async () => {
+	host.POST.mockClear();
+	const data = panelRun("pass");
+	const step = data.steps[3];
+	const failed = { ...step, effectKey: "old", failed: true, status: "settled", agentSession: "archived", agentTurn: "previous-turn" };
+	const retry = { ...step, attempt: 2, revision: 3 };
+	const run = { ...data, steps: [failed, ...data.steps.slice(0, 3), retry],
+		events: [{ revision: 2, changes: [{ key: "old", kind: "accepted" }] },
+			{ revision: 3, changes: [{ key: retry.effectKey, kind: "requested" }] }] };
+	const { user, update } = reader(run);
+	const activity = await screen.findByRole("button", { name: "Activity" });
+	activity.focus();
+	await user.keyboard("{Enter}");
+	const list = screen.getByRole("region", { name: "Run activity" });
+	const row = within(list).getByRole("button", { name: /Security.*Failed/ });
+	row.focus();
+	await update({ ...run, revision: 4, events: [...run.events, run.events[0]] });
+	expect(row).toHaveFocus();
+	expect(within(list).getAllByRole("button", { name: /Security.*Failed/ })).toHaveLength(1);
+	await user.keyboard("{Enter}");
+	await waitFor(() => expect(screen.getByRole("region", { name: "Step details" }).parentElement).toHaveFocus());
+	await user.tab();
+	expect(screen.getByRole("button", { name: "Show on map" })).toHaveFocus();
+	await user.keyboard("{Enter}");
+	const map = screen.getByRole("region", { name: "Run overview" });
+	await waitFor(() => expect(within(map).getByRole("button", { name: /Security.*Failed/ })).toHaveFocus());
+	const { result } = renderHook(() => [useArchivedAgents(sessionUiKey("lead", "h"))[0], useAgentTurn(sessionUiKey("archived", "h"))[0]]);
+	await user.click(screen.getByRole("button", { name: "Open agent conversation" }));
+	expect(result.current).toEqual([true, "previous-turn"]);
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(within(map).getByRole("button", { name: /Security.*Reviewing/ })).toHaveAttribute("aria-pressed", "true");
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it("loads bounded earlier pages with no controls and keeps overlapping gates bound to the current evidence", async () => {
+	host.POST.mockClear();
+	const run = { ...implementationRun, steps: [decision], olderBefore: 42, truncated: true, events: [
+		{ revision: 42, changes: [{ kind: "requested", key: decision.key }] },
+	] };
+	const { user } = reader(run);
+	await user.type(await screen.findByLabelText("Decision notes"), "Current only");
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	const past = Array.from({ length: 41 }, (_, i) => ({ ...decision, name: "Old " + i, revision: i + 1, effectKey: "old" + i,
+		status: "settled", received: true, decision: { choice: "reject", notes: "past", actor: "daemon-control" } }));
+	host.GET.mockResolvedValueOnce({ data: { ...run, steps: [...past, { ...decision, evidence: "other" }], olderBefore: undefined,
+		events: past.map(s => ({ revision: s.revision, changes: [{ key: s.effectKey, kind: "accepted" }] })) } });
+	await user.click(screen.getByRole("button", { name: "Load earlier history" }));
+	const list = screen.getByRole("region", { name: "Run activity" });
+	await waitFor(() => expect(within(list).getAllByText(/Operator chose/)).toHaveLength(16));
+	expect(host.GET.mock.lastCall?.[1].params.query.beforeRevision).toBe(42);
+	await user.click(within(list).getByRole("button", { name: /Old 40/ }));
+	expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(screen.getByLabelText("Decision notes")).toHaveValue("Current only");
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it.each(["approve", "revise", "reject"])("locks %s through lost delivery and a fresh read, and expires changed evidence", async choice => {
+	const gate = { ...decision, choices: ["approve", "revise", "reject"], requireNotes: ["revise"] };
+	const run = { ...implementationRun, steps: [gate] };
+	const { user, update } = reader(run);
+	const notes = await screen.findByLabelText("Decision notes");
+	const button = screen.getByRole("button", { name: choice });
+	if (choice === "revise") expect(button).toBeDisabled();
+	await user.type(notes, "Consider the test");
+	const read = Promise.withResolvers<{ data: typeof run }>();
+	host.GET.mockReturnValueOnce(read.promise);
+	host.POST.mockReset().mockRejectedValueOnce(new Error("opaque host failure"));
+	await user.dblClick(button);
+	expect(button).toBeDisabled();
+	expect(host.POST).toHaveBeenCalledTimes(1);
+	expect(host.POST.mock.lastCall?.[1].body).toMatchObject({ choice, notes: "Consider the test", key: gate.key, revision: gate.revision });
+	read.resolve({ data: run });
+	await waitFor(() => expect(button).toBeEnabled());
+	expect(screen.queryByText(/opaque host/)).toBeNull();
+	await update({ ...run, steps: [{ ...gate, evidence: "new evidence" }] });
+	await waitFor(() => expect(screen.getByLabelText("Decision notes")).toHaveValue(""));
+	expect(host.POST).toHaveBeenCalledTimes(1);
+});
+
+it("fails closed on missing evidence, read-only, held and superseded gates", async () => {
+	const run = { ...implementationRun, steps: [decision] };
+	const { update } = reader({ ...run, hold: "on_hold" });
+	await screen.findByText("Run on hold");
+	for (const step of [{ ...decision, evidence: "" }, { ...decision, control: undefined },
+		{ ...decision, superseded: true }, { ...decision, status: "missing evidence" }]) {
+		await update({ ...run, steps: [step] });
+		expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+	}
+});
+
+it("shows the native pilot's changed head and manual queue release before settlement", async () => {
+	const batch = (head: string, revision: number) => ({
+		name: "ao.requestNativeReview", effectKey: head, reviewBatch: head, revision, status: "settled", received: true,
+		attempt: 1, superseded: true, target: url + " " + head,
+	});
+	const review = (head: string, earlier: boolean) => ({
+		id: head, pr: url, batch: head, head, status: "complete", comparison: earlier ? "superseded" : "matching",
+		verdict: earlier ? "changes_requested" : "approved", body: "Boundary check " + head,
+	});
+	const steps = [batch("A", 6), { ...batch("lookup", 8), target: undefined },
+		{ ...batch("A", 11), effectKey: "delivery", name: "ao.sendFeedback", reviewBatch: undefined }, batch("B", 15)];
+	const { user } = reader({ ...implementationRun, pullRequests: [{ url, number: 42, head: "B" }],
+		reviews: [review("B", false), review("A", true)], steps,
+		signals: [{ name: "ready", consumed: true, revision: 20, key: "queue" }],
+		events: steps.flatMap(s => ["requested", "accepted"].map((kind, i) => ({
+			revision: s.revision + i, changes: [{ kind, key: s.effectKey }],
+		}))) });
+	await screen.findByText(/Queued work can continue/);
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	const list = screen.getByRole("region", { name: "Run activity" });
+	expect(within(list).getAllByText(/Native review/)).toHaveLength(2);
+	expect(list).toHaveTextContent(/Changes requested.*Sent to the lead.*Approved/);
+	await user.click(screen.getByRole("button", { name: "Compare rounds" }));
+	expect(screen.getByRole("region", { name: "Review comparison" })).toHaveTextContent(/Boundary check A.*Boundary check B/);
+	expect(screen.queryByText("Merged")).toBeNull();
+});
+
+it("retains the identical receipt lookup across remount after an unknown reply, then changes ID for new evidence", async () => {
+	const step = { ...decision, status: "inspection", name: "ao.merge", control: "recheck", request: "Merge head A" };
+	const data = { ...implementationRun, steps: [step] };
+	host.GET.mockResolvedValue({ data });
+	host.POST.mockReset().mockResolvedValue({ data: { ...data, revision: undefined } });
+	const client = new QueryClient();
+	const page = () => render(<QueryClientProvider client={client}><WorkflowRun id="lead" hostId="h" /></QueryClientProvider>);
+	const user = userEvent.setup();
+	const first = page();
+	await user.click(await screen.findByText("Original request"));
+	expect(screen.getByText("Merge head A")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Recheck receipt" }));
+	await screen.findByRole("alert");
+	first.unmount();
+	page();
+	await waitFor(() => expect(screen.getByRole("button", { name: "Recheck receipt" })).toBeEnabled());
+	await user.click(screen.getByRole("button", { name: "Recheck receipt" }));
+	await screen.findByRole("alert");
+	expect(host.POST.mock.calls[1][1].body).toEqual(host.POST.mock.calls[0][1].body);
+	host.GET.mockResolvedValue({ data: { ...data, steps: [{ ...step, evidence: "changed" }] } });
+	await act(async () => { await client.invalidateQueries({ queryKey: ["workflow-run"] }); });
+	await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+	await user.click(screen.getByRole("button", { name: "Recheck receipt" }));
+	expect(host.POST).toHaveBeenCalledTimes(3);
+	const lookup = host.POST.mock.calls[2][1].body;
+	expect(lookup).toMatchObject({ operation: "recheck", evidence: "changed" });
+	expect(lookup.requestId).not.toBe(host.POST.mock.calls[0][1].body.requestId);
+	expect(lookup).not.toHaveProperty("choice");
+});
+
+it("distinguishes an assigned plan from the exact approved plan", async () => {
+	const step = { ...implementationRun.steps[0], plan: { version: "bound", content: "Read the pinned file" } };
+	const { update } = reader({ ...implementationRun, steps: [step] });
+	await screen.findByText("Provided plan");
+	expect(screen.queryByText("Approved plan")).toBeNull();
+	await update({ ...implementationRun, steps: [{ ...step, planApproved: true }] });
+	await screen.findByText("Approved plan");
+});
+
+it("keeps a selected report and expanded location across a rolling inspection window", async () => {
+	const before = panelRun("old", true);
+	before.steps[3].detail = JSON.stringify({ summary: "Earlier finding", requiredChanges: [
+		{ file: "test.ts", description: "Add coverage" },
+	], suggestions: [] });
+	const { user, update } = reader(before);
+	await user.click(await screen.findByRole("button", { name: /Security.*1 required/ }));
+	await user.click(screen.getByText("Location"));
+	const next = panelRun("next");
+	await update({ ...next, truncated: true, olderBefore: 200, revision: 327,
+		events: [{ revision: 327 }], pullRequests: [{ ...next.pullRequests[0], head: "new" }] });
+	const details = screen.getByRole("region", { name: "Step details" });
+	await waitFor(() => expect(details).toHaveTextContent("Earlier revision"));
+	expect(details).toHaveTextContent("Earlier finding");
+	expect(within(details).getByText("Location").parentElement).toHaveAttribute("open");
+	await user.click(screen.getByRole("button", { name: "Follow current work" }));
+	expect(details).not.toHaveTextContent("Earlier finding");
 });

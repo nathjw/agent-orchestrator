@@ -1,4 +1,5 @@
 import type { components } from "../../api/schema";
+import { journal } from "./workflow-activity";
 import { workflowName } from "./workflow-definitions";
 import { label, type Edge, type Kind } from "./workflow-graph";
 
@@ -24,7 +25,7 @@ export type Card = Status & {
 	note?: string;
 };
 export type Panel = { split: Card; branches: Card[]; join: Card; after?: Card; before?: Card };
-export type Activity = { id: string; card?: Card; title: string; text: string; at?: number };
+
 
 const names: Record<string, string> = {
 	"task.lead": "Lead assignment", "ao.requestNativeReview": "Native review",
@@ -36,7 +37,8 @@ const names: Record<string, string> = {
 	"ao.planAccepted": "Planning acceptance", "ao.prOpened": "PR opened",
 	"ao.readyForHuman": "Ready for handoff", "ao.allMerged": "All PRs merged",
 	"ao.reviewBatch": "Native review batch", "ao.reviewTarget": "Review target",
-	"ao.mergeEligible": "Merge eligibility", "ao.completionCandidate": "Completion check",
+	"ao.feedbackReady": "Review feedback", "ao.ciFailure": "Check failure", "ao.queueAttention": "Queue assistance",
+	"ao.stackConflict": "Stack conflict", "ao.mergeEligible": "Merge eligibility", "ao.completionCandidate": "Completion check",
 };
 
 export function plain(value?: string) {
@@ -98,7 +100,7 @@ export function control(run: Run, step: Step) {
 	// a status when the host speaks the pinned inspection contract.
 	const legacy = run.graphAvailable === undefined;
 	if (step.status === "inspection" && (legacy || step.control === "recheck")) return "recheck";
-	if (step.status === "gate" && (legacy || step.control === "decide") && step.choices?.length &&
+	if (!run.hold && (!run.lifecycle || run.lifecycle === "open") && step.status === "gate" && (legacy || step.control === "decide") && step.choices?.length &&
 		!step.superseded && !run.outcome && run.active !== false && run.graphAvailable !== false) return "decide";
 	return undefined;
 }
@@ -150,16 +152,6 @@ function legacyGroup(id: string, steps: Step[]): Group {
 	const superseded = outstanding.length > 0 && outstanding.every(m => ["retired", "superseded"].includes(latest.get(m)?.status ?? ""));
 	return { id, location, members, completed, outstanding: superseded ? [] : outstanding, superseded, joined: false };
 }
-
-const transitions: Record<string, string> = {
-	requested: "Requested", accepted: "Response accepted", settled: "Finished", retry: "Retry",
-	not_accepted: "Not accepted", reused: "Reused", emitted: "Sent", handled: "Handled",
-	wait_superseded: "Wait superseded", superseded: "Superseded", invalidated: "Invalidated",
-	timeout: "Timed out", drained: "Finished waiting", retired_unsent: "Retired before sending",
-	cancelled: "Cancelled", offer_rechecked: "Delivery rechecked", success: "Run complete",
-	rejected: "Rejected", insufficient: "Insufficient evidence", exhausted: "Revision limit reached",
-	stopped: "Stopped", blocked: "Blocked",
-};
 
 // A node can occur many times. An effect is one attempt, a group is one
 // split, and an observation is neither. Never decode a journal path.
@@ -223,7 +215,8 @@ export function projectRun(run: Run) {
 			tone: state.tone, text: count + " of " + group.members.length + " done" });
 		const join = add({ ...split, id: "join:" + group.id, title: pass ? "Combine feedback" : "Join results", ...state });
 		const branches = group.members.map(m => {
-			const card = members.findLast(c => c.step?.location?.branch === m);
+			const card = members.filter(c => c.step?.location?.branch === m)
+				.sort((a, b) => b.step!.attempt - a.step!.attempt)[0];
 			if (card) {
 				card.group = group;
 				if (stale && !control(run, card.step!)) Object.assign(card, earlier);
@@ -233,8 +226,8 @@ export function projectRun(run: Run) {
 				group.outstanding?.includes(m) ? status("waiting", "Waiting") : unknown;
 			return add({ id: JSON.stringify([group.id, m]), title: name(m), kind: "agent", group, ...(stale ? earlier : result) });
 		});
-		const before = pass ? steps.find(c => c.step?.reviewPass === pass && c.step.name === "ao.reserveReview") : undefined;
-		const after = pass ? steps.find(c => c.step?.reviewPass === pass && c.step.name === "ao.submitReview") : undefined;
+		const before = pass ? steps.findLast(c => c.step?.reviewPass === pass && c.step.name === "ao.reserveReview") : undefined;
+		const after = pass ? steps.findLast(c => c.step?.reviewPass === pass && c.step.name === "ao.submitReview") : undefined;
 		panels.set(group.id, { split, branches, join, before, after });
 	}
 	const waiting: Card[] = [];
@@ -247,6 +240,7 @@ export function projectRun(run: Run) {
 	}
 	const native: Card[] = [];
 	for (const review of reviews.values()) {
+		if (review.parent) continue;
 		const request = steps.find(c => c.step?.reviewBatch === review.batch && review.head && review.pr &&
 			(c.step.subjects?.some(s => s.pr === review.pr && s.head === review.head) ||
 				c.step.target?.split(", ").includes(review.pr + " " + review.head)));
@@ -254,34 +248,16 @@ export function projectRun(run: Run) {
 		native.push(add({ id: "review:" + review.id, kind: "agent", review, node: request.node, requestId: request.id,
 			title: "Native review", at: review.created, ...reviewStatus(review) }));
 	}
-	const activity: Activity[] = [];
-	for (const event of run.events ?? []) {
-		for (const [i, obs] of (event.observations ?? []).entries()) {
-			const pr = run.pullRequests?.find(p => p.url === obs.pr);
-			activity.push({ id: event.revision + ":obs:" + i, title: name(obs.event),
-				text: (pr ? "#" + pr.number + " · " : "") + (obs.state === "ready" ? "Observed" : label(obs.state)), at: event.recorded });
-		}
-		for (const [i, change] of (event.changes ?? []).entries()) {
-			const effect = effects.get(change.key ?? "");
-			const card = effect ?? definitions.get(change.location?.node ?? "");
-			if (effect && change.kind === "requested") effect.started = event.recorded;
-			// A keyless settlement identifies a node, not a command in the
-			// selected pass. Command status comes from its attempt above.
-			if (card && !effect && change.kind === "settled" && !["action", "agent", "human"].includes(card.kind)) {
-				Object.assign(card, status("done", "Recorded"), { at: event.recorded });
-			}
-			activity.push({ id: event.revision + ":change:" + i, card, title: card?.title ?? "Run",
-				text: change.kind === "accepted" && card?.step?.received && card.step.report && card.tone !== "skipped" ?
-					card.text : transitions[change.kind] ?? "Updated", at: event.recorded });
-		}
-	}
+	const activity = journal(run, steps, effects, definitions, panels, native, name);
 	const actions = steps.filter(c => control(run, c.step!)).sort((a, b) =>
 		Number(b.step?.status === "gate") - Number(a.step?.status === "gate"));
 	const live = steps.filter(c => c.tone === "active" || c.tone === "waiting");
 	const activePanels = [...panels.values()].filter(p => p.join.tone === "waiting");
 	const runningReviews = native.filter(c => c.tone === "active");
 	const blocked = steps.filter(c => c.tone === "blocked" || c.tone === "failed");
-	const feedback = steps.findLast(c => c.step?.name === "ao.sendFeedback" && c.step.received && c.tone === "attention");
+	const feedback = steps.findLast(c => c.step?.name === "ao.sendFeedback" && c.step.received &&
+		(c.tone === "attention" || c.step.subjects?.some(s => s.pr && s.head && !s.superseded &&
+			run.pullRequests?.some(pr => pr.url === s.pr && pr.head === s.head && pr.state !== "merged" && pr.state !== "closed"))));
 	const headline = describeRun(run, actions, live, activePanels, runningReviews, feedback);
 	const outcome = run.outcome ? add({ id: "outcome", title: "Run outcome", kind: "end", tone: headline.tone,
 		text: run.outcome === "success" ? "Settled" : headline.title, note: headline.reason }) : undefined;
@@ -305,8 +281,10 @@ function describeRun(run: Run, actions: Card[], live: Card[], panels: Panel[], n
 	if (run.outcome === "rejected") return summary("blocked", "Decision rejected", "Review the decision notes before starting new work.");
 	if (run.outcome) return summary("failed", "Run ended", "Check the last recorded steps for the outcome.");
 	if (run.active === false || run.currentEpoch === false) return summary("skipped", "Run history", "This run is no longer active.");
-	if (run.hold) return summary("blocked", "Run on hold", "Check the task before resuming.");
-	if (run.blockers?.length || run.problems?.length || run.steps.some(s => ["missing evidence", "blocked", "stale"].includes(s.status))) return summary("blocked", "Run blocked", "Check the affected step and its evidence in Diagnostics.");
+	if (run.hold || run.lifecycle === "on_hold") return summary("blocked", "Run on hold", "Check the task before resuming.");
+	const advice = blocker(run);
+	if (advice) return summary("blocked", "Run blocked", advice);
+	if (run.blockers?.length || run.problems?.length || run.steps.some(s => ["missing evidence", "blocked", "stale"].includes(s.status))) return summary("blocked", "Run blocked", "Open the failed attempt in Activity. Check task access and the recorded evidence before resuming.");
 	const prs = run.pullRequests ?? [];
 	if (panels.length > 1 || native.length > 1 || (panels.length && native.length) || prs.length > 1 && (live.length || native.length || panels.length))
 		return summary("active", "Work is in progress", "Follow each branch and pull request below for its latest result.");
@@ -328,10 +306,11 @@ function describeRun(run: Run, actions: Card[], live: Card[], panels: Panel[], n
 		return summary(card.tone, card.title + " · " + card.text, "Waiting for a confirmed result.");
 	}
 	if (native.length) return summary("active", "Native review is running", "Waiting for a verdict on this revision.");
-	if (feedback) {
-		const report = run.steps.findLast(s => s.name === "ao.submitReview" && s.received && !s.superseded &&
-			s.report?.requiredChanges && s.subjects?.some(t => t.pr && t.head && !t.superseded &&
+	if (feedback && !run.signals?.some(s => s.consumed && s.revision >= feedback.step!.revision)) {
+		const publications = run.steps.filter(s => s.name === "ao.submitReview" && s.received && s.revision <= feedback.step!.revision &&
+			s.subjects?.some(t => t.pr && t.head && !t.superseded &&
 				feedback.step?.subjects?.some(f => f.pr === t.pr && f.head === t.head)));
+		const report = publications.length === 1 && publications[0].report?.requiredChanges ? publications[0] : undefined;
 		return summary("attention", "Feedback sent to the lead", report?.report ?
 			changes(report.report.requiredChanges) + " in the published review." : "Check the lead’s conversation for the response.");
 	}
@@ -340,7 +319,9 @@ function describeRun(run: Run, actions: Card[], live: Card[], panels: Panel[], n
 		? run.signals.some(s => s.consumed || (s.name === "ready" && s.offered))
 		: run.milestones?.includes("ready");
 	if (deliveredOrReady)
-		return summary("waiting", "Waiting for final settlement", "The delivery milestone is recorded. The run is still open.");
+		return summary("waiting", "Waiting for final settlement", run.signals?.some(s => s.name === "ready" && s.consumed) ?
+			"Queued work can continue. The run stays open while the PR settles." :
+			"The delivery milestone is recorded. The run is still open.");
 	if (prs.some(p => p.ci === "failing")) return summary("failed", "Checks failed", "Inspect the failing checks on the pull request.");
 	if (prs.some(p => p.ci === "pending")) return summary("active", "Checks are running", "Waiting for the provider’s results.");
 	if (run.reviews?.some(r => r.comparison === "unknown")) return summary("unknown", "Review revision unverified", "Check the pull request for the current revision.");
@@ -349,6 +330,8 @@ function describeRun(run: Run, actions: Card[], live: Card[], panels: Panel[], n
 	if (run.waits?.includes("requires_fresh_settlement")) return summary("waiting", "Waiting for updated settlement evidence", "AO needs a fresh observation before closing the run.");
 	if (run.waits?.includes("resource_busy")) return summary("waiting", "Waiting for another operation", "Work can continue once the resource is free.");
 	if (run.waits?.includes("awaiting ao.planAccepted")) return summary("waiting", "Waiting for Planning acceptance", "Review the plan in task results.");
+	if (run.waits?.includes("manual_merge") && prs.some(pr => pr.state === "open"))
+		return summary("waiting", "Waiting for a manual merge", "Open the PR to check reviews, checks and stack order before merging through the provider.");
 	if (run.waits?.includes("awaiting ao.taskCompleted")) {
 		const reason = run.workflowRef === "ao.planning@1" ?
 			"Planning requires explicit acceptance of the presented result." :
@@ -356,4 +339,21 @@ function describeRun(run: Run, actions: Card[], live: Card[], panels: Panel[], n
 		return summary("waiting", "Waiting for task completion", reason);
 	}
 	return summary("unknown", "Awaiting an update", "Check the latest recorded activity.");
+}
+
+export function blocker(run: Run) {
+	if (run.waits?.includes("Automatic merge paused after provider refusal"))
+		return "Automatic merge paused. Check repository access, rate limits and branch rules before reviewing the pinned head.";
+	if (run.steps.some(s => s.status === "missing evidence")) return "A pinned file is unavailable. Check the original task files with the host operator before deciding.";
+	if (run.steps.some(s => s.status === "stale")) return "The decision expired because its evidence changed. Wait for the updated proposal and review it again.";
+	for (const message of run.blockers ?? []) {
+		if (message.startsWith("GitHub publisher changed") || message.startsWith("GitHub publisher unavailable"))
+			return "Restore the approved GitHub account on the host before checking publication.";
+		if (message.startsWith("GitHub review verification failed")) return "Check the approved GitHub account and its access to this pull request.";
+		if (message.startsWith("no approved GitHub publisher")) return "This panel has no approved publisher. Review the task’s Auto Review settings.";
+	}
+	if (run.steps.some(s => s.status === "gate" && !control(run, s))) return "No current decision is authorised. Refresh the evidence on the original host.";
+	if (run.steps.some(s => s.status === "blocked" && s.kind === "human"))
+		return "This decision is unavailable. Check the task status and refresh the evidence.";
+	return undefined;
 }

@@ -33,6 +33,7 @@ export function useWorkflowRun(id: string, hostId?: string) {
 	const query = useQuery({
 		queryKey,
 		retry: false,
+		staleTime: 0,
 		enabled: connected,
 		refetchInterval: connected ? 5000 : false,
 		queryFn: async ({ signal }) => {
@@ -51,4 +52,39 @@ export function useWorkflowRun(id: string, hostId?: string) {
 		},
 	});
 	return { query, connected };
+}
+
+// Retain the window being read when a poll advances the journal. Only
+// the live response supplies pending work, permissions and current targets.
+export function withHistory(live: Run, pages: Run[], reading?: Run): Run {
+	const pinned = reading && reading !== live && live.truncated ? reading : undefined;
+	if (!pages.length && !pinned) return live;
+	const sources = [...pages].reverse();
+	if (pinned) sources.push(pinned);
+	sources.push(live);
+	const steps = new Map<string, Run["steps"][number]>();
+	const events = new Map<number, NonNullable<Run["events"]>[number]>();
+	const groups = new Map<string, NonNullable<Run["groups"]>[number]>();
+	const reviews = new Map<string, NonNullable<Run["reviews"]>[number]>();
+	for (const source of sources) {
+		for (const s of source.steps) {
+			const key = s.effectKey ?? JSON.stringify([s.path, s.attempt, s.revision]);
+			if (source !== live && !["settled", "retired", "superseded", "delivered", "cancelled"].includes(s.status)) continue;
+			steps.set(key, s);
+		}
+		for (const event of source.events ?? []) events.set(event.revision, event);
+		for (const group of source.groups ?? []) groups.set(group.id, group);
+		for (const review of source.reviews ?? []) {
+			// A historical match never establishes currency after a head change.
+			if (source !== live && review.comparison === "matching") {
+				const pr = live.pullRequests?.find(p => p.url === review.pr);
+				const changed = (pr?.head && review.head && pr.head !== review.head) ||
+					(pr?.base && review.base && pr.base !== review.base);
+				reviews.set(review.id, { ...review, comparison: changed ? "superseded" : "unknown" });
+			} else reviews.set(review.id, review);
+		}
+	}
+	const byRevision = (a: { revision: number }, b: { revision: number }) => a.revision - b.revision;
+	return { ...live, events: [...events.values()].sort(byRevision), steps: [...steps.values()].sort(byRevision),
+		groups: [...groups.values()], reviews: [...reviews.values()], olderBefore: pages.length ? pages.at(-1)?.olderBefore : pinned?.olderBefore ?? live.olderBefore };
 }

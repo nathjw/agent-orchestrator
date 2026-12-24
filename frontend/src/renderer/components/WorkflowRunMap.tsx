@@ -47,7 +47,7 @@ export const RunMap = memo(function RunMap({ view, selected, choose }: Props) {
 	const { current, steps, panels, native, waiting, definitions } = view;
 	const focus = selected ?? current;
 	const pass = focus?.step?.reviewPass;
-	const panel = panels.get(focus?.group?.id ?? "") ??
+	const panel = panels.get(focus?.group?.id ?? focus?.step?.location?.group ?? "") ??
 		(pass ? [...panels.values()].find(p => p.split.review?.id === pass) : undefined);
 	function button(card: Card) {
 		return <button type="button" key={card.id} className="wr-node" aria-pressed={card === selected}
@@ -58,7 +58,12 @@ export const RunMap = memo(function RunMap({ view, selected, choose }: Props) {
 	const shown: Card[] = [];
 	let map;
 	if (panel) {
-		const { split, branches, join, before, after } = panel;
+		const { split, join } = panel;
+		// A retry in the same branch must not replace the selected attempt.
+		const branches = panel.branches.map((c, i) => focus && focus.step?.location?.group === split.group?.id &&
+			focus?.step?.location?.branch === split.group?.members[i] ? focus : c);
+		const before = focus?.step?.name === "ao.reserveReview" ? focus : panel.before;
+		const after = focus?.step?.name === "ao.submitReview" ? focus : panel.after;
 		const start = before ?? split;
 		// Show publication as contingent only if this handler actually declares it.
 		const handler = split.group?.location?.handler;
