@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -186,6 +187,9 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			return err
 		}
 		for _, w := range waits {
+			if w.Reason == flow.MergeIntervention {
+				out.Blockers = append(out.Blockers, flow.MergeInterventionAction)
+			}
 			if w.Reason != "" && w.Reason != "unsettled" && w.Reason != "awaiting_response" && !slices.Contains(out.Waits, w.Reason) {
 				out.Waits = append(out.Waits, w.Reason)
 			}
@@ -230,7 +234,7 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 			if e.Kind == "human" && e.Prompt != "" {
 				step.Name = e.Prompt
 			}
-			if f, ok := state.Facts[e.Occurrence]; ok && (e.Kind != "human" || f.Name != "ao.prOpened") {
+			if f, ok := state.Facts[e.Occurrence]; ok && e.Name != "ao.merge" && (e.Kind != "human" || f.Name != "ao.prOpened") {
 				step.Target = strings.TrimSpace(f.Check.PRURL + " " + f.Check.HeadSHA)
 			}
 			// Batches have no single check target, and later snapshots may
@@ -306,6 +310,30 @@ func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in 
 						b, _ := json.MarshalIndent(value, "", "  ")
 						step.Detail = string(b)
 					}
+				}
+			}
+			if e.Name == "ao.merge" {
+				var receipt flow.Response
+				if len(cmd.Receipt) > 0 {
+					if err := decode(cmd.Receipt, &receipt); err != nil {
+						return err
+					}
+				}
+				// Never display legacy provider error text. Only the typed
+				// outcome is safe, including after positive reconciliation.
+				if m := receipt.Merge; m != nil {
+					step.Detail = m.Reason
+					if m.At > 0 {
+						step.Detail += " (" + time.UnixMilli(m.At).UTC().Format(time.RFC3339) + ")"
+					}
+				} else if receipt.Failure != "" || step.Status == "inspection" || step.Status == "checking" {
+					step.Detail = "Original merge response unavailable"
+				}
+				if cmd.Status == "inspection" || cmd.Status == "checking" {
+					step.Detail += ". No confirmed merge for this PR and head. " + flow.MergeLookupAction
+					out.Blockers = append(out.Blockers, flow.MergeUnconfirmed+". "+flow.MergeLookupAction)
+				} else if receipt.Merge != nil && receipt.Merge.Outcome == flow.MergeUnknown && receipt.Failure == "" && cmd.Status == "settled" {
+					step.Detail += ". Merge confirmed on the original head."
 				}
 			}
 			out.Steps = append(out.Steps, step)

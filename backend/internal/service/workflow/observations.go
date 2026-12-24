@@ -141,7 +141,15 @@ func (a *Implementation) Candidates(ctx context.Context, v View, source string) 
 		if err != nil {
 			failures = append(failures, err)
 		} else {
-			o.add(flow.DeliveryEvidence(v.State.Subjects, delivery)...)
+			facts := flow.DeliveryEvidence(v.State.Subjects, delivery)
+			for i := range facts {
+				if facts[i].Name == "ao.mergeEligible" && facts[i].Check.OK() {
+					if err := a.guardMergeRetry(ctx, v.State, &facts[i]); err != nil {
+						return o, err
+					}
+				}
+			}
+			o.add(facts...)
 		}
 		if err == nil && item.ID != "" && item.Phase == "running" && !delivery.Assignment.OK() && !pendingWork(v.State) && len(v.State.Failures) == 0 {
 			progress, err := runtime.Progress(ctx, item)

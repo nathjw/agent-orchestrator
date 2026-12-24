@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/gob"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -217,6 +219,13 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 		return err
 	}
 	for _, cmd := range cmds {
+		if cmd.Status == "inspection" || cmd.Status == "checking" {
+			var effect struct{ Name string }
+			if gob.NewDecoder(bytes.NewReader(cmd.Request)).Decode(&effect) == nil && effect.Name == "ao.merge" {
+				t.WaitReason, t.NextAction = workflow.MergeUnconfirmed, workflow.MergeLookupAction
+				return nil
+			}
+		}
 		if cmd.Status == "inspection" {
 			t.WaitReason, t.NextAction = "Unconfirmed workflow receipt", "Check delivery before retrying"
 			return nil
@@ -259,6 +268,12 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	t.WaitReason, t.NextAction = "Monitoring task", "Continue the lead or accept completed local work"
 	if owner.Item != "" {
 		t.NextAction = "Check the queue item and tracked PRs"
+	}
+	for _, w := range waits {
+		if w.Reason == workflow.MergeIntervention && t.Lifecycle == domain.TaskOpen {
+			t.WaitReason, t.NextAction = workflow.MergeIntervention, workflow.MergeInterventionAction
+			return nil
+		}
 	}
 	for _, w := range waits {
 		if w.Reason != "" && w.Reason != "unsettled" && !strings.HasPrefix(w.Reason, "awaiting ao.") {

@@ -127,6 +127,7 @@ type Claim struct {
 	Reconcile  bool
 }
 type Result struct {
+	merge       *flow.MergeAttempt
 	Value       any
 	Issued      *flow.Ref
 	Pins        []Pin
@@ -266,6 +267,13 @@ func (c *Coordinator) perform(ctx context.Context, claim Claim, a Adapter) error
 		}
 		result = a.Execute(ctx, claim)
 	}
+	if result.merge != nil && ctx.Err() != nil {
+		// Cancellation during provider I/O must not discard the outcome.
+		// Detach only the bounded local receipt commit, never the write.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
 	return c.finish(ctx, claim, result)
 }
 
@@ -387,6 +395,28 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			}
 		}
 		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted || result.retryInspection}
+		if claim.Effect.Name == "ao.merge" && r.Executor == "engine" {
+			if result.Unknown && cmd.Status == "inspection" {
+				// No new evidence. Leave the original receipt and generation intact.
+				return nil
+			}
+			if claim.Reconcile {
+				var prior flow.Response
+				if len(cmd.Receipt) > 0 {
+					if err := decode(cmd.Receipt, &prior); err != nil {
+						return err
+					}
+				}
+				reply.Merge = prior.Merge
+				if reply.Merge == nil {
+					// Lost commit or an older host. No reliable dispatch time or reason.
+					reply.Merge = &flow.MergeAttempt{Occurrence: claim.Effect.Occurrence, Outcome: flow.MergeUnknown, Reason: "Original merge response unavailable"}
+				}
+			} else if result.merge != nil {
+				reply.Merge = result.merge
+				reply.Merge.At = reply.Received
+			}
+		}
 		if result.retryUnsent && !result.Unknown && !claim.Reconcile && cmd.Generation == 1 && r.Active && !cmd.Superseded {
 			if err := settle(ctx, q, cmd, "pending", "", reply); err != nil {
 				return err
@@ -395,7 +425,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		if result.Unknown || result.NotAccepted && result.Failure == "" {
 			status := "inspection"
-			if cmd.Status == "claimed" {
+			if cmd.Status == "claimed" && reply.Merge == nil {
 				status = "claimed"
 			}
 			return settle(ctx, q, cmd, status, "", reply)

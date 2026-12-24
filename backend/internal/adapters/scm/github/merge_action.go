@@ -43,27 +43,33 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 		nil, payload)
 	if err != nil {
 		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return ports.SCMMergeResult{}, ports.ErrSCMForbidden
+		case http.StatusUnprocessableEntity:
+			// Keep the PR action's existing not-mergeable mapping, but
+			// distinguish validation/abuse refusal for automation.
+			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotMergeable, ports.ErrSCMRejected)
+		case http.StatusTooManyRequests:
+			return ports.SCMMergeResult{}, ports.ErrSCMRejected
 		case http.StatusNotFound:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return ports.SCMMergeResult{}, ports.ErrSCMNotFound
 		case http.StatusConflict:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
-		case http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
+			return ports.SCMMergeResult{}, ports.ErrSCMHeadChanged
+		case http.StatusMethodNotAllowed:
+			return ports.SCMMergeResult{}, ports.ErrSCMNotMergeable
 		default:
 			return ports.SCMMergeResult{}, err
 		}
 	}
 
+	// The synchronous PUT confirms success with 200 and merged=true.
+	// Missing fields and unexpected 2xx replies cannot prove refusal.
 	var result struct {
-		SHA     string `json:"sha"`
-		Merged  bool   `json:"merged"`
-		Message string `json:"message"`
+		SHA    string `json:"sha"`
+		Merged bool   `json:"merged"`
 	}
-	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return ports.SCMMergeResult{}, fmt.Errorf("github scm: decode merge response: %w", err)
-	}
-	if !result.Merged {
-		return ports.SCMMergeResult{}, fmt.Errorf("%w: %s", ports.ErrSCMNotMergeable, strings.TrimSpace(result.Message))
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(resp.Body, &result) != nil || !result.Merged {
+		return ports.SCMMergeResult{}, fmt.Errorf("github scm: unconfirmed merge response")
 	}
 	return ports.SCMMergeResult{MergeCommitSHA: result.SHA}, nil
 }

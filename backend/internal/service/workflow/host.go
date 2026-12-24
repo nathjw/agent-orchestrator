@@ -596,6 +596,17 @@ func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (b
 			}
 			fallthrough
 		case "inspection":
+			// The SCM observer updates SQLite independently. Only enter the
+			// receipt transaction on positive evidence or explicit recheck.
+			if cmd.Status == "inspection" {
+				e, err := request(cmd)
+				if err != nil {
+					return true, err
+				}
+				if e.Name == "ao.merge" && a.inspectTargets(ctx, Claim{Run: a.Run, Effect: e}).Unknown {
+					return true, nil
+				}
+			}
 			return true, h.Reconcile(ctx, a.Run, cmd.EffectKey, a)
 		}
 	}

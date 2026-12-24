@@ -985,6 +985,15 @@ func TestImplementationMergeObservedBeforeInspection(t *testing.T) {
 	observe(first)
 	c := h.claim("ao.merge")
 	must(t, h.finish(h.ctx, c, Result{Unknown: true}))
+	// A terminal observation for another PR cannot acknowledge this command.
+	other := next
+	other.URL += "0"
+	other.Number = 10
+	other.HeadSHA, other.Merged = first.HeadSHA, true
+	must(t, h.Store.WriteSCMObservation(h.ctx, other, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	if got := a.inspectTargets(h.ctx, c); !got.Unknown {
+		t.Fatal("wrong PR accepted", got)
+	}
 	first.Merged = true
 	must(t, h.Store.WriteSCMObservation(h.ctx, first, nil, nil, nil, nil, ports.ReviewWritePreserve))
 	must(t, a.CaptureSCM(h.ctx, "terminal", scm.RecordedObservation(first, nil)))

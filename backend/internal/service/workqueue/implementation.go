@@ -144,7 +144,7 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 	if err != nil {
 		return err
 	}
-	if !ok || pr.SessionID != item.LeadSessionID || pr.HeadSHA != target.HeadSHA || pr.Merged || pr.Closed || pr.Draft {
+	if !ok || pr.URL != target.PRURL || pr.SessionID != item.LeadSessionID || pr.HeadSHA != target.HeadSHA || pr.Merged || pr.Closed || pr.Draft {
 		return prsvc.ErrPRHeadChanged
 	}
 	pinned := domain.PRFacts{URL: target.PRURL, HeadSHA: target.HeadSHA, Number: pr.Number}
@@ -187,7 +187,7 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 		if err != nil {
 			return err
 		}
-		if !found || latest.SessionID != item.LeadSessionID || latest.HeadSHA != pinned.HeadSHA || latest.Merged || latest.Draft || latest.Closed || latest.ReviewPartial {
+		if !found || latest.URL != pinned.URL || latest.Number != pinned.Number || latest.TargetBranch != pr.TargetBranch || latest.SessionID != item.LeadSessionID || latest.HeadSHA != pinned.HeadSHA || latest.Merged || latest.Draft || latest.Closed || latest.ReviewPartial {
 			return prsvc.ErrPRHeadChanged
 		}
 		if target.BaseSHA != "" && latest.BaseSHA != target.BaseSHA {
@@ -218,6 +218,9 @@ func (s *TaskMergeService) MergeOne(ctx context.Context, item domain.WorkQueueIt
 		AllowNoChecks: true, RequireStackCheck: true,
 		BeforeMerge: func(ctx context.Context) error {
 			if err := guard(ctx); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			admitted = true

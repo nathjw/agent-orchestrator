@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"maps"
 	"reflect"
@@ -221,6 +222,9 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	}
 	b, err := a.check(ctx, c)
 	if err != nil {
+		if c.Effect.Name == "ao.merge" {
+			return mergeResult(c, workqueue.ErrMergeNotSubmitted)
+		}
 		if c.Effect.Name == "ao.submitReview" {
 			return panelPreflightFailure(c, err)
 		}
@@ -287,10 +291,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 			return result(e.Key, ErrStale)
 		}
 		err := a.Merge.MergeOne(ctx, b.item, b.row.Generation, b.fact.Check, func(ctx context.Context) error { _, err := a.check(ctx, c); return err })
-		if errors.Is(err, workqueue.ErrMergeNotSubmitted) {
-			return refused(err)
-		}
-		return result(e.Key, err)
+		return mergeResult(c, err)
 	case "ao.notifySupervisor":
 		if b.item.ID == "" || a.Merge == nil {
 			return result(e.Key, ErrStale)
@@ -662,7 +663,15 @@ func (a *Implementation) inspectTargets(ctx context.Context, c Claim) Result {
 		for url, sha := range heads {
 			pr, found, err := db.GetPR(ctx, url)
 			if err == nil && found && pr.SessionID == c.Root && pr.URL == url && pr.Merged && pr.HeadSHA == sha {
-				return result(c.Effect.Key, nil)
+				r := result(c.Effect.Key, nil)
+				r.confirm = func(ctx context.Context, q *gen.Queries) (bool, error) {
+					current, err := q.GetPR(ctx, url)
+					if errors.Is(err, sql.ErrNoRows) {
+						return false, nil
+					}
+					return current.URL == url && current.SessionID == c.Root && current.HeadSha == sha && (current.IsMerged != 0 || current.PRState == domain.PRStateMerged), err
+				}
+				return r
 			}
 		}
 	}
