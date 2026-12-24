@@ -140,14 +140,18 @@ func subjects(s flow.RunState, list []flow.Subject) []RunSubject {
 	return out
 }
 
-func (out *Inspection) history(ctx context.Context, q *gen.Queries, p flow.Plan, s flow.RunState) error {
-	rows, err := q.WorkflowInspectionHistory(ctx, gen.WorkflowInspectionHistoryParams{RunID: out.Run, Limit: historyWindow + 1})
+func (out *Inspection) history(ctx context.Context, q *gen.Queries, p flow.Plan, s flow.RunState, before int64) error {
+	if before == 0 {
+		before = out.Revision + 1
+	}
+	rows, err := q.WorkflowInspectionHistory(ctx, gen.WorkflowInspectionHistoryParams{RunID: out.Run, BeforeRevision: before, WindowSize: historyWindow + 1})
 	if err != nil {
 		return err
 	}
 	if len(rows) > historyWindow {
 		out.Truncated = true
 		rows = rows[:historyWindow]
+		out.OlderBefore = rows[len(rows)-1].Revision
 	}
 	for _, row := range slices.Backward(rows) {
 		event := RunEvent{Revision: row.Revision, Recorded: row.Recorded}

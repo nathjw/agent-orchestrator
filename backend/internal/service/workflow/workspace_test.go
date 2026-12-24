@@ -728,6 +728,12 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 			must(t, readers[index]())
 		}
 		partial := inspectStable(h)
+		require.Greater(t, len(partial.Steps), 4)
+		leadStep := partial.Steps[4]
+		require.Equal(t, "task.lead", leadStep.Name)
+		require.NotNil(t, leadStep.Plan)
+		require.True(t, leadStep.PlanApproved)
+		require.Equal(t, "approved spec", leadStep.Plan.Content)
 		require.Len(t, partial.Groups, 2)
 		group := partial.Groups[1]
 		require.Equal(t, []string{"general", "intent", "compliance"}, group.Completed)

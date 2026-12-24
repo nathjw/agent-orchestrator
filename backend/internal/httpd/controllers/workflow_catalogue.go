@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -10,7 +11,8 @@ import (
 )
 
 type WorkflowRunQuery struct {
-	KnownSnapshot string `query:"knownSnapshot,omitempty" description:"Omit static topology if this exact snapshot is still available."`
+	BeforeRevision int64  `query:"beforeRevision,omitempty" description:"Read earlier journal entries before this revision, without controls."`
+	KnownSnapshot  string `query:"knownSnapshot,omitempty" description:"Omit static topology if this exact snapshot is still available."`
 }
 
 type WorkflowEdit struct {
@@ -63,7 +65,18 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
-		v, err := c.Workflows.InspectRun(ctx, id, input)
+		var v svc.Inspection
+		var err error
+		if r.Method == http.MethodGet && r.URL.Query().Has("beforeRevision") {
+			before, parseErr := strconv.ParseInt(r.URL.Query().Get("beforeRevision"), 10, 64)
+			if parseErr != nil || before < 1 {
+				envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_REVISION", "Expected a positive revision", nil)
+				return
+			}
+			v, err = c.Workflows.InspectHistory(ctx, id, before)
+		} else {
+			v, err = c.Workflows.InspectRun(ctx, id, input)
+		}
 		if r.Method == http.MethodGet && v.GraphAvailable && r.URL.Query().Get("knownSnapshot") == v.Snapshot {
 			v.Topology = nil
 		}

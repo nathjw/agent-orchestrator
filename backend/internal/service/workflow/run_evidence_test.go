@@ -234,4 +234,32 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 	require.Equal(t, gate.Key, out.Steps[0].Key)
 	require.Equal(t, gate.Evidence, out.Steps[0].Evidence)
 	require.Equal(t, "decide", out.Steps[0].Control)
+
+	before := h.view()
+	cursor := out.OlderBefore
+	require.Positive(t, cursor)
+	found := false
+	for cursor > 0 {
+		page, err := h.InspectHistory(h.ctx, h.id.Root, cursor)
+		must(t, err)
+		require.Less(t, page.OlderBefore, cursor)
+		require.NotEmpty(t, page.Events)
+		require.LessOrEqual(t, len(page.Events), historyWindow)
+		for _, event := range page.Events {
+			require.Less(t, event.Revision, cursor)
+		}
+		for _, s := range page.Steps {
+			require.Empty(t, s.Control)
+			require.Empty(t, s.Key)
+			require.Empty(t, s.Evidence)
+			if s.EffectKey == gate.Key {
+				found = true
+			}
+		}
+		cursor = page.OlderBefore
+	}
+	require.True(t, found)
+	require.Equal(t, before, h.view())
+	_, err := h.InspectHistory(caller.WithAgentScope(h.ctx, "agent", "project"), h.id.Root, 2)
+	require.ErrorIs(t, err, ErrStale)
 }

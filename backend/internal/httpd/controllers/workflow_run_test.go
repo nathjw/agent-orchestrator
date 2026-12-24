@@ -65,6 +65,13 @@ func TestWorkflowRunReadContract(t *testing.T) {
 	require.Nil(t, delta.Topology)
 	delta.Topology = full.Topology
 	require.Equal(t, full, delta)
+	get(ctx, "?beforeRevision=invalid", 400)
+	get(ctx, "?beforeRevision=0", 400)
+	var page svc.Inspection
+	require.NoError(t, json.Unmarshal(get(ctx, "?beforeRevision=2&knownSnapshot="+full.Snapshot, 200), &page))
+	require.Nil(t, page.Topology)
+	require.Equal(t, full.Events, page.Events)
+	require.Equal(t, full.Steps, page.Steps)
 	require.NotContains(t, string(get(caller.WithAgentScope(ctx, "agent", "demo"), "", 403)), id.ID)
 	after, err := c.View(ctx, id)
 	require.NoError(t, err)

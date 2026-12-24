@@ -48,6 +48,10 @@ func approvedPlan(ctx context.Context, q *gen.Queries, s flow.RunState, plan flo
 	if err != nil {
 		return false, err
 	}
+	return matchingApproval(cmds, s, plan)
+}
+
+func matchingApproval(cmds []gen.WorkflowCommand, s flow.RunState, plan flow.Ref) (bool, error) {
 	for _, cmd := range cmds {
 		if !cmd.DecisionID.Valid {
 			continue

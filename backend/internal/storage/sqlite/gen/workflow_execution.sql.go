@@ -1692,15 +1692,68 @@ func (q *Queries) WorkflowInspectionCommands(ctx context.Context, arg WorkflowIn
 	return items, nil
 }
 
+const workflowInspectionDecisions = `-- name: WorkflowInspectionDecisions :many
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE run_id=? AND decision_id IS NOT NULL AND revision<=?
+ORDER BY revision,rowid
+`
+
+type WorkflowInspectionDecisionsParams struct {
+	RunID    string
+	Revision int64
+}
+
+func (q *Queries) WorkflowInspectionDecisions(ctx context.Context, arg WorkflowInspectionDecisionsParams) ([]WorkflowCommand, error) {
+	rows, err := q.db.QueryContext(ctx, workflowInspectionDecisions, arg.RunID, arg.Revision)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowCommand{}
+	for rows.Next() {
+		var i WorkflowCommand
+		if err := rows.Scan(
+			&i.EffectKey,
+			&i.RunID,
+			&i.Revision,
+			&i.Superseded,
+			&i.Path,
+			&i.Request,
+			&i.RequestHash,
+			&i.Resource,
+			&i.Final,
+			&i.Status,
+			&i.Generation,
+			&i.Expires,
+			&i.DecisionID,
+			&i.Receipt,
+			&i.AgentRequest,
+			&i.ReviewPass,
+			&i.ResultTurn,
+			&i.ResultJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowInspectionHistory = `-- name: WorkflowInspectionHistory :many
 SELECT revision,recorded,transitions,evidence FROM workflow_history
-WHERE run_id=?
-ORDER BY revision DESC LIMIT ?
+WHERE run_id=?1 AND revision < ?2
+ORDER BY revision DESC LIMIT ?3
 `
 
 type WorkflowInspectionHistoryParams struct {
-	RunID string
-	Limit int64
+	RunID          string
+	BeforeRevision int64
+	WindowSize     int64
 }
 
 type WorkflowInspectionHistoryRow struct {
@@ -1711,7 +1764,7 @@ type WorkflowInspectionHistoryRow struct {
 }
 
 func (q *Queries) WorkflowInspectionHistory(ctx context.Context, arg WorkflowInspectionHistoryParams) ([]WorkflowInspectionHistoryRow, error) {
-	rows, err := q.db.QueryContext(ctx, workflowInspectionHistory, arg.RunID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, workflowInspectionHistory, arg.RunID, arg.BeforeRevision, arg.WindowSize)
 	if err != nil {
 		return nil, err
 	}
@@ -1740,7 +1793,10 @@ func (q *Queries) WorkflowInspectionHistory(ctx context.Context, arg WorkflowIns
 
 const workflowInspectionReviews = `-- name: WorkflowInspectionReviews :many
 SELECT id,review_id,batch_id,parent_run_id,pr_url,target_sha,workflow_base_sha,
-       harness,status,verdict,created_at,github_review_id,delivered_at
+       harness,status,verdict,created_at,github_review_id,delivered_at,body,
+       CAST(CASE WHEN json_valid(panel_snapshot)
+            THEN (SELECT count(*) FROM json_each(panel_snapshot,'$.MemberSettings'))
+            ELSE 0 END AS INTEGER) AS expected_reports
 FROM review_run WHERE review_run.session_id=?1 AND (
  id IN (SELECT value FROM json_each(?2))
  OR batch_id IN (SELECT value FROM json_each(?3))
@@ -1770,6 +1826,8 @@ type WorkflowInspectionReviewsRow struct {
 	CreatedAt       time.Time
 	GithubReviewID  string
 	DeliveredAt     sql.NullTime
+	Body            string
+	ExpectedReports int64
 }
 
 func (q *Queries) WorkflowInspectionReviews(ctx context.Context, arg WorkflowInspectionReviewsParams) ([]WorkflowInspectionReviewsRow, error) {
@@ -1800,6 +1858,8 @@ func (q *Queries) WorkflowInspectionReviews(ctx context.Context, arg WorkflowIns
 			&i.CreatedAt,
 			&i.GithubReviewID,
 			&i.DeliveredAt,
+			&i.Body,
+			&i.ExpectedReports,
 		); err != nil {
 			return nil, err
 		}
@@ -1925,6 +1985,60 @@ func (q *Queries) WorkflowOwner(ctx context.Context, id domain.SessionID) (Workf
 		&i.Assign,
 	)
 	return i, err
+}
+
+const workflowPageCommands = `-- name: WorkflowPageCommands :many
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE run_id=?1
+AND revision>=?2 AND revision<?3
+ORDER BY revision,rowid
+`
+
+type WorkflowPageCommandsParams struct {
+	Run            string
+	FirstRevision  int64
+	BeforeRevision int64
+}
+
+func (q *Queries) WorkflowPageCommands(ctx context.Context, arg WorkflowPageCommandsParams) ([]WorkflowCommand, error) {
+	rows, err := q.db.QueryContext(ctx, workflowPageCommands, arg.Run, arg.FirstRevision, arg.BeforeRevision)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowCommand{}
+	for rows.Next() {
+		var i WorkflowCommand
+		if err := rows.Scan(
+			&i.EffectKey,
+			&i.RunID,
+			&i.Revision,
+			&i.Superseded,
+			&i.Path,
+			&i.Request,
+			&i.RequestHash,
+			&i.Resource,
+			&i.Final,
+			&i.Status,
+			&i.Generation,
+			&i.Expires,
+			&i.DecisionID,
+			&i.Receipt,
+			&i.AgentRequest,
+			&i.ReviewPass,
+			&i.ResultTurn,
+			&i.ResultJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const workflowPin = `-- name: WorkflowPin :one

@@ -22,20 +22,22 @@ type ReviewReport struct {
 	Suggestions     int    `json:"suggestions"`
 }
 type RecordedReview struct {
-	ID          string `json:"id"`
-	ReviewID    string `json:"reviewId,omitempty"`
-	Batch       string `json:"batch"`
-	Parent      string `json:"parent,omitempty"`
-	PR          string `json:"pr"`
-	Head        string `json:"head"`
-	Base        string `json:"base,omitempty"`
-	Harness     string `json:"harness,omitempty"`
-	Status      string `json:"status"`
-	Verdict     string `json:"verdict,omitempty"`
-	Created     int64  `json:"created"`
-	Delivered   int64  `json:"delivered,omitempty"`
-	Publication string `json:"publication,omitempty"`
-	Comparison  string `json:"comparison" enum:"matching,superseded,unknown"`
+	ExpectedReports int64  `json:"expectedReports,omitempty"`
+	Body            string `json:"body,omitempty"`
+	ID              string `json:"id"`
+	ReviewID        string `json:"reviewId,omitempty"`
+	Batch           string `json:"batch"`
+	Parent          string `json:"parent,omitempty"`
+	PR              string `json:"pr"`
+	Head            string `json:"head"`
+	Base            string `json:"base,omitempty"`
+	Harness         string `json:"harness,omitempty"`
+	Status          string `json:"status"`
+	Verdict         string `json:"verdict,omitempty"`
+	Created         int64  `json:"created"`
+	Delivered       int64  `json:"delivered,omitempty"`
+	Publication     string `json:"publication,omitempty"`
+	Comparison      string `json:"comparison" enum:"matching,superseded,unknown"`
 }
 type RunPR struct {
 	URL      string     `json:"url"`
@@ -180,6 +182,12 @@ func (out *Inspection) reviewEvidence(ctx context.Context, q *gen.Queries, root 
 			Harness: string(r.Harness), Status: string(r.Status), Verdict: string(r.Verdict),
 			Created: r.CreatedAt.UnixMilli(), Publication: r.GithubReviewID, Comparison: "unknown",
 		}
+		// Failed and cancelled rows can contain internal diagnostics instead of a report.
+		if (r.Status == domain.ReviewRunComplete || r.Status == domain.ReviewRunDelivered) &&
+			(r.Verdict == domain.VerdictApproved || r.Verdict == domain.VerdictChangesRequested) && !slices.Contains(passes, r.ID) {
+			v.Body = r.Body
+		}
+		v.ExpectedReports = r.ExpectedReports
 		if r.DeliveredAt.Valid {
 			v.Delivered = r.DeliveredAt.Time.UnixMilli()
 		}
