@@ -100,7 +100,14 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		await shot("library");
 		const card = (id, kind) => workflows.getByRole("button").filter({ hasText: id }).filter({ hasText: kind });
 		const back = () => workflows.getByRole("button", { name: "Back to workflows" }).click();
-		const copy = () => workflows.getByRole("button", { name: "Make a copy" }).click();
+		const copy = async () => {
+			await workflows.getByRole("button", { name: "Duplicate as new" }).click();
+			await page.getByRole("button", { name: "Create draft" }).click();
+		};
+		const pick = async (field, ref) => {
+			await field.click();
+			await page.locator('button[aria-pressed][value="' + ref + '"]').click();
+		};
 		async function publish() {
 			await workflows.getByRole("button", { name: "Validate and preview" }).click();
 			await workflows.getByRole("button", { name: "Publish", exact: true }).click();
@@ -114,8 +121,7 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 			await expect(workflows.getByLabel("Workflow YAML")).toHaveValue(example.source);
 			await copy();
 			// Use the versions referenced by the unmodified Design first template.
-			await expect(workflows.getByLabel("Revision", { exact: true })).not.toHaveValue(example.ref);
-			await workflows.getByLabel("Revision", { exact: true }).fill(example.ref);
+			await expect(workflows.getByLabel("Revision", { exact: true })).toHaveValue(example.ref);
 			if (example.ref === "team.review-panel@1") {
 				await workflows.getByRole("button", { name: "Save draft" }).click();
 				await expect(workflows.getByRole("status")).toHaveText("Draft saved");
@@ -130,16 +136,16 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		await copy();
 		await expect(workflows.getByLabel("Revision")).toHaveValue("team.implementation@1");
 		await workflows.getByText("While running", { exact: true }).click();
-		await workflows.getByLabel("Review workflow").selectOption("team.review-panel@1");
+		await pick(workflows.getByLabel("Review workflow"), "team.review-panel@1");
 		await workflows.getByRole("button", { name: "Replace native review with panel" }).click();
 		await expect(workflows.getByRole("button", { name: "Review Target", exact: true })).toBeVisible();
 		await shot("editor");
 		await publish();
 		await back();
 		await card("team.design-first@1", "Published").click();
-		await workflows.getByRole("button",{name:"Make a copy"}).click();
+		await workflows.getByRole("button", { name: "Edit workflow" }).click();
 		await workflows.getByRole("button", { name: "Build", exact: true }).click();
-		await workflows.getByLabel("Workflow version").selectOption("team.implementation@1");
+		await pick(workflows.getByLabel("Workflow version"), "team.implementation@1");
 		await workflows.getByRole("button", { name: "Replace with team.implementation@1" }).click();
 		await expect(workflows.getByLabel("Bind plan")).toHaveValue("$design.spec");
 		await publish();
@@ -153,9 +159,9 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		const workflow = page.getByRole("button", { name: "Workflow", exact: true });
 		await expect(workflow).toHaveText(/Default/);
 		await workflow.click();
-		await expect(page.getByRole("menuitem", { name: /team.review-panel/ })).toHaveCount(0);
-		await page.getByRole("menuitem", { name: /team.design-first@2/ }).click();
-		await expect(workflow).toHaveText(/team.design-first@2/);
+		await expect(page.getByRole("button", { name: /team.review-panel/ })).toHaveCount(0);
+		await page.getByRole("button", { name: /team.design-first@2/ }).click();
+		await expect(workflow).toHaveAttribute("value", "team.design-first@2");
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		const picker = page.getByRole("button", { name: "Task type", exact: true });
 		await expect(picker).toBeVisible();
@@ -166,8 +172,8 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		await expect(picker).toBeFocused();
 		await expect(workflow).toHaveText(/Default/);
 		await workflow.press("Enter");
-		await page.getByRole("menuitem", { name: /ao.planning@1/ }).click();
-		await expect(workflow).toHaveText(/ao.planning@1/);
+		await page.getByRole("button", { name: /ao.planning@1/ }).click();
+		await expect(workflow).toHaveAttribute("value", "ao.planning@1");
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		await expect(page.getByRole("button", { name: "Expected output" })).toBeVisible();
 		await page.getByRole("button", { name: "Expected output" }).click();
@@ -179,8 +185,9 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 			});
 			await page.getByRole("button", { name: "Work item", exact: true }).click();
 			const editor = page.getByRole("dialog", { name: "New work item" });
-			await editor.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("team.design-first@2");
-			await expect(editor.getByRole("combobox", { name: "Workflow", exact: true })).toHaveValue("team.design-first@2");
+			const selector = editor.getByRole("button", { name: "Workflow", exact: true });
+			await pick(selector, "team.design-first@2");
+			await expect(selector).toHaveAttribute("value", "team.design-first@2");
 			await expect(editor.getByRole("option", { name: /team.review-panel/ })).toHaveCount(0);
 			await expect(editor.getByText("Edit workflows")).toHaveCount(0);
 			await shot("queue-selector");

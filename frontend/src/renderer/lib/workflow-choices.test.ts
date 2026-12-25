@@ -1,0 +1,66 @@
+import { expect, it } from "vitest";
+import { workflowSupported } from "../hooks/useTaskTypes";
+import { workflowChoices } from "./workflow-choices";
+import { callChoices, panelChoices } from "./workflow-composition";
+import { nextVersion, projectRef, type Catalogue, type Definition } from "./workflow-definitions";
+import { workflowGraph } from "./workflow-graph";
+
+function version(v: number, id = "team.design-first"): Definition {
+	const ref = id + "@" + v;
+	return { ref, revision: 300 - v, published: true, taskType: "implementation", source: JSON.stringify({ id: ref, inputs: {}, steps: [] }) };
+}
+
+it("groups the exact ID independently of display name, storage counter, eligibility and input order", () => {
+	const family = { name: "Implementation", generation: 1, description: "Build", archived: false };
+	const definitions = [
+		...[1, 10, 2, 9].map(v => version(v)), { ...version(12), taskType: undefined }, { ...version(13), published: false },
+		version(1, "ao.implementation"), { ...version(1, "team.implementation"), family },
+		{ ...version(4, "other.team.implementation"), family },
+		{ ...version(2, "archived"), family: { ...family, archived: true } }, version(0), version(1, "bad@id"),
+	];
+	for (const rows of [definitions, definitions.toReversed()]) {
+		const { families, names, byRef } = workflowChoices(rows, d => d.taskType ? {} : { blocked: "Reusable only" });
+		expect(families.map(f => f.best.ref)).toEqual(["team.design-first@10", "ao.implementation@1", "other.team.implementation@4", "team.implementation@1"]);
+		expect(families[0].versions.map(v => v.version)).toEqual([12, 10, 9, 2, 1]);
+		expect(names.get("implementation")).toBe(3);
+		expect(byRef.get("archived@2")?.definition.family?.archived).toBe(true);
+	}
+});
+
+it("keeps hundreds of supported versions behind four suggestions", () => {
+	const definitions = Array.from({ length: 800 }, (_, i) => version(Math.floor(i / 4) + 1, "team.build." + (i % 4)));
+	const choices = workflowChoices(definitions, () => ({}));
+	expect(choices.families.map(f => f.best.version)).toEqual([200, 200, 200, 200]);
+	const types = [{ type: "implementation", workflowRefs: definitions.map(d => d.ref) }] as Parameters<typeof workflowSupported>[1];
+	for (const { ref } of definitions) expect(workflowSupported({ workflowRef: ref }, types)).toBe(true);
+});
+
+it("ranks actual ports, recursion, expanded work and panel contracts independently before grouping", () => {
+	const doc = { id: "team.parent@1", steps: [{ end: {} }] };
+	const catalogue: Catalogue = {
+		definitions: [9, 10, 12, 14, 15, 16].map(v => v === 12 ? { ...version(v), source: '{"inputs":{"plan":"Artifact"}}' } : version(v)),
+		contracts: [], examples: [], presets: [], replacement: "", maxExpanded: 128, maxDepth: 8,
+		calls: Object.fromEntries([9, 10, 12, 14, 15, 16].map(v => [version(v).ref, {
+			reviewers: ["general"], expanded: v === 15 ? 128 : 1, depth: v === 16 ? 8 : 1,
+			dependencies: v === 14 ? [doc.id] : [], panelIssue: v === 10 || v === 12 ? "Extra bindings" : undefined,
+		}])),
+	};
+	const scope = workflowGraph(doc)!.main;
+	const calls = callChoices(catalogue, doc, scope, {}, new Map());
+	expect(calls.families[0].best.version).toBe(10);
+	expect(calls.byRef.get(version(12).ref)?.manual).toContain("plan");
+	expect(calls.byRef.get(version(14).ref)?.blocked).toContain("Recursive");
+	expect(calls.byRef.get(version(15).ref)?.blocked).toContain("expanded");
+	expect(calls.byRef.get(version(16).ref)?.blocked).toContain("nesting");
+	expect(callChoices(catalogue, doc, scope, {}, new Map([["$plan", { ref: "$plan", type: "Artifact", title: "Plan" }]])).families[0].best.version).toBe(12);
+	const panels = panelChoices(catalogue, doc, {}, {});
+	expect(panels.families[0].best.version).toBe(9);
+	expect(panels.byRef.get(version(12).ref)?.blocked).toMatch(/manually/);
+});
+
+it("reserves identities across gaps and never wraps an exhausted family", () => {
+	expect(nextVersion("a@9", ["a@12", "a@10", "a@14", "b@99"])).toBe("a@15");
+	expect(nextVersion("a@9", ["a@999999999"])).toBeUndefined();
+	expect(projectRef("Release", ["team.release", "team.release-2@3"])).toBe("team.release-3@1");
+	expect(projectRef("設計", [])).toBe("team.workflow@1");
+});

@@ -7,7 +7,7 @@ import { acknowledge, dirty, editFields, openSession, parsed, projection, transa
 it.each(workflowFixtures)("round-trips the full %s document through repeated source and structure edits", (name) => {
 	const initial = fixtureDefinition(name);
 	const doc = projection(initial.document)!;
-	const copy = newWorkflow([initial.ref], initial);
+	const copy = newWorkflow("team.copy@1", initial);
 	expect(copy.definition.ref).not.toBe(initial.ref);
 	let s = openSession(copy);
 	for (let pass = 0; pass < 3; pass++) {

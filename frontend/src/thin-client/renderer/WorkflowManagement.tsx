@@ -247,7 +247,7 @@ export function WorkflowManagement({ hostId, projectId, connection, catalogue, l
 							(mode === "archive" && checking) || (mode === "deleteDraft" && hiddenDraft)}
 						onClick={submit}>{busy ? "Saving…" : labels[mode]}</Button>
 				</div>
-			</> : !conflict && (supplied ? <p>AO supplies this {doc.example ? "template" : "workflow"}. Make a copy in the editor to customise it.</p>
+			</> : !conflict && (supplied ? <p>AO supplies this {doc.example ? "template" : "workflow"}. Choose Duplicate as new in the editor to customise it.</p>
 				: buffer ? <>
 					<p>Open the draft to keep editing. Discarding only removes this local copy.</p>
 					<Button variant="destructive-ghost" onClick={() => setMode("discard")}><Trash2 />Discard local changes</Button>

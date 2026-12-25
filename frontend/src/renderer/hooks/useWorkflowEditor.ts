@@ -1,10 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import {
-	draftKey, newWorkflow, rememberDraft, type Catalogue, type Definition, type WorkflowDocument,
+	draftKey, familyOf, newWorkflow, nextVersion, projectRef, rememberDraft, versionOf, type Catalogue, type Definition, type WorkflowDocument,
 } from "../lib/workflow-definitions";
 import {
 	acknowledge, dirty, editFields, openSession, parsed, projection, transact, travel, type EditTarget, type Fields, type Session,
@@ -36,8 +36,34 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 	const original = catalogue.definitions.find((item) => item.ref === session.base);
 	const preview = validated?.catalogue === catalogue ? validated.result : undefined;
 	const remote = catalogue.definitions.find((d) => d.ref === session.definition.ref);
+	const { data: local = [] } = useQuery<WorkflowDocument[]>({ queryKey: key, queryFn: skipToken, gcTime: Infinity });
+	const pending = useMutationState({
+		filters: { mutationKey: key, status: "pending" },
+		select: mutation => (mutation.state.variables as WorkflowWrite).snapshot,
+	});
+	const ref = session.definition.ref;
+	const id = familyOf(ref);
+	const siblings = catalogue.definitions.filter(d => familyOf(d.ref) === id);
+	const taken = [...catalogue.definitions.map(d => d.ref), ...local.map(d => d.definition.ref),
+		...pending.map(d => d.definition.ref), ...catalogue.retired ?? []];
+	const next = nextVersion(ref, taken);
+	const historic = siblings.some(d => d.published && versionOf(d.ref) > versionOf(ref));
+	const drafts: WorkflowDocument[] = local.filter(d => familyOf(d.definition.ref) === id &&
+		(!("past" in d) || dirty(d) || d.conflict || siblings.some(r =>
+			!r.published && r.ref === d.definition.ref && r.revision === d.definition.revision)));
+	for (const definition of siblings) {
+		if (!definition.published && !drafts.some(d => d.definition.ref === definition.ref))
+			drafts.push({ definition });
+	}
+	// Reload keeps the losing buffer in Drafts. It cannot write the host's
+	// newer revision and must not prevent the reloaded document from doing so.
+	const localConflict = !readOnly && local.some(d => d.localId !== session.localId &&
+		d.definition.ref === ref && (!("past" in d) || dirty(d) || d.conflict) &&
+		!(session.saved?.ref === ref && session.saved.revision > d.definition.revision));
 	const conflict = session.conflict || (!readOnly && remote &&
 		(remote.published || remote.revision > session.definition.revision) ? remote.ref : undefined);
+	const retired = catalogue.retired?.includes(id);
+	const moving = !readOnly && session.saved && session.saved.ref !== ref ? session.saved : undefined;
 
 	useLayoutEffect(() => {
 		mounted.current = true;
@@ -79,10 +105,14 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		store(openSession(next));
 	}
 
-	function copy(d: Definition) {
-		const local = cache.getQueryData<WorkflowDocument[]>(key) ?? [];
-		replace(newWorkflow([...catalogue.definitions.map((item) => item.ref),
-			...local.map((item) => item.definition.ref)], d));
+	function freshVersion() {
+		if (!next || !conflict || write.isPending) return;
+		const doc = projection(session.definition.document);
+		if (!doc) return;
+		// The contested draft belongs to another writer. Keep this buffer
+		// and its history but never move or borrow the other writer's token.
+		const detached = session.saved?.ref === conflict ? { ...session, saved: undefined, base: session.sourceRef } : session;
+		change(editFields(detached, { ...doc, id: next }));
 	}
 
 	async function refresh() {
@@ -97,6 +127,9 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 				params: { path: { projectId } },
 				body: {
 					operation,
+					moveFrom: (operation === "draft" || operation === "publish") && snapshot.saved &&
+						snapshot.saved.ref !== snapshot.definition.ref
+						? { ref: snapshot.saved.ref, revision: snapshot.saved.revision } : undefined,
 					// A broken draft cannot provide a semantic comparison.
 					base: original?.document || projection(original?.source) ? snapshot.base : undefined,
 					// Only an explicit choice in the editor can give up pending creation details.
@@ -113,8 +146,8 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 	}
 
 	async function draftTarget(snapshot: Session) {
-		const { definition, saved } = snapshot;
-		if (definition.document || !saved || definition.ref === saved.ref) return snapshot;
+		const { definition } = snapshot;
+		if (definition.document) return snapshot;
 
 		// After an unsaved rename, raw text may name the acknowledged draft
 		// again. Resolve the ID without switching modes or replacing the text.
@@ -134,8 +167,19 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		mutationFn: async ({ operation, snapshot }: WorkflowWrite) => {
 			let target = snapshot;
 			try {
-				if (operation === "draft") target = await draftTarget(snapshot);
+				if (operation === "draft") {
+					target = await draftTarget(snapshot);
+					if (target.definition.ref !== snapshot.definition.ref) {
+						if (latest.current.definition === snapshot.definition) {
+							store({ ...target, selection: latest.current.selection });
+							if (mounted.current) setFailure("Review the imported ID before saving to " + target.definition.ref + ".");
+						}
+						return;
+					}
+				}
 				const { definition } = await request(operation, target);
+				if (definition.ref !== target.definition.ref || definition.published !== (operation === "publish") ||
+					!Number.isSafeInteger(definition.revision) || definition.revision <= target.definition.revision) throw new Error("Unexpected save response. Check the host before retrying.");
 				if (definition.published) {
 					cache.setQueryData<WorkflowDocument[]>(key, (items) =>
 						items?.filter((item) => item.localId !== snapshot.localId));
@@ -145,14 +189,8 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 			} catch (error) {
 				const message = (error as Error).message;
 				if (mounted.current) setFailure(message);
-				if (/revision changed|already published/i.test(message)) {
-					// A direct source save can propose a different ID. Resolve it
-					// through the same host even if Back has closed this editor.
-					let ref = target.definition.ref;
-					if (!target.definition.document) {
-						const imported = await request("parse", snapshot).catch(() => undefined);
-						if (imported) ref = imported.definition.ref;
-					}
+				if (/revision changed|already published|workflow changed/i.test(message)) {
+					const ref = /workflow changed/i.test(message) && target.saved ? target.saved.ref : target.definition.ref;
 					if (latest.current.definition.ref === snapshot.definition.ref)
 						store({ ...latest.current, conflict: ref });
 					await refresh();
@@ -164,7 +202,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		},
 	});
 
-	async function submit(operation: Operation, asCopy = false) {
+	async function submit(operation: Operation) {
 		if (write.isPending || (operation === "publish" && (!preview || conflict || preview.issues?.length))) return;
 		invalidate();
 		if (operation === "publish" || operation === "draft") {
@@ -178,7 +216,6 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 			if (ticket !== generation.current || !mounted.current) return;
 			if (!projection(data.definition.document)) throw new Error("The host did not return a parsed workflow.");
 			const next = parsed(latest.current, data.definition);
-			if (asCopy) return copy(next.definition);
 			store({ ...next, yaml: operation === "parse" ? false : next.yaml });
 			if (operation === "validate") setValidated({ result: data, catalogue });
 		} catch (error) {
@@ -205,7 +242,14 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 			if (reading === "parse") invalidate();
 			store({ ...latest.current, yaml });
 		},
-		copy: () => session.definition.document ? copy(session.definition) : submit("parse", true),
+		next, historic, drafts, moving, retired, localConflict, freshVersion,
+		busy: (draft: WorkflowDocument) => pending.some(d => d.localId === draft.localId || d.definition.ref === draft.definition.ref),
+		resume: replace,
+		suggestId: (name: string) => projectRef(name, taken),
+		create: (destination: string, name?: string) => {
+			if (!readOnly || !session.definition.document || taken.includes(destination)) return;
+			replace(newWorkflow(destination, session.definition, name));
+		},
 		reload: async () => {
 			invalidate();
 			const ticket = generation.current;

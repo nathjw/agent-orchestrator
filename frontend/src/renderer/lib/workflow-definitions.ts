@@ -6,7 +6,11 @@ export type Definition = components["schemas"]["WorkflowDefinition"];
 export type Catalogue = components["schemas"]["ControllersWorkflowCatalogue"];
 
 export function familyOf(ref: string) {
-	return ref.split("@")[0];
+	return ref.replace(/@\d+$/, "");
+}
+
+export function versionOf(ref: string) {
+	return Number(/^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@([1-9][0-9]{0,8})$/.exec(ref)?.[1]) || 0;
 }
 
 export function workflowName(ref: string, definition?: Definition) {
@@ -19,6 +23,7 @@ export function workflowName(ref: string, definition?: Definition) {
 export type WorkflowDocument = Session | {
 	definition: Definition;
 	base?: string;
+	sourceRef?: string;
 	example?: boolean;
 	// Local identity survives edits to the revision inside the document.
 	localId?: string;
@@ -32,23 +37,34 @@ export function rememberDraft(cache: QueryClient, key: string[], draft: Workflow
 	]);
 }
 
-export function newWorkflow(taken: string[], template?: Definition) {
-	const original = template && /^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@[1-9][0-9]{0,8}$/.test(template.ref)
-		? template.ref : "team.new@1";
-	const name = original.replace(/^ao\./, "team.").replace(/@\d+$/, "");
-	let version = Number(original.split("@")[1]) || 1;
-	const unavailable = new Set(taken);
-	if (template) unavailable.add(original);
-	while (unavailable.has(name + "@" + version)) version = version === 999999999 ? 1 : version + 1;
-	const id = name + "@" + version;
+export function nextVersion(ref: string, taken: string[]) {
+	const id = familyOf(ref);
+	let highest = versionOf(ref);
+	for (const other of taken) if (familyOf(other) === id) highest = Math.max(highest, versionOf(other));
+	if (highest && highest < 999999999) return id + "@" + (highest + 1);
+	return undefined;
+}
+
+export function projectRef(name: string, taken: string[]) {
+	const slug = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+	const prefix = "team." + (slug || "workflow").slice(0, 86);
+	const ids = new Set(taken.map(familyOf));
+	let id = prefix;
+	for (let i = 2; ids.has(id); i++) id = prefix + "-" + i;
+	return id + "@1";
+}
+
+export function newWorkflow(id: string, template?: Definition, name?: string) {
 	const doc = template ? JSON.parse(template.document ?? template.source) : {
 		apiVersion: "ao/v1", inputs: { prompt: "Text", files: "Artifact[]" }, outputs: {}, steps: [],
 	};
 	return {
 		localId: crypto.randomUUID(),
 		base: template?.published ? template.ref : undefined,
+		sourceRef: template?.ref,
 		definition: {
 			ref: id, revision: 0, published: false, presets: template?.presets,
+			initialDetails: name ? { name: name.trim(), description: template?.family?.description ?? "" } : undefined,
 			document: JSON.stringify({ ...doc, id }),
 			source: formatSource({ ...doc, id }),
 		},

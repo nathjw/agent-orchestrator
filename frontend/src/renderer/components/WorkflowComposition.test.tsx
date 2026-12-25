@@ -1,3 +1,4 @@
+import { duplicateWorkflow, pickWorkflow } from "./workflow-picker.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -48,8 +49,11 @@ function open(definition: Definition, overrides: Partial<Catalogue> = {}) {
 it("inspects the published version, requires explicit replacement and preserves the approved specification and signals", async () => {
 	const user = open(fixtureDefinition("testdata/design"));
 	await user.click(button("Build"));
-	await user.selectOptions(field("Workflow version"), copy.ref);
-	expect(within(field("Workflow version")).queryByText("team.specification@2")).toBeNull();
+	await user.click(field("Workflow version"));
+	await user.type(screen.getByRole("searchbox"), "team.specification@2");
+	expect(screen.getByText("No matching workflows.")).toBeVisible();
+	await user.clear(screen.getByRole("searchbox"));
+	await user.click(button(/team.copy@5/));
 	expect(button("Undo")).toBeDisabled();
 	await user.click(button("Inspect " + copy.ref));
 	const dialog = screen.getByRole("dialog");
@@ -70,10 +74,10 @@ it("inspects the published version, requires explicit replacement and preserves 
 
 it("shows event and response together, replaces only native review, and undoes the plan and roster in one edit", async () => {
 	const user = open(implementation);
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("While running"));
 	expect(button("Request Native Review")).toBeVisible();
-	await user.selectOptions(field("Review workflow"), panel.ref);
+	await pickWorkflow(user, field("Review workflow"), panel.ref);
 	await user.click(button("Replace native review with panel"));
 	expect(button("Reserve Review")).toBeVisible();
 	expect(button("Submit Review")).toBeVisible();
@@ -95,10 +99,13 @@ it("inserts only on choosing a version and rules out nested watches and recursiv
 	await user.click(button("Feedback Ready"));
 	await user.click(button("Insert before Send Feedback"));
 	await user.click(await menu("Call a workflow…"));
-	const picker = within(field("Workflow version"));
-	expect(picker.getByRole("option", { name: /team.copy/ })).toBeDisabled();
-	expect(picker.getByRole("option", { name: /specification/ })).toBeDisabled();
-	await user.selectOptions(field("Workflow version"), panel.ref);
+	await user.click(field("Workflow version"));
+	await user.click(button("Why are some unavailable?"));
+	const picker = within(screen.getByRole("dialog", { name: "Workflow version choices" }));
+	expect(picker.getByRole("button", { name: /team.copy/ })).toBeDisabled();
+	expect(picker.getByRole("button", { name: /specification/ })).toBeDisabled();
+	await user.keyboard("{Escape}");
+	await pickWorkflow(user, field("Workflow version"), panel.ref);
 	await user.click(button("Insert " + panel.ref));
 	expect(inspector().getByText(panel.ref, { selector: "span" })).toBeVisible();
 	await user.click(button("Undo"));
@@ -107,7 +114,7 @@ it("inserts only on choosing a version and rules out nested watches and recursiv
 
 it("switches trigger and repairs the action and event binding using only compatible contracts", async () => {
 	const user = open(implementation);
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("While running"));
 	await user.click(button("CI Failure"));
 	await user.selectOptions(field("event"), "ao.feedbackReady");
@@ -165,7 +172,7 @@ it("keeps a missing pin visible until the author chooses an available replacemen
 	const user = open({ ...design, document: design.document!.replace(implementation.ref, "team.missing@7") });
 	await user.click(button("Build"));
 	expect(inspector().getByText(/Missing team.missing@7/)).toBeVisible();
-	await user.selectOptions(field("Workflow version"), copy.ref);
+	await pickWorkflow(user, field("Workflow version"), copy.ref);
 	expect(button("Undo")).toBeDisabled();
 	await user.click(button("Replace with " + copy.ref));
 	expect(inspector().queryByText(/Missing team.missing@7/)).toBeNull();
@@ -187,7 +194,7 @@ it("edits nested list operations using scoped result paths", async () => {
 
 it("blocks publication when a local revision collides with an existing host draft", async () => {
 	const user = open(implementation);
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	fireEvent.change(field("Revision"), { target: { value: "team.specification@2" } });
 	expect(screen.getByText("Conflicted")).toBeVisible();
 	host.POST.mockResolvedValueOnce({ data: { definition: { ...spec, ref: "team.specification@2", published: false }, width: 1, maxTurns: 1 } });
@@ -252,14 +259,18 @@ it("allows a PR-only panel on a manually wired review target but excludes it fro
 		definitions: [implementation, panel, slim],
 		calls: { [panel.ref]: { reviewers: roster }, [slim.ref]: { reviewers: roles, panelIssue: "Extra template bindings" } },
 	});
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("While running"));
-	expect(within(field("Review workflow")).queryByText(slim.ref)).toBeNull();
-	await user.selectOptions(field("Review workflow"), panel.ref);
+	await user.click(field("Review workflow"));
+	expect(screen.queryByRole("button", { name: /team.slim@1/ })).toBeNull();
+	await user.click(button("Why are some unavailable?"));
+	expect(button(/team.slim@1/)).toBeDisabled();
+	expect(button(/team.slim@1/)).toHaveTextContent("Wire this panel manually. Extra template bindings");
+	await user.click(button(new RegExp(panel.ref)));
 	await user.click(button("Replace native review with panel"));
 	await user.click(button("Review Target"));
 	await user.click(button("Panel"));
-	await user.selectOptions(field("Workflow version"), slim.ref);
+	await pickWorkflow(user, field("Workflow version"), slim.ref);
 	await user.click(button("Replace with " + slim.ref));
 	for (const key of ["prompt", "files", "spec"]) await user.click(button("Disconnect " + key));
 	expect(inspector().queryByText("Extra template bindings")).toBeNull();
@@ -306,7 +317,7 @@ it.each(["Then", "Else"])("excludes later parent results when suggesting a call 
 	await user.click(button(new RegExp("^" + lane + ".*Continue")));
 	await user.click(button("Add first step"));
 	await user.click(await menu("Call a workflow…"));
-	await user.selectOptions(field("Workflow version"), child.ref);
+	await pickWorkflow(user, field("Workflow version"), child.ref);
 	await user.click(button("Insert " + child.ref));
 	await user.click(button("YAML"));
 	expect(source()).toHaveProperty("steps.0." + lane.toLowerCase() + ".0.with", {});
@@ -323,7 +334,7 @@ async function validateChanges(user: ReturnType<typeof open>, section: string) {
 
 it("reports the deleted middle handler and its action without changing later handlers", async () => {
 	const user = open(implementation);
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("While running"));
 	await user.click(button("CI Failure"));
 	await user.click(button("Remove handler"));
@@ -338,7 +349,7 @@ it("matches unchanged anonymous steps after a deletion within one handler", asyn
 	doc.watch.find((row: { id: string }) => row.id === "observed").steps.unshift({ emit: "alsoOpened", value: "$event" });
 	const original = { ...implementation, document: JSON.stringify(doc) };
 	const user = open(original, { definitions: [original] });
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("While running"));
 	await user.click(button("PR Opened"));
 	await user.click(button("Actions for Emit alsoOpened"));
@@ -350,7 +361,7 @@ it("matches unchanged anonymous steps after a deletion within one handler", asyn
 
 it("keeps reordered parallel branches visible in the preview without claiming removal", async () => {
 	const user = open(panel);
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("Actions for Security"));
 	await user.click(await menu("Move earlier"));
 	const preview = await validateChanges(user, "steps");
@@ -391,7 +402,9 @@ it("keeps an archived exact call inspectable while excluding it from replacement
 	const user = open(fixtureDefinition("testdata/design"), { definitions: [implementation, { ...spec, family }] });
 	await user.click(button("Design"));
 	expect(inspector().getByText(spec.ref + " · Archived")).toBeVisible();
-	expect(within(field("Workflow version")).queryByText(/specification/i)).toBeNull();
+	await user.click(field("Workflow version"));
+	expect(screen.queryByRole("button", { name: /Prepare specification/ })).toBeNull();
+	await user.keyboard("{Escape}");
 	await user.click(button("Inspect workflow"));
 	expect(screen.getByRole("dialog")).toBeVisible();
 	expect(host.POST).not.toHaveBeenCalled();
@@ -400,8 +413,40 @@ it("keeps an archived exact call inspectable while excluding it from replacement
 it("excludes archived panels from the review replacement picker", async () => {
 	const family = { name: "Former panel", description: "", generation: 2, archived: true };
 	const user = open(implementation, { definitions: [implementation, { ...panel, family }] });
-	await user.click(button("Make a copy"));
+	await duplicateWorkflow(user);
 	await user.click(button("While running"));
 	expect(screen.queryByLabelText("Review workflow")).toBeNull();
 	expect(button("Request Native Review")).toBeVisible();
+});
+
+it("uses the compatible panel once, allows an older pin, and replaces that exact call only on request", async () => {
+	const versions = [9, 10, 12].map(n => ({ ...panel, ref: "team.review-panel@" + n,
+		document: panel.document!.replace(panel.ref, "team.review-panel@" + n) }));
+	const user = open(implementation, {
+		definitions: [implementation, ...versions], calls: {
+			[versions[0].ref]: { reviewers: roster }, [versions[1].ref]: { reviewers: roster },
+			[versions[2].ref]: { reviewers: roster, panelIssue: "Needs a manual connection" },
+		},
+	});
+	await duplicateWorkflow(user);
+	await user.click(button("While running"));
+	await user.click(field("Review workflow"));
+	expect(button(/team.review-panel@10/)).toBeEnabled();
+	expect(screen.queryByRole("button", { name: /team.review-panel@9/ })).toBeNull();
+	await user.click(button(/Choose another version/));
+	expect(button(/team.review-panel@12/)).toBeDisabled();
+	await user.click(button(/team.review-panel@9/));
+	expect(field("Review workflow")).toHaveValue(versions[0].ref);
+	await user.click(button("Replace native review with panel"));
+	await user.click(button("Review Target"));
+	await user.click(button("Panel"));
+	expect(field("Workflow version")).toHaveValue(versions[0].ref);
+	await user.click(field("Workflow version"));
+	await user.click(button(/team.review-panel@12/));
+	expect(inspector().getByText(versions[0].ref)).toBeVisible();
+	await user.click(button("Replace with " + versions[2].ref));
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch.0.steps.1.call", versions[2].ref);
+	await user.click(button("Undo"));
+	expect(source()).toHaveProperty("watch.0.steps.1.call", versions[0].ref);
 });

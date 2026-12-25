@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useShellMaybe } from "../lib/shell-context";
 import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -63,17 +64,14 @@ export function useTaskTypes(hostId?: string, enabled = true, projectId?: string
 			return data.types;
 		},
 	});
-	if (!catalogue.data || !types.isSuccess) return types;
-	return {
-		...types,
-		data: types.data.map((t) => ({
-			...t,
-			archivedRefs: catalogue.data.archived?.filter((d) => d.taskType === t.type).map((d) => d.ref),
-			workflowRefs: catalogue.data.definitions
-				.filter((d) => d.published && !d.family?.archived && d.taskType === t.type)
-				.map((d) => d.ref),
-		})),
-	};
+	// Validation and replay need every compatible pin, including archived ones.
+	const definitions = catalogue.data?.definitions;
+	const options = useMemo(() => definitions && types.data?.map(t => ({
+		...t,
+		archivedRefs: definitions.filter(d => d.published && d.family?.archived && d.taskType === t.type).map(d => d.ref),
+		workflowRefs: definitions.filter(d => d.published && !d.family?.archived && d.taskType === t.type).map(d => d.ref),
+	})), [definitions, types.data]);
+	return options ? { ...types, data: options } : types;
 }
 export function workflowSupported(value: WorkflowDraft, types?: (components["schemas"]["DomainTaskTypeOption"] & { archivedRefs?: string[] })[]) {
 	return (

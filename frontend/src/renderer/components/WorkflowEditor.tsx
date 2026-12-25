@@ -4,13 +4,14 @@ import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor"
 import { messageNode, wireIssues } from "../lib/workflow-composition";
 import { visualNodeLimit, workflowGraph } from "../lib/workflow-graph";
 import { projection } from "../lib/workflow-session";
+import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Code2, Copy, PanelLeft, Undo2, Workflow, X } from "./app-icons";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { newViewports } from "./useWorkflowViewport";
 import { WorkflowPreview } from "./WorkflowPreview";
-import { familyOf, workflowName } from "../lib/workflow-definitions";
+import { familyOf, versionOf, workflowName } from "../lib/workflow-definitions";
 import { WorkflowDetails } from "./WorkflowDetails";
 import { WorkflowSource } from "./WorkflowSource";
 
@@ -45,7 +46,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const publishing = writing === "publish";
 	const [confirmation, setConfirmation] = useState<typeof preview>();
 	const [hidden, setHidden] = useState<typeof preview>();
-	const revision = useRef<HTMLInputElement>(null);
+	const [duplicate, setDuplicate] = useState<string>();
 	const copy = useRef<HTMLButtonElement>(null);
 	const validate = useRef<HTMLButtonElement>(null);
 	const previewOpen = !!preview && preview !== hidden;
@@ -56,7 +57,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	useBackNavigation(previewOpen, dismissPreview, 83);
 	const previous = useRef(session.localId);
 	useLayoutEffect(() => {
-		if (previous.current !== session.localId) (readOnly ? copy.current : revision.current)?.focus();
+		if (previous.current !== session.localId) (readOnly ? copy.current : validate.current)?.focus();
 		previous.current = session.localId;
 	}, [session.localId, readOnly]);
 	const status = writing ? publishing ? "Publishing…" : "Saving…" : conflict ? "Conflicted" :
@@ -66,7 +67,13 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const archived = family && family.archived;
 	const detailsConflict = !!family && !!draft.initialDetails;
 	const invalidDetails = detailsConflict || (draft.initialDetails && !draft.initialDetails.name.trim());
-	const canPublish = !archived && !invalidDetails && preview && !preview.issues?.length && !writing && !conflict && !draft.ref.startsWith("ao.");
+	const project = readOnly && !session.example && !draft.ref.startsWith("ao.");
+	const version = versionOf(draft.ref);
+	const name = workflowName(draft.ref, { ...draft, family: family || undefined });
+	const destination = duplicate === undefined ? "" : editor.suggestId(duplicate);
+	const invalidTarget = invalidDetails || editor.localConflict || editor.retired || !version || draft.ref.startsWith("ao.");
+	const canSave = !writing && !editor.localConflict && (!draft.document || (!invalidTarget && !conflict));
+	const canPublish = !archived && !invalidTarget && preview && !preview.issues?.length && !writing && !conflict;
 	const view = yaml || !doc || !graph;
 
 	return (
@@ -89,14 +96,55 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 			<header className="flex max-h-[50%] shrink-0 flex-col overflow-auto border-b border-border">
 				<div className="flex min-h-13 @max-2xl:min-h-10 @max-2xl:py-1 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
 					{props.breadcrumb}
-					<input aria-label="Revision" ref={revision} value={draft.ref}
-						placeholder="team.example@1" title={draft.ref + (view ? " · Edit id in the YAML source" : " · Workflow ID and version")}
-						disabled={readOnly || publishing} readOnly={view}
-						className="min-w-28 flex-1 rounded border border-border bg-transparent px-2 py-1 font-semibold read-only:border-transparent"
-						onChange={(event) => doc && editor.edit({ ...doc, id: event.target.value })} />
-					{readOnly ? (
-						<Button ref={copy} size="sm" disabled={!doc} onClick={editor.copy}><Copy />Make a copy</Button>
-					) : (
+					<div className="min-w-32 flex-1">
+						<div className="flex items-baseline gap-1.5">
+							<strong className="truncate" title={name}>{name}</strong>
+							{!!version && <span className="text-xs text-muted-foreground">v{version}</span>}
+						</div>
+						{project && !archived && editor.next && <p className="text-xs text-muted-foreground">
+							{editor.historic ? "Restore" : "Edit"} as draft v{versionOf(editor.next)}
+						</p>}
+						{!readOnly && <p className="text-xs text-muted-foreground">
+							{session.sourceRef && <>From {session.sourceRef} → </>}
+							<span className="inline-block max-w-full">{doc ? "Publish as " : "Check YAML ID · "}{draft.ref || "No ID"}</span>
+						</p>}
+					</div>
+					{readOnly ? <>
+						{project && !archived && <>
+							{editor.drafts.map(item => <Button key={item.localId ?? item.definition.ref} size="sm"
+								disabled={editor.busy(item)} onClick={() => editor.resume(item)}>
+								Resume v{versionOf(item.definition.ref)}{item.localId && !("saved" in item && item.saved) ? " · Local" : ""}
+							</Button>)}
+							{!editor.next ? <span className="text-xs">No higher version available.</span> :
+								<Button size="sm" variant={editor.drafts.length ? "outline" : "primary"} disabled={!doc}
+									title={"Create draft " + editor.next + " from " + draft.ref}
+									onClick={() => editor.next && editor.create(editor.next)}>
+									{editor.historic ? "Restore as new version" : editor.drafts.length ? "Start v" + versionOf(editor.next) + " from v" + version : "Edit workflow"}
+								</Button>}
+						</>}
+						<Dialog open={duplicate !== undefined} onOpenChange={open => setDuplicate(open ?
+							(project ? name.slice(0, 85) + " copy" : name.slice(0, 90)) : undefined)}>
+							<DialogTrigger asChild><Button ref={copy} variant="outline" size="sm" disabled={!doc}><Copy />Duplicate as new</Button></DialogTrigger>
+							<DialogContent className="workflow-page" onKeyDown={e => e.stopPropagation()}>
+								<DialogTitle>Duplicate as new</DialogTitle>
+								<DialogDescription className="[overflow-wrap:anywhere]">
+									Copy the steps, exact calls and agent settings from {draft.ref}. This project copy starts its own history at v1.
+								</DialogDescription>
+								<label className="grid gap-1 text-sm">New workflow name
+									<Input maxLength={90} value={duplicate ?? ""} onChange={e => setDuplicate(e.target.value)} />
+								</label>
+								<p className="text-sm [overflow-wrap:anywhere]">New draft · {destination}</p>
+								<DialogFooter>
+									<DialogClose asChild><Button variant="outline">Cancel</Button></DialogClose>
+									<Button disabled={!duplicate?.trim()} onClick={() => {
+										setDuplicate(undefined);
+										editor.create(destination, duplicate);
+									}}>Create draft</Button>
+								</DialogFooter>
+							</DialogContent>
+						</Dialog>
+					</>
+					: (
 						<Dialog open={confirmation === preview && !!canPublish} onOpenChange={(open) => setConfirmation(open ? preview : undefined)}>
 							<DialogTrigger asChild><Button size="sm" disabled={!canPublish}>Publish</Button></DialogTrigger>
 							<DialogContent className="workflow-page" onKeyDown={(e) => e.stopPropagation()}>
@@ -133,12 +181,24 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					</div>}
 					<span role="status" className="ml-auto text-xs text-muted-foreground">{status}</span>
 					<div className="flex flex-wrap gap-2 @max-2xl:ml-auto">
-						{!readOnly && <Button size="sm" variant="outline" disabled={!!writing || !!invalidDetails} onClick={() => editor.submit("draft")}>Save draft</Button>}
+						{!readOnly && <Button size="sm" variant="outline" disabled={!canSave} onClick={() => editor.submit("draft")}>Save draft</Button>}
 						<Button ref={validate} size="sm" variant="accent" aria-disabled={reading === "validate"} disabled={!!writing} onClick={() => reading !== "validate" && editor.submit("validate")}>
 							{reading === "validate" ? "Validating…" : "Validate and preview"}
 						</Button>
 					</div>
 				</div>
+				<details className="px-3 pb-2 text-xs">
+					<summary className="cursor-pointer text-muted-foreground">{readOnly ? "Exact ID · " + draft.ref : "Advanced · Workflow ID"}</summary>
+					<input aria-label="Revision" value={draft.ref} placeholder="team.example@1"
+						disabled={readOnly || !!writing} readOnly={view}
+						className="mt-1 w-full max-w-md rounded border border-border bg-background px-2 py-1"
+						onChange={event => doc && editor.edit({ ...doc, id: event.target.value })} />
+					{!readOnly && <p>{view ? "Edit id in YAML." : "Change the exact ID only for an import or a different destination."}</p>}
+				</details>
+				{editor.moving && <p className="px-3 pb-2">Saving moves the draft from {editor.moving.ref} to {draft.ref}. Published versions stay unchanged.</p>}
+				{editor.localConflict && <p role="alert" className="px-3 pb-2">Another local draft uses {draft.ref}. Choose a different ID.</p>}
+				{editor.retired && <p role="alert" className="px-3 pb-2">This ID was permanently deleted. Choose another ID.</p>}
+				{!readOnly && !version && <p role="alert" className="px-3 pb-2">Choose an ID such as team.build@1 with a version from 1 to 999999999.</p>}
 				{archived && <p className="px-3 pb-2">Archived · Restore this workflow in the library before publishing.</p>}
 				{!readOnly && (!family || detailsConflict) && props.catalogue.management && (
 					<details className="px-3 pb-2" open={detailsConflict || undefined}>
@@ -156,17 +216,21 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						</div>
 					</details>
 				)}
-				{family && family.name && !detailsConflict && <p className="px-3 pb-2 text-xs">{family.name}</p>}
 				{oversized && <p className="px-3 pb-2">This draft exceeds the visual editor limit of {visualNodeLimit} steps and handlers. Edit it in YAML.</p>}
 				{reading === "parse" && <p className="px-3 pb-2">Parsing YAML…</p>}
 				{conflict && (
 					<div className="flex shrink-0 flex-wrap items-center gap-2 bg-muted px-3 py-2">
-						<p>{conflict} changed on the host. Your local edits stay in Drafts.</p>
+						<p role="alert">{conflict} changed on the host. Your local edits stay in Drafts.</p>
 						<Button size="sm" variant="outline" disabled={!!writing} onClick={editor.reload}>Reload host version</Button>
-						<Button size="sm" disabled={!!writing} onClick={editor.copy}>Make a copy</Button>
+						{draft.initialDetails && doc ?
+							<Button size="sm" disabled={!!writing} onClick={() => editor.edit({ ...doc, id: editor.suggestId(name) })}>
+								Use {editor.suggestId(name)}
+							</Button> : !editor.next ? <span>No higher version available.</span> : doc ?
+							<Button size="sm" disabled={!!writing} onClick={editor.freshVersion}>Use {editor.next}</Button> :
+							<Button size="sm" disabled={!!writing} onClick={() => editor.submit("parse")}>Check YAML ID</Button>}
 					</div>
 				)}
-				{failure && !view && (failedStep ? <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+				{failure && !(conflict && /revision changed|already published|workflow changed/i.test(failure)) && !view && (failedStep ? <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
 					<button className="underline" onClick={() => locate(failedStep.path)}>Check {failedStep.title}</button>
 					<span role="alert" className="text-error">{failure.split(": ").at(-1)}</span>
 					<details className="text-xs text-muted-foreground"><summary>Details</summary>{failure}</details>

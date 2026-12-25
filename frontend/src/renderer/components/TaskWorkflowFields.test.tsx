@@ -1,3 +1,4 @@
+import { pickWorkflow } from "./workflow-picker.test-support";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -163,17 +164,13 @@ it.each([true, false])("offers only eligible project revisions and keeps a missi
 	expect(await screen.findByRole("alert")).toHaveTextContent("team.missing@3");
 	expect(screen.queryByText("Edit workflows")).toBeNull();
 	expect(screen.queryByLabelText("Workflow YAML")).toBeNull();
-	const picker = screen.getByRole(compact ? "button" : "combobox", { name: "Workflow" });
-	if (compact) await user.click(picker);
-	const options = screen.getAllByRole(compact ? "menuitem" : "option").filter(el => compact || el.parentElement === picker);
-	expect(options.map(el => el.textContent)).toEqual(["Default", "Implementation · ao.implementation@1", "Build · team.build@2", "Missing · team.missing@3 · unavailable"]);
-	if (compact) {
-		expect(options[3]).toHaveAttribute("aria-disabled", "true");
-		await user.click(options[2]);
-	} else {
-		expect(options[3]).toBeDisabled();
-		await user.selectOptions(picker, "team.build@2");
-	}
+	const picker = screen.getByRole("button", { name: "Workflow" });
+	expect(picker).toHaveValue("team.missing@3");
+	await user.click(picker);
+	expect(screen.getByRole("button", { name: "Default" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: /ao.implementation@1/ })).toBeEnabled();
+	expect(screen.queryByRole("button", { name: /team.panel|team.plan|team.draft/ })).toBeNull();
+	await user.click(screen.getByRole("button", { name: /team.build@2/ }));
 	expect(onChange).toHaveBeenCalledWith({ workflowRef: "team.build@2", workflowPublisher: undefined });
 	expect(api.post).not.toHaveBeenCalled();
 });
@@ -186,12 +183,29 @@ it("keeps a saved Planning revision visible on a host without a catalogue and al
 		<TaskWorkflowFields hostId="old" projectId="p" value={value} onChange={onChange} />
 	</QueryClientProvider>);
 	expect(await screen.findByRole("alert")).toHaveTextContent("team.plan@7");
-	const picker = screen.getByRole("combobox", { name: "Workflow" });
+	const picker = screen.getByRole("button", { name: "Workflow" });
 	expect(picker).toHaveValue("team.plan@7");
-	expect(screen.getByRole("option", { name: /team.plan@7/ })).toBeDisabled();
+	expect(screen.getByText("Temporarily unavailable")).toBeVisible();
 	expect(onChange).not.toHaveBeenCalled();
-	await userEvent.setup().selectOptions(picker, "");
+	await pickWorkflow(userEvent.setup(), picker, "");
 	expect(onChange).toHaveBeenCalledWith({ ...value, workflowRef: undefined, workflowPublisher: undefined });
+});
+
+it("retains an exact built-in when the project catalogue fails and recovers", async () => {
+	const ref = "ao.implementation@1";
+	const types = [{ type: "implementation", workflowRefs: [ref] }];
+	api.get.mockResolvedValue({ data: { types } });
+	const onChange = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="old" projectId="p" value={{ workflowRef: ref }} onChange={onChange} />
+	</QueryClientProvider>);
+	expect(await screen.findByText("Implementation v1 · " + ref)).toBeVisible();
+	expect(screen.getByRole("checkbox", { name: /Use workflow engine/ })).toBeChecked();
+	api.get.mockResolvedValue({ data: { types, definitions: [{ ref, taskType: "implementation", published: true }] } });
+	api.post.mockResolvedValue({ data: { width: 0, maxTurns: 1 } });
+	await userEvent.setup().click(screen.getByRole("button", { name: "Retry workflows" }));
+	expect(await screen.findByRole("button", { name: "Workflow" })).toHaveValue(ref);
+	expect(onChange).not.toHaveBeenCalled();
 });
 
 const panelRef = "team.design-first@2";
@@ -430,4 +444,62 @@ it.skipIf(!inspections)("uses engine inspections for the five-member direct and 
 	expect(change.mock.calls[0][1]).toEqual(matched.panel.reviewers);
 	expect(change.mock.calls[0][0].workflowPanelKey).toEqual(matched.panel.key);
 	expect(change.mock.calls[0][0].workflowPublisher).toBeUndefined();
+});
+
+it.each([true, false])("navigates eligible history by keyboard and keeps the old exact selection on cancel (compact %s)", async compact => {
+	const user = userEvent.setup();
+	const onChange = vi.fn();
+	const rows = [1, 2, 9, 10, 12, 13].map(n => ({
+		ref: "team.design-first@" + n, published: n !== 13, taskType: n === 12 ? undefined : "implementation",
+		source: "{}", revision: 25, family: { name: "Design first", description: "Agree first" },
+	}));
+	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }], definitions: rows } });
+	api.post.mockResolvedValue({ data: { maxTurns: 1, width: 0 } });
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="h" projectId="p" compact={compact} value={{ workflowRef: rows[2].ref }} onChange={onChange} />
+	</QueryClientProvider>);
+	await screen.findByText("v10 available");
+	const picker = screen.getByRole("button", { name: "Workflow" });
+	expect(picker).toHaveTextContent("Design firstv9");
+	picker.focus();
+	await user.keyboard("{Enter}");
+	expect(screen.getByRole("searchbox")).toHaveFocus();
+	expect(screen.getByRole("button", { name: /team.design-first@10/ })).toHaveAttribute("aria-pressed", "false");
+	expect(screen.queryByRole("button", { name: /team.design-first@9/ })).toBeNull();
+	await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+	expect(screen.getByRole("button", { name: /Choose another version/ })).toHaveFocus();
+	await user.keyboard("{Enter}");
+	expect(screen.getByRole("button", { name: /team.design-first@12/ })).toBeDisabled();
+	expect(screen.getByRole("button", { name: /team.design-first@9/ })).toHaveAttribute("aria-pressed", "true");
+	expect(screen.queryByRole("button", { name: /team.design-first@13/ })).toBeNull();
+	await user.keyboard("{Escape}");
+	expect(screen.getByRole("button", { name: /Choose another version/ })).toHaveFocus();
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(picker).toHaveFocus());
+	expect(onChange).not.toHaveBeenCalled();
+	await pickWorkflow(user, picker, rows[0].ref);
+	expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ workflowRef: rows[0].ref }));
+});
+
+it("keeps a late v9 preview out of the v12 selection and clears scoped consent", async () => {
+	const user = userEvent.setup();
+	const older = Promise.withResolvers<unknown>();
+	const old = "team.design-first@9", latest = "team.design-first@12";
+	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }],
+		definitions: [old, latest].map(ref => ({ ref, taskType: "implementation", source: "{}", published: true })) } });
+	api.post.mockReturnValueOnce(older.promise).mockResolvedValue({ data: { maxTurns: 12, width: 1 } });
+	function Form() {
+		const [value, set] = useState<WorkflowDraft>({ workflowRef: old, workflowPanelKey: "previous", workflowPublisher: { id: 9, login: "old" } });
+		return <><TaskWorkflowFields hostId="h" projectId="p" value={value} onChange={set}/><output>{JSON.stringify(workflowFields(value))}</output></>;
+	}
+	render(<QueryClientProvider client={new QueryClient()}><Form/></QueryClientProvider>);
+	await screen.findByText("v12 available");
+	await user.click(screen.getByRole("button", { name: "Workflow" }));
+	await user.click(screen.getByRole("button", { name: /team.design-first@12/ }));
+	await screen.findByText(/12 initial turns/);
+	older.resolve({ data: { maxTurns: 9, width: 1, panelRoles: ["stale"] } });
+	await older.promise;
+	expect(screen.queryByText(/9 initial turns/)).toBeNull();
+	expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify({ workflowRef: latest }));
+	expect(api.post.mock.calls.map(([, request]) => request.body.definition.ref)).toEqual([old, latest]);
 });

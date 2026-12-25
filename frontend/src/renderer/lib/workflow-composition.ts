@@ -1,3 +1,4 @@
+import { workflowChoices } from "./workflow-choices";
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, workflowGraph, type Graph, type Scope } from "./workflow-graph";
 import { availableSources, baseName, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
@@ -7,8 +8,16 @@ export function published(catalogue: Catalogue, ref: Value) {
 	return catalogue.definitions.find(d => d.published && d.ref === ref);
 }
 
+// Published projections are immutable. Reuse them when the inspector
+// re-renders or a different step needs the same set of contracts.
+const documents = new WeakMap<Definition, Fields>();
 export function callDocument(def?: Definition) {
-	return projection(def?.document ?? def?.source);
+	if (!def) return undefined;
+	const cached = documents.get(def);
+	if (cached) return cached;
+	const doc = projection(def.document ?? def.source);
+	if (doc && def.published) documents.set(def, doc);
+	return doc;
 }
 
 function repeated(scope: Scope): boolean {
@@ -26,7 +35,79 @@ function otherLead(owner: Fields, catalogue: Catalogue, replacing?: Fields): boo
 	});
 }
 
-export function callProblem(def: Definition, catalogue: Catalogue, doc: Fields, scope: Scope, replacing?: Fields) {
+// The compiler supplies the full expanded cost and depth of each published
+// child. Count just the unsaved parent once, excluding the replaced subtree.
+function expandedSteps(owner: Fields, catalogue: Catalogue, replacing?: Fields): number {
+	if (owner === replacing) return 0;
+	let total = typeof owner.call === "string" ? catalogue.calls?.[owner.call]?.expanded ?? 0 : 0;
+	for (const key of ["steps", "watch", "parallel", "then", "else"]) {
+		const rows = owner[key];
+		if (!Array.isArray(rows)) continue;
+		const factor = key === "steps" && typeof owner.repeat === "number" ? owner.repeat : 1;
+		for (const row of rows) {
+			if (isRecord(row) && row !== replacing)
+				total += factor * ((key === "watch" ? 0 : 1) + expandedSteps(row, catalogue, replacing));
+		}
+	}
+	return total;
+}
+
+function expansionIssue(catalogue: Catalogue, ref: string, parent: number, weight = 1) {
+	const meta = catalogue.calls?.[ref];
+	if (catalogue.maxDepth && meta?.depth && meta.depth >= catalogue.maxDepth)
+		return "This call would exceed the nesting limit.";
+	if (catalogue.maxExpanded && meta?.expanded && parent + weight * (1 + meta.expanded) > catalogue.maxExpanded)
+		return "This call would exceed the expanded work limit.";
+	return undefined;
+}
+
+export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, step: Fields, sources: Map<string, Source>) {
+	const parent = expandedSteps(doc, catalogue, step);
+	let weight = 1;
+	for (let node = scope.parent; node; node = node.scope.parent)
+		if (node.kind === "repeat") weight *= Number(node.value.repeat);
+	const available = [...sources.values()];
+	const assigned = otherLead(doc, catalogue, step);
+	const ports = new Map<string, boolean>();
+	function canConnect(type: string) {
+		if (!ports.has(type)) ports.set(type, available.some(source => fits(source, type, doc)));
+		return ports.get(type);
+	}
+	return workflowChoices(catalogue.definitions, def => {
+		const blocked = callProblem(def, catalogue, doc, scope, step, assigned) || expansionIssue(catalogue, def.ref, parent, weight);
+		if (blocked) return { blocked };
+		const child = callDocument(def)!;
+		const inputs = record(child.inputs);
+		const missing = Object.entries(inputs).filter(([key, type]) => {
+			const name = typeName(type);
+			const bound = sources.get(String(record(step.with)[key]));
+			if (bound) return !fits(bound, name, doc);
+			if (Object.hasOwn(record(step.with), key)) return false;
+			return !name.endsWith("?") && !canConnect(name);
+		}).map(([key]) => key);
+		if (missing.length) return { manual: "Connect inputs manually · " + missing.join(", ") };
+		if (Object.keys(record(step.with)).some(key => !Object.hasOwn(inputs, key)))
+			return { manual: "Remove unused arguments after replacing." };
+		if (Array.isArray(step.forward) && step.forward.some(key => signalProblem(doc, child, String(key), catalogue.calls?.[def.ref]?.signals)))
+			return { manual: "Check forwarded signals after replacing." };
+		return {};
+	});
+}
+
+export function panelChoices(catalogue: Catalogue, doc: Fields, replacement: Fields, call: Fields) {
+	const handlers = Array.isArray(doc.watch) ? doc.watch : [];
+	const parent = expandedSteps(doc, catalogue, record(handlers.find(h => record(h).event === "ao.reviewBatch")))
+		+ expandedSteps(replacement, catalogue, call);
+	return workflowChoices(catalogue.definitions, def => {
+		const meta = catalogue.calls?.[def.ref];
+		if (!meta?.reviewers?.length && !meta?.panelIssue) return;
+		if (def.ref === doc.id || meta.dependencies?.includes(String(doc.id))) return { blocked: "Recursive call. Choose another version." };
+		if (meta.panelIssue) return { blocked: (meta.reviewers?.length ? "Wire this panel manually. " : "") + meta.panelIssue };
+		return { blocked: expansionIssue(catalogue, def.ref, parent) };
+	});
+}
+
+export function callProblem(def: Definition, catalogue: Catalogue, doc: Fields, scope: Scope, replacing?: Fields, assigned?: boolean) {
 	const meta = catalogue.calls?.[def.ref];
 	const child = callDocument(def);
 	if (doc.id === def.ref || meta?.dependencies?.includes(String(doc.id))) return "Recursive call. Choose a different revision.";
@@ -34,7 +115,7 @@ export function callProblem(def: Definition, catalogue: Catalogue, doc: Fields, 
 	if (scope.event && (meta?.reactive || child.watch)) return "A handler cannot start another watch. Call from the main flow.";
 	if (meta?.lead && (scope.event || scope.lane === "parallel" || repeated(scope)))
 		return "The lead needs a single main-flow assignment.";
-	if (meta?.lead && otherLead(doc, catalogue, replacing)) return "A lead is already assigned. Replace the existing assignment instead.";
+	if (meta?.lead && (assigned ?? otherLead(doc, catalogue, replacing))) return "A lead is already assigned. Replace the existing assignment instead.";
 	if (scope.event === "ao.reviewTarget" && !meta?.reviewers?.length)
 		return meta?.panelIssue ?? "Choose a validated review panel.";
 	return undefined;

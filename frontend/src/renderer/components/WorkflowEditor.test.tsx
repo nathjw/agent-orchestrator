@@ -1,3 +1,4 @@
+import { duplicateWorkflow, pickWorkflow } from "./workflow-picker.test-support";
 import { load } from "js-yaml";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -38,25 +39,34 @@ it("uses a draft revision only for its own reference, even when another draft ha
 	const save = screen.getByRole("button", { name: "Save draft" });
 	for (const [i, ref] of ["team.a@1", "team.b@1", "team.new@1"].entries()) {
 		fireEvent.change(screen.getByLabelText("Revision"), { target: { value: ref } });
+		if (i === 1) {
+			expect(save).toBeDisabled();
+			expect(screen.getByText(/team.b@1 changed on the host/)).toBeVisible();
+			continue;
+		}
 		await user.click(save);
-		await waitFor(() => expect(host.POST).toHaveBeenCalledTimes(i + 1));
-		expect(host.POST.mock.calls[i][1].body.definition).toMatchObject({ ref, revision: i === 0 ? 1 : 0 });
+		await waitFor(() => expect(host.POST).toHaveBeenCalledTimes(i === 0 ? 1 : 2));
+		expect(host.POST.mock.calls.at(-1)![1].body.definition).toMatchObject({ ref, revision: i === 0 ? 1 : 0 });
 	}
 });
 
 it("continues editing the reference returned by a direct YAML save without preview", async () => {
 	const source = "apiVersion: ao/v1\nid: team.new@1\nsteps: []\n";
 	const saved = { ref: "team.new@1", revision: 1, source, published: false };
-	host.POST.mockResolvedValue({ data: { definition: saved } });
+	host.POST.mockResolvedValueOnce(reply(saved.ref, 0)).mockResolvedValue({ data: { definition: saved } });
 	const user = await openDraft();
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: source } });
 	const save = screen.getByRole("button", { name: "Save draft" });
 	await user.click(save);
-	await screen.findByText("Draft saved");
-	expect(host.POST.mock.calls[0][1].body).toMatchObject({ operation: "draft", definition: { source } });
+	await screen.findByText(/Review the imported ID/);
+	expect(host.POST).toHaveBeenCalledTimes(1);
 	await user.click(save);
-	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject(saved);
+	await screen.findByText("Draft saved");
+	expect(host.POST.mock.calls[1][1].body).toMatchObject({ operation: "draft", definition: { source, revision: 0 },
+		moveFrom: { ref: "team.a@1", revision: 1 } });
+	await user.click(save);
+	expect(host.POST.mock.calls[2][1].body.definition).toMatchObject(saved);
 });
 
 it("keeps invalid YAML after a parse error and returns to Focus to inspect an invalid gate binding", async () => {
@@ -134,7 +144,7 @@ it("switches typed call versions without losing a valid mapping, then previews t
 	);
 	await user.click(action("Focus"));
 	await user.click(screen.getByRole("button", { name: /Stage 3 of 4 · Design/ }));
-	await user.selectOptions(screen.getByLabelText("Workflow version"), defs[1].ref);
+	await pickWorkflow(user, screen.getByLabelText("Workflow version"), defs[1].ref);
 	await user.click(action("Replace with team.plan@2"));
 	expect(screen.getByLabelText("Bind files").querySelector('option[value="$analysis"]')).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: /Stage 4 of 4 · Review/ }));
@@ -183,9 +193,9 @@ it("copies Implementation and replaces only its review handler with the selected
 			/>
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByRole("button", { name: "Make a copy" }));
+	await duplicateWorkflow(user);
 	await user.click(screen.getByText("While running"));
-	await user.selectOptions(screen.getByLabelText("Review workflow"), panel.id);
+	await pickWorkflow(user, screen.getByLabelText("Review workflow"), panel.id);
 	await user.click(screen.getByRole("button", { name: "Replace native review with panel" }));
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
@@ -348,7 +358,7 @@ it("retains exact YAML through validation and requires a new preview after edits
 	published.data.definition.published = true;
 	host.POST.mockResolvedValueOnce(published);
 	await user.click(action("Publish version"));
-	await screen.findByRole("button", { name: "Make a copy" });
+	await screen.findByRole("button", { name: "Duplicate as new" });
 	expect(host.POST.mock.calls[2][1].body).toMatchObject({ operation: "publish", definition: { source, revision: 1 } });
 	expect(host.POST.mock.calls.every(([, request]) => !("review" in request.body))).toBe(true);
 	expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
@@ -357,7 +367,7 @@ it("retains exact YAML through validation and requires a new preview after edits
 it("acknowledges an older save without losing new text and retries a disconnected save with its new revision", async () => {
 	const user = await openDraft();
 	const save = Promise.withResolvers<unknown>();
-	host.POST.mockReturnValueOnce(save.promise).mockRejectedValueOnce(new Error("Host disconnected"));
+	host.POST.mockResolvedValueOnce(reply("team.a@1")).mockReturnValueOnce(save.promise).mockRejectedValueOnce(new Error("Host disconnected"));
 	await user.click(action("YAML"));
 	typeSource("id: team.a@1\nsteps: []");
 	await user.click(action("Save draft"));
@@ -370,8 +380,8 @@ it("acknowledges an older save without losing new text and retries a disconnecte
 	await user.click(action("Save draft"));
 	await screen.findByText("Host disconnected");
 	expect(raw()).toHaveValue("steps: [");
-	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject({ revision: 2, source: "steps: [" });
-	host.POST.mockResolvedValueOnce({ data: { definition: { ref: "team.a@1", source: "steps: [", revision: 3, published: false } } });
+	expect(host.POST.mock.calls[2][1].body.definition).toMatchObject({ revision: 2, source: "steps: [" });
+	host.POST.mockResolvedValueOnce({ response: { status: 409 } }).mockResolvedValueOnce({ data: { definition: { ref: "team.a@1", source: "steps: [", revision: 3, published: false } } });
 	await user.click(action("Save draft"));
 	await screen.findByText("Draft saved");
 	await user.click(action("Restore last parse"));
@@ -407,9 +417,11 @@ it("keeps a direct YAML rename's acknowledged revision while typing during save"
 	const saved = reply("team.new@1");
 	const source = "id: team.new@1\nsteps: []\n";
 	saved.data.definition.source = source;
-	host.POST.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply("team.new@1", 2));
+	host.POST.mockResolvedValueOnce(reply("team.new@1", 0)).mockReturnValueOnce(pending.promise).mockResolvedValue(reply("team.new@1", 2));
 	await user.click(action("YAML"));
 	typeSource(source);
+	await user.click(action("Save draft"));
+	await screen.findByText(/Review the imported ID/);
 	await user.click(action("Save draft"));
 	const latest = source + "# still editing";
 	typeSource(latest);
@@ -423,7 +435,7 @@ it("keeps a direct YAML rename's acknowledged revision while typing during save"
 	expect(screen.getByText("Draft saved")).toBeVisible();
 	await user.click(action("Redo"));
 	await user.click(action("Save draft"));
-	expect(host.POST.mock.calls[1][1].body.definition).toMatchObject({ ref: "team.new@1", revision: 1, source: latest });
+	expect(host.POST.mock.calls[3][1].body.definition).toMatchObject({ ref: "team.new@1", revision: 1, source: latest });
 });
 
 it("recovers the original draft revision when parsing a rename back without saving", async () => {
@@ -455,6 +467,10 @@ it.each([
 	result.data.definition.source = source;
 	host.POST.mockResolvedValueOnce(reply(id, 0)).mockResolvedValueOnce(result);
 	await user.click(action("Save draft"));
+	if (id !== "team.new@1") {
+		await screen.findByText(/Review the imported ID/);
+		await user.click(action("Save draft"));
+	}
 	await screen.findByText("Draft saved");
 	expect(host.POST.mock.calls.map(([, { body }]) => body)).toMatchObject([
 		{ operation: "parse", definition: { ref: "team.new@1", revision: 0, source } },

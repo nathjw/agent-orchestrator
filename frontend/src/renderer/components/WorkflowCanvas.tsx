@@ -168,7 +168,7 @@ export function WorkflowCanvas(props: Props) {
 			target()?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 			const pane = inspector.current;
 			if (pane) {
-				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled, select:enabled"))
+				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled, select:enabled, button[data-workflow-picker]:enabled"))
 					.filter(el => !el.closest("details:not([open]), [hidden], [inert]") && (el.checkVisibility?.() ?? true));
 				const error = selected?.problems.includes(props.message) ? props.message : "";
 				const key = error.match(/\.(?:with|next|end|initial|transform)\.([\w-]+)/)?.[1];
