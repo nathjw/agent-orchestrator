@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build, verify and publish tagged releases. Build never modifies Git or GitHub."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -34,6 +35,14 @@ def tagged_installer(commit, name):
 
 def run(args, **kwargs):
     return subprocess.run([str(a) for a in args], check=True, **kwargs)
+
+
+def run_parallel(commands, **kwargs):
+    # Wait for all started commands and propagate failures to the caller.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        tasks = [pool.submit(run, command, **kwargs) for command in commands]
+        for task in tasks:
+            task.result()
 
 
 def output(args, **kwargs):
@@ -106,7 +115,13 @@ def client(source, destination, info, target):
         raise ValueError("Install Node.js 24 and npm to build the native client")
     run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "typecheck"], cwd=source)
-    run([npm, "--prefix", "frontend", "run", "thin:test", "--", "--maxWorkers=2"], cwd=source)
+    tests = [npm, "--prefix", "frontend", "run", "thin:test", "--", "--maxWorkers=2"]
+    if target == "client-windows-x64":
+        # Both shards test the same versioned export before packaging. Avoid
+        # concurrent writes to the Vitest results cache.
+        run_parallel([tests + ["--no-cache", "--no-fsModuleCache", f"--shard={i}/2"] for i in (1, 2)], cwd=source)
+    else:
+        run(tests, cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:package"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:audit"], cwd=source)
     system, packaged = client_package(target)
@@ -465,9 +480,8 @@ def publish(args):
             if remote_hash != "sha256:" + digest(path):
                 raise ValueError(f"Existing asset differs or has no GitHub digest: {name}")
     if args.command == "upload":
-        for name, path in local.items():
-            if name not in assets:
-                run(["gh", "release", "upload", args.tag, path, "--repo", args.repo])
+        run_parallel(["gh", "release", "upload", args.tag, path, "--repo", args.repo]
+                     for name, path in local.items() if name not in assets)
     if args.command == "publish":
         with tempfile.TemporaryDirectory(prefix="ao-release-notes-") as temporary:
             body = Path(temporary) / "notes.md"

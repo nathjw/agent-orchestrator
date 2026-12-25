@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -325,6 +326,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads((source / "frontend/package.json").read_bytes())["version"], "0.1.0")
         self.assertEqual((source / "tracked.txt").read_text(), "uncommitted")
 
+    def test_windows_client_requires_both_test_shards_before_packaging(self):
+        ready = Barrier(2, timeout=10)
+
+        def command(args, cwd):
+            if "thin:test" in args:
+                ready.wait()
+                if "--shard=2/2" in args:
+                    raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(release, "run", side_effect=command) as run, \
+                patch.object(release.shutil, "which", return_value="npm"), \
+                patch.object(release, "native_target", return_value="client-windows-x64"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.client(self.directory, self.directory, INFO, "client-windows-x64")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertCountEqual([args[-1] for args in commands if "thin:test" in args],
+                              ["--shard=1/2", "--shard=2/2"])
+        self.assertFalse(any("thin:package" in args for args in commands))
+
     @unittest.skipUnless(sys.platform == "linux", "Linux launcher permission preservation")
     def test_linux_client_restores_launcher_modes_from_windows_source_export(self):
         source = self.directory / "source"
@@ -533,6 +553,22 @@ class PublishingTests(unittest.TestCase):
         for call in self.run.call_args_list:
             self.assertEqual(call.args[0][:3], ["gh", "release", "upload"])
             self.assertNotIn("--clobber", call.args[0])
+
+    def test_parallel_upload_propagates_failure_and_skips_existing_assets(self):
+        self.assets = self.assets[:1]
+        missing = {p for p in self.directory.resolve().iterdir() if p.name != self.assets[0]["name"]}
+        ready = Barrier(len(missing), timeout=10)
+        failed = min(missing)
+
+        def upload(args):
+            ready.wait()
+            if args[4] == failed:
+                raise subprocess.CalledProcessError(1, args)
+
+        self.run.side_effect = upload
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.publish(self.args)
+        self.assertCountEqual([call.args[0][4] for call in self.run.call_args_list], missing)
 
     def test_upload_creates_only_a_draft_for_an_existing_verified_tag(self):
         self.remote.side_effect = [None, {"id": 1, "draft": True, "prerelease": False}]

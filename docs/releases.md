@@ -38,12 +38,17 @@ Pull requests build temporary [Windows](windows-daemon.md) and Linux daemon inst
 
 ## What gets published
 
+Platform builds run in parallel. The Windows client runs two Vitest shards on
+its native runner against the same versioned export. Both must pass before packaging.
 Each read-only build passes its tested files to the publisher via a one-day Actions artifact.
 Once all selected builds pass, the publisher verifies the archives against the tag and adds
 the installer feeds and the tagged client and daemon scripts for Bash and PowerShell.
-Only this job can attest the complete set. It verifies the signed provenance of each file
-against the workflow, ref and source commit, checks GitHub draft digests and publishes the
+The publisher uploads up to four missing assets at a time. Only this job can attest
+the complete set. It then verifies up to four files at a time against the workflow,
+ref and source commit. Any failure blocks publication. The publisher rechecks the
+draft asset list and digests before publishing the
 [release](https://github.com/nathjw/agent-orchestrator/releases).
+
 Both components ship with the license and upstream acknowledgements. Desktop
 archives include notices for bundled JavaScript, fonts and agent artwork
 under `licenses/`.

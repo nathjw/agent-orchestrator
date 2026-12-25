@@ -76,6 +76,14 @@ npm --prefix packages/product-ui run typecheck
 npm --prefix packages/product-ui test
 ```
 
+PR CI runs three Vitest shards in parallel with the build and audit. To reproduce
+one shard from the repository root, run `RUNNER_TEMP=$(mktemp -d) node .github/scripts/frontend-tests.mjs 1/3`
+on Linux. Each runner checks the partition against Vitest discovery and compares
+its JSON report with the expected files. The separate
+`scripts/workflow-acceptance.sh journeys` job generates the Go inspection fixtures
+for the renderer tests that skip without them. The required `Frontend` check
+depends on all three jobs (build, test matrix and journeys).
+
 ### Backend race tests
 
 For complete suites, the four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
@@ -102,24 +110,21 @@ go test -race -count=1 -timeout=10m \
   ./internal/service/coordination ./internal/service/report ./internal/daemon
 ```
 
-For a complete Linux backend test run, run the four-package command above, then
-the controller tests in two processes. The cost guard test has a 100 ms database
-admission limit, so run it separately from the rest of that package. Run these
-commands from `backend` with the same `GOFLAGS`:
+For a complete Linux race run, the following loop replaces the four-package
+command above. CI runs these groups on separate runners. Each runner checks
+the partition against `go list ./...`. The controller group runs the cost guard
+alone because of its 100 ms database admission limit.
 
 ```sh
-set -o pipefail
-export skip_global_compinit=1
-go test -race -count=1 -timeout=10m ./internal/httpd/controllers \
-  -run '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
-go test -race -count=1 -timeout=10m ./internal/httpd/controllers \
-  -skip '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
-go list ./... | grep -v \
-  -e '/internal/storage/sqlite$' -e '/internal/service/chat$' \
-  -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$' \
-  -e '/internal/httpd/controllers$' \
-  | xargs go test -race -count=1 -timeout=10m
+export GOFLAGS='-gcflags=modernc.org/...=-race=false' skip_global_compinit=1
+for group in storage sessions controllers services remaining; do
+  node ../.github/scripts/go-tests.mjs "$group" || exit 1
+done
 ```
+
+The required `Backend` check also waits for formatting, build, vet, CI tool tests
+and the controlled daemon restart test with a scratch binary. Both required checks
+fail if a dependency fails, is cancelled or is skipped.
 
 Install `zsh` and `fish` for shell tests and set `skip_global_compinit=1`.
 Tests may need subprocess execution and ephemeral loopback listeners.
