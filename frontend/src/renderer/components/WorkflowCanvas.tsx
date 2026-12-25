@@ -511,7 +511,7 @@ export function WorkflowCanvas(props: Props) {
 					<DialogTitle>Call a workflow</DialogTitle>
 					<DialogDescription>Choose a published revision from this project.</DialogDescription>
 					{inserting !== undefined && <div className="wf-agent text-sm">
-						<WorkflowCalls step={{}} scope={scope} catalogue={catalogue} doc={doc} inspect={inspectCall}
+						<WorkflowCalls step={{}} graph={graph} scope={scope} catalogue={catalogue} doc={doc} inspect={inspectCall}
 							readOnly={readOnly} sources={availableSources({ available: [...scope.inherited, ...scope.rows.slice(0, inserting).map(record)] }, doc, catalogue)}
 							change={step => {
 								insert(undefined);

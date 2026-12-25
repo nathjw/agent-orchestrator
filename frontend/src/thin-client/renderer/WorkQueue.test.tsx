@@ -890,3 +890,42 @@ it.each([9, 12])("retains a saved exact queue pin across catalogue refresh until
 		draft: true, title: "Edited title", settings: { autoReview: true, autoMerge: true, workflowRef: ref },
 	});
 });
+
+it("ranks queue delivery before grouping and keeps the pin when Auto merge changes", async () => {
+	const old = "team.design-first@9", latest = "team.design-first@12";
+	const item = { ...make("first", { draft: true, workflowRef: old }), prompt: "Saved brief",
+		settings: { ...settings, taskType: "implementation", autoMerge: true, workflowRef: old, workflowSnapshot: "saved" } };
+	data.items = [item];
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
+		if (path.endsWith("/workflows")) return { data: {
+			definitions: [old, latest].map(ref => ({ ref, published: true, taskType: "implementation", source: "{}" })),
+			calls: { [old]: {}, [latest]: { mergeIssue: "signals.merged: missing or incompatible offer" } },
+		} };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	const user = await setup("host", "p");
+	await user.click(screen.getByRole("button", { name: "Implement first" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	await editor.findByText(/2 initial turns/);
+	const picker = editor.getByRole("button", { name: "Workflow" });
+	const merge = editor.getByRole("checkbox", { name: "Auto merge" });
+	await user.click(picker);
+	expect(screen.getByRole("button", { name: /team.design-first@9/ })).toBeEnabled();
+	await user.click(screen.getByRole("button", { name: /Choose another version/ }));
+	expect(screen.getByRole("button", { name: /team.design-first@12/ })).toBeDisabled();
+	await user.keyboard("{Escape}{Escape}");
+	await user.click(merge);
+	expect(picker).toHaveValue(old);
+	await editor.findByText("v12 available");
+	await user.click(picker);
+	await user.click(screen.getByRole("button", { name: /team.design-first@12/ }));
+	await user.click(merge);
+	expect(picker).toHaveValue(latest);
+	expect(editor.getByText(/signals.merged/)).toBeVisible();
+	expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	await user.click(merge);
+	await waitFor(() => expect(editor.getByRole("button", { name: "Save changes" })).toBeEnabled());
+	expect(picker).toHaveValue(latest);
+});

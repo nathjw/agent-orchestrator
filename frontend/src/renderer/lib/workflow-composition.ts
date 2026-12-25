@@ -1,7 +1,7 @@
 import { workflowChoices } from "./workflow-choices";
 import type { Catalogue, Definition } from "./workflow-definitions";
-import { record, workflowGraph, type Graph, type Scope } from "./workflow-graph";
-import { availableSources, baseName, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
+import { record, references, workflowGraph, type Graph, type Scope } from "./workflow-graph";
+import { availableSources, baseName, consumers, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
 import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export function published(catalogue: Catalogue, ref: Value) {
@@ -61,8 +61,34 @@ function expansionIssue(catalogue: Catalogue, ref: string, parent: number, weigh
 	return undefined;
 }
 
-export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, step: Fields, sources: Map<string, Source>) {
+function usedOutputs(graph: Graph, producer: Fields) {
+	const root = "$" + producer.id;
+	const ports = new Set<string>();
+	for (const node of consumers(graph, producer)) {
+		const sources = node.available.includes(producer) ? node.sources : [];
+		const next = node.kind === "repeat" ? references(node.value.next) : [];
+		for (const ref of [...sources, ...next]) {
+			const [name, port] = ref.replaceAll("[]", "").split(".");
+			if (name === root) ports.add(port ?? "");
+		}
+	}
+	return [...ports];
+}
+
+function literalType(value: Value) {
+	if (typeof value === "boolean") return "Bool";
+	if (typeof value === "number") return "Int";
+	if (typeof value === "string" && (!value.startsWith("$") || value.startsWith("$$"))) return "Text";
+	return undefined;
+}
+
+export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, step: Fields, sources: Map<string, Source>, graph = step.call ? workflowGraph(doc) : undefined) {
 	const parent = expandedSteps(doc, catalogue, step);
+	const producer = scope.lane === "parallel" ? scope.parent?.value : step;
+	const used = step.call && producer?.id && graph ? usedOutputs(graph, producer) : [];
+	const previous = callDocument(published(catalogue, step.call));
+	const outputs = record(previous?.outputs);
+	const args = record(step.with);
 	let weight = 1;
 	for (let node = scope.parent; node; node = node.scope.parent)
 		if (node.kind === "repeat") weight *= Number(node.value.repeat);
@@ -80,14 +106,27 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 		const inputs = record(child.inputs);
 		const missing = Object.entries(inputs).filter(([key, type]) => {
 			const name = typeName(type);
-			const bound = sources.get(String(record(step.with)[key]));
+			const arg = args[key];
+			const bound = typeof arg === "string" && sources.get(arg);
 			if (bound) return !fits(bound, name, doc);
-			if (Object.hasOwn(record(step.with), key)) return false;
+			if (Object.hasOwn(args, key)) {
+				const literal = literalType(arg);
+				return literal !== undefined && literal !== name.replace(/\?$/, "");
+			}
 			return !name.endsWith("?") && !canConnect(name);
 		}).map(([key]) => key);
 		if (missing.length) return { manual: "Connect inputs manually · " + missing.join(", ") };
-		if (Object.keys(record(step.with)).some(key => !Object.hasOwn(inputs, key)))
+		if (Object.keys(args).some(key => !Object.hasOwn(inputs, key)))
 			return { manual: "Remove unused arguments after replacing." };
+		const offered = record(child.outputs);
+		for (const key of used) {
+			if (!key) {
+				if (previous && !sameRecord(offered, outputs)) return { manual: "Reconnect the returned record after replacing." };
+			} else if (!Object.hasOwn(offered, key) || (previous && Object.hasOwn(outputs, key) &&
+				!matchingTypes(child, offered[key], previous, outputs[key]))) {
+				return { manual: "Reconnect downstream output · " + key };
+			}
+		}
 		if (Array.isArray(step.forward) && step.forward.some(key => signalProblem(doc, child, String(key), catalogue.calls?.[def.ref]?.signals)))
 			return { manual: "Check forwarded signals after replacing." };
 		return {};
@@ -125,7 +164,11 @@ export function signalProblem(doc: Fields, child: Fields, key: string, emitted?:
 	const signal = record(child.signals)[key];
 	const declared = record(doc.signals)[key];
 	if (!signal || !declared || (emitted && !emitted.includes(key))) return true;
-	// Signals require the same wrappers in both directions. Record names are
+	return !matchingTypes(child, signal, doc, declared);
+}
+
+function matchingTypes(child: Fields, from: Value, doc: Fields, to: Value) {
+	// Ports require the same wrappers in both directions. Record names are
 	// local to each document, including those used by nested fields.
 	const checked = new Set<string>();
 	function matches(from: Value, to: Value): boolean {
@@ -141,7 +184,7 @@ export function signalProblem(doc: Fields, child: Fields, key: string, emitted?:
 			Object.keys(fields).length === Object.keys(expected).length &&
 			Object.entries(fields).every(([k, type]) => Object.hasOwn(expected, k) && matches(type, expected[k]));
 	}
-	return !matches(signal, declared);
+	return matches(from, to);
 }
 
 export function actionOptions(catalogue: Catalogue, scope: Scope) {

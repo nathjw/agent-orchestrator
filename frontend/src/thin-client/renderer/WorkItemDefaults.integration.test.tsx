@@ -21,7 +21,7 @@ vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
  agentModelsQueryOptions: () => ({queryKey:["fixture-models"], queryFn:mocks.catalog, staleTime:Infinity}),
 }));
 vi.mock("../../renderer/lib/host-clients", () => {
- const client = () => ({ GET:mocks.get, PUT:mocks.put });
+ const client = () => ({ GET:mocks.get, PUT:mocks.put, POST:async () => ({data:{width:1,maxTurns:2}}) });
  return { clientForHost:client, clientForSessionHost:client };
 });
 
@@ -61,6 +61,30 @@ it("groups project defaults by role without changing their values", async () => 
   expect(row.getByRole("checkbox", { name: "Use memories" })).toBeVisible();
  }
  expect(mocks.put).not.toHaveBeenCalled();
+});
+
+it("rechecks the exact default against delivery requirements before saving Auto merge", async () => {
+ const user = userEvent.setup();
+ const ref = "team.delivery@12";
+ const get = mocks.get.getMockImplementation()!;
+ mocks.get.mockImplementation(async (path:string) => {
+  if (path.endsWith("work-queue")) return {data:{defaults:{...inherited,workflowRef:ref}}};
+  if (path.endsWith("task-types")) return {data:{types:[{type:"implementation"}]}};
+  if (path.endsWith("workflows")) return {data:{
+   definitions:[ref,"team.delivery@9"].map(ref=>({ref,published:true,taskType:"implementation",source:"{}"})),
+   calls:{[ref]:{mergeIssue:"Missing merged signal"}},
+  }};
+  return get(path);
+ });
+ await openDefaults();
+ const picker = await screen.findByRole("button",{name:"Workflow"});
+ await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));
+ expect(picker).toHaveValue(ref);
+ expect(await screen.findByText(/Missing merged signal/)).toBeVisible();
+ await user.click(picker);
+ expect(screen.getByRole("button",{name:/team.delivery@9/})).toBeEnabled();
+ await user.keyboard("{Escape}");
+ await expectNoOverride();
 });
 
 it("keeps inherited defaults when the reviewer catalog arrives and the user leaves without editing", async () => {

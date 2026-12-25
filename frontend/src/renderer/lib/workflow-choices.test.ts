@@ -64,3 +64,40 @@ it("reserves identities across gaps and never wraps an exhausted family", () => 
 	expect(projectRef("Release", ["team.release", "team.release-2@3"])).toBe("team.release-3@1");
 	expect(projectRef("設計", [])).toBe("team.workflow@1");
 });
+
+it.each([
+	["bound integer", "Artifact", "spec", "count"],
+	["consumed output", "Int", "result", "spec"],
+] as const)("retains the compatible version for a %s", (_, type, output, problem) => {
+	const step = { id: "design", call: version(9).ref, with: { count: 3 } };
+	const doc = { id: "team.parent@1", steps: [step, { end: { spec: "$design.spec" } }] };
+	const catalogue: Catalogue = {
+		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
+			inputs: { count: n === 9 ? "Int" : type }, outputs: { [n === 9 ? "spec" : output]: "Artifact" },
+		}) })),
+		contracts: [], examples: [], presets: [], replacement: "",
+	};
+	const graph = workflowGraph(doc)!;
+	const choices = callChoices(catalogue, doc, graph.main, step, new Map(), graph);
+	expect(choices.families[0].best.version).toBe(9);
+	expect(choices.byRef.get(version(12).ref)?.manual).toContain(problem);
+});
+
+it("only checks outputs used in the replaced call's own scope", () => {
+	const left = { id: "design", call: version(9).ref };
+	const right = { id: "design", call: version(9).ref };
+	const doc = { id: "team.parent@1", steps: [{ if: true,
+		then: [left, { end: { spec: "$design.spec" } }],
+		else: [right, { end: { spec: "$design.result" } }],
+	}] };
+	const catalogue: Catalogue = {
+		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
+			inputs: {}, outputs: n === 9 ? { spec: "Artifact", result: "Artifact" } : { result: "Artifact" },
+		}) })),
+		contracts: [], examples: [], presets: [], replacement: "",
+	};
+	const graph = workflowGraph(doc)!;
+	const [yes, no] = graph.main.nodes[0].children;
+	expect(callChoices(catalogue, doc, yes, left, new Map(), graph).families[0].best.version).toBe(9);
+	expect(callChoices(catalogue, doc, no, right, new Map(), graph).families[0].best.version).toBe(12);
+});

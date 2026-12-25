@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { callChoices, callDocument, panelChoices, pinCall, published, signalProblem, suggest } from "../lib/workflow-composition";
-import { record, type Scope } from "../lib/workflow-graph";
+import { record, type Graph, type Scope } from "../lib/workflow-graph";
 import { typeName } from "../lib/workflow-ports";
 import { projection, isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { WorkflowPicker } from "./WorkflowPicker";
@@ -10,6 +10,7 @@ import { Mappings, type ExpressionContext } from "./WorkflowExpression";
 
 type Props = ExpressionContext & {
 	catalogue: Catalogue;
+	graph: Graph;
 	scope: Scope;
 	step: Fields;
 	change: (step: Fields) => void;
@@ -20,12 +21,12 @@ function signature(fields: Value) {
 	return Object.entries(record(fields)).map(([k, type]) => k + " · " + typeName(type)).join(", ") || "None";
 }
 
-export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...context }: Props) {
+export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, ...context }: Props) {
 	const { doc, sources, readOnly } = context;
 	const [candidate, choose] = useState("");
 	const target = published(catalogue, step.call);
 	const current = callDocument(target);
-	const choices = callChoices(catalogue, doc, scope, step, sources);
+	const choices = callChoices(catalogue, doc, scope, step, sources, graph);
 	const choice = choices.byRef.get(candidate);
 	const selected = choice?.definition;
 	const next = callDocument(selected);
@@ -44,7 +45,7 @@ export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...cont
 		</section>}
 		{!readOnly && <section>
 			<strong>{step.call ? "Replace pinned version" : "Published workflows"}</strong>
-			<WorkflowPicker label="Workflow version" placeholder="Choose a workflow"
+			<WorkflowPicker label="Workflow version" placeholder="Choose a workflow" allowReselect
 				value={candidate || String(step.call ?? "")} choices={choices} onChange={choose} />
 			{!candidate && <p>Publish missing versions in this project. A new version never updates existing calls.</p>}
 			{selected && next && <>

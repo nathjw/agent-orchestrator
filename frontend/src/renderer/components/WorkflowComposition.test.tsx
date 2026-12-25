@@ -91,6 +91,24 @@ it("shows event and response together, replaces only native review, and undoes t
 	expect(source()).toEqual({ ...original, id: "team.implementation@1" });
 });
 
+it("repairs an imported reviewer order by explicitly reselecting the same panel", async () => {
+	const draft = fixtureDefinition("implementation");
+	const doc = JSON.parse(draft.document!);
+	const replacement = JSON.parse(fixtureDefinition("testdata/replacement").document!);
+	replacement.steps[1].roster = roster.toReversed();
+	doc.watch[0] = replacement;
+	doc.inputs.plan = "Artifact";
+	const user = open({ ...draft, document: JSON.stringify(doc) });
+	await user.click(button("While running"));
+	await user.click(button("Review Target"));
+	await user.click(button("Panel"));
+	expect(field("Workflow version")).toHaveValue(panel.ref);
+	await pickWorkflow(user, field("Workflow version"), panel.ref);
+	await user.click(button("Replace with " + panel.ref));
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("watch.0.steps.1.roster", roster);
+});
+
 it("inserts only on choosing a version and rules out nested watches and recursive dependencies", async () => {
 	const user = open(fixtureDefinition("implementation"), { calls: {
 		[copy.ref]: { reactive: true }, [spec.ref]: { dependencies: [implementation.ref] }, [panel.ref]: {},

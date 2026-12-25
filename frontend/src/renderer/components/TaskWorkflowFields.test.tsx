@@ -476,6 +476,7 @@ it.each([true, false])("navigates eligible history by keyboard and keeps the old
 	expect(screen.getByRole("button", { name: /Choose another version/ })).toHaveFocus();
 	await user.keyboard("{Escape}");
 	await waitFor(() => expect(picker).toHaveFocus());
+	await pickWorkflow(user, picker, rows[2].ref);
 	expect(onChange).not.toHaveBeenCalled();
 	await pickWorkflow(user, picker, rows[0].ref);
 	expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ workflowRef: rows[0].ref }));

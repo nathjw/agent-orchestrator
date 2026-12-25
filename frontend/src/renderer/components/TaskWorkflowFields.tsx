@@ -111,6 +111,7 @@ export function TaskWorkflowFields({
 	hostId,
 	projectId,
 	review,
+	queueAutoMerge,
 	disabled = false,
 	allowReview = true,
 	defaultsOnly = false,
@@ -126,6 +127,8 @@ export function TaskWorkflowFields({
 	hostId?: string;
 	projectId?: string;
 	review?: components["schemas"]["WorkflowReviewerSelection"];
+	/** Undefined for direct tasks, which have no queue delivery requirement. */
+	queueAutoMerge?: boolean;
 	disabled?: boolean;
 	allowReview?: boolean;
 	defaultsOnly?: boolean;
@@ -136,10 +139,16 @@ export function TaskWorkflowFields({
 	const catalogue = useCatalogue(hostId, projectId);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
 	const selected = value.taskType ?? "implementation";
-	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d =>
-		d.taskType === selected ? {} : { blocked: d.taskType
+	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d => {
+		if (d.taskType !== selected) return { blocked: d.taskType
 			? "For " + (taskTypeLabels[d.taskType as TaskType] ?? d.taskType) + " tasks only"
-			: "Use inside another workflow" }), [catalogue.data, selected]);
+			: "Use inside another workflow" };
+		if (queueAutoMerge === undefined) return {};
+		const contract = catalogue.data?.calls?.[d.ref];
+		const merge = selected === "implementation" && queueAutoMerge;
+		const issue = merge ? contract?.mergeIssue : contract?.queueIssue;
+		return issue ? { blocked: (merge ? "Auto Merge unavailable · " : "Queue delivery unavailable · ") + issue } : {};
+	}), [catalogue.data, selected, queueAutoMerge]);
 	const current = choices.byRef.get(value.workflowRef ?? "");
 	const definition = current && !current.blocked ? current.definition : undefined;
 	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
@@ -153,7 +162,7 @@ export function TaskWorkflowFields({
 		review?.worker,
 		review?.autoReview,
 	]);
-	const target = JSON.stringify([scope, review?.reviewers, draft, disabled]);
+	const target = JSON.stringify([scope, review?.reviewers, draft, disabled, queueAutoMerge]);
 	const check = useQuery({
 		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, value.taskType],
 		enabled: !!hostId && !!projectId && !!definition,
@@ -186,7 +195,7 @@ export function TaskWorkflowFields({
 		(queued ? !!undo && !undo.edited && panel.matches : !panel.matches);
 	const ready = !panel || (!!panel.key && (panel.matches || applied));
 	const valid = !value.workflowRef || (workflowSupported(value, types.data) &&
-		(!definition ? fallback : !!preview && (!active || (ready && (draft || !!samePublisher)))));
+		(!definition ? fallback : defaultsOnly || (!!preview && (!active || (ready && (draft || !!samePublisher))))));
 	const panelActive = preview ? active : undefined;
 	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive), [onValidityChange, valid, panel, panelActive]);
 

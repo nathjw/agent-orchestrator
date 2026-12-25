@@ -14,10 +14,11 @@ type Props = {
 	placeholder?: string;
 	compact?: boolean;
 	disabled?: boolean;
+	allowReselect?: boolean;
 	status?: string;
 };
 
-export function WorkflowPicker({ choices, label, value, onChange, disabled, compact, placeholder, status }: Props) {
+export function WorkflowPicker({ choices, label, value, onChange, disabled, compact, placeholder, status, allowReselect }: Props) {
 	const [open, setOpen] = useState(false);
 	const [unavailable, showUnavailable] = useState(false);
 	const [history, setHistory] = useState("");
@@ -64,7 +65,7 @@ export function WorkflowPicker({ choices, label, value, onChange, disabled, comp
 	}
 	function select(ref: string) {
 		setOpen(false);
-		if (value !== ref) onChange(ref);
+		if (allowReselect || value !== ref) onChange(ref);
 	}
 	const back = () => history ? page("") : setOpen(false);
 	useBackNavigation(open && !disabled, back, 110);

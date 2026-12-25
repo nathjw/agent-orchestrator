@@ -40,11 +40,12 @@ export function WorkItemSettingsFields({onLeadDefault,hasLeadDefault,settings,se
  const [costValid,setCostValid]=useState(true);
  const [additionalValid,setAdditionalValid]=useState(true);
  const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
- const valid=workflowValid(settings)&&workflowSupported(settings, types.data)&&(implementation||Boolean(eligibility))&&costValid&&leadValid&&presetsValid&&(!(implementation&&settings.autoReview||review)||additionalValid&&reviewerValid)&&Boolean(settings.lead.agent)&&Boolean(hasLeadDefault||settings.lead.agentConfig?.model||settings.lead.agentConfig?.mode);
+ const [deliveryValid,setDeliveryValid]=useState(true);
+ const valid=deliveryValid&&workflowValid(settings)&&workflowSupported(settings, types.data)&&(implementation||Boolean(eligibility))&&costValid&&leadValid&&presetsValid&&(!(implementation&&settings.autoReview||review)||additionalValid&&reviewerValid)&&Boolean(settings.lead.agent)&&Boolean(hasLeadDefault||settings.lead.agentConfig?.model||settings.lead.agentConfig?.mode);
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  const leadMemories = <MemoryOptIn value={Boolean(settings.useMemories)} onChange={value=>patch({useMemories:value})} harness={settings.lead.agent??""} directory={memoryDirectory}/>;
- const workflow = <TaskWorkflowFields defaultsOnly hostId={hostId} projectId={projectId} review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
+ const workflow = <TaskWorkflowFields defaultsOnly queueAutoMerge={Boolean(settings.autoMerge)} onValidityChange={setDeliveryValid} hostId={hostId} projectId={projectId} review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}} value={settings} onChange={value=>setSettings(current=>({...current,...value,workflowSnapshot:undefined,...(value.taskType!==current.taskType ? {autoReview:false,autoMerge:false} : {})}))}/>;
  return <>
  {defaultsLayout && (
   <SettingsSection title="Task defaults" description={projectId ? "Applies to new work items. Saved items and open drafts keep their settings." : undefined} grouped>
