@@ -3,7 +3,10 @@ import { workflowSupported } from "../hooks/useTaskTypes";
 import { workflowChoices } from "./workflow-choices";
 import { callChoices, panelChoices } from "./workflow-composition";
 import { nextVersion, projectRef, type Catalogue, type Definition } from "./workflow-definitions";
+import { fixtureDefinition } from "./workflow-fixtures.test-support";
 import { workflowGraph } from "./workflow-graph";
+import { availableSources } from "./workflow-ports";
+import { projection, type Fields } from "./workflow-session";
 
 function version(v: number, id = "team.design-first"): Definition {
 	const ref = id + "@" + v;
@@ -100,4 +103,47 @@ it("only checks outputs used in the replaced call's own scope", () => {
 	const [yes, no] = graph.main.nodes[0].children;
 	expect(callChoices(catalogue, doc, yes, left, new Map(), graph).families[0].best.version).toBe(9);
 	expect(callChoices(catalogue, doc, no, right, new Map(), graph).families[0].best.version).toBe(12);
+});
+
+it("checks Design first outputs even when concat produces an inconclusive input hint", () => {
+	const doc = projection(fixtureDefinition("testdata/design").document)!;
+	const spec = { ...fixtureDefinition("testdata/specification"), published: true };
+	const ref = "team.specification@12";
+	const renamed = spec.document!.replace(spec.ref, ref).replaceAll('"spec":', '"result":');
+	const catalogue: Catalogue = {
+		definitions: [spec, { ...spec, ref, document: renamed, source: renamed }],
+		contracts: [], examples: [], presets: [], replacement: "",
+	};
+	const graph = workflowGraph(doc)!;
+	const design = graph.main.nodes.find(n => n.value.id === "design")!;
+	const sources = availableSources(design, doc, catalogue);
+	expect(sources.get("$context.files")?.type).toBe("Expression");
+	const choices = callChoices(catalogue, doc, design.scope, design.value, sources, graph);
+	expect(choices.families[0].best.ref).toBe(spec.ref);
+	expect(choices.byRef.get(spec.ref)?.manual).toBeUndefined();
+	expect(choices.byRef.get(ref)?.manual).toContain("spec");
+});
+
+it("checks complete parallel join results even when only one output is projected", () => {
+	const left = { id: "left", call: version(9).ref };
+	const right = { id: "right", call: version(9).ref };
+	const doc: Fields = { id: "team.parent@1", steps: [
+		{ id: "group", parallel: [left, right], join: "all" }, { end: { specs: "$group[].spec" } },
+	] };
+	const catalogue: Catalogue = {
+		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
+			inputs: {}, outputs: n === 9 ? { spec: "Artifact" } : { spec: "Artifact", extra: "Text" },
+		}) })),
+		contracts: [], examples: [], presets: [], replacement: "",
+	};
+	const graph = workflowGraph(doc)!;
+	const scope = graph.main.nodes[0].children[0];
+	const choices = callChoices(catalogue, doc, scope, left, new Map(), graph);
+	expect(choices.families[0].best.version).toBe(9);
+	expect(choices.byRef.get(version(12).ref)?.manual).toMatch(/parallel/i);
+	// A broken imported branch can be repaired by matching its sibling.
+	left.call = version(12).ref;
+	const repaired = callChoices(catalogue, doc, scope, left, new Map(), graph);
+	expect(repaired.families[0].best.version).toBe(9);
+	expect(repaired.byRef.get(version(9).ref)?.manual).toBeUndefined();
 });

@@ -82,8 +82,37 @@ function literalType(value: Value) {
 	return undefined;
 }
 
+function inconclusive(type: Value) {
+	return type === "Unknown" || type === "Expression";
+}
+
+// A join compares the full result of every branch, even when the caller
+// projects just one field. Resolve the unchanged branches once per picker.
+function parallelResults(scope: Scope, step: Fields, doc: Fields, catalogue: Catalogue) {
+	if (scope.lane !== "parallel") return [];
+	return scope.nodes.flatMap(({ value, available }) => {
+		if (value === step) return [];
+		if (value.call) {
+			const child = callDocument(published(catalogue, value.call));
+			return child ? [{ owner: child, fields: record(child.outputs) }] : [];
+		}
+		const result = availableSources({ available: [...available, value] }, doc, catalogue).get("$" + value.id);
+		if (!result || inconclusive(result.type)) return [];
+		// Calls always return a record, never a scalar, optional or list.
+		const fields = result.type === baseName(result.type) ? result.fields : undefined;
+		return [{ owner: doc, fields }];
+	});
+}
+
+function matchingOutputs(child: Fields, offered: Fields, owner: Fields, fields: Fields) {
+	return Object.keys(offered).length === Object.keys(fields).length &&
+		Object.entries(fields).every(([key, type]) => Object.hasOwn(offered, key) &&
+			(inconclusive(type) || matchingTypes(child, offered[key], owner, type)));
+}
+
 export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, step: Fields, sources: Map<string, Source>, graph = step.call ? workflowGraph(doc) : undefined) {
 	const parent = expandedSteps(doc, catalogue, step);
+	const siblings = parallelResults(scope, step, doc, catalogue);
 	const producer = scope.lane === "parallel" ? scope.parent?.value : step;
 	const used = step.call && producer?.id && graph ? usedOutputs(graph, producer) : [];
 	const previous = callDocument(published(catalogue, step.call));
@@ -103,12 +132,15 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 		const blocked = callProblem(def, catalogue, doc, scope, step, assigned) || expansionIssue(catalogue, def.ref, parent, weight);
 		if (blocked) return { blocked };
 		const child = callDocument(def)!;
+		const offered = record(child.outputs);
+		if (siblings.some(({ owner, fields }) => !fields || !matchingOutputs(child, offered, owner, fields)))
+			return { manual: "Match the complete result of the other parallel branches before joining." };
 		const inputs = record(child.inputs);
 		const missing = Object.entries(inputs).filter(([key, type]) => {
 			const name = typeName(type);
 			const arg = args[key];
 			const bound = typeof arg === "string" && sources.get(arg);
-			if (bound) return !fits(bound, name, doc);
+			if (bound) return !inconclusive(bound.type) && !fits(bound, name, doc);
 			if (Object.hasOwn(args, key)) {
 				const literal = literalType(arg);
 				return literal !== undefined && literal !== name.replace(/\?$/, "");
@@ -118,10 +150,9 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 		if (missing.length) return { manual: "Connect inputs manually · " + missing.join(", ") };
 		if (Object.keys(args).some(key => !Object.hasOwn(inputs, key)))
 			return { manual: "Remove unused arguments after replacing." };
-		const offered = record(child.outputs);
 		for (const key of used) {
 			if (!key) {
-				if (previous && !sameRecord(offered, outputs)) return { manual: "Reconnect the returned record after replacing." };
+				if (previous && !matchingOutputs(child, offered, previous, outputs)) return { manual: "Reconnect the returned record after replacing." };
 			} else if (!Object.hasOwn(offered, key) || (previous && Object.hasOwn(outputs, key) &&
 				!matchingTypes(child, offered[key], previous, outputs[key]))) {
 				return { manual: "Reconnect downstream output · " + key };
@@ -308,7 +339,7 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 			for (const [name, type] of Object.entries(inputs)) {
 				const source = sources.get(String(values[name]));
 				if (!Object.hasOwn(values, name) && !String(type).endsWith("?")) n.problems.push("Missing " + name + " · " + type);
-				if (source && !["Unknown", "Expression"].includes(source.type) && !fits(source, typeName(type), doc))
+				if (source && !inconclusive(source.type) && !fits(source, typeName(type), doc))
 					n.problems.push("Check " + name + " · " + source.type + " → " + type);
 			}
 		}
