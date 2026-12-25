@@ -115,6 +115,9 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 				return fmt.Errorf("workflow authoring requires an active project lead or orchestrator")
 			}
 			if in.Method == http.MethodGet && len(in.Body) == 0 {
+				if _, ok := flow.TemplateQuery(u.RawQuery); ok {
+					return nil
+				}
 				if _, _, ok := flow.AuthorQuery(u.RawQuery); ok {
 					return nil
 				}

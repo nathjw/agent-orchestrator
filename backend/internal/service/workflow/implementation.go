@@ -64,7 +64,7 @@ func (a *Implementation) Admit(c Claim) error {
 		}
 		return ErrStale
 	}
-	fresh := c.Effect.Session == "fresh" && a.Plan.Role(c.Effect.Name).Session == "fresh"
+	fresh := c.Effect.Session == "fresh" && a.Plan.EffectRole(c.Effect).Session == "fresh"
 	if fresh && (c.Effect.Occurrence == "" || a.Plan.Planning()) {
 		return nil
 	}

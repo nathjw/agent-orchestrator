@@ -516,7 +516,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 	if err := checked(record(n.inputs.shape()), path+".with", inputs); err != nil {
 		return f.block(path, err.Error())
 	}
-	e := Effect{Final: n.final, Guarded: n.steady, Path: path, Kind: n.kind, Name: n.name, Session: n.session, Prompt: n.prompt, Resource: n.resource, Attempt: s.Attempts[path] + 1, Inputs: inputs, Choices: n.choices, RequireNotes: n.notes, Evidence: digest(inputs)}
+	e := Effect{Workflow: n.workflow, Final: n.final, Guarded: n.steady, Path: path, Kind: n.kind, Name: n.name, Session: n.session, Prompt: n.prompt, Resource: n.resource, Attempt: s.Attempts[path] + 1, Inputs: inputs, Choices: n.choices, RequireNotes: n.notes, Evidence: digest(inputs)}
 	if f.event != nil {
 		e.Occurrence = f.event.Key()
 		e.SourceEvidence = f.event.Check.Evidence

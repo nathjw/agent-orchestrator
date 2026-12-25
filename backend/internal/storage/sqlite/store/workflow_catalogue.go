@@ -20,7 +20,8 @@ func (s *Store) RetiredWorkflowFamilies(ctx context.Context, id domain.ProjectID
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return nil, ErrWorkflowScope
 	}
-	return s.qr.RetiredWorkflowFamilies(ctx, string(id))
+	families, err := s.qr.RetiredWorkflowFamilies(ctx, string(id))
+	return slices.DeleteFunc(families, func(f string) bool { return strings.HasPrefix(f, templatePrefix) }), err
 }
 
 func (s *Store) WorkflowDefinitions(ctx context.Context, id domain.ProjectID) ([]flow.Definition, error) {
@@ -35,8 +36,18 @@ func workflowDefinitions(ctx context.Context, q *gen.Queries, id domain.ProjectI
 	if err != nil {
 		return nil, err
 	}
+	return catalogueRows(rows)
+}
+func catalogueRows(rows []gen.WorkflowCatalogueRow) ([]flow.Definition, error) {
+	templates, err := templateRows(rows, false)
+	if err != nil {
+		return nil, err
+	}
 	docs := flow.Builtins()
 	for _, row := range rows {
+		if strings.HasPrefix(row.Ref, templatePrefix) {
+			continue
+		}
 		d := flow.Definition{
 			Family: &flow.Family{Generation: row.Generation, Name: row.Name, Description: row.Description, Archived: row.Archived},
 			Ref:    row.Ref, Source: row.Source, Published: row.Published, Revision: row.Revision,
@@ -46,6 +57,7 @@ func workflowDefinitions(ctx context.Context, q *gen.Queries, id domain.ProjectI
 		}
 		docs = append(docs, d)
 	}
+	flow.AttachTemplates(docs, templates)
 	return docs, nil
 }
 
@@ -116,10 +128,10 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 			var setup *flow.PanelSetup
 			var current []domain.ReviewerConfig
 			check := func(p flow.Plan) error {
+				plan = p
 				if authoring || len(p.PanelRoles()) == 0 {
 					return nil
 				}
-				plan = p
 				if review == nil {
 					review = &flow.ReviewerSelection{}
 				}
@@ -159,9 +171,9 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 					v.CheckDelivery(docs)
 				}
 				for i, agent := range v.Readers {
-					cfg, bound := agents[agent.Role]
+					cfg, bound := agents[agent.Key()]
 					var e error
-					if !bound && setup != nil && setup.Active && slices.Contains(v.PanelRoles, agent.Role) {
+					if !bound && setup != nil && setup.Active && v.PanelWorkflow == agent.Workflow && slices.Contains(v.PanelRoles, agent.Role) {
 						for _, row := range setup.Rows {
 							if row.Role == agent.Role {
 								v.Issues = append(v.Issues, agent.Role+": "+row.Blocker)
@@ -171,13 +183,14 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 						continue
 					}
 					if !bound {
-						cfg, e = s.resolveAgent(ctx, id, flow.Role{Harness: agent.Harness, Model: agent.Model, Effort: agent.Effort})
+						cfg, e = s.resolveAgent(ctx, id, plan.Role(agent.Key()))
 					}
 					if e != nil {
 						v.Issues = append(v.Issues, agent.Role+": "+e.Error())
 						continue
 					}
-					agents[agent.Role] = cfg
+					agents[agent.Key()] = cfg
+					v.Readers[i].Account = cfg.AccountID
 					if cfg.Model != "" {
 						v.Readers[i].Model = cfg.Model
 					}
@@ -231,6 +244,14 @@ var errWorkflowDetailsExist = errors.New("this workflow already exists. Review i
 func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.Definition, v flow.Preview, move *flow.DraftOrigin, authorize func(context.Context, *gen.Queries, domain.ProjectID) error) (flow.Preview, error) {
 	// Compile and parse outside the writer. Published sources are immutable.
 	// At commit only retirement can invalidate a previously valid dependency.
+	var links []flow.TemplateUse
+	if d.Published && !strings.HasPrefix(d.Ref, templatePrefix) {
+		var err error
+		links, err = flow.DirectTemplates(d)
+		if err != nil {
+			return flow.Preview{}, err
+		}
+	}
 	calls := v.Calls
 	if !d.Published {
 		// An incomplete draft may not parse. An unreadable draft blocks
@@ -253,6 +274,9 @@ func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.De
 	defer s.writeMu.Unlock()
 	err := s.inTx(ctx, "save workflow", func(q *gen.Queries) error {
 		if err := authorize(ctx, q, id); err != nil {
+			return err
+		}
+		if err := checkTemplateWrite(ctx, q, id, d, links); err != nil {
 			return err
 		}
 		retired, err := q.RetiredWorkflowFamilies(ctx, string(id))
@@ -450,14 +474,14 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		}
 	}
 	for _, preset := range plan.Readers() {
-		if _, bound := agents[preset.Role]; bound {
+		if _, bound := agents[preset.Key()]; bound {
 			continue
 		}
-		cfg, err := s.resolveAgent(ctx, id, plan.Role(preset.Role))
+		cfg, err := s.resolveAgent(ctx, id, plan.Role(preset.Key()))
 		if err != nil {
 			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", preset.Role, err)
 		}
-		agents[preset.Role] = cfg
+		agents[preset.Key()] = cfg
 	}
 	if selection.PanelKey != "" && selection.PanelKey != plan.PanelKey(id, selection.Harness, before, after, agents) {
 		return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
@@ -606,7 +630,7 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 		}
 		name := roles[i]
 		i++
-		role := p.Role(name)
+		role := p.PanelRole(name)
 		want := reviewerRole(domain.ReviewerConfig{Harness: member.Harness, AgentConfig: member.AgentConfig})
 		saved, err := s.resolveAgent(ctx, id, want)
 		if err != nil {
@@ -631,7 +655,7 @@ func (s *Store) bindPanel(ctx context.Context, id domain.ProjectID, p flow.Plan,
 			return workflowSelectionError{fmt.Errorf("reviewers[%d]: match %s to %s · %s · %s and the approved host account", i-1, name, want.Harness, saved.Model, saved.Effort)}
 		}
 		if agents != nil {
-			agents[name] = actual
+			agents[p.PanelAgentKey(name)] = actual
 		}
 	}
 	return nil
@@ -642,7 +666,7 @@ func (s *Store) CheckWorkflowAgents(ctx context.Context, p flow.Plan, automatic 
 		return domain.ErrPublisherMissing
 	}
 	for _, agent := range p.Readers() {
-		r := p.Role(agent.Role)
+		r := p.Role(agent.Key())
 		if r.Agent == nil {
 			return fmt.Errorf("missing task agent settings for %s", agent.Role)
 		}

@@ -120,3 +120,9 @@ func uniqueValue(dec *json.Decoder) bool {
 	_, err = dec.Token()
 	return err == nil
 }
+
+func TemplateQuery(raw string) (string, bool) {
+	q, err := url.ParseQuery(raw)
+	ref := q.Get("template")
+	return ref, err == nil && len(q) == 1 && len(q["template"]) == 1 && domain.ValidWorkflowRevision(ref)
+}

@@ -45,5 +45,5 @@ type PanelAgent struct {
 // Include the expanded immutable definitions and effective accounts. Lead and
 // lane bindings differ between inspection and launch and are checked separately.
 func (p Plan) PanelKey(project domain.ProjectID, worker string, current, proposed []domain.ReviewerConfig, agents map[string]TaskAgentSettings) string {
-	return Identity(project, worker, p.snapshot.Root, p.snapshot.Sources, p.Readers(), p.panel, current, proposed, agents)
+	return Identity(project, worker, p.snapshot.Root, p.snapshot.Sources, p.snapshot.Registry.Templates, p.Readers(), p.panelOwner, p.panel, current, proposed, agents)
 }

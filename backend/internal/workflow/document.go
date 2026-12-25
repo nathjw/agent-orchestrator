@@ -49,6 +49,7 @@ var namePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,79}$`)
 var revisionPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@[1-9][0-9]{0,8}$`)
 
 type Diagnostic struct {
+	Agent, Step    string
 	Document, Path string
 	Line           int
 	Problem        string
@@ -74,7 +75,7 @@ func (d Document) fail(path, msg string) {
 	for d.locations[loc] == 0 && strings.Contains(loc, ".") {
 		loc = loc[:strings.LastIndexByte(loc, '.')]
 	}
-	panic(Diagnostic{id, path, d.locations[loc], msg})
+	panic(Diagnostic{Document: id, Path: path, Line: d.locations[loc], Problem: msg})
 }
 
 func Import(source string) (doc Document, err error) {
@@ -166,4 +167,21 @@ func (d Document) closed(p string, m Record, fields string) {
 			d.fail(p+"."+k, "unexpected field")
 		}
 	}
+}
+
+// Details keeps the source location and machine-readable subject separate
+// from the display message, for both scoped and operator authoring.
+func (d Diagnostic) Details() Record {
+	out := Record{"document": d.Document, "path": d.Path, "line": d.Line, "problem": d.Problem}
+	if d.Agent != "" {
+		out["agent"], out["step"], out["code"] = d.Agent, d.Step, "agent_contract"
+	}
+	if strings.HasPrefix(d.Path, "$.agents.") {
+		parts := strings.Split(d.Path, ".")
+		out["agent"], out["code"] = parts[2], "agent_definition"
+		if strings.HasSuffix(d.Path, ".template") {
+			out["code"] = "agent_template"
+		}
+	}
+	return out
 }

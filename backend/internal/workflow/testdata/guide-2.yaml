@@ -1,0 +1,29 @@
+apiVersion: ao/v1
+id: team.check-change@1
+agents:
+  impact:
+    template: team.impact@2
+  tests:
+    harness: codex
+    model: default
+    effort: high
+    instructions: |
+      Recommend missing regression tests. Leave the checkout unchanged.
+    inputs: {brief: Text, report: Artifact}
+    returns: Artifact
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {recommendations: Artifact}
+steps:
+  - id: assess
+    agent: impact
+    session: fresh
+    prompt: Check the upload boundary first.
+    with: {brief: $in.prompt, files: $in.files}
+    returns: Artifact
+  - id: verify
+    agent: tests
+    session: fresh
+    prompt: Include exactly-at-limit and oversized files.
+    with: {brief: $in.prompt, report: $assess}
+    returns: Artifact
+  - end: {recommendations: $verify}

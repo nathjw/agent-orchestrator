@@ -1,0 +1,14 @@
+apiVersion: ao/v1
+id: team.impact@2
+name: Impact analyst
+description: Find affected components and integration risks.
+harness: codex
+model: default
+effort: high
+instructions: |
+  Identify affected components and integration risks.
+  Return a short report. Leave the shared checkout unchanged.
+inputs:
+  brief: Text
+  files: "Artifact[]"
+returns: Artifact

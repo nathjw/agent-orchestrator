@@ -19,6 +19,7 @@ type Snapshot struct {
 	Registry Registry
 }
 type Plan struct {
+	panelOwner      string
 	expanded, depth int
 	observed        map[string]bool
 	panel           []string
@@ -57,6 +58,9 @@ type handler struct {
 	steps     []*node
 }
 type node struct {
+	with                                               Record
+	returns                                            string
+	workflow                                           string
 	id, kind, name, prompt, session, resource, outcome string
 	steady, final, review                              bool
 	result                                             *schema
@@ -69,8 +73,12 @@ type node struct {
 }
 
 type compiler struct {
-	panel     []string
-	catalogue map[string]string
+	resolved   map[string]Role
+	panelOwner string
+	templates  map[string]string
+	used       map[string]bool
+	panel      []string
+	catalogue  map[string]string
 	Snapshot
 	base                             scope
 	contracts                        *schemas
@@ -80,6 +88,7 @@ type compiler struct {
 type block struct {
 	*compiler
 	*schemas
+	owner      string
 	fn         *program
 	event      string
 	weight     int
@@ -89,16 +98,21 @@ type block struct {
 
 // Compile takes a catalogue indexed by immutable workflow ID.
 func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, err error) {
+	return compile(root, catalogue, r, false)
+}
+func compile(root string, catalogue map[string]string, r Registry, restore bool) (plan Plan, err error) {
 	defer diagnose(&err)
 	if r.Version != 1 {
 		return plan, fmt.Errorf("unsupported registry version")
 	}
 	// Deep-copy host bindings, including input schemas.
+	templates := r.Templates
+	r.Templates = nil
 	var pinned Registry
 	if err = json.Unmarshal([]byte(canonical(r)), &pinned); err != nil {
 		return
 	}
-	c := &compiler{observed: map[string]bool{}, catalogue: catalogue, Snapshot: Snapshot{ReducerVersion, root, map[string]string{}, pinned}, stack: map[string]bool{}, routes: map[string]bool{}, actions: map[string]bool{}}
+	c := &compiler{resolved: map[string]Role{}, templates: templates, used: map[string]bool{}, observed: map[string]bool{}, catalogue: catalogue, Snapshot: Snapshot{ReducerVersion, root, map[string]string{}, pinned}, stack: map[string]bool{}, routes: map[string]bool{}, actions: map[string]bool{}}
 	c.base, c.contracts = pinned.schemas()
 	facts := scope{}
 	for _, name := range keys(pinned.Facts) {
@@ -112,7 +126,18 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 	if err := r.checkDelivery(fn, func(name string) bool { return c.actions[name] }); err != nil {
 		return plan, err
 	}
-	return Plan{expanded: c.cost, depth: c.depth, observed: c.observed, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
+	// The live host can send facts without a subscription, including in
+	// batches with subject updates. Keep the full host fact contract.
+	if !restore {
+		maps.DeleteFunc(c.Registry.Actions, func(k string, _ Action) bool { return !c.actions[k] })
+	}
+	// Compiling the sources recreates every declaration. Only older approved
+	// envelopes that actually pinned unused roles should retain them.
+	maps.DeleteFunc(c.Registry.Roles, func(k string, _ Role) bool {
+		_, previouslyPinned := r.Roles[k]
+		return !c.used[k] && !(restore && previouslyPinned)
+	})
+	return Plan{panelOwner: c.panelOwner, expanded: c.cost, depth: c.depth, observed: c.observed, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
 }
 
 func (r Registry) checkDelivery(fn *program, hasAction func(string) bool) error {
@@ -130,9 +155,9 @@ func (r Registry) checkDelivery(fn *program, hasAction func(string) bool) error 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
 	d, err := Import(c.catalogue[id])
 	if err != nil {
-		panic(Diagnostic{id, "$", 0, err.Error()})
+		panic(Diagnostic{Document: id, Path: "$", Problem: err.Error()})
 	}
-	d.closed("$", d.Fields, "apiVersion id types validate roles inputs outputs signals watch steps")
+	d.closed("$", d.Fields, "apiVersion id types validate roles agents inputs outputs signals watch steps")
 	if d.Fields["apiVersion"] != "ao/v1" {
 		d.fail("$.apiVersion", "expected ao/v1")
 	}
@@ -147,12 +172,21 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		d.fail("$", "canonical source too large")
 	}
 	s := d.types(c.base)
-	c.declareReaders(s, id)
+	owner := ""
+	if d.Fields["agents"] != nil {
+		owner = id
+		if id == "ao.output@1" && c.Registry.OutputOwner != "" {
+			owner = c.Registry.OutputOwner
+		}
+		c.declareAgents(s, owner)
+	} else {
+		c.declareReaders(s, id)
+	}
 	fn := &program{inputs: s.fields("$.inputs", d.Fields["inputs"], 0), outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
 	if v, ok := d.Fields["signals"]; ok {
 		fn.signals = s.fields("$.signals", v, 0)
 	}
-	b := block{compiler: c, schemas: s, fn: fn, weight: weight, parallel: parallel, underWatch: underWatch}
+	b := block{owner: owner, compiler: c, schemas: s, fn: fn, weight: weight, parallel: parallel, underWatch: underWatch}
 	env := scope{"in": record(fn.inputs), "ctx": record(scope{"assign": boolType})}
 	if v, ok := d.Fields["watch"]; ok {
 		// Each occurrence creates a frame. A second subscription in that
@@ -280,9 +314,25 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	path := p + "." + n.kind
 	switch n.kind {
 	case "agent":
-		role := b.Registry.Roles[n.name]
+		if n.name != "task.lead" {
+			if !namePattern.MatchString(n.name) {
+				b.fail(path, "expected local agent name")
+			}
+			n.workflow = b.owner
+			if b.owner != "" {
+				if b.Fields["agents"].(Record)[n.name] == nil {
+					b.fail(path, "declare agent "+n.name+" in this workflow")
+				}
+				defer agentContext(n.name, n.id)
+				n.with, _ = m["with"].(Record)
+				n.returns, _ = m["returns"].(string)
+			}
+		}
+		key := AgentKey(n.workflow, n.name)
+		b.used[key] = true
+		role := b.Registry.Roles[key]
 		contract := b.contracts
-		if role.Owner != "" {
+		if role.Owner != "" && n.workflow == "" {
 			if role.Owner != b.Fields["id"] {
 				b.fail(path, "role belongs to another workflow, call its revision instead")
 			}
@@ -294,11 +344,15 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			b.fail(path, "invalid role, session or prompt")
 		}
 		n.result = b.resolve(p+".returns", m["returns"], 0)
-		role.output = contract.resolve(path, role.Result, 0)
+		ports := role.ports
+		if ports == nil {
+			role.output = contract.resolve(path, role.Result, 0)
+			ports = contract.fields(path, role.Inputs, 0)
+		}
 		if !role.output.same(n.result) {
 			b.fail(p+".returns", "role contract mismatch")
 		}
-		ports := contract.fields(path, role.Inputs, 0)
+
 		switch n.session {
 		case "fresh":
 			// Structural aliases share the host review constraint. A local
@@ -306,7 +360,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			role.review = role.output.same(b.contracts.known["ReviewResult"])
 			role.reviewPR = role.review && ports["pr"].accepts(b.contracts.known["PullRequest"])
 			n.review = role.review
-			b.Registry.Roles[n.name] = role
+			b.Registry.Roles[key] = role
 			if !modelSafe(n.result) {
 				b.fail(path, "unsafe reader or result")
 			}

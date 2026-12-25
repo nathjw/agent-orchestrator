@@ -587,12 +587,13 @@ func TestConcurrentWorkspaceComparisons(t *testing.T) {
 // Exercise the published caller, including the transition from unreserved
 // analysis agents to four agents bound to the private comparison.
 func TestWorkflowDesignPanel(t *testing.T) {
-	t.Run("normal", func(t *testing.T) { exerciseDesignPanel(t, false, false) })
-	t.Run("one correction", func(t *testing.T) { exerciseDesignPanel(t, false, true) })
-	t.Run("lost acknowledgement with Auto Review off", func(t *testing.T) { exerciseDesignPanel(t, true, false) })
+	t.Run("linked agents", func(t *testing.T) { exerciseDesignPanel(t, false, false, true) })
+	t.Run("normal", func(t *testing.T) { exerciseDesignPanel(t, false, false, false) })
+	t.Run("one correction", func(t *testing.T) { exerciseDesignPanel(t, false, true, false) })
+	t.Run("lost acknowledgement with Auto Review off", func(t *testing.T) { exerciseDesignPanel(t, true, false, false) })
 }
 
-func setupDesignPanel(t *testing.T, five bool) (*harness, domain.ProjectConfig, flow.Definition, []string, []domain.ReviewerHarness) {
+func setupDesignPanel(t *testing.T, five, linked bool) (*harness, domain.ProjectConfig, flow.Definition, []string, []domain.ReviewerHarness) {
 	h := fixture(t, implementation, false)
 	source := domain.ProjectConfig{AutoReview: true, Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}, AdditionalReviewers: []domain.ReviewerConfig{
 		{Harness: domain.ReviewerClaudeCode}, {Harness: domain.ReviewerDeepSeek}, {Harness: domain.ReviewerClaudeCode},
@@ -620,6 +621,11 @@ func setupDesignPanel(t *testing.T, five bool) (*harness, domain.ProjectConfig, 
 				d.Presets = append(d.Presets, flow.Preset{Role: role, Harness: string(harnesses[i]), Model: "default", Effort: "default", Instructions: role})
 			}
 			d.Source = sources[d.Ref]
+			if linked {
+				d.Source = linkedPanel(h, d)
+				d.Presets = nil
+				sources[custom] = strings.Replace(sources[custom], "call: "+d.Ref, "call: "+d.Ref+"\n        roster: ["+strings.Join(roles, ", ")+"]", 1)
+			}
 			publish(d)
 			publish(flow.Definition{Ref: custom, Source: sources[custom]})
 		case design:
@@ -647,9 +653,9 @@ func setupDesignPanel(t *testing.T, five bool) (*harness, domain.ProjectConfig, 
 	return h, source, definition, roles, harnesses
 }
 
-func exerciseDesignPanel(t *testing.T, lose, correction bool) {
-	five := !lose && !correction
-	h, source, definition, roles, harnesses := setupDesignPanel(t, five)
+func exerciseDesignPanel(t *testing.T, lose, correction, linked bool) {
+	five := !lose && !correction && !linked
+	h, source, definition, roles, harnesses := setupDesignPanel(t, five, linked)
 	const custom = "team.implementation@1"
 	caller := definition.Ref
 	review := &flow.ReviewerSelection{Worker: "codex"}
@@ -676,6 +682,11 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 	pinned, err := flow.Recompile(launch.Graph, launch.Snapshot)
 	must(t, err)
 	require.Equal(t, roles, pinned.PanelRoles())
+	if linked {
+		require.Equal(t, "team.review-panel@1", preview.PanelWorkflow)
+		require.Equal(t, "team.audit@1", pinned.PanelRole("security-reviewer").Template)
+		require.True(t, pinned.PanelRole("security-reviewer").IsReview())
+	}
 	must(t, h.Store.CheckPanel(h.ctx, "project", pinned, launch.Reviewers.Reviewers))
 	launch.Files = []domain.WorkflowInput{{Path: ".ao/attachments/request.md", Content: []byte("attachment")}}
 	seed := domain.SessionRecord{WorkflowRef: caller, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, ReviewerHarness: harnesses[0], Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now}
@@ -970,7 +981,7 @@ func exerciseDesignPanel(t *testing.T, lose, correction bool) {
 }
 
 func TestWorkflowQueuePanelSetup(t *testing.T) {
-	h, source, definition, roles, _ := setupDesignPanel(t, true)
+	h, source, definition, roles, _ := setupDesignPanel(t, true, false)
 	enabled := true
 	input := &flow.ReviewerSelection{AutoReview: &enabled, Worker: "codex", Reviewers: append(source.Reviewers, source.AdditionalReviewers...)}
 	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", definition, input)
@@ -1079,7 +1090,7 @@ func TestWorkflowQueuePanelSetup(t *testing.T) {
 }
 
 func TestWorkflowPanelSelectionChecks(t *testing.T) {
-	h, _, def, _, _ := setupDesignPanel(t, true)
+	h, _, def, _, _ := setupDesignPanel(t, true, false)
 	preview := func(review *flow.ReviewerSelection) *flow.PanelSetup {
 		t.Helper()
 		v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, review)
@@ -1156,7 +1167,7 @@ func TestWorkflowPanelSelectionChecks(t *testing.T) {
 }
 
 func TestWorkflowPanelReplacementInheritsCompatibleEffort(t *testing.T) {
-	h, source, def, _, _ := setupDesignPanel(t, true)
+	h, source, def, _, _ := setupDesignPanel(t, true, false)
 	source.AdditionalReviewers = append(source.AdditionalReviewers, domain.ReviewerConfig{
 		Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "old-model", Effort: "high", Permissions: domain.PermissionModeAuto},
 	})

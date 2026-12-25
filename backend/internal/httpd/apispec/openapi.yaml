@@ -6861,6 +6861,49 @@ paths:
       summary: Inspect uses or manage a project workflow at its expected revision
       tags:
       - sessions
+  /api/v1/projects/{projectId}/workflows/templates:
+    post:
+      operationId: workflowTemplates
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowTemplateRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowTemplateResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Inspect or manage versioned project agent templates
+      tags:
+      - sessions
   /api/v1/projects/archived:
     get:
       operationId: listArchivedProjects
@@ -31566,6 +31609,86 @@ components:
       required:
       - queue
       type: object
+    WorkflowAgentCopy:
+      properties:
+        add:
+          items:
+            type: string
+          type: array
+        conflict:
+          items:
+            type: string
+          type: array
+        definition:
+          $ref: '#/components/schemas/WorkflowAgentDefinition'
+        reuse:
+          items:
+            type: string
+          type: array
+        types:
+          additionalProperties: {}
+          type: object
+        validate:
+          additionalProperties: {}
+          type: object
+      required:
+      - definition
+      type: object
+    WorkflowAgentDefinition:
+      properties:
+        effort:
+          type: string
+        harness:
+          type: string
+        inputs:
+          additionalProperties: {}
+          type:
+          - object
+          - "null"
+        instructions:
+          type: string
+        model:
+          type: string
+        returns:
+          type: string
+      required:
+      - harness
+      - model
+      - effort
+      - instructions
+      - inputs
+      - returns
+      type: object
+    WorkflowAssignment:
+      properties:
+        agent:
+          type: string
+        path:
+          type: string
+        prompt:
+          type: string
+        returns:
+          type: string
+        step:
+          type: string
+        template:
+          type: string
+        with:
+          additionalProperties: {}
+          type:
+          - object
+          - "null"
+        workflow:
+          type: string
+      required:
+      - with
+      - returns
+      - path
+      - workflow
+      - agent
+      - step
+      - prompt
+      type: object
     WorkflowCallContract:
       properties:
         dependencies:
@@ -31993,6 +32116,10 @@ components:
           items:
             type: string
           type: array
+        assignments:
+          items:
+            $ref: '#/components/schemas/WorkflowAssignment'
+          type: array
         bindings:
           items:
             type: string
@@ -32025,6 +32152,8 @@ components:
           items:
             type: string
           type: array
+        panelWorkflow:
+          type: string
         reactive:
           type: boolean
         readerContracts:
@@ -32033,7 +32162,7 @@ components:
           type: array
         readers:
           items:
-            $ref: '#/components/schemas/WorkflowPreset'
+            $ref: '#/components/schemas/WorkflowReader'
           type: array
         usesLead:
           type: boolean
@@ -32058,6 +32187,31 @@ components:
       - id
       - login
       type: object
+    WorkflowReader:
+      properties:
+        account:
+          type: string
+        effort:
+          type: string
+        harness:
+          type: string
+        instructions:
+          type: string
+        model:
+          type: string
+        role:
+          type: string
+        template:
+          type: string
+        workflow:
+          type: string
+      required:
+      - role
+      - harness
+      - model
+      - effort
+      - instructions
+      type: object
     WorkflowReaderContract:
       properties:
         inputs:
@@ -32071,6 +32225,10 @@ components:
         returns:
           type: string
         role:
+          type: string
+        template:
+          type: string
+        workflow:
           type: string
       required:
       - role
@@ -32285,6 +32443,8 @@ components:
         parent:
           type: string
         session:
+          type: string
+        template:
           type: string
         workflow:
           type: string
@@ -32559,12 +32719,128 @@ components:
           type: boolean
         target:
           type: string
+        template:
+          type: string
+        workflow:
+          type: string
       required:
       - path
       - name
       - status
       - attempt
       - revision
+      type: object
+    WorkflowTemplate:
+      properties:
+        archived:
+          type: boolean
+        description:
+          type: string
+        generation:
+          format: int64
+          type: integer
+        included:
+          type: boolean
+        name:
+          type: string
+        published:
+          type: boolean
+        ref:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        source:
+          type: string
+      required:
+      - ref
+      - revision
+      - generation
+      - published
+      - archived
+      type: object
+    WorkflowTemplateRequest:
+      properties:
+        agent:
+          type: string
+        base:
+          type: string
+        generation:
+          format: int64
+          type: integer
+        includeArchived:
+          type: boolean
+        operation:
+          enum:
+          - list
+          - get
+          - validate
+          - preview
+          - draft
+          - publish
+          - duplicate
+          - extract
+          - independent
+          - discard
+          - archive
+          - restore
+          - uses
+          - deletePermanently
+          type: string
+        ref:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        source:
+          type: string
+      required:
+      - operation
+      type: object
+    WorkflowTemplateResponse:
+      properties:
+        copy:
+          $ref: '#/components/schemas/WorkflowAgentCopy'
+        effective:
+          $ref: '#/components/schemas/WorkflowReader'
+        issues:
+          items:
+            type: string
+          type: array
+        template:
+          $ref: '#/components/schemas/WorkflowTemplate'
+        templates:
+          items:
+            $ref: '#/components/schemas/WorkflowTemplate'
+          type: array
+        uncertain:
+          items:
+            type: string
+          type: array
+        uses:
+          items:
+            $ref: '#/components/schemas/WorkflowTemplateUse'
+          type: array
+      type: object
+    WorkflowTemplateUse:
+      properties:
+        agent:
+          type: string
+        path:
+          type: string
+        published:
+          type: boolean
+        step:
+          type: string
+        template:
+          type: string
+        workflow:
+          type: string
+      required:
+      - template
+      - workflow
+      - published
+      - agent
       type: object
     WorkflowTopology:
       properties:

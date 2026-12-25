@@ -23,10 +23,11 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 	var revision int64
 	var example bool
 	cmd := &cobra.Command{
-		Use:   "workflows list|get|copy|draft|validate|preview|publish|run|decide|recheck|inputs|save|submit [session]",
+		Use:   "workflows list|get|template|copy|draft|validate|preview|publish|run|decide|recheck|inputs|save|submit [session]",
 		Short: "Manage project workflow revisions and inspect execution",
 		Long: `Prepare a host draft for a person to publish in Workflows → Drafts.
 Project leads and orchestrators can list, get, copy, draft, validate and preview.
+Use template --ref ID@VERSION for a published agent contract.
 Use get --ref ID@VERSION (--example for templates) to read source and revision.
 Omit --file for structural checks of a saved ref on a scoped agent connection.
 Scoped agents can omit --presets to retain draft overrides.
@@ -128,6 +129,15 @@ consent require an operator. See ao guide workflows.`,
 				return transportErr
 			}
 			switch op {
+			case "template":
+				if !domain.ValidWorkflowRevision(ref) {
+					return usageError{errors.New("provide --ref ID@VERSION")}
+				}
+				if scoped {
+					err = c.getJSON(cmd.Context(), path+"?template="+url.QueryEscape(ref), &result)
+				} else {
+					err = c.postJSON(cmd.Context(), path+"/templates", flow.TemplateRequest{Operation: "get", Ref: ref}, &result)
+				}
 			case "get":
 				if !domain.ValidWorkflowRevision(ref) || !scoped {
 					return usageError{errors.New("get requires --ref ID@VERSION on a scoped agent connection")}

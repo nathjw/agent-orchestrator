@@ -94,7 +94,7 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 		if j >= len(current) || old[j].blocker != nil || !p.MatchesReader(roles[i], domain.TaskReviewer{Harness: current[j].Harness, AgentConfig: current[j].AgentConfig}) {
 			return false
 		}
-		r := p.Role(roles[i])
+		r := p.PanelRole(roles[i])
 		a := old[j].agent
 		return (r.Model == "default" || r.Model == a.Model) && (r.Effort == "default" || r.Effort == a.Effort)
 	}
@@ -122,7 +122,7 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 		}
 	}
 	for i, name := range roles {
-		role := p.Role(name)
+		role := p.PanelRole(name)
 		row := flow.PanelRow{Role: name, Action: "Keep"}
 		if i < len(current) && current[i].Harness != "" {
 			row.Current = &old[i].agent
@@ -178,7 +178,7 @@ func (s *Store) comparePanel(ctx context.Context, id domain.ProjectID, p flow.Pl
 			row.Blocker = result.blocker.Error()
 		} else {
 			a := result.agent
-			agents[name] = flow.TaskAgentSettings{Model: a.Model, Effort: a.Effort, AccountID: a.Account}
+			agents[p.PanelAgentKey(name)] = flow.TaskAgentSettings{Model: a.Model, Effort: a.Effort, AccountID: a.Account}
 		}
 		setup.Reviewers = append(setup.Reviewers, c)
 		setup.Rows = append(setup.Rows, row)

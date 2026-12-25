@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -16,7 +17,7 @@ func ResolveImplementation(ref, harness, model, effort, permissions string, queu
 }
 
 // Recompile validates the stored graph independently of the current catalogue.
-func Recompile(raw, digest string) (Plan, error) {
+func Recompile(raw, approved string) (Plan, error) {
 	var snap Snapshot
 	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
 		return Plan{}, err
@@ -24,11 +25,14 @@ func Recompile(raw, digest string) (Plan, error) {
 	if snap.Version != ReducerVersion {
 		return Plan{}, fmt.Errorf("unsupported workflow reducer %d", snap.Version)
 	}
-	p, err := Compile(snap.Root, snap.Sources, snap.Registry)
+	if strings.TrimSpace(raw) != canonical(snap) || digest(snap) != approved {
+		return Plan{}, errors.New("workflow digest mismatch")
+	}
+	p, err := compile(snap.Root, snap.Sources, snap.Registry, true)
 	if err != nil {
 		return p, err
 	}
-	if p.Digest() != digest {
+	if p.Digest() != approved {
 		return Plan{}, errors.New("workflow digest mismatch")
 	}
 	return p, nil

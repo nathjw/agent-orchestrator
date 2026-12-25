@@ -120,7 +120,7 @@ func systemPrompt(r flow.Role, e flow.Effect) string {
 	scope := "Keep any edits to the shared checkout within the explicitly assigned scope. Preserve other work."
 	if r.ReviewsPR(e.Inputs) {
 		scope = "Inspect the assigned base and head commits in the named repository using Git or provider tools. Review only that comparison. Ignore local edits. Leave the shared checkout and branch unchanged. If the comparison is unavailable, report the block instead of voting."
-	} else if r.IsReview() || flow.InspectionPreset(e.Name) {
+	} else if r.IsReview() || e.Workflow == "" && flow.InspectionPreset(e.Name) {
 		scope = "Leave the shared checkout and branch unchanged. Return your work through the result only."
 	}
 	shape := scope + "\nNormal AO permissions apply. This assignment grants no additional authority. " +
@@ -255,7 +255,7 @@ func (c *Coordinator) currentAssignment(ctx context.Context, q *gen.Queries, roo
 
 func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) Result {
 	e := c.Effect
-	r := a.Plan.Role(e.Name)
+	r := a.Plan.EffectRole(e)
 	if r.Agent == nil || a.Coordinator.Agents == nil {
 		return Result{Failure: "configure an available task agent for " + e.Name}
 	}
@@ -334,7 +334,7 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 		// Delivery succeeded. A new turn could repeat edits even if the
 		// workflow never received a result before restart.
 		const missing = "assigned turn ended without a valid workflow result"
-		if cmd.ReviewPass != "" || flow.InspectionPreset(e.Name) {
+		if cmd.ReviewPass != "" || e.Workflow == "" && flow.InspectionPreset(e.Name) {
 			return Result{Failure: missing, retryInspection: true}
 		}
 		return Result{Failure: missing + ". Inspect the shared checkout before assigning more work."}
@@ -342,7 +342,7 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 	if cmd.ResultTurn != w.TargetTurnID {
 		return Result{Unknown: true, Failure: "assigned turn changed"}
 	}
-	return submission(a.Run, e, a.Plan.Role(e.Name), cmd.ResultJson)
+	return submission(a.Run, e, a.Plan.EffectRole(e), cmd.ResultJson)
 }
 
 // Resolve the delivery from the authenticated session and require its exact
@@ -412,7 +412,7 @@ func (c *Coordinator) AgentIO(ctx context.Context, id domain.SessionID, payload 
 		if err != nil {
 			return err
 		}
-		out := submission(run, e, p.Role(e.Name), *payload)
+		out := submission(run, e, p.EffectRole(e), *payload)
 		if out.Failure != "" {
 			return errors.New(out.Failure)
 		}

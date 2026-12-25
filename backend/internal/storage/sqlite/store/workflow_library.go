@@ -52,6 +52,10 @@ func (s *Store) ManageWorkflow(ctx context.Context, id domain.ProjectID, in flow
 	if !domain.ValidWorkflowRevision(in.Ref) || strings.HasPrefix(in.Ref, "ao.") || in.Generation < 1 || in.Revision < 1 || id == "" {
 		return usage, errors.New("choose a saved project workflow")
 	}
+	return s.manageWorkflow(ctx, id, in)
+}
+func (s *Store) manageWorkflow(ctx context.Context, id domain.ProjectID, in flow.LibraryRequest) (flow.Usage, error) {
+	usage := flow.Usage{Uses: []string{}, Uncertain: []string{}}
 	if err := workflowProject(ctx, s.qr, id); err != nil {
 		return usage, err
 	}
@@ -182,6 +186,15 @@ func (s *Store) assessWorkflow(ctx context.Context, facts libraryFacts, family s
 	result := flow.Usage{Uses: []string{}, Uncertain: []string{}}
 	// Traverse reverse edges by exact version. An unrelated version of a
 	// caller need not use this workflow. Own drafts are independent blockers.
+	var catalogue []flow.Definition
+	if strings.HasPrefix(family, templatePrefix) {
+		var err error
+		catalogue, err = catalogueRows(facts.docs)
+		if err != nil {
+			result.Uncertain = append(result.Uncertain, "Cannot verify template usage")
+			return result
+		}
+	}
 	parents := map[string][]string{}
 	affected := map[string]bool{}
 	var queue []string
@@ -196,7 +209,23 @@ func (s *Store) assessWorkflow(ctx context.Context, facts libraryFacts, family s
 				result.Versions++
 			}
 		}
+		if strings.HasPrefix(d.Ref, templatePrefix) {
+			continue
+		}
 		calls, err := flow.DirectCalls(d.Source)
+		if strings.HasPrefix(family, templatePrefix) {
+			def := flow.Definition{Ref: d.Ref, Source: d.Source}
+			links, e := flow.DirectTemplates(def)
+			if e == nil && !d.Published {
+				_, e = flow.InspectDefinition(def, catalogue, "")
+			}
+			if e != nil {
+				err = e
+			}
+			for _, link := range links {
+				calls = append(calls, templatePrefix+link.Template)
+			}
+		}
 		if err != nil {
 			result.Uncertain = append(result.Uncertain, "Cannot read "+d.Ref)
 		}
@@ -241,7 +270,11 @@ func (s *Store) assessWorkflow(ctx context.Context, facts libraryFacts, family s
 			if !ok {
 				raw, err := s.qr.WorkflowGraph(ctx, r.Snapshot)
 				plan, e := flow.Recompile(raw, r.Snapshot)
-				g = check{plan.ReferencesFamily(family), err != nil || e != nil}
+				references := plan.ReferencesFamily(family)
+				if ref, ok := strings.CutPrefix(family, templatePrefix); ok {
+					references = plan.ReferencesTemplate(ref)
+				}
+				g = check{references, err != nil || e != nil}
 				graphs[r.Snapshot] = g
 			}
 			used = used || g.used

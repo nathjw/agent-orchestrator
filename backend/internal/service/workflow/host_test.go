@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -620,4 +621,39 @@ func TestQueuedImplementationNativeReview(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestLiveImplementationWithoutCompletionHandler(t *testing.T) {
+	h := fixture(t, implementation, false)
+	const ref = "team.no-completion@1"
+	doc, err := flow.Import(flow.Implementation)
+	must(t, err)
+	doc.Fields["id"] = ref
+	doc.Fields["watch"] = slices.DeleteFunc(doc.Fields["watch"].([]any), func(raw any) bool {
+		return raw.(flow.Record)["event"] == "ao.completionCandidate"
+	})
+	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: doc.Canonical()})
+	must(t, err)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})
+	must(t, err)
+	p, err := flow.Recompile(launch.Graph, launch.Snapshot)
+	must(t, err)
+	if p.Observes("ao.completionCandidate") {
+		t.Fatal("unexpected completion handler")
+	}
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	h.id.Root = rec.ID
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+	lead := &leadReceiver{onInput: func() {}}
+	host.Sessions = lead
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "test", true))
+	for range 2 {
+		advanceLive(h, host)
+	}
+	if lead.calls != 1 || len(h.view().State.Failures) > 0 {
+		t.Fatal(lead.calls, h.view().State.Failures)
+	}
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
 }

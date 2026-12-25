@@ -2339,6 +2339,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/workflows/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect or manage versioned project agent templates */
+        post: operations["workflowTemplates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/archived": {
         parameters: {
             query?: never;
@@ -11039,6 +11056,40 @@ export interface components {
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];
         };
+        WorkflowAgentCopy: {
+            add?: string[];
+            conflict?: string[];
+            definition: components["schemas"]["WorkflowAgentDefinition"];
+            reuse?: string[];
+            types?: {
+                [key: string]: unknown;
+            };
+            validate?: {
+                [key: string]: unknown;
+            };
+        };
+        WorkflowAgentDefinition: {
+            effort: string;
+            harness: string;
+            inputs: {
+                [key: string]: unknown;
+            } | null;
+            instructions: string;
+            model: string;
+            returns: string;
+        };
+        WorkflowAssignment: {
+            agent: string;
+            path: string;
+            prompt: string;
+            returns: string;
+            step: string;
+            template?: string;
+            with: {
+                [key: string]: unknown;
+            } | null;
+            workflow: string;
+        };
         WorkflowCallContract: {
             dependencies?: string[];
             depth?: number;
@@ -11206,6 +11257,7 @@ export interface components {
         };
         WorkflowPreview: {
             actions?: string[];
+            assignments?: components["schemas"]["WorkflowAssignment"][];
             bindings?: string[];
             calls?: string[];
             changes?: string[];
@@ -11216,9 +11268,10 @@ export interface components {
             maxTurns: number;
             panel?: components["schemas"]["WorkflowPanelPreview"];
             panelRoles?: string[];
+            panelWorkflow?: string;
             reactive: boolean;
             readerContracts?: components["schemas"]["WorkflowReaderContract"][];
-            readers?: components["schemas"]["WorkflowPreset"][];
+            readers?: components["schemas"]["WorkflowReader"][];
             usesLead?: boolean;
             width: number;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
@@ -11228,6 +11281,16 @@ export interface components {
             id: number;
             login: string;
         };
+        WorkflowReader: {
+            account?: string;
+            effort: string;
+            harness: string;
+            instructions: string;
+            model: string;
+            role: string;
+            template?: string;
+            workflow?: string;
+        };
         WorkflowReaderContract: {
             inputs: {
                 [key: string]: string;
@@ -11235,6 +11298,8 @@ export interface components {
             output: string;
             returns: string;
             role: string;
+            template?: string;
+            workflow?: string;
         };
         WorkflowRecordedReview: {
             base?: string;
@@ -11316,6 +11381,7 @@ export interface components {
             name?: string;
             parent?: string;
             session?: string;
+            template?: string;
             workflow: string;
         };
         WorkflowRunObservation: {
@@ -11433,6 +11499,51 @@ export interface components {
             subjects?: components["schemas"]["WorkflowRunSubject"][];
             superseded?: boolean;
             target?: string;
+            template?: string;
+            workflow?: string;
+        };
+        WorkflowTemplate: {
+            archived: boolean;
+            description?: string;
+            /** Format: int64 */
+            generation: number;
+            included?: boolean;
+            name?: string;
+            published: boolean;
+            ref: string;
+            /** Format: int64 */
+            revision: number;
+            source?: string;
+        };
+        WorkflowTemplateRequest: {
+            agent?: string;
+            base?: string;
+            /** Format: int64 */
+            generation?: number;
+            includeArchived?: boolean;
+            /** @enum {string} */
+            operation: "list" | "get" | "validate" | "preview" | "draft" | "publish" | "duplicate" | "extract" | "independent" | "discard" | "archive" | "restore" | "uses" | "deletePermanently";
+            ref?: string;
+            /** Format: int64 */
+            revision?: number;
+            source?: string;
+        };
+        WorkflowTemplateResponse: {
+            copy?: components["schemas"]["WorkflowAgentCopy"];
+            effective?: components["schemas"]["WorkflowReader"];
+            issues?: string[];
+            template?: components["schemas"]["WorkflowTemplate"];
+            templates?: components["schemas"]["WorkflowTemplate"][];
+            uncertain?: string[];
+            uses?: components["schemas"]["WorkflowTemplateUse"][];
+        };
+        WorkflowTemplateUse: {
+            agent: string;
+            path?: string;
+            published: boolean;
+            step?: string;
+            template: string;
+            workflow: string;
         };
         WorkflowTopology: {
             nodes: components["schemas"]["WorkflowRunNode"][];
@@ -20526,6 +20637,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowUsage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    workflowTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTemplateResponse"];
                 };
             };
             /** @description Bad Request */

@@ -15,6 +15,7 @@ type Topology struct {
 }
 
 type RunNode struct {
+	Template  string   `json:"template,omitempty"`
 	ID        string   `json:"id"`
 	Parent    string   `json:"parent,omitempty"`
 	Arm       string   `json:"arm" enum:"main,watch,handler,then,else,body,branch,call"`
@@ -32,7 +33,8 @@ type RunNode struct {
 
 // Walk the compiler-bounded graph once per call site. Only identifiers and
 // structural metadata cross the wire, never literal bindings or instructions.
-func (p Plan) Topology() *Topology {
+func (p Plan) Topology() *Topology { return p.topology(nil) }
+func (p Plan) topology(paths map[*node]string) *Topology {
 	if p.root == nil {
 		return nil
 	}
@@ -48,6 +50,13 @@ func (p Plan) Topology() *Topology {
 			v := RunNode{
 				ID: id, Parent: parent, Arm: arm, Workflow: ref, Kind: n.kind, Binding: n.id,
 				Session: n.session, Limit: n.count, Choices: slices.Clone(n.choices), Forward: slices.Clone(n.forward),
+			}
+			if n.workflow != "" {
+				if paths != nil {
+					paths[n] = id
+				}
+				v.Workflow = n.workflow
+				v.Template = p.Role(AgentKey(n.workflow, n.name)).Template
 			}
 			switch n.kind {
 			case "agent", "action", "call", "wait", "emit":

@@ -376,7 +376,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			if err != nil {
 				return err
 			}
-			saved := submission(claim.Run, e, p.Role(e.Name), cmd.ResultJson)
+			saved := submission(claim.Run, e, p.EffectRole(e), cmd.ResultJson)
 			if saved.Failure != "" || flow.Identity(saved.Value, saved.Pins) != flow.Identity(result.Value, result.Pins) {
 				return ErrStale
 			}

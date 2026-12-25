@@ -49,6 +49,11 @@ type WorkflowCatalogue struct {
 
 func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
 	if err != nil {
+		var diagnostic flow.Diagnostic
+		if errors.As(err, &diagnostic) {
+			envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_DIAGNOSTIC", diagnostic.Error(), diagnostic.Details())
+			return
+		}
 		envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_CONFLICT", err.Error(), nil)
 		return
 	}
@@ -240,6 +245,14 @@ func (c *SessionsController) agentWorkflowAPI(w http.ResponseWriter, r *http.Req
 			}
 			result, err = c.Workflows.InspectAgentRun(ctx, id)
 		} else {
+			if template, ok := flow.TemplateQuery(r.URL.RawQuery); ok {
+				if !caller.AgentScopeMatches(ctx, caller.From(ctx), string(project)) {
+					deny()
+					return
+				}
+				result, err = c.Workflows.AgentTemplate(ctx, project, template)
+				break
+			}
 			ref, example, ok := flow.AuthorQuery(r.URL.RawQuery)
 			if !ok || !caller.AgentScopeMatches(ctx, caller.From(ctx), string(project)) {
 				deny()
@@ -269,8 +282,23 @@ func (c *SessionsController) agentWorkflowAPI(w http.ResponseWriter, r *http.Req
 	}
 	var diag flow.Diagnostic
 	if errors.As(err, &diag) {
-		envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_DIAGNOSTIC", diag.Error(), map[string]any{"document": diag.Document, "line": diag.Line, "path": diag.Path, "problem": diag.Problem})
+		envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_DIAGNOSTIC", diag.Error(), diag.Details())
 		return
 	}
+	c.workflowControl(w, r, result, err)
+}
+
+func (c *SessionsController) workflowTemplates(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if c.Workflows == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" || r.Header.Get(caller.Header) != "" {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Template management requires an operator connection", nil)
+		return
+	}
+	var in flow.TemplateRequest
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_TEMPLATE", "Invalid agent template request", nil)
+		return
+	}
+	result, err := c.Workflows.Store.AgentTemplates(ctx, queueProject(r), in)
 	c.workflowControl(w, r, result, err)
 }

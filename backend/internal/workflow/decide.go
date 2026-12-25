@@ -30,6 +30,7 @@ func (f Fact) Key() string {
 }
 
 type Effect struct {
+	Workflow string `json:",omitempty"`
 	// SourceEvidence pins the originating record for receipt inspection.
 	// Generated storage IDs are not part of the semantic effect key.
 	SourceEvidence                                   string `json:",omitempty"`
