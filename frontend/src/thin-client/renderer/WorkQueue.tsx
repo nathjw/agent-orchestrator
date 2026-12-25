@@ -70,7 +70,7 @@ function QueueSessionLink({ hostId, projectId, sessionId, children, className, t
   <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId}} search={{}} title={title} className={className}>{children}</Link>;
 }
 
-export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {hostId: string; projectId: string; initialItemId?: string; onOpenSession?: OpenSession}) {
+export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embedded = false}: {embedded?: boolean; hostId: string; projectId: string; initialItemId?: string; onOpenSession?: OpenSession}) {
  const connection = useHostConnection(hostId);
  const client = () => clientForSessionHost(hostId);
  const cache = useQueryClient();
@@ -80,7 +80,12 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {ho
  const [completedSearch,setCompletedSearch] = useState("");
  const completedButton = useRef<HTMLButtonElement>(null);
  const draftKey = workQueueDraftKey(hostId,projectId);
- const draft = useWorkQueueDraftStore(state=>state.drafts[draftKey]);
+ // A linked item opens over the project's queue. Only the full queue
+ // resumes an existing draft. An embedded queue can edit one it starts.
+ const projectDraft = useWorkQueueDraftStore(state=>state.drafts[draftKey]);
+ const [startedHere, setStartedHere] = useState<string>();
+ const draft = !embedded || projectDraft?.requestId === startedHere ? projectDraft : undefined;
+ const otherDraft = !!projectDraft && !draft;
  const {setDraft,updateDraft,setSubmission,clearDraft} = useWorkQueueDraftStore.getState();
  const updateEditorDraft=useCallback((update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>updateDraft(draftKey,update),[draftKey,updateDraft]);
  const busy = actionBusy || Boolean(draft?.submitting);
@@ -149,7 +154,12 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {ho
   <PageTopbar lead={queueTitle}/>
   <div className="p-6 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>
  </>;
- const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),title:"",category:"other",prompt:"",parallelisable:false,isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:Boolean(data.defaults.autoMerge)})});
+ const openNewItem = (laneId: string) => {
+  if (useWorkQueueDraftStore.getState().drafts[draftKey]) return;
+  const requestId = crypto.randomUUID();
+  setStartedHere(requestId);
+  setDraft(draftKey,{requestId,title:"",category:"other",prompt:"",parallelisable:false,isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:Boolean(data.defaults.autoMerge)})});
+ };
  const saveLane = (editor: LaneEditorState) => run(async()=>{
   const maxConcurrency=Number(editor.maxConcurrency);
   if(editor.id){
@@ -167,7 +177,7 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {ho
   }
   return client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:editor.name,maxConcurrency}});
  },()=>setLaneEditor(null));
- const closeEditor = () => {if(busy)return;if(!editor?.item)clearDraft(draftKey);setEditor(null);setError("");};
+ const closeEditor = () => {if(busy)return;if(!editor?.item && draft)clearDraft(draftKey,draft.requestId);setEditor(null);setError("");};
  const active = data.items.filter(item=>item.state==="in_progress");
  const completed = data.items.filter(item=>item.state==="completed").sort((a,b)=>(b.completedAt??b.updatedAt).localeCompare(a.completedAt??a.updatedAt)||a.id.localeCompare(b.id));
  const completedMatches = completed.filter(item=>[item.title,item.promptPreview,item.leadSessionId,item.raisedByAgent?.name].some(text=>text?.toLowerCase().includes(completedSearch.trim().toLowerCase())));
@@ -180,9 +190,10 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {ho
    actions={<>
     <Button title="Add lane" aria-label="Lane" variant="quiet" size="sm" disabled={busy||data.lanes.length>=16} onClick={()=>setLaneEditor({name:`Lane ${data.lanes.length+1}`,maxConcurrency:"2"})}><Columns2/><span className="@max-[32rem]:hidden">Lane</span></Button>
     <Button title={data.queue.running?"Stop queue":"Start queue"} aria-label={data.queue.running?"Stop queue":"Start queue"} variant="secondary" size="sm" disabled={busy} onClick={()=>data.queue.running&&active.length?setConfirmation({title:"Stop work queue?",description:"Running leads, task agents and reviewers in this queue will stop. Starting the queue resumes their work. History and worktrees are retained.",action:()=>setRunning(false)}):void run(()=>setRunning(!data.queue.running))}>{data.queue.running?<Pause/>:<Play/>}<span className="@max-[32rem]:hidden">{data.queue.running?"Stop queue":"Start queue"}</span></Button>
-    <Button size="sm" disabled={busy} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button>
+    <Button size="sm" disabled={busy || otherDraft} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button>
    </>}
   />
+  {otherDraft && <p className="mx-6 mt-4 text-xs text-muted-foreground">A draft is open in the project queue. Finish it there before adding another work item.</p>}
   {!editor&&!laneEditor&&!confirmation&&!completedVisible&&(error||data.queue.error)&&<div role="alert" className="mx-6 mt-4 flex items-start justify-between gap-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"><div><p>{error||data.queue.error}</p>{data.queue.error&&<Button variant="quiet" size="sm" disabled={busy} onClick={()=>void run(()=>setRunning(data.queue.running))}><RefreshCw/>Retry queue</Button>}</div>{error&&<button aria-label="Dismiss error" onClick={()=>setError("")}><X className="size-4"/></button>}</div>}
   <div className="flex-1 overflow-auto p-6">
    <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span>{data.items.filter(item=>item.state==="pending"&&!item.draft).length} pending</span><span>{data.items.filter(item=>item.draft).length} draft</span><span>{active.length} in progress</span><span>Lanes run in parallel. Each lane runs up to its max concurrency (default 2); unflagged items wait unless an active item is parallelisable.</span><span className="flex items-center gap-1"><CircleCheck className="size-3.5"/>Planning waits for accepted results; PR Review waits for review completion. Implementation follows PR readiness and merge settings.</span></div>
@@ -195,7 +206,7 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {ho
        onRetry={()=>void run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/retry",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}}))}
        onRemove={()=>setConfirmation(item.state==="pending"?{title:"Delete work item?",description:"This pending prompt will be removed from the queue.",action:()=>client().DELETE("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id},query:{revision:item.revision}}})}:{title:"Cancel this work item?",description:"Its lead, task agents and reviewer will stop. The next pending item can start once shutdown is confirmed. History is retained.",action:()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}})})}/>)}
        {!live.length&&<p className="px-2 py-6 text-center text-xs text-muted-foreground">No pending work</p>}
-       <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy} onClick={()=>openNewItem(lane.id)}><Plus/>Add work</Button>
+       <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy || otherDraft} onClick={()=>openNewItem(lane.id)}><Plus/>Add work</Button>
       </div>
 
      </section>;

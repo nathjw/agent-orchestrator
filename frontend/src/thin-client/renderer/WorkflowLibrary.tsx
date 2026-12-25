@@ -14,7 +14,8 @@ import { dirty } from "../../renderer/lib/workflow-session";
 import { WorkflowThumbnail } from "../../renderer/components/WorkflowThumbnail";
 import type { WorkflowWrite } from "../../renderer/hooks/useWorkflowEditor";
 import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
-import { BackNavigationScope, useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
+import { BackNavigationScope } from "./BackNavigation";
+import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
 import {
 	draftKey, familyOf, newWorkflow, projectRef, versionOf, rememberDraft, workflowName,
@@ -219,9 +220,9 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 								{destination.kind === "template" && <AgentTemplateLibrary scope={templateScope} active={active} close={pop}
 									intent={{ ref: destination.ref }} open={d => actions.open(d, true)} />}
 								<Suspense fallback={<p role="status">Loading…</p>}>
-									{destination.kind === "activity" && <BackNavigationScope offset={pagePriority + 1}>
+									{destination.kind === "activity" && <BackNavigationScope priority={pagePriority + 1}>
 										{destination.item.kind === "Queue item"
-										? <WorkQueue hostId={hostId} projectId={project.id} initialItemId={destination.item.id} onOpenSession={revealSession} />
+										? <WorkQueue embedded hostId={hostId} projectId={project.id} initialItemId={destination.item.id} onOpenSession={revealSession} />
 										: <div className="min-h-0 flex-1 overflow-auto"><WorkflowRun id={destination.item.id} runId={destination.item.run}
 											title={destination.item.title} hostId={hostId} onOpenSession={revealSession} /></div>}
 									</BackNavigationScope>}

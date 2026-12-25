@@ -1,36 +1,47 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter, type RouterHistory } from "@tanstack/react-router";
-import { BackNavigationContext, isBackShortcut, type BackNavigation } from "../../renderer/lib/back-navigation";
+import { BackNavigationContext, isBackShortcut, useBackNavigation, type BackNavigation } from "../../renderer/lib/back-navigation";
+
+function createBackNavigation(): BackNavigation {
+	const layers: { dismiss: () => void; priority: number }[] = [];
+	const listeners = new Set<() => void>();
+	return {
+		subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		hasLayers: () => layers.length > 0,
+		register(dismiss, priority) {
+			const layer = { dismiss, priority };
+			layers.push(layer);
+			listeners.forEach((listener) => listener());
+			return () => {
+				layers.splice(layers.indexOf(layer), 1);
+				listeners.forEach((listener) => listener());
+			};
+		},
+		dismiss() {
+			// Equal priorities use opening order; nested dialogs outrank parents
+			// even when both mount in the same React commit.
+			const top = layers.reduce<(typeof layers)[number] | undefined>((top, layer) =>
+				!top || layer.priority >= top.priority ? layer : top, undefined);
+			if (!top) return false;
+			top.dismiss();
+			return true;
+		},
+	};
+}
+
+// Expose one layer to the surrounding panel. Priorities within this page
+// order its own controls and cannot outrank a dialog covering the panel.
+export function BackNavigationScope({ children, priority }: { children: ReactNode; priority: number }) {
+	const [local] = useState(createBackNavigation);
+	const active = useSyncExternalStore(local.subscribe, local.hasLayers);
+	useBackNavigation(active, local.dismiss, priority);
+	return <BackNavigationContext.Provider value={local}>{children}</BackNavigationContext.Provider>;
+}
 
 /** Dismiss temporary screens before traversing route history, without ghost entries. */
 export function ThinBackNavigation({ children }: { children: ReactNode }) {
 	const { history }: { history: RouterHistory } = useRouter();
-	const [navigation] = useState<BackNavigation>(() => {
-		const layers: { dismiss: () => void; priority: number }[] = [];
-		const listeners = new Set<() => void>();
-		return {
-			subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-			hasLayers: () => layers.length > 0,
-			register(dismiss, priority) {
-				const layer = { dismiss, priority };
-				layers.push(layer);
-				listeners.forEach((listener) => listener());
-				return () => {
-					layers.splice(layers.indexOf(layer), 1);
-					listeners.forEach((listener) => listener());
-				};
-			},
-			dismiss() {
-				// Equal priorities use opening order; nested dialogs outrank parents
-				// even when both mount in the same React commit.
-				const top = layers.reduce<(typeof layers)[number] | undefined>((top, layer) =>
-					!top || layer.priority >= top.priority ? layer : top, undefined);
-				if (!top) return false;
-				top.dismiss();
-				return true;
-			},
-		};
-	});
+	const [navigation] = useState(createBackNavigation);
 	useEffect(() => history.block({
 		enableBeforeUnload: false,
 		blockerFn: ({ action, currentLocation, nextLocation }) =>
