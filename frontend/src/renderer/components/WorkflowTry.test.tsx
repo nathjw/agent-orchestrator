@@ -118,3 +118,28 @@ it.skipIf(!dir).each(["2", "3", "independent"])("engine inspections · render th
 	expect(sample()).toHaveTextContent(version === "3" ? "migration risks" : "integration risks");
 	expect(sample()).toHaveTextContent("Check the upload boundary first");
 });
+
+it("lets an author clear obsolete sample inputs after removing the last custom port", async () => {
+	const user = userEvent.setup();
+	const view = (source: string) => <WorkflowTry scope={scope} definition={{ ...definition, source }} repair={vi.fn()} />;
+	const trace = { snapshot: "pin", scenario: "Manual", scenarios: ["Manual"], steps: [], status: "invalid", reason: "Missing flag" };
+	host.POST.mockResolvedValueOnce({ data: { ...trace, ports: { flag: "Bool" } } })
+		.mockResolvedValueOnce({ data: { ...trace, ports: {}, reason: "Unexpected flag" } })
+		.mockResolvedValueOnce({ data: { ...trace, ports: {}, status: "success", reason: "Complete", steps: [{ location: {}, title: "Complete" }] } });
+	const page = render(view("inputs: {flag: Bool}"));
+	await user.click(trigger());
+	await user.click(screen.getByText("Sample inputs"));
+	await user.type(screen.getByLabelText(/Other inputs/), "flag: true");
+	await user.keyboard("{Escape}");
+	page.rerender(view("inputs: {}"));
+	await user.click(trigger());
+	await user.click(button("Try current draft"));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Unexpected flag");
+	await user.click(screen.getByText("Sample inputs"));
+	const other = screen.getByLabelText(/Other inputs/);
+	expect(other).toHaveValue("flag: true");
+	await user.clear(other);
+	await user.click(button("Replay example"));
+	expect(host.POST.mock.calls[2][1].body.inputs).toBe("");
+	expect(sample()).toHaveTextContent("Complete");
+});

@@ -281,3 +281,44 @@ steps:
 `, Inputs: `gate: {choice: approve, actor: me, notes: yes, evidence: live}`}
 	simulateExample(t, docs, in, "unsupported")
 }
+
+func TestWorkflowSimulationEventLocations(t *testing.T) {
+	v := simulateExample(t, Builtins(), SimulationRequest{Source: Implementation, Scenario: checkExample}, "success")
+	want := map[string]string{"ao.ciFailure": "$/watch/ci", "ao.mergeEligible": "$/watch/merge", "ao.taskCompleted": "$/1"}
+	for _, s := range v.Steps {
+		if s.Request != nil && s.Request.Kind == "event" && len(s.Request.Choices) > 1 {
+			require.Empty(t, s.Location.Node)
+		}
+		if s.Answer == nil {
+			continue
+		}
+		if node, ok := want[s.Answer.Value]; ok {
+			require.Equal(t, node, s.Location.Node, s.Answer.Value)
+			delete(want, s.Answer.Value)
+		}
+	}
+	require.Empty(t, want)
+}
+
+func TestWorkflowSimulationStandaloneReview(t *testing.T) {
+	doc, err := Import(fixture(t, "panel"))
+	require.NoError(t, err)
+	first := doc.Fields["steps"].([]any)[0].(Record)["parallel"].([]any)[0]
+	doc.Fields["outputs"] = Record{"review": "ReviewResult"}
+	doc.Fields["steps"] = []any{first, Record{"end": Record{"review": "$general"}}}
+	in := SimulationRequest{Source: doc.Canonical(), Scenario: changesExample}
+	result := simulateExample(t, Builtins(), in, "success")
+	require.Contains(t, result.Steps[len(result.Steps)-1].Output, `"approved":false`)
+	in.Scenario = missingExample
+	waiting := simulateExample(t, Builtins(), in, "unanswered")
+	require.Equal(t, waiting.Steps[0].Request.Key, waiting.Pending)
+	require.Empty(t, answersOf(waiting))
+}
+
+func TestWorkflowSimulationDraftBufferPin(t *testing.T) {
+	in := SimulationRequest{Source: fixture(t, "specification"), Scenario: approveExample}
+	in.Snapshot = simulateExample(t, Builtins(), in, "success").Snapshot
+	in.Source = "# unsaved comment\n" + in.Source
+	_, err := Simulate(t.Context(), "demo", Builtins(), in)
+	require.ErrorContains(t, err, "out of date")
+}

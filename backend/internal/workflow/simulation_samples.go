@@ -208,7 +208,7 @@ func (x *replay) example(e Effect, req *SampleRequest, loc Location) SampleAnswe
 	case "file":
 		a.Value = req.Suggestion
 	case "review":
-		last := loc.Branch != "" && loc.Branch == loc.Members[len(loc.Members)-1]
+		last := loc.Branch == "" || loc.Branch == loc.Members[len(loc.Members)-1]
 		if scenario != missingExample || !last {
 			a.Value = canonical(sampleReview(e.Name, scenario != changesExample || !last))
 		}

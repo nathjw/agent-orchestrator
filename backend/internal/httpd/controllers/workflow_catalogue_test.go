@@ -864,3 +864,54 @@ func TestWorkflowSimulationIsolation(t *testing.T) {
 	request(ctx, "demo", encode(), 409)
 	require.NoDirExists(t, filepath.Join(dir, "absent"))
 }
+
+func TestWorkflowSimulationPublishedCatalogue(t *testing.T) {
+	ctx := t.Context()
+	db := sqlitetest.MustOpen(t)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}))
+	project := flow.ExampleDefinitions()[0]
+	preview, err := db.EditWorkflow(ctx, "demo", "preview", "", project)
+	require.NoError(t, err)
+	_, err = db.EditWorkflow(ctx, "demo", "publish", "", preview.Definition)
+	require.NoError(t, err)
+	router := chi.NewRouter()
+	(&controllers.SessionsController{Workflows: &svc.Coordinator{Store: db}}).Register(router)
+	const path = "/projects/demo/workflows"
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+	require.Equal(t, 200, response.Code)
+	var catalogue controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &catalogue))
+	sources := map[string]string{}
+	for _, d := range catalogue.Definitions {
+		if d.Published {
+			sources[d.Ref] = d.Source
+		}
+	}
+	for _, ref := range []string{project.Ref, domain.ImplementationWorkflow} {
+		t.Run(ref, func(t *testing.T) {
+			source := sources[ref]
+			require.NotEmpty(t, source)
+			post := func(source string, status int) flow.SimulationTrace {
+				t.Helper()
+				body, err := json.Marshal(flow.SimulationRequest{Source: source, Published: ref, Prompt: "test"})
+				require.NoError(t, err)
+				rr := httptest.NewRecorder()
+				router.ServeHTTP(rr, httptest.NewRequest("POST", path+"/simulate", bytes.NewReader(body)))
+				require.Equal(t, status, rr.Code, rr.Body.String())
+				var v flow.SimulationTrace
+				if status == 200 {
+					require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &v))
+				}
+				return v
+			}
+			trace := post(source, 200)
+			require.Equal(t, ref, trace.Graph.Root)
+			doc, err := flow.Import(source)
+			require.NoError(t, err)
+			require.Equal(t, trace, post(doc.Canonical(), 200))
+			doc.Fields["inputs"].(flow.Record)["extra"] = "Text?"
+			post(doc.Canonical(), 409)
+		})
+	}
+}

@@ -105,10 +105,21 @@ func Simulate(ctx context.Context, project string, docs []Definition, in Simulat
 	if ref == "" {
 		return SimulationTrace{}, errors.New("set the workflow ID in the editor")
 	}
-	if in.Published != "" && !slices.ContainsFunc(docs, func(d Definition) bool {
-		return d.Published && d.Ref == in.Published && ref == d.Ref && d.Source == in.Source
-	}) {
-		return SimulationTrace{}, errors.New("published source unavailable or changed – reopen the selected version")
+	// The catalogue renders YAML for both embedded and canonical stored
+	// sources. Compare documents, then replay the exact publication. Keep
+	// the raw editor buffer in the pin for unpublished drafts.
+	if in.Published != "" {
+		i := slices.IndexFunc(docs, func(d Definition) bool {
+			return d.Published && d.Ref == in.Published && ref == d.Ref
+		})
+		if i < 0 {
+			return SimulationTrace{}, errors.New("published source unavailable – reopen the selected version")
+		}
+		published, err := Import(docs[i].Source)
+		if err != nil || published.Canonical() != source.Canonical() {
+			return SimulationTrace{}, errors.New("published source changed – reopen the selected version")
+		}
+		in.Source = docs[i].Source
 	}
 	p, err := build(Definition{Ref: ref, Source: in.Source}, docs, Role{Harness: "task", Model: "saved"}, false, false, "")
 	if err != nil {
@@ -225,7 +236,8 @@ func (x *replay) run(ctx context.Context, state RunState) (SimulationTrace, erro
 		if d.Yield && len(state.Pending) == 0 {
 			continue
 		}
-		e, req, loc := x.next(state, d.Waits)
+		e, req, locations := x.next(state, d.Waits)
+		loc := x.plan.Location(e.Path)
 		if req == nil {
 			reason := "No sample can advance this step"
 			if len(d.Waits) > 0 {
@@ -276,6 +288,7 @@ func (x *replay) run(ctx context.Context, state RunState) (SimulationTrace, erro
 		title := "Sample reply"
 		if req.Kind == "event" {
 			title = "Sample event"
+			loc = locations[a.Value]
 			if a.Value == "ao.mergeEligible" && !x.manualEvents && slices.Contains(x.events, "ao.ciFailure") {
 				x.add(SimulationStep{Title: "Sample correction", Detail: "New head · corrected-B"})
 			}
@@ -386,7 +399,7 @@ func (x *replay) request(e Effect) (*SampleRequest, Location) {
 	return req, loc
 }
 
-func (x *replay) next(state RunState, waits []Transition) (Effect, *SampleRequest, Location) {
+func (x *replay) next(state RunState, waits []Transition) (Effect, *SampleRequest, map[string]Location) {
 	// Answer siblings in reverse order. A missing last member stays pending
 	// while every other branch finishes, irrespective of the alias used.
 	if len(x.pending) > 0 {
@@ -395,30 +408,41 @@ func (x *replay) next(state RunState, waits []Transition) (Effect, *SampleReques
 			i--
 		}
 		e := x.pending[i]
-		return e, x.requests[e.Key], x.plan.Location(e.Path)
+		return e, x.requests[e.Key], nil
 	}
-	var choices []string
-	var loc Location
+	// A chooser may combine a passive wait and multiple active watches.
+	// Only bind it to a node if there is one unambiguous destination.
+	locations := map[string]Location{}
+	offer := func(name string, loc Location) {
+		if name == "" || slices.Contains(x.events, name) {
+			return
+		}
+		if _, shared := locations[name]; shared {
+			loc = Location{}
+		}
+		locations[name] = loc
+	}
 	for _, w := range waits {
 		name, ok := strings.CutPrefix(w.Reason, "awaiting ")
 		if ok && x.plan.Observes(name) {
-			choices = append(choices, name)
-			loc = x.plan.Location(w.Path)
+			offer(name, x.plan.Location(w.Path))
 		}
 	}
 	for path, w := range state.Watches {
 		if w.Exit == 0 {
-			if name := x.plan.Location(path).Event; name != "" {
-				choices = append(choices, name)
-			}
+			loc := x.plan.Location(path)
+			offer(loc.Event, loc)
 		}
 	}
-	choices = slices.DeleteFunc(choices, func(name string) bool { return slices.Contains(x.events, name) })
+	choices := keys(locations)
 	if len(choices) == 0 {
-		return Effect{}, nil, loc
+		return Effect{}, nil, nil
 	}
-	slices.Sort(choices)
-	req := &SampleRequest{Key: digest([]any{x.chain, state.Sequence, choices}), Kind: "event", Result: "Event", Name: "Workflow event", Choices: slices.Compact(choices)}
+	var loc Location
+	if len(choices) == 1 {
+		loc = locations[choices[0]]
+	}
+	req := &SampleRequest{Key: digest([]any{x.chain, state.Sequence, choices}), Kind: "event", Result: "Event", Name: "Workflow event", Choices: choices}
 	x.add(SimulationStep{Title: "Waiting for event", Location: loc, Request: req})
-	return Effect{}, req, loc
+	return Effect{}, req, locations
 }

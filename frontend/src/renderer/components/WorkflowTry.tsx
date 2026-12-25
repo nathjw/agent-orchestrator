@@ -123,8 +123,10 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 						<div className="grid gap-3 py-2 @2xl:grid-cols-2">
 							{trace.ports?.prompt?.replace(/\?$/, "") === "Text" && <label>Sample prompt<textarea className={field} rows={2} value={form.prompt} onChange={e => change({ ...form, prompt: e.target.value })} /></label>}
 							{form.scenario === "No source files" ? <p>This example leaves the file list empty.</p> : trace.ports?.files?.replace(/\?$/, "") === "Artifact[]" && <label>Mock files · comma-separated names<input className={field} value={form.files} onChange={e => change({ ...form, files: e.target.value })} /></label>}
-							{!!extra.length && <label>Other inputs · JSON or YAML
-								<span className={" block " + subtle}>{extra.map(([k, v]) => k + " · " + dataType(v)).join(", ")}. Use sample:design.md for a file.</span>
+							{(extra.length > 0 || form.inputs !== "") && <label>Other inputs · JSON or YAML
+								<span className={"block " + subtle}>{extra.length
+									? extra.map(([k, v]) => k + " · " + dataType(v)).join(", ") + ". Use sample:design.md for a file."
+									: "This draft no longer has other inputs. Clear this field to replay."}</span>
 								<textarea className={field} rows={2} value={form.inputs} onChange={e => change({ ...form, inputs: e.target.value })} /></label>}
 						</div>
 					</details>
