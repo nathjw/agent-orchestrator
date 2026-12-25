@@ -1,3 +1,4 @@
+import { useUiStore } from "../../renderer/stores/ui-store";
 import { RemoteHome } from "./RemoteHome";
 import {
 	createHashHistory,
@@ -69,7 +70,8 @@ const newChat = createRoute({
 	getParentRoute: () => shell,
 	path: "/new",
 	validateSearch: (search: Record<string, unknown>) => ({
-  related: relatedTask(search),
+		related: relatedTask(search),
+		recovery: typeof search.recovery === "string" ? search.recovery : undefined,
 		host: typeof search.host === "string" ? search.host : "",
 		project:
 			typeof search.project === "string"
@@ -80,7 +82,10 @@ const newChat = createRoute({
 		if (!search.host) throw redirect({ to: "/" });
 	},
 	component: function NewRemoteChat() {
-		const { host, project, related } = newChat.useSearch();
+		const { host, project, related, recovery } = newChat.useSearch();
+		const request = useUiStore(state => state.newTaskRequest);
+		const draft = !related && recovery && request && request.hostId === host && request.projectId === project &&
+			request.recovery?.draftId === recovery ? request.recovery : undefined;
 		const connection = useHostConnection(host);
 		if (!connection.baseUrl)
 			return (
@@ -89,8 +94,9 @@ const newChat = createRoute({
 		return (
 			<Suspense fallback={<p className="p-6">Loading session…</p>}>
 				<NewChatPage
-     related={related}
-     key={related?.draftId ?? host}
+					related={related}
+					recovery={draft}
+					key={related?.draftId ?? draft?.draftId ?? host}
 					hostId={host}
 					projectId={project ?? STANDALONE_WORKSPACE_ID}
 				/>

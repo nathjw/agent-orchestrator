@@ -38,7 +38,7 @@ export function targets(step: Step) {
 type Entry = { id: string; revision: number; card?: Card; title: string; text: string; at?: number };
 const outcomes: Record<string, string> = {
 	requested: "Requested", accepted: "Response recorded", retry: "Retry scheduled",
-	not_accepted: "Not accepted", emitted: "Signal emitted", superseded: "Superseded", invalidated: "Invalidated",
+	not_accepted: "Not accepted", emitted: "Update passed on", superseded: "Superseded", invalidated: "Invalidated",
 	timeout: "Timed out", retired_unsent: "Retired before sending", cancelled: "Cancelled",
 	success: "Run complete", rejected: "Rejected", insufficient: "Insufficient evidence",
 	exhausted: "Revision limit reached", stopped: "Stopped", blocked: "Blocked",
@@ -97,7 +97,7 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			observations.add(id);
 			const candidates = watches.get(obs.event);
 			const node = candidates?.length === 1 ? candidates[0].node : undefined;
-			const title = name(obs.event);
+			const title = obs.event === "ao.ciFailure" ? "Checks failed" : name(obs.event);
 			const text = obs.state === "ready" ? "Observed" : obs.state === "failed" ? "Failed" : "Unconfirmed";
 			const card: Card = { id: "observation:" + id, title, text, node, kind: "event", revision, at,
 				location: { node: node?.id, handler: node?.id, occurrence: obs.key, event: obs.event },
@@ -127,7 +127,7 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			if (!effect && node && ["settled", "emitted"].includes(change.kind) && !["action", "agent", "human", "parallel"].includes(node.kind)) {
 				transition = { ...node, id: JSON.stringify(["transition", revision, i]), location: loc, revision, at,
 					tone: node.kind === "if" ? "unknown" : "done",
-					text: node.kind === "if" ? "Evaluated" : change.kind === "emitted" ? "Emitted" : "Recorded" };
+					text: node.kind === "if" ? "Evaluated" : change.kind === "emitted" ? "Passed on" : "Recorded" };
 				if (change.kind === "settled") settlements.set(locationKey(loc), transition);
 				record(transition);
 			}
@@ -162,9 +162,11 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			const groups = node?.kind === "parallel" ? joins.get(locationKey(loc)) : undefined;
 			const panel = groups?.length === 1 ? groups[0] : undefined;
 			const joined = change.kind === "settled" && panel?.join.group?.joined;
-			const text = joined ? "Results combined" : outcomes[change.kind];
+			const ending = change.kind === run.outcome ? run.exit : undefined;
+			const text = joined ? "Results combined" : ending ?
+				(ending.kind === "empty_files" ? "Ended before assignment" : "Ended after reading") : outcomes[change.kind];
 			if (!text || (!effect && change.kind === "superseded" && !node)) continue;
-			const card = effect ?? panel?.join ?? transition ?? node;
+			const card = effect ?? panel?.join ?? (ending && definitions.get(ending.condition)) ?? transition ?? node;
 			// Receiver failures can end in a keyless block. Keep the failed
 			// attempt inspectable even when only its request has an effect key.
 			if (effect && !(change.kind === "requested" && (effect.step?.failed || effect.step?.receipt === "failed")))

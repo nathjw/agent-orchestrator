@@ -10,7 +10,6 @@ export function plain(value?: string) {
 export const status = (tone: Tone, text: string): Status => ({ tone, text });
 export const unknown = status("unknown", "Unknown");
 export const earlier = status("skipped", "Superseded");
-export const possible = status("possible", "Possible");
 export function checks(value?: string): Status {
 	switch (value) {
 		case "passed": case "passing": return status("done", "Passed");
@@ -152,9 +151,11 @@ function actionMessage(run: Run, card: Card) {
 	const target = subject(run, card);
 	if (step.status === "gate") {
 		const draft = step.candidate && (step.location?.round ?? step.location?.iterations?.at(-1));
-		const title = draft ? "Review draft " + draft : step.candidate ? "Review the proposed draft" : "Your decision" + (target ? " on " + target : " needed");
+		const title = draft ? "Review draft " + draft + (step.draft ? " of " + step.draft.limit : "") : step.candidate ? "Review the proposed draft" : "Your decision" + (target ? " on " + target : " needed");
 		const question = step.name.length > 160 ? step.name.slice(0, 157) + "…" : step.name;
-		return message("attention", title, question, card, "Compare the evidence and choose how to continue.");
+		return message("attention", title, question, card, step.draft && draft === step.draft.limit ?
+			"This is the final draft. Asking for changes ends the run without an approved specification." :
+			"Compare the evidence and choose how to continue.");
 	}
 	const info = recovery(step);
 	const title = step.name === "ao.merge" && target && !changedTarget(run, step) ? "Did " + target + " merge?" :
@@ -165,12 +166,20 @@ function actionMessage(run: Run, card: Card) {
 
 export function terminal(run: Run): Message | undefined {
 	if (run.currentEpoch === false) return message("skipped", "Earlier run", "This run was replaced. Open the current task for live progress.");
+	if (run.exit && run.outcome) return message("skipped",
+		run.exit.kind === "empty_files" ? "A source file was required" : "No supported findings",
+		run.exit.summary, undefined, run.item ? "Review the work item in the queue." : run.lifecycle === "open" ? "The task is still open." : undefined);
+	if (run.outcome === "insufficient") return message("skipped", "Run ended", "AO recorded insufficient evidence. The reason is unavailable.",
+		undefined, run.lifecycle === "open" ? "The task is still open." : undefined);
+	const merged = run.pullRequests?.filter(p => p.state === "merged");
+	if (run.outcome === "success" && merged?.length === 1 && run.pullRequests?.length === 1)
+		return message("merged", prName(run, merged[0].url) + " merged", run.lifecycle === "completed" ? "The task is complete." : "The workflow finished successfully.");
 	if (run.outcome === "success") return message("done", "Run complete",
 		run.lifecycle === "completed" ? "The task closed." : "The workflow finished successfully.");
 	if (run.outcome === "stopped" || run.lifecycle === "stopped") return message("skipped", "Run stopped", "Earlier work remains available in Activity.");
 	if (run.outcome === "exhausted") return message("blocked", "Revision limit reached", "Review the last draft before starting a new task.");
 	if (run.outcome === "rejected") return message("blocked", "Decision rejected", "Review the decision notes before starting new work.");
-	if (run.outcome) return message("failed", "Run ended", "Check the last recorded steps in Activity.");
+	if (run.outcome) return message("skipped", "Run ended", "The workflow ended. Its reason is unavailable.");
 	if (run.lifecycle === "archived") return message("skipped", "Task archived", "Review the recorded work in Activity.");
 	if (run.lifecycle === "completed") return message("done", "Task complete", "The task closed.");
 	if (run.hold || run.lifecycle === "on_hold") return message("blocked", "Run on hold", "Check the task before resuming.");
@@ -202,7 +211,10 @@ function panelMessage(run: Run, panel: Panel) {
 		return message("unknown", "Review revision unverified", "Check the PR revision before relying on the reports.", focus);
 	const target = review ? prName(run, review.pr) : "";
 	const running = focus.tone === "active" && review;
-	const title = running ? focus.title + " is reviewing " + target : review ? "Waiting for reports on " + target : "Waiting for parallel results";
+	const checking = outstanding.filter(c => c.tone === "active");
+	const title = review && checking.length > 1 ?
+		(checking.length === 2 ? "Two" : checking.length) + " reviewers are checking " + target :
+		running ? focus.title + " is reviewing " + target : review ? "Waiting for reports on " + target : "Waiting for parallel results";
 	return message(running ? "active" : "waiting", title,
 		count + (review ? " reports received." : " results received.") + (names && !running ? " Still needed from " + names + "." : ""),
 		focus, "AO needs every result before it can combine them.");
@@ -260,12 +272,12 @@ type Row = ReturnType<typeof prRow>;
 function checkFailure({ name, pr, failure, ciNotice, card, sent }: Row) {
 	const what = failure ? failure + " failed" : "Checks failed";
 	const open = pr.state === "open" ? " The PR remains open." : "";
-	if (sent) return message("active", "The lead received the failing check", what + " on " + name + "." + open, ciNotice,
+	if (sent) return message("active", "The lead received the failing check on " + name, what + "." + open, ciNotice,
 		"Wait for an update from the lead.");
-	return message("failed", "Checks failed on " + name,
-		(failure ? what + ". " : "") + (pr.state === "open" ? "The PR remains open. " : "") +
-		(ciNotice && ["waiting", "active"].includes(ciNotice.tone) ? "AO is waiting for delivery to the lead." : "Inspect the failing checks."), card,
-		"AO hasn’t confirmed delivery of this failure to the lead.");
+	const sending = ciNotice && ["waiting", "active"].includes(ciNotice.tone);
+	return message(sending ? "waiting" : "failed", "Checks failed on " + name,
+		what + "." + open, card, sending ? "AO is sending the failure to the lead." :
+			"Inspect the failing checks. AO hasn’t confirmed delivery of this failure to the lead.");
 }
 
 function conflictMessage({ name, conflict }: Row) {
@@ -290,8 +302,8 @@ function reviewMessage(row: Row, native: Card[]) {
 	const published = publications.length === 1 ? publications[0] : undefined;
 	if (feedback?.step && confirmed(feedback.step)) {
 		// A delivery can batch comments from several reviews or omit resolved findings.
-		return message("active", "The lead received review feedback",
-			"Feedback was delivered for " + name + ".", feedback, "Wait for an update from the lead.");
+		return message("active", "The lead received review feedback on " + name,
+			"Delivery is confirmed. A fix hasn’t been confirmed yet.", feedback, "Check the next revision for changes.");
 	}
 	const change = matching.sort((a, b) => b.created - a.created || order(a.id, b.id)).find(r => ["complete", "delivered"].includes(r.status) && r.verdict === "changes_requested");
 	if (published?.step?.report?.requiredChanges || change) {
@@ -350,11 +362,14 @@ function delivery(run: Run, row: Row) {
 	if (pr.state !== "open" || row.conflict) return;
 	const waits = run.waitDetails?.filter(w => w.reason === "manual_merge");
 	const manual = waits?.length ? waits.some(w => matches(pr, w.subjects)) : run.waits?.includes("manual_merge");
-	const automatic = run.selection?.some(s => s.startsWith("Auto Review ") && s.endsWith(" · Auto Merge on"));
+	const automatic = run.autoMerge;
 	const ready = run.signals?.some(s => s.name === "ready" && (s.offered || s.consumed) && matches(pr, s.subjects));
 	const unverified = row.reviews.some(r => r.comparison === "unknown" || r.comparison === "matching" && r.status === "running");
+	if (run.autoReview === false && ready && row.ci.tone === "done" && !unverified && !row.reviews.some(r => r.comparison === "matching"))
+		return message("attention", "Ready for you to review", name + " is ready. Auto Review is off for this task.", card,
+			"Open the PR to review the changes." + (automatic === false ? " Merge manually when ready." : ""));
 	if (manual && !automatic && ready && row.ci.tone === "done" && !unverified) return message("attention", name + " is ready for you to merge",
-		"Auto Merge is off. Check the provider’s current merge requirements.", card);
+		automatic === false ? "Auto Merge is off. Check the provider’s current merge requirements." : "Check the provider’s current merge requirements.", card);
 	if (manual && !automatic) return message("waiting", "Waiting for a manual merge", "Check reviews, checks and stack order on " + name + " before merging.", card);
 	if (run.waits?.includes("awaiting_merge") && (!run.waitDetails?.some(w => w.reason === "awaiting_merge") ||
 		run.waitDetails.some(w => w.reason === "awaiting_merge" && matches(pr, w.subjects)))) return message("waiting", "Waiting for " + name + " to merge",
@@ -382,8 +397,11 @@ function fallback(run: Run, waiting?: Card) {
 	if (run.waits?.includes("requires_fresh_settlement")) return message("waiting", "Waiting for an update", "AO needs a fresh status before closing the run.", waiting);
 	if (run.waits?.includes("resource_busy")) return message("waiting", "Waiting for another operation", "Work can continue once the resource is free.", waiting);
 	if (run.waits?.includes("awaiting ao.planAccepted")) return message("waiting", "Waiting for Planning acceptance", "Review the plan in task results.", waiting);
+	if (run.waits?.includes("awaiting ao.taskCompleted") && !run.pullRequests?.length &&
+		run.steps.some(s => s.name === "task.lead" && confirmed(s)))
+		return message("waiting", "The lead received the task", "The task is open. No pull request has been recorded.", waiting, "Open Chat to see the lead’s progress.");
 	if (run.waits?.includes("awaiting ao.taskCompleted")) return message("waiting", "Waiting for task completion",
-		run.workflowRef === "ao.planning@1" ? "Review and accept the presented plan in task results." : "AO is waiting for the task to close.", waiting);
+		run.steps.some(s => s.name === "ao.present" && confirmed(s)) ? "Review the presented file in Planning results." : "The task is still open.", waiting);
 	if (waiting) return message(waiting.tone, "Waiting for " + waiting.title, "AO will continue when this event is recorded.", waiting);
 	return message("unknown", "Awaiting an update", "Check the latest recorded activity.");
 }
@@ -453,7 +471,12 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 		if (activePanels.length) return panelMessage(run, activePanels[0]);
 		const operation = live.find(c => !c.group || c.group.joined);
 		if (operation) return stepMessage(run, operation);
-		if (running.length) return message("active", "Native review is running", "AO is waiting for a verdict on " + subject(run, running[0]) + ".", running[0]);
+		if (running.length) {
+			const card = running[0], target = subject(run, card);
+			const members = run.reviews?.filter(r => r.parent === card.review!.id && r.status === "running");
+			return message("active", members && members.length > 1 ? (members.length === 2 ? "Two" : members.length) + " reviewers are checking " + target :
+				"Review in progress on " + target, "AO is waiting for a verdict.", card);
+		}
 		const joined = currentPanels.find(p => p.join.group?.joined && p.split.review?.status === "running" && !p.after);
 		if (joined) return message("active", "Reports combined for " + prName(run, joined.split.review!.pr),
 			"AO has combined the reports. Publication is unconfirmed.", joined.join);
@@ -480,13 +503,12 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 	if (stale && run.currentEpoch !== false) {
 		const last = headline.focus?.requestId ? headline.title + " · " + subject(run, headline.focus) : headline.title;
 		headline = message("unknown", running.length || activePanels.some(p => p.split.review) ? "Connection lost during review" : "Run status unavailable",
-			"Last known state · " + last + ". Reconnect to refresh.", headline.focus);
+			"Last known state · " + last + ". " + (run.exit ? run.exit.summary + " " : "") + "Reconnect to refresh.", headline.focus);
 	} else if (run.currentEpoch !== false) {
 		const extra = [
 			!end && actions.length > 1 && (actions.length - 1) + " more waiting for you.",
-			end && prs.filter(row => row.pr.state === "merged").map(row => row.name + " merged.").join(" "),
+			end && headline.tone !== "merged" && prs.filter(row => row.pr.state === "merged").map(row => row.name + " merged.").join(" "),
 			end && actions.length && "You can still check the original request.",
-			!end && run.signals?.some(s => s.name === "ready" && s.consumed) && "Queued work can continue.",
 		].filter(Boolean);
 		if (extra.length) headline = { ...headline, reason: [headline.reason, ...extra].join(" ") };
 	}

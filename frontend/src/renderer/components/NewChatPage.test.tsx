@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
 	panelValid: true,
 	chooseTurnSettings: vi.fn(),
 	submit: vi.fn(),
+	recoveryControls: false,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -56,7 +57,7 @@ vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
 		const fields = typeof props.welcomeFields === "function" ? props.welcomeFields(h.submit) : props.welcomeFields;
-		return <>{fields}{fields ? props.composerTray : null}{props.draftNotice}</>;
+		return <>{fields}{fields || h.recoveryControls ? props.composerTray : null}{props.draftNotice}</>;
 	},
 }));
 vi.mock("./TaskComposer", () => ({
@@ -71,6 +72,8 @@ vi.mock("./TaskComposer", () => ({
 		submitMode: undefined,
 		canSubmit: h.panelValid,
 		workflowPreviewReady: h.panelValid,
+		workflowControl: h.recoveryControls ? { value: { taskType: "planning" }, hostId: "box", projectId: "proj-1",
+			onChange: vi.fn(), review: { worker: "codex", autoReview: false } } : undefined,
 		canRetryPending: true,
 		launchSnapshot: () => ({ ...h.replay }),
 		effectiveInterface: "chat",
@@ -93,6 +96,7 @@ vi.mock("./TaskComposer", () => ({
 vi.mock("../lib/host-clients", async (original) => ({
 	...await original<typeof import("../lib/host-clients")>(),
 	clientForHost: () => ({ GET: h.remoteGet }),
+	clientForSessionHost: () => ({ GET: h.remoteGet }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", async (original) => ({
 	...await original<typeof import("../hooks/useWorkspaceQuery")>(),
@@ -132,12 +136,43 @@ beforeEach(() => {
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
+	h.recoveryControls = false;
 	h.submit.mockReset();
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	window.localStorage.clear();
 });
 
 describe("NewChatPage", () => {
+	it("opens the actual eligible workflow picker when the question needs re-entry", async () => {
+		h.recoveryControls = true;
+		h.remoteGet.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-types") ?
+			{ types: [{ type: "planning" }] } : { definitions: [{ ref: "team.compare@2", taskType: "planning", published: true }] } }));
+		render(<QueryClientProvider client={new QueryClient()}>
+			<NewChatPage hostId="box" projectId="proj-1" recovery={{ draftId: "another", missing: true }} />
+		</QueryClientProvider>);
+		const dialog = await screen.findByRole("dialog", { name: "Workflow choices" });
+		expect(dialog).toHaveTextContent("Compare");
+		expect(screen.getByText(/The original question is unavailable/)).toBeVisible();
+		expect(h.launch).not.toHaveBeenCalled();
+	});
+
+	it("enters the recovered Planning composer without submitting or replacing the host draft", () => {
+		const scope = "new-chat:" + JSON.stringify(["box", "proj-1", "recovery", "specific"]);
+		writeChatComposerText(scope, "What about foldable phones?");
+		writeChatComposerText("new-chat:box", "Do not replace");
+		render(<QueryClientProvider client={new QueryClient()}>
+			<NewChatPage hostId="box" projectId="proj-1" recovery={{ draftId: "specific", ref: "team.compare@2", missing: false }} />
+		</QueryClientProvider>);
+		expect(h.launchOptions).toHaveBeenCalledWith(expect.objectContaining({
+			initialWorkflow: { taskType: "planning", workflowRef: "team.compare@2" },
+		}));
+		expect(h.workspace!.uiSessionId).toBe(scope);
+		expect(readChatSessionDraft(scope).composer.text).toBe("What about foldable phones?");
+		expect(readChatSessionDraft("new-chat:box").composer.text).toBe("Do not replace");
+		expect(h.launch).not.toHaveBeenCalled();
+		expect(screen.getByText(/Attach your documents before sending/)).toBeVisible();
+	});
+
 	it("keeps the host composer separate from the exact library selection across Back", () => {
 		const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const renderDraft = () => render(<QueryClientProvider client={cache}>

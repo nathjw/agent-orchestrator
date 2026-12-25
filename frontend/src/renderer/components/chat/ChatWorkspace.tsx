@@ -2,6 +2,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useMemoryReads } from "./useMemoryReads";
 import { ChatCostProvider, ChatCosts, CostDisplayToggle } from "./ChatCosts";
 import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
+import { WorkflowRun } from "../WorkflowRun";
 import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
 import { structuredReportUpdates } from "./WorkerUpdates";
@@ -2006,6 +2007,9 @@ function ChatWorkspaceContent({
 	if (settledDocked === undefined && !shellActive) setSettledDocked(historyUnread);
 	const openedDocked = settledDocked !== false;
 	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.every(isBackgroundTaskEvent) && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const emptyRun = !arrivingWithHistory && snapshot.items.every(isBackgroundTaskEvent) && !turn &&
+		!localEchos?.length && session?.workflowRef && !session.taskParentId && !inspectionReviewId &&
+		!durableTurn && !queuedMessages?.length && !busy && activeRemoteHostId;
 	const [emptyChatPlaceholder] = useState(
 		() => sessionRole === "orchestrator"
 			? "Ask anything about this project"
@@ -2385,7 +2389,8 @@ function ChatWorkspaceContent({
 											(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 									/>
 								) : null}
-								{conversationEmpty ? (
+								{emptyRun && session ? <WorkflowRun summaryOnly id={session.id} hostId={activeRemoteHostId}
+									title={session.title} projectId={newWorkDisabled ? undefined : session.workspaceId} /> : conversationEmpty ? (
 									<h1 className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
 										{welcomeHeading ?? (artifactSession ? "What do you want to create?" : "What do you want to work on?")}
 									</h1>
@@ -2394,7 +2399,7 @@ function ChatWorkspaceContent({
 								<WelcomePromptSuggestions
 									// While an orchestrator starts the prompts stay put, disabled, so they don't
 									// pop in at the handoff. Other fenced chats keep them hidden.
-									open={conversationEmpty && composerEmpty && (!newWorkDisabled || orchestratorStarting)}
+									open={!emptyRun && conversationEmpty && composerEmpty && (!newWorkDisabled || orchestratorStarting)}
 									artifact={artifactSession}
 									unavailable={newWorkDisabled}
 									onPick={(text) => { if (!newWorkDisabled) composerFocusRef.current?.setDraft(text); }}

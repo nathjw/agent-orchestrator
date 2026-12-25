@@ -2533,7 +2533,7 @@ function WorkflowStatus({ session, hostId, task }: {
 	if (!task?.workflowRef) return null;
 	const archived = catalogue.data?.archived?.some(d => d.ref === task.workflowRef);
 	return task.workflowRun ? (
-		<WorkflowRun hostId={hostId} id={session.taskParentId ?? session.id} title={session.title}
+		<WorkflowRun projectId={session.taskParentId ? undefined : session.workspaceId} hostId={hostId} id={session.taskParentId ?? session.id} title={session.title}
 			runId={task.workflowRun} archived={archived} reason={task.waitReason} nextAction={task.nextAction} />
 	) : (
 		<section className="space-y-1 text-xs">

@@ -27,7 +27,7 @@ import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type RunDraft } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -43,7 +43,8 @@ import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterf
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report, taskAgent, related, workflow }: {
+export function NewChatPage({ projectId, hostId, report, taskAgent, related, workflow, recovery }: {
+	recovery?: RunDraft;
 	workflow?: { ref: string; type: "planning" | "implementation"; onCreated: (id: string) => void };
 	related?: RelatedTask;
 	projectId: string;
@@ -55,9 +56,28 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const hostKey = workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
+	const hostKey = recovery ? JSON.stringify([hostId, projectId, "recovery", recovery.draftId]) : workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
 	const draftId = `new-chat:${hostKey}`;
-	const draftScope = useMemo(() => newChatDraftScope(workflow || taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
+	const page = useRef<HTMLDivElement>(null);
+	const opened = useRef(false);
+	useEffect(() => {
+		if (!recovery || opened.current || !page.current) return;
+		const element = page.current;
+		const focus = () => {
+			const button = element.querySelector<HTMLButtonElement>(recovery.ref ?
+				'button[aria-label="Attach a file"], button[aria-label="Add"]' : "button[data-workflow-picker]");
+			if (!button || button.matches(":disabled")) return;
+			opened.current = true;
+			observer.disconnect();
+			button.focus();
+			if (!recovery.ref) button.click();
+		};
+		const observer = new MutationObserver(focus);
+		observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+		focus();
+		return () => observer.disconnect();
+	}, [recovery]);
+	const draftScope = useMemo(() => newChatDraftScope(recovery || workflow || taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
 	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
 	const [nameInvalid, setNameInvalid] = useState(false);
 	const nameInput = useRef<HTMLInputElement>(null);
@@ -68,7 +88,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		if (!valid) nameInput.current?.focus();
 		return valid;
 	};
-	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
+	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: recovery ? { taskType: "planning", workflowRef: recovery.ref } : workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -371,8 +391,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		void navigate({ to: "/new", search: { host: hostId, report }, replace: true });
 	}, [frozen, hostId, navigate, projectId, report]);
 	useEffect(() => {
-		if (!report && !frozen) dropReportPrompt(draftScope);
-	}, [draftScope, frozen, report]);
+		if (!recovery && !report && !frozen) dropReportPrompt(draftScope);
+	}, [draftScope, frozen, recovery, report]);
 	pendingRef.current = pending;
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
@@ -416,7 +436,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	) : task.modelWarning;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col">
+		<div ref={page} className="flex h-full min-h-0 flex-col">
+			{recovery && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{recovery.ref ? "Attach your documents before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}
@@ -485,7 +506,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 					</div>
 				) : (
 					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay}>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow || !!recovery} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 					</NewChatTray>
 				)}
 				validateSend={taskAgent ? validateAgentName : undefined}

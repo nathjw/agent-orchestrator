@@ -40,6 +40,18 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
 async function setup(hostId="host",projectId="p",navigation:BackNavigation|"history"|null=null,cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})){const queue=<WorkQueue hostId={hostId} projectId={projectId}/>;render(<QueryClientProvider client={cache}>{navigation==="history"?<ThinBackNavigation>{queue}</ThinBackNavigation>:<BackNavigationContext.Provider value={navigation}>{queue}</BackNavigationContext.Provider>}</QueryClientProvider>);await screen.findByRole("region",{name:"Project work queue"});return userEvent.setup();}
+it("shows the matching run ending without implying queue completion",async()=>{
+ data.queue.running=true;
+ data.items=[make("active",{state:"in_progress",phase:"running",leadSessionId:"lead",workflowRef:"team.reader@2"})];
+ const reason="This workflow needed at least one source file. No agents started.";
+ const run={item:"active",run:"one",steps:[],active:false,currentEpoch:true,lifecycle:"open",outcome:"insufficient",exit:{kind:"empty_files",summary:reason}};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/workflow/run")?run:data}));
+ await setup();
+ const card=screen.getByRole("button",{name:data.items[0].promptPreview}).closest("article")!;
+ await waitFor(()=>expect(card).toHaveTextContent(reason));
+ expect(card).not.toHaveTextContent(/Working|Completed|Monitoring task/);
+ expect(within(card).getByRole("link",{name:"Open task"})).toBeVisible();
+});
 it("shows one page header and keeps queue actions out of the open editor",async()=>{
  const user=await setup();
  const queue=screen.getByRole("heading",{name:"Work queue"});

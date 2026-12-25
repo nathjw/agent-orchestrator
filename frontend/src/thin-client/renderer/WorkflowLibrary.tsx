@@ -224,7 +224,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 										{destination.item.kind === "Queue item"
 										? <WorkQueue embedded hostId={hostId} projectId={project.id} initialItemId={destination.item.id} onOpenSession={revealSession} />
 										: <div className="min-h-0 flex-1 overflow-auto"><WorkflowRun id={destination.item.id} runId={destination.item.run}
-											title={destination.item.title} hostId={hostId} onOpenSession={revealSession} /></div>}
+											title={destination.item.title} hostId={hostId} projectId={revealSession ? project.id : undefined} onOpenSession={revealSession} /></div>}
 									</BackNavigationScope>}
 									{destination.kind === "task" && revealSession && <NewChatPage hostId={hostId} projectId={project.id}
 										workflow={{ ref: destination.definition.ref, type: destination.definition.taskType === "planning" ? "planning" : "implementation",

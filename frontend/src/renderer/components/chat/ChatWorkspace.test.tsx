@@ -1,6 +1,7 @@
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { aoBridge } from "../../lib/bridge";
 import { isMacPlatform } from "../../lib/platform";
+import * as workflowQueries from "../../hooks/useTaskWorkflow";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -3641,6 +3642,23 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent("Build an HTML page comparing three options side by side"));
 		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
 		await waitFor(() => expect(screen.queryByRole("list", { name: "Sample artifact requests" })).not.toBeInTheDocument());
+	});
+
+	it("explains a run ending before the first chat turn without adding a message", async () => {
+		const reason = "This workflow needed at least one source file. No agents started.";
+		const data = { workflowRef: "team.comparison@2", run: "one", steps: [], active: false, lifecycle: "open",
+			currentEpoch: true, outcome: "insufficient", exit: { kind: "empty_files", summary: reason } };
+		vi.spyOn(workflowQueries, "useWorkflowRun").mockReturnValue({ connected: true,
+			query: { data, isFetchedAfterMount: true, dataUpdatedAt: 1 } } as unknown as ReturnType<typeof workflowQueries.useWorkflowRun>);
+		render(<QueryClientProvider client={new QueryClient()}>
+			<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, hostId: "box-a", workflowRef: data.workflowRef }} newWorkDisabled />
+		</QueryClientProvider>);
+		expect(screen.getByText(reason)).toBeVisible();
+		expect(screen.queryByRole("list", { name: "Sample requests" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Add documents" })).toBeNull();
+		expect(chatFixtureEmpty.items).toHaveLength(0);
+		await userEvent.setup().click(screen.getByRole("button", { name: "Open Run" }));
+		expect(screen.getByRole("button", { name: "Back to task" })).toBeVisible();
 	});
 
 	it("offers ordinary sample requests in an empty non-artifact chat and fills the composer with one", async () => {

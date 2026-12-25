@@ -22,7 +22,8 @@ case "${1:-controlled}" in
     export AO_WORKFLOW_TEST_INSPECTIONS="$scratch"
     (cd backend && go test -count=1 ./internal/workflow -run '^TestEditorRepairs$')
     (cd backend && go test -count=1 ./internal/service/workflow \
-      -run '^Test(WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
+      -run '^Test(RunEvidenceAutomation|RunEvidenceEndings|RunEvidenceDraftLimit|RunEvidenceFinalDesign|WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
+    (cd backend && go test -count=1 ./internal/cli -run ^TestWorkflowRunEndings$)
     npm --prefix frontend test -- src/renderer/components/{WorkflowRun,WorkflowRepair,TaskWorkflowFields}.test.tsx -t 'engine inspections'
     ;;
   renderer)

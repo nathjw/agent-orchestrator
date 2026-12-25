@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { diffLines } from "diff";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
@@ -35,6 +35,8 @@ export function Documents({ step }: { step: Step }) {
 		<div className="space-y-1">
 			<p>Draft for this decision{plain(candidate.version) && " · " + candidate.version}</p>
 			<pre className={paper}>{candidate.content}</pre>
+			<details><summary>File versions</summary><p>Current · <code>{candidate.version}</code></p>
+				{previous && <p>Previous · <code>{previous.version}</code></p>}</details>
 			{previous && (
 				<>
 					<details>
@@ -102,6 +104,20 @@ export function CopyText({ text, label }: { text: string; label: string }) {
 
 type Request = Pick<Action, "requestId" | "operation" | "choice" | "notes">;
 
+export function consequence(step: Step, choice: string) {
+	const loop = step.draft;
+	const round = step.location?.round;
+	if (!loop || !round || round > loop.limit) return "Records this answer. The next step depends on the workflow.";
+	if (choice === loop.stops) return "Stops the run without an approved specification.";
+	if (choice === loop.returns) {
+		if (loop.continuation === "implement") return "Passes this specification to the lead for implementation.";
+		if (loop.continuation === "present") return "Returns this file for Planning acceptance. Coding won’t start.";
+		return "Returns this file to the calling workflow.";
+	}
+	if (round === loop.limit) return "Ends the run without an approved specification. There is no further draft.";
+	return "Sends this draft and your notes to the writer for draft " + (round + 1) + ".";
+}
+
 export function Control({
 	step,
 	identity,
@@ -121,11 +137,13 @@ export function Control({
 	const requestKey = ["workflow-request", identity];
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
+	const [selection, select] = useState<string>();
+	const group = useId();
 	const lookup = recovery(step);
 	const recheck = step.status === "inspection";
 	const tooLong = new TextEncoder().encode(notes).length > 16384;
 	async function submit(choice?: string) {
-		if (disabled || pending || tooLong || (choice && step.requireNotes?.includes(choice) && !notes.trim())) return;
+		if ((!recheck && (!choice || !step.choices?.includes(choice))) || disabled || pending || tooLong || (choice && step.requireNotes?.includes(choice) && !notes.trim())) return;
 		const last = cache.getQueryData<{ action: Request; pending: boolean }>(requestKey);
 		if (last?.pending) return;
 		const same = last && last.action.choice === choice && (recheck || last.action.notes === notes);
@@ -163,9 +181,20 @@ export function Control({
 				</>
 			) : (
 				<>
-					<p>Your choice applies only to this version. It won’t merge a PR or switch task type.</p>
+					<p>Your choice applies only to this version.</p>
 					<Documents step={step} />
 					{step.detail && <Evidence step={step} />}
+					<div>
+						{step.choices?.map((choice, i) => (
+							<button type="button" key={choice} aria-label={choice} aria-pressed={selection === choice}
+								aria-describedby={group + i} className="wr-choice"
+								disabled={(step.requireNotes?.includes(choice) && !notes.trim()) || tooLong}
+								onClick={() => select(choice)}>
+								<strong>{choice}</strong>
+								<span id={group + i}>{consequence(step, choice)} {step.requireNotes?.includes(choice) && "Notes required."}</span>
+							</button>
+						))}
+					</div>
 					<label className="block">
 						Notes {step.requireNotes?.length ? "required for " + step.requireNotes.join(", ") : "(optional)"}
 						<textarea
@@ -178,19 +207,11 @@ export function Control({
 							}}
 						/>
 					</label>
-					<div className="flex flex-wrap gap-2">
-						{step.choices?.map((choice) => (
-							<button
-								className={button}
-								type="button"
-								key={choice}
-								disabled={(step.requireNotes?.includes(choice) && !notes.trim()) || tooLong}
-								onClick={event => { if (event.detail < 2) void submit(choice); }}
-							>
-								{choice}
-							</button>
-						))}
-					</div>
+					<button className={button + " wr-action"} type="button"
+						disabled={!selection || (step.requireNotes?.includes(selection) && !notes.trim()) || tooLong}
+						onClick={event => { if (event.detail < 2) void submit(selection); }}>
+						{selection ? "Confirm “" + selection + "”" : "Choose an answer"}
+					</button>
 				</>
 			)}
 			{tooLong && <p role="alert">Shorten the notes to 16 KiB or less.</p>}

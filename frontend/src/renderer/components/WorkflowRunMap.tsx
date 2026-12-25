@@ -100,6 +100,30 @@ function Trails({ view, selected, choose }: Props) {
 	});
 }
 
+// Never borrow an outcome from a sibling handler or a later draft.
+export function scopedStatus(view: RunView, card: Card, scope: MapScope): Status {
+	const node = card.node;
+	if (!node || view.definitions.get(node.id) !== card) return card;
+	if (node.name === "ao.submitReview" && scope.occurrence && !view.ended) {
+		const panel = [...view.panels.values()].find(p => p.split.group?.location?.handler === node.parent &&
+			occurrenceOf(p.split) === scope.occurrence && p.split.review?.comparison === "matching" &&
+			p.split.review.status === "running");
+		if (panel && !panel.after) return { tone: "possible", text: "After all reports" };
+	}
+	if (node.kind !== "end" || node.arm !== "then" || !scope.iterations?.length) return card;
+	const guard = view.definitions.get(node.parent ?? "")?.node;
+	if (!guard?.condition || !guard.parent) return card;
+	const gate = view.map.children.get(guard.parent)?.find(c => c.kind === "human" && c.node?.binding &&
+		c.node.choices?.some(value => guard.condition === c.node!.binding + ".choice = " + value));
+	if (!gate?.node) return card;
+	const step = view.map.occurrences.get(gate.node.id)?.findLast(c => c.step &&
+		c.step.location?.round === scope.iterations?.at(-1))?.step;
+	if (step?.draft && step.decision && !step.superseded && step.status !== "superseded" &&
+		guard.condition !== gate.node.binding + ".choice = " + step.decision.choice)
+		return { tone: "skipped", text: "Wasn’t needed · Chose " + step.decision.choice };
+	return card;
+}
+
 type Navigation = Props & { manual: boolean; expanded: boolean; scope?: MapScope };
 
 function Handlers({ view, selected, choose, manual, watches, active }: Navigation & { watches: Card[]; active?: Card }) {
@@ -128,17 +152,20 @@ function Handlers({ view, selected, choose, manual, watches, active }: Navigatio
 	useLayoutEffect(() => { previous.current = rows.map(r => r.watch.id); });
 	const visible = rows.filter(({ watch, rank }, i) => i < 6 || rank <= 3 || watch === active);
 	return <div className="wr-events">
-		<header><strong><Zap /> While the task is open</strong><span>Independent events · Can repeat</span></header>
+		<header><strong><Zap /> {view.ended ? "Event history" : "While the task is open"}</strong><span>{view.ended ? "Recorded responses" : "Independent events · Can repeat"}</span></header>
 		<div className="wr-event-grid">
 			{(all ? rows : visible).map(({ watch, last, trigger, responses }) => {
-				let state: Status = last ?? watch;
+				const future = watch.tone === "skipped" || watch.text === "Setting unknown";
+				let state: Status = future && !last?.step && !last?.review && !last?.group ? watch : last ?? watch;
 				if (last?.step?.name === "ao.sendFeedback" && confirmed(last.step)) state = { tone: "done", text: "Sent to lead" };
-				if (last?.tone === "blocked" && !last.step) state = { tone: "waiting", text: last.note ?? "Condition unmet" };
+				if (state === last && last?.tone === "blocked" && !last.step)
+					state = last.note ? { tone: "waiting", text: last.note } : watch;
 				return <button type="button" className="wr-node" key={watch.id} data-tone={state.tone}
 					aria-pressed={selected === watch || (selected?.node === watch.node && selected?.kind === "event")} data-context={active === watch}
 					onClick={() => choose(trigger ?? watch, last)}>
 					<Symbol card={watch} /><span><strong>{watch.title}</strong>
-						<small>{responses.map(c => c.title).join(" · ") || "Response unavailable"}</small></span>
+						{last && state !== watch && future ? <small>Future automation · {watch.text}</small> :
+						responses.length > 1 && <small>{responses.map(c => c.title).join(" · ")}</small>}</span>
 					<Badge {...state} /><ChevronRight />
 				</button>;
 			})}
@@ -188,6 +215,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		return items.findLast(c => matches(c, definition)) ?? definition;
 	}
 	function button(card: Card, title = card.title, context?: string, state: Status = card) {
+		if (state === card) state = scopedStatus(view, card, { occurrence, iterations: selectedIterations });
 		return <button type="button" key={card.id} className="wr-node" aria-pressed={card === selected}
 			data-context={!!card.node && path.some(c => c.node === card.node) && card.node !== focus?.node}
 			data-tone={state.tone} onClick={() => choose(card)}>
@@ -224,7 +252,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 			if (focus?.step && loc?.group === group?.id && loc?.branch === group?.members[i]) return focus;
 			return focus?.node === c.node && focus && !focus.step && !focus.group ? focus : c;
 		}) ?? children(definition);
-		const missing = group?.outstanding?.map(member => label(member)).join(", ");
+		const missing = !view.ended && group?.outstanding?.map(member => label(member)).join(", ");
 		const failures = current?.branches.filter(c => c.tone === "failed").map(c => c.title).join(", ");
 		const requirements = [missing && "Outstanding · " + missing, failures && "Failed · " + failures].filter(Boolean).join(" · ");
 		return <div className="wr-panel">
@@ -266,25 +294,6 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 		return [...rounds].map(([i, card]) => <button type="button" key={i} data-picked={selectedIterations?.[depth] === i}
 			onClick={() => choose(card)}>{card.title} {i}</button>);
 	}
-	function repeatExit(parent: Card, items: Card[]) {
-		// Only explain a fall-through choice when the entire tail consists
-		// of simple equality tests that immediately return.
-		const decision = items.findLast(c => c.kind === "human");
-		if (!decision?.node?.binding || !decision.node.choices) return;
-		const tests = items.slice(items.indexOf(decision) + 1);
-		const choices = new Set(decision.node.choices);
-		for (const test of tests) {
-			const exit = children(test);
-			const choice = decision.node.choices.find(value => test.node?.condition === decision.node!.binding + ".choice = " + value);
-			if (!choice || exit.length !== 1 || exit[0].node?.arm !== "then" || exit[0].kind !== "end") return;
-			choices.delete(choice);
-		}
-		if (choices.size !== 1) return;
-		const next = view.edges.find(edge => edge.meaning === "next" && edge.from === parent.node?.id);
-		const end = next && definitions.get(next.to);
-		return <p>{label([...choices][0])} repeats this group up to the limit.
-			{end?.node?.name === "exhausted" && end.kind === "end" && " At the limit the run ends as exhausted."}</p>;
-	}
 	function level(parent?: Card) {
 		const items = children(parent);
 		const lanes = Map.groupBy(items.filter(c => c.node?.arm !== "watch"), c => c.node!.arm);
@@ -295,7 +304,6 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 			{parent.kind === "repeat" && <div className="wr-meta">{iterations(parent)}</div>}</header>}
 			{parent?.kind === "parallel" ? split(parent) : [...lanes].map(([arm, lane]) =>
 				<div key={arm}>{(arm === "then" || arm === "else") && <strong>{label(arm)}</strong>}{sequence(lane)}</div>)}
-			{parent?.kind === "repeat" && repeatExit(parent, items)}
 		</section>;
 	}
 	const groups = path.filter(c => children(c).length > 0);
@@ -353,7 +361,7 @@ export function Definition({ view, selected, choose }: Props) {
 		});
 	}
 	return <details className="wr-tree" onToggle={event => setOpen(event.currentTarget.open)}><summary><Activity /> Workflow used for this run · {view.definitions.size} steps</summary>
-		<p>Possible steps depend on the workflow. Some run only when an event occurs.</p>
+		<p>{view.ended ? "Missing records don’t tell us whether a step ran." : "Conditional steps run only when their conditions are met."}</p>
 		{open && <ol>{branch("")}</ol>}
 	</details>;
 }

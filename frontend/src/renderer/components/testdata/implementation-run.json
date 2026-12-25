@@ -1,4 +1,6 @@
 {
+  "autoReview": false,
+  "autoMerge": false,
   "watches": [
     {
       "location": {
