@@ -21,7 +21,7 @@ type Location struct {
 }
 
 func (p Plan) Location(path string) Location {
-	return p.locate(path, nil)
+	return p.locate(path, nil, nil)
 }
 
 // Invocation identifies one dynamic call including its enclosing rounds,
@@ -32,14 +32,14 @@ type Invocation struct {
 
 func (p Plan) Invocations(path string) []Invocation {
 	var calls []Invocation
-	loc := p.locate(path, func(call Invocation) { calls = append(calls, call) })
+	loc := p.locate(path, func(call Invocation) { calls = append(calls, call) }, nil)
 	if loc.Node == "" {
 		return nil
 	}
 	return calls
 }
 
-func (p Plan) locate(path string, visit func(Invocation)) (loc Location) {
+func (p Plan) locate(path string, visit func(Invocation), resolved **node) (loc Location) {
 	if p.root == nil || !strings.HasPrefix(path, "$/") {
 		return
 	}
@@ -96,6 +96,9 @@ func (p Plan) locate(path string, visit func(Invocation)) (loc Location) {
 			parts = parts[1:]
 		}
 		if len(parts) == 0 {
+			if resolved != nil {
+				*resolved = n
+			}
 			break
 		}
 		prefix += "/" + parts[0]

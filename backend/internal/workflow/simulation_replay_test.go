@@ -1,0 +1,283 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func sampleDefinitions(t *testing.T) []Definition {
+	docs := Builtins()
+	for id, source := range catalogue(t) {
+		if id != implementation {
+			docs = append(docs, Definition{Ref: id, Source: source, Published: true})
+		}
+	}
+	return docs
+}
+func simulateExample(t *testing.T, docs []Definition, in SimulationRequest, status string) SimulationTrace {
+	t.Helper()
+	v, err := Simulate(t.Context(), "demo", docs, in)
+	require.NoError(t, err)
+	require.Equal(t, status, v.Status, v.Reason)
+	again, err := Simulate(t.Context(), "demo", docs, in)
+	require.NoError(t, err)
+	require.Equal(t, v, again)
+	return v
+}
+
+func exportSample(t *testing.T, name string, v SimulationTrace) {
+	if dir := os.Getenv("AO_WORKFLOW_TEST_INSPECTIONS"); dir != "" {
+		b, err := json.Marshal(v)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "try-"+name+".json"), b, 0600))
+	}
+}
+
+func answersOf(v SimulationTrace) []SampleAnswer {
+	var answers []SampleAnswer
+	for _, s := range v.Steps {
+		if s.Answer != nil {
+			answers = append(answers, *s.Answer)
+		}
+	}
+	return answers
+}
+
+func TestWorkflowSimulation(t *testing.T) {
+	docs := sampleDefinitions(t)
+	src := catalogue(t)
+	for _, tc := range []struct{ id, name, status string }{
+		{spec, approveExample, "success"}, {spec, rejectExample, "rejected"}, {spec, reviseExample, "success"}, {spec, exhaustExample, "exhausted"},
+		{design, approveExample, "waiting"}, {design, rejectExample, "rejected"}, {design, exhaustExample, "exhausted"},
+		{research, researchExample, "success"}, {research, emptyExample, "insufficient"},
+		{panel, missingExample, "unanswered"}, {panel, reviewsExample, "success"}, {panel, changesExample, "success"},
+		{implementation, openExample, "waiting"}, {implementation, checkExample, "success"}, {implementation, unknownExample, "unanswered"}, {implementation, cancelExample, "cancelled"},
+		{custom, changesExample, "unanswered"},
+	} {
+		t.Run(tc.id+tc.name, func(t *testing.T) {
+			in := SimulationRequest{Source: src[tc.id], Prompt: "Check uploads", Files: []string{"policy.md", "design.md"}, Scenario: tc.name}
+			v := simulateExample(t, docs, in, tc.status)
+			in.Snapshot, in.Answers = v.Snapshot, answersOf(v)
+			require.Equal(t, v, simulateExample(t, docs, in, tc.status))
+			switch tc.name {
+			case rejectExample:
+				if tc.id == spec {
+					exportSample(t, "reject", v)
+				}
+			case reviseExample:
+				exportSample(t, "revise", v)
+				in.Answers = in.Answers[:2]
+				in.Answers[1].Notes = "Check files of exactly 20 MB and explain why."
+				changed := simulateExample(t, docs, in, "success")
+				exportSample(t, "notes", changed)
+				var writers []*SampleRequest
+				for _, s := range changed.Steps {
+					if s.Request != nil && s.Request.Kind == "file" {
+						writers = append(writers, s.Request)
+					}
+				}
+				require.Len(t, writers, 2)
+				require.Equal(t, canonical(in.Answers[1].Notes), writers[1].Inputs["changes"])
+				require.Equal(t, changed.Steps[1].Output, writers[1].Inputs["previous"])
+				require.NotEqual(t, writers[0].Key, writers[1].Key)
+				in.Source = strings.Replace(in.Source, "repeat: 3", "repeat: 1", 1)
+				_, err := Simulate(t.Context(), "demo", docs, in)
+				require.ErrorContains(t, err, "out of date")
+				in.Snapshot, in.Answers = "", nil
+				simulateExample(t, docs, in, "exhausted")
+			case exhaustExample:
+				require.Equal(t, 3, strings.Count(canonical(v), `"kind":"decision"`))
+			case missingExample:
+				exportSample(t, "missing", v)
+				require.Len(t, in.Answers, 3)
+				require.Contains(t, in.Answers[0].Value, "compliance")
+				key := v.Steps[3].Request.Key
+				report := sampleReview("security", false)
+				report["approved"] = true
+				in.Answers = append(in.Answers, SampleAnswer{Key: key, Value: canonical(report)})
+				simulateExample(t, docs, in, "invalid")
+				report["approved"] = false
+				in.Answers[3].Value = canonical(report)
+				fixed := simulateExample(t, docs, in, "success")
+				out := fixed.Steps[len(fixed.Steps)-1].Output
+				require.Less(t, strings.Index(out, "general"), strings.Index(out, "security"))
+				require.Contains(t, out, `"approved":false`)
+				exportSample(t, "fixed", fixed)
+			case researchExample:
+				in.Answers = in.Answers[:1]
+				in.Answers[0].Value = strings.Replace(in.Answers[0].Value, "sample:policy.md", "sample:foreign", 1)
+				require.Contains(t, simulateExample(t, docs, in, "invalid").Reason, "unverified source")
+			case checkExample:
+				require.Contains(t, canonical(v), "Would merge")
+				require.Contains(t, canonical(v), "corrected-B")
+				exportSample(t, "merge", v)
+			case unknownExample:
+				require.Contains(t, v.Reason, "unknown")
+			case changesExample:
+				if tc.id == custom {
+					require.Contains(t, canonical(v), "ao.submitReview")
+				}
+			}
+		})
+	}
+}
+
+func TestWorkflowSimulationAgents(t *testing.T) {
+	docs := Builtins()
+	templates := TemplateCatalogue{}
+	for _, ref := range []string{"team.impact@2", "team.impact@3", "team.impact@4"} {
+		source := strings.ReplaceAll(fixture(t, "guide-1"), "team.impact@2", ref)
+		if ref == "team.impact@3" {
+			source = strings.ReplaceAll(source, "integration risks", "migration risks")
+		}
+		if ref == "team.impact@4" {
+			source = strings.Replace(source, "inputs:", "inputs:\n  design: Artifact", 1)
+		}
+		templates[ref] = Template{Ref: ref, Source: source, Published: true}
+	}
+	AttachTemplates(docs, templates)
+	in := SimulationRequest{Source: strings.NewReplacer("  impact:", "  analyst:", "agent: impact", "agent: analyst").Replace(fixture(t, "guide-2")), Prompt: "Check uploads"}
+	for _, version := range []string{"2", "3"} {
+		in.Source = strings.Replace(in.Source, "impact@2", "impact@"+version, 1)
+		v := simulateExample(t, docs, in, "success")
+		exportSample(t, "v"+version, v)
+		r := v.Steps[0].Request.Reader
+		require.Equal(t, "analyst", r.Role)
+		require.Equal(t, version == "3", strings.Contains(r.Instructions, "migration"))
+		if version == "2" {
+			detached, err := Independent(in.Source, "analyst", "", templates)
+			require.NoError(t, err)
+			local, _ := Import(in.Source)
+			local.Fields["agents"].(Record)["analyst"] = detached.Definition
+			inline := simulateExample(t, docs, SimulationRequest{Source: local.Canonical(), Prompt: in.Prompt}, "success")
+			exportSample(t, "independent", inline)
+			independent := inline.Steps[0].Request.Reader
+			require.Empty(t, independent.Template)
+			require.Equal(t, r.Instructions, independent.Instructions)
+			require.Equal(t, v.Steps[0].Request.Inputs, inline.Steps[0].Request.Inputs)
+			require.Equal(t, v.Steps[0].Request.Contract, inline.Steps[0].Request.Contract)
+			require.Equal(t, v.Steps[len(v.Steps)-1].Output, inline.Steps[len(inline.Steps)-1].Output)
+		}
+	}
+	in.Source = strings.Replace(in.Source, "impact@3", "impact@4", 1)
+	_, err := Simulate(t.Context(), "demo", docs, in)
+	require.ErrorContains(t, err, "design")
+	source := strings.Replace(fixture(t, "architecture"), "validate:", "validate:\n  Risk: {eq: [$value.detail, urgent]}", 1)
+	copy, err := Independent(source, "architect", "", nil)
+	require.NoError(t, err)
+	templates["team.analysis@1"] = Template{Ref: "team.analysis@1", Source: copy.Source("team.analysis@1"), Published: true}
+	doc, _ := Import(source)
+	doc.Fields["agents"] = Record{"architect": Record{"template": "team.analysis@1"}}
+	for _, src := range []string{source, doc.Canonical()} {
+		in = SimulationRequest{Source: src, Files: []string{"policy.md"}}
+		v := simulateExample(t, docs, in, "unanswered")
+		in.Snapshot = v.Snapshot
+		in.Answers = []SampleAnswer{{Key: v.Steps[0].Request.Key, Value: `{"verdict":"revise","risks":[{"detail":"bad","source":"sample:policy.md"}]}`}}
+		require.Contains(t, simulateExample(t, docs, in, "invalid").Reason, "risks.0")
+		in.Answers[0].Value = strings.Replace(in.Answers[0].Value, "bad", "urgent", 1)
+		simulateExample(t, docs, in, "success")
+		in.Answers[0].Key = "forged"
+		_, err = Simulate(t.Context(), "demo", docs, in)
+		require.ErrorContains(t, err, "stale")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = Simulate(ctx, "demo", docs, in)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestWorkflowSimulationNestedOwners(t *testing.T) {
+	docs := sampleDefinitions(t)
+	src := catalogue(t)
+	// The child has a newer version with a different question, and shares
+	// its local agent name with two sites in the parent.
+	child := strings.ReplaceAll(src[spec], "specification-writer:", "impact-reader:")
+	child = strings.ReplaceAll(child, "agent: specification-writer", "agent: impact-reader")
+	for i, d := range docs {
+		if d.Ref == spec {
+			docs[i].Source = child
+		}
+	}
+	docs = append(docs, Definition{Ref: "team.specification@2", Published: true, Source: strings.NewReplacer(spec, "team.specification@2", "ready to use", "different").Replace(child)})
+	root := strings.Replace(src[design], "ao.test-reader@1", "ao.impact-reader@1", 1)
+	in := SimulationRequest{Source: root, Scenario: reviseExample, Prompt: "compare"}
+	v := simulateExample(t, docs, in, "waiting")
+	var agents []*SampleRequest
+	for _, step := range v.Steps {
+		if step.Request != nil && step.Request.Reader != nil {
+			agents = append(agents, step.Request)
+		}
+	}
+	require.Len(t, agents, 4)
+	require.Equal(t, agents[0].Reader.Template, agents[1].Reader.Template)
+	require.Equal(t, agents[0].Reader.Role, agents[2].Reader.Role)
+	require.Equal(t, spec, agents[2].Reader.Workflow)
+	require.NotContains(t, canonical(v), "different")
+	seen := map[string]bool{}
+	for _, r := range agents {
+		require.False(t, seen[r.Key])
+		seen[r.Key] = true
+	}
+	in.Snapshot, in.Answers = v.Snapshot, answersOf(v)
+	in.Answers[3].Notes = "changed"
+	_, err := Simulate(t.Context(), "demo", docs, in)
+	require.ErrorContains(t, err, "stale")
+	in.Answers = in.Answers[:4]
+	after := simulateExample(t, docs, in, "waiting")
+	require.Contains(t, canonical(after), "changed")
+	_, err = Simulate(t.Context(), "another", docs, in)
+	require.ErrorContains(t, err, "out of date")
+}
+
+func TestWorkflowSimulationLimits(t *testing.T) {
+	base := fixture(t, "specification")
+	prefix, _, _ := strings.Cut(base, "steps:")
+	body := `steps:
+  - repeat: 10
+    initial: {previous: $in.seed}
+    steps:
+`
+	for i := range 8 {
+		body += "      - {id: draft" + string(rune('a'+i)) + ", agent: specification-writer, session: fresh, prompt: Write, with: {brief: $in.prompt, files: $in.files, previous: $state.previous, changes: more}, returns: Artifact}\n"
+	}
+	body += `    next: {previous: $drafta}
+  - end: exhausted
+`
+	in := SimulationRequest{Source: prefix + body, Prompt: "repeat"}
+	trace := simulateExample(t, Builtins(), in, "limit")
+	require.LessOrEqual(t, len(trace.Steps), maxSimulationSteps)
+	require.LessOrEqual(t, len(canonical(trace)), maxSimulationBytes)
+	in.Source = base
+	in.Prompt = strings.Repeat("X", 1<<16)
+	_, err := Simulate(t.Context(), "demo", Builtins(), in)
+	require.ErrorContains(t, err, "limits")
+}
+
+func TestWorkflowSimulationEvidence(t *testing.T) {
+	docs := Builtins()
+	in := SimulationRequest{Source: Implementation, Prompt: "assign", Scenario: manualExample}
+	start := simulateExample(t, docs, in, "unanswered")
+	in.Snapshot = start.Snapshot
+	in.Answers = []SampleAnswer{{Key: start.Pending, Value: `{"Kind":"Receipt","ID":"external"}`}}
+	simulateExample(t, docs, in, "invalid")
+	in.Answers[0].Value = "confirm"
+	wait := simulateExample(t, docs, in, "waiting")
+	in.Answers = append(in.Answers, SampleAnswer{Key: wait.Pending, Value: "ao.prOpened"})
+	next := simulateExample(t, docs, in, "waiting")
+	in.Answers = append(in.Answers, SampleAnswer{Key: next.Pending, Value: "ao.prOpened"})
+	simulateExample(t, docs, in, "invalid")
+	in = SimulationRequest{Source: `apiVersion: ao/v1
+id: team.evidence@1
+inputs: {gate: Decision}
+outputs: {gate: Decision}
+steps:
+  - end: {gate: $in.gate}
+`, Inputs: `gate: {choice: approve, actor: me, notes: yes, evidence: live}`}
+	simulateExample(t, docs, in, "unsupported")
+}

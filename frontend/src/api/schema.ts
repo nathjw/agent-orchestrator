@@ -2356,6 +2356,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/workflows/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replay synthetic workflow inputs in memory */
+        post: operations["simulateWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/workflows/templates": {
         parameters: {
             query?: never;
@@ -11540,6 +11557,61 @@ export interface components {
             /** Format: int64 */
             exit?: number;
             location: components["schemas"]["WorkflowLocation"];
+        };
+        WorkflowSampleAnswer: {
+            key: string;
+            notes?: string;
+            value: string;
+        };
+        WorkflowSampleRequest: {
+            choices?: string[];
+            contract?: string;
+            inputs?: {
+                [key: string]: string;
+            };
+            key: string;
+            kind: string;
+            loop?: components["schemas"]["WorkflowDraftLoop"];
+            name: string;
+            origins?: {
+                [key: string]: string;
+            };
+            prompt?: string;
+            reader?: components["schemas"]["WorkflowReader"];
+            required?: string[];
+            result: string;
+            suggestion?: string;
+        };
+        WorkflowSimulationRequest: {
+            answers?: components["schemas"]["WorkflowSampleAnswer"][];
+            files?: string[];
+            inputs?: string;
+            prompt: string;
+            published?: string;
+            scenario?: string;
+            snapshot?: string;
+            source: string;
+        };
+        WorkflowSimulationStep: {
+            answer?: components["schemas"]["WorkflowSampleAnswer"];
+            detail?: string;
+            location: components["schemas"]["WorkflowLocation"];
+            output?: string;
+            request?: components["schemas"]["WorkflowSampleRequest"];
+            title: string;
+        };
+        WorkflowSimulationTrace: {
+            graph: null | components["schemas"]["WorkflowTopology"];
+            pending?: string;
+            ports: {
+                [key: string]: string;
+            } | null;
+            reason: string;
+            scenario: string;
+            scenarios: string[];
+            snapshot: string;
+            status: string;
+            steps: components["schemas"]["WorkflowSimulationStep"][];
         };
         WorkflowStepView: {
             agentRequest?: string;
@@ -20780,6 +20852,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowUsage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    simulateWorkflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowSimulationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSimulationTrace"];
                 };
             };
             /** @description Bad Request */

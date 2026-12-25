@@ -1,3 +1,4 @@
+import { WorkflowTry } from "./WorkflowTry";
 import { skipToken, useMutationState, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { taskTypeLabels, useTaskTypes } from "../hooks/useTaskTypes";
@@ -63,6 +64,8 @@ export function WorkflowDetail({ initial, connections, ...props }: DetailProps &
 					</div>
 				</div>
 				<div className="flex max-w-full flex-wrap items-center gap-2">
+					<WorkflowTry key={JSON.stringify([hostId, projectId, scope.connection, ref])} scope={scope} definition={def}
+						repair={() => actions.edit({ definition: def })} />
 					<label>Version <select aria-label="Workflow version" className="rounded-md border border-border bg-background px-2 py-1.5" value={ref} onChange={e => choose(e.target.value)}>
 						{versions.map(d => <option value={d.ref} key={d.ref}>v{versionOf(d.ref)}</option>)}
 					</select></label>

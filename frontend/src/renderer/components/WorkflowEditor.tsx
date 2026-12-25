@@ -1,3 +1,4 @@
+import { WorkflowTry } from "./WorkflowTry";
 import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBackNavigation } from "../lib/back-navigation";
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
@@ -129,6 +130,13 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 							<span className="inline-block max-w-full">{doc ? "Publish as " : "Check YAML ID · "}{draft.ref || "No ID"}</span>
 						</p>}
 					</div>
+					<WorkflowTry key={JSON.stringify([props.hostId, props.projectId, props.connection, session.localId])}
+						scope={props} definition={draft.published ? props.catalogue.definitions.find(d => d.published && d.ref === draft.ref) ?? draft : draft}
+						disabled={!!writing} repair={issue => {
+							const target = issue && doc && graph && explain(issue, doc, graph, props.catalogue);
+							if (target?.path) locate(target.path, target.field, target.agent, target.section);
+							else editor.mode(true);
+						}} />
 					{readOnly ? <>
 						{project && !archived && <>
 							{editor.drafts.map(item => <Button key={item.localId ?? item.definition.ref} size="sm"

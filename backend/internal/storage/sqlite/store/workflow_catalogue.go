@@ -814,3 +814,15 @@ func retainObsoleteGroupCharges(ctx context.Context, q *gen.Queries, tx gen.DBTX
 		return err
 	})
 }
+
+// SimulationDefinitions only reads the selected project's catalogue. In
+// particular it never resolves launch settings, accounts or a worktree.
+func (s *Store) SimulationDefinitions(ctx context.Context, id domain.ProjectID) ([]flow.Definition, error) {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return nil, ErrWorkflowScope
+	}
+	if _, found, err := s.GetProject(ctx, string(id)); err != nil || !found {
+		return nil, errors.New("simulation project unavailable")
+	}
+	return workflowDefinitions(ctx, s.qr, id)
+}
