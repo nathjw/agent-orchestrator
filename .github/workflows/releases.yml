@@ -179,11 +179,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
-          for file in "$RUNNER_TEMP/release"/*; do
-            gh attestation verify "$file" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+          # Pass paths as arguments and fail the step if any verification fails.
+          printf '%s\0' "$RUNNER_TEMP/release"/* | xargs -0 -n 1 -P 4 bash -c '
+            gh attestation verify "$1" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/releases.yml" \
               --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
-          done
+          ' _
       - name: Recheck the draft and publish the attested files
         env:
           GH_TOKEN: ${{ github.token }}

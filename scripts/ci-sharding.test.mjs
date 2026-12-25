@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,4 +87,29 @@ test('the frontend matrix covers every shard and rejects missing or repeated fil
   assert.throws(() => checkFiles([], []), /empty/);
   assert.throws(() => checkFiles(['a', 'b'], ['a', 'a']), /duplicate/);
   assert.throws(() => checkFiles(['a', 'b'], ['a']), /inventory mismatch/);
+});
+
+test('release verification checks every path and fails if any attestation fails', t => {
+  const release = readFileSync(new URL('../.github/workflows/releases.yml', import.meta.url), 'utf8');
+  const step = release.split('name: Verify signed provenance for every release file')[1]
+    .split('run: |')[1].split('\n      - name:')[0];
+  const dir = mkdtempSync(join(tmpdir(), 'ao release-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const names = ['first', 'two words', 'third', 'fourth', 'last'];
+  mkdirSync(join(dir, 'release'));
+  for (const name of names) writeFileSync(join(dir, 'release', name), '');
+  writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash
+[[ $1 == attestation && $2 == verify ]] || exit 1
+printf '%s\\n' "$(basename "$3")" >> "$RUNNER_TEMP/checked"
+[[ $3 != "$RUNNER_TEMP/release/$FAIL" ]]
+`, { mode: 0o755 });
+  for (const fail of ['', 'two words']) {
+    writeFileSync(join(dir, 'checked'), '');
+    const result = spawnSync('bash', ['-e', '-c', step], {
+      env: { PATH: dir + ':' + process.env.PATH, RUNNER_TEMP: dir, FAIL: fail },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status === 0, !fail, result.stderr);
+    assert.deepEqual(readFileSync(join(dir, 'checked'), 'utf8').trim().split('\n').sort(), [...names].sort());
+  }
 });
