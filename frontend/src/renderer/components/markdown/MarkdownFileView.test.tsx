@@ -169,6 +169,17 @@ describe("MarkdownFileView", () => {
 		expect(document.body.textContent).toContain("onerror");
 	});
 
+	it("keeps untrusted artifact citations and images inert until a safe link is selected", () => {
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const content = "[Study](https://example.org/paper) [Bad](javascript:alert) [Hidden](https://user@example.org/) ![Tracking](https://example.org/pixel)";
+		const { container } = render(<MarkdownFileView artifactOrigin="http://artifact.localhost" content={content} filePath="report.md" sessionId="test" truncated={false} version={1} />);
+		expect(container.querySelector("img")).toBeNull();
+		expect(screen.getAllByRole("link")).toHaveLength(1);
+		expect(open).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("link", { name: "Study" }));
+		expect(open).toHaveBeenCalledWith("https://example.org/paper");
+	});
+
 	it("opens external links in the system browser", () => {
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(view("[Orchestrator docs](https://example.com/docs)"));

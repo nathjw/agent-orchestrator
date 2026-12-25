@@ -1,3 +1,4 @@
+import { fixtureDefinition, fixtureTemplates } from "../../renderer/lib/workflow-fixtures.test-support";
 import { duplicateWorkflow } from "../../renderer/components/workflow-picker.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -731,4 +732,31 @@ it("duplicates an exhausted family independently of archived and retired names a
 	expect(api.post.mock.calls[0][1].body).toMatchObject({ operation: "draft", base: source.ref, definition: {
 		ref: "team.release-3@1", revision: 0, initialDetails: { name: "Release" },
 	} });
+});
+
+it("opens the requested project’s examples despite duplicate names and prepares an unused editable family", async () => {
+	const example = {
+		...fixtureDefinition("testdata/open-research"), taskType: "planning",
+		initialDetails: { name: "Open research", description: "Investigate a question and find sources" },
+	};
+	const existing = { ...example, initialDetails: undefined, published: true, family: { ...family, name: "Research" } };
+	api.get.mockResolvedValue({ data: { ...catalogue, management: true, launchChecks: true, templates: fixtureTemplates, definitions: [existing], examples: [example] } });
+	const { user, show, cache } = setup();
+	cache.setQueryData(["workflow-project", "b"], "other");
+	show("b", { examplesProject: "same", workspaces: ["same", "other"].map(id => ({ id, hostId: "b", name: "Desktop", path: "/", sessions: [] })) });
+	expect(await screen.findByRole("option", { name: "Desktop · same" })).toBeInTheDocument();
+	expect(screen.getByLabelText("Workflow project")).toHaveValue("same");
+	expect(await screen.findByText("Open research")).toBeVisible();
+	expect(button("Examples")).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByText(/Investigate a question and find sources · Files optional/)).toBeVisible();
+	const create = button("Create project copy");
+	create.focus();
+	await user.keyboard("{Enter}");
+	expect(screen.getByLabelText("Revision")).toHaveValue("team.open-research-2@1");
+	await user.click(screen.getByText(/Name and description/));
+	expect(screen.getByLabelText("Name")).toHaveValue("Open research");
+	expect(screen.getByLabelText("Description")).toHaveValue(example.initialDetails.description);
+	await user.click(button("YAML"));
+	expect((screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value).toContain("ao.source-researcher@1");
+	expect(api.post).not.toHaveBeenCalled();
 });

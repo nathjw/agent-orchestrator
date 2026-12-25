@@ -33,7 +33,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMarkdownFontsReady } from "../../hooks/useMarkdownFontsReady";
 import { canonicalLanguage } from "../../lib/code-highlight";
 import { fenceOf } from "../../lib/markdown-fence";
-import { isWebLink } from "../../lib/external-link-policy";
+import { isAbsoluteMarkdownAssetSrc } from "../../lib/markdown-image-resolver";
+import { citationUrl, isWebLink } from "../../lib/external-link-policy";
 import { isInlineMath, remarkMath } from "../../lib/remark-math";
 import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { useUiStore } from "../../stores/ui-store";
@@ -182,7 +183,10 @@ function MarkdownFileDocument({
 					</code>
 				),
 
-			img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} interactive={!thumbnail} />,
+			// Agent-authored reports can cite arbitrary URLs. Keep relative
+			// artifact images, but never load external media or link previews.
+			img: ({ src, alt }) => artifactOrigin && typeof src === "string" && isAbsoluteMarkdownAssetSrc(src.trim()) && !src.startsWith("data:") ?
+				<span>{alt}</span> : <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} interactive={!thumbnail} />,
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
 			// scrolls to that heading; a genuine http(s)/mailto link opens
@@ -212,13 +216,17 @@ function MarkdownFileDocument({
 						</a>
 					);
 				}
+				if (artifactOrigin && isWebLink(href)) {
+					const url = citationUrl(href);
+					return <span {...excerptElementProps(node)}>{url ? <MarkdownExternalLink href={url} noHoverPreview>{children}</MarkdownExternalLink> : children}</span>;
+				}
 				if (isWebLink(href) || href.startsWith("mailto:")) {
 					return <span {...excerptElementProps(node)}><MarkdownExternalLink href={href}>{children}</MarkdownExternalLink></span>;
 				}
 				return <span {...excerptElementProps(node)}>{children}</span>;
 			},
 		}),
-		[onFragmentClick, thumbnail],
+		[onFragmentClick, thumbnail, artifactOrigin],
 	);
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>

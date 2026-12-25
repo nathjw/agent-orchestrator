@@ -322,3 +322,61 @@ func TestWorkflowSimulationDraftBufferPin(t *testing.T) {
 	_, err := Simulate(t.Context(), "demo", Builtins(), in)
 	require.ErrorContains(t, err, "out of date")
 }
+
+func TestOpenResearchSimulation(t *testing.T) {
+	docs := Builtins()
+	src := fixture(t, "open-research")
+	const question = "How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps."
+	for _, tc := range []struct{ name, status string }{
+		{questionExample, "success"}, {conflictExample, "success"}, {limitedExample, "success"},
+		{noAccessExample, "insufficient"}, {noFindingsExample, "insufficient"},
+		{missingSourceExample, "unanswered"}, {invalidSourceExample, "invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := SimulationRequest{Source: strings.Replace(src, openResearch, "lab.handsets@9", 1), Prompt: question, Scenario: tc.name}
+			trace := simulateExample(t, docs, in, tc.status)
+			in.Answers, in.Snapshot = answersOf(trace), trace.Snapshot
+			require.Equal(t, trace, simulateExample(t, docs, in, tc.status))
+			var writer *SampleRequest
+			for _, step := range trace.Steps {
+				if req := step.Request; req != nil {
+					require.Equal(t, canonical(question), req.Inputs["question"])
+					require.Equal(t, "[]", req.Inputs["context"])
+					if req.Kind == "file" {
+						writer = req
+					}
+				}
+			}
+			if tc.status != "success" {
+				require.Nil(t, writer)
+				require.NotContains(t, canonical(trace), "sample:output")
+				if tc.status == "insufficient" {
+					require.Contains(t, trace.Reason, "no supported findings")
+					exportSample(t, "no-sources", trace)
+				} else {
+					require.NotEmpty(t, trace.Pending)
+				}
+				return
+			}
+			require.NotNil(t, writer)
+			require.Len(t, in.Answers, 4)
+			if tc.name == conflictExample {
+				require.Contains(t, writer.Inputs["evidence"], "challenges")
+				exportSample(t, "investigation", trace)
+			}
+			if tc.name == limitedExample {
+				require.Contains(t, writer.Inputs["evidence"], "No measurements")
+			}
+			in.Answers = in.Answers[:1]
+			in.Answers[0].Value = strings.Replace(in.Answers[0].Value, "https://example.org/design-study", "javascript:alert(1)", 1)
+			hostile := simulateExample(t, docs, in, "success")
+			require.Contains(t, canonical(hostile), "javascript:alert(1)")
+			in.Answers[0].Value = strings.Replace(in.Answers[0].Value, `"javascript:alert(1)"`, `{"Kind":"Artifact","ID":"forged"}`, 1)
+			simulateExample(t, docs, in, "invalid")
+		})
+	}
+	negative := SimulationRequest{Source: fixture(t, "research"), Scenario: noClaimsExample, Prompt: question, Files: []string{"first.md", "second.md"}}
+	trace := simulateExample(t, docs, negative, "insufficient")
+	require.Len(t, answersOf(trace), 2)
+	require.Contains(t, trace.Reason, "readers found no evidence")
+}

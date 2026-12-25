@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { WorkflowChoices } from "../lib/workflow-choices";
-import { sourceFileRequirement, familyOf, versionOf, workflowName } from "../lib/workflow-definitions";
+import { BriefingSettings, briefingRequirement } from "./WorkflowBriefing";
+import { type Catalogue, familyOf, versionOf, workflowName } from "../lib/workflow-definitions";
 import { useBackNavigation } from "../lib/back-navigation";
 import { ArrowLeft, Check, ChevronsUpDown, History } from "./app-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -8,6 +9,7 @@ import { Input } from "./ui/input";
 
 type Props = {
 	choices: WorkflowChoices;
+	catalogue?: Catalogue;
 	label: string;
 	value: string;
 	onChange: (ref: string) => void;
@@ -18,7 +20,7 @@ type Props = {
 	status?: string;
 };
 
-export function WorkflowPicker({ choices, label, value, onChange, disabled, compact, placeholder, status, allowReselect }: Props) {
+export function WorkflowPicker({ catalogue, choices, label, value, onChange, disabled, compact, placeholder, status, allowReselect }: Props) {
 	const [open, setOpen] = useState(false);
 	const [unavailable, showUnavailable] = useState(false);
 	const [history, setHistory] = useState("");
@@ -126,12 +128,13 @@ export function WorkflowPicker({ choices, label, value, onChange, disabled, comp
 								<span className="block text-xs text-muted-foreground">
 									{row.blocked || row.manual || (history ? row === best ? "Latest compatible" : row.ref === value ? "Current selection" : "Published" : row.description)}
 								</span>
-								{row.definition.requiresSourceFiles && <span className="block text-xs">{sourceFileRequirement}</span>}
+								{!row.blocked && <span className="block text-xs">{briefingRequirement(row.definition, catalogue)}</span>}
 								{!history && <span className="block text-xs text-muted-foreground">{row.ref}</span>}
 							</span>
 							{row.ref === value && <Check className="size-4 shrink-0" />}
 							{!history && <span className="rounded bg-muted px-1.5 text-xs">v{row.version}</span>}
 						</button>
+						{catalogue && !row.blocked && <BriefingSettings definition={row.definition} catalogue={catalogue} />}
 						{!history && versions.length > 1 && <button type="button" className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
 							data-history={row.id} aria-label={"Choose another version of " + row.name + " · " + row.id} onClick={() => page(row.id)}>
 							<History className="size-3.5" />Choose another version

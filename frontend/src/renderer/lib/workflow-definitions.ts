@@ -66,7 +66,7 @@ export function newWorkflow(id: string, template?: Definition, name?: string) {
 		sourceRef: template?.ref,
 		definition: {
 			ref: id, revision: 0, published: false,
-			initialDetails: name ? { name: name.trim(), description: template?.family?.description ?? "" } : undefined,
+			initialDetails: name ? { name: name.trim(), description: template?.initialDetails?.description ?? template?.family?.description ?? "" } : template?.initialDetails,
 			document: JSON.stringify({ ...doc, id }),
 			source: formatSource({ ...doc, id }),
 		},

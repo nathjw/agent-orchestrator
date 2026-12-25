@@ -13,6 +13,7 @@ const (
 	implementation = "ao.implementation@1"
 	panel          = "team.review-panel@1"
 	design         = "team.design-first@1"
+	openResearch   = "team.open-research@1"
 	research       = "team.research@1"
 	spec           = "team.specification@1"
 	custom         = "team.implementation@1"
@@ -27,7 +28,7 @@ func fixture(t *testing.T, name string) string {
 	return string(b)
 }
 func catalogue(t *testing.T) map[string]string {
-	src := map[string]string{implementation: Implementation, panel: fixture(t, "panel"), design: fixture(t, "design"), research: fixture(t, "research"), spec: fixture(t, "specification")}
+	src := map[string]string{implementation: Implementation, panel: fixture(t, "panel"), design: fixture(t, "design"), research: fixture(t, "research"), openResearch: fixture(t, "open-research"), spec: fixture(t, "specification")}
 	prefix, _, _ := strings.Cut(Implementation, "  - id: review")
 	_, suffix, _ := strings.Cut(Implementation, "  - id: ci")
 	handler := strings.ReplaceAll(strings.TrimSpace(fixture(t, "replacement")), "\n", "\n    ")

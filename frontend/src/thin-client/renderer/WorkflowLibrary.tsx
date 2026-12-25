@@ -8,6 +8,7 @@ import {
 	DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "../../renderer/components/ui/dropdown-menu";
 import { AgentTemplateLibrary, TemplateNavigation, type TemplateIntent } from "../../renderer/components/AgentTemplateLibrary";
+import { BriefingSettings, briefingRequirement } from "../../renderer/components/WorkflowBriefing";
 import { WorkflowManagement } from "./WorkflowManagement";
 import { WorkflowEditor } from "../../renderer/components/WorkflowEditor";
 import { dirty } from "../../renderer/lib/workflow-session";
@@ -41,21 +42,20 @@ type Props = {
 	host?: DaemonHost;
 	workspaces: WorkspaceSummary[];
 	preferredProject?: string;
+	examplesProject?: string;
 	loaded: boolean;
 	failed: boolean;
 	onRetry: () => void;
 	onClose: () => void;
 };
 
-export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, loaded, failed, onRetry, onClose, onOpenSession }: Props) {
+export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, examplesProject, loaded, failed, onRetry, onClose, onOpenSession }: Props) {
 	const cache = useQueryClient();
 	const recentKey = ["workflow-project", hostId];
-	const [chosen, setChosen] = useState(() => cache.getQueryData<string>(recentKey));
+	const [chosen, setChosen] = useState(() => examplesProject ?? cache.getQueryData<string>(recentKey));
 	const projects = workspaces.filter((w) => w.hostId === hostId && w.kind !== "standalone" && w.id !== STANDALONE_WORKSPACE_ID);
-	const project = projects.find((w) => w.id === chosen)
-		?? projects.find((w) => w.id === preferredProject && !w.folderMissing)
-		?? projects.find((w) => !w.folderMissing)
-		?? projects[0];
+	const project = projects.find(w => w.id === chosen) ?? (examplesProject && chosen === examplesProject ? undefined :
+		projects.find(w => w.id === preferredProject && !w.folderMissing) ?? projects.find(w => !w.folderMissing) ?? projects[0]);
 	const connected = host?.status === "connected";
 	const available = connected && loaded && project && !project.folderMissing;
 	const query = useCatalogue(hostId, project?.id, !!available, host?.revision);
@@ -116,7 +116,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 
 	const problem = !host ? "Host unavailable." : !connected ? remoteHostStatus(host)
 		: !loaded ? (failed ? "Could not load projects." : "Loading projects…")
-		: !project ? "Add a project from the host menu to create workflows."
+		: !project ? examplesProject ? "This project is unavailable. Return to your draft and check the host." : "Add a project from the host menu to create workflows."
 		: project.folderMissing ? "Project folder unavailable. Choose another project or restore the folder."
 		: query.isError ? query.error.message : !query.data ? "Loading workflows…" : "";
 	const retry = !!problem && host?.status !== "connecting" &&
@@ -166,7 +166,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 							cache.setQueryData(recentKey, event.target.value);
 							closeEditor();
 						}}>
-						{projects.map((item) => <option className="bg-background" key={item.id} value={item.id}>{item.name}</option>)}
+						{projects.map((item) => <option className="bg-background" key={item.id} value={item.id}>{item.name}{projects.some(other => other.id !== item.id && other.name === item.name) && " · " + item.id}</option>)}
 					</select>
 				</label>
 			)}
@@ -198,7 +198,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 			) : query.data && project && (
 				<>
 					<div hidden={!!editor || templates || !!page} className="min-h-0 overflow-auto">
-						<Gallery key={JSON.stringify([hostId,project.id,host?.revision])} register={setManageBack} connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data}
+						<Gallery showExamples={examplesProject === project.id} key={JSON.stringify([hostId,project.id,host?.revision])} register={setManageBack} connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data}
 							detail={d => actions.open(d)} open={(doc, trigger) => {
 								origin.current = trigger;
 								setOpened({ project: project.id, doc });
@@ -293,7 +293,9 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 		const [definition, ...older] = revisions.sort((a, b) => versionOf(b.ref) - versionOf(a.ref));
 		cards.push({ doc: { definition }, kind: definition.family?.archived ? "Archived" : definition.ref.startsWith("ao.") ? "Built-in" : "Published", older });
 	}
-	for (const definition of catalogue.examples) cards.push({ doc: { definition, example: true }, kind: "Example" });
+	// Keep examples with the same task type together without reordering published choices.
+	const examples = [...catalogue.examples].sort((a, b) => Number(!a.taskType) - Number(!b.taskType) || (a.taskType ?? "").localeCompare(b.taskType ?? ""));
+	for (const definition of examples) cards.push({ doc: { definition, example: true }, kind: "Example" });
 	return cards.filter(({ doc: { definition, example }, kind }) => {
 		if (filter === "Archived" && !definition.published) return false;
 		if (filter === "Drafts" && (definition.published || example)) return false;
@@ -303,7 +305,8 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 	});
 }
 
-function Gallery({ hostId, projectId, connection, catalogue, open, detail, register }: {
+function Gallery({ showExamples, hostId, projectId, connection, catalogue, open, detail, register }: {
+	showExamples: boolean;
 	detail: (d: Definition) => void;
 	connection?: number;
 	register: (handler: (() => () => void) | null) => void;
@@ -328,18 +331,18 @@ function Gallery({ hostId, projectId, connection, catalogue, open, detail, regis
 	type View = { filter: typeof filters[number]; search: string };
 	const viewKey = ["workflow-library-view", hostId, projectId];
 	const remembered = cache.getQueryData<View>(viewKey);
-	const [filter, setFilter] = useState<View["filter"]>(remembered?.filter ?? "All workflows");
-	const [search, setSearch] = useState(remembered?.search ?? "");
+	const [filter, setFilter] = useState<View["filter"]>(showExamples ? "Examples" : remembered?.filter ?? "All workflows");
+	const [search, setSearch] = useState(showExamples ? "" : remembered?.search ?? "");
 	useLayoutEffect(() => {
 		cache.setQueryData(viewKey, { filter, search });
 	}, [filter, search, hostId, projectId, cache]);
 	const create = useRef<HTMLButtonElement>(null);
-	const start = (template?: Definition) => {
+	const start = (template?: Definition, trigger = create.current!) => {
 		setManaged(undefined);
 		const taken = [...catalogue.definitions.map((d) => d.ref), ...local.map((d) => d.definition.ref)];
-		const next = newWorkflow(projectRef(template ? workflowName(template.ref) : "new", [...taken, ...catalogue.retired ?? [], ...catalogue.reserved ?? []]), template);
+		const next = newWorkflow(projectRef(template ? workflowName(template.ref, template) : "new", [...taken, ...catalogue.retired ?? [], ...catalogue.reserved ?? []]), template);
 		rememberDraft(cache, key, next);
-		open(next, create.current!);
+		open(next, trigger);
 	};
 	const cards = entries(catalogue, local, filter, search.trim().toLowerCase());
 	const close = (message = "") => {
@@ -365,7 +368,7 @@ function Gallery({ hostId, projectId, connection, catalogue, open, detail, regis
 					<DropdownMenuContent align="end" className="data-[state=closed]:animate-none!">
 						<DropdownMenuItem onSelect={() => start()}>From scratch</DropdownMenuItem>
 						{catalogue.examples.map((d) => (
-							<DropdownMenuItem key={d.ref} onSelect={() => start(d)}>From template · {workflowName(d.ref)}</DropdownMenuItem>
+							<DropdownMenuItem key={d.ref} onSelect={() => start(d)}>From template · {workflowName(d.ref, d)}</DropdownMenuItem>
 						))}
 					</DropdownMenuContent>
 				</DropdownMenu>
@@ -385,6 +388,7 @@ function Gallery({ hostId, projectId, connection, catalogue, open, detail, regis
 						value={search} onChange={(event) => { setSearch(event.target.value); setManaged(undefined); }} />
 				</label>
 			</div>
+			{filter === "Examples" && <p className="mt-3 text-sm text-muted-foreground">Create a project copy, review the settings and publish it to make it available for new tasks. Try uses sample replies only.</p>}
 			{notice && <p role="status" className="mt-3 [overflow-wrap:anywhere]">{notice}</p>}
 			<div className="mt-5 flex items-start gap-4">
 				<div className={managed ? "hidden min-w-0 flex-1 @3xl:block" : "min-w-0 flex-1"}>
@@ -393,7 +397,9 @@ function Gallery({ hostId, projectId, connection, catalogue, open, detail, regis
 							const d = doc.definition;
 							const family = doc.example ? undefined : families.get(familyOf(d.ref));
 							const name = workflowName(d.ref, { ...d, family });
-							const description = d.initialDetails?.description ?? family?.description;
+							const purpose = d.initialDetails?.description ?? family?.description;
+							const requirement = !d.inspectionIssue && briefingRequirement(d, catalogue);
+							const description = [purpose, doc.example && requirement].filter(Boolean).join(" · ");
 							const selected = managed && managed.doc.localId === doc.localId && managed.kind === kind && managed.doc.definition.ref === d.ref;
 							const draft = !doc.example && !d.published;
 							const saving = draft && pending.some((item) => doc.localId ? item.localId === doc.localId : item.definition.ref === d.ref);
@@ -410,14 +416,15 @@ function Gallery({ hostId, projectId, connection, catalogue, open, detail, regis
 												{d.published && <Lock className="size-3" />}{kind}
 											</span>
 										</span>
-										{description && <span title={description} className="mt-1 line-clamp-2 px-4 text-sm [overflow-wrap:anywhere]">{description}</span>}
-										<span className="block px-4 py-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{kind === "Published" || kind === "Archived" ? "Project · " : ""}{d.ref || "No revision yet"}</span>
+										{description && <span title={description} className="mt-1 line-clamp-3 px-4 text-sm [overflow-wrap:anywhere]">{description}</span>}
+										<span className="block px-4 py-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{d.published && requirement && requirement + " · "}{kind === "Published" || kind === "Archived" ? "Project · " : ""}{d.ref || "No revision yet"}</span>
 										{draft && family?.archived && <span className="block px-4 text-xs">Family archived</span>}
 										<span className="flex items-center gap-1.5 px-4 pb-3 pt-2 text-xs">
 											<Workflow className="size-4" />{usage}<ArrowUpRight className="ml-auto size-4" />
 										</span>
 									</Pressable>
 									<div className="flex flex-wrap items-center justify-between border-t border-border px-3 py-1">
+										{doc.example && <Button size="sm" variant="quiet" onClick={event => start(d, event.currentTarget)}>Create project copy</Button>}
 										{!!older?.length && (
 											<details className="min-w-0 px-1 py-1 text-xs">
 												<summary className="cursor-pointer">Older revisions ({older.length})</summary>
@@ -437,6 +444,7 @@ function Gallery({ hostId, projectId, connection, catalogue, open, detail, regis
 												setManaged({ doc, kind, index });
 											}}><Ellipsis />Manage</Button>}
 									</div>
+									{(doc.example || d.published) && <BriefingSettings definition={d} catalogue={catalogue} />}
 								</article>
 							);
 						})}

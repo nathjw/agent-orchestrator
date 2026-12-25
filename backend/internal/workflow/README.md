@@ -8,7 +8,7 @@ copy. The fragment alone is not a workflow.
 
 ## Workflow agents and templates
 
-Open the [ten included documents](templates/) or the [authoring guide](../../../docs/workflow-agents.md).
+Open the [included documents](templates/) or the [authoring guide](../../../docs/workflow-agents.md).
 Each fresh step references an agent declared in its own workflow. The host
 binds `task.lead`. Links always name an exact published template revision.
 

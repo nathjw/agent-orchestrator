@@ -9,27 +9,37 @@ import (
 )
 
 const (
-	manualExample   = "Supply each answer"
-	filesExample    = "Sample file results"
-	approveExample  = "Approve immediately"
-	reviseExample   = "Revise once, then approve"
-	rejectExample   = "Reject the draft"
-	exhaustExample  = "Revise every draft"
-	reviewsExample  = "Approve in reverse order"
-	missingExample  = "Last reviewer missing"
-	changesExample  = "Request changes"
-	researchExample = "Compare two sources"
-	emptyExample    = "No source files"
-	openExample     = "PR open · manual completion"
-	checkExample    = "Failed check, correction and confirmed merge"
-	unknownExample  = "Failed check · merge unconfirmed"
-	cancelExample   = "Cancel after starting"
+	manualExample        = "Supply each answer"
+	filesExample         = "Sample file results"
+	approveExample       = "Approve immediately"
+	reviseExample        = "Revise once, then approve"
+	rejectExample        = "Reject the draft"
+	exhaustExample       = "Revise every draft"
+	reviewsExample       = "Approve in reverse order"
+	missingExample       = "Last reviewer missing"
+	changesExample       = "Request changes"
+	researchExample      = "Compare two sources"
+	emptyExample         = "No source files"
+	noClaimsExample      = "No qualifying claims"
+	questionExample      = "Question only"
+	conflictExample      = "Contradictory sources"
+	limitedExample       = "One result with gaps"
+	noAccessExample      = "Sources unavailable"
+	noFindingsExample    = "No usable sources"
+	missingSourceExample = "Missing researcher response"
+	invalidSourceExample = "Malformed researcher response"
+	openExample          = "PR open · manual completion"
+	checkExample         = "Failed check, correction and confirmed merge"
+	unknownExample       = "Failed check · merge unconfirmed"
+	cancelExample        = "Cancel after starting"
 )
+
+var sourceScenarios = []string{questionExample, conflictExample, limitedExample, noAccessExample, noFindingsExample, missingSourceExample, invalidSourceExample}
 
 func (x *replay) scenarios() []string {
 	p := x.plan
 	var names []string
-	var decisions, reviews, files bool
+	var decisions, reviews, files, findings, claims bool
 	for _, n := range x.trace.Graph.Nodes {
 		if n.Kind == "human" && slices.Contains(n.Choices, "approve") && slices.Contains(n.Choices, "reject") && slices.Contains(n.Choices, "revise") {
 			decisions = true
@@ -38,6 +48,10 @@ func (x *replay) scenarios() []string {
 			r := p.Role(AgentKey(n.Workflow, n.Name))
 			reviews = reviews || r.review
 			files = files || r.Result == "Artifact"
+			if r.output != nil {
+				findings = findings || sourceNotes(r.output)
+				claims = claims || r.output.fields["claims"] != nil
+			}
 		}
 	}
 	if decisions {
@@ -48,6 +62,11 @@ func (x *replay) scenarios() []string {
 	}
 	if p.RequiresSourceFiles() {
 		names = append(names, researchExample, emptyExample)
+		if claims {
+			names = append(names, noClaimsExample)
+		}
+	} else if findings {
+		names = append(names, sourceScenarios...)
 	}
 	if p.Observes("ao.prOpened") {
 		names = append(names, openExample)
@@ -184,6 +203,38 @@ func sampleReview(name string, approved bool) Record {
 	return Record{"summary": name + " · " + summary, "approved": approved, "requiredChanges": changes, "suggestions": []any{}}
 }
 
+func sourceSample(scenario string, loc Location) string {
+	index := max(0, slices.Index(loc.Members, loc.Branch))
+	last := index == len(loc.Members)-1
+	gaps, findings := []any{}, []any{}
+	switch {
+	case last && scenario == missingSourceExample:
+		return ""
+	case last && scenario == invalidSourceExample:
+		return `{"findings":[{"statement":"Unsupported sample"}],"gaps":[]}`
+	case scenario == noAccessExample:
+		gaps = append(gaps, "Authorised tools could not reach the platform documentation.")
+	case scenario == noFindingsExample:
+		gaps = append(gaps, "The available studies did not test foldable devices.")
+	default:
+		item := Record{"statement": "The sample desktop can reconnect after resizing.", "stance": "supports", "kind": "web", "title": "Fictional platform study", "reference": "https://example.org/platform", "locator": "Section 2"}
+		if index == 1 {
+			item = Record{"statement": "A browser client could reuse this sample transport.", "stance": "supports", "kind": "repository", "title": "Sample client", "reference": "abc1234", "locator": "src/client.ts:42"}
+		}
+		if last {
+			item = Record{"statement": "Offline use remains untested.", "stance": "uncertain", "kind": "web", "title": "Fictional design study", "reference": "https://example.org/design-study", "locator": "Section 3"}
+			if scenario == conflictExample {
+				item["statement"], item["stance"] = "Resizing disconnected every test device.", "challenges"
+			}
+			if scenario == limitedExample {
+				gaps = append(gaps, "No measurements during a posture change.")
+			}
+		}
+		findings = append(findings, item)
+	}
+	return canonical(Record{"findings": findings, "gaps": gaps})
+}
+
 func (x *replay) example(e Effect, req *SampleRequest, loc Location) SampleAnswer {
 	a := SampleAnswer{Key: req.Key}
 	scenario := x.sample.Scenario
@@ -213,7 +264,14 @@ func (x *replay) example(e Effect, req *SampleRequest, loc Location) SampleAnswe
 			a.Value = canonical(sampleReview(e.Name, scenario != changesExample || !last))
 		}
 	case "record":
-		if scenario == researchExample && req.Result == "Evidence" {
+		output := x.plan.EffectRole(e).output
+		if sourceNotes(output) && slices.Contains(sourceScenarios, scenario) {
+			a.Value = sourceSample(scenario, loc)
+		}
+		if scenario == noClaimsExample && output.fields["claims"] != nil {
+			a.Value = canonical(Record{"claims": []any{}, "gaps": []any{"The supplied documents do not address the question."}})
+		}
+		if scenario == researchExample && output.fields["claims"] != nil {
 			sources := keys(e.AssignedArtifacts())
 			if len(sources) > 0 {
 				index := slices.Index(loc.Members, loc.Branch)

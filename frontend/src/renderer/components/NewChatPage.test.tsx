@@ -166,7 +166,11 @@ describe("NewChatPage", () => {
 		expect(h.launch).not.toHaveBeenCalled();
 	});
 
-	it("enters the recovered Planning composer without submitting or replacing the host draft", () => {
+	it("enters the recovered Planning composer without submitting or replacing the host draft", async () => {
+		h.recoveryControls = true;
+		h.replay.workflowRef = "team.compare@2";
+		h.remoteGet.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-types") ?
+			{ types: [{ type: "planning" }] } : { definitions: [{ ref: "team.compare@2", taskType: "planning", published: true, requiresSourceFiles: true }] } }));
 		const scope = "new-chat:" + JSON.stringify(["box", "proj-1", "recovery", "specific"]);
 		writeChatComposerText(scope, "What about foldable phones?");
 		writeChatComposerText("new-chat:box", "Do not replace");
@@ -181,7 +185,7 @@ describe("NewChatPage", () => {
 		expect(readChatSessionDraft(scope).composer.text).toBe("What about foldable phones?");
 		expect(readChatSessionDraft("new-chat:box").composer.text).toBe("Do not replace");
 		expect(h.launch).not.toHaveBeenCalled();
-		expect(screen.getByText(/Attach your documents before sending/)).toBeVisible();
+		expect(await screen.findByText(/Attach your documents before sending/)).toBeVisible();
 	});
 
 	it.each(["reload", "Back"])("keeps an edited recovery draft addressable after %s", async navigation => {

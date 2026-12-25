@@ -8,12 +8,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed planning.yaml testdata/design.yaml testdata/specification.yaml testdata/panel.yaml testdata/research.yaml testdata/replacement.yaml
+//go:embed planning.yaml testdata/design.yaml testdata/specification.yaml testdata/panel.yaml testdata/research.yaml testdata/open-research.yaml testdata/replacement.yaml
 var examples embed.FS
 
 type Reader struct {
@@ -88,15 +89,44 @@ func template(path string) string {
 	}
 	return string(b)
 }
-func ExampleDefinitions() []Definition {
+
+var bundledExamples = sync.OnceValue(func() []Definition {
 	out := []Definition{}
-	for _, name := range []string{"specification", "research", "panel", "design"} {
+	for _, name := range []string{"specification", "research", "panel", "design", "open-research"} {
 		source := template("testdata/" + name + ".yaml")
 		d, _ := Import(source)
-		out = append(out, Definition{Ref: d.Fields["id"].(string), Source: source, Document: d.Canonical()})
+		def := Definition{Ref: d.Fields["id"].(string), Source: source, Document: d.Canonical()}
+		switch name {
+		case "research":
+			def.InitialDetails = &Details{Name: "Document research", Description: "Analyse and compare files you attach"}
+		case "open-research":
+			def.InitialDetails = &Details{Name: "Open research", Description: "Investigate a question and find sources"}
+		}
+		if def.InitialDetails != nil {
+			// Derive task eligibility and the file gate from the shipped graph.
+			// These examples are standalone and use only included templates.
+			v, err := InspectDefinition(def, Builtins(), "")
+			if err != nil {
+				panic(err)
+			}
+			def.TaskType, def.RequiresSourceFiles = v.Definition.TaskType, v.Definition.RequiresSourceFiles
+		}
+		out = append(out, def)
+	}
+	return out
+})
+
+func ExampleDefinitions() []Definition {
+	out := slices.Clone(bundledExamples())
+	for i, d := range out {
+		if d.InitialDetails != nil {
+			details := *d.InitialDetails
+			out[i].InitialDetails = &details
+		}
 	}
 	return out
 }
+
 func ReviewReplacement() string {
 	d, _ := Import(template("testdata/replacement.yaml"))
 	return d.Canonical()

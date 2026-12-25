@@ -41,7 +41,9 @@ func describeDefinition(d flow.Definition, example bool) AuthorDefinition {
 		kind = "published"
 	}
 	out := AuthorDefinition{Ref: d.Ref, Kind: kind, Published: d.Published, Revision: d.Revision}
-	if d.Family != nil {
+	if example && d.InitialDetails != nil {
+		out.Name = d.InitialDetails.Name
+	} else if d.Family != nil {
 		out.Name, out.Archived = d.Family.Name, d.Family.Archived
 	}
 	return out

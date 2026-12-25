@@ -28,6 +28,7 @@ import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
+import { useCatalogue } from "../hooks/useTaskTypes";
 import { readRunDraft, recoveryScope } from "../lib/workflow-recovery";
 import { useUiStore, type RunDraft } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
@@ -71,24 +72,6 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const hostKey = recovery && hostId ? recoveryScope(hostId, projectId, recovery.draftId) : workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
 	const draftId = `new-chat:${hostKey}`;
 	const page = useRef<HTMLDivElement>(null);
-	const opened = useRef(false);
-	useEffect(() => {
-		if (!recovery || opened.current || !page.current) return;
-		const element = page.current;
-		const focus = () => {
-			const button = element.querySelector<HTMLButtonElement>(recovery.ref ?
-				'button[aria-label="Attach a file"], button[aria-label="Add"]' : "button[data-workflow-picker]");
-			if (!button || button.matches(":disabled")) return;
-			opened.current = true;
-			observer.disconnect();
-			button.focus();
-			if (!recovery.ref) button.click();
-		};
-		const observer = new MutationObserver(focus);
-		observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
-		focus();
-		return () => observer.disconnect();
-	}, [recovery]);
 	const draftScope = useMemo(() => newChatDraftScope(recovery || workflow || taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
 	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
 	const [nameInvalid, setNameInvalid] = useState(false);
@@ -101,6 +84,27 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		return valid;
 	};
 	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: recovery ? { taskType: "planning", workflowRef: recovery.ref } : workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
+	const selectedWorkflow = task.workflowControl?.value.workflowRef;
+	const recovered = useCatalogue(hostId, projectId, !!recovery && !!selectedWorkflow);
+	const requiresFiles = !recovered.isError && recovered.data?.definitions.find(d => d.published && d.ref === selectedWorkflow)?.requiresSourceFiles;
+	const opened = useRef(false);
+	useEffect(() => {
+		if (!recovery || opened.current || !page.current) return;
+		const element = page.current;
+		const focus = () => {
+			const button = element.querySelector<HTMLButtonElement>(requiresFiles ?
+				'button[data-workflow-fix]' : "button[data-workflow-picker]");
+			if (!button || button.matches(":disabled")) return;
+			opened.current = true;
+			observer.disconnect();
+			button.focus();
+			if (!recovery.ref) button.click();
+		};
+		const observer = new MutationObserver(focus);
+		observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+		focus();
+		return () => observer.disconnect();
+	}, [recovery, requiresFiles]);
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -502,7 +506,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	return (
 		<div ref={page} className="flex h-full min-h-0 flex-col">
 			{accountBlocked && !pendingLaunch && <p role="alert" className="px-4 py-2 text-sm">{accountBlocked}</p>}
-			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{recovery.ref ? "Attach your documents before sending." : "Choose a workflow before sending."}</p>}
+			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{requiresFiles && !heldAttachments.length ? "Attach your documents before sending." : selectedWorkflow ? "Review the question and workflow before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}

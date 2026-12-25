@@ -241,16 +241,20 @@ func TestWorkflowIncludedAgents(t *testing.T) {
 		require.NotContains(t, templates, v.Ref)
 		templates[v.Ref] = v
 	}
-	require.Len(t, templates, 10)
+	require.Len(t, templates, 11)
 	used := map[string]bool{}
 	src := catalogue(t)
-	for _, ref := range []string{design, spec, panel, research} {
+	for _, ref := range []string{design, spec, panel, research, openResearch} {
 		linked := compileFixture(t, ref, src)
 		doc, err := Import(src[ref])
 		require.NoError(t, err)
 		agents := doc.Fields["agents"].(Record)
 		for name := range agents {
 			r := linked.Role(AgentKey(ref, name))
+			if r.Template == "" {
+				require.NotEmpty(t, r.Instructions)
+				continue
+			}
 			require.Contains(t, templates, r.Template)
 			used[r.Template] = true
 			copy, err := Independent(src[ref], name, "", templates)
@@ -274,7 +278,7 @@ func TestWorkflowIncludedAgents(t *testing.T) {
 			require.Equal(t, linked.Role(key).OutputContract(), inline.Role(key).OutputContract())
 		}
 	}
-	require.Len(t, used, 10)
+	require.Len(t, used, len(templates))
 	for _, bad := range []string{
 		strings.Replace(src[panel], "agents:", "roles:", 1),
 		strings.Replace(src[panel], "agent: security", "agent: security-reviewer", 1),

@@ -8,7 +8,7 @@ import type { Fields } from "./workflow-session";
 // host emulates its JSON projection; daemon tests cover Import and storage.
 export const workflowFixtures = [
 	"implementation", "planning", "testdata/panel", "testdata/specification",
-	"testdata/design", "testdata/research", "testdata/architecture",
+	"testdata/design", "testdata/research", "testdata/open-research", "testdata/architecture",
 ];
 
 export function fixtureDefinition(name: string): Definition {

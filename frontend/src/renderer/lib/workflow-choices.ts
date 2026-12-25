@@ -29,7 +29,7 @@ export function workflowChoices(definitions: Definition[], evaluate: (d: Definit
 			name: workflowName(ref, definition),
 			origin: id.startsWith("ao.") ? "Built-in" : "Project",
 			description: definition.inspectionIssue ? "Could not validate this version." : family?.description || (taskType === "implementation" ? "Implement changes and review pull requests."
-				: taskType === "planning" ? "Prepare a plan or research a question." : "Use inside another workflow."),
+				: definition.requiresSourceFiles ? "Analyses files you provide." : taskType === "planning" ? "Prepare a plan or research a question." : "Use inside another workflow."),
 		};
 		byRef.set(ref, choice);
 		if (family?.archived) continue;

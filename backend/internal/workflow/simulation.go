@@ -404,7 +404,7 @@ func (x *replay) next(state RunState, waits []Transition) (Effect, *SampleReques
 	// while every other branch finishes, irrespective of the alias used.
 	if len(x.pending) > 0 {
 		i := len(x.pending) - 1
-		if x.sample.Scenario == missingExample && len(x.pending) > 1 {
+		if (x.sample.Scenario == missingExample || x.sample.Scenario == missingSourceExample) && len(x.pending) > 1 {
 			i--
 		}
 		e := x.pending[i]

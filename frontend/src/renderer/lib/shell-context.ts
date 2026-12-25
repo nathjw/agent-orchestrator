@@ -8,6 +8,7 @@ export type ShellContextValue = {
 	workspaceStartupState: "loading" | "ready" | "error";
 	openRemoteProjectSettings: (hostId: string, projectId: string) => void;
 	remoteHosts?: RemoteHost[];
+	openWorkflowExamples?: (hostId: string, projectId: string) => void;
 	retryRemoteHosts?: () => void;
 };
 

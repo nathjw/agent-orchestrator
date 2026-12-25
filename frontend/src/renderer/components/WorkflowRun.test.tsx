@@ -2033,3 +2033,46 @@ it.skipIf(!inspections)("fences archived and replaced sources in engine inspecti
 	await waitFor(() => expect(choose).not.toBeInTheDocument());
 	expect(host.POST).not.toHaveBeenCalled();
 });
+
+it.skipIf(!inspections)("engine inspections · displays the actual source limits and keeps untrusted references inert", async () => {
+	const run = inspection("open-empty");
+	const { user, update } = reader(run);
+	expect(await screen.findByText(run.exit!.summary)).toBeVisible();
+	const completed = await screen.findByLabelText("Completed readers");
+	expect(within(completed).getAllByRole("button")).toHaveLength(3);
+	await user.click(within(completed).getAllByRole("button")[0]);
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("could not reach the platform documentation");
+	const step = run.steps.find(s => s.name === "technical-researcher")!;
+	const finding = { statement: "<img src=x onerror=alert(1)>", title: "Untrusted", reference: "javascript:alert(1)", locator: "§3", stance: "challenges", kind: "web" };
+	await update({ ...run, steps: run.steps.map(s => s === step ? { ...s, detail: JSON.stringify({ findings: [finding, { ...finding, reference: "https://example.org/paper" }], gaps: [] }) } : s) });
+	await user.click(within(screen.getByLabelText("Completed readers")).getByRole("button", { name: /Feasibility/ }));
+	const panel = screen.getByLabelText("Step details");
+	expect(panel).toHaveTextContent(finding.statement);
+	expect(panel).toHaveTextContent(finding.reference);
+	expect(panel.querySelector("img")).toBeNull();
+	expect(within(panel).getAllByRole("link")).toHaveLength(1);
+	expect(within(panel).getByRole("link")).toHaveAttribute("href", "https://example.org/paper");
+	expect(projectRun(inspection("open-presented")).headline.reason).toContain("Planning results");
+});
+
+it.skipIf(!inspections)("engine inspections · recovers the question with a published question-first version only", async () => {
+	const run = inspection("no-files");
+	const choices = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
+	const open = choices.definitions[1];
+	const draftQuestion = "What about foldables?";
+	host.GET.mockReset().mockImplementation(async path => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
+		if (path.endsWith("/workflows")) return { data: { ...choices, archived: [
+			{ ...open, ref: "other@8", family: { ...open.family, archived: true } },
+		] } };
+		return { data: { ...run, draftQuestion } };
+	});
+	render(<QueryClientProvider client={new QueryClient()}><WorkflowRun summaryOnly hostId="h" id="lead" projectId="project" /></QueryClientProvider>);
+	const action = await screen.findByRole("button", { name: /Use Device study/ });
+	expect(screen.queryByRole("button", { name: /Use Open research/ })).toBeNull();
+	await userEvent.setup().click(action);
+	await waitFor(() => expect(useUiStore.getState().newTaskRequest?.recovery?.ref).toBe(open.ref));
+	const draft = useUiStore.getState().newTaskRequest!.recovery!;
+	const key = newChatDraftScope(JSON.stringify(["h", "project", "recovery", draft.draftId]));
+	expect(readChatSessionDraft(key).composer.text).toBe(draftQuestion);
+});

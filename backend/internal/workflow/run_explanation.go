@@ -124,16 +124,39 @@ func HasQueueFiles(files []domain.WorkQueueAttachment) bool {
 	return slices.ContainsFunc(files, func(f domain.WorkQueueAttachment) bool { return f.Path != "" && f.Bytes > 0 })
 }
 
+// Match the structured evidence contract independently of local type and agent names.
+func sourceNotes(t *schema) bool {
+	if t == nil || !list(textType).same(t.fields["gaps"]) {
+		return false
+	}
+	items := t.fields["findings"]
+	if items == nil || items.elem == nil {
+		return false
+	}
+	for _, field := range []string{"statement", "stance", "kind", "title", "reference", "locator"} {
+		if v := items.elem.fields[field]; v == nil || v.kind != "Text" {
+			return false
+		}
+	}
+	return true
+}
+
 func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 	fn, prefix, port := p.fileGuard()
-	if s.Outcome == "" || s.Plan != p.hash || fn == nil {
+	if s.Outcome == "" || s.Plan != p.hash {
 		return nil
+	}
+	gated := fn != nil
+	first, field := 0, "findings"
+	if !gated {
+		fn, prefix = p.entry()
+		if fn == nil || s.Outcome != "insufficient" {
+			return nil
+		}
+	} else {
+		first, field = 1, "claims"
 	}
 	if p.Planning() && prefix != "$" && s.Context["assign"] != true {
-		return nil
-	}
-	files, ok := s.Frames[prefix][port].([]any)
-	if !ok {
 		return nil
 	}
 	evidence := func(i int, kind, summary string) *ExitEvidence {
@@ -143,34 +166,53 @@ func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 		}
 		return &ExitEvidence{Kind: kind, Workflow: p.snapshot.Root, Condition: path, End: path + "/then/0", Summary: summary}
 	}
-	if len(files) == 0 && len(s.Attempts) == 0 {
-		return evidence(0, "empty_files", "This workflow needed at least one source file. No agents started.")
+	if gated {
+		files, ok := s.Frames[prefix][port].([]any)
+		if !ok {
+			return nil
+		}
+		if len(files) == 0 {
+			if len(s.Attempts) != 0 {
+				return nil
+			}
+			return evidence(0, "empty_files", "This workflow needed at least one source file. No agents started.")
+		}
 	}
-	// Prove the whole data path: supplied files, completed readers, a join,
-	// flattened cited claims, then a guard before the briefing writer.
-	if len(files) == 0 || len(fn.steps) != 6 {
+	// Prove the actual join and flattened result before attributing the stop
+	// to a lack of evidence. An outcome alone cannot identify this branch.
+	if len(fn.steps) != first+5 {
 		return nil
 	}
-	for _, path := range []string{"/0", "/1", "/2"} {
-		if _, ok := s.Results[prefix+path]; !ok {
+	for i := 0; i < first+2; i++ {
+		if _, ok := s.Results[prefix+"/"+strconv.Itoa(i)]; !ok {
 			return nil
 		}
 	}
-	group, combine, guard, writer, end := fn.steps[1], fn.steps[2], fn.steps[3], fn.steps[4], fn.steps[5]
-	flat := combine.inputs["claims"]
+	steps := fn.steps[first:]
+	group, combine, guard, writer, end := steps[0], steps[1], steps[2], steps[3], steps[4]
+	flat := combine.inputs[field]
 	if group.kind != "parallel" || combine.kind != "transform" || flat == nil || flat.op != "flatten" ||
-		!reference(flat.args[0], group.id+"[]", "claims") || !emptyExit(guard, combine.id, "claims") ||
+		!reference(flat.args[0], group.id+"[]", field) || !emptyExit(guard, combine.id, field) ||
 		writer.kind != "agent" || !reference(writer.inputs["evidence"], combine.id) || end.kind != "end" || !reference(end.inputs["briefing"], writer.id) {
 		return nil
 	}
 	for _, reader := range group.body {
-		if reader.kind != "agent" || !reference(reader.inputs["sources"], "in", port) || reader.result.fields["claims"] == nil || reader.result.fields["claims"].elem == nil || reader.result.fields["claims"].elem.fields["source"].displayType() != "Artifact" {
+		if reader.kind != "agent" || reader.result.fields[field] == nil || reader.result.fields[field].elem == nil {
+			return nil
+		}
+		if !gated && !sourceNotes(reader.result) {
+			return nil
+		}
+		if gated && (!reference(reader.inputs["sources"], "in", port) || reader.result.fields[field].elem.fields["source"].displayType() != "Artifact") {
 			return nil
 		}
 	}
-	material, _ := s.Results[prefix+"/2"].(Record)
-	if claims, ok := material["claims"].([]any); !ok || len(claims) != 0 {
+	material, _ := s.Results[prefix+"/"+strconv.Itoa(first+1)].(Record)
+	if items, ok := material[field].([]any); !ok || len(items) != 0 {
 		return nil
+	}
+	if !gated {
+		return evidence(2, "empty_findings", "The researchers returned no supported findings. No briefing was written. Check their results for gaps and source access limits.")
 	}
 	return evidence(3, "empty_findings", "The readers found no evidence for an answer. No briefing was written.")
 }
