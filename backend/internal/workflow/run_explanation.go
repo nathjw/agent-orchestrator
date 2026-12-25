@@ -83,7 +83,8 @@ func (p Plan) entry() (*program, string) {
 func (p Plan) fileGuard() (*program, string, string) {
 	fn, prefix := p.entry()
 	ports := map[string]bool{"files": true}
-	for fn != nil && len(fn.handlers) == 0 && len(fn.steps) > 0 {
+	// Main steps run before watch handlers, including on a Planning copy.
+	for fn != nil && len(fn.steps) > 0 {
 		first := fn.steps[0]
 		for name := range ports {
 			if fn.inputs[name].displayType() == "Artifact[]" && emptyExit(first, "in", name) {
