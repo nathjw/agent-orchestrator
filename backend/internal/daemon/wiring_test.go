@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 type wiringReadinessProvider struct {
@@ -1265,5 +1266,18 @@ func TestWorkflowAgentEffortForChangedModel(t *testing.T) {
 	cfg.EffortOverride = true
 	if _, err := workflowAgentSettings(cfg, project, catalog); !errors.Is(err, ports.ErrUnsupportedEffort) {
 		t.Fatalf("expected unsupported explicit effort, got %v", err)
+	}
+}
+
+func TestWorkflowAgentNotReady(t *testing.T) {
+	provider := &wiringReadinessProvider{snapshot: domain.AgentReadinessSnapshot{EffectiveReadiness: domain.AgentReadinessNotReady}}
+	err := checkWorkflowAgentReadiness(t.Context(), provider, "codex")
+	if !errors.Is(err, flow.ErrReviewerUnavailable) || provider.purpose != domain.AgentReadinessPurposeLaunch || provider.agentID != "codex" {
+		t.Fatalf("missing workflow availability refusal: %v", err)
+	}
+	provider.err = errors.New("lookup interrupted")
+	err = checkWorkflowAgentReadiness(t.Context(), provider, "codex")
+	if !errors.Is(err, provider.err) || errors.Is(err, flow.ErrReviewerUnavailable) {
+		t.Fatalf("transient lookup classified as unavailable: %v", err)
 	}
 }

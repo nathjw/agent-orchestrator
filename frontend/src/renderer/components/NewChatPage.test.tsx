@@ -737,6 +737,7 @@ describe("NewChatPage", () => {
 
 	it.each([
 		{ status: 422, code: "validation_error", message: "The brief is too long." },
+		{ status: 409, code: "WORKFLOW_AGENT_UNAVAILABLE", message: "Impact analyst is unavailable." },
 	])("keeps a $status $code refusal final, with its own message", async ({ status, code, message }) => {
 		h.launch.mockRejectedValue(createError(message, status, code));
 		renderPage();
@@ -745,6 +746,7 @@ describe("NewChatPage", () => {
 			outcome = await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch((error: unknown) => error);
 		});
 		expect(outcome).toMatchObject({ message, code: "TASK_CREATE_FAILED" });
+		expect(JSON.parse(localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local).toBeUndefined();
 	});
 
 	it("becomes a fresh new chat when it moved to another project during the hand-off", async () => {

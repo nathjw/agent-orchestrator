@@ -827,7 +827,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
 			let message = err instanceof Error ? err.message : "Unable to start task";
 			if (err instanceof TaskCreateError) {
-				if (err.code === "WORKFLOW_PANEL_CHANGED" || err.code === "INVALID_WORKFLOW_PANEL") {
+				if (err.code === "WORKFLOW_PANEL_CHANGED" || err.code === "INVALID_WORKFLOW_PANEL" || err.code === "WORKFLOW_AGENT_UNAVAILABLE") {
      void queryClient.invalidateQueries({queryKey:["workflow-preview",hostId,projectId]});
     } else if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
 					// Only a definitive refusal may replace the route snapshot. An

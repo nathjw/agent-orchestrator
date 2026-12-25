@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
@@ -272,6 +273,24 @@ func TestWorkflowNativeAnalystReadiness(t *testing.T) {
 		preview, err = h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", d, review)
 		must(t, err)
 		require.Equal(t, []flow.IssueOwner{{Index: 0, Workflow: d.Ref, Agent: "general", Reason: "account"}}, preview.IssueOwners)
+
+		h.Store.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+			return flow.TaskAgentSettings{}, flow.ErrReviewerUnavailable
+		})
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: d.Ref, Harness: "codex", Assign: true})
+		var unavailable flow.AgentUnavailable
+		require.ErrorAs(t, err, &unavailable)
+		require.Equal(t, "general", unavailable.Agent)
+		must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
+		queue := workqueue.New(workqueue.Deps{Store: h.Store, Now: func() time.Time { return h.now }})
+		_, err = queue.Create(h.ctx, "project", workqueue.ItemInput{
+			Title: "Build", Prompt: "Implement", LaneID: "lane", ClientRequestID: "unavailable", Draft: new(bool),
+			Settings: &domain.WorkQueueSettings{WorkflowRef: d.Ref, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}},
+		})
+		var refusal *apierr.Error
+		require.ErrorAs(t, err, &refusal)
+		require.Equal(t, "INVALID_WORK_QUEUE", refusal.Code)
+		require.Contains(t, refusal.Message, unavailable.Error())
 		return
 	}
 	t.Fatal("missing Design first example")

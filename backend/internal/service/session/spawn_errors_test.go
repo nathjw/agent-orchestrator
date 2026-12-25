@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func killedProcessError(t *testing.T) error {
@@ -60,5 +61,13 @@ func TestCancelledSpawnReturnsCancellationCode(t *testing.T) {
 	var apiError *apierr.Error
 	if !errors.As(err, &apiError) || apiError.Code != "SPAWN_CANCELLED" {
 		t.Fatalf("error = %v, want SPAWN_CANCELLED", err)
+	}
+}
+
+func TestWorkflowUnavailableBeforeSpawn(t *testing.T) {
+	cause := flow.AgentUnavailable{Workflow: "team.build@1", Agent: "analyst", Cause: flow.ErrReviewerUnavailable}
+	var refusal *apierr.Error
+	if !errors.As(toSpawnAPIError(fmt.Errorf("spawn: %w", cause)), &refusal) || refusal.Kind != apierr.KindConflict || refusal.Code != "WORKFLOW_AGENT_UNAVAILABLE" {
+		t.Fatalf("expected a definitive workflow refusal, got %v", refusal)
 	}
 }
