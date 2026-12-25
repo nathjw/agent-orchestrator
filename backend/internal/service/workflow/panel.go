@@ -208,7 +208,7 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 				}
 				pass = reservation{core.WorkflowPrefix + key, pr}
 			case e.Session == "fresh":
-				if rows[e.Name] != nil || !slices.Contains(a.Plan.PanelRoles(), e.Name) {
+				if rows[e.Name] != nil || !a.Plan.PanelMember(e) {
 					return ErrStale
 				}
 				if !reflect.DeepEqual(e.Inputs["pr"], c.Effect.Inputs["pr"]) {
@@ -250,7 +250,7 @@ func (a *Implementation) verifyAgentVote(ctx context.Context, q *gen.Queries, c 
 	if !ok || key != cmd.AgentRequest {
 		return ErrStale
 	}
-	result := submission(c.Run, e, a.Plan.Role(e.Name), cmd.ResultJson)
+	result := submission(c.Run, e, a.Plan.EffectRole(e), cmd.ResultJson)
 	if result.Failure != "" || !reflect.DeepEqual(result.Value, v) {
 		return ErrStale
 	}
@@ -407,7 +407,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 		if run.Status != domain.ReviewRunRunning && !(c.Reconcile && run.Status == domain.ReviewRunFailed) {
 			return rejectPanelInput(c, ErrStale)
 		}
-		if !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil {
+		if !a.Plan.PanelMember(e) || !slices.Contains(p.Roles, e.Name) || rows[e.Name] != nil {
 			return rejectPanelInput(c, ErrStale)
 		}
 		if c.Reconcile {

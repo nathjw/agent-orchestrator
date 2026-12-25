@@ -339,7 +339,7 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 		return err
 	}
 	for _, agent := range p.Readers() {
-		if err := s.CheckPinnedAgent(ctx, i.ProjectID, p.Role(agent.Role)); err != nil {
+		if err := s.CheckPinnedAgent(ctx, i.ProjectID, p.Role(agent.Key())); err != nil {
 			return fmt.Errorf("%s: %w", agent.Role, err)
 		}
 	}

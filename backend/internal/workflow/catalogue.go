@@ -17,6 +17,16 @@ import (
 //go:embed planning.yaml testdata/design.yaml testdata/specification.yaml testdata/panel.yaml testdata/research.yaml testdata/replacement.yaml
 var examples embed.FS
 
+type Reader struct {
+	Account      string `json:"account,omitempty"`
+	Workflow     string `json:"workflow,omitempty"`
+	Template     string `json:"template,omitempty"`
+	Role         string `json:"role"`
+	Harness      string `json:"harness"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort"`
+	Instructions string `json:"instructions"`
+}
 type Preset struct {
 	Role         string `json:"role"`
 	Harness      string `json:"harness"`
@@ -25,6 +35,7 @@ type Preset struct {
 	Instructions string `json:"instructions"`
 }
 type Definition struct {
+	templates      TemplateCatalogue
 	Family         *Family  `json:"family,omitempty"`
 	InitialDetails *Details `json:"initialDetails,omitempty"`
 	Ref            string   `json:"ref"`
@@ -36,12 +47,16 @@ type Definition struct {
 	Presets        []Preset `json:"presets,omitempty"`
 }
 type ReaderContract struct {
-	Role    string            `json:"role"`
-	Inputs  map[string]string `json:"inputs"`
-	Returns string            `json:"returns"`
-	Output  string            `json:"output"`
+	Workflow string            `json:"workflow,omitempty"`
+	Template string            `json:"template,omitempty"`
+	Role     string            `json:"role"`
+	Inputs   map[string]string `json:"inputs"`
+	Returns  string            `json:"returns"`
+	Output   string            `json:"output"`
 }
 type Preview struct {
+	PanelWorkflow     string                    `json:"panelWorkflow,omitempty"`
+	Assignments       []Assignment              `json:"assignments,omitempty"`
 	Panel             *PanelSetup               `json:"panel,omitempty"`
 	UsesLead          bool                      `json:"usesLead,omitempty"`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
@@ -55,7 +70,7 @@ type Preview struct {
 	Calls           []string         `json:"calls,omitempty"`
 	Actions         []string         `json:"actions,omitempty"`
 	Bindings        []string         `json:"bindings,omitempty"`
-	Readers         []Preset         `json:"readers,omitempty"`
+	Readers         []Reader         `json:"readers,omitempty"`
 	Changes         []string         `json:"changes,omitempty"`
 	MaxTurns        int              `json:"maxTurns"`
 	Width           int              `json:"width"`
@@ -100,7 +115,7 @@ func Presets() []Preset {
 	for _, name := range keys(r.Roles) {
 		v := r.Roles[name]
 		if v.Session == "fresh" {
-			out = append(out, Preset{name, v.Harness, v.Model, v.Effort, v.Instructions})
+			out = append(out, Preset{Role: name, Harness: v.Harness, Model: v.Model, Effort: v.Effort, Instructions: v.Instructions})
 		}
 	}
 	return out
@@ -110,7 +125,8 @@ func (p Plan) Planning() bool {
 	return p.root != nil && p.root.signals["planAccepted"] != nil && p.root.signals["planAccepted"].kind == "Acceptance"
 }
 func (p Plan) describe() Preview {
-	v := Preview{PanelRoles: p.PanelRoles(), Digest: p.hash, Calls: keys(p.snapshot.Sources)}
+	v := Preview{PanelWorkflow: p.panelOwner, PanelRoles: p.PanelRoles(), Digest: p.hash, Calls: keys(p.snapshot.Sources)}
+	var paths map[*node]string
 	seen := map[string]bool{}
 	var walk func([]*node, int, bool)
 	var visit func(*program, int, bool)
@@ -132,11 +148,19 @@ func (p Plan) describe() Preview {
 				if !reactive {
 					v.MaxTurns += n
 				}
-				role := p.Role(x.name)
+				key := AgentKey(x.workflow, x.name)
+				role := p.Role(key)
+				if x.workflow != "" {
+					if paths == nil {
+						paths = map[*node]string{}
+						p.topology(paths)
+					}
+					v.Assignments = append(v.Assignments, Assignment{Path: paths[x], Workflow: x.workflow, Agent: x.name, Template: role.Template, Step: x.id, Prompt: x.prompt, With: x.with, Returns: x.returns})
+				}
 				v.UsesLead = v.UsesLead || role.Session == "lead"
 				v.Bindings = append(v.Bindings, fmt.Sprintf("%s · %s · %s → %s", x.name, role.Session, strings.Join(keys(x.inputs), ", "), role.Result))
-				if role.Session == "fresh" && !seen[x.name] {
-					v.Readers = append(v.Readers, Preset{x.name, role.Harness, role.Model, role.Effort, role.Instructions})
+				if role.Session == "fresh" && !seen[key] {
+					v.Readers = append(v.Readers, Reader{Workflow: x.workflow, Template: role.Template, Role: x.name, Harness: role.Harness, Model: role.Model, Effort: role.Effort, Instructions: role.Instructions})
 					ports := map[string]string{}
 					for k, t := range role.Inputs {
 						if name, ok := t.(string); ok {
@@ -145,8 +169,8 @@ func (p Plan) describe() Preview {
 							ports[k] = canonical(t)
 						}
 					}
-					v.ReaderContracts = append(v.ReaderContracts, ReaderContract{Role: x.name, Inputs: ports, Returns: role.Result, Output: role.OutputContract()})
-					seen[x.name] = true
+					v.ReaderContracts = append(v.ReaderContracts, ReaderContract{Workflow: x.workflow, Template: role.Template, Role: x.name, Inputs: ports, Returns: role.Result, Output: role.OutputContract()})
+					seen[key] = true
 				}
 			case "action":
 				v.Actions = append(v.Actions, x.name)
@@ -158,7 +182,7 @@ func (p Plan) describe() Preview {
 	visit(p.root, 1, false)
 	return v
 }
-func (p Plan) Readers() []Preset { return p.describe().Readers }
+func (p Plan) Readers() []Reader { return p.describe().Readers }
 func (p Plan) binding() string {
 	if _, err := Start(p, "preview", Record{"prompt": "brief", "files": []any{}}, Record{"assign": true}, 0); err != nil {
 		return ""
@@ -193,6 +217,12 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 	r := projectRegistry()
 	lead.Bindings = map[string]string{"brief": "in.prompt", "files": "in.files"}
 	r.BindLead(lead)
+	r.Templates = map[string]string{}
+	for ref, t := range PublishedTemplates(catalogue) {
+		if t.Published {
+			r.Templates[ref] = t.Source
+		}
+	}
 	sources := map[string]string{}
 	docs := map[string]Definition{}
 	for _, d := range catalogue {
@@ -200,6 +230,9 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 			docs[d.Ref] = d
 			sources[d.Ref] = d.Source
 		}
+	}
+	if err := checkTemplateLinks(def, catalogue); err != nil {
+		return Plan{}, err
 	}
 	sources[def.Ref] = def.Source
 	docs[def.Ref] = def
@@ -222,7 +255,7 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				if n.child != nil {
 					visit(n.name, n.child)
 				}
-				if n.session == "fresh" {
+				if n.session == "fresh" && n.workflow == "" {
 					declarations[id][n.name] = true
 				}
 				walk(n.body)
@@ -254,7 +287,7 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 			}
 			p, ok := overrides[name]
 			if !ok {
-				p = Preset{name, v.Harness, v.Model, v.Effort, v.Instructions}
+				p = Preset{Role: name, Harness: v.Harness, Model: v.Model, Effort: v.Effort, Instructions: v.Instructions}
 			}
 			role := r.Roles[p.Role]
 			if role.Session != "fresh" || !domain.AgentHarness(p.Harness).IsKnown() || strings.TrimSpace(p.Model) == "" || strings.TrimSpace(p.Effort) == "" || strings.TrimSpace(p.Instructions) == "" || len(p.Instructions) > 8192 {
@@ -279,6 +312,9 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				wrapper.Fields["id"] = def.Ref
 				child := "ao.output@1"
 				inner, _ := Import(def.Source)
+				if inner.Fields["agents"] != nil {
+					r.OutputOwner = def.Ref
+				}
 				inner.Fields["id"] = child
 				sources[child] = inner.Canonical()
 				var port string
@@ -414,6 +450,9 @@ func (p Plan) WithAgents(agents map[string]TaskAgentSettings, publisher domain.W
 	r.Roles = maps.Clone(r.Roles)
 	for name, id := range agents {
 		role := r.Roles[name]
+		if role.Session != "fresh" {
+			return Plan{}, fmt.Errorf("unknown workflow agent binding")
+		}
 		role.Agent = &id
 		r.Roles[name] = role
 	}

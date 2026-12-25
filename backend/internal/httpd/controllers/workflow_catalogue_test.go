@@ -689,3 +689,71 @@ func TestWorkflowAgentBoundary(t *testing.T) {
 	}
 	require.NotContains(t, call(agent, "GET", project, id, "", 200), "team.panel@1")
 }
+
+func TestWorkflowTemplateLibraryControl(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := sqlitetest.MustOpenAt(t, dir)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: dir, RegisteredAt: time.Now()}))
+	router := chi.NewRouter()
+	(&controllers.SessionsController{Workflows: &svc.Coordinator{Store: db}}).Register(router)
+	request := func(ctx context.Context, in flow.TemplateRequest, status int) flow.TemplateResponse {
+		t.Helper()
+		data, e := json.Marshal(in)
+		require.NoError(t, e)
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequestWithContext(ctx, http.MethodPost, "/projects/demo/workflows/templates", bytes.NewReader(data)))
+		require.Equal(t, status, rr.Code, rr.Body.String())
+		var out flow.TemplateResponse
+		if status == 200 {
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &out))
+		}
+		return out
+	}
+	const ref = "team.report@1"
+	const source = `{apiVersion: ao/v1, id: team.report@1, instructions: Summarize, harness: codex, model: default, effort: default, inputs: {}, returns: Text}`
+	publish := flow.TemplateRequest{Operation: "publish", Ref: ref, Source: source}
+	request(caller.WithAgentScope(ctx, "agent", "demo"), publish, 403)
+	request(ctx, flow.TemplateRequest{Operation: "draft", Ref: "ao.report@1", Source: source}, 409)
+	published := request(ctx, publish, 200).Template
+	_, err := db.EditWorkflow(ctx, "demo", "draft", "", flow.Definition{Ref: ref, Source: "id: " + ref})
+	require.Error(t, err)
+	duplicate := flow.TemplateRequest{Operation: "duplicate", Base: ref, Ref: "team.copy@1"}
+	copy := request(ctx, duplicate, 200).Template
+	require.False(t, copy.Published)
+	require.Contains(t, copy.Source, duplicate.Ref)
+	discard := flow.TemplateRequest{Operation: "discard", Ref: copy.Ref, Revision: copy.Revision, Generation: copy.Generation}
+	request(ctx, discard, 200)
+	newer := request(ctx, duplicate, 200).Template
+	require.Greater(t, newer.Revision, copy.Revision)
+	request(ctx, discard, 409)
+	archive := flow.TemplateRequest{Operation: "archive", Ref: ref, Revision: published.Revision, Generation: published.Generation}
+	archived := request(ctx, archive, 200).Template
+	request(ctx, archive, 409)
+	request(ctx, flow.TemplateRequest{Operation: "restore", Ref: ref, Revision: archived.Revision, Generation: archived.Generation}, 200)
+	const use = `apiVersion: ao/v1
+id: team.work@1
+agents:
+  analyst: {template: team.report@1}
+inputs: {}
+outputs: {text: Text}
+steps:
+  - {id: first, agent: analyst, prompt: One, session: fresh, with: {}, returns: Text}
+  - {id: second, agent: analyst, prompt: Two, session: fresh, with: {}, returns: Text}
+  - end: {text: $second}`
+	saved, e := db.EditWorkflow(ctx, "demo", "draft", "", flow.Definition{Ref: "team.work@1", Source: use})
+	require.NoError(t, e)
+	require.Contains(t, saved.Definition.Document, ref)
+	preview, e := db.EditWorkflow(ctx, "demo", "preview", "", saved.Definition)
+	require.NoError(t, e)
+	require.Len(t, preview.Readers, 1)
+	require.Len(t, preview.Assignments, 2)
+	require.NotEqual(t, preview.Assignments[0].Path, preview.Assignments[1].Path)
+	_, e = db.EditWorkflow(ctx, "demo", "draft", "", flow.Definition{Ref: "team.broken@1", Source: "steps: ["})
+	require.NoError(t, e)
+	uses := request(ctx, flow.TemplateRequest{Operation: "uses", Ref: ref}, 200)
+	require.Len(t, uses.Uses, 2)
+	require.Equal(t, []string{"team.broken@1"}, uses.Uncertain)
+	require.Equal(t, "second", uses.Uses[1].Step)
+	require.False(t, uses.Uses[1].Published)
+}

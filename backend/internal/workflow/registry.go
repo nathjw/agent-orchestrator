@@ -10,6 +10,8 @@ import (
 // Registry is trusted host configuration. Only granted capabilities should be
 // supplied. Versions bind the semantics of admission, cancellation and recovery.
 type Registry struct {
+	OutputOwner string            `json:",omitempty"`
+	Templates   map[string]string `json:",omitempty"`
 	// Preserve the digest of pre-binding snapshots, without treating a
 	// configured login as approval of a provider account.
 	LegacyPrimary                                string                   `json:"Primary,omitempty"`
@@ -38,6 +40,8 @@ type Action struct {
 	Final                                                                 bool
 }
 type Role struct {
+	Template                                      string `json:",omitempty"`
+	ports                                         scope
 	Owner                                         string `json:",omitempty"`
 	output                                        *schema
 	review, reviewPR                              bool

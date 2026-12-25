@@ -212,8 +212,8 @@ func VerifyPanel(reports []any, aggregate Record) error {
 
 // MatchesReader binds a saved reviewer to its pinned task agent.
 func (p Plan) MatchesReader(name string, member domain.TaskReviewer) bool {
-	role := p.snapshot.Registry.Roles[name]
-	if role.Version != 1 || role.Session != "fresh" || role.Result != "ReviewResult" || role.Harness != string(member.Harness) {
+	role := p.PanelRole(name)
+	if role.Version != 1 || role.Session != "fresh" || !role.review || role.Harness != string(member.Harness) {
 		return false
 	}
 	model, effort := member.AgentConfig.Model, member.AgentConfig.Effort
@@ -293,8 +293,8 @@ func (r Registry) panelReviewers(steps []*node, expected *schema) ([]string, boo
 			return nil, false, fmt.Errorf("only pure aggregation is allowed after the mandatory review group")
 		}
 		for _, branch := range step.body {
-			role := r.Roles[branch.name]
-			if branch.kind != "agent" || branch.session != "fresh" || role.Result != "ReviewResult" || !expected.same(branch.result) || slices.Contains(readers, branch.name) {
+			role := r.Roles[AgentKey(branch.workflow, branch.name)]
+			if branch.kind != "agent" || branch.session != "fresh" || !role.review || !expected.same(branch.result) || slices.Contains(readers, branch.name) {
 				return nil, false, fmt.Errorf("each panel branch needs a distinct fresh reviewer returning the validated ReviewResult")
 			}
 			readers = append(readers, branch.name)
@@ -330,6 +330,12 @@ func (b block) checkPanel(path string, call *node, m Record) {
 		}
 	}
 	b.panel = readers
+	for _, step := range call.child.steps {
+		if step.kind == "parallel" {
+			b.panelOwner = step.body[0].workflow
+			break
+		}
+	}
 }
 
 // A pinned caller may rename or forward inputs. Use the default port
@@ -373,7 +379,7 @@ func (p Plan) CheckReviewers(members []domain.TaskReviewer) error {
 		}
 		name := p.panel[i]
 		if !p.MatchesReader(name, m) || slices.Contains(p.panel[:i], name) {
-			r := p.Role(name)
+			r := p.PanelRole(name)
 			return fmt.Errorf("reviewers[%d]: %s requires %s · %s · %s", i, name, r.Harness, r.Model, r.Effort)
 		}
 		i++

@@ -18,6 +18,8 @@ import (
 )
 
 type StepView struct {
+	Workflow       string        `json:"workflow,omitempty"`
+	Template       string        `json:"template,omitempty"`
 	Receipt        string        `json:"receipt,omitempty" enum:"accepted,failed,unknown,checking,unapplied"`
 	ReceiptID      string        `json:"receiptId,omitempty"`
 	EffectKey      string        `json:"effectKey,omitempty"`
@@ -309,7 +311,8 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status,
 			}
 			if e.Session == "fresh" {
-				r := graph.Role(e.Name)
+				r := graph.EffectRole(e)
+				step.Workflow, step.Template = e.Workflow, r.Template
 				if r.Agent != nil {
 					step.AgentSettings = agentLabel(r.Harness, r.Agent.Model, r.Agent.Effort, r.Agent.AccountID)
 				}

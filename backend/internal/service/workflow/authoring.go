@@ -27,6 +27,7 @@ type AuthorSource struct {
 }
 
 type AuthorCatalogue struct {
+	Templates   []flow.Template    `json:"templates,omitempty"`
 	Definitions []AuthorDefinition `json:"definitions"`
 	Presets     []flow.Preset      `json:"presets"`
 }
@@ -79,11 +80,26 @@ func (c *Coordinator) AgentCatalogue(ctx context.Context, project domain.Project
 	if ref != "" {
 		return nil, errors.New("unknown workflow ref")
 	}
+	out.Templates = flow.TemplateSummaries(flow.PublishedTemplates(docs), false)
 	out.Presets = flow.Presets()
 	return out, nil
 }
 
+func (c *Coordinator) AgentTemplate(ctx context.Context, project domain.ProjectID, ref string) (flow.Template, error) {
+	docs, err := c.Store.AgentWorkflowDefinitions(ctx, project)
+	if err != nil {
+		return flow.Template{}, err
+	}
+	t := flow.PublishedTemplates(docs)[ref]
+	if !t.Published || t.Archived {
+		return flow.Template{}, flow.TemplateError(ref)
+	}
+	return t, nil
+}
+
 type StructuralPreview struct {
+	Assignments     []flow.Assignment     `json:"assignments,omitempty"`
+	PanelWorkflow   string                `json:"panelWorkflow,omitempty"`
 	Definition      AuthorDefinition      `json:"definition"`
 	LaunchChecks    string                `json:"launchChecks"`
 	Inputs          flow.Record           `json:"inputs"`
@@ -91,7 +107,7 @@ type StructuralPreview struct {
 	TaskType        string                `json:"taskType"`
 	Calls           []string              `json:"calls"`
 	Actions         []string              `json:"actions"`
-	Readers         []flow.Preset         `json:"readers"`
+	Readers         []flow.Reader         `json:"readers"`
 	ReaderContracts []flow.ReaderContract `json:"readerContracts"`
 	Bindings        []string              `json:"bindings"`
 	PanelRoles      []string              `json:"panelRoles"`
@@ -180,7 +196,7 @@ func (c *Coordinator) AgentAuthor(ctx context.Context, project domain.ProjectID,
 		Definition:   description,
 		LaunchChecks: "Structural checks only. At launch a person must check agent availability, review settings and any publisher consent.",
 		Inputs:       inputs, Outputs: outputs, TaskType: v.Definition.TaskType,
-		Calls: v.Calls, Actions: v.Actions, Readers: v.Readers, ReaderContracts: v.ReaderContracts, Bindings: v.Bindings, PanelRoles: v.PanelRoles,
+		Assignments: v.Assignments, PanelWorkflow: v.PanelWorkflow, Calls: v.Calls, Actions: v.Actions, Readers: v.Readers, ReaderContracts: v.ReaderContracts, Bindings: v.Bindings, PanelRoles: v.PanelRoles,
 		Changes: v.Changes, Delivery: v.Delivery, Issues: v.Issues, MaxTurns: v.MaxTurns, Width: v.Width, Reactive: v.Reactive, UsesLead: v.UsesLead,
 	}, nil
 }

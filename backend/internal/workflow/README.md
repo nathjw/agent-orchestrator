@@ -1,18 +1,63 @@
 # Workflow simulation
 
 The pure interpreter runs in memory. See the [SQLite recovery harness](../service/workflow/README.md) for durable simulation. Live tasks still use the existing
-selectors. The embedded `Implementation` source and the four documents under
+selectors. The embedded `Implementation` source and the examples under
 `testdata` use the same compiler. `catalogue` in `simulation_test.go` replaces
 the review handler with `replacement.yaml` and makes the plan required in a
 copy. The fragment alone is not a workflow.
+
+## Workflow agents and templates
+
+[Impact analyst v2](testdata/guide-1.yaml) is a standalone document.
+[Check change](testdata/guide-2.yaml) links it and defines a second agent
+inline. The saved workflow keeps the exact link and the assignment separately.
+
+```yaml
+agents:
+  impact: {template: team.impact@2}
+```
+
+In the preview, join `readers`, `readerContracts` and `assignments` by workflow
+revision and local name (`role` on readers, `agent` on assignments). The path
+distinguishes call sites. For example, the first assignment is shown below.
+
+| Workflow | Path | Step | Agent | Template | Assignment | Returns |
+| --- | --- | --- | --- | --- | --- | --- |
+| team.check-change@1 | $/0 | assess | impact | team.impact@2 | Check the upload boundary first. | Artifact |
+
+The operator endpoint is `POST /api/v1/projects/{projectId}/workflows/templates`.
+Use the generated `WorkflowTemplateRequest` and `WorkflowTemplateResponse`.
+`list` omits archived families by default. `get` and `uses` take an exact ref.
+`validate` checks the document and `preview` also probes effective settings.
+`independent` takes a template ref and workflow source and returns the inline
+definition, its types and predicates, and names to add, reuse or resolve.
+`extract` takes workflow source, agent and a new template ref. It saves a
+self-contained draft. `duplicate` takes a published base and a new ref.
+Neither changes a workflow. Use the returned revision for draft and publish
+writes, and both generation and revision for lifecycle actions.
+
+The SQLite catalogue uses a private `template:` prefix outside the public ID
+grammar. This keeps revision checks, change notifications, archive state and
+draft floors in the existing transaction. Included templates come from
+`IncludedTemplates`. The project broker exposes active published summaries
+and `ao workflows template --project demo --ref team.impact@2` to authorised
+authors. It cannot manage the library.
+
+Graph sources retain the step prompt and bindings. Registry.Templates holds
+canonical pinned documents and Registry.Roles holds resolved definitions
+and approved settings. Use `EffectRole` for a delivery and `PanelRole` for
+a roster slot. Only the review handler's actual panel invocation can vote.
+Inspection takes owner, template and settings from that graph. Recovery never
+queries the project library. Keep [the earlier queued graph](testdata/pre-agents.json)
+and its independent approved digest test when replacing the shipped examples.
 
 ## Replay contract for persistence and recovery
 
 1. Use `Compile(root, catalogue, registry)`. Supply pinned IDs and immutable
    YAML sources. `Import` returns a document with canonical JSON and field
-   diagnostics. Save `Plan.Snapshot()` and `Plan.Digest()`. To rebuild, decode
-   the snapshot into `Snapshot`, check `Version == ReducerVersion`, compile
-   its root, sources and registry, and verify the digest. Refuse drift.
+   diagnostics. Save `Plan.Snapshot()` and `Plan.Digest()`. Rebuild with
+   `Recompile(graph, approvedDigest)`. It verifies both the stored envelope and
+   the compiled plan, retaining unused registry entries in older approvals.
 2. Call `Start(plan, run, inputs, context, timeout)` once. Allocate a unique
    run namespace per root epoch and cycle. Context contains the daemon's
    `assign` flag. Values are immutable

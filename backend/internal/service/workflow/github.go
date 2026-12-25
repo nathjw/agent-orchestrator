@@ -220,7 +220,7 @@ func (c *Coordinator) recheckPanelDelivery(ctx context.Context, root domain.Sess
 	if err != nil {
 		return err
 	}
-	if !ok || c.Store.CheckWorkflowAgents(ctx, p, true) != nil {
+	if !ok || !p.PanelMember(e) || c.Store.CheckWorkflowAgents(ctx, p, true) != nil {
 		return errRevoked
 	}
 	if err := c.Store.CheckPanel(ctx, rec.ProjectID, p, roster.Reviewers); err != nil {
