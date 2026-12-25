@@ -556,7 +556,7 @@ class PublishingTests(unittest.TestCase):
 
     def test_parallel_upload_propagates_failure_and_skips_existing_assets(self):
         self.assets = self.assets[:1]
-        missing = {p for p in self.directory.iterdir() if p.name != self.assets[0]["name"]}
+        missing = {p for p in self.directory.resolve().iterdir() if p.name != self.assets[0]["name"]}
         ready = Barrier(len(missing), timeout=10)
         failed = min(missing)
 
