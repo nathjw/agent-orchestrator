@@ -38,12 +38,16 @@ func TestAuthoringContracts(t *testing.T) {
 	}
 	designDef := Definition{Ref: design, Source: strings.Replace(src[design], implementation, custom, 1)}
 	_, contract, err = CatalogueEntry(designDef, docs)
-	if err != nil || !contract.Reactive || !contract.Lead ||
+	if err != nil || !contract.Reactive || !contract.Lead || contract.QueueIssue != "" || contract.MergeIssue != "" ||
 		!slices.Equal(contract.Signals, []string{"merged", "opened", "ready"}) ||
 		!slices.Equal(contract.Dependencies, []string{design, custom, panel, spec}) {
 		t.Fatal(err, contract)
 	}
 	designDef.Source = strings.Replace(designDef.Source, "[opened, ready, merged]", "[opened, ready]", 1)
+	_, contract, err = CatalogueEntry(designDef, docs)
+	if err != nil || contract.QueueIssue != "" || !strings.Contains(contract.MergeIssue, "signals.merged") {
+		t.Fatal(err, contract)
+	}
 	v, err := InspectDefinition(designDef, docs, "")
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +55,11 @@ func TestAuthoringContracts(t *testing.T) {
 	v.CheckDelivery(docs)
 	if len(v.Delivery) != 2 || strings.Contains(v.Delivery[0], "Unavailable") || !strings.Contains(v.Delivery[1], "missing or incompatible offer") {
 		t.Fatal(v.Delivery)
+	}
+	designDef.Source = strings.Replace(designDef.Source, "[opened, ready]", "[opened, merged]", 1)
+	_, contract, err = CatalogueEntry(designDef, docs)
+	if err != nil || !strings.Contains(contract.QueueIssue, "signals.ready") || contract.MergeIssue != "" {
+		t.Fatal(err, contract)
 	}
 }
 

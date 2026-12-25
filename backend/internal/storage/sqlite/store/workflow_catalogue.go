@@ -272,12 +272,8 @@ func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.De
 			if e != nil {
 				return e
 			}
-			name, description := f.Name, f.Description
-			if e = removeDraft(ctx, q, &f, rows, move.Ref, move.Revision); e != nil {
+			if e = removeDraft(ctx, q, &f, rows, *move, flow.FamilyID(d.Ref)); e != nil {
 				return e
-			}
-			if f.Family == flow.FamilyID(d.Ref) {
-				f.Name, f.Description = name, description
 			}
 			n, e := q.UpdateWorkflowFamily(ctx, gen.UpdateWorkflowFamilyParams{ProjectID: project, Family: f.Family, Generation: f.Generation, Name: f.Name, Description: f.Description, Archived: f.Archived, DraftFloor: f.DraftFloor})
 			if e != nil {

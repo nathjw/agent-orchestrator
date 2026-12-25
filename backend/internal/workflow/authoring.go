@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -12,6 +13,8 @@ func AuthoringLimits() (int, int) { return maxNodes, maxDepth }
 // CallContract describes the expanded, pinned program. These hints never
 // grant authority or replace compiling the caller in its actual scope.
 type CallContract struct {
+	QueueIssue   string   `json:"queueIssue,omitempty"`
+	MergeIssue   string   `json:"mergeIssue,omitempty"`
 	Expanded     int      `json:"expanded,omitempty"`
 	Depth        int      `json:"depth,omitempty"`
 	Dependencies []string `json:"dependencies,omitempty"`
@@ -26,7 +29,9 @@ type CallContract struct {
 
 func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract, error) {
 	var contract CallContract
+	var root *program
 	preview, err := InspectWithChecks(def, docs, "", func(p Plan) error {
+		root = p.root
 		contract.Expanded, contract.Depth = p.expanded, p.depth
 		contract.Signals = keys(p.root.emitted)
 		if p.root.outputs["report"] != nil {
@@ -47,6 +52,24 @@ func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract
 	contract.Lead = preview.UsesLead
 	contract.Reactive = preview.Reactive
 	contract.Dependencies = preview.Calls
+	// Reuse the compiler's expanded actions and typed root offers. Finite
+	// Planning tasks acquire their acceptance handler in the launch wrapper.
+	task := domain.TaskType(preview.Definition.TaskType)
+	if task == domain.TaskImplementation {
+		issue := func(merge bool) string {
+			var r Registry
+			r.requireQueueDelivery(task, merge)
+			if err := r.checkDelivery(root, func(name string) bool { return slices.Contains(preview.Actions, name) }); err != nil {
+				return err.Error()
+			}
+			return ""
+		}
+		contract.QueueIssue, contract.MergeIssue = issue(false), issue(true)
+	} else if task == domain.TaskPlanning {
+		if _, err := build(preview.Definition, docs, Role{Harness: "task", Model: "saved"}, true, false, task); err != nil {
+			contract.QueueIssue = err.Error()
+		}
+	}
 	return preview.Definition, contract, nil
 }
 

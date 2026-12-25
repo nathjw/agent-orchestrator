@@ -11044,7 +11044,9 @@ export interface components {
             depth?: number;
             expanded?: number;
             lead?: boolean;
+            mergeIssue?: string;
             panelIssue?: string;
+            queueIssue?: string;
             reactive?: boolean;
             reviewers?: string[];
             signals?: string[];
@@ -11075,6 +11077,8 @@ export interface components {
             version: string;
         };
         WorkflowDraftOrigin: {
+            /** Format: int64 */
+            generation: number;
             ref: string;
             /** Format: int64 */
             revision: number;

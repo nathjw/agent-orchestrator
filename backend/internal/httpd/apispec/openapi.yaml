@@ -31578,7 +31578,11 @@ components:
           type: integer
         lead:
           type: boolean
+        mergeIssue:
+          type: string
         panelIssue:
+          type: string
+        queueIssue:
           type: string
         reactive:
           type: boolean
@@ -31657,12 +31661,16 @@ components:
       type: object
     WorkflowDraftOrigin:
       properties:
+        generation:
+          format: int64
+          type: integer
         ref:
           type: string
         revision:
           format: int64
           type: integer
       required:
+      - generation
       - ref
       - revision
       type: object

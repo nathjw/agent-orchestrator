@@ -114,7 +114,7 @@ func (s *Store) ManageWorkflow(ctx context.Context, id domain.ProjectID, in flow
 			if published {
 				return errLibraryChanged
 			}
-			if e := removeDraft(ctx, q, &f, rows, in.Ref, in.Revision); e != nil {
+			if e := removeDraft(ctx, q, &f, rows, flow.DraftOrigin{Ref: in.Ref, Revision: in.Revision, Generation: in.Generation}, ""); e != nil {
 				return e
 			}
 		case "archive", "restore":
@@ -154,19 +154,24 @@ func (s *Store) ManageWorkflow(ctx context.Context, id domain.ProjectID, in flow
 	return usage, err
 }
 
-func removeDraft(ctx context.Context, q *gen.Queries, f *gen.WorkflowFamily, rows []gen.WorkflowCatalogueRow, ref string, revision int64) error {
-	project, family := f.ProjectID, f.Family
-	n, e := q.DeleteWorkflowDraft(ctx, gen.DeleteWorkflowDraftParams{ProjectID: project, Ref: ref, Revision: revision})
+func removeDraft(ctx context.Context, q *gen.Queries, f *gen.WorkflowFamily, rows []gen.WorkflowCatalogueRow, from flow.DraftOrigin, destinationFamily string) error {
+	// A move within the family keeps its details. Clearing the last row
+	// across families also needs the generation the operator actually saw.
+	clearDetails := destinationFamily != f.Family && !slices.ContainsFunc(rows, func(d gen.WorkflowCatalogueRow) bool {
+		return d.Ref != from.Ref && flow.FamilyID(d.Ref) == f.Family
+	})
+	if clearDetails && from.Generation != f.Generation {
+		return errLibraryChanged
+	}
+	n, e := q.DeleteWorkflowDraft(ctx, gen.DeleteWorkflowDraftParams{ProjectID: f.ProjectID, Ref: from.Ref, Revision: from.Revision})
 	if e != nil {
 		return e
 	}
 	if n != 1 {
 		return errLibraryChanged
 	}
-	f.DraftFloor = max(f.DraftFloor, revision)
-	if !slices.ContainsFunc(rows, func(d gen.WorkflowCatalogueRow) bool {
-		return d.Ref != ref && flow.FamilyID(d.Ref) == family
-	}) {
+	f.DraftFloor = max(f.DraftFloor, from.Revision)
+	if clearDetails {
 		f.Name, f.Description = "", ""
 	}
 

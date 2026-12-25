@@ -24,8 +24,9 @@ func (d Details) Validate() error {
 
 // DraftOrigin guards a move to a different exact ID.
 type DraftOrigin struct {
-	Ref      string `json:"ref"`
-	Revision int64  `json:"revision"`
+	Generation int64  `json:"generation"`
+	Ref        string `json:"ref"`
+	Revision   int64  `json:"revision"`
 }
 
 // Family describes mutable library state outside the immutable document.

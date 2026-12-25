@@ -36,7 +36,7 @@ func TestWorkflowVersionRaceAndMove(t *testing.T) {
 	winner := projectWorkflow(t, s, id, ref)
 	require.Equal(t, int64(1), winner.Revision)
 	moved := func(from flow.Definition, to string) error {
-		_, err := s.EditWorkflowDocument(ctx, id, "draft", "", flow.Definition{Ref: to, Source: strings.Replace(from.Source, from.Ref, to, 1)}, nil, &flow.DraftOrigin{Ref: from.Ref, Revision: from.Revision})
+		_, err := s.EditWorkflowDocument(ctx, id, "draft", "", flow.Definition{Ref: to, Source: strings.Replace(from.Source, from.Ref, to, 1)}, nil, &flow.DraftOrigin{Ref: from.Ref, Revision: from.Revision, Generation: from.Family.Generation})
 		return err
 	}
 	draft, err := s.EditWorkflow(ctx, id, "draft", "", winner)
@@ -56,6 +56,41 @@ func TestWorkflowVersionRaceAndMove(t *testing.T) {
 	require.Error(t, err)
 	_, err = s.EditWorkflow(ctx, id, "copy", domain.ImplementationWorkflow, flow.Definition{Ref: "team.edit@1000000000"})
 	require.Error(t, err)
+}
+
+func TestWorkflowVersionMovePreservesConcurrentDetails(t *testing.T) {
+	s, id := queueFixture(t)
+	ctx := t.Context()
+	draft, err := s.EditWorkflow(ctx, id, "draft", "", flow.Definition{Ref: "team.only@1", Source: "id: team.only@1\nsteps: []"})
+	require.NoError(t, err)
+	d := draft.Definition
+	from := flow.DraftOrigin{Ref: d.Ref, Revision: d.Revision, Generation: d.Family.Generation}
+	update := libraryRequest(d, "details")
+	update.Details = &flow.Details{Name: "Operator edit", Description: "Keep this description"}
+	_, err = s.ManageWorkflow(ctx, id, update)
+	require.NoError(t, err)
+	target := flow.Definition{Ref: "team.other@1", Source: "id: team.other@1\nsteps: []"}
+	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", target, nil, &from)
+	require.ErrorContains(t, err, "workflow changed")
+	current := projectWorkflow(t, s, id, d.Ref)
+	require.Equal(t, d.Revision, current.Revision)
+	require.Equal(t, d.Source, current.Source)
+	require.Equal(t, update.Details.Name, current.Family.Name)
+	require.Equal(t, update.Details.Description, current.Family.Description)
+	require.Greater(t, current.Family.Generation, from.Generation)
+	// Retrying under an independent ID must leave the conflicting source intact.
+	retry := flow.Definition{Ref: "team.independent@1", Source: "id: team.independent@1\nsteps: []",
+		InitialDetails: &flow.Details{Name: "Independent", Description: "My changes"}}
+	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", retry, nil, nil)
+	require.NoError(t, err)
+	copy := projectWorkflow(t, s, id, retry.Ref)
+	require.Equal(t, retry.InitialDetails.Name, copy.Family.Name)
+	require.Equal(t, retry.InitialDetails.Description, copy.Family.Description)
+	require.Equal(t, current, projectWorkflow(t, s, id, d.Ref))
+	// An explicit move after reloading the source can use the fresh generation.
+	from.Generation = current.Family.Generation
+	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", target, nil, &from)
+	require.NoError(t, err)
 }
 
 func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {

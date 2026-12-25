@@ -177,6 +177,16 @@ func (p Plan) binding() string {
 	return ""
 }
 
+func (r *Registry) requireQueueDelivery(task domain.TaskType, merge bool) {
+	if task == domain.TaskPlanning {
+		r.RequiredSignal, r.RequiredType = "planAccepted", "Acceptance"
+	} else if merge {
+		r.RequiredSignal, r.RequiredType, r.RequiredAction = "merged", "MergeProof", "ao.merge"
+	} else {
+		r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
+	}
+}
+
 // Only immutable callees participate. Bind presets at their declaring
 // document and reject incompatible settings for the same role.
 func build(def Definition, catalogue []Definition, lead Role, queued, merge bool, task domain.TaskType) (Plan, error) {
@@ -287,14 +297,9 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				}
 				sources[def.Ref] = wrapper.Canonical()
 			}
-			if queued {
-				r.RequiredSignal, r.RequiredType = "planAccepted", "Acceptance"
-			}
-		} else if queued {
-			r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
-			if merge {
-				r.RequiredSignal, r.RequiredType, r.RequiredAction = "merged", "MergeProof", "ao.merge"
-			}
+		}
+		if queued {
+			r.requireQueueDelivery(task, merge)
 		}
 	}
 	p, err := Compile(def.Ref, sources, r)
