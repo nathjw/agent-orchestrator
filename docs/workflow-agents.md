@@ -4,6 +4,16 @@ Choose **Workflows** from the host’s **…** menu, select the project and open
 
 For a large panel, select the parallel stage in **Focus**. Each card shows the agent and connected inputs. Choose a reviewer to edit the step prompt, then use **Previous** or **Next** in the inspector to compare neighbours. Use the up and down controls or the card menu to move a branch. Check the caller’s reviewer order after a move. Switching back to **Canvas** keeps that reviewer selected.
 
+## Try a workflow
+
+Choose **Try workflow** on a published version or in the editor. The host checks the current YAML, including unsaved edits, against exact published dependencies. **Simulation only** uses sample data in memory. Nothing starts, publishes or changes on GitHub. A successful example confers no approval or access.
+
+Select an example or choose **Supply each answer**. Open **Sample inputs** to change the prompt, mock filenames or other inputs. Enter filenames without paths. For an artifact inside a record, use the exact sample ID shown in the request. The result contract shows required fields and validators.
+
+**Step** and **Back** move through the example. Choose a row to inspect it without moving the current step. **Play** stops at the end or when a sample is missing. Changing a reply replays the prefix and replaces later answers with the selected example’s defaults. **Leave unanswered** shows what would wait. A merge request needs a separate sample confirmation.
+
+Close the simulation to resume editing. After a source change, try the current draft again. Replay is bounded to 64 engine turns and one sample per event type. The trace describes only that example.
+
 ## Agent templates
 
 Open **Workflows → Agent templates** on the host and check the project. Search by purpose, name or exact ID. **All versions** includes earlier publications. Open any version to see its instructions, settings, data contract and direct uses. Included versions are read-only. Choose **Duplicate to project** to start your own history or **New template** to start from scratch.

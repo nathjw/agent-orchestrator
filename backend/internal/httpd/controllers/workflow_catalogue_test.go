@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -770,4 +771,147 @@ steps:
 	require.Equal(t, []string{"team.broken@1"}, uses.Uncertain)
 	require.Equal(t, "second", uses.Uses[1].Step)
 	require.False(t, uses.Uses[1].Published)
+}
+
+type noSimulationAgent struct{ t *testing.T }
+
+func (a noSimulationAgent) SubmitWorkflowAgent(context.Context, coordination.Input) (domain.CoordinationWork, error) {
+	a.t.Fatal("simulation attempted to start an agent")
+	return domain.CoordinationWork{}, nil
+}
+
+// Live integrations are absent or fail on first use. A second, fixed SQLite
+// connection observes commits across every table, including the journal,
+// spend, task, queue, conversation and catalogue tables.
+func TestWorkflowSimulationIsolation(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := sqlitetest.MustOpenAt(t, dir)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: filepath.Join(dir, "absent"), RegisteredAt: time.Now()}))
+	router := chi.NewRouter()
+	db.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		t.Fatal("simulation attempted credential resolution")
+		return flow.TaskAgentSettings{}, nil
+	})
+	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) {
+		t.Fatal("simulation attempted publisher resolution")
+		return domain.WorkflowPublisher{}, nil
+	})
+	(&controllers.SessionsController{Workflows: &svc.Coordinator{Store: db, Agents: noSimulationAgent{t}, Human: func(context.Context, svc.Run) (string, error) {
+		t.Fatal("simulation attempted a real gate")
+		return "", nil
+	}, Reviewers: func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error) {
+		t.Fatal("simulation requested a live roster")
+		return domain.TaskReviewerSettings{}, nil
+	}}}).Register(router)
+	raw, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	require.NoError(t, err)
+	defer raw.Close()
+	conn, err := raw.Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	version := func() int64 {
+		var v int64
+		require.NoError(t, conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v))
+		return v
+	}
+	before := version()
+	db.SetWriteLockObserver(func(caller string, _ time.Duration) { t.Errorf("unexpected write lock: %s", caller) })
+	request := func(ctx context.Context, project string, body []byte, status int) flow.SimulationTrace {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequestWithContext(ctx, http.MethodPost, "/projects/"+project+"/workflows/simulate", bytes.NewReader(body)))
+		require.Equal(t, status, rr.Code, rr.Body.String())
+		require.Equal(t, before, version())
+		var trace flow.SimulationTrace
+		if status == 200 {
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &trace))
+		}
+		return trace
+	}
+	in := flow.SimulationRequest{Source: flow.Implementation, Published: domain.ImplementationWorkflow, Prompt: "example"}
+	encode := func() []byte { b, err := json.Marshal(in); require.NoError(t, err); return b }
+	request(caller.WithAgentScope(ctx, "worker", "demo"), "demo", encode(), 403)
+	request(ctx, "other", encode(), 409)
+	request(ctx, "demo", []byte(`{"receipt":"real"}`), 400)
+	request(ctx, "demo", []byte(`{"source":"a","source":"b"}`), 400)
+	request(ctx, "demo", bytes.Repeat([]byte(" "), 769<<10), 400)
+	for example, status := range map[string]string{
+		"Cancel after starting": "cancelled", "Failed check, correction and confirmed merge": "success", "Failed check · merge unconfirmed": "unanswered",
+	} {
+		in.Scenario = example
+		v := request(ctx, "demo", encode(), 200)
+		require.Equal(t, status, v.Status)
+		if status == "success" {
+			var merge, confirmation int
+			for i, s := range v.Steps {
+				if s.Title == "Would merge" {
+					merge = i
+				}
+				if s.Title == "Sample confirmation" && s.Detail == "ao.merge" {
+					confirmation = i
+				}
+			}
+			require.Positive(t, merge)
+			require.Greater(t, confirmation, merge)
+		}
+	}
+	in = flow.SimulationRequest{Source: flow.ExampleDefinitions()[0].Source, Prompt: "Check the draft"}
+	require.Equal(t, "success", request(ctx, "demo", encode(), 200).Status)
+	in.Files = []string{"/etc/passwd"}
+	require.Equal(t, "invalid", request(ctx, "demo", encode(), 200).Status)
+	in.Source = "steps: ["
+	request(ctx, "demo", encode(), 409)
+	require.NoDirExists(t, filepath.Join(dir, "absent"))
+}
+
+func TestWorkflowSimulationPublishedCatalogue(t *testing.T) {
+	ctx := t.Context()
+	db := sqlitetest.MustOpen(t)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}))
+	project := flow.ExampleDefinitions()[0]
+	preview, err := db.EditWorkflow(ctx, "demo", "preview", "", project)
+	require.NoError(t, err)
+	_, err = db.EditWorkflow(ctx, "demo", "publish", "", preview.Definition)
+	require.NoError(t, err)
+	router := chi.NewRouter()
+	(&controllers.SessionsController{Workflows: &svc.Coordinator{Store: db}}).Register(router)
+	const path = "/projects/demo/workflows"
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+	require.Equal(t, 200, response.Code)
+	var catalogue controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &catalogue))
+	sources := map[string]string{}
+	for _, d := range catalogue.Definitions {
+		if d.Published {
+			sources[d.Ref] = d.Source
+		}
+	}
+	for _, ref := range []string{project.Ref, domain.ImplementationWorkflow} {
+		t.Run(ref, func(t *testing.T) {
+			source := sources[ref]
+			require.NotEmpty(t, source)
+			post := func(source string, status int) flow.SimulationTrace {
+				t.Helper()
+				body, err := json.Marshal(flow.SimulationRequest{Source: source, Published: ref, Prompt: "test"})
+				require.NoError(t, err)
+				rr := httptest.NewRecorder()
+				router.ServeHTTP(rr, httptest.NewRequest("POST", path+"/simulate", bytes.NewReader(body)))
+				require.Equal(t, status, rr.Code, rr.Body.String())
+				var v flow.SimulationTrace
+				if status == 200 {
+					require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &v))
+				}
+				return v
+			}
+			trace := post(source, 200)
+			require.Equal(t, ref, trace.Graph.Root)
+			doc, err := flow.Import(source)
+			require.NoError(t, err)
+			require.Equal(t, trace, post(doc.Canonical(), 200))
+			doc.Fields["inputs"].(flow.Record)["extra"] = "Text?"
+			post(doc.Canonical(), 409)
+		})
+	}
 }

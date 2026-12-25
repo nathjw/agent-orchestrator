@@ -6906,6 +6906,49 @@ paths:
       summary: Inspect uses or manage a project workflow at its expected revision
       tags:
       - sessions
+  /api/v1/projects/{projectId}/workflows/simulate:
+    post:
+      operationId: simulateWorkflow
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowSimulationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowSimulationTrace'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Replay synthetic workflow inputs in memory
+      tags:
+      - sessions
   /api/v1/projects/{projectId}/workflows/templates:
     post:
       operationId: workflowTemplates
@@ -32847,6 +32890,145 @@ components:
       - location
       - baseline
       - cursor
+      type: object
+    WorkflowSampleAnswer:
+      properties:
+        key:
+          type: string
+        notes:
+          type: string
+        value:
+          type: string
+      required:
+      - key
+      - value
+      type: object
+    WorkflowSampleRequest:
+      properties:
+        choices:
+          items:
+            type: string
+          type: array
+        contract:
+          type: string
+        inputs:
+          additionalProperties:
+            type: string
+          type: object
+        key:
+          type: string
+        kind:
+          type: string
+        loop:
+          $ref: '#/components/schemas/WorkflowDraftLoop'
+        name:
+          type: string
+        origins:
+          additionalProperties:
+            type: string
+          type: object
+        prompt:
+          type: string
+        reader:
+          $ref: '#/components/schemas/WorkflowReader'
+        required:
+          items:
+            type: string
+          type: array
+        result:
+          type: string
+        suggestion:
+          type: string
+      required:
+      - key
+      - kind
+      - name
+      - result
+      type: object
+    WorkflowSimulationRequest:
+      properties:
+        answers:
+          items:
+            $ref: '#/components/schemas/WorkflowSampleAnswer'
+          type: array
+        files:
+          items:
+            type: string
+          type: array
+        inputs:
+          type: string
+        prompt:
+          type: string
+        published:
+          type: string
+        scenario:
+          type: string
+        snapshot:
+          type: string
+        source:
+          type: string
+      required:
+      - source
+      - prompt
+      type: object
+    WorkflowSimulationStep:
+      properties:
+        answer:
+          $ref: '#/components/schemas/WorkflowSampleAnswer'
+        detail:
+          type: string
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+        output:
+          type: string
+        request:
+          $ref: '#/components/schemas/WorkflowSampleRequest'
+        title:
+          type: string
+      required:
+      - location
+      - title
+      type: object
+    WorkflowSimulationTrace:
+      properties:
+        graph:
+          anyOf:
+          - type: "null"
+          - $ref: '#/components/schemas/WorkflowTopology'
+            type: object
+        pending:
+          type: string
+        ports:
+          additionalProperties:
+            type: string
+          type:
+          - object
+          - "null"
+        reason:
+          type: string
+        scenario:
+          type: string
+        scenarios:
+          items:
+            type: string
+          type: array
+        snapshot:
+          type: string
+        status:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/WorkflowSimulationStep'
+          type: array
+      required:
+      - snapshot
+      - graph
+      - scenarios
+      - scenario
+      - ports
+      - steps
+      - status
+      - reason
       type: object
     WorkflowStepView:
       properties:

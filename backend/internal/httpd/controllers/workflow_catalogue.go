@@ -1,12 +1,14 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
@@ -51,7 +53,7 @@ type WorkflowCatalogue struct {
 	Templates     []flow.Template              `json:"templates,omitempty"`
 }
 
-func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
+func workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
 	if err != nil {
 		var diagnostic flow.Diagnostic
 		if errors.As(err, &diagnostic) {
@@ -87,7 +89,7 @@ func (c *SessionsController) manageWorkflow(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	result, err := c.Workflows.Store.ManageWorkflow(ctx, queueProject(r), in)
-	c.workflowControl(w, r, result, err)
+	workflowControl(w, r, result, err)
 }
 
 func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +128,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		if r.Method == http.MethodGet && v.GraphAvailable && r.URL.Query().Get("knownSnapshot") == v.Snapshot {
 			v.Topology = nil
 		}
-		c.workflowControl(w, r, v, err)
+		workflowControl(w, r, v, err)
 		return
 	}
 	project := queueProject(r)
@@ -143,7 +145,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			in.Review.Launch = in.Launch
 		}
 		v, err := c.Workflows.Store.EditWorkflowDocument(ctx, project, in.Operation, in.Base, in.Definition, in.Review, in.MoveFrom)
-		c.workflowControl(w, r, v, err)
+		workflowControl(w, r, v, err)
 		return
 	}
 	docs, err := c.Workflows.Store.WorkflowDefinitions(ctx, project)
@@ -198,7 +200,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		result.Retired, err = c.Workflows.Store.RetiredWorkflowFamilies(ctx, project)
 		result.Archived, result.ArchivedCalls = archived, hidden
 	}
-	c.workflowControl(w, r, result, err)
+	workflowControl(w, r, result, err)
 }
 
 type WorkflowAgentRequest struct {
@@ -220,7 +222,7 @@ func (c *SessionsController) workflowAgent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	data, err := c.Workflows.AgentIO(r.Context(), sessionID(r), in.Result)
-	c.workflowControl(w, r, WorkflowAgentResponse{Inputs: data, Accepted: in.Result != nil && err == nil}, err)
+	workflowControl(w, r, WorkflowAgentResponse{Inputs: data, Accepted: in.Result != nil && err == nil}, err)
 }
 
 // WorkflowAgentArtifactRequest identifies a byte offset in a bound Artifact ID.
@@ -241,7 +243,7 @@ func (c *SessionsController) workflowAgentArtifact(w http.ResponseWriter, r *htt
 	}
 	chunk, err := c.Workflows.AgentArtifact(r.Context(), sessionID(r), in.Ref, in.Offset)
 	if err != nil {
-		c.workflowControl(w, r, nil, err)
+		workflowControl(w, r, nil, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -313,7 +315,7 @@ func (c *SessionsController) agentWorkflowAPI(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_DIAGNOSTIC", diag.Error(), diag.Details())
 		return
 	}
-	c.workflowControl(w, r, result, err)
+	workflowControl(w, r, result, err)
 }
 
 func (c *SessionsController) workflowTemplates(w http.ResponseWriter, r *http.Request) {
@@ -328,7 +330,7 @@ func (c *SessionsController) workflowTemplates(w http.ResponseWriter, r *http.Re
 		return
 	}
 	result, err := c.Workflows.Store.AgentTemplates(ctx, queueProject(r), in)
-	c.workflowControl(w, r, result, err)
+	workflowControl(w, r, result, err)
 }
 
 func (c *SessionsController) workflowActivity(w http.ResponseWriter, r *http.Request) {
@@ -343,5 +345,39 @@ func (c *SessionsController) workflowActivity(w http.ResponseWriter, r *http.Req
 		return
 	}
 	page, err := c.Workflows.WorkflowActivity(ctx, queueProject(r), in)
-	c.workflowControl(w, r, page, err)
+	workflowControl(w, r, page, err)
+}
+
+// The simulation handler receives only the catalogue read capability.
+// Keep the coordinator and all execution adapters out of its scope.
+type simulationReader func(context.Context, domain.ProjectID) ([]flow.Definition, error)
+
+func (c *SessionsController) simulationHandler() http.HandlerFunc {
+	var read simulationReader
+	if c.Workflows != nil && c.Workflows.Store != nil {
+		read = c.Workflows.Store.SimulationDefinitions
+	}
+	return read.serve
+}
+
+func (read simulationReader) serve(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if read == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" || r.Header.Get(caller.Header) != "" {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Workflow simulation requires an operator connection", nil)
+		return
+	}
+	var in flow.SimulationRequest
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 768<<10))
+	if err != nil || !flow.DecodeSimulation(body, &in) {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid or oversized simulation request", nil)
+		return
+	}
+	project := queueProject(r)
+	docs, err := read(ctx, project)
+	if err != nil {
+		workflowControl(w, r, nil, err)
+		return
+	}
+	trace, err := flow.Simulate(ctx, string(project), docs, in)
+	workflowControl(w, r, trace, err)
 }

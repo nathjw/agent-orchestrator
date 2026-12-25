@@ -207,6 +207,7 @@ type candidate struct {
 	waits    []Subject
 }
 type round struct {
+	traceBranches bool
 	Decision
 	plan            Plan
 	queue           []candidate
@@ -252,8 +253,15 @@ func pathAncestors[T any](paths map[string]T) map[string]bool {
 
 // Decide consumes recorded evidence only, including during replay.
 func Decide(p Plan, state RunState, in RecordedInput) Decision {
+	return decide(p, state, in, false)
+}
+
+// Authoring replay can observe the chosen arm even when it ends the
+// invocation immediately. Keep production journal transitions unchanged.
+func decide(p Plan, state RunState, in RecordedInput, traceBranches bool) Decision {
 	r := round{
-		Decision: Decision{State: state}, plan: p, budget: 64,
+		traceBranches: traceBranches,
+		Decision:      Decision{State: state}, plan: p, budget: 64,
 	}
 	if in.RecheckOffer {
 		if state.Outcome != "success" || len(in.Facts) != 1 || len(in.Responses) != 0 ||

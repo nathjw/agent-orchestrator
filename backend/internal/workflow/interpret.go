@@ -292,7 +292,11 @@ func (f invocation) recordFailure(path, reason string) result {
 func (f invocation) execute(n *node, path string, env Record) result {
 	switch n.kind {
 	case "if":
-		if n.expr.eval(env) == true {
+		taken := n.expr.eval(env) == true
+		if f.traceBranches {
+			f.change(path, fmt.Sprint(taken), "")
+		}
+		if taken {
 			return f.sequence(n.body, path+"/then", maps.Clone(env))
 		}
 		return f.sequence(n.other, path+"/else", maps.Clone(env))
