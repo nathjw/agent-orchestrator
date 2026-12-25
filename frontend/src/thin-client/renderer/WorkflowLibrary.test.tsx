@@ -41,7 +41,7 @@ function setup() {
 		</QueryClientProvider>
 	);
 	const result = render(view("a"));
-	return { show: (id: string, props?: Partial<ComponentProps<typeof WorkflowLibrary>>) => result.rerender(view(id, props)), user: userEvent.setup() };
+	return { cache, show: (id: string, props?: Partial<ComponentProps<typeof WorkflowLibrary>>) => result.rerender(view(id, props)), user: userEvent.setup() };
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -544,4 +544,73 @@ it("keeps creation details with a local experiment and blocks uncertain local re
 	await user.click(button("Discard local changes"));
 	await screen.findByText("Experiment local changes discarded.");
 	expect(api.post.mock.calls.map(([, args]) => args.body.action)).toEqual(["assess"]);
+});
+
+it("keeps the original generation when reopening pending details after a remote edit", async () => {
+	let metadata = { ...family, name: "Team build", description: "First description" };
+	const ref = "team.build@1";
+	api.get.mockImplementation(async () => ({ data: { ...catalogue, management: true,
+		definitions: [{ ...definition(ref, false), family: metadata }] } }));
+	api.post.mockResolvedValue({ data: unused });
+	const { user, cache } = setup();
+	const edit = async () => {
+		await user.click(await screen.findByRole("button", { name: "Manage Draft " + ref }));
+		await user.click(button("Edit details"));
+	};
+	await edit();
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My build" } });
+	await user.click(button("Close details"));
+	metadata = { ...metadata, generation: 2, description: "New remote description" };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["workflow-catalogue"] }); });
+	await edit();
+	expect(screen.getByLabelText("Name")).toHaveValue("My build");
+	expect(button("Save details")).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent("New remote description");
+	expect(api.post).not.toHaveBeenCalled();
+	await user.click(button("Reapply my edits"));
+	expect(screen.getByLabelText("Description")).toHaveValue("New remote description");
+	await user.click(button("Save details"));
+	expect(api.post.mock.calls[0][1].body).toMatchObject({
+		action: "details", generation: 2, details: { name: "My build", description: "New remote description" },
+	});
+});
+
+it("requires a choice when a local sibling saves its own family details first", async () => {
+	const first = { ...definition("team.new@1", false), family: { ...family, name: "First name" } };
+	let saved = false;
+	api.get.mockImplementation(async () => ({ data: { ...catalogue, management: true,
+		examples: [], definitions: saved ? [first] : [] } }));
+	api.post.mockImplementation(async (_, { body }) => {
+		saved = true;
+		return { data: { definition: { ...first, ref: body.definition.ref } } };
+	});
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: "Start from scratch" }));
+	for (const name of ["First name", "Second name"]) {
+		if (name === "Second name") {
+			await user.click(button("New workflow"));
+			await user.click(await screen.findByRole("menuitem", { name: "From scratch" }));
+		}
+		await user.click(await screen.findByText(/Name and description/));
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: name } });
+		await user.click(button("Back to workflows"));
+	}
+	await user.click(button(/First name/));
+	await user.click(button("Save draft"));
+	await screen.findByText("Draft saved");
+	await user.click(button("Back to workflows"));
+	await user.click(button(/Second name/));
+	expect(screen.getByLabelText("Revision")).toHaveValue("team.new@2");
+	expect(button("Save draft")).toBeDisabled();
+	expect(screen.getByLabelText("Name")).toHaveValue("Second name");
+	const revision = screen.getByLabelText("Revision");
+	fireEvent.change(revision, { target: { value: "team.independent@1" } });
+	expect(button("Save draft")).toBeEnabled();
+	expect(screen.getByLabelText("Name")).toHaveValue("Second name");
+	fireEvent.change(revision, { target: { value: "team.new@2" } });
+	await user.click(button("Use existing details"));
+	await user.click(button("Save draft"));
+	await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+	expect(api.post.mock.calls[0][1].body.definition.initialDetails.name).toBe("First name");
+	expect(api.post.mock.calls[1][1].body.definition.initialDetails).toBeUndefined();
 });

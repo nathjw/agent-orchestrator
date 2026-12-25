@@ -64,7 +64,8 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 		editor.unsaved ? "Unsaved" : "Draft saved";
 	const family = !session.example && props.catalogue.definitions.find(d => familyOf(d.ref) === familyOf(draft.ref))?.family;
 	const archived = family && family.archived;
-	const invalidDetails = !family && draft.initialDetails && !draft.initialDetails.name.trim();
+	const detailsConflict = !!family && !!draft.initialDetails;
+	const invalidDetails = detailsConflict || (draft.initialDetails && !draft.initialDetails.name.trim());
 	const canPublish = !archived && !invalidDetails && preview && !preview.issues?.length && !writing && !conflict && !draft.ref.startsWith("ao.");
 	const view = yaml || !doc || !graph;
 
@@ -139,16 +140,23 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					</div>
 				</div>
 				{archived && <p className="px-3 pb-2">Archived · Restore this workflow in the library before publishing.</p>}
-				{!readOnly && !family && props.catalogue.management && (
-					<details className="px-3 pb-2">
+				{!readOnly && (!family || detailsConflict) && props.catalogue.management && (
+					<details className="px-3 pb-2" open={detailsConflict || undefined}>
 						<summary className="cursor-pointer text-xs">Name and description · {workflowName(draft.ref, draft)}</summary>
-						<div className="max-w-md py-2">
+						<div className={detailsConflict ? "grid max-w-4xl items-start gap-3 py-2 @3xl:grid-cols-2" : "max-w-md py-2"}>
+							{detailsConflict && family && <div role="alert" className="grid justify-items-start gap-2 rounded-lg bg-muted p-3">
+								<p>{familyOf(draft.ref)} already has shared details. Change the ID to keep your entries, or use these details.</p>
+								<strong>{family.name || workflowName(draft.ref)}</strong>
+								<p className="whitespace-pre-wrap">{family.description || "No description"}</p>
+								<Button variant="outline" size="sm" disabled={!!writing}
+									onClick={() => editor.update({ ...draft, initialDetails: undefined })}>Use existing details</Button>
+							</div>}
 							<WorkflowDetails value={draft.initialDetails ?? { name: workflowName(draft.ref), description: "" }}
 								disabled={!!writing} change={initialDetails => editor.update({ ...draft, initialDetails })} />
 						</div>
 					</details>
 				)}
-				{family && family.name && <p className="px-3 pb-2 text-xs">{family.name}</p>}
+				{family && family.name && !detailsConflict && <p className="px-3 pb-2 text-xs">{family.name}</p>}
 				{oversized && <p className="px-3 pb-2">This draft exceeds the visual editor limit of {visualNodeLimit} steps and handlers. Edit it in YAML.</p>}
 				{reading === "parse" && <p className="px-3 pb-2">Parsing YAML…</p>}
 				{conflict && (

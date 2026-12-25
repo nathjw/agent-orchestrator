@@ -10,9 +10,11 @@ import { clientForSessionHost } from "../../renderer/lib/host-clients";
 import { draftKey, familyOf, workflowName, type Catalogue, type WorkflowDocument } from "../../renderer/lib/workflow-definitions";
 import { dirty, isRecord, projection, type Fields } from "../../renderer/lib/workflow-session";
 import { readWorkItemDefaults } from "./work-item-defaults";
+import { useWorkQueueDraftStore, workQueueDraftKey } from "./work-queue-drafts";
 
 type Request = components["schemas"]["WorkflowLibraryRequest"];
 type Action = Request["action"] | "discard";
+type PendingDetails = { generation: number; original: Details; value: Details };
 const labels = {
 	details: "Save details", archive: "Archive workflow", restore: "Restore workflow",
 	deletePermanently: "Delete permanently", deleteDraft: "Delete draft", discard: "Discard local changes",
@@ -24,9 +26,10 @@ function unsaved(doc: WorkflowDocument) {
 
 // The host cannot see this window's buffers. Raw YAML needs a successful
 // host parse before we can rule out a reference.
-function localBlocker(cache: QueryClient, host: string, project: string, local: WorkflowDocument[], ref: string) {
+function localBlocker(cache: QueryClient, host: string, project: string, local: WorkflowDocument[], ref: string, queueRef?: string) {
 	const family = familyOf(ref);
 	const uses = (target?: string) => target && familyOf(target) === family;
+	if (uses(queueRef)) return "An unsaved work item in this project's queue uses this workflow.";
 	// A mounted task or queue form retains an exact preview query while the
 	// library is open. Ignore old previews with no observers.
 	const previews = cache.getQueryCache().findAll({ queryKey: ["workflow-preview", host, project] });
@@ -72,20 +75,35 @@ export function WorkflowManagement({ hostId, projectId, connection, catalogue, l
 		current?.revision !== d.revision || current?.published !== d.published);
 	const key = draftKey(hostId, projectId);
 	const editKey = ["workflow-details", hostId, projectId, d.ref];
-	const [details, setDetails] = useState(() => cache.getQueryData<Details>(editKey) ??
-		{ name, description: family?.description ?? "" });
+	const savedDetails = { name, description: family?.description ?? "" };
+	const [pending, setPending] = useState(() => cache.getQueryData<PendingDetails>(editKey) ??
+		{ generation: target.generation, original: savedDetails, value: savedDetails });
+	const details = pending.value;
+	const staleDetails = pending.generation !== target.generation;
+	function remember(next: PendingDetails) {
+		setPending(cache.setQueryData<PendingDetails>(editKey, next) ?? next);
+	}
+	function reapply() {
+		// Apply only fields edited here. Preserve unrelated changes on the host.
+		remember({ generation: target.generation, original: savedDetails, value: {
+			name: details.name === pending.original.name ? savedDetails.name : details.name,
+			description: details.description === pending.original.description ? savedDetails.description : details.description,
+		} });
+	}
 	const [mode, setMode] = useState<Exclude<Action, "assess">>();
 	const pane = useRef<HTMLElement>(null);
 	const editing = mode === "details";
 	const hiddenDraft = !buffer && !d.published && local.some(item => unsaved(item) &&
 		(item.definition.ref === d.ref || ("saved" in item && item.saved?.ref === d.ref)));
-	const blocker = archived && d.published ? localBlocker(cache, hostId, projectId, local, d.ref) : undefined;
+	const queueKey = workQueueDraftKey(hostId, projectId);
+	const queueRef = useWorkQueueDraftStore(state => state.drafts[queueKey]?.settings.workflowRef);
+	const blocker = archived && d.published ? localBlocker(cache, hostId, projectId, local, d.ref, queueRef) : undefined;
 	const catalogueKey = ["workflow-catalogue", hostId, projectId];
 
 	async function post(action: Request["action"]) {
 		const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows/manage", {
 			params: { path: { projectId } },
-			body: { ...target, action, details: action === "details" ? details : undefined },
+			body: { ...target, action, ...(action === "details" && { generation: pending.generation, details }) },
 		});
 		if (error || !data) throw apiErrorException(error, "Could not confirm the result. Reload to check.");
 		return data;
@@ -113,7 +131,7 @@ export function WorkflowManagement({ hostId, projectId, connection, catalogue, l
 			}
 			try {
 				await post(action);
-				if (action === "details" && cache.getQueryData(editKey) === details) cache.removeQueries({ queryKey: editKey, exact: true });
+				if (action === "details" && cache.getQueryData(editKey) === pending) cache.removeQueries({ queryKey: editKey, exact: true });
 				if (action === "deleteDraft") cache.setQueryData<WorkflowDocument[]>(key, items =>
 					items?.filter(item => item.definition.ref !== d.ref || item.definition.revision !== d.revision || unsaved(item)));
 			} finally {
@@ -152,8 +170,9 @@ export function WorkflowManagement({ hostId, projectId, connection, catalogue, l
 		: mode === "discard" ? "Discard the changes in this window? Any saved host copy will remain."
 		: mode === "restore" ? "Show all versions in new choices again?" : "";
 	function submit() {
-		if (!mode || busy || conflict) return;
-		if (mode === "deletePermanently" && localBlocker(cache, hostId, projectId, cache.getQueryData<WorkflowDocument[]>(key) ?? [], d.ref)) {
+		if (!mode || busy || conflict || (editing && staleDetails)) return;
+		if (mode === "deletePermanently" && localBlocker(cache, hostId, projectId, cache.getQueryData<WorkflowDocument[]>(key) ?? [],
+			d.ref, useWorkQueueDraftStore.getState().drafts[queueKey]?.settings.workflowRef)) {
 			setMode(undefined);
 			return;
 		}
@@ -205,21 +224,26 @@ export function WorkflowManagement({ hostId, projectId, connection, catalogue, l
 				<Button variant="outline" onClick={() => close()}>Return to library</Button>
 			</div>}
 			{write.isError && <p role="alert" className="text-error">{write.error.message}</p>}
-			{editing && <WorkflowDetails value={details} disabled={busy} change={value => {
-				setDetails(cache.setQueryData<Details>(editKey, value) ?? value);
-			}} />}
+			{editing && staleDetails && !conflict && <div role="alert" className="grid gap-2">
+				<p>The host updated <strong>{savedDetails.name}</strong>.</p>
+				<p className="whitespace-pre-wrap">{savedDetails.description || "No description"}</p>
+				<p>Reapply only the fields you changed, or cancel to discard your edits.</p>
+				<Button variant="outline" onClick={reapply}>Reapply my edits</Button>
+			</div>}
+			{editing && <WorkflowDetails value={details} disabled={busy || staleDetails}
+				change={value => remember({ ...pending, value })} />}
 			{mode && !conflict ? <>
 				{confirm && <p>{confirm}</p>}
 				<div className="flex flex-wrap justify-end gap-2">
 					<Button variant="outline" disabled={busy} onClick={() => {
 						if (editing) {
 							cache.removeQueries({ queryKey: editKey, exact: true });
-							setDetails({ name, description: family?.description ?? "" });
+							setPending({ generation: target.generation, original: savedDetails, value: savedDetails });
 						}
 						back();
 					}}>Cancel</Button>
 					<Button variant={editing || mode === "archive" || mode === "restore" ? "primary" : "destructive"}
-						disabled={busy || (editing && !details.name.trim()) || (mode === "deletePermanently" && blocked) ||
+						disabled={busy || (editing && (staleDetails || !details.name.trim())) || (mode === "deletePermanently" && blocked) ||
 							(mode === "archive" && checking) || (mode === "deleteDraft" && hiddenDraft)}
 						onClick={submit}>{busy ? "Saving…" : labels[mode]}</Button>
 				</div>
