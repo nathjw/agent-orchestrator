@@ -207,6 +207,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["project-config", hostId]);
 				if (reconnect) {
 					refreshTaskControls(hostId);
+					invalidate(["workflow-catalogue", hostId]);
 					invalidate(["task-groups", hostId]);
 					invalidate(["task-group-costs", hostId]);
 				}
@@ -226,6 +227,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			// While the stream is down, poll what the stream would have refreshed.
 			const pollRemote = (hostId: string) => {
+				invalidate(["workflow-catalogue", hostId]);
  invalidate(["project-work-queue",hostId]);
  invalidate(["task-groups",hostId]);
 				refreshRemote(hostId);
