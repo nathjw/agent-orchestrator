@@ -26,7 +26,7 @@ const h = vi.hoisted(() => ({
 	error: undefined as string | undefined,
 	status: undefined as string | undefined,
 	errorAction: undefined as { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } } | undefined,
-	replay: { agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined as string | undefined, mode: undefined as string | undefined },
+	replay: { workflowRef: undefined as string | undefined, agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined as string | undefined, mode: undefined as string | undefined },
 	workspace: undefined as ChatWorkspaceProps | undefined,
 	harness: "codex",
 	chatModels: [{ id: "gpt-6", displayName: "GPT-6", default: true }] as ChatModel[],
@@ -80,7 +80,7 @@ vi.mock("./TaskComposer", () => ({
 		canSubmit: h.panelValid,
 		workflowPreviewReady: h.panelValid,
 		preparedSessionId: h.preparedSessionId,
-		workflowControl: h.recoveryControls ? { value: { taskType: "planning" }, hostId: "box", projectId: "proj-1",
+		workflowControl: h.recoveryControls ? { value: { taskType: "planning", workflowRef: h.replay.workflowRef }, hostId: "box", projectId: "proj-1",
 			onChange: vi.fn(), review: { worker: "codex", autoReview: false } } : undefined,
 		canRetryPending: true,
 		launchSnapshot: () => ({ ...h.replay }),
@@ -133,7 +133,7 @@ beforeEach(() => {
 	h.error = undefined;
 	h.status = undefined;
 	h.errorAction = undefined;
-	h.replay = { agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined };
+	h.replay = { workflowRef: undefined, agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined };
 	h.workspace = undefined;
 	h.harness = "codex";
 	h.chatModels = [{ id: "gpt-6", displayName: "GPT-6", default: true }];
@@ -504,20 +504,25 @@ describe("NewChatPage", () => {
 		})));
 	});
 
-	it.each(["reordered", "separate"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
+	it.each(["reordered", "separate", "ordinary workflow"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
 		h.preparedSessionId = "prepared";
 		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("next");
-		const key = JSON.stringify(["box", "proj-1", "recovery", "lost"]);
+		const ordinary = selection === "ordinary workflow";
+		if (ordinary) {
+			h.recoveryControls = true;
+			h.replay.workflowRef = "team.optional-files@1";
+		}
+		const key = ordinary ? "box" : JSON.stringify(["box", "proj-1", "recovery", "lost"]);
 		const scope = "new-chat:" + key;
 		const open = () => {
 			const cache = new QueryClient();
 			cache.setQueryData(["new-chat-files", key, "prepared"], { paths: ["README"], truncated: false });
 			return render(<QueryClientProvider client={cache}>
-				<NewChatPage hostId="box" projectId="proj-1" recoveryId="lost" />
+				<NewChatPage hostId="box" projectId="proj-1" recoveryId={ordinary ? undefined : "lost"} />
 			</QueryClientProvider>, { wrapper: TooltipProvider });
 		};
 		writeChatComposerText(scope, "Question");
-		saveRunDraft("box", "proj-1", { draftId: "lost", ref: "team.compare@2", missing: false });
+		if (!ordinary) saveRunDraft("box", "proj-1", { draftId: "lost", ref: "team.compare@2", missing: false });
 		const page = open();
 		const user = userEvent.setup();
 		const pdf = (content: string) => new File([content], "source.pdf", { type: "application/pdf" });
@@ -533,6 +538,11 @@ describe("NewChatPage", () => {
 		expect(original.attachments).toHaveLength(2);
 		expect(JSON.stringify(localStorage)).not.toContain(btoa(data));
 		page.unmount();
+		if (ordinary) {
+			// Only the persisted request knows the selected workflow after reload.
+			h.replay.workflowRef = undefined;
+			h.recoveryControls = false;
+		}
 		purgeFileAttachments(chatDraftScopeKey({ sessionId: scope, incarnation: scope }));
 		open();
 		expect(retry()).toBeDisabled();

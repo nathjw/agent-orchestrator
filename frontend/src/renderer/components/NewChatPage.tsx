@@ -230,9 +230,12 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const pendingLaunch = readPendingLaunch(hostKey, draftScope);
 	const [verified, setVerified] = useState<{ id: string; files: FileAttachmentPayload[] }>();
 	const retryFiles = verified && verified.id === pendingLaunch?.clientMessageId ? verified.files : undefined;
-	const pendingDelivery = recovery && readChatSessionDraft(draftScope).composer.delivery;
+	// A workflow selected in the ordinary composer may be absent from the
+	// fresh form after a reload. The unresolved request owns its uploads.
+	const verifyRetry = !!(recovery || (pendingLaunch ? pendingLaunch.replay.workflowRef : workflow));
+	const pendingDelivery = verifyRetry && readChatSessionDraft(draftScope).composer.delivery;
 	const missingJournal = pendingDelivery && pendingDelivery.state === "dispatching" && !Array.isArray(pendingLaunch?.documents);
-	const needsFiles = Boolean(recovery && pendingLaunch?.documents?.length && !retryFiles);
+	const needsFiles = Boolean(pendingLaunch?.documents?.length && !retryFiles);
 	const retryBlocked = missingJournal ? "The original launch details are unavailable. Check your tasks before starting another run."
 		: needsFiles ? "Reattach the original documents to retry." : undefined;
 	useEffect(() => {
@@ -319,10 +322,10 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		if (!validateAgentName()) throw Object.assign(new Error("Agent name is required. Enter a name to continue."), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
-		if (recovery && (retryBlocked || (pendingLaunch && !saved))) {
+		if (retryBlocked || (verifyRetry && pendingLaunch && !saved)) {
 			throw new Error(retryBlocked ?? "The pending launch changed. Reopen this draft.");
 		}
-		if (recovery && saved) {
+		if (saved && (verifyRetry || saved.replay.workflowRef)) {
 			if (!saved.documents || saved.documents.length !== (retryFiles?.length ?? 0) ||
 				JSON.stringify(saved.documents) !== JSON.stringify(pendingLaunch?.documents)) {
 				throw new Error("Reattach the original documents to retry.");
@@ -364,7 +367,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			let documents: DocumentCheck[] | undefined;
-			if (recovery && !saved) {
+			if (!saved && (recovery || replay.workflowRef)) {
 				try {
 					documents = await documentChecks(attachments ?? []);
 				} catch {
@@ -379,7 +382,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 					clientMessageId, projectId: target.projectId, replay, settings, documents,
 					...(taskAgent ? { taskAgentName: agentName } : {}),
 				});
-				if (recovery && !recorded) {
+				if (documents && !recorded) {
 					throw Object.assign(new Error("Couldn’t save the launch details for a safe retry. Nothing was sent."), { name: "TaskCreateError" });
 				}
 				if (documents?.length && attachments) setVerified({ id: clientMessageId, files: attachments });
@@ -475,7 +478,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		</div>
 	) : task.status ? (
 		<p role="status" className="px-1 text-xs text-foreground">{task.status}</p>
-	) : task.fallbackAction && !(recovery && pendingLaunch) ? (
+	) : task.fallbackAction && !(verifyRetry && pendingLaunch) ? (
 		<div className="flex items-center justify-end">
 			<Button size="sm" variant="secondary" disabled={!!accountBlocked || attachmentsPreparing || !task.workflowPreviewReady} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
 		</div>
