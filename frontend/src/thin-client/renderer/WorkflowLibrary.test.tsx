@@ -372,6 +372,27 @@ it("publishes from the library into both mounted pickers with one catalogue refr
 const family = { generation: 1, archived: false, name: "", description: "" };
 const unused = { uses: [], uncertain: [], versions: 2 };
 
+it("keeps keyboard focus on Manage when the library opens before the sidebar returns focus", async () => {
+	api.get.mockResolvedValue({ data: { ...catalogue, management: true } });
+	let focusOnOpen: FrameRequestCallback | undefined;
+	const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementationOnce(callback => {
+		focusOnOpen = callback;
+		return 1;
+	});
+	try {
+		const { user } = setup();
+		const manage = await screen.findByRole("button", { name: "Manage Published team.panel@10" });
+		manage.focus();
+		expect(focusOnOpen).toBeDefined();
+		act(() => focusOnOpen!(performance.now()));
+		expect(manage).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByLabelText("Manage workflow")).toBeVisible();
+	} finally {
+		frame.mockRestore();
+	}
+});
+
 it("manages an entire family by keyboard, restores it, and rechecks deletion after a new use", async () => {
 	const ref = "team.build@12";
 	const rows = [definition("team.build@2"), definition(ref)];
