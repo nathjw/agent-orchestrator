@@ -18,8 +18,7 @@ func TestAgentDraftWorkflowLifecycle(t *testing.T) {
 	s.d.Attachments = attachmentstore.New(t.TempDir())
 	creator := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
 	editor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-	ctx := draftContext(t, creator.ID)
-	editCtx := draftContext(t, editor.ID)
+	operatorCtx := t.Context()
 	defaults := settingsFixture()
 	defaults.AutoReview, defaults.AutoMerge, defaults.UseMemories = true, true, true
 	defaults.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}
@@ -27,17 +26,19 @@ func TestAgentDraftWorkflowLifecycle(t *testing.T) {
 	defaults.TaskAgents = []domain.AgentPreset{{Name: "Check", Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "fixture", Permissions: domain.PermissionModeAuto}}}
 	saveDefaults := func() {
 		t.Helper()
-		ok, err := st.UpdateProjectSettings(ctx, "p", "Project", domain.ProjectConfig{WorkQueueDefaults: &defaults})
+		ok, err := st.UpdateProjectSettings(operatorCtx, "p", "Project", domain.ProjectConfig{WorkQueueDefaults: &defaults})
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
 	saveDefaults()
 	const published = "team.build@1"
-	copy, err := st.EditWorkflow(ctx, "p", "copy", domain.ImplementationWorkflow, workflow.Definition{Ref: published})
+	copy, err := st.EditWorkflow(operatorCtx, "p", "copy", domain.ImplementationWorkflow, workflow.Definition{Ref: published})
 	require.NoError(t, err)
-	_, err = st.EditWorkflow(ctx, "p", "publish", "", copy.Definition)
+	_, err = st.EditWorkflow(operatorCtx, "p", "publish", "", copy.Definition)
 	require.NoError(t, err)
 	start(t, s)
+	ctx := draftContext(t, creator.ID)
+	editCtx := draftContext(t, editor.ID)
 	proposal := AgentDraftInput{ClientRequestID: "trial", Title: "Trial", Description: "Test", WorkflowRef: draftString(domain.ImplementationWorkflow)}
 	first, err := s.Raise(ctx, "p", creator.ID, proposal)
 	require.NoError(t, err)
@@ -113,22 +114,23 @@ func TestAgentDraftWorkflowLifecycle(t *testing.T) {
 func TestAgentDraftWorkflowValidation(t *testing.T) {
 	s, st, _ := fixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-	ctx := draftContext(t, actor.ID)
-	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "other", Path: t.TempDir(), RegisteredAt: time.Now()}))
+	operatorCtx := t.Context()
+	require.NoError(t, st.UpsertProject(operatorCtx, domain.ProjectRecord{ID: "other", Path: t.TempDir(), RegisteredAt: time.Now()}))
 	for _, project := range []domain.ProjectID{"p", "other"} {
-		copy, err := st.EditWorkflow(ctx, project, "copy", domain.ImplementationWorkflow, workflow.Definition{Ref: "team.private@1"})
+		copy, err := st.EditWorkflow(operatorCtx, project, "copy", domain.ImplementationWorkflow, workflow.Definition{Ref: "team.private@1"})
 		require.NoError(t, err)
 		if project == "other" {
-			_, err = st.EditWorkflow(ctx, project, "publish", "", copy.Definition)
+			_, err = st.EditWorkflow(operatorCtx, project, "publish", "", copy.Definition)
 			require.NoError(t, err)
 		}
 	}
 	for _, example := range workflow.ExampleDefinitions() {
 		if example.Ref == "team.review-panel@1" {
-			_, err := st.EditWorkflow(ctx, "p", "publish", "", example)
+			_, err := st.EditWorkflow(operatorCtx, "p", "publish", "", example)
 			require.NoError(t, err)
 		}
 	}
+	ctx := draftContext(t, actor.ID)
 	input := AgentDraftInput{ClientRequestID: "original", Title: "Trial", Description: "Brief"}
 	original, err := s.Raise(ctx, "p", actor.ID, input)
 	require.NoError(t, err)

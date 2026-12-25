@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -18,7 +19,7 @@ func inspectionEvidence(cmd gen.WorkflowCommand) string {
 // enter Inspect, including after a crash between commit and the host wake.
 // The receiver alone can establish non-acceptance and the reducer owns retry.
 func (c *Coordinator) recheck(ctx context.Context, id Run, in GateInput) error {
-	if strings.TrimSpace(in.RequestID) == "" || in.Notes != "" {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" || strings.TrimSpace(in.RequestID) == "" || in.Notes != "" {
 		return ErrStale
 	}
 	return c.Store.WorkflowWrite(ctx, id.Root, func(q *gen.Queries) error {

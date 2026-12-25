@@ -216,23 +216,9 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		}
 	}
 	err = c.Store.WorkflowRead(ctx, func(q *gen.Queries) error {
-		row, err := q.GetWorkflowRun(ctx, id.ID)
+		row, latest, task, err := pinnedRun(ctx, q, root, owner)
 		if err != nil {
 			return err
-		}
-		latest, err := q.WorkflowOwner(ctx, root)
-		if err != nil {
-			return err
-		}
-		task, err := q.GetTaskWorkflow(ctx, root)
-		if err != nil {
-			return err
-		}
-		if latest.RunID != row.ID || latest.Root != row.Root || latest.Executor != "engine" ||
-			latest.Snapshot != owner.Snapshot || latest.WorkflowRef != owner.WorkflowRef ||
-			row.Executor != "engine" || row.Root != string(root) || row.Snapshot != owner.Snapshot ||
-			task.TaskID != row.Root || row.Epoch > task.Epoch || row.Active && row.Epoch != task.Epoch {
-			return ErrStale
 		}
 		state, err := checkpoint(row)
 		if err != nil {
@@ -580,4 +566,27 @@ func recentRows[T any](out *Inspection, rows []T, historical func(T) bool) []T {
 		}
 	}
 	return rows
+}
+
+func pinnedRun(ctx context.Context, q *gen.Queries, root domain.SessionID, owner gen.WorkflowOwner) (row gen.WorkflowRun, latest gen.WorkflowOwner, task gen.TaskWorkflow, err error) {
+	row, err = q.GetWorkflowRun(ctx, owner.RunID)
+	if err != nil {
+		return row, latest, task, err
+	}
+	latest, err = q.WorkflowOwner(ctx, root)
+	if err != nil {
+		return row, latest, task, err
+	}
+	task, err = q.GetTaskWorkflow(ctx, root)
+	if err != nil {
+		return row, latest, task, err
+	}
+	if latest.RunID != row.ID || latest.Root != row.Root || latest.Executor != "engine" ||
+		latest.Snapshot != owner.Snapshot || latest.WorkflowRef != owner.WorkflowRef ||
+		row.Executor != "engine" || row.Root != string(root) || row.Snapshot != owner.Snapshot ||
+		task.TaskID != row.Root || row.Epoch > task.Epoch || row.Active && row.Epoch != task.Epoch {
+		return row, latest, task, ErrStale
+	}
+
+	return row, latest, task, nil
 }

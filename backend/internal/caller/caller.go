@@ -46,12 +46,12 @@ func Middleware(next http.Handler) http.Handler {
 }
 
 // agentScope is set only by the authenticated in-process agent CLI bridge.
-type agentScope struct{ Session, Project string }
+type agentScope struct{ Session, Project, Epoch string }
 type agentScopeKey struct{}
 
 // WithAgentScope binds identity proven by the scoped agent transport.
 func WithAgentScope(ctx context.Context, session, project string) context.Context {
-	return context.WithValue(ctx, agentScopeKey{}, agentScope{session, project})
+	return context.WithValue(ctx, agentScopeKey{}, agentScope{Session: session, Project: project})
 }
 
 // HasAgentScope identifies the agent transport even without a caller header.
@@ -64,4 +64,15 @@ func HasAgentScope(ctx context.Context) bool {
 func AgentScopeMatches(ctx context.Context, session, project string) bool {
 	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
 	return ok && session != "" && project != "" && scope.Session == session && scope.Project == project
+}
+
+// WithAgentIdentity preserves the launch epoch verified by the broker so
+// transactional authorisation can reject a replaced session.
+func WithAgentIdentity(ctx context.Context, session, project, epoch string) context.Context {
+	return context.WithValue(ctx, agentScopeKey{}, agentScope{session, project, epoch})
+}
+
+func AgentEpochMatches(ctx context.Context, epoch string) bool {
+	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
+	return ok && epoch != "" && scope.Epoch == epoch
 }

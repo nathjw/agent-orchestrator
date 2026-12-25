@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -313,6 +314,11 @@ func TestRunEvidencePinnedHistory(t *testing.T) {
 	_, err = db.ExecContext(h.ctx, `INSERT INTO workflow_snapshots(digest,graph) VALUES(?, '{"Version":999}')`, v.Snapshot)
 	must(t, err)
 	require.Equal(t, missing, inspectStable(h))
+	agent := inspectAsAgent(t, h)
+	require.False(t, agent.GraphAvailable)
+	require.True(t, agent.Partial)
+	require.Equal(t, v.Steps[0].Status, agent.Steps[0].Status)
+	require.Empty(t, agent.Steps[0].Node)
 }
 
 func TestRunEvidenceHistoryWindow(t *testing.T) {
@@ -329,6 +335,9 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 	}
 	out := inspectStable(h)
 	require.True(t, out.Truncated)
+	agent := inspectAsAgent(t, h)
+	require.True(t, agent.Partial)
+	require.Equal(t, "awaiting human decision", agent.Steps[0].Status)
 	require.Len(t, out.Events, historyWindow)
 	require.LessOrEqual(t, len(out.Steps), historyWindow+2)
 	require.Equal(t, gate.Key, out.Steps[0].Key)
@@ -386,4 +395,65 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 	require.Empty(t, step.Control)
 	require.Empty(t, step.Key)
 	require.Empty(t, step.Evidence)
+}
+
+func inspectAsAgent(t *testing.T, h *harness) AgentRun {
+	t.Helper()
+	root, ok, err := h.Store.GetSession(h.ctx, h.id.Root)
+	require.NoError(t, err)
+	require.True(t, ok)
+	id := string(root.ID)
+	agent := caller.WithAgentIdentity(caller.With(h.ctx, id), id, string(root.ProjectID), root.CreatedAt.UTC().Format(time.RFC3339Nano))
+	before := h.view()
+	_, err = h.InspectAgentRun(caller.WithAgentIdentity(agent, id, "foreign", root.CreatedAt.UTC().Format(time.RFC3339Nano)), root.ID)
+	require.Error(t, err)
+	require.ErrorIs(t, h.Decide(agent, h.id, Decision{RequestID: "blocked"}), ErrStale)
+	require.ErrorIs(t, h.recheck(agent, h.id, GateInput{RequestID: "blocked"}), ErrStale)
+	out, err := h.InspectAgentRun(agent, root.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, h.view())
+	return out
+}
+
+func TestRunEvidenceAgentSupersededReceipt(t *testing.T) {
+	h, _, _ := livePRGate(t, "opened")
+	h.observe(fact("ciFailure", "CIFailure", 1))
+	c := h.claim("ao.sendCI")
+	must(t, h.finish(h.ctx, c, Result{Unknown: true}))
+	h.now = h.now.Add(lease + time.Second)
+	must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, fake{inspect: func(Claim) Result { return Result{Unknown: true} }}))
+	h.observe(Observation{Source: "replacement", Subjects: fact("ciFailure", "CIFailure", 2).Subjects})
+	operator := inspectStable(h)
+	step := operator.Steps[0]
+	require.True(t, step.Superseded)
+	require.Equal(t, "inspection", step.Status)
+	agent := inspectAsAgent(t, h)
+	require.Equal(t, step.Status, agent.Steps[0].Status)
+	require.Contains(t, agent.Blockers, "A person must inspect an uncertain receipt")
+	must(t, h.recheck(h.ctx, h.id, GateInput{Key: step.Key, Revision: step.Revision, Evidence: step.Evidence, RequestID: "look-up"}))
+	agent = inspectAsAgent(t, h)
+	require.Equal(t, "checking", agent.Steps[0].Status)
+	require.NotEmpty(t, agent.Blockers)
+}
+
+func TestRunEvidenceAgentWatchWithoutCommand(t *testing.T) {
+	for _, state := range []flow.State{flow.Unknown, flow.Failed} {
+		t.Run(string(state), func(t *testing.T) {
+			h, _, _ := livePRGate(t, "opened")
+			o := fact("mergeEligible", "MergeTarget", 1)
+			o.Subjects[0].Identity = "private-subject"
+			o.Facts[0].Check = flow.Check{State: state, Reason: "private-reason", Evidence: "private-evidence"}
+			h.observe(o)
+			require.Empty(t, h.view().Commands)
+			require.Empty(t, h.view().State.Failures)
+			agent := inspectAsAgent(t, h)
+			require.True(t, slices.ContainsFunc(agent.Steps, func(step AgentStep) bool {
+				return step.Kind == "watch" && step.Name == "ao.mergeEligible" && step.Status == string(state)
+			}), "%+v", agent)
+			require.Contains(t, agent.Blockers, "ao.mergeEligible check "+string(state))
+			raw, err := json.Marshal(agent)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "private-")
+		})
+	}
 }

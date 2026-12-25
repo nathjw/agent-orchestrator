@@ -1,12 +1,15 @@
 package controllers
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
@@ -76,7 +79,11 @@ func (c *SessionsController) manageWorkflow(w http.ResponseWriter, r *http.Reque
 
 func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if c.Workflows == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+	if c.Workflows != nil && caller.HasAgentScope(ctx) {
+		c.agentWorkflowAPI(w, r)
+		return
+	}
+	if c.Workflows == nil || caller.From(ctx) != "" || r.Header.Get(caller.Header) != "" {
 		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Workflow control requires an operator connection", nil)
 		return
 	}
@@ -201,4 +208,63 @@ func (c *SessionsController) workflowAgentArtifact(w http.ResponseWriter, r *htt
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(chunk)
+}
+
+// Only the authenticated bridge receives these private projections. Never
+// fall through to an operator operation or its response on a malformed call.
+func (c *SessionsController) agentWorkflowAPI(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	deny := func() {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Workflow operation unavailable to this agent", nil)
+	}
+	if caller.From(ctx) == "" || r.Header.Get(caller.Header) != "" && r.Header.Get(caller.Header) != caller.From(ctx) {
+		deny()
+		return
+	}
+	var result any
+	var err error
+	project := queueProject(r)
+	id := sessionID(r)
+	switch {
+	case r.Method == http.MethodGet && r.ContentLength == 0:
+		if id != "" {
+			if r.URL.RawQuery != "" {
+				deny()
+				return
+			}
+			result, err = c.Workflows.InspectAgentRun(ctx, id)
+		} else {
+			ref, example, ok := flow.AuthorQuery(r.URL.RawQuery)
+			if !ok || !caller.AgentScopeMatches(ctx, caller.From(ctx), string(project)) {
+				deny()
+				return
+			}
+			result, err = c.Workflows.AgentCatalogue(ctx, project, ref, example)
+		}
+	case r.Method == http.MethodPost && id == "" && r.URL.RawQuery == "" && caller.AgentScopeMatches(ctx, caller.From(ctx), string(project)):
+		data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+		if e != nil {
+			deny()
+			return
+		}
+		in, e := flow.DecodeAgentEdit(data)
+		if e != nil {
+			deny()
+			return
+		}
+		result, err = c.Workflows.AgentAuthor(ctx, project, in)
+	default:
+		deny()
+		return
+	}
+	if errors.Is(err, store.ErrWorkflowScope) {
+		deny()
+		return
+	}
+	var diag flow.Diagnostic
+	if errors.As(err, &diag) {
+		envelope.WriteAPIError(w, r, 409, "conflict", "WORKFLOW_DIAGNOSTIC", diag.Error(), map[string]any{"document": diag.Document, "line": diag.Line, "path": diag.Path, "problem": diag.Problem})
+		return
+	}
+	c.workflowControl(w, r, result, err)
 }

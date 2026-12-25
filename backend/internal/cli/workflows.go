@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -20,15 +21,37 @@ import (
 func newWorkflowsCommand(c *commandContext) *cobra.Command {
 	var project, ref, base, file, presets, output string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflows list|copy|draft|validate|preview|publish|run|decide|recheck|inputs|save|submit [session]", Short: "Manage project workflow revisions and inspect execution", Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) < 1 || len(args) > 2 {
-			return usageError{fmt.Errorf("provide an operation and optional session")}
-		}
-		return nil
-	}}
+	var example bool
+	cmd := &cobra.Command{
+		Use:   "workflows list|get|copy|draft|validate|preview|publish|run|decide|recheck|inputs|save|submit [session]",
+		Short: "Manage project workflow revisions and inspect execution",
+		Long: `Prepare a host draft for a person to publish in Workflows → Drafts.
+Project leads and orchestrators can list, get, copy, draft, validate and preview.
+Use get --ref ID@VERSION (--example for templates) to read source and revision.
+Omit --file for structural checks of a saved ref on a scoped agent connection.
+Scoped agents can omit --presets to retain draft overrides.
+Operators must supply --presets on draft and publish to retain overrides.
+run SESSION reads an existing run. Publication, decisions, rechecks and launch
+consent require an operator. See ao guide workflows.`,
+		Example: `  ao workflows list --project demo
+  ao workflows copy --project demo --base ao.implementation@1 --ref team.build@1
+  ao workflows get --project demo --ref team.build@1
+  ao workflows draft --project demo --ref team.build@1 --revision 1 --file edited.yaml
+  ao workflows validate --project demo --ref team.build@1 --revision 2
+  ao workflows preview --project demo --ref team.build@1 --revision 2 --base ao.implementation@1
+  ao workflows run demo-1`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) < 1 || len(args) > 2 {
+				return usageError{fmt.Errorf("provide an operation and optional session")}
+			}
+			return nil
+		}}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		op := args[0]
 		var result json.RawMessage
+		if example && op != "get" {
+			return usageError{errors.New("--example requires get")}
+		}
 		read := func() ([]byte, error) {
 			if file == "-" {
 				return io.ReadAll(io.LimitReader(cmd.InOrStdin(), (256<<10)+1))
@@ -76,6 +99,9 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 				return e
 			}
 			path := "sessions/" + url.PathEscape(id) + "/workflow/run"
+			if op == "run" && (file != "" || ref != "" || base != "" || revision != 0 || presets != "") {
+				return usageError{errors.New("run reads a session and takes no control input")}
+			}
 			if op == "run" {
 				err = c.getJSON(cmd.Context(), path, &result)
 			} else {
@@ -97,49 +123,85 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 				return usageError{fmt.Errorf("provide --project")}
 			}
 			path := "projects/" + url.PathEscape(project) + "/workflows"
+			_, scoped, transportErr := agentcli.Client(os.Getenv)
+			if transportErr != nil {
+				return transportErr
+			}
 			switch op {
+			case "get":
+				if !domain.ValidWorkflowRevision(ref) || !scoped {
+					return usageError{errors.New("get requires --ref ID@VERSION on a scoped agent connection")}
+				}
+				path += "?ref=" + url.QueryEscape(ref)
+				if example {
+					path += "&example=true"
+				}
+				err = c.getJSON(cmd.Context(), path, &result)
 			case "list":
 				err = c.getJSON(cmd.Context(), path, &result)
 			case "copy", "draft", "validate", "preview", "publish":
-				d := flow.Definition{Ref: ref, Revision: revision}
-				if op != "copy" {
+				d := flow.AgentDocument{Ref: ref, Revision: revision}
+				saved := scoped && (op == "validate" || op == "preview") && file == ""
+				if saved && (ref == "" || presets != "") {
+					return usageError{errors.New("use --ref for saved contents or --file for an in-memory check")}
+				}
+				if scoped && op == "draft" && revision != 0 && ref == "" {
+					return usageError{errors.New("use --ref with --revision to identify the draft to edit")}
+				}
+				if op == "copy" && (file != "" || presets != "" || revision != 0) {
+					return usageError{errors.New("copy creates a fresh draft from --base")}
+				}
+				if op != "copy" && !saved {
 					b, e := read()
 					if e != nil {
 						return usageError{fmt.Errorf("read --file: %w", e)}
 					}
-					d.Source = string(b)
+					source := string(b)
+					d.Source = &source
 					if d.Ref == "" {
-						if doc, e := flow.Import(d.Source); e == nil {
+						if doc, e := flow.Import(source); e == nil {
 							d.Ref, _ = doc.Fields["id"].(string)
+						} else if scoped && op == "draft" {
+							return fmt.Errorf("read YAML id: %w", e)
+						}
+						if scoped && op == "draft" && d.Ref == "" {
+							return usageError{errors.New("a new draft needs a YAML id such as team.build@1")}
 						}
 					}
-				} else if base == "" || ref == "" {
+				} else if op == "copy" && (base == "" || ref == "") {
 					return usageError{fmt.Errorf("provide --base and --ref")}
 				}
 				if presets != "" {
 					b, e := os.ReadFile(presets)
-					if e != nil || json.Unmarshal(b, &d.Presets) != nil {
+					values, decodeErr := flow.DecodeAgentPresets(b)
+					if e != nil || decodeErr != nil {
 						return usageError{fmt.Errorf("provide a JSON array of presets")}
 					}
+					d.Presets = &values
 				}
-				err = c.postJSON(cmd.Context(), path, map[string]any{"operation": op, "definition": d, "base": base}, &result)
+				err = c.postJSON(cmd.Context(), path, flow.AgentEdit{Operation: op, Definition: d, Base: base}, &result)
 			default:
 				return usageError{fmt.Errorf("unknown workflow operation %q", op)}
 			}
 		}
 		if err != nil {
+			var response apiResponseError
+			if errors.As(err, &response) && response.ErrorBody.Code == "WORKFLOW_DIAGNOSTIC" {
+				_ = writeJSON(cmd.OutOrStdout(), response.ErrorBody.Details)
+			}
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), result)
 	}
 	f := cmd.Flags()
+	f.BoolVar(&example, "example", false, "Read the example even if the same ref exists in the project")
 	f.StringVar(&project, "project", "", "Project ID")
 	f.StringVar(&ref, "ref", "", "Pinned workflow revision, or the assigned Artifact ID for save")
 	f.StringVar(&output, "output", "", "New local file for save (never overwritten)")
 	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
 	f.StringVar(&file, "file", "", "Workflow YAML or decision/recheck JSON, - for standard input")
-	f.StringVar(&presets, "presets", "", "Role preset JSON file")
-	f.Int64Var(&revision, "revision", 0, "Expected draft revision")
+	f.StringVar(&presets, "presets", "", "File containing a JSON array of role presets. Use [] to clear overrides")
+	f.Int64Var(&revision, "revision", 0, "Expected storage revision from get, omit for create only (distinct from @version)")
 	return cmd
 }
 

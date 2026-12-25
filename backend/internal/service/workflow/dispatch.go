@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -491,7 +492,7 @@ type Decision struct {
 }
 
 func (c *Coordinator) Decide(ctx context.Context, id Run, d Decision) error {
-	if c.Human == nil || d.RequestID == "" {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" || c.Human == nil || d.RequestID == "" {
 		return ErrStale
 	}
 	actor, err := c.Human(ctx, id)

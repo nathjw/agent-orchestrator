@@ -1,0 +1,249 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
+	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
+	cfg := setConfigEnv(t)
+	dir, err := os.MkdirTemp("", "ao-flow-")
+	require.NoError(t, err)
+	defer os.RemoveAll(dir)
+	t.Setenv("AO_DATA_DIR", dir)
+	now := time.Now().UTC()
+	require.NoError(t, runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: 1, StartedAt: now}))
+	ctx := t.Context()
+	db, err := sqlite.Open(dir)
+	require.NoError(t, err)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: dir, RegisteredAt: now}))
+	actor, err := db.CreateSession(ctx, domain.SessionRecord{ProjectID: "demo", Kind: domain.KindWorker, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	c := &svc.Coordinator{Store: db}
+	router := httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Workflows: c}, httpd.ControlDeps{})
+	const ref = "team.my-build@1"
+	t.Run("lead", func(t *testing.T) {
+		broker, err := agentcli.New(dir, db)
+		require.NoError(t, err)
+		defer broker.Close()
+		env, err := broker.Env(ctx, agentcli.Principal{SessionID: string(actor.ID), ProjectID: "demo"})
+		require.NoError(t, err)
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+		t.Setenv("AO_SESSION_ID", string(actor.ID))
+		t.Setenv("AO_PROJECT_ID", "demo")
+		serve, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- broker.Serve(serve, router) }()
+		defer func() { cancel(); require.NoError(t, <-done) }()
+		run := func(wantOK bool, input string, args ...string) string {
+			t.Helper()
+			out, stderr, err := executeCLI(t, Deps{In: strings.NewReader(input)}, append([]string{"workflows"}, args...)...)
+			if !wantOK {
+				require.Error(t, err, args)
+				return out + stderr + err.Error()
+			}
+			require.NoError(t, err, stderr)
+			return out
+		}
+		list := run(true, "", "list", "--project", "demo")
+		require.Contains(t, list, domain.ImplementationWorkflow)
+		require.Contains(t, list, "specification-writer")
+		require.NotContains(t, list, "source\":")
+		run(false, "", "list", "--project", "other")
+		copyArgs := []string{"copy", "--project", "demo", "--base", domain.ImplementationWorkflow, "--ref", ref}
+		saved := run(true, "", copyArgs...)
+		var draft svc.AuthorDefinition
+		require.NoError(t, json.Unmarshal([]byte(saved), &draft))
+		require.Equal(t, "draft", draft.Kind)
+		require.EqualValues(t, 1, draft.Revision)
+		run(false, "", copyArgs...)
+		get := func(ref string) svc.AuthorSource {
+			t.Helper()
+			var d svc.AuthorSource
+			require.NoError(t, json.Unmarshal([]byte(run(true, "", "get", "--project", "demo", "--ref", ref)), &d))
+			return d
+		}
+		require.Equal(t, "builtin", get(domain.ImplementationWorkflow).Kind)
+		// An operator can delete a draft between get and save. Recreating
+		// its ref must return the host's new revision, even on a fresh copy.
+		const reused = "team.reused@1"
+		old, err := db.EditWorkflow(ctx, "demo", "copy", domain.ImplementationWorkflow, flow.Definition{Ref: reused})
+		require.NoError(t, err)
+		stale := get(reused)
+		_, err = db.ManageWorkflow(ctx, "demo", flow.LibraryRequest{Action: "deleteDraft", Ref: reused, Revision: stale.Revision, Generation: old.Definition.Family.Generation})
+		require.NoError(t, err)
+		var replacement svc.AuthorDefinition
+		require.NoError(t, json.Unmarshal([]byte(run(true, "", "copy", "--project", "demo", "--base", domain.ImplementationWorkflow, "--ref", reused)), &replacement))
+		require.Greater(t, replacement.Revision, stale.Revision)
+		require.Equal(t, replacement, get(reused).AuthorDefinition)
+		run(false, stale.Source+"\n# stale", "draft", "--project", "demo", "--ref", reused, "--revision", "1", "--file", "-")
+		require.Equal(t, stale.Source, get(reused).Source)
+		d := get(ref)
+		require.Equal(t, []flow.Preset{}, d.Presets)
+		require.Equal(t, draft.Revision, d.Revision)
+		source := strings.Replace(d.Source, "Carry out the brief", "Build and test", 1)
+		require.NotEqual(t, d.Source, source)
+		path := filepath.Join(dir, "edit.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(source), 0600))
+		run(true, "", "draft", "--project", "demo", "--ref", ref, "--revision", "1", "--file", path)
+		edited := get(ref)
+		require.Equal(t, source, edited.Source)
+		require.EqualValues(t, 2, edited.Revision)
+		run(true, "", "validate", "--project", "demo", "--ref", ref, "--revision", "2")
+		var preview svc.StructuralPreview
+		require.NoError(t, json.Unmarshal([]byte(run(true, "", "preview", "--project", "demo", "--ref", ref, "--revision", "2", "--base", domain.ImplementationWorkflow)), &preview))
+		require.Contains(t, preview.Changes, "steps")
+		require.Equal(t, "implementation", preview.TaskType)
+		require.Len(t, preview.Delivery, 2)
+		require.Equal(t, "Text", preview.Inputs["prompt"])
+		require.Equal(t, "Settlement", preview.Outputs["result"])
+		require.Empty(t, preview.Issues)
+		require.Equal(t, edited, get(ref))
+		t.Logf("%s draft r1 → r%d, %s, changes %v, delivery %v", ref, edited.Revision, preview.TaskType, preview.Changes, preview.Delivery)
+		for _, bad := range []string{"id: team.redirect@1", "steps: [", source + "\n---\nid: team.redirect@1"} {
+			run(false, bad, "draft", "--project", "demo", "--ref", ref, "--revision", "2", "--file", "-")
+		}
+		run(false, source, "draft", "--project", "demo", "--ref", ref, "--file", "-")
+		run(false, source, "publish", "--project", "demo", "--ref", ref, "--revision", "2", "--file", "-")
+		require.Equal(t, edited, get(ref))
+		operator, err := db.EditWorkflow(ctx, "demo", "draft", "", flow.Definition{Ref: ref, Revision: 2, Source: source + "\n# human edit"})
+		require.NoError(t, err)
+		require.Contains(t, run(false, source, "draft", "--project", "demo", "--ref", ref, "--revision", "2", "--file", "-"), "revision changed")
+		require.Equal(t, operator.Definition.Source, get(ref).Source)
+		const second = "team.independent@7"
+		var example svc.AuthorSource
+		require.NoError(t, json.Unmarshal([]byte(run(true, "", "get", "--project", "demo", "--example", "--ref", "team.specification@1")), &example))
+		independent := strings.Replace(example.Source, example.Ref, second, 1)
+		preset := filepath.Join(dir, "preset.json")
+		require.NoError(t, os.WriteFile(preset, []byte(`[{"role":"specification-writer","harness":"codex","model":"demo","effort":"default","instructions":"Fixture instructions"}]`), 0600))
+		run(true, independent, "draft", "--project", "demo", "--file", "-", "--presets", preset)
+		run(true, independent+"\n# edit", "draft", "--project", "demo", "--revision", "1", "--ref", second, "--file", "-")
+		require.Len(t, get(second).Presets, 1)
+		require.Contains(t, run(true, "", "preview", "--project", "demo", "--ref", second), "Fixture instructions")
+		require.Contains(t, run(false, "apiVersion: ao/v1\nid: team.test@1\nsteps: []", "validate", "--project", "demo", "--file", "-"), "problem")
+		require.NoError(t, os.WriteFile(preset, []byte("[]"), 0600))
+		require.NotContains(t, run(true, independent, "validate", "--project", "demo", "--file", "-", "--presets", preset), "Fixture instructions")
+		require.Len(t, get(second).Presets, 1)
+		testScopedRun(t, c, run)
+	})
+	require.NoError(t, db.Close())
+	db, err = sqlite.Open(dir)
+	require.NoError(t, err)
+	defer db.Close()
+	c.Store = db
+	const catalogue = "/api/v1/projects/demo/workflows"
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, httptest.NewRequest("GET", catalogue, nil))
+	require.Equal(t, 200, rr.Code)
+	var library controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &library))
+	count := 0
+	for _, d := range library.Definitions {
+		if d.Ref != ref && d.Ref != "team.independent@7" {
+			continue
+		}
+		count++
+		require.False(t, d.Published)
+		if d.Ref == ref {
+			require.Contains(t, d.Source, "human edit")
+		} else {
+			require.Len(t, d.Presets, 1)
+		}
+		b, err := json.Marshal(controllers.WorkflowEdit{Operation: "publish", Definition: d})
+		require.NoError(t, err)
+		rr = httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest("POST", catalogue, bytes.NewReader(b)))
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		var published flow.Preview
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &published))
+		require.True(t, published.Definition.Published)
+		t.Logf("operator reopened %s draft r%d and published", d.Ref, d.Revision)
+	}
+	require.Equal(t, 2, count)
+}
+
+func testScopedRun(t *testing.T, c *svc.Coordinator, run func(bool, string, ...string) string) {
+	ctx, now := t.Context(), time.Now().UTC()
+	const ref = "team.gate@1"
+	src := strings.Replace(flow.Implementation, domain.ImplementationWorkflow, ref, 1)
+	src = strings.Replace(src, "  - if: $ctx.assign", `  - id: check
+    human: Secret question
+    with: {brief: $in.prompt}
+    choices: [approve, reject]
+  - if: {eq: [$check.choice, reject]}
+    then:
+      - end: rejected
+  - if: $ctx.assign`, 1)
+	_, err := c.Store.EditWorkflow(ctx, "demo", "publish", "", flow.Definition{Ref: ref, Source: src})
+	require.NoError(t, err)
+	launch, err := c.Store.ResolveWorkflow(ctx, "demo", flow.Selection{Ref: ref, Harness: "codex"})
+	require.NoError(t, err)
+	plan, err := flow.Recompile(launch.Graph, launch.Snapshot)
+	require.NoError(t, err)
+	root, err := c.Store.CreateSession(ctx, domain.SessionRecord{WorkflowRef: ref, WorkflowLaunch: launch, ProjectID: "demo", Kind: domain.KindWorker, Harness: domain.HarnessCodex, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	require.NoError(t, c.Store.ProvisionWorkflow(ctx, root.ID, "private brief", true))
+	id := svc.Run{Root: root.ID, ID: "private-run"}
+	require.NoError(t, c.Start(ctx, svc.Launch{Live: true, Run: id, Epoch: 1, Policy: 1, Plan: plan, Inputs: flow.Record{"prompt": "private brief", "files": []any{}}, Context: flow.Record{"assign": true}}))
+	operator, err := c.InspectRun(ctx, root.ID, nil)
+	require.NoError(t, err)
+	gate := operator.Steps[0]
+	require.Equal(t, "decide", gate.Control)
+	in := svc.GateInput{Run: id.ID, Revision: gate.Revision, Key: gate.Key, Evidence: gate.Evidence, Choice: "reject", Notes: "secret notes", RequestID: "human"}
+	b, err := json.Marshal(in)
+	require.NoError(t, err)
+	for _, want := range []string{"awaiting human decision", "rejected"} {
+		before, err := c.View(ctx, id)
+		require.NoError(t, err)
+		out := run(true, "", "run", string(root.ID))
+		require.Contains(t, out, ref)
+		require.Contains(t, out, want)
+		var view svc.AgentRun
+		require.NoError(t, json.Unmarshal([]byte(out), &view))
+		require.Equal(t, want == "awaiting human decision", view.Active)
+		require.Equal(t, "check", view.Steps[0].Name)
+		t.Logf("%s active=%t step=%s status=%s outcome=%s", view.WorkflowRef, view.Active, view.Steps[0].Name, view.Steps[0].Status, view.Outcome)
+		for _, secret := range []string{"Secret question", "private brief", "secret notes", id.ID, gate.Key, gate.Evidence, "choices", "control", "publisher", "account"} {
+			require.NotContains(t, out, secret)
+		}
+		run(false, string(b), "decide", string(root.ID), "--file", "-")
+		run(false, string(b), "recheck", string(root.ID), "--file", "-")
+		after, err := c.View(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		if want == "awaiting human decision" {
+			_, err = c.InspectRun(ctx, root.ID, &in)
+			require.NoError(t, err)
+		}
+	}
+}
+
+func TestWorkflowPresetHelp(t *testing.T) {
+	out, _, err := executeCLI(t, Deps{}, "workflows", "--help")
+	require.NoError(t, err)
+	help := strings.Join(strings.Fields(out), " ")
+	require.Contains(t, help, "Scoped agents can omit --presets to retain draft overrides")
+	require.Contains(t, help, "Operators must supply --presets on draft and publish to retain overrides")
+}

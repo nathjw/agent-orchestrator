@@ -26,6 +26,7 @@ var guideTopics = []Guide{
 	{Topic: "task-agents", Title: "Task agents", When: "Before managing additional agents in a shared checkout"},
 	{Topic: "review", Title: "Code review", When: "Before requesting or inspecting a native review"},
 	{Topic: "queue", Title: "Work queues", When: "Before proposing work or supervising a queue lead"},
+	{Topic: "workflows", Title: "Project workflows", When: "Before preparing a workflow draft for publication or explaining a recorded run"},
 	{Topic: "planning", Title: "Planning delivery", When: "Before delivering a saved Planning task for acceptance"},
 	{Topic: "artifacts", Title: "File deliverables", When: "Before returning a requested file deliverable"},
 	{Topic: "rendering", Title: "HTML previews", When: "Before rendering or presenting a visual result"},

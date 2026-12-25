@@ -34,6 +34,14 @@ For controlled acceptance tests, the isolated native review trial and the adopti
 
 Use the shell’s Back action to dismiss a validation preview or compact inspector before leaving the editor. In a text field, Ctrl or Command + Z undoes typing. The toolbar’s **Undo** also covers structural changes. After a failed preview in a task or work item, use **Retry preview** and check the roster and publisher again before submitting.
 
+You can also ask a project lead or project orchestrator to prepare a draft.
+The [scoped CLI guide](../backend/internal/skillassets/using-ao/guides/workflows.md)
+shows how to copy or create a workflow, edit at the current storage revision,
+and check it with the host compiler. Open **Workflows → Drafts** on that host
+and project to review the returned ref, edit and publish. Agent previews leave
+live account and launch checks to you. An agent can also explain an existing
+run with `ao workflows run SESSION`. Decisions and rechecks stay with you.
+
 #### Manage the workflow library
 
 Expand **Name and description** when creating a workflow, or choose **Manage** → **Edit details** on a saved project card. All versions share the details. Search by name, description or exact ID. Two workflows can share a name, so check the ID and project before making changes. Built-ins and example templates stay read-only.

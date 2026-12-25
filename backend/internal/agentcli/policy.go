@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func (b *Broker) session(ctx context.Context, p Principal, id string) (domain.SessionRecord, error) {
@@ -109,6 +110,21 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 			return nil
 		}
 	case "projects":
+		if len(parts) >= 3 && parts[2] == "workflows" {
+			if len(parts) != 3 || parts[1] != p.ProjectID || !flow.AuthorAllowed(actor) {
+				return fmt.Errorf("workflow authoring requires an active project lead or orchestrator")
+			}
+			if in.Method == http.MethodGet && len(in.Body) == 0 {
+				if _, _, ok := flow.AuthorQuery(u.RawQuery); ok {
+					return nil
+				}
+			}
+			if in.Method == http.MethodPost && u.RawQuery == "" {
+				_, err := flow.DecodeAgentEdit(in.Body)
+				return err
+			}
+			return fmt.Errorf("workflow control is unavailable to agents")
+		}
 		if len(parts) == 5 && p.ProjectID != "" && parts[1] == p.ProjectID && parts[2] == "work-queue" && parts[3] == "drafts" && (in.Method == http.MethodGet || in.Method == http.MethodPut || in.Method == http.MethodDelete) {
 			return nil // scoped caller, strict draft DTO and transactional draft fence
 		}
@@ -217,6 +233,10 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 		tail := strings.Join(parts[2:], "/")
 		if in.Method == http.MethodGet {
 			switch tail {
+			case "workflow/run":
+				if flow.AuthorAllowed(actor) && len(in.Body) == 0 && u.RawQuery == "" {
+					return nil
+				}
 			case "", "pr", "reviews", "task-agents", "task-agent/terminal-history", "work-queue-presets", "conversation", "context", "timeline", "history", "fork-options", "workflow":
 				return nil
 			}
