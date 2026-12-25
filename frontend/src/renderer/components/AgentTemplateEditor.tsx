@@ -1,0 +1,229 @@
+import { useState } from "react";
+import { inputError, updateTemplate, type TemplateDraft, type TemplateResponse } from "../lib/agent-templates";
+import { familyOf, nextVersion, versionOf } from "../lib/workflow-definitions";
+import { record } from "../lib/workflow-graph";
+import { formatSource, projection, type Fields, type Value } from "../lib/workflow-session";
+import { parseTemplateSource, requestTemplate, useTemplateRead, type TemplateScope, type TemplateStore } from "../hooks/useAgentTemplates";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { RecordTypes, TypeChoice } from "./WorkflowContracts";
+import { input, WorkflowAgentFields } from "./WorkflowField";
+import { ValidationRules } from "./WorkflowSettings";
+import { codeBlock, DataExample, panel, subtle, TemplateSummary, TemplateUses } from "./AgentTemplateSummary";
+
+type Props = {
+	scope: TemplateScope;
+	store: TemplateStore;
+	draft: TemplateDraft;
+	back: () => void;
+	published: (ref: string, base?: string) => void;
+};
+
+function TemplateInputs({ draft, change }: { draft: TemplateDraft; change: (next: TemplateDraft) => void }) {
+	const doc = draft.doc!;
+	const rows = draft.rows ?? Object.entries(record(doc.inputs));
+	const update = (next: [string, Value][]) => change(updateTemplate(draft, {}, next));
+	return <>
+		<div className="flex flex-wrap items-center justify-between gap-2">
+			<h2 className="font-semibold">What it receives</h2>
+			<Button variant="outline" size="sm" onClick={() => update([...rows, ["", "Text"]])}>Add input</Button>
+		</div>
+		{!rows.length && <p>No inputs. The step can still supply a prompt.</p>}
+		{rows.map(([key, value], i) => {
+			const name = "Input " + (i + 1);
+			const error = inputError(rows, key);
+			function set(pair: [string, Value]) {
+				const next = rows.slice();
+				next[i] = pair;
+				update(next);
+			}
+			return <div key={i} className="space-y-2 border-b border-border pb-3">
+				<div className="flex items-center gap-1">
+					<Input aria-label={name + " name"} className="min-w-0 flex-1" placeholder="Input name"
+						value={key} aria-invalid={!!error} onChange={e => set([e.target.value, value])} />
+					{!!i && <Button variant="quiet" size="sm" aria-label={"Move input " + (i + 1) + " earlier"} onClick={() => {
+						const next = rows.slice();
+						next.splice(i - 1, 0, ...next.splice(i, 1));
+						update(next);
+					}}>↑</Button>}
+					<Button variant="quiet" size="sm" aria-label={"Remove input " + (i + 1)}
+						onClick={() => update(rows.filter((_, j) => j !== i))}>Remove</Button>
+				</div>
+				{error && <p className="text-error">{error}</p>}
+				<TypeChoice name={name} value={value} doc={doc} change={v => set([key, v])} />
+			</div>;
+		})}
+		<h2 className="font-semibold">Required result</h2>
+		<TypeChoice doc={doc} name="Result" result value={doc.returns ?? ""} change={returns => change(updateTemplate(draft, { returns }))} />
+	</>;
+}
+
+export function AgentTemplateEditor({ scope, store, draft: opened, back, published }: Props) {
+	// Query notifications are batched. Keep typing synchronous even when the
+	// next input event arrives before the library observes the previous edit.
+	const [draft, setDraft] = useState(opened);
+	const { ref, doc, saved, source, base } = draft;
+	const [raw, setRaw] = useState(!doc);
+	const [review, setReview] = useState<TemplateResponse>();
+	const [confirm, setConfirm] = useState(false);
+	const { pending, error, run, reset, setError } = useTemplateRead();
+	const remote = store.templates.find(t => t.ref === ref);
+	const conflict = !!store.query.data && (remote ? remote.published || remote.revision !== (saved?.revision ?? 0) : !!saved);
+	const family = store.templates.filter(t => familyOf(t.ref) === familyOf(ref));
+	const archived = family.some(t => t.archived);
+	const next = nextVersion(ref, [...family, ...store.local].map(t => t.ref));
+	const invalid = !versionOf(ref) || ref.startsWith("ao.");
+	const dirty = source !== saved?.source || !!draft.rows;
+	const locked = store.busy || !!pending;
+	const stale = !scope.catalogue.management || !store.query.data || store.query.isError || store.query.isFetching;
+	const occupied = !saved && (scope.catalogue.definitions.some(t => familyOf(t.ref) === familyOf(ref)) ||
+		store.local.some(d => d.key !== draft.key && d.ref === ref));
+	const target = saved ?? { ref, revision: 0, generation: 0, published: false, archived: false };
+	const change = (value: TemplateDraft) => {
+		reset();
+		setReview(undefined);
+		setConfirm(false);
+		setDraft(value);
+		store.remember(value);
+	};
+	const patch = (fields: Fields) => change(updateTemplate(draft, fields));
+	const check = async () => {
+		if (draft.rows) return setError("Fix the highlighted input names before review.");
+		if (invalid || !source.trim()) return setError("Choose a project ID with a numeric version and enter the template YAML.");
+		await run("Checking template…", async () => {
+			const result = await requestTemplate(scope, { operation: "preview", ref, source });
+			if (result.template?.ref !== ref || !projection(result.template.source)) throw new Error("Could not verify the template.");
+			return result;
+		}, setReview);
+	};
+	const validated = projection(review?.template?.source);
+	function write(operation: "draft" | "publish" | "discard") {
+		void run(operation === "draft" ? "Saving…" : operation === "publish" ? "Publishing…" : "Discarding…",
+			() => store.write({ operation, target, draft }), saved => {
+				if (operation === "draft" && saved) setDraft({ ...draft, saved });
+				if (operation === "publish") published(ref, base);
+				if (operation === "discard") back();
+			});
+	}
+	function recover() {
+		if (!next) return;
+		const moved = { ...draft, ref: next, saved: undefined, base: remote?.published ? ref : base };
+		if (doc) change(updateTemplate(moved, { id: next }));
+		else change(moved);
+	}
+	function visual() {
+		if (doc) return setRaw(false);
+		void run("Reading YAML…", () => parseTemplateSource(scope, ref, source), parsed => {
+			if (parsed.id !== ref) return setError("Set the YAML id to " + ref + " before switching to visual editing.");
+			change({ ...draft, doc: parsed });
+			setRaw(false);
+		});
+	}
+	const problem = (path: string) => error.includes("$." + path) && <p className="text-error">{error}</p>;
+	return <div className="space-y-4">
+		<div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background py-2">
+			<div>
+				<h1 className="text-xl font-semibold">{validated ? "Review before publishing" : "Edit agent template"}</h1>
+				<p className={subtle} role="status">{pending || (conflict ? "Concurrent changes" : dirty ? "Local changes" : "Draft saved")} · {ref}</p>
+			</div>
+			<div className="flex flex-wrap gap-2">
+				{validated ? <>
+					<Button variant="outline" disabled={locked} onClick={() => { setReview(undefined); reset(); }}>Back to editing</Button>
+					<Button disabled={locked || stale || occupied || !!error || conflict || archived} onClick={() => write("publish")}>Publish v{versionOf(ref)}</Button>
+				</> : <>
+					<Button size="sm" variant="quiet" disabled={locked || stale} onClick={() => {
+						if (!saved && draft.initial === source && !draft.rows) { store.forget(draft); back(); }
+						else setConfirm(true);
+					}}>Discard draft</Button>
+					<Button size="sm" variant="outline" disabled={locked || stale || occupied || conflict || invalid || !!draft.rows || !dirty}
+						onClick={() => write("draft")}>Save draft</Button>
+					<Button size="sm" disabled={locked || stale || occupied || conflict} onClick={check}>Review &amp; publish</Button>
+				</>}
+			</div>
+		</div>
+		{occupied && <p className="text-error">Choose a different ID. This one belongs to a workflow or another local draft.</p>}
+		{error && !conflict && <p className="text-error" role="alert">{error}</p>}
+		{conflict && <div role="alert" className={panel}>
+			<p>{remote?.published ? "This version was published." : "The host draft changed."} Your work is still here. Continue separately to keep both versions.</p>
+			{next && <Button disabled={locked || stale} onClick={recover}>Continue as v{versionOf(next)}</Button>}
+			{!doc && <p>After recovery, update the id in YAML before review.</p>}
+		</div>}
+		{archived && <p>Restore the archived family before publishing.</p>}
+		{confirm && <div className={panel}>
+			<p>{saved && !conflict ? "Discard this saved draft and its local changes?" : "Discard these local changes? Host versions will stay unchanged."}</p>
+			<Button disabled={locked} variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>{" "}
+			<Button disabled={locked || stale} onClick={() => {
+				if (saved && !conflict) write("discard");
+				else { store.forget(draft); back(); }
+			}}>Confirm discard</Button>
+		</div>}
+		{validated ? <div className="grid items-start gap-4 @3xl:grid-cols-[3fr_2fr]">
+			<div className={panel}>
+				<h2 className="text-lg font-semibold">{String(validated.name || ref)} · v{versionOf(ref)}</h2>
+				<TemplateSummary doc={validated} />
+			</div>
+			<div className={panel}>
+				{review?.issues?.map(issue => <p className="text-error" key={issue}>{issue}</p>)}
+				{review?.effective && <p>Host preview · {review.effective.harness} · {review.effective.model} · {review.effective.effort}</p>}
+				<p>Publishing makes this version available in the project. Existing assignments stay pinned.</p>
+				{base && <TemplateUses scope={scope} target={base} />}
+				<DataExample doc={validated} />
+			</div>
+		</div> : <fieldset className="min-w-0 space-y-3" disabled={locked}>
+			<div className="flex flex-wrap items-center gap-2">
+				<label className="flex min-w-0 flex-1 flex-wrap items-center gap-2">Project template ID
+					<Input className="max-w-72" readOnly={!!saved || !!base} aria-label="Project template ID" value={ref}
+						onChange={e => {
+							const ref = e.target.value;
+							change(doc ? updateTemplate({ ...draft, ref }, { id: ref }) : { ...draft, ref });
+						}} />
+				</label>
+				<Button variant="outline" size="sm" disabled={!!draft.rows} onClick={() => raw ? visual() : setRaw(true)}>
+					{raw ? "Visual editor" : "YAML"}
+				</Button>
+			</div>
+			{invalid && <p className="text-error">Choose a project ID such as team.reviewer@1. AO reserves ao. IDs.</p>}
+			{raw || !doc ? <>
+				<p>Keep the YAML id equal to {ref}. Visual changes reformat YAML and remove comments.</p>
+				<textarea className={input + " w-full font-mono"} rows={24} aria-label="Template YAML" value={source}
+					onChange={e => change({ ...draft, doc: undefined, source: e.target.value })} />
+			</> : <div className="grid items-start gap-4 @3xl:grid-cols-[1.15fr_1fr]">
+				<div className={panel}>
+					<h2 className="font-semibold">What this agent does</h2>
+					{(["name", "description"] as const).map(key => <label key={key} className="block space-y-1">
+						{key === "name" ? "Name" : "Description"}
+						<Input value={String(doc[key] ?? "")} onChange={e => patch({ [key]: e.target.value })} />
+						{problem(key)}
+					</label>)}
+					<WorkflowAgentFields hostId={scope.hostId} name="Template" harness={String(doc.harness ?? "")} model={String(doc.model ?? "")}
+						effort={String(doc.effort ?? "")} readOnly={false} onChange={patch} />
+					{problem("harness")}{problem("model")}{problem("effort")}
+					<label className="block space-y-1">Instructions
+						<textarea aria-label="Instructions" className={input + " w-full leading-relaxed"} rows={9} value={String(doc.instructions ?? "")}
+							onChange={e => patch({ instructions: e.target.value })} />
+					</label>
+					{problem("instructions")}
+					<p className={subtle}>Applies to every use. Put the individual assignment in the step prompt.</p>
+					{source !== formatSource(doc) && <p className={subtle}>Visual changes reformat YAML and remove comments.</p>}
+				</div>
+				<div className={panel}>
+					<TemplateInputs draft={draft} change={change} />
+					{problem("inputs")}{problem("returns")}
+					<details><summary>Record types</summary><RecordTypes doc={doc} edit={patch} /></details>
+					{problem("types")}
+					<details><summary>Validation rules</summary>
+						<ValidationRules doc={doc} catalogue={scope.catalogue} readOnly={false} edit={next => {
+							const updated = updateTemplate({ ...draft, doc: next }, {});
+							change(updated);
+						}} />
+					</details>
+					{problem("validate")}
+					{!draft.rows && <DataExample doc={doc} />}
+					<details><summary>Exact data contract</summary><pre className={codeBlock}>
+						{formatSource({ inputs: doc.inputs, returns: doc.returns, types: doc.types, validate: doc.validate })}
+					</pre></details>
+				</div>
+			</div>}
+		</fieldset>}
+	</div>;
+}

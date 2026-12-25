@@ -4,7 +4,7 @@ import { baseName, safeTypes, typeName, validName } from "../lib/workflow-ports"
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { button, input } from "./WorkflowField";
 
-export function NamedEntry({ name, taken, add }: { name: string; taken: string[]; add: (key: string) => void }) {
+export function NamedEntry({ name, taken, add, action }: { action?: string; name: string; taken: string[]; add: (key: string) => void }) {
 	const [key, set] = useState("");
 	const entry = useRef<HTMLInputElement>(null);
 	const conflict = taken.includes(key);
@@ -12,7 +12,7 @@ export function NamedEntry({ name, taken, add }: { name: string; taken: string[]
 		<input ref={entry} className={input + " flex-1 basis-28"} aria-label={name + " name"} placeholder={name + " name"}
 			value={key} onChange={e => set(e.target.value)} />
 		<button type="button" className={button} disabled={!validName(key) || conflict}
-			onClick={() => { entry.current?.focus(); add(key); set(""); }}>Add {name}</button>
+			onClick={() => { entry.current?.focus(); add(key); set(""); }}>{action ?? "Add " + name}</button>
 		{key && (conflict || !validName(key)) && <p className="w-full text-error">
 			{conflict ? "Name already in use." : "Start with a letter. Use up to 80 letters, digits, underscores or hyphens."}
 		</p>}
@@ -73,7 +73,7 @@ export function ContractFields({ doc, fields, change, name, workflowTypes }: {
 export function RecordTypes({ doc, edit }: { doc: Fields; edit: (d: Fields) => void }) {
 	const types = record(doc.types);
 	return <div className="space-y-2 py-2">
-		<p>Records are shared across this workflow. Edit their rules under Validation rules.</p>
+		<p>Records can be reused across inputs and results. Edit their rules under Validation rules.</p>
 		{Object.entries(types).map(([key, fields]) => <details key={key}>
 			<summary>{key} · {Object.keys(record(fields)).length} fields</summary>
 			<ContractFields name="field" doc={doc} fields={record(fields)}

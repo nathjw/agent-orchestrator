@@ -63,23 +63,6 @@ export function agentFor(name: string, doc: Fields, catalogue: Catalogue, curren
 	return { local, settings, inputs: lead?.inputs ?? inputs, result, missing: [...missing] };
 }
 
-// Add missing records only by explicit request. Never silently change a
-// workflow's own validation rules or replace an incompatible nested type.
-export function addTemplateTypes(doc: Fields, name: string, catalogue: Catalogue) {
-	const { settings, missing } = agentFor(name, doc, catalogue);
-	if (!settings || !missing.length) return;
-	const types = { ...record(doc.types) };
-	const validate = { ...record(doc.validate) };
-	for (const [key, fields] of Object.entries(record(settings.types))) {
-		if (Object.hasOwn(types, key) || Object.hasOwn(validate, key)) continue;
-		types[key] = fields;
-		const predicate = record(settings.validate)[key];
-		if (predicate !== undefined) validate[key] = predicate;
-	}
-	const next = { ...doc, types, ...(Object.keys(validate).length ? { validate } : {}) };
-	return agentFor(name, next, catalogue).missing.length ? undefined : next;
-}
-
 export function agentNames(doc: Fields) {
 	return new Set(["task.lead", ...Object.keys(record(doc.agents))]);
 }

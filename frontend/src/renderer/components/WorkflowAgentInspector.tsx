@@ -1,15 +1,15 @@
 import { useRef, useState } from "react";
 import { replaceNode, changeRoleResult } from "../lib/workflow-edits";
 import { label, record, type FlowNode } from "../lib/workflow-graph";
-import { addTemplateTypes, consumers, agentFor, agentNames, safeTypes, usedRoles } from "../lib/workflow-ports";
+import { consumers, agentFor, agentNames, safeTypes, usedRoles } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { button, input, WorkflowAgentFields } from "./WorkflowField";
 import { WorkflowBindings } from "./WorkflowBindings";
-import { ContractFields, NamedEntry, ResultShape, TypeChoice } from "./WorkflowContracts";
-import { TemplateLink } from "./WorkflowAgents";
+import { ContractFields, ResultShape, TypeChoice } from "./WorkflowContracts";
+import { WorkflowAgentChoice } from "./WorkflowAgentChoice";
 import type { InspectorProps } from "./WorkflowSettings";
 
-type Props = InspectorProps & { node: FlowNode };
+type Props = InspectorProps & { node: FlowNode; fresh?: boolean; picker?: object };
 
 export function WorkflowAgentInspector(props: Props) {
 	const { node, graph, catalogue, doc, edit, readOnly, hostId, preview } = props;
@@ -25,10 +25,10 @@ export function WorkflowAgentInspector(props: Props) {
 	const group = node.scope.lane === "parallel" ? node.scope.parent : undefined;
 	const downstream = consumers(graph, group?.value ?? step);
 	const destinations = [...new Set(downstream.map(n => n.title))].join(" · ");
-	const independent = useRef<HTMLButtonElement>(null);
+
 	const editInputs = useRef<HTMLButtonElement>(null);
 	const [ports, setPorts] = useState(false);
-	const [copy, setCopy] = useState(false);
+
 	const target = { selection: node.path, inPlace: true };
 	const change = (fields: Fields) => edit(replaceNode(doc, node, { ...step, ...fields }), target);
 	const resultType = String(step.returns ?? "");
@@ -39,22 +39,13 @@ export function WorkflowAgentInspector(props: Props) {
 	function configure(fields: Fields) {
 		if (local && settings) edit({ ...doc, agents: { ...agents, [name]: { ...settings, ...fields } } }, target);
 	}
-	function assign(next: string, declaration?: Fields) {
-		const nextDoc = declaration ? { ...doc, agents: { ...agents, [next]: declaration } } : doc;
-		const value: Fields = { ...step, agent: next, session: next === "task.lead" ? "lead" : "fresh" };
-		// Detaching changes who owns the settings. It must never expand
-		// the data sent to this step, even for a matching optional input.
-		if (!declaration) {
-			const nextRole = agentFor(next, doc, catalogue, step.returns);
-			value.returns = nextRole.result ?? resultType;
-		}
-		edit(replaceNode(nextDoc, node, value), target);
-		if (declaration) editInputs.current?.focus();
-		setPorts(!!declaration);
-		setCopy(false);
+	function assign(next: string) {
+		const value: Fields = { agent: next, session: next === "task.lead" ? "lead" : "fresh" };
+		if (lead || next === "task.lead") value.returns = agentFor(next, doc, catalogue, step.returns).result ?? resultType;
+		change(value);
+		setPorts(false);
 	}
 	const safe = safeTypes(doc);
-	const complete = role.missing.length ? addTemplateTypes(doc, name, catalogue) : undefined;
 	const evidence = Object.entries({ brief: "prompt", files: "files", spec: "spec" }).filter(([key, port]) =>
 		!Object.hasOwn(inputs, key) && Object.hasOwn(graph.inputs, port) && !Object.hasOwn(record(step.with), key));
 	function connectEvidence(key: string, port: string) {
@@ -72,7 +63,7 @@ export function WorkflowAgentInspector(props: Props) {
 				<select aria-label="Agent" className={input + " w-full"} value={name} disabled={readOnly}
 					onChange={e => assign(e.target.value)}>
 					{!names.includes(name) && <option disabled>{name}</option>}
-					{names.map(n => <option key={n} value={n} disabled={n === "task.lead" && !canLead}>
+					{names.map(n => <option key={n} value={n} disabled={(n === "task.lead" && !canLead) || catalogue.templates?.some(t => t.archived && t.ref === record(agents[n]).template)}>
 						{n === "task.lead" ? "Task lead" : n}
 					</option>)}
 				</select>
@@ -81,16 +72,14 @@ export function WorkflowAgentInspector(props: Props) {
 		{!group && downstream.length > 0 && <p>Other steps use this ID. See Returns for connections.</p>}
 		{step.session !== (lead ? "lead" : "fresh") && <button className={button} disabled={readOnly}
 			onClick={() => assign(name)}>Use {lead ? "task lead" : "fresh"} session</button>}
-		<label>Step prompt<textarea className={input + " w-full"} aria-label="Step prompt" rows={5}
-			readOnly={readOnly} value={String(step.prompt ?? "")} onChange={e => change({ prompt: e.target.value })} /></label>
-		{!lead && declared && <TemplateLink catalogue={catalogue} name={name} declaration={record(agents[name])}
-			readOnly={readOnly || shared.length > 1} change={next => edit({ ...doc, agents: { ...agents, [name]: next } }, target)} />}
+		{!lead && <WorkflowAgentChoice {...props} name={name} detached={() => setPorts(true)} />}
 		{lead ? <p>The task lead uses its saved harness, model and permissions.</p> : settings ? <section>
-			<strong>{local ? "Independent agent" : "Linked agent"} · {shared.length} {shared.length === 1 ? "step" : "steps"}</strong>
 			{shared.length > 1 && <p>Agent edits affect {shared.map(n => n.title).join(", ")}.</p>}
-			<WorkflowAgentFields key={name} hostId={hostId} readOnly={readOnly || !local} name={name}
+			<details open={local || undefined}><summary>Agent settings</summary>
+				<WorkflowAgentFields key={name} hostId={hostId} readOnly={readOnly || !local} name={name}
 				harness={String(settings.harness ?? "")} model={String(settings.model ?? "")} effort={String(settings.effort ?? "")}
 				onChange={configure} />
+			</details>
 			{preview?.issues?.filter(issue => issue.includes(name)).map(issue => <p key={issue} className="text-error">{issue}</p>)}
 			<details>
 				<summary>Agent instructions</summary>
@@ -98,28 +87,16 @@ export function WorkflowAgentInspector(props: Props) {
 				<textarea rows={5} className={input + " w-full"} aria-label="Agent instructions" readOnly={readOnly || !local}
 					value={String(settings.instructions ?? "")} onChange={e => configure({ instructions: e.target.value })} />
 			</details>
-			{!readOnly && <>
-				<button ref={independent} className="text-left underline" aria-expanded={copy} onClick={() => setCopy(!copy)}>Make independent</button>
-				{!!role.missing?.length && <p className="text-error">
-					Define compatible records in Workflow settings for {role.missing.join(", ")} before copying this agent.
-					{complete && <button className={button} onClick={() => edit(complete, target)}>Add required types and validation</button>}
-				</p>}
-				{copy && !role.missing?.length && <NamedEntry name="agent" taken={names} add={key => {
-					const { harness, model, effort, instructions } = settings;
-					assign(key, { harness, model, effort, instructions, inputs, returns: result ?? resultType });
-				}} />}
-			</>}
+			{!!role.missing.length && <p className="text-error">Define compatible records for {role.missing.join(", ")} or choose an agent to import its contract.</p>}
 		</section> : !declared && <p className="text-error">Agent unavailable. Choose an agent or add one in Workflow settings.</p>}
+		<label>Step prompt<textarea className={input + " w-full"} aria-label="Step prompt" rows={5}
+			readOnly={readOnly} value={String(step.prompt ?? "")} onChange={e => change({ prompt: e.target.value })} /></label>
 		<section>
 			<div className="flex items-center justify-between">
 				<strong>Receives</strong>
-				{!readOnly && settings && !lead && <button ref={editInputs} aria-expanded={local ? ports : copy}
-					onClick={() => {
-						if (local) setPorts(!ports);
-						else { setCopy(true); independent.current?.focus(); }
-					}}>{local ? "Edit inputs" : "Add input"}</button>}
+				{!readOnly && local && <button ref={editInputs} aria-expanded={ports}
+					onClick={() => setPorts(!ports)}>Edit inputs</button>}
 			</div>
-			{!local && copy && <p>Make an independent agent above to change linked inputs.</p>}
 			{local && ports && !readOnly && <>
 				{group && result === "ReviewResult" && <>
 					<p>Automatic panels use the same PR and direct workflow evidence. Add a brief, files or specification.</p>
@@ -134,7 +111,7 @@ export function WorkflowAgentInspector(props: Props) {
 				change={bindings => change({ with: bindings })} /> :
 				<pre className="whitespace-pre-wrap break-all">{JSON.stringify(step.with ?? {}, null, 2)}</pre>}
 		</section>
-		<details className="wf-result">
+		<details className="wf-result" open>
 			<summary>Returns · {label(resultType) || "Choose result"}</summary>
 			{settings && !local && !lead && !readOnly && <p>Fixed by the template. Make an independent agent to change the contract.</p>}
 			{local && !readOnly && shared.length > 1 && <p>Changes the result for all {shared.length} steps.</p>}

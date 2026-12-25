@@ -224,16 +224,28 @@ export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, catal
 	});
 }
 
-export function changeRoleResult(doc: Fields, name: string, returns: Value) {
-	const roles = record(doc.agents);
+function updateAgentSteps(doc: Fields, name: string, patch: Fields) {
 	function visit(step: Fields) {
 		const next = { ...step };
-		if (step.agent === name) next.returns = returns;
+		if (step.agent === name) Object.assign(next, patch);
 		for (const key of ["steps", "watch", "parallel", "then", "else"]) {
 			const rows = step[key];
 			if (Array.isArray(rows)) next[key] = rows.map(v => isRecord(v) ? visit(v) : v);
 		}
 		return next;
 	}
-	return { ...visit(doc), agents: { ...roles, [name]: { ...record(roles[name]), returns } } };
+	return visit(doc);
+}
+
+export function renameAgent(doc: Fields, name: string, next: string) {
+	const agents = { ...record(doc.agents) };
+	if (!Object.hasOwn(agents, name) || agentNames(doc).has(next) || name === "task.lead") return doc;
+	agents[next] = agents[name];
+	delete agents[name];
+	return { ...updateAgentSteps(doc, name, { agent: next }), agents };
+}
+
+export function changeRoleResult(doc: Fields, name: string, returns: Value) {
+	const roles = record(doc.agents);
+	return { ...updateAgentSteps(doc, name, { returns }), agents: { ...roles, [name]: { ...record(roles[name]), returns } } };
 }

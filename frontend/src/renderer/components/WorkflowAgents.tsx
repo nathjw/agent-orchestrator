@@ -1,12 +1,14 @@
-import { changeRoleResult } from "../lib/workflow-edits";
+import { WorkflowAgentChoice } from "./WorkflowAgentChoice";
+import { changeRoleResult, renameAgent } from "../lib/workflow-edits";
 import { record } from "../lib/workflow-graph";
-import { agentNames, agentFor } from "../lib/workflow-ports";
+import { agentNames, agentFor, usedRoles } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { ContractFields, NamedEntry, TypeChoice } from "./WorkflowContracts";
 import { button, input, WorkflowAgentFields } from "./WorkflowField";
 import type { InspectorProps } from "./WorkflowSettings";
 
-export function WorkflowAgents({ hostId, catalogue, doc, readOnly, edit }: InspectorProps) {
+export function WorkflowAgents(props: InspectorProps) {
+	const { hostId, catalogue, doc, readOnly, edit, graph } = props;
 	const agents = record(doc.agents);
 	const save = (name: string, role: Fields) => edit({ ...doc, agents: { ...agents, [name]: role } });
 	return (
@@ -29,8 +31,9 @@ export function WorkflowAgents({ hostId, catalogue, doc, readOnly, edit }: Inspe
 			{Object.entries(agents).map(([name, value]) => {
 				const declaration = record(value);
 				const linked = Object.hasOwn(declaration, "template");
-				const { settings, inputs, result, missing } = agentFor(name, doc, catalogue);
+				const { settings, inputs, result } = agentFor(name, doc, catalogue);
 				const role = settings ?? {};
+				const uses = usedRoles(graph, name);
 				const change = (patch: Fields) => save(name, { ...role, ...patch });
 				return (
 					<details key={name}>
@@ -38,13 +41,13 @@ export function WorkflowAgents({ hostId, catalogue, doc, readOnly, edit }: Inspe
 							{name} · {String(declaration.template ?? role.returns ?? "Choose result")}
 						</summary>
 						<div className="space-y-2 py-2">
-							<TemplateLink
-								catalogue={catalogue}
-								name={name}
-								declaration={declaration}
-								readOnly={readOnly}
-								change={next => save(name, next)}
-							/>
+							<p>Used by {uses.map(n => n.title).join(", ") || "no steps"}</p>
+							<WorkflowAgentChoice {...props} name={name} />
+							{!readOnly && <details>
+								<summary>Rename across {uses.length} {uses.length === 1 ? "step" : "steps"}</summary>
+								<NamedEntry name="local agent" taken={[...agentNames(doc)]} action="Rename agent"
+									add={next => edit(renameAgent(doc, name, next))} />
+							</details>}
 							{role.harness !== undefined && (
 								<WorkflowAgentFields
 									hostId={hostId}
@@ -91,19 +94,7 @@ export function WorkflowAgents({ hostId, catalogue, doc, readOnly, edit }: Inspe
 									/>
 								</>
 							)}
-							{linked && settings && !missing.length && (
-								<button
-									type="button"
-									className={button}
-									onClick={() => {
-										const { harness, model, effort, instructions } = settings;
-										save(name, { harness, model, effort, instructions, inputs, returns: result ?? "" });
-									}}
-								>
-									Make independent
-								</button>
-							)}
-							<button
+							<button disabled={uses.length > 0}
 								type="button"
 								className={button}
 								onClick={() => {
@@ -118,57 +109,6 @@ export function WorkflowAgents({ hostId, catalogue, doc, readOnly, edit }: Inspe
 					</details>
 				);
 			})}
-		</div>
-	);
-}
-
-export function TemplateLink({
-	catalogue,
-	declaration,
-	readOnly,
-	name,
-	change,
-}: {
-	catalogue: InspectorProps["catalogue"];
-	declaration: Fields;
-	name: string;
-	readOnly: boolean;
-	change: (next: Fields) => void;
-}) {
-	const ref = String(declaration.template ?? "");
-	const templates = catalogue.templates?.filter(t => t.published && (!t.archived || t.ref === ref)) ?? [];
-	const selected = templates.find(t => t.ref === ref);
-	return (
-		<div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-			{readOnly ? (
-				<strong>{ref || "Independent agent"}</strong>
-			) : (
-				<label>
-					Template
-					<select
-						className={input + " w-full"}
-						aria-label={"Template for " + name}
-						value={ref}
-						title={ref}
-						onChange={e => change({ template: e.target.value })}
-					>
-						{!selected && (
-							<option disabled value={ref}>
-								{ref || "Independent agent"}
-							</option>
-						)}
-						{templates.map(t => (
-							<option key={t.ref} value={t.ref}>
-								{t.ref}{t.name && " · " + t.name}
-								{t.archived ? " (archived)" : ""}
-							</option>
-						))}
-					</select>
-				</label>
-			)}
-			{selected && <p>{selected.description}</p>}
-			{ref && !selected && <p className="text-error">Template unavailable · {ref}. Choose an exact published version.</p>}
-			{!ref && !readOnly && <p>Linking replaces this definition. Undo restores it.</p>}
 		</div>
 	);
 }

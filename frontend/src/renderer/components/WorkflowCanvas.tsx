@@ -9,10 +9,11 @@ import { agentLabel } from "../lib/agent-options";
 import { modelIdLabel } from "../lib/model-labels";
 import { formatSource } from "../lib/workflow-session";
 import {
-	ArrowLeft, ArrowRight, Box, ChevronRight, Copy, Ellipsis, GitFork, GripVertical, Maximize2, Minus,
+	ArrowLeft, ArrowRight, Bot, Box, ChevronRight, Copy, Ellipsis, GitFork, GripVertical, Maximize2, Minus,
 	PanelRight, Plus, Trash2, X, Zap, ChevronUp, ChevronDown,
 } from "./app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { WorkflowAgents } from "./WorkflowAgents";
 import { WorkflowAgentInspector } from "./WorkflowAgentInspector";
 import { WorkflowSettings, type InspectorProps } from "./WorkflowSettings";
 import { nodeIcon, stepIcon } from "./WorkflowThumbnail";
@@ -83,6 +84,8 @@ export function WorkflowCanvas(props: Props) {
 	const { doc, readOnly, selection, select, views, draft, graph, focusMode } = props;
 	const overview = selection === "$.watch";
 	const scope = overview ? graph.watch : visibleScope(graph, selection);
+	const [fresh, setFresh] = useState<string>();
+	const [picker, setPicker] = useState<{ path: string }>();
 	const [inserting, insert] = useState<number>();
 	const [callee, setCallee] = useState<Definition>();
 	const inspectOrigin = useRef<HTMLElement | null>(null);
@@ -104,6 +107,10 @@ export function WorkflowCanvas(props: Props) {
 	}
 	const [compact, setCompact] = useState(false);
 	const showInspector = opened ?? !compact;
+	// Consume the menu request once. A split or rename remounts the inspector.
+	useLayoutEffect(() => {
+		if (picker && showInspector && picker.path === selection) setPicker(undefined);
+	}, [picker, selection, showInspector]);
 	// Dialog depth adds one per level. Place this inspector between its
 	// enclosing dialog (100 at the parent depth) and dialogs opened here.
 	useBackNavigation(compact && showInspector, close, props.inCallee ? 99.5 : 82);
@@ -191,11 +198,14 @@ export function WorkflowCanvas(props: Props) {
 		}
 	});
 	function inspect(path: string, keyboard = false) {
+		setFresh(undefined);
+		setPicker(undefined);
 		focus.current = compact || keyboard ? "inspector" : null;
 		select(path);
 		open(true);
 	}
 	function close() {
+		setPicker(undefined);
 		open(false);
 		focus.current = "node";
 	}
@@ -204,9 +214,11 @@ export function WorkflowCanvas(props: Props) {
 		select(path);
 		open(!compact);
 	}
-	function apply(edit?: GraphEdit, configure = true) {
+	function apply(edit?: GraphEdit, configure = true, freshAgent = false) {
 		if (!edit || readOnly) return;
 		focus.current = configure ? "inspector" : "node";
+		setPicker(undefined);
+		setFresh(freshAgent ? edit.selection : undefined);
 		if (configure) open(true);
 		props.edit(edit.doc, { selection: edit.selection });
 	}
@@ -219,6 +231,10 @@ export function WorkflowCanvas(props: Props) {
 				<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">
 					<DropdownMenuItem onSelect={() => inspect(node.path, true)}>Inspect {name(node).toLowerCase()}</DropdownMenuItem>
 					{!readOnly && <>
+						{node.kind === "agent" && node.value.agent !== "task.lead" && <DropdownMenuItem onSelect={() => {
+							inspect(node.path, true);
+							setPicker({ path: node.path });
+						}}><Bot />Choose agent</DropdownMenuItem>}
 						<DropdownMenuItem disabled={!canMove(node, prev)} onSelect={() => apply(moveNode(doc, node, prev), false)}>
 							Move earlier
 						</DropdownMenuItem>
@@ -257,7 +273,7 @@ export function WorkflowCanvas(props: Props) {
 									menuAction.current = true;
 									connection.current = root.current!.querySelector('[data-connector="' + index + '"]');
 									insert(index);
-								} else apply(insertStep(doc, graph, scope, index, kind));
+								} else apply(insertStep(doc, graph, scope, index, kind), true, kind === "Agent");
 							}}>
 							{insertion(kind)}
 						</DropdownMenuItem>)}
@@ -383,10 +399,11 @@ export function WorkflowCanvas(props: Props) {
 			e.stopPropagation();
 		}}>
 			<div className="wf-workspace" inert={compact && showInspector}>
-				{(parent || overview || !readOnly || graph.watch.nodes.length > 0 || issues.length > 0) && <nav aria-label="Workflow scopes">
+				{(parent || overview || !readOnly || Object.keys(record(doc.agents)).length > 0 || graph.watch.nodes.length > 0 || issues.length > 0) && <nav aria-label="Workflow scopes">
 					{parent && <button onClick={() => enter(parent.kind === "event" ? main : parent.path)}><ArrowLeft />{parent.kind === "event" ? "Main flow" : "Back"}</button>}
 					{overview ? <button onClick={() => enter(main)}><ArrowLeft />Main flow</button> :
 						(!readOnly || graph.watch.nodes.length > 0) && <button onClick={() => enter("$.watch")}><Zap />While running</button>}
+					<button onClick={() => inspect("$.agents", true)}><Bot />Agents</button>
 					{overview && !readOnly && graph.watch.editable && <DropdownMenu>
 						<DropdownMenuTrigger disabled={!catalogue.contracts.some(c => c.kind === "event")}><Plus />Add handler</DropdownMenuTrigger>
 						<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">
@@ -471,7 +488,7 @@ export function WorkflowCanvas(props: Props) {
 			</div>
 			{showInspector && <aside ref={inspector} tabIndex={-1} aria-label="Step inspector" className="wf-inspector">
 				<header>
-					<InspectorIcon /><strong>{selected ? name(selected) : overview ? "While running" : "Workflow settings"}</strong>
+					<InspectorIcon /><strong>{selected ? name(selected) : overview ? "While running" : selection === "$.agents" ? "Agents" : "Workflow settings"}</strong>
 					<button aria-label="Close inspector" onClick={close}><X /></button>
 				</header>
 				<div key={selection} className="wf-fields"
@@ -482,11 +499,13 @@ export function WorkflowCanvas(props: Props) {
 						{selected.problems.map(problem => <p className="text-error" key={problem}>{problem === props.message ? problem.split(": ").at(-1) : problem}</p>)}
 						{selected.kind === "parallel" && <p>All branches must return the same type.</p>}
 					</>}
-					{overview ? <div className="wf-agent">
+					{selection === "$.agents" ? <fieldset disabled={readOnly} className="min-w-0"><WorkflowAgents {...props} /></fieldset> :
+					overview ? <div className="wf-agent">
 						<h3>{graph.watch.nodes.length} event handlers</h3>
 						<p>Each trigger runs its own steps in order and returns to listening. Events can overlap or repeat.</p>
 						{!readOnly && <ReviewReplacement catalogue={catalogue} doc={doc} edit={props.edit} />}
-					</div> : selected?.kind === "agent" ? <WorkflowAgentInspector {...props} node={selected} /> :
+					</div> : selected?.kind === "agent" ? <WorkflowAgentInspector key={String(selected.value.agent)} {...props}
+						picker={picker?.path === selected.path ? picker : undefined} fresh={fresh === selected.path} node={selected} /> :
 						selected && selected.kind !== "unknown" ? <WorkflowStepInspector {...props} node={selected} inspect={inspectCall}
 							remove={() => {
 								const edit = removeNode(doc, selected);
