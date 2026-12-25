@@ -1,5 +1,6 @@
 import { WorkflowRun } from "./WorkflowRun";
 import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
+import { useCatalogue } from "../hooks/useTaskTypes";
 import { version, plain } from "../lib/workflow-run";
 import { useResultWorkflow } from "./TaskResults";
 import { PlanningResults } from "./PlanningResults";
@@ -2528,13 +2529,15 @@ function WorkflowStatus({ session, hostId, task }: {
 }) {
 	const local = useTaskWorkflow(session.taskParentId ?? session.id, hostId, !hostId);
 	if (!hostId) task = local.data;
+	const catalogue = useCatalogue(hostId, session.workspaceId, !!task?.workflowRef && !task.workflowRef.startsWith("ao."));
 	if (!task?.workflowRef) return null;
+	const archived = catalogue.data?.archived?.some(d => d.ref === task.workflowRef);
 	return task.workflowRun ? (
 		<WorkflowRun hostId={hostId} id={session.taskParentId ?? session.id} title={session.title}
-			runId={task.workflowRun} reason={task.waitReason} nextAction={task.nextAction} />
+			runId={task.workflowRun} archived={archived} reason={task.waitReason} nextAction={task.nextAction} />
 	) : (
 		<section className="space-y-1 text-xs">
-			<h4 className="font-medium">{version(task.workflowRef)}</h4>
+			<h4 className="font-medium">{version(task.workflowRef)}{archived && " · Archived"}</h4>
 			<p>{plain(task.waitReason) ?? "Waiting for the workflow to start"}</p>
 			<p className="text-muted-foreground">{plain(task.nextAction)}</p>
 		</section>

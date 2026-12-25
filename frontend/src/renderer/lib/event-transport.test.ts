@@ -1470,3 +1470,36 @@ it("coalesces archive CDC refreshes per client and host without delaying other h
 		disconnect();
 	} finally { vi.useRealTimers(); }
 });
+
+it("recovers missed workflow archive changes while polling and reopening the same host stream", async () => {
+	vi.useFakeTimers();
+	const client = new QueryClient();
+	connectedHostsMock.mockReturnValue(["box-a"]);
+	baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+	const key = ["workflow-catalogue", "box-a", "project", 1];
+	let choices = ["team.build@1", "team.release@1"];
+	const observer = new QueryObserver(client, { queryKey: key, queryFn: async () => choices, staleTime: Infinity });
+	const unsubscribe = observer.subscribe(() => {});
+	const disconnect = createEventTransport(client).connect();
+	const streams = () => EventSourceStub.instances.filter(s => s.url.includes("/box-a/"));
+	try {
+		streams()[0].emit("cursor", "0");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.getQueryData(key)).toEqual(choices);
+		streams()[0].onerror?.();
+		await vi.advanceTimersByTimeAsync(0);
+		choices = ["team.release@1"];
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect.soft(client.getQueryData(key)).toEqual(choices);
+		await vi.advanceTimersByTimeAsync(3_000);
+		choices = [];
+		streams()[1].emit("cursor", "2");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(client.getQueryData(key)).toEqual([]);
+	} finally {
+		disconnect();
+		unsubscribe();
+		client.clear();
+		vi.useRealTimers();
+	}
+});

@@ -25,13 +25,15 @@ type Preset struct {
 	Instructions string `json:"instructions"`
 }
 type Definition struct {
-	Ref       string   `json:"ref"`
-	Source    string   `json:"source"`
-	Document  string   `json:"document,omitempty"`
-	Revision  int64    `json:"revision"`
-	Published bool     `json:"published"`
-	TaskType  string   `json:"taskType,omitempty"`
-	Presets   []Preset `json:"presets,omitempty"`
+	Family         *Family  `json:"family,omitempty"`
+	InitialDetails *Details `json:"initialDetails,omitempty"`
+	Ref            string   `json:"ref"`
+	Source         string   `json:"source"`
+	Document       string   `json:"document,omitempty"`
+	Revision       int64    `json:"revision"`
+	Published      bool     `json:"published"`
+	TaskType       string   `json:"taskType,omitempty"`
+	Presets        []Preset `json:"presets,omitempty"`
 }
 type ReaderContract struct {
 	Role    string            `json:"role"`

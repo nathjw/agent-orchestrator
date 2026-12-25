@@ -763,6 +763,11 @@ type RepositoryRename struct {
 	Name    string
 }
 
+type RetiredWorkflowSelection struct {
+	Kind string
+	ID   string
+}
+
 type Review struct {
 	ID                     string
 	SessionID              domain.SessionID
@@ -1420,6 +1425,17 @@ type WorkflowCommand struct {
 	ResultJson   string
 }
 
+type WorkflowFamily struct {
+	ProjectID   string
+	Family      string
+	Generation  int64
+	Name        string
+	Description string
+	Archived    bool
+	Deleted     bool
+	DraftFloor  int64
+}
+
 type WorkflowHistory struct {
 	RunID       string
 	Revision    int64
@@ -1498,6 +1514,15 @@ type WorkflowRun struct {
 	Continuation bool
 	Deadline     int64
 	Checkpoint   []byte
+}
+
+type WorkflowSelection struct {
+	ProjectID string
+	Kind      string
+	ID        string
+	Ref       interface{}
+	Snapshot  interface{}
+	Invalid   int64
 }
 
 type WorkflowSignal struct {

@@ -34,6 +34,14 @@ For controlled acceptance tests, the isolated native review trial and the adopti
 
 Use the shell’s Back action to dismiss a validation preview or compact inspector before leaving the editor. In a text field, Ctrl or Command + Z undoes typing. The toolbar’s **Undo** also covers structural changes. After a failed preview in a task or work item, use **Retry preview** and check the roster and publisher again before submitting.
 
+#### Manage the workflow library
+
+Expand **Name and description** when creating a workflow, or choose **Manage** → **Edit details** on a saved project card. All versions share the details. Search by name, description or exact ID. Two workflows can share a name, so check the ID and project before making changes. Built-ins and example templates stay read-only.
+
+- **Discard local changes** removes just this window’s edits. Any saved host draft reappears. **Delete draft** removes one unpublished version from the host.
+- **Archive workflow** hides every published version from new choices. Saved tasks, queue items and calls keep their exact versions. Drafts remain editable. Choose **Archived** → **Manage** → **Restore workflow** to make the versions discoverable and publish again.
+- **Delete permanently** removes an unused archive and reserves its ID. The host checks saved uses again on confirmation. If a draft cannot be read, repair or remove it before trying again. Check for unsaved work in other windows first.
+
 #### Edit a workflow on the canvas
 
 **Canvas** shows the flow. **Focus** shows one stage below a connected strip. The client remembers your last visual view for each host and project. Switching views keeps the same draft, selection and undo history. Select **YAML** to edit the source. Return to either visual view to parse it on the host.

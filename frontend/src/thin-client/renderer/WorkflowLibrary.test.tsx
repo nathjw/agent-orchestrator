@@ -41,7 +41,7 @@ function setup() {
 		</QueryClientProvider>
 	);
 	const result = render(view("a"));
-	return { show: (id: string, props?: Partial<ComponentProps<typeof WorkflowLibrary>>) => result.rerender(view(id, props)), user: userEvent.setup() };
+	return { cache, show: (id: string, props?: Partial<ComponentProps<typeof WorkflowLibrary>>) => result.rerender(view(id, props)), user: userEvent.setup() };
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -363,4 +363,254 @@ it("publishes from the library into both mounted pickers with one catalogue refr
 	await screen.findByRole("button", { name: /View template/ });
 	expect(refreshes()).toBe(3);
 	expect(screen.queryByRole("option", { name: /team.planning@1/ })).toBeNull();
+});
+
+const family = { generation: 1, archived: false, name: "", description: "" };
+const unused = { uses: [], uncertain: [], versions: 2 };
+
+it("manages an entire family by keyboard, restores it, and rechecks deletion after a new use", async () => {
+	const ref = "team.build@12";
+	const rows = [definition("team.build@2"), definition(ref)];
+	let metadata = { ...family };
+	let deleted = false;
+	let used = false;
+	api.get.mockImplementation(async () => {
+		const versions = deleted ? [] : rows.map(d => ({ ...d, family: metadata }));
+		return { data: { ...catalogue, management: true, definitions: metadata.archived ? [] : versions,
+			archived: metadata.archived ? versions : [] } };
+	});
+	api.post.mockImplementation(async (path, { body, params }) => {
+		expect(path).toMatch(/workflows\/manage$/);
+		expect(params.path.projectId).toBe("other");
+		expect(body).toMatchObject({ ref, revision: 1, generation: metadata.generation });
+		if (body.action === "assess") return { data: { ...unused, uses: used ? ["Queue item · queued"] : [] } };
+		if (body.action === "deletePermanently" && used) return { error: { message: "Saved uses changed." } };
+		if (body.action === "deletePermanently") deleted = true;
+		metadata = { ...metadata, ...body.details, archived: body.action === "archive", generation: metadata.generation + 1 };
+		return { data: unused };
+	});
+	const { user } = setup();
+	const open = async (archived = false) => {
+		const el = await screen.findByRole("button", { name: "Manage " + (archived ? "Archived " : "Published ") + ref });
+		el.focus();
+		await user.keyboard("{Enter}");
+		await screen.findByText(/2 published versions/);
+	};
+	const confirm = async (label: string) => {
+		await user.click(button(label));
+		await user.click(button(label));
+		await waitFor(() => expect(screen.queryByLabelText("Manage workflow")).toBeNull());
+	};
+	await open();
+	await user.click(button("Edit details"));
+	const input = screen.getByLabelText("Name");
+	expect(input).toHaveFocus();
+	fireEvent.change(input, { target: { value: "  " } });
+	expect(button("Save details")).toBeDisabled();
+	fireEvent.change(input, { target: { value: "仕様 <build>" } });
+	fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Checks releases" } });
+	await user.click(button("Back"));
+	await user.click(button("Edit details"));
+	expect(screen.getByLabelText("Name")).toHaveValue("仕様 <build>");
+	await user.click(button("Save details"));
+	await screen.findByText("仕様 <build>");
+	const search = screen.getByLabelText("Search workflows");
+	await user.type(search, "releases");
+	expect(button(/Callable only/)).toHaveTextContent("仕様 <build>");
+	await user.clear(search);
+	await open();
+	await confirm("Archive workflow");
+	expect(screen.queryByText(/team.build@/)).toBeNull();
+	await user.click(button("Archived"));
+	await open(true);
+	await confirm("Restore workflow");
+	await user.click(button("All workflows"));
+	await open();
+	await confirm("Archive workflow");
+	await user.click(button("Archived"));
+	await open(true);
+	await user.click(button("Delete permanently"));
+	await user.click(button("Cancel"));
+	expect(deleted).toBe(false);
+	await user.click(button("Delete permanently"));
+	used = true;
+	await user.click(button("Delete permanently"));
+	await screen.findByText("Queue item · queued");
+	expect(button("Delete permanently")).toBeDisabled();
+	await user.click(button("Cancel"));
+	await user.click(button("Close details"));
+	used = false;
+	await open(true);
+	await confirm("Delete permanently");
+	expect(deleted).toBe(true);
+	expect(screen.getByText(/No archived workflows/)).toBeVisible();
+});
+
+it("discards one local buffer, reveals its host copy and independently deletes only the exact draft", async () => {
+	const d = { ...definition("team.release@2", false), family, source: "steps: [", document: undefined };
+	let present = true;
+	api.get.mockImplementation(async () => ({ data: { ...catalogue, management: true,
+		definitions: [definition("team.release@1"), ...(present ? [d] : [])] } }));
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: "Drafts" }));
+	await user.click(button(/Resume draft/));
+	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [changed" } });
+	await user.click(button("Back to workflows"));
+	const manage = () => button(/Manage local changes/);
+	await user.click(manage());
+	expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
+	await user.click(button("Discard local changes"));
+	await user.keyboard("{Escape}");
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(manage()).toHaveFocus());
+	await user.click(manage());
+	await user.click(button("Discard local changes"));
+	await user.click(button("Discard local changes"));
+	expect(api.post).not.toHaveBeenCalled();
+	await user.click(await screen.findByRole("button", { name: "Manage Draft team.release@2" }));
+	await user.click(button("Delete draft"));
+	api.post.mockImplementationOnce(async (_, { body }) => {
+		expect(body).toEqual({ action: "deleteDraft", ref: d.ref, generation: 1, revision: 1 });
+		present = false;
+		return { data: unused };
+	});
+	await user.click(button("Delete draft"));
+	await screen.findByText(/draft deleted/);
+	await user.click(button("All workflows"));
+	expect(button(/Callable only/)).toHaveTextContent("team.release@1");
+});
+
+it("keeps pending details scoped after disconnect and ignores a late result from another host", async () => {
+	const deferred = Promise.withResolvers<unknown>();
+	const draft = { ...definition("team.test@1", false), family };
+	api.get.mockResolvedValue({ data: { ...catalogue, management: true, definitions: [draft] } });
+	api.post.mockReturnValueOnce(deferred.promise);
+	const { user, show } = setup();
+	const edit = async () => {
+		await user.click(await screen.findByRole("button", { name: "Manage Draft team.test@1" }));
+		await user.click(button("Edit details"));
+		return screen.getByLabelText("Name");
+	};
+	fireEvent.change(await edit(), { target: { value: "Pending name" } });
+	await user.click(button("Save details"));
+	show("a", { host: { hostId: "a", label: "a", status: "offline", url: "" } });
+	show("b");
+	expect(await edit()).toHaveValue("Test");
+	await act(async () => deferred.resolve({ error: { message: "Workflow changed" } }));
+	expect(screen.queryByText("Workflow changed")).toBeNull();
+	show("a", { host: { hostId: "a", label: "a", status: "connected", revision: 2, url: "" } });
+	expect(await edit()).toHaveValue("Pending name");
+});
+
+it("keeps the exact archived queue choice valid and out of new task choices", async () => {
+	const archived = { ...definition("team.release@7", true, "implementation"), family: { ...family, archived: true, name: "Old release" } };
+	api.get.mockImplementation(async (_, id) => id ? { data: { ...catalogue, archived: [archived] } }
+		: { data: { types: [{ type: "implementation" }] } });
+	api.post.mockResolvedValue({ data: { definition: archived } });
+	const onChange = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="a" projectId="other" value={{ workflowRef: archived.ref }} onChange={onChange} />
+		<TaskWorkflowFields hostId="a" projectId="other" value={{}} onChange={onChange} />
+	</QueryClientProvider>);
+	await screen.findByRole("option", { name: "Old release · team.release@7 · Archived" });
+	const fields = screen.getAllByRole("combobox", { name: "Workflow" });
+	expect(fields[0]).toHaveValue(archived.ref);
+	expect(fields[1]).toHaveValue("");
+	expect(screen.queryByText(/does not support/)).toBeNull();
+	expect(onChange).not.toHaveBeenCalled();
+});
+
+it("keeps creation details with a local experiment and blocks uncertain local references", async () => {
+	const archived = { ...definition("team.old@1"), family: { ...family, archived: true } };
+	api.get.mockResolvedValue({ data: { ...catalogue, management: true, definitions: [], examples: [], archived: [archived] } });
+	api.post.mockResolvedValue({ data: unused });
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: "Start from scratch" }));
+	await user.click(screen.getByText(/Name and description/));
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Experiment" } });
+	fireEvent.change(screen.getByLabelText("Description"), { target: { value: "First pass" } });
+	await user.click(button("YAML"));
+	fireEvent.change(screen.getByLabelText("Workflow YAML"), { target: { value: "steps: [" } });
+	await user.click(button("Back to workflows"));
+	expect(screen.getByText("First pass")).toBeVisible();
+	await user.click(button("Archived"));
+	await user.click(button("Manage Archived team.old@1"));
+	await screen.findByText("Check the YAML in your unsaved drafts first.");
+	expect(button("Delete permanently")).toBeDisabled();
+	await user.click(button("Close details"));
+	await user.click(button("Drafts"));
+	await user.click(button(/Manage local changes/));
+	await user.click(button("Discard local changes"));
+	await user.click(button("Discard local changes"));
+	await screen.findByText("Experiment local changes discarded.");
+	expect(api.post.mock.calls.map(([, args]) => args.body.action)).toEqual(["assess"]);
+});
+
+it("keeps the original generation when reopening pending details after a remote edit", async () => {
+	let metadata = { ...family, name: "Team build", description: "First description" };
+	const ref = "team.build@1";
+	api.get.mockImplementation(async () => ({ data: { ...catalogue, management: true,
+		definitions: [{ ...definition(ref, false), family: metadata }] } }));
+	api.post.mockResolvedValue({ data: unused });
+	const { user, cache } = setup();
+	const edit = async () => {
+		await user.click(await screen.findByRole("button", { name: "Manage Draft " + ref }));
+		await user.click(button("Edit details"));
+	};
+	await edit();
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My build" } });
+	await user.click(button("Close details"));
+	metadata = { ...metadata, generation: 2, description: "New remote description" };
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["workflow-catalogue"] }); });
+	await edit();
+	expect(screen.getByLabelText("Name")).toHaveValue("My build");
+	expect(button("Save details")).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent("New remote description");
+	expect(api.post).not.toHaveBeenCalled();
+	await user.click(button("Reapply my edits"));
+	expect(screen.getByLabelText("Description")).toHaveValue("New remote description");
+	await user.click(button("Save details"));
+	expect(api.post.mock.calls[0][1].body).toMatchObject({
+		action: "details", generation: 2, details: { name: "My build", description: "New remote description" },
+	});
+});
+
+it("requires a choice when a local sibling saves its own family details first", async () => {
+	const first = { ...definition("team.new@1", false), family: { ...family, name: "First name" } };
+	let saved = false;
+	api.get.mockImplementation(async () => ({ data: { ...catalogue, management: true,
+		examples: [], definitions: saved ? [first] : [] } }));
+	api.post.mockImplementation(async (_, { body }) => {
+		saved = true;
+		return { data: { definition: { ...first, ref: body.definition.ref } } };
+	});
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: "Start from scratch" }));
+	for (const name of ["First name", "Second name"]) {
+		if (name === "Second name") {
+			await user.click(button("New workflow"));
+			await user.click(await screen.findByRole("menuitem", { name: "From scratch" }));
+		}
+		await user.click(await screen.findByText(/Name and description/));
+		fireEvent.change(screen.getByLabelText("Name"), { target: { value: name } });
+		await user.click(button("Back to workflows"));
+	}
+	await user.click(button(/First name/));
+	await user.click(button("Save draft"));
+	await screen.findByText("Draft saved");
+	await user.click(button("Back to workflows"));
+	await user.click(button(/Second name/));
+	expect(screen.getByLabelText("Revision")).toHaveValue("team.new@2");
+	expect(button("Save draft")).toBeDisabled();
+	expect(screen.getByLabelText("Name")).toHaveValue("Second name");
+	const revision = screen.getByLabelText("Revision");
+	fireEvent.change(revision, { target: { value: "team.independent@1" } });
+	expect(button("Save draft")).toBeEnabled();
+	expect(screen.getByLabelText("Name")).toHaveValue("Second name");
+	fireEvent.change(revision, { target: { value: "team.new@2" } });
+	await user.click(button("Use existing details"));
+	await user.click(button("Save draft"));
+	await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+	expect(api.post.mock.calls[0][1].body.definition.initialDetails.name).toBe("First name");
+	expect(api.post.mock.calls[1][1].body.definition.initialDetails).toBeUndefined();
 });

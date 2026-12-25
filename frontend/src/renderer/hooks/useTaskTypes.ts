@@ -36,12 +36,17 @@ export function useCatalogue(hostId?: string, projectId?: string, enabled = true
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/workflows", {
-				params: { path: { projectId: projectId! } },
+				params: { path: { projectId: projectId! }, query: { includeArchived: true } },
 			});
 			if (error || !data?.definitions) {
 				throw new Error("Could not load workflows. Check that this host supports the project catalogue and you have access.");
 			}
-			return data;
+			// Archived sources are still needed for exact calls, port checks and saved choices.
+			if (!data.archived?.length) return data;
+			return {
+				...data, definitions: [...data.definitions, ...data.archived],
+				calls: { ...data.calls, ...data.archivedCalls },
+			};
 		},
 	});
 }
@@ -63,20 +68,21 @@ export function useTaskTypes(hostId?: string, enabled = true, projectId?: string
 		...types,
 		data: types.data.map((t) => ({
 			...t,
+			archivedRefs: catalogue.data.archived?.filter((d) => d.taskType === t.type).map((d) => d.ref),
 			workflowRefs: catalogue.data.definitions
-				.filter((d) => d.published && d.taskType === t.type)
+				.filter((d) => d.published && !d.family?.archived && d.taskType === t.type)
 				.map((d) => d.ref),
 		})),
 	};
 }
-export function workflowSupported(value: WorkflowDraft, types?: components["schemas"]["DomainTaskTypeOption"][]) {
+export function workflowSupported(value: WorkflowDraft, types?: (components["schemas"]["DomainTaskTypeOption"] & { archivedRefs?: string[] })[]) {
 	return (
 		!value.workflowRef ||
 		Boolean(
 			types?.some(
 				(option) =>
 					option.type === (value.taskType ?? "implementation") &&
-					option.workflowRefs?.includes(value.workflowRef!),
+					(option.workflowRefs?.includes(value.workflowRef!) || option.archivedRefs?.includes(value.workflowRef!)),
 			),
 		)
 	);

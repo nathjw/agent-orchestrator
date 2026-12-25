@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { WorkQueue, orderedQueueItems, workQueueKey, workQueuePhase } from "./WorkQueue";
+import { WorkflowLibrary } from "./WorkflowLibrary";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
 import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
 import { ThinBackNavigation } from "./BackNavigation";
@@ -811,4 +812,41 @@ it.each(["ao.implementation@1","team.build@1"])("shows an agent's proposed %s an
  expect(body).toMatchObject({draft:true,revision:1,settings:{autoReview:true,autoMerge:true}});
  expect(body.settings.workflowRef).toBeUndefined();
  expect(body.settings.workflowSnapshot).toBeUndefined();
+});
+
+it("protects the retained queue selection after navigating to the workflow library", async () => {
+ const ref = "team.build@1";
+ let archived = false;
+ mocks.get.mockImplementation(async (path: string) => {
+  if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
+  if (!path.endsWith("/workflows")) return { data };
+  const row = { ref, revision: 1, published: true, taskType: "implementation", document: "{}", source: "{}",
+   family: { name: "Build", description: "", generation: 2, archived } };
+  return { data: { management: true, contracts: [], examples: [], presets: [], replacement: "{}",
+   definitions: archived ? [] : [row], archived: archived ? [row] : [] } };
+ });
+ const cache = new QueryClient();
+ const user = await setup("host", "p", null, cache);
+ await user.click(screen.getByRole("button", { name: "Work item" }));
+ await user.selectOptions(await screen.findByRole("combobox", { name: "Workflow" }), ref);
+ cleanup();
+ expect(cache.getQueryCache().findAll({ queryKey: ["workflow-preview"], type: "active" })).toHaveLength(0);
+ archived = true;
+ mocks.post.mockResolvedValue({ data: { versions: 1, uses: [], uncertain: [] } });
+ render(<QueryClientProvider client={cache}>
+  <WorkflowLibrary hostId="host" host={{ hostId: "host", label: "host", url: "", status: "connected", revision: 1 }}
+   workspaces={[{ id: "p", hostId: "host", name: "Project", path: "/", sessions: [] }]}
+   loaded failed={false} onRetry={vi.fn()} onClose={vi.fn()} />
+ </QueryClientProvider>);
+ await user.click(await screen.findByRole("button", { name: "Archived" }));
+ await user.click(screen.getByRole("button", { name: "Manage Archived " + ref }));
+ await screen.findByText(/0 saved uses/);
+ const remove = () => screen.getByRole("button", { name: "Delete permanently" });
+ expect(remove()).toBeDisabled();
+ expect(screen.getByText(/unsaved work item/i)).toBeVisible();
+ const drafts = useWorkQueueDraftStore.getState().drafts;
+ act(() => useWorkQueueDraftStore.setState({ drafts: {} }));
+ await user.click(remove());
+ act(() => useWorkQueueDraftStore.setState({ drafts }));
+ expect(remove()).toBeDisabled();
 });

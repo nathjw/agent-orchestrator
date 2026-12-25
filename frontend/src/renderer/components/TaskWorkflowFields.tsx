@@ -135,7 +135,7 @@ export function TaskWorkflowFields({
 	const catalogue = useCatalogue(hostId, projectId);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
 	const definition = catalogue.data?.definitions.find(
-		(d) => d.published && d.ref === value.workflowRef && refs.includes(d.ref),
+		(d) => d.published && d.ref === value.workflowRef && (refs.includes(d.ref) || (d.family?.archived && d.taskType === (value.taskType ?? "implementation"))),
 	);
 	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
 	const scope = JSON.stringify([
@@ -296,7 +296,8 @@ export function TaskWorkflowFields({
 							{ value: "", label: "Default" },
 							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map((ref) => ({
 								value: ref,
-								label: workflowName(ref) + " · " + ref + (refs.includes(ref) ? "" : " · unavailable"),
+								label: workflowName(ref, catalogue.data?.definitions.find(d => d.ref === ref)) + " · " + ref +
+									(refs.includes(ref) ? "" : definition?.family?.archived ? " · Archived" : " · unavailable"),
 								disabled: !refs.includes(ref),
 							})),
 						]}

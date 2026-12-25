@@ -99,6 +99,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 					operation,
 					// A broken draft cannot provide a semantic comparison.
 					base: original?.document || projection(original?.source) ? snapshot.base : undefined,
+					// Only an explicit choice in the editor can give up pending creation details.
 					definition: { ...snapshot.definition, document: undefined },
 				},
 			},
@@ -154,6 +155,9 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 					}
 					if (latest.current.definition.ref === snapshot.definition.ref)
 						store({ ...latest.current, conflict: ref });
+					await refresh();
+				} else if (target.definition.initialDetails) {
+					// A sibling may have created the family after the last catalogue read.
 					await refresh();
 				}
 			}

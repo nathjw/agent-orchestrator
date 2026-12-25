@@ -21,7 +21,10 @@ func (s *Store) WorkflowDefinitions(ctx context.Context, id domain.ProjectID) ([
 	}
 	docs := flow.Builtins()
 	for _, row := range rows {
-		d := flow.Definition{Ref: row.Ref, Source: row.Source, Published: row.Published, Revision: row.Revision}
+		d := flow.Definition{
+			Family: &flow.Family{Generation: row.Generation, Name: row.Name, Description: row.Description, Archived: row.Archived},
+			Ref:    row.Ref, Source: row.Source, Published: row.Published, Revision: row.Revision,
+		}
 		if err = json.Unmarshal([]byte(row.Presets), &d.Presets); err != nil {
 			return nil, err
 		}
@@ -201,13 +204,68 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		}
 		d.Source = v.Definition.Document
 	}
+	// Compile and parse outside the writer. Published sources are immutable.
+	// At commit only retirement can invalidate a previously valid dependency.
+	calls := v.Calls
+	if !d.Published {
+		// An incomplete draft may not parse. An unreadable draft blocks
+		// future deletion until repaired or explicitly discarded.
+		calls, _ = flow.DirectCalls(d.Source)
+	}
+	var details flow.Details
+	if d.InitialDetails != nil {
+		details = *d.InitialDetails
+		if err := details.Validate(); err != nil {
+			return flow.Preview{}, err
+		}
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.WriteWorkflowDefinition(ctx, gen.WriteWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Expected: d.Revision, Source: d.Source, Presets: d.EncodePresets(), Published: d.Published})
-	if err == nil && n != 1 {
-		err = errors.New("revision changed or published, reload the draft or choose a new revision")
-	}
-	v.Definition.Revision++
+	err = s.inTx(ctx, "save workflow", func(q *gen.Queries) error {
+		if err := workflowProject(ctx, q, id); err != nil {
+			return err
+		}
+		retired, err := q.RetiredWorkflowFamilies(ctx, string(id))
+		if err != nil {
+			return err
+		}
+		for _, call := range calls {
+			if slices.Contains(retired, flow.FamilyID(call)) {
+				return fmt.Errorf("%s was permanently deleted", call)
+			}
+		}
+		f, err := q.TouchWorkflowFamily(ctx, gen.TouchWorkflowFamilyParams{ProjectID: string(id), Family: flow.FamilyID(d.Ref), Name: strings.TrimSpace(details.Name), Description: details.Description})
+		if errors.Is(err, sql.ErrNoRows) {
+			if d.InitialDetails != nil && !slices.Contains(retired, flow.FamilyID(d.Ref)) {
+				return errors.New("this workflow already exists. Review its details or choose a new ID")
+			}
+			return errors.New("this workflow ID was permanently deleted. Choose another ID")
+		}
+		if err != nil {
+			return err
+		}
+		if d.Published && f.Archived {
+			return errors.New("restore this workflow from Archived before publishing")
+		}
+		revision := d.Revision + 1
+		var n int64
+		if d.Revision == 0 {
+			revision = f.DraftFloor + 1
+			n, err = q.CreateWorkflowDefinition(ctx, gen.CreateWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Revision: revision, Source: d.Source, Presets: d.EncodePresets(), Published: d.Published})
+		} else {
+			n, err = q.SaveWorkflowDefinition(ctx, gen.SaveWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Revision: d.Revision, Source: d.Source, Presets: d.EncodePresets(), Published: d.Published})
+		}
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("revision changed or published, reload the draft or choose a new revision")
+		}
+		v.Definition.Revision = revision
+		v.Definition.InitialDetails = nil
+		v.Definition.Family = &flow.Family{Generation: f.Generation, Name: f.Name, Description: f.Description, Archived: f.Archived}
+		return nil
+	})
 	return v, err
 }
 

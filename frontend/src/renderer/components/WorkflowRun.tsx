@@ -26,6 +26,7 @@ type Props = {
 	id: string;
 	title?: string;
 	runId?: string;
+	archived?: boolean;
 	reason?: string;
 	nextAction?: string;
 };
@@ -325,7 +326,7 @@ export function WorkflowRun(props: Props) {
 		refresh={async () => { await query.refetch({ throwOnError: true }); }} />;
 }
 
-function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, refresh }: Props & {
+function RunReader({ run: live, hostId, id, title, archived, reason, nextAction, stale, refresh }: Props & {
 	run: Run; stale: boolean; refresh: () => Promise<void>;
 }) {
 	const key = sessionUiKey(id, hostId);
@@ -485,6 +486,7 @@ function RunReader({ run: live, hostId, id, title, reason, nextAction, stale, re
 					{assignmentFailed && <p>{reason} · {nextAction}</p>}
 					<div className="wr-meta">
 						{expanded && <strong>{version(run.workflowRef)}</strong>}
+						{archived && <span>Workflow archived</span>}
 						{policy && <span>{policy}</span>}
 						{current.queue.map(text => <span key={text}>{text}</span>)}
 						{!expanded && follow}

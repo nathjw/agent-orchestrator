@@ -112,8 +112,9 @@ function revisionFor(s: Session, ref: string) {
 function restore(s: Session, next: Frame): Session {
 	const d = next.definition;
 	const revision = revisionFor(s, d.ref);
+	const initialDetails = revision ? undefined : d.initialDetails;
 	return {
-		...s, ...next, definition: { ...d, revision },
+		...s, ...next, definition: { ...d, revision, initialDetails },
 		yaml: s.yaml || !d.document,
 		conflict: d.ref === s.definition.ref ? s.conflict : undefined,
 	};

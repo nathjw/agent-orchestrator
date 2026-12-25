@@ -331,14 +331,49 @@ SELECT EXISTS(
 );
 
 -- name: WorkflowCatalogue :many
-SELECT * FROM workflow_catalogue WHERE project_id=? ORDER BY ref;
+SELECT c.*, f.generation, f.name, f.description, f.archived
+FROM workflow_catalogue c JOIN workflow_families f
+ ON f.project_id=c.project_id AND f.family=substr(c.ref,1,instr(c.ref,'@')-1)
+WHERE c.project_id=? ORDER BY c.ref;
 
--- name: WriteWorkflowDefinition :execrows
+-- name: WorkflowFamily :one
+SELECT * FROM workflow_families WHERE project_id=? AND family=?;
+
+-- name: TouchWorkflowFamily :one
+INSERT INTO workflow_families(project_id,family,name,description) VALUES(sqlc.arg(project_id),sqlc.arg(family),sqlc.arg(name),sqlc.arg(description))
+ON CONFLICT(project_id,family) DO UPDATE SET generation=generation+1,
+ name=CASE WHEN excluded.name='' THEN name ELSE excluded.name END,
+ description=CASE WHEN excluded.name='' THEN description ELSE excluded.description END
+WHERE NOT deleted AND (excluded.name='' OR NOT EXISTS (
+ SELECT 1 FROM workflow_catalogue c WHERE c.project_id=excluded.project_id AND substr(c.ref,1,instr(c.ref,'@')-1)=excluded.family
+))
+RETURNING *;
+
+-- name: CreateWorkflowDefinition :execrows
 INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
-SELECT sqlc.arg(project_id),sqlc.arg(ref),sqlc.arg(expected)+1,sqlc.arg(published),sqlc.arg(source),sqlc.arg(presets)
-WHERE sqlc.arg(expected)=0 OR EXISTS(SELECT 1 FROM workflow_catalogue WHERE project_id=sqlc.arg(project_id) AND ref=sqlc.arg(ref))
-ON CONFLICT(project_id,ref) DO UPDATE SET revision=excluded.revision,published=excluded.published,source=excluded.source,presets=excluded.presets
-WHERE workflow_catalogue.published=0 AND workflow_catalogue.revision=excluded.revision-1;
+VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING;
+
+-- name: SaveWorkflowDefinition :execrows
+UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?,presets=?
+WHERE project_id=? AND ref=? AND revision=? AND NOT published;
+
+-- name: RetiredWorkflowFamilies :many
+SELECT family FROM workflow_families WHERE project_id=? AND deleted;
+
+-- name: UpdateWorkflowFamily :execrows
+UPDATE workflow_families SET name=?,description=?,archived=?,deleted=?,draft_floor=?,generation=generation+1
+WHERE project_id=? AND family=? AND generation=? AND NOT deleted;
+
+-- name: DeleteWorkflowDraft :execrows
+DELETE FROM workflow_catalogue WHERE project_id=? AND ref=? AND revision=? AND NOT published;
+
+-- name: DeleteWorkflowPublications :execrows
+DELETE FROM workflow_catalogue WHERE project_id=? AND substr(ref,1,instr(ref,'@')-1)=sqlc.arg(family) AND published;
+
+-- name: WorkflowSelections :many
+SELECT CAST(kind AS TEXT) AS kind, id, CAST(COALESCE(ref,'') AS TEXT) AS ref,
+ CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid
+FROM workflow_selections WHERE project_id=sqlc.arg(project_id) AND (invalid OR COALESCE(ref,'')<>'' OR COALESCE(snapshot,'')<>'') ORDER BY kind,id;
 
 -- name: PinWorkflowOutput :exec
 INSERT INTO workflow_pins(run_id,ref,artifact,session,path,version,sha,content)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/require"
 )
 
 func TestWorkflowCatalogueControl(t *testing.T) {
@@ -474,13 +476,31 @@ types:`).Replace(d.Source)
 		if _, err := db.EditWorkflow(ctx, "demo", "publish", "", draft); err == nil {
 			t.Fatal("stale publication succeeded")
 		}
+		// The same display name is legal for independent identities. Compare
+		// the stored bytes, presets and compiled call graph, including the
+		// caller with its nested specification and the custom reader roles.
+		before, err := db.WorkflowDefinitions(ctx, "demo")
+		require.NoError(t, err)
+		preview, err := flow.InspectDefinition(published, before, "")
+		require.NoError(t, err)
+		_, err = db.ManageWorkflow(ctx, "demo", flow.LibraryRequest{
+			Action: "details", Ref: published.Ref, Generation: published.Family.Generation, Revision: published.Revision,
+			Details: &flow.Details{Name: "Implementation", Description: "A project copy"},
+		})
+		require.NoError(t, err)
 		definitions, err := db.WorkflowDefinitions(ctx, "demo")
 		if err != nil {
 			t.Fatal(err)
 		}
 		found := false
-		for _, stored := range definitions {
+		for index, stored := range definitions {
 			if stored.Ref == initial.Ref {
+				require.Equal(t, before[index].Source, stored.Source)
+				require.Equal(t, before[index].Presets, stored.Presets)
+				after, e := flow.InspectDefinition(stored, definitions, "")
+				require.NoError(t, e)
+				require.Equal(t, preview.Calls, after.Calls)
+				require.Equal(t, preview.Digest, after.Digest)
 				found = stored.Published && stored.EncodePresets() == initial.EncodePresets() && edit("parse", stored).Document == initial.Document
 			}
 		}
@@ -488,4 +508,97 @@ types:`).Replace(d.Source)
 			t.Fatalf("lost published settings for %s", initial.Ref)
 		}
 	}
+}
+
+func TestWorkflowLibraryControl(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(t.TempDir())
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}))
+	controller := controllers.SessionsController{Workflows: &svc.Coordinator{Store: db}}
+	router := chi.NewRouter()
+	controller.Register(router)
+	const path = "/projects/demo/workflows"
+	request := func(ctx context.Context, in flow.LibraryRequest, status int) flow.Usage {
+		t.Helper()
+		data, e := json.Marshal(in)
+		require.NoError(t, e)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path+"/manage", bytes.NewReader(data)).WithContext(ctx))
+		require.Equal(t, status, response.Code, response.Body.String())
+		var usage flow.Usage
+		if status == 200 {
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &usage))
+		}
+		return usage
+	}
+	list := func(query string) controllers.WorkflowCatalogue {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+query, nil))
+		var catalogue controllers.WorkflowCatalogue
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &catalogue))
+		return catalogue
+	}
+	req := flow.LibraryRequest{Revision: 1, Generation: 1, Action: "details", Details: &flow.Details{Name: "Implementation"}}
+	for _, d := range append(flow.Builtins(), flow.ExampleDefinitions()...) {
+		req.Ref = d.Ref
+		for _, action := range []string{"archive", "details", "deleteDraft", "deletePermanently", "restore"} {
+			req.Action = action
+			request(ctx, req, 409)
+		}
+	}
+	const ref = "team.specification@1"
+	var specification flow.Definition
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == ref {
+			specification = d
+		}
+		_, e := db.EditWorkflow(ctx, "demo", "publish", "", d)
+		require.NoError(t, e)
+	}
+	second := strings.ReplaceAll(specification.Source, ref, "team.specification@2")
+	_, err = db.EditWorkflow(ctx, "demo", "publish", "", flow.Definition{Ref: "team.specification@2", Source: second})
+	require.NoError(t, err)
+	req.Ref, req.Generation, req.Action = ref, 2, "details"
+	request(caller.WithAgentScope(ctx, "agent", "demo"), req, 403)
+	for _, name := range []string{"", " \n ", strings.Repeat("界", 91)} {
+		req.Details.Name = name
+		request(ctx, req, 409)
+	}
+	req.Details = &flow.Details{Name: "Implementation", Description: strings.Repeat("x", 301)}
+	request(ctx, req, 409)
+	req.Details.Description = "Review · 仕様 <plan>"
+	request(ctx, req, 200)
+	request(ctx, req, 409)
+	req.Generation++
+	req.Action = "archive"
+	request(ctx, req, 200)
+	req.Generation++
+	req.Action = "assess"
+	usage := request(ctx, req, 200)
+	require.Equal(t, 2, usage.Versions)
+	require.Contains(t, usage.Uses, "Workflow · team.design-first@1")
+	require.Empty(t, usage.Uncertain)
+	active := list("")
+	require.Empty(t, active.Archived)
+	require.NotContains(t, active.Calls, ref)
+	for _, d := range active.Definitions {
+		require.NotEqual(t, "team.specification", flow.FamilyID(d.Ref))
+	}
+	catalogue := list("?includeArchived=true")
+	require.Len(t, catalogue.Archived, 2)
+	for _, d := range catalogue.Archived {
+		require.Equal(t, req.Details.Name, d.Family.Name)
+		require.Equal(t, req.Details.Description, d.Family.Description)
+		require.NotContains(t, catalogue.Calls, d.Ref)
+		require.Contains(t, catalogue.ArchivedCalls, d.Ref)
+	}
+	require.Contains(t, catalogue.Calls, "team.design-first@1")
+	req.Action = "deletePermanently"
+	request(ctx, req, 409)
+	req.Action = "restore"
+	request(ctx, req, 200)
+	require.Empty(t, list("?includeArchived=true").Archived)
+	require.Contains(t, list("").Calls, ref)
 }

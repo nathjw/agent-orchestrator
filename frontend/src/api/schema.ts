@@ -2322,6 +2322,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/workflows/manage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect uses or manage a project workflow at its expected revision */
+        post: operations["manageWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/archived": {
         parameters: {
             query?: never;
@@ -7168,12 +7185,17 @@ export interface components {
             inputs?: string;
         };
         ControllersWorkflowCatalogue: {
+            archived?: components["schemas"]["WorkflowDefinition"][];
+            archivedCalls?: {
+                [key: string]: components["schemas"]["WorkflowCallContract"];
+            };
             calls?: {
                 [key: string]: components["schemas"]["WorkflowCallContract"];
             };
             contracts: components["schemas"]["WorkflowNodeContract"][];
             definitions: components["schemas"]["WorkflowDefinition"][];
             examples: components["schemas"]["WorkflowDefinition"][];
+            management?: boolean;
             presets: components["schemas"]["WorkflowPreset"][];
             records?: {
                 [key: string]: {
@@ -11028,6 +11050,8 @@ export interface components {
         };
         WorkflowDefinition: {
             document?: string;
+            family?: components["schemas"]["WorkflowFamily"];
+            initialDetails?: components["schemas"]["WorkflowDetails"];
             presets?: components["schemas"]["WorkflowPreset"][];
             published: boolean;
             ref: string;
@@ -11036,9 +11060,20 @@ export interface components {
             source: string;
             taskType?: string;
         };
+        WorkflowDetails: {
+            description: string;
+            name: string;
+        };
         WorkflowDocumentVersion: {
             content: string;
             version: string;
+        };
+        WorkflowFamily: {
+            archived: boolean;
+            description: string;
+            /** Format: int64 */
+            generation: number;
+            name: string;
         };
         WorkflowGateInput: {
             choice?: string;
@@ -11089,6 +11124,16 @@ export interface components {
             waits?: string[];
             watches?: components["schemas"]["WorkflowRunWatch"][];
             workflowRef?: string;
+        };
+        WorkflowLibraryRequest: {
+            /** @enum {string} */
+            action: "assess" | "details" | "archive" | "restore" | "deleteDraft" | "deletePermanently";
+            details?: components["schemas"]["WorkflowDetails"];
+            /** Format: int64 */
+            generation: number;
+            ref: string;
+            /** Format: int64 */
+            revision: number;
         };
         WorkflowLocation: {
             branch?: string;
@@ -11377,6 +11422,11 @@ export interface components {
         WorkflowTopology: {
             nodes: components["schemas"]["WorkflowRunNode"][];
             root: string;
+        };
+        WorkflowUsage: {
+            uncertain: string[];
+            uses: string[];
+            versions: number;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -20372,7 +20422,10 @@ export interface operations {
     };
     getWorkflowCatalogue: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return archived versions separately for inspection and saved references. */
+                includeArchived?: boolean;
+            };
             header?: never;
             path: {
                 projectId: string;
@@ -20423,6 +20476,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowPreview"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    manageWorkflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowLibraryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowUsage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */

@@ -99,7 +99,7 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 					{"\n"}After{"\n"}{formatSource(k === "presets" ? draft.presets : doc?.[k]) || "—"}</pre>
 			</details>)}
 		</section>
-		{!!calls.length && <section><strong>Pinned workflows</strong>{calls.map(ref => <span key={ref}>{ref}</span>)}</section>}
+		{!!calls.length && <section><strong>Pinned workflows</strong>{calls.map(ref => <span key={ref}>{ref}{catalogue.archived?.some(d => d.ref === ref) && " · Archived"}</span>)}</section>}
 		{(task || preview.panelRoles || preview.usesLead) && <section>
 			<strong>Checked at selection</strong>
 			{preview.usesLead && <p>The task supplies the lead and its permissions.</p>}

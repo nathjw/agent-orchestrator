@@ -207,6 +207,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["project-config", hostId]);
 				if (reconnect) {
 					refreshTaskControls(hostId);
+					invalidate(["workflow-catalogue", hostId]);
 					invalidate(["task-groups", hostId]);
 					invalidate(["task-group-costs", hostId]);
 				}
@@ -226,6 +227,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			// While the stream is down, poll what the stream would have refreshed.
 			const pollRemote = (hostId: string) => {
+				invalidate(["workflow-catalogue", hostId]);
  invalidate(["project-work-queue",hostId]);
  invalidate(["task-groups",hostId]);
 				refreshRemote(hostId);
@@ -288,12 +290,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									projectId?: unknown;
 									payload?: {
 										conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown;
-										shellTerminalHandleId?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
+										shellTerminalHandleId?: unknown; workflowsChanged?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
 										harnessCostsChanged?: unknown; taskParentId?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
 										sessionId?: unknown;
 									};
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
+								if (payload?.workflowsChanged === true) {
+									invalidate(typeof decoded.projectId === "string"
+										? ["workflow-catalogue", hostId, decoded.projectId] : ["workflow-catalogue", hostId]);
+									return;
+								}
 								if (payload?.harnessCostsChanged === true) {
 									invalidate(["harness-cost-settings", hostId]);
 									invalidate(["task-cost-limit", hostId]);
