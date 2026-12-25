@@ -380,3 +380,22 @@ func TestOpenResearchSimulation(t *testing.T) {
 	require.Len(t, answersOf(trace), 2)
 	require.Contains(t, trace.Reason, "readers found no evidence")
 }
+
+func TestStandaloneResearchSimulation(t *testing.T) {
+	doc, err := Import(fixture(t, "open-research"))
+	require.NoError(t, err)
+	reader := doc.Fields["steps"].([]any)[0].(Record)["parallel"].([]any)[0].(Record)
+	doc.Fields["steps"] = []any{reader, Record{"end": Record{"evidence": "$" + reader["id"].(string)}}}
+	delete(doc.Fields["outputs"].(Record), "briefing")
+	agents := doc.Fields["agents"].(Record)
+	name := reader["agent"].(string)
+	doc.Fields["agents"] = Record{name: agents[name]}
+	for _, tc := range []struct{ scenario, status string }{
+		{missingSourceExample, "unanswered"}, {invalidSourceExample, "invalid"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			trace := simulateExample(t, Builtins(), SimulationRequest{Source: doc.Canonical(), Prompt: "Compare options", Scenario: tc.scenario}, tc.status)
+			require.NotEmpty(t, trace.Pending)
+		})
+	}
+}

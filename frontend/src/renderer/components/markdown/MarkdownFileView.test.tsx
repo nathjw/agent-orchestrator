@@ -55,7 +55,7 @@ describe("MarkdownFileView", () => {
 
 	it("keeps thumbnail formatting, images, and diagrams without nested controls", async () => {
 		const content = "# Overview\n\n[Docs](https://example.com)\n\n> [!NOTE]\n> Read this.\n\n![Chart](./chart.png)\n\n```ts\nconst ready = true;\n```\n\n```mermaid\nflowchart TD\n A --> B\n```";
-		const { container } = render(<MarkdownFileView artifactOrigin="http://artifact.localhost" content={content} filePath="reports/guide.md" presentation="thumbnail" sessionId="sess-1" truncated={false} version={7} />);
+		const { container } = render(<MarkdownFileView artifact={{ origin: "http://artifact.localhost" }} content={content} filePath="reports/guide.md" presentation="thumbnail" sessionId="sess-1" truncated={false} version={7} />);
 		expect(container.querySelector(".markdown-body h1")).toHaveTextContent("Overview");
 		expect(container.querySelector(".markdown-alert-note")).toHaveTextContent("Read this.");
 		expect(container.querySelector("img")).toHaveAttribute("src", "http://artifact.localhost/reports/chart.png");
@@ -114,7 +114,7 @@ describe("MarkdownFileView", () => {
 
 	it("opens embedded artifact images at their resolved URL and closes with Escape or the close button", async () => {
 		const user = userEvent.setup();
-		render(<MarkdownFileView artifactOrigin="http://artifact.localhost" content="![Chart](./chart.png)" filePath="reports/guide.md" sessionId="sess-1" truncated={false} version={7} />);
+		render(<MarkdownFileView artifact={{ origin: "http://artifact.localhost" }} content="![Chart](./chart.png)" filePath="reports/guide.md" sessionId="sess-1" truncated={false} version={7} />);
 		const opener = screen.getByRole("button", { name: "Open image: Chart" });
 		await user.click(opener);
 		let dialog = screen.getByRole("dialog", { name: "Chart" });
@@ -172,7 +172,7 @@ describe("MarkdownFileView", () => {
 	it("keeps untrusted artifact citations and images inert until a safe link is selected", () => {
 		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const content = "[Study](https://example.org/paper) [Bad](javascript:alert) [Hidden](https://user@example.org/) ![Tracking](https://example.org/pixel)";
-		const { container } = render(<MarkdownFileView artifactOrigin="http://artifact.localhost" content={content} filePath="report.md" sessionId="test" truncated={false} version={1} />);
+		const { container } = render(<MarkdownFileView artifact={{ origin: "http://artifact.localhost" }} content={content} filePath="report.md" sessionId="test" truncated={false} version={1} />);
 		expect(container.querySelector("img")).toBeNull();
 		expect(screen.getAllByRole("link")).toHaveLength(1);
 		expect(open).not.toHaveBeenCalled();

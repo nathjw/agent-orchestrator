@@ -453,7 +453,7 @@ export function FileContentPane({
 	);
 
 	const renderedView = markdownAvailable
-		? <MarkdownFileView annotationIdentity={markdownIdentity} content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source, path)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
+		? <MarkdownFileView annotationIdentity={markdownIdentity} content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifact={source.kind === "artifact" ? { origin: artifactOriginOf(source, path) } : undefined} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
 		: canRenderTable(path, detail) ? <TableFileView content={detail.content} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} path={path} />;

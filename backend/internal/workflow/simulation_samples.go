@@ -205,7 +205,7 @@ func sampleReview(name string, approved bool) Record {
 
 func sourceSample(scenario string, loc Location) string {
 	index := max(0, slices.Index(loc.Members, loc.Branch))
-	last := index == len(loc.Members)-1
+	last := len(loc.Members) == 0 || index == len(loc.Members)-1
 	gaps, findings := []any{}, []any{}
 	switch {
 	case last && scenario == missingSourceExample:

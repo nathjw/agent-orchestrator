@@ -3,12 +3,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatTaskResults, TaskResultsProvider, TaskResults } from "./TaskResults";
 import { useUiStore } from "../stores/ui-store";
+import { observeLinkForPreload } from "../lib/link-preload";
 import { sessionUiKey } from "../lib/hosts";
 import { resultEntries, evidenceGroups } from "../../../../packages/shared/artifacts/results";
 import type { components } from "../../api/schema";
 import { resolveResourceReference, type ResourceReference } from "../lib/artifact-reference";
 import type { SessionArtifact } from "../types/workspace";
 const { referenceMock, versionMock } = vi.hoisted(() => ({ referenceMock: vi.fn(), versionMock: vi.fn() }));
+vi.mock("../lib/link-preload", () => ({ observeLinkForPreload: vi.fn() }));
 vi.mock("../lib/use-artifact-reference", () => ({ useArtifactReference: referenceMock }));
 vi.mock("../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["host-a", "host-b"], useHostConnection: () => ({ baseUrl: "https://preview.test" }) }));
 vi.mock("../hooks/useArtifactVersions", () => ({
@@ -22,6 +24,7 @@ beforeEach(() => {
 });
 vi.mock("./ArtifactDownloadButton", () => ({ ArtifactDownloadButton: ({ name }: { name: string }) => <button>Download {name}</button> }));
 vi.mock("../lib/host-clients", () => ({
+	baseUrlForHost: () => "https://preview.test",
 	clientForSessionHost: () => ({
 		GET: () => Promise.resolve({ data: { item: { id: "draft-1", title: "A proposal", draft: true, state: "pending" } } }),
 	}),
@@ -132,6 +135,19 @@ function resolvedFiles(files: Pick<SessionArtifact, "id" | "path" | "name" | "ki
 	});
 }
 describe("Saved result access", () => {
+	it("opens a saved briefing without loading remote images or preloading citations", () => {
+		resolvedFiles([{ id: "brief.md", path: "brief.md", name: "brief.md", kind: "markdown" }]);
+		const value = task(0);
+		value.planningResults![0].references = [ref("brief.md")];
+		const href = "https://github.com/example/project/pull/12";
+		versionMock.mockReturnValue({ data: { content: `[Study](${href}) ![Tracker](https://example.org/pixel) ![Local](./private.png)` } });
+		mount(value);
+		fireEvent.click(screen.getByRole("button", { name: "brief.md" }));
+		const dialog = within(screen.getByRole("dialog"));
+		expect(dialog.getByRole("link", { name: "Study" })).toHaveAttribute("href", href);
+		expect.soft(dialog.queryAllByRole("img")).toHaveLength(0);
+		expect(observeLinkForPreload).not.toHaveBeenCalled();
+	});
 	it("opens saved media captions using the resolved version content URL", () => {
 		resolvedFiles([{ id: "image-id", path: "renamed.png", name: "renamed.png", kind: "file" }]);
 		const value = task(0);

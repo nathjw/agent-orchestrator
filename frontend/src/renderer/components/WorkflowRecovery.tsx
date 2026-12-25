@@ -7,7 +7,7 @@ import { recoveryScope, saveRunDraft } from "../lib/workflow-recovery";
 import type { Run } from "../lib/workflow-run";
 import { useUiStore } from "../stores/ui-store";
 import { workflowChoices } from "../lib/workflow-choices";
-import { briefingDocument } from "./WorkflowBriefing";
+import { briefingDocument, questionFirstExample } from "./WorkflowBriefing";
 import { stagedAttachmentParts } from "./chat/messageAttachments";
 
 export function WorkflowRecovery({ run, hostId, projectId, id }: {
@@ -37,7 +37,7 @@ function DraftActions({ run, hostId, projectId, id }: {
 	const alternatives = choices.families.map(f => f.best).filter(row => catalogue.data?.launchChecks && row.ref !== run.workflowRef &&
 		!row.definition.requiresSourceFiles && briefingDocument(row.definition));
 	const scope = JSON.stringify(available);
-	const examples = catalogue.data?.launchChecks && catalogue.data.examples?.some(d => !d.requiresSourceFiles && briefingDocument(d));
+	const examples = questionFirstExample(catalogue.data);
 	useEffect(() => {
 		setBusy(false);
 		return () => { request.current?.abort(); request.current = undefined; };

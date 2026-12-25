@@ -9,7 +9,7 @@ import { modelIdLabel } from "../lib/model-labels";
 import { apiErrorException } from "../lib/api-error-exception";
 import { workflowChoices } from "../lib/workflow-choices";
 import { useShellMaybe } from "../lib/shell-context";
-import { briefingDocument } from "./WorkflowBriefing";
+import { briefingDocument, questionFirstExample } from "./WorkflowBriefing";
 import { WorkflowPicker } from "./WorkflowPicker";
 import {
 	useCatalogue,
@@ -167,8 +167,7 @@ export function TaskWorkflowFields({
 	const hasFiles = !!files?.ids.length;
 	// API v1 hosts without this capability strictly reject unknown edit fields.
 	const launchChecks = catalogue.data?.launchChecks === true;
-	const questionExample = launchChecks && catalogue.data?.examples?.find(d =>
-		d.taskType === "planning" && !d.requiresSourceFiles && briefingDocument(d));
+	const questionExample = questionFirstExample(catalogue.data);
 	const launch = { taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft, hasFiles };
 	const scope = JSON.stringify([
 		formId,
@@ -366,7 +365,7 @@ export function TaskWorkflowFields({
 						catalogue.data?.examples?.some(briefingDocument) && (!definition || missing) &&
 						<div className="w-full text-xs text-muted-foreground">
 							{openExamples ? <button type="button" disabled={disabled} className="text-foreground underline" onClick={() => openExamples(hostId, projectId)}>Browse workflow examples</button> : "Workflows → Examples"}
-							{questionExample && questionExample.initialDetails?.name && " · For a question alone, try " + questionExample.initialDetails.name + "."}
+							{questionExample?.initialDetails?.name && " · For a question alone, try " + questionExample.initialDetails.name + "."}
 							{" Create and publish a project copy, then return to this draft to select it."}
 						</div>}
 					{launchChecks && definition && !needsFiles && briefingDocument(definition) && <p className="w-full">Files optional · Briefing for acceptance. Web access depends on the host and agents.</p>}

@@ -20,7 +20,7 @@ case "${1:-controlled}" in
     ;;
   journeys)
     export AO_WORKFLOW_TEST_INSPECTIONS="$scratch"
-    (cd backend && go test -count=1 ./internal/workflow -run '^Test(OpenResearchSimulation|EditorRepairs|WorkflowSimulation|WorkflowSimulationAgents)$')
+    (cd backend && go test -count=1 ./internal/workflow -run '^Test(StandaloneResearchSimulation|OpenResearchSimulation|EditorRepairs|WorkflowSimulation|WorkflowSimulationAgents)$')
     (cd backend && go test -count=1 ./internal/service/workflow \
       -run '^Test(RunEvidenceAutomation|RunEvidencePlanningLead|WorkflowOpenResearch|WorkflowResearchReaders|RunEvidenceEndings|RunEvidenceDraftLimit|RunEvidenceFinalDesign|WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
     (cd backend && go test -count=1 ./internal/cli -run ^TestWorkflowRunEndings$)
@@ -29,7 +29,7 @@ case "${1:-controlled}" in
   renderer)
     npm --prefix frontend test -- \
       src/renderer/lib/{agent-templates,workflow-choices,workflow-session,workflow-ports,workflow-graph}.test.ts \
-      src/renderer/components/{markdown/MarkdownFileView,PlanningResults,AgentTemplateLibrary,TaskComposer,NewChatPage,TaskWorkflowFields,WorkflowEditor,WorkflowTry,WorkflowRepair,WorkflowCanvas,WorkflowComposition,WorkflowFocus,WorkflowAgentInspector,WorkflowRun}.test.tsx \
+      src/renderer/components/{markdown/MarkdownFileView,TaskResults,PlanningResults,AgentTemplateLibrary,TaskComposer,NewChatPage,TaskWorkflowFields,WorkflowEditor,WorkflowTry,WorkflowRepair,WorkflowCanvas,WorkflowComposition,WorkflowFocus,WorkflowAgentInspector,WorkflowRun}.test.tsx \
       src/thin-client/renderer/{WorkflowLibrary.test.tsx,WorkflowDetail.test.tsx,BackNavigation.test.tsx,ShellBackNavigation.test.tsx,WorkItemSettingsFields.test.tsx,WorkQueue.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
     ;;
   desktop)

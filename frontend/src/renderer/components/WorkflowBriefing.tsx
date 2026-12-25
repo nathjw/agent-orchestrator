@@ -14,6 +14,11 @@ export function briefingDocument(def: Definition) {
 	return undefined;
 }
 
+export function questionFirstExample(catalogue?: Catalogue) {
+	if (!catalogue?.launchChecks) return undefined;
+	return catalogue.examples?.find(d => d.taskType === "planning" && !d.requiresSourceFiles && briefingDocument(d));
+}
+
 export function briefingRequirement(def: Definition, catalogue?: Catalogue) {
 	if (def.requiresSourceFiles) return "At least one file required";
 	if (catalogue?.launchChecks && def.taskType === "planning" && briefingDocument(def)) return "Files optional";

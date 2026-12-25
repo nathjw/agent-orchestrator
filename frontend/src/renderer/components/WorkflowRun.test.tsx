@@ -2076,3 +2076,21 @@ it.skipIf(!inspections)("engine inspections · recovers the question with a publ
 	const key = newChatDraftScope(JSON.stringify(["h", "project", "recovery", draft.draftId]));
 	expect(readChatSessionDraft(key).composer.text).toBe(draftQuestion);
 });
+
+it.skipIf(!inspections)("engine inspections · avoids question-only recovery for a legacy document example", async () => {
+	const run = inspection("no-files");
+	const choices = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
+	const { ref, source, document } = choices.examples.find((d: { requiresSourceFiles?: boolean }) => d.requiresSourceFiles);
+	host.GET.mockReset().mockImplementation(async path => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
+		if (path.endsWith("/workflows")) return { data: {
+			launchChecks: true, examples: [{ ref, source, document }],
+			definitions: [{ ref: run.workflowRef, published: true, taskType: "planning", requiresSourceFiles: true }],
+		} };
+		return { data: run };
+	});
+	render(<QueryClientProvider client={new QueryClient()}><WorkflowRun summaryOnly hostId="h" id="lead" projectId="project" /></QueryClientProvider>);
+	expect(await screen.findByRole("button", { name: "Add documents" })).toBeVisible();
+	expect(screen.queryByText(/For a question alone/)).toBeNull();
+	expect(screen.queryByRole("button", { name: "Choose another workflow" })).toBeNull();
+});

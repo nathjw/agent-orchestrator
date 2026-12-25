@@ -84,8 +84,8 @@ type MarkdownFileViewProps = {
 	truncated: boolean;
 	/** The file detail's load timestamp, for cache-busting relative images. */
 	version: number;
-	/** Origin serving the artifact directory, for artifact markdown images. */
-	artifactOrigin?: string;
+	/** Saved artifacts may have no asset root. They still use artifact link and image rules. */
+	artifact?: { origin?: string };
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
 	/** Thumbnails share document styling without nested links or controls. */
 	presentation?: "document" | "thumbnail";
@@ -93,7 +93,7 @@ type MarkdownFileViewProps = {
 
 export function MarkdownFileView(props: MarkdownFileViewProps) {
 	// A navigation changes the document; background content/fingerprint updates do not.
-	const identity = JSON.stringify([props.sessionId, props.hostId, props.filePath, props.artifactOrigin,
+	const identity = JSON.stringify([props.sessionId, props.hostId, props.filePath, props.artifact,
 		props.snapshotSource, props.annotationIdentity?.source?.kind, props.annotationIdentity?.source?.number,
 		props.annotationIdentity?.commitSha]);
 	return <MarkdownFileDocument key={identity} {...props} />;
@@ -106,7 +106,7 @@ function MarkdownFileDocument({
 	content: incomingContent,
 	truncated,
 	version: incomingVersion,
-	artifactOrigin,
+	artifact,
 	snapshotSource,
 	presentation = "document",
 	annotationIdentity: incomingIdentity,
@@ -118,6 +118,8 @@ function MarkdownFileDocument({
 	if (!annotationActive) displayed.current = { content: incomingContent, version: incomingVersion, annotationIdentity: incomingIdentity };
 	const { content, version, annotationIdentity } = displayed.current;
 	const fontsReady = useMarkdownFontsReady();
+	const isArtifact = !!artifact;
+	const artifactOrigin = artifact?.origin;
 	const thumbnail = presentation === "thumbnail";
 	const hasComposer = useHasChatComposer(sessionUiKey(sessionId, hostId));
 	const canAnnotate = Boolean(annotationIdentity && hasComposer && !thumbnail);
@@ -183,10 +185,14 @@ function MarkdownFileDocument({
 					</code>
 				),
 
-			// Agent-authored reports can cite arbitrary URLs. Keep relative
-			// artifact images, but never load external media or link previews.
-			img: ({ src, alt }) => artifactOrigin && typeof src === "string" && isAbsoluteMarkdownAssetSrc(src.trim()) && !src.startsWith("data:") ?
-				<span>{alt}</span> : <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} interactive={!thumbnail} />,
+			// Without an artifact root a relative path must not fall back to the workspace.
+			img: ({ src, alt }) => {
+				const url = typeof src === "string" ? src : undefined;
+				if (isArtifact && !url?.startsWith("data:") && (!artifactOrigin || !url || isAbsoluteMarkdownAssetSrc(url.trim()))) {
+					return <span>{alt}</span>;
+				}
+				return <MarkdownImage src={url} alt={alt} interactive={!thumbnail} />;
+			},
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
 			// scrolls to that heading; a genuine http(s)/mailto link opens
@@ -216,7 +222,7 @@ function MarkdownFileDocument({
 						</a>
 					);
 				}
-				if (artifactOrigin && isWebLink(href)) {
+				if (isArtifact && isWebLink(href)) {
 					const url = citationUrl(href);
 					return <span {...excerptElementProps(node)}>{url ? <MarkdownExternalLink href={url} noHoverPreview>{children}</MarkdownExternalLink> : children}</span>;
 				}
@@ -226,7 +232,7 @@ function MarkdownFileDocument({
 				return <span {...excerptElementProps(node)}>{children}</span>;
 			},
 		}),
-		[onFragmentClick, thumbnail, artifactOrigin],
+		[onFragmentClick, thumbnail, isArtifact, artifactOrigin],
 	);
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
