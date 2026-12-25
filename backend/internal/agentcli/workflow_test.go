@@ -108,3 +108,48 @@ func TestWorkflowScopedTransportAuthorization(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowAuthoringPolicy(t *testing.T) {
+	b, _ := testBroker(t)
+	b.store = workflowPolicyStore{}
+	startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	const path = "/api/v1/projects/p/workflows"
+	const draft = `{"operation":"draft","definition":{"ref":"team.new@1","source":"id: team.new@1"}}`
+	const run = "/api/v1/sessions/unrelated/workflow/run"
+	for _, actor := range []string{"lead", "orchestrator", "child", "reviewer", "locked", "stopped", "archived", "standalone", "foreign", "missing"} {
+		p := Principal{SessionID: actor, ProjectID: "p"}
+		if actor == "reviewer" {
+			p.SessionID, p.ReviewID = "lead", "review"
+		}
+		if actor == "standalone" {
+			p.ProjectID = ""
+		}
+		tr, _ := testTransport(t, b, p, actor == "orchestrator")
+		allowed := actor == "lead" || actor == "orchestrator"
+		for _, tc := range []struct {
+			method, path, body string
+			allowed            bool
+		}{
+			{"GET", path, "", allowed}, {"POST", path, draft, allowed}, {"GET", run, "", allowed},
+			{"GET", run + "?operation=decide", "", false}, {"GET", run, `{"choice":"approve"}`, false},
+			{"POST", "/api/v1/sessions/lead/workflow/run", "", false},
+			{"DELETE", "/api/v1/sessions/lead/workflow/run", "", false},
+			{"POST", run, `{"operation":"recheck"}`, false}, {"GET", "/api/v1/sessions/foreign/workflow/run", "", false},
+			{"POST", path + "/manage", `{"action":"deleteDraft"}`, false}, {"GET", path + "?includeArchived=true", "", false},
+			{"GET", path + "/future", "", false}, {"GET", path + "?publisher=true", "", false}, {"DELETE", path, "", false},
+			{"POST", "/api/v1/projects/other/workflows", draft, false},
+			{"POST", path, strings.Replace(draft, "draft", "publish", 1), false},
+			{"POST", path, strings.Replace(draft, "draft", "delete", 1), false},
+			{"POST", path, strings.Replace(draft, "draft", "approve", 1), false},
+			{"POST", path, strings.Replace(draft, "draft", "simulate", 1), false},
+			{"POST", path, strings.Replace(draft, `"definition"`, `"review":{},"definition"`, 1), false},
+			{"POST", path, strings.Replace(draft, `"ref"`, `"published":false,"ref"`, 1), false},
+			{"POST", path, strings.Replace(draft, `"definition"`, `"operation":"draft","definition"`, 1), false},
+		} {
+			status, body := doCall(t, tr, tc.method, tc.path, tc.body)
+			if tc.allowed && status != 204 || !tc.allowed && status != 403 {
+				t.Fatalf("%s %v: %d %s", actor, tc, status, body)
+			}
+		}
+	}
+}

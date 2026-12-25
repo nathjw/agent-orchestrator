@@ -20,7 +20,7 @@ func TestGuidesMatchInstalledAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog) != 12 {
+	if len(catalog) != 13 {
 		t.Fatalf("topics=%d", len(catalog))
 	}
 	seen := map[string]bool{}
@@ -62,6 +62,7 @@ func TestGuidesPreserveWorkflowContracts(t *testing.T) {
 		"pr-workflow":  {"FETCH_HEAD", "full head SHA", "after every checkout", "--no-takeover", "collision suffix", "git config --worktree", "end the turn", "gh pr checks --watch", "CI failures and review comments"},
 		"coordination": {"--notify", "--steer", "ao work join", "--request-id", "callback", "artifact"},
 		"review":       {"--review", "new ID", "does not satisfy", "branch protection", "bounded retries", "verdict", "worker is idle"},
+		"workflows":    {"ao workflows get", "ao workflows copy", "--revision", "ao workflows validate", "ao workflows preview", "Drafts", "ao workflows run SESSION", "operator"},
 		"planning":     {"outputReady", "deliver", "accept"},
 		"artifacts":    {"ao artifact add", "ao artifact read", "another agent", "sandbox_permissions=workspace-write"},
 		"reporting":    {"explicit", "1000", "ao report list"},

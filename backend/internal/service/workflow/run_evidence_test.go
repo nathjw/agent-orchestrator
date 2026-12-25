@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -313,6 +314,11 @@ func TestRunEvidencePinnedHistory(t *testing.T) {
 	_, err = db.ExecContext(h.ctx, `INSERT INTO workflow_snapshots(digest,graph) VALUES(?, '{"Version":999}')`, v.Snapshot)
 	must(t, err)
 	require.Equal(t, missing, inspectStable(h))
+	agent := inspectAsAgent(t, h)
+	require.False(t, agent.GraphAvailable)
+	require.True(t, agent.Partial)
+	require.Equal(t, v.Steps[0].Status, agent.Steps[0].Status)
+	require.Empty(t, agent.Steps[0].Node)
 }
 
 func TestRunEvidenceHistoryWindow(t *testing.T) {
@@ -329,6 +335,9 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 	}
 	out := inspectStable(h)
 	require.True(t, out.Truncated)
+	agent := inspectAsAgent(t, h)
+	require.True(t, agent.Partial)
+	require.Equal(t, "awaiting human decision", agent.Steps[0].Status)
 	require.Len(t, out.Events, historyWindow)
 	require.LessOrEqual(t, len(out.Steps), historyWindow+2)
 	require.Equal(t, gate.Key, out.Steps[0].Key)
@@ -386,4 +395,22 @@ func TestRunEvidenceHistoryWindow(t *testing.T) {
 	require.Empty(t, step.Control)
 	require.Empty(t, step.Key)
 	require.Empty(t, step.Evidence)
+}
+
+func inspectAsAgent(t *testing.T, h *harness) AgentRun {
+	t.Helper()
+	root, ok, err := h.Store.GetSession(h.ctx, h.id.Root)
+	require.NoError(t, err)
+	require.True(t, ok)
+	id := string(root.ID)
+	agent := caller.WithAgentIdentity(caller.With(h.ctx, id), id, string(root.ProjectID), root.CreatedAt.UTC().Format(time.RFC3339Nano))
+	before := h.view()
+	_, err = h.InspectAgentRun(caller.WithAgentIdentity(agent, id, "foreign", root.CreatedAt.UTC().Format(time.RFC3339Nano)), root.ID)
+	require.Error(t, err)
+	require.ErrorIs(t, h.Decide(agent, h.id, Decision{RequestID: "blocked"}), ErrStale)
+	require.ErrorIs(t, h.recheck(agent, h.id, GateInput{RequestID: "blocked"}), ErrStale)
+	out, err := h.InspectAgentRun(agent, root.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, h.view())
+	return out
 }

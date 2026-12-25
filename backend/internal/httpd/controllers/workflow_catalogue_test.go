@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
@@ -601,4 +602,90 @@ func TestWorkflowLibraryControl(t *testing.T) {
 	request(ctx, req, 200)
 	require.Empty(t, list("?includeArchived=true").Archived)
 	require.Contains(t, list("").Calls, ref)
+}
+
+func TestWorkflowAgentBoundary(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	db := sqlitetest.MustOpen(t)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: now, Config: domain.ProjectConfig{AutoReview: true}}))
+	actor, err := db.CreateSession(ctx, domain.SessionRecord{ProjectID: "demo", Kind: domain.KindWorker, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	id := string(actor.ID)
+	c := &svc.Coordinator{Store: db}
+	router := chi.NewRouter()
+	router.Use(caller.Middleware)
+	(&controllers.SessionsController{Workflows: c}).Register(router)
+	agent := caller.WithAgentIdentity(ctx, id, "demo", actor.CreatedAt.UTC().Format(time.RFC3339Nano))
+	call := func(ctx context.Context, method, path, header, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		r.Header.Set(caller.Header, header)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	const project = "/projects/demo/workflows"
+	const draft = `{"operation":"draft","definition":{"ref":"team.new@1","source":"id: team.new@1"}}`
+	call(ctx, "POST", project, id, draft, 403)
+	call(agent, "POST", project, "other", draft, 403)
+	call(agent, "POST", project+"/manage", id, `{"action":"deleteDraft"}`, 403)
+	call(agent, "GET", project+"?includeArchived=true", id, "", 403)
+	call(agent, "POST", "/projects/other/workflows", id, draft, 403)
+	call(agent, "GET", "/projects/other/workflows", id, "", 403)
+	call(agent, "GET", project+"?ref=team.new@1&ref=team.other@1", id, "", 403)
+	call(agent, "POST", "/sessions/"+id+"/workflow/run", id, `{"choice":"approve"}`, 403)
+	call(agent, "POST", "/sessions/"+id+"/workflow/run", id, `{"operation":"recheck"}`, 403)
+	call(agent, "GET", "/sessions/"+id+"/workflow/run", id, `{"choice":"approve"}`, 403)
+	for _, op := range []string{"publish", "delete", "archive", "restore", "simulate", "parse", "approve", "future"} {
+		call(agent, "POST", project, id, strings.Replace(draft, "draft", op, 1), 403)
+	}
+	for _, field := range []string{`"family":{}`, `"initialDetails":{}`, `"published":false`, `"document":"{}"`, `"presets":null`, `"taskType":"planning"`, `"presets":[{"account":"other"}]`} {
+		call(agent, "POST", project, id, strings.Replace(draft, `"ref"`, field+`,"ref"`, 1), 403)
+	}
+	for _, field := range []string{`"review":{}`, `"workflowPublisher":{}`, `"actor":"someone"`, `"operation":"preview"`} {
+		call(agent, "POST", project, id, strings.Replace(draft, `"definition"`, field+`,"definition"`, 1), 403)
+	}
+	require.NotContains(t, call(agent, "GET", project, id, "", 200), "team.new")
+	// A pinned panel must compile even on a host with no usable launch accounts.
+	for _, d := range flow.ExampleDefinitions() {
+		if d.Ref == "team.review-panel@1" {
+			pub, err := db.EditWorkflow(ctx, "demo", "publish", "", d)
+			require.NoError(t, err)
+			// Archived dependencies still compile by exact ref. They are
+			// neither discoverable publications nor selectable bases.
+			_, err = db.ManageWorkflow(ctx, "demo", flow.LibraryRequest{Action: "archive", Ref: d.Ref, Revision: pub.Definition.Revision, Generation: pub.Definition.Family.Generation})
+			require.NoError(t, err)
+			call(agent, "GET", project+"?ref="+d.Ref, id, "", 409)
+			call(agent, "POST", project, id, `{"operation":"copy","base":"team.review-panel@1","definition":{"ref":"team.duplicate@1"}}`, 409)
+		}
+	}
+	doc, err := flow.Import(flow.Implementation)
+	require.NoError(t, err)
+	replacement, err := flow.Import(flow.ReviewReplacement())
+	require.NoError(t, err)
+	doc.Fields["watch"].([]any)[0] = replacement.Fields
+	doc.Fields["inputs"].(flow.Record)["plan"] = "Artifact"
+	doc.Fields["id"] = "team.panel@1"
+	db.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) {
+		t.Fatal("publisher lookup")
+		return domain.WorkflowPublisher{}, nil
+	})
+	db.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		t.Fatal("host account lookup")
+		return flow.TaskAgentSettings{}, nil
+	})
+	source := doc.Canonical()
+	b, err := json.Marshal(flow.AgentEdit{Operation: "preview", Definition: flow.AgentDocument{Ref: "team.panel@1", Source: &source}})
+	require.NoError(t, err)
+	result := call(agent, "POST", project, id, string(b), 200)
+	var v svc.StructuralPreview
+	require.NoError(t, json.Unmarshal([]byte(result), &v))
+	require.Len(t, v.PanelRoles, 4)
+	require.Contains(t, v.Calls, "team.review-panel@1")
+	require.NotEmpty(t, v.LaunchChecks)
+	for _, field := range []string{"workflowPublisher", "accountId", `"panel"`, `"key"`} {
+		require.NotContains(t, result, field)
+	}
+	require.NotContains(t, call(agent, "GET", project, id, "", 200), "team.panel@1")
 }

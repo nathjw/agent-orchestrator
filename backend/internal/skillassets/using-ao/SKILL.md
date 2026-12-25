@@ -31,6 +31,7 @@ health; use `ao session ls --project "$AO_PROJECT_ID"` to find current workers.
 | `orchestrator` | List orchestrator sessions | Viewing which sessions are orchestrators | [commands/orchestrator.md](commands/orchestrator.md) |
 | `review` | Start, list, cancel, or submit Orchestrator's native reviewer for a worker's PR (default: this session) | Reviewing implementation PRs owned by workers. For someone else's PR, use a worker that claims it with automatic fixing off | [commands/review.md](commands/review.md) |
 | `send` | Send a message to a running agent session | Messaging a live agent; use `--steer` to correct it mid-turn | [commands/send.md](commands/send.md) |
+| `workflows` | Prepare project drafts or explain a recorded run | Before human publication or when diagnosing a wait | [commands/workflows.md](commands/workflows.md) |
 | `work-queue` | Read, edit or delete authorized planning drafts; propose new drafts | Refining a project plan before human approval | [commands/work-queue.md](commands/work-queue.md) |
 | `work` | Inspect durable requested-turn outcomes and callback delivery | Checking a known receipt or recovering transport failure, without resending | [commands/work.md](commands/work.md) |
 | `report` | Persist an explicitly requested worker report | Only when the user or delegated task requests a report | [commands/report.md](commands/report.md) |

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -45,6 +46,9 @@ func readLibraryFacts(ctx context.Context, q *gen.Queries, project string) (libr
 // ManageWorkflow assesses or changes one project family at the expected generation.
 func (s *Store) ManageWorkflow(ctx context.Context, id domain.ProjectID, in flow.LibraryRequest) (flow.Usage, error) {
 	usage := flow.Usage{Uses: []string{}, Uncertain: []string{}}
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return usage, ErrWorkflowScope
+	}
 	if !domain.ValidWorkflowRevision(in.Ref) || strings.HasPrefix(in.Ref, "ao.") || in.Generation < 1 || in.Revision < 1 || id == "" {
 		return usage, errors.New("choose a saved project workflow")
 	}

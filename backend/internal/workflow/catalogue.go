@@ -499,3 +499,19 @@ func Contracts() []NodeContract {
 	}
 	return out
 }
+
+// CopyDefinition only carries authorable data to a fresh, unpublished ref.
+func CopyDefinition(docs []Definition, base, ref string) (Definition, error) {
+	for _, src := range docs {
+		if src.Ref != base || !src.Published {
+			continue
+		}
+		doc, err := Import(src.Source)
+		if err != nil {
+			return Definition{}, err
+		}
+		doc.Fields["id"] = ref
+		return Definition{Ref: ref, Source: doc.Canonical(), Presets: slices.Clone(src.Presets)}, nil
+	}
+	return Definition{}, errors.New("unknown published source")
+}

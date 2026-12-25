@@ -8,14 +8,23 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 func (s *Store) WorkflowDefinitions(ctx context.Context, id domain.ProjectID) ([]flow.Definition, error) {
-	rows, err := s.qr.WorkflowCatalogue(ctx, string(id))
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return s.AgentWorkflowDefinitions(ctx, id)
+	}
+	return workflowDefinitions(ctx, s.qr, id)
+}
+
+func workflowDefinitions(ctx context.Context, q *gen.Queries, id domain.ProjectID) ([]flow.Definition, error) {
+	rows, err := q.WorkflowCatalogue(ctx, string(id))
 	if err != nil {
 		return nil, err
 	}
@@ -38,6 +47,9 @@ func (s *Store) EditWorkflow(ctx context.Context, id domain.ProjectID, op, base 
 }
 
 func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, base string, d flow.Definition, review *flow.ReviewerSelection) (flow.Preview, error) {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return flow.Preview{}, ErrWorkflowScope
+	}
 	if review != nil && len(review.Reviewers) > 9 {
 		return flow.Preview{}, errors.New("at most 8 additional reviewers are supported")
 	}
@@ -49,23 +61,11 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		return flow.Preview{}, err
 	}
 	if op == "copy" {
-		found := false
-		for _, src := range docs {
-			if src.Ref == base && src.Published {
-				doc, err := flow.Import(src.Source)
-				if err != nil {
-					return flow.Preview{}, err
-				}
-				doc.Fields["id"] = d.Ref
-				d.Source = doc.Canonical()
-				d.Presets = src.Presets
-				found = true
-				break
-			}
+		copied, err := flow.CopyDefinition(docs, base, d.Ref)
+		if err != nil {
+			return flow.Preview{}, err
 		}
-		if !found {
-			return flow.Preview{}, errors.New("unknown published source")
-		}
+		d.Source, d.Presets, d.Revision = copied.Source, copied.Presets, 0
 	}
 	if op == "preview" || op == "validate" || op == "draft" || op == "parse" {
 		// Importing new YAML proposes a new revision, never an overwrite.
@@ -204,6 +204,12 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		}
 		d.Source = v.Definition.Document
 	}
+	return s.saveWorkflow(ctx, id, d, v, workflowProject)
+}
+
+// Both entry points use the same family and revision fences. Check the
+// appropriate principal again inside the transaction before touching any row.
+func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.Definition, v flow.Preview, authorize func(context.Context, *gen.Queries, domain.ProjectID) error) (flow.Preview, error) {
 	// Compile and parse outside the writer. Published sources are immutable.
 	// At commit only retirement can invalidate a previously valid dependency.
 	calls := v.Calls
@@ -221,8 +227,8 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err = s.inTx(ctx, "save workflow", func(q *gen.Queries) error {
-		if err := workflowProject(ctx, q, id); err != nil {
+	err := s.inTx(ctx, "save workflow", func(q *gen.Queries) error {
+		if err := authorize(ctx, q, id); err != nil {
 			return err
 		}
 		retired, err := q.RetiredWorkflowFamilies(ctx, string(id))
@@ -269,6 +275,66 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 	return v, err
 }
 
+var ErrWorkflowScope = errors.New("workflow access requires an active project lead or orchestrator")
+
+// AuthorizeWorkflowAgent checks the same actor inside the read snapshot
+// and again inside the compare-and-swap transaction.
+func AuthorizeWorkflowAgent(ctx context.Context, q *gen.Queries, id domain.ProjectID) error {
+	actor := caller.From(ctx)
+	if !caller.AgentScopeMatches(ctx, actor, string(id)) {
+		return ErrWorkflowScope
+	}
+	row, err := q.GetSession(ctx, domain.SessionID(actor))
+	if err != nil || row.ProjectID == nil || *row.ProjectID != id || !flow.AuthorAllowed(getSessionRowToRecord(row)) {
+		return ErrWorkflowScope
+	}
+	if row.CreatedAt.IsZero() || !caller.AgentEpochMatches(ctx, row.CreatedAt.UTC().Format(time.RFC3339Nano)) {
+		return ErrWorkflowScope
+	}
+	project, err := q.GetProject(ctx, id)
+	if err != nil || project.ArchivedAt.Valid || AdmitWorkflow(ctx, q, row.ID) != nil {
+		return ErrWorkflowScope
+	}
+	item, err := q.FindWorkQueueItemForSession(ctx, row.ID)
+	if err == nil {
+		if held, e := queueItemHeld(ctx, q, item); e != nil || held || item.LeadSessionID != string(row.ID) {
+			return ErrWorkflowScope
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return ErrWorkflowScope
+	}
+	if held, err := WorkflowLeadHeld(ctx, q, row.ID); err != nil || held {
+		return ErrWorkflowScope
+	}
+	return nil
+}
+
+func (s *Store) AgentWorkflowDefinitions(ctx context.Context, id domain.ProjectID) (docs []flow.Definition, err error) {
+	err = s.WorkflowRead(ctx, func(q *gen.Queries) error {
+		if e := AuthorizeWorkflowAgent(ctx, q, id); e != nil {
+			return e
+		}
+		docs, err = workflowDefinitions(ctx, q, id)
+		return err
+	})
+	return
+}
+
+func (s *Store) SaveAgentWorkflowDraft(ctx context.Context, id domain.ProjectID, d flow.Definition) (flow.Definition, error) {
+	if d.InitialDetails != nil || d.Family != nil || d.Published || !domain.ValidWorkflowRevision(d.Ref) || strings.HasPrefix(d.Ref, "ao.") || d.Revision < 0 || len(d.Presets) > 32 || len(d.Source) > 256<<10 {
+		return flow.Definition{}, errors.New("choose an unpublished project revision such as team.build@1")
+	}
+	doc, err := flow.Import(d.Source)
+	if err != nil {
+		return flow.Definition{}, err
+	}
+	if doc.Fields["id"] != d.Ref {
+		return flow.Definition{}, errors.New("YAML id must match the draft ref")
+	}
+	v, err := s.saveWorkflow(ctx, id, d, flow.Preview{Definition: d}, AuthorizeWorkflowAgent)
+	return v.Definition, err
+}
+
 // Only deterministic selection and compatibility failures are safe to show as
 // queue validation errors. Preserve the normal handling of host and store errors.
 type workflowSelectionError struct{ error }
@@ -276,7 +342,7 @@ type workflowSelectionError struct{ error }
 func (e workflowSelectionError) Unwrap() error { return e.error }
 
 func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
-	docs, err := s.WorkflowDefinitions(ctx, id)
+	docs, err := workflowDefinitions(ctx, s.qr, id)
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
