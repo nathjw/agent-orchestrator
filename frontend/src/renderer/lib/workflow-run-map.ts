@@ -101,7 +101,8 @@ export function recordedPaths(run: Run, steps: Card[], native: Card[], panels: M
 		if (!r?.pr || !r.head || !revisionOf(card)) continue;
 		const verdict = ["complete", "delivered"].includes(r.status) ?
 			r.verdict === "changes_requested" ? "Changes requested" : r.verdict === "approved" ? "Approved" : card.text : card.text;
-		append(trails, r.pr, { card, revision: revisionOf(card), head: r.head, title: "Review", detail: verdict });
+		append(trails, r.pr, { card, revision: revisionOf(card), head: r.head, title: "Review",
+			detail: r.comparison === "superseded" ? verdict + " · Earlier version of this PR" : verdict });
 	}
 	for (const card of steps) {
 		const step = card.step!;

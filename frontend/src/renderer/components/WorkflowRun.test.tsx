@@ -11,7 +11,12 @@ import { useArchivedAgents, useAgentTurn, useSelectedAgent } from "../lib/task-a
 import { sessionUiKey } from "../lib/hosts";
 import { projectRun, type Run } from "../lib/workflow-run";
 import { WorkflowRun } from "./WorkflowRun";
-import implementationRun from "./testdata/implementation-run.json";
+import { withAttachmentReferences } from "./chat/messageAttachments";
+import implementationResponse from "./testdata/implementation-run.json";
+import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+
+// Keep testing older hosts with no typed settings as well as the current HTTP contract.
+const implementationRun = { ...implementationResponse, autoReview: undefined, autoMerge: undefined };
 
 const host = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), connected: true }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
@@ -47,10 +52,12 @@ it("retains notes and the decision receipt on reconnect and requires feedback to
 	await user.type(screen.getByLabelText("Decision notes"), "Update tests{Escape}");
 	expect(screen.getByRole("button", { name: "Back to task" })).toBeVisible();
 	await user.click(revise);
+	await user.click(screen.getByRole("button", { name: "Confirm “revise”" }));
 	await screen.findByText(/Could not confirm the request/);
 	await cache.invalidateQueries({ queryKey: ["workflow-run", "h", "lead"] });
 	expect(screen.getByLabelText("Decision notes")).toHaveValue("Update tests");
 	await user.click(revise);
+	await user.click(screen.getByRole("button", { name: "Confirm “revise”" }));
 	await waitFor(() => expect(host.POST).toHaveBeenCalledTimes(2));
 	const first = host.POST.mock.calls[0][1].body;
 	expect(first).toEqual({
@@ -97,7 +104,7 @@ it("links each attempt to its own task agent and turn", async () => {
 	expect(screen.getByText("Build v1")).toBeVisible();
 	expect(screen.getByText("Lead · codex")).toBeInTheDocument();
 	expect(screen.getByText("Approved GitHub publisher · @operator")).toBeInTheDocument();
-		await user.click(screen.getByText("Diagnostics"));
+	await user.click(screen.getByText("Diagnostics"));
 	expect(await screen.findByText(/turn-2/)).toBeVisible();
 });
 
@@ -481,6 +488,7 @@ it("keeps a decision and notes mounted across expansion, disconnection, reconcil
 	await waitFor(() => expect(reject).toBeEnabled());
 	host.POST.mockResolvedValueOnce({ error: { message: "This decision expired" } });
 	await user.click(reject);
+	await user.click(screen.getByRole("button", { name: "Confirm “reject”" }));
 	await screen.findByRole("alert");
 	expect(notes).toHaveValue("Wrong target");
 	await update({ ...run, steps: [{ ...step, status: "stale", control: undefined }] });
@@ -500,8 +508,8 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	expect(screen.queryByText("Feedback sent to the lead")).toBeNull();
 	const feedback = { ...publish, effectKey: "feedback", name: "ao.sendFeedback", reviewPass: undefined, report: undefined, received: true, status: "settled" };
 	await update({ ...run, steps: [...run.steps, { ...publish, received: true }, feedback] });
-	expect(await screen.findByRole("heading", { name: "The lead received review feedback" })).toBeVisible();
-	expect(screen.getByText("Feedback was delivered for PR #42.")).toBeVisible();
+	expect(await screen.findByRole("heading", { name: "The lead received review feedback on PR #42" })).toBeVisible();
+	expect(screen.getByText("Delivery is confirmed. A fix hasn’t been confirmed yet.")).toBeVisible();
 	expect(document.querySelector(".wr-headline [data-tone]")).toHaveAttribute("data-tone", "active");
 	const prs = [run.pullRequests[0], { url: url + "1", number: 421, state: "open", ci: "failing" }];
 	await update({ ...run, pullRequests: prs, milestones: ["ready"] });
@@ -510,7 +518,7 @@ it("distinguishes publication from feedback, concurrent checks, delivery and con
 	expect(screen.getByRole("link", { name: /PR #421/ })).toBeVisible();
 	expect(screen.queryByText("Merged")).toBeNull();
 	await update({ ...run, active: false, outcome: "success", pullRequests: [{ ...prs[0], state: "merged", ci: "passing" }] });
-	expect(await screen.findByText("Run complete")).toBeVisible();
+	expect(await screen.findByRole("heading", { name: "PR #42 merged" })).toBeVisible();
 	expect(screen.getByText("Merged")).toHaveAttribute("data-tone", "merged");
 	expect(screen.getByText("Passed")).toBeVisible();
 });
@@ -533,20 +541,20 @@ it("keeps a keyless publication settlement in the earlier pass of a shared handl
 	});
 	const map = await screen.findByRole("region", { name: "Run overview" });
 	expect(map).toHaveTextContent("3 of 4 done");
-	expect(within(map).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	expect(within(map).getByRole("button", { name: /Post one combined GitHub comment/ })).toHaveTextContent("After all reports");
 	const details = screen.getByRole("region", { name: "Step details" });
 	expect(details).toHaveTextContent("Revision bbbbbbbb");
 	await user.click(screen.getByRole("button", { name: "Activity" }));
-	await user.click(screen.getByRole("button", { name: /Publish review.*Publication confirmed/ }));
+	await user.click(screen.getByRole("button", { name: /Post one combined GitHub comment.*Publication confirmed/ }));
 	await user.click(screen.getByRole("button", { name: "Show on map" }));
 	const earlier = screen.getByRole("region", { name: "Run overview" });
-	expect(within(earlier).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Superseded");
+	expect(within(earlier).getByRole("button", { name: /Post one combined GitHub comment/ })).toHaveTextContent("Superseded");
 	await user.click(within(details).getByText(/Pinned target · org\/repo#42 · Revision aaaaaaaa/));
 	expect(await within(details).findByText(subjects[0].head)).toBeVisible();
 	expect(details).toHaveTextContent("Receipt");
 	expect(details).not.toHaveTextContent("bbbbbbbb");
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
-	expect(within(earlier).getByRole("button", { name: /Publish review/ })).toHaveTextContent("Possible");
+	expect(within(earlier).getByRole("button", { name: /Post one combined GitHub comment/ })).toHaveTextContent("After all reports");
 	expect(details).toHaveTextContent("Revision bbbbbbbb");
 });
 
@@ -556,7 +564,7 @@ it("matches native review by batch and target, keeps unknowns distinct and handl
 		name: "ao.requestNativeReview", reviewBatch: "batch", subjects }],
 		reviews: [{ batch: "batch", id: "native", pr: url, head: subjects[0].head, comparison: "matching", status: "running" }] };
 	const { update } = reader(run);
-	await screen.findByText("Native review is running");
+	await screen.findByText("Review in progress on PR #42");
 	expect(screen.getByRole("region", { name: "Step details" })).toHaveTextContent("Pinned target · org/repo#42 · Revision aaaaaaaa");
 	await update({ ...run, reviews: [{ ...run.reviews[0], comparison: "unknown", verdict: "approved" }] });
 	expect(await screen.findByText("Review revision unverified")).toBeVisible();
@@ -593,6 +601,7 @@ it("keeps each parallel approval beside its full question, independently of its 
 	}
 	host.POST.mockResolvedValueOnce({ data: {} });
 	await user.click(approvals[1]);
+	await user.click(screen.getByRole("button", { name: "Confirm “approve”" }));
 	expect(host.POST.mock.lastCall?.[1].body.key).toBe("client");
 });
 
@@ -701,14 +710,14 @@ it("distinguishes offered, withdrawn and consumed readiness while retaining old 
 	const { update } = reader({ ...run, signals: [signal] });
 	await screen.findByRole("heading", { name: "Checks failed on PR #42" });
 	expect(screen.getByText("Readiness offered to queue")).toBeVisible();
-	expect(screen.queryByText(/Queued work can continue/)).toBeNull();
+	expect(screen.queryByText(/Readiness delivered to queue/)).toBeNull();
 	await update({ ...run, signals: [{ ...signal, offered: false }] });
 	await waitFor(() => expect(screen.queryByText("Readiness offered to queue")).toBeNull());
 	expect(screen.queryByText("Readiness recorded")).toBeNull();
 	await screen.findByRole("heading", { name: "Checks failed on PR #42" });
 	await update({ ...run, signals: [{ ...signal, offered: false, consumed: true }] });
 	await screen.findByText("Readiness delivered to queue");
-	expect(screen.getByText(/Queued work can continue/)).toBeVisible();
+	expect(screen.getByText(/Readiness delivered to queue/)).toBeVisible();
 	expect(screen.getByRole("heading", { name: "Checks failed on PR #42" })).toBeVisible();
 	await update(run);
 	await waitFor(() => expect(screen.queryByText("Readiness delivered to queue")).toBeNull());
@@ -856,7 +865,9 @@ it.each(["approve", "revise", "reject"])("locks %s through lost delivery and a f
 	const read = Promise.withResolvers<{ data: typeof run }>();
 	host.GET.mockReturnValueOnce(read.promise);
 	host.POST.mockReset().mockRejectedValueOnce(new Error("opaque host failure"));
-	await user.dblClick(button);
+	await user.click(button);
+	expect(host.POST).not.toHaveBeenCalled();
+	await user.dblClick(screen.getByRole("button", { name: "Confirm “" + choice + "”" }));
 	expect(button).toBeDisabled();
 	expect(host.POST).toHaveBeenCalledTimes(1);
 	expect(host.POST.mock.lastCall?.[1].body).toMatchObject({ choice, notes: "Consider the test", key: gate.key, revision: gate.revision });
@@ -896,7 +907,7 @@ it("shows the native pilot's changed head and manual queue release before settle
 		events: steps.flatMap(s => ["requested", "accepted"].map((kind, i) => ({
 			revision: s.revision + i, changes: [{ kind, key: s.effectKey }],
 		}))) });
-	await screen.findByText(/Queued work can continue/);
+	await screen.findByText(/Readiness delivered to queue/);
 	await user.click(screen.getByRole("button", { name: "Activity" }));
 	const list = screen.getByRole("region", { name: "Run activity" });
 	expect(within(list).getAllByText(/Native review/)).toHaveLength(2);
@@ -959,7 +970,7 @@ it("keeps a selected report and expanded location across a rolling inspection wi
 	await update({ ...next, truncated: true, olderBefore: 200, revision: 327,
 		events: [{ revision: 327 }], pullRequests: [{ ...next.pullRequests[0], head: "new" }] });
 	const details = screen.getByRole("region", { name: "Step details" });
-	await waitFor(() => expect(details).toHaveTextContent("Review refers to an earlier version"));
+	await waitFor(() => expect(details).toHaveTextContent("Earlier version of this PR"));
 	expect(details).toHaveTextContent("Earlier finding");
 	expect(within(details).getByText("Location").parentElement).toHaveAttribute("open");
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
@@ -1083,7 +1094,7 @@ it("reconnects a split publication only to the panel with the same handler occur
 	await user.click(screen.getByRole("button", { name: "Show on map" }));
 	const map = screen.getByRole("region", { name: "Run overview" });
 	// A historical match alone cannot establish the current head.
-	expect(within(map).getByRole("button", { name: /Publish review.*Revision unverified/ })).toHaveAttribute("aria-pressed", "true");
+	expect(within(map).getByRole("button", { name: /Post one combined GitHub comment.*Revision unverified/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("refreshes a cached request when the gate settles outside the live command window", async () => {
@@ -1166,21 +1177,28 @@ it.skipIf(!inspections)("renders engine inspections from concurrent reports thro
 	await user.click(await screen.findByRole("button", { name: "Follow current work" }));
 	expect(await screen.findByRole("button", { name: "approve" })).toBeEnabled();
 	await update(read("settled"));
-	await screen.findByRole("heading", { name: "Run complete" });
+	await screen.findByRole("heading", { name: "PR #1 merged" });
 	expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
 	expect(screen.getByText("Merge milestone delivered to queue")).toBeVisible();
 
 	await update(read("manual"));
 	await screen.findByRole("heading", { name: "PR #1 is ready for you to merge" });
-	await screen.findByText(/Queued work can continue/);
+	await screen.findByText(/Readiness delivered to queue/);
 	expect(screen.queryByText("Merged")).toBeNull();
+	await update(read("manual-followup"));
+	await screen.findByRole("heading", { name: "The lead received review feedback on PR #1" });
+	expect(screen.getByText("Readiness delivered to queue")).toBeVisible();
+	expect(screen.queryByRole("heading", { name: /ready for you to merge|merged/i })).toBeNull();
+	await update(read("correcting"));
+	await screen.findByRole("heading", { name: "The lead received review feedback on PR #1" });
+	expect(screen.getByText("Check the next revision for changes.")).toBeVisible();
 	await update(read("receipt"));
 	expect(await screen.findByRole("button", { name: "Check original request" })).toBeEnabled();
 	await update(read("stopped"));
 	await screen.findByRole("heading", { name: "Run stopped" });
 	expect(screen.queryByRole("button", { name: "Check original request" })).toBeNull();
 	await update(read("archive"));
-	await screen.findByRole("heading", { name: "Run complete" });
+	await screen.findByRole("heading", { name: "PR #1 merged" });
 	await update(read("missing"));
 	await screen.findByText(/History only/);
 	expect(screen.getByLabelText("Run activity")).toHaveTextContent("Brief delivered");
@@ -1202,12 +1220,12 @@ it("walks a copied sequence, both conditional exits and nested repeats using opa
 	const { user, update } = reader(run);
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	const map = screen.getByLabelText("Run overview");
-	expect(map).toHaveTextContent(/Start.*Prepare.*Validate.*Condition.*Compile.*Package.*Return/);
+	expect(map).toHaveTextContent(/Start.*Prepare.*Validate.*Condition.*Compile.*Package.*Finish with the task result/);
 	const click = (name: RegExp) => user.click(within(map).getByRole("button", { name }));
 	await click(/^Condition/);
 	expect(map).toHaveTextContent(/Then.*End · Rejected.*Else.*Repeat up to 2/);
-	await click(/^Repeat up to 2 times.*Possible/);
-	await click(/^Repeat up to 3 times.*Possible/);
+	await click(/^Repeat up to 2 times.*Otherwise/);
+	await click(/^Repeat up to 3 times.*If needed/);
 	await click(/^Revisit/);
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Revisit");
 	await update({ ...run, snapshot: "copy3", topology: { ...run.topology, nodes: [main("new", "audit"), ...nodes.slice(1)] } });
@@ -1240,7 +1258,7 @@ it("projects overlapping non-review groups by invocation and branch, never by ro
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	const overview = screen.getByLabelText("Run overview");
 	expect(overview).toHaveTextContent(/One.*Two.*Three.*Four.*Five.*Join results.*Outstanding · One, Five/);
-	expect(overview).not.toHaveTextContent("Publish review");
+	expect(overview).not.toHaveTextContent("Post one combined GitHub comment");
 });
 
 it("separates same-number PRs, concurrent requests and unapplied receipts", async () => {
@@ -1262,17 +1280,17 @@ it.skipIf(!inspections)("follows engine inspections from native publication thro
 	const { user, update } = reader(read("published"));
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	const map = screen.getByLabelText("Run overview");
-	expect(map).toHaveTextContent(/Brief delivered.*Task completion.*Return.*Changes requested · Published/);
+	expect(map).toHaveTextContent(/Brief delivered.*Task completion.*Finish with the task result.*Changes requested · Published/);
 	expect(map).not.toHaveTextContent("Feedback delivered");
 	await update(read("recheck"));
-	await screen.findByRole("heading", { name: "Native review is running" });
+	await screen.findByRole("heading", { name: "Review in progress on PR #1" });
 	expect(map).toHaveTextContent(/Review 1.*Feedback delivered to lead.*Different revision · B.*Review 2.*Reviewing/);
 	const review = within(map).getByRole("button", { name: /Review 1/ });
 	review.focus();
 	await user.keyboard("{Enter}");
 	const details = screen.getByLabelText("Step details");
 	expect(details).toHaveTextContent(/Revision A.*Changes requested.*Publication recorded.*boundary check/);
-	expect(screen.getByRole("heading", { name: "Native review is running" })).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Review in progress on PR #1" })).toBeVisible();
 	await user.click(within(map).getByRole("button", { name: /Show .* other events/ }));
 	expect(map.querySelectorAll(".wr-event-grid button")).toHaveLength(10);
 	await update(read("native-checks"));
@@ -1286,7 +1304,7 @@ it.skipIf(!inspections)("follows engine inspections from native publication thro
 	await user.click(within(screen.getByLabelText("Run activity")).getByRole("button", { name: /Sent to the lead/ }));
 	await user.click(screen.getByRole("button", { name: "Show on map" }));
 	expect(details).toHaveTextContent("Feedback delivered to the lead");
-	expect(map).toHaveTextContent("On Review feedback");
+	expect(map).toHaveTextContent("Send feedback to the lead");
 	await user.click(screen.getByRole("button", { name: "Follow current work" }));
 	expect(details).toHaveTextContent("Checks · In progress");
 	await update(read("local"));
@@ -1307,15 +1325,15 @@ it.skipIf(!inspections)("opens engine inspections of nested drafts and retries w
 	await update(read("draft-two"));
 	await screen.findByRole("button", { name: "Draft 2" });
 	const map = screen.getByLabelText("Run overview");
-	expect(map).toHaveTextContent(/Analysis.*Combine files.*Specification.*Implementation.*Possible/);
-	expect(map).toHaveTextContent(/End · Exhausted.*Draft 1.*Draft 2.*Approve · Revise · Reject/);
-	expect(map).toHaveTextContent("Revise repeats this group up to the limit. At the limit the run ends as exhausted.")
+	expect(map).toHaveTextContent(/Analysis.*Combine files.*Specification.*Implementation.*If needed/);
+	expect(map).toHaveTextContent(/Stop at the revision limit.*Draft 1.*Draft 2.*Approve · Revise · Reject/);
+	expect(screen.getByText(/Passes this specification to the lead for implementation/)).toBeVisible();
 	await user.type(screen.getByLabelText("Decision notes"), "Keep this draft");
 	await user.click(within(map).getByRole("button", { name: "Draft 1" }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1");
 	await user.click(within(map).getByRole("button", { name: /^If approve/ }));
 	const approved = within(map).getByText("Then").parentElement!;
-	await user.click(within(approved).getByRole("button", { name: /^Return.*Possible/ }));
+	await user.click(within(approved).getByRole("button", { name: /^Finish with the task result.*Wasn’t needed/ }));
 	const decision = within(map).getByRole("button", { name: /^Decision/ });
 	expect(within(decision).getByText("Revise")).toBeVisible();
 	expect(within(map).getByRole("button", { name: "Draft 1" })).toHaveAttribute("data-picked", "true");
@@ -1384,14 +1402,14 @@ it("expands the running review handler without borrowing a settled call or publi
 	});
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	const map = within(screen.getByLabelText("Run overview"));
-	await user.click(map.getByRole("button", { name: /On Review target.*Reviewing/ }));
-	const publication = map.getByRole("button", { name: /^Publish review/ });
-	expect(publication).toHaveTextContent("Possible");
+	await user.click(map.getByRole("button", { name: /A pull request is ready for review.*Reviewing/ }));
+	const publication = map.getByRole("button", { name: /^Post one combined GitHub comment/ });
+	expect(publication).toHaveTextContent("After all reports");
 	await user.click(publication);
-	expect(map.getByRole("button", { name: /^Reserve review/ })).toHaveTextContent("Complete");
+	expect(map.getByRole("button", { name: /^Reserve the pull request for review/ })).toHaveTextContent("Complete");
 	expect(map.getByRole("button", { name: /^Panel v2/ })).not.toHaveTextContent("Recorded");
 	await user.click(map.getByRole("button", { name: /^Panel v2/ }));
-	expect(map.getByRole("button", { name: /^Publish review/ })).toHaveTextContent("Possible");
+	expect(map.getByRole("button", { name: /^Post one combined GitHub comment/ })).toHaveTextContent("After all reports");
 });
 
 function inspection(name: string): Run {
@@ -1429,15 +1447,15 @@ it.skipIf(!inspections)("retains the selected CI observation when engine inspect
 	expect(screen.getByRole("heading", { name: "Checks failed on PR #1" })).toBeVisible();
 	expect(screen.getByRole("link", { name: "unit" })).toHaveAttribute("href", "https://github.com/org/r/pull/1/checks");
 	const trail = within(screen.getByLabelText("Recorded on org/r#1"));
-	await user.click(trail.getByRole("button", { name: /Check failure/ }));
+	await user.click(trail.getByRole("button", { name: /Checks failed/ }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("org/r#1 · same");
 	await update(inspection("two-dispatched"));
-	await trail.findByRole("button", { name: /Send CI failure.*Queued/ });
+	await trail.findByRole("button", { name: /Send failed checks to the lead.*Queued/ });
 	expect(screen.getByText("With the lead").closest(".wr-pr")).toHaveTextContent("PR #2");
 	expect(screen.getByRole("heading", { name: "Checks failed on PR #1" })).toBeVisible();
 	expect(screen.queryByText(/outside the latest history window/)).toBeNull();
-	expect(trail.getByRole("button", { name: /Check failure/ })).toHaveAttribute("aria-pressed", "true");
-	expect(screen.getByLabelText("Step details")).toHaveTextContent(/Check failure.*Observed.*org\/r#1 · same/);
+	expect(trail.getByRole("button", { name: /Checks failed/ })).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByLabelText("Step details")).toHaveTextContent(/Checks failed.*Observed.*org\/r#1 · same/);
 	expect(host.POST).not.toHaveBeenCalled();
 });
 
@@ -1446,8 +1464,8 @@ it.skipIf(!inspections)("keeps a reopened wait live in engine inspections while 
 	const { user } = reader(run);
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
 	const map = within(screen.getByLabelText("Run overview"));
-	await user.click(map.getByRole("button", { name: /^Return/ }));
-	const wait = map.getByRole("button", { name: /^PR opened/ });
+	await user.click(map.getByRole("button", { name: /^Finish with the task result/ }));
+	const wait = map.getByRole("button", { name: /^A pull request opens Waiting/ });
 	expect(wait).toHaveTextContent("Waiting");
 	await user.click(wait);
 	const records = screen.getByRole("combobox", { name: "Recorded occurrences" });
@@ -1552,8 +1570,8 @@ it("uses stable PR ties and requires confirmed delivery of the same failure and 
 	}
 	const sent = situation({ steps: [sendCI] });
 	expect(sent.current?.step).toBe(sendCI);
-	expect(sent.headline).toMatchObject({ tone: "active", title: "The lead received the failing check" });
-	expect(sent.headline.reason).toContain("import_test.ts failed on PR #42");
+	expect(sent.headline).toMatchObject({ tone: "active", title: "The lead received the failing check on PR #42" });
+	expect(sent.headline.reason).toContain("import_test.ts failed");
 	for (const change of [{ received: false }, { receipt: "unapplied" }, { failed: true }, { superseded: true },
 		{ subjects: [{ ...subjects[0], head: "older" }] }, { subjects: [{ ...subjects[0], pr: other.url }] },
 		{ subjects: [...subjects, { scope: "failure", superseded: true }] }, { subjects: [] }]) {
@@ -1619,7 +1637,7 @@ it("keeps the current failure in both views and Activity while reading old feedb
 	const feedback = { ...sendCI, name: "ao.sendFeedback", location: { node: "$/watch/feedback/0", handler: "$/watch/feedback" } };
 	const run = { ...implementationRun, steps: [feedback], pullRequests: [{ ...failing, ci: "passing", checks: [] }] };
 	const { user, update } = reader(run);
-	await screen.findByRole("heading", { name: "The lead received review feedback" });
+	await screen.findByRole("heading", { name: "The lead received review feedback on PR #42" });
 	const title = "Checks failed on PR #42";
 	await user.click(screen.getByRole("button", { name: "Open Run" }));
 	await user.click(screen.getByRole("button", { name: "Activity" }));
@@ -1670,7 +1688,8 @@ it("preserves required notes and request identity across a lost reply and reconn
 	await user.type(notes, "  ");
 	expect(revise).toBeDisabled();
 	await user.type(notes, "Test src/file.ts");
-	await user.dblClick(revise);
+	await user.click(revise);
+	await user.dblClick(screen.getByRole("button", { name: "Confirm “revise”" }));
 	await screen.findByRole("alert");
 	expect(host.POST).toHaveBeenCalledTimes(1);
 	const reconnect = Promise.withResolvers<{ data: typeof run }>();
@@ -1688,6 +1707,7 @@ it("preserves required notes and request identity across a lost reply and reconn
 	await waitFor(() => expect(revise).toBeEnabled());
 	expect(notes).toHaveValue("  Test src/file.ts");
 	await user.click(revise);
+	await user.click(screen.getByRole("button", { name: "Confirm “revise”" }));
 	await screen.findByRole("alert");
 	expect(host.POST.mock.calls[1][1].body).toEqual(host.POST.mock.calls[0][1].body);
 	await update({ ...run, steps: [{ ...gate, candidate: { version: "B", content: "Second" } }] });
@@ -1729,7 +1749,7 @@ it("keeps counts on the publication when a different feedback batch arrives on t
 		sourceEvidence: "new-comment", occurrence: "comment", location: { node: "$/watch/feedback/0" } };
 	const { user } = reader({ ...implementationRun, pullRequests: [{ ...failing, ci: "passing", checks: [] }],
 		steps: [publish, comment], events: [] });
-	await screen.findByRole("heading", { name: "The lead received review feedback" });
+	await screen.findByRole("heading", { name: "The lead received review feedback on PR #42" });
 	expect(document.querySelector(".wr-headline")).not.toHaveTextContent("2 required changes");
 	await user.click(screen.getByRole("button", { name: "Activity" }));
 	await user.click(within(screen.getByLabelText("Run activity")).getByRole("button", { name: /Publication confirmed/ }));
@@ -1740,11 +1760,11 @@ it("explains the approval wait on the selected merge event without exposing unkn
 	const location = { node: "$/watch/merge", handler: "$/watch/merge", event: "ao.mergeEligible" };
 	const blocked = { location, state: "blocked", reason: "approval_required", key: "eligibility", subjects };
 	const run = { ...implementationRun, steps: [], pullRequests: [{ ...failing, ci: "passing", checks: [] }],
-		selection: ["Auto Review on · Auto Merge on"], waits: ["awaiting ao.taskCompleted", "approval_required"],
+		autoMerge: true, autoReview: true, waits: ["awaiting ao.taskCompleted", "approval_required"],
 		waitDetails: [blocked, { location: { node: "$/1" }, state: "waiting", reason: "awaiting ao.taskCompleted" }] };
 	const { user, update } = reader(run);
 	await user.click(await screen.findByRole("button", { name: "Open Run" }));
-	await user.click(screen.getByRole("button", { name: /On Merge eligibility/ }));
+	await user.click(screen.getByRole("button", { name: /Merge when ready/ }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Approval required");
 	expect(screen.getByRole("heading")).toHaveTextContent("Waiting for approval to merge PR #42");
 	const older = { ...blocked, subjects: [{ ...subjects[0], head: "earlier" }] };
@@ -1774,7 +1794,7 @@ it("keeps a same-head merge conflict ahead of consumed readiness until the confl
 	const pr = { ...failing, ci: "passing", checks: [] };
 	const signal = { name: "ready", offered: false, consumed: true, revision: 1, key: "ready", subjects };
 	const run = { ...implementationRun, pullRequests: [pr], steps: [conflict], signals: [signal], waits: ["manual_merge"],
-		selection: ["Auto Review on · Auto Merge off"], events: [] };
+		autoMerge: false, autoReview: true, events: [] };
 	const { user, update } = reader(run);
 	await screen.findByRole("heading", { name: "Merge conflict on PR #42" });
 	expect(document.querySelector(".wr-headline")).toHaveTextContent("The lead received the conflict");
@@ -1835,4 +1855,181 @@ it("uses the blocking approval observation across merge candidates and falls bac
 	const history = projectRun({ ...implementationRun, ...run, events: [current] } as unknown as Run, false, partial.presentation);
 	expect(history.headline.title).toBe("Waiting for review approval");
 	expect(history.map.occurrences.get("$/watch/merge")?.map(c => c.pin)).toEqual([undefined, undefined]);
+});
+
+it.skipIf(!inspections)("directs a confirmed Planning lead to Planning results in engine inspections", () => {
+	const run = inspection("planning-lead");
+	expect(run.waits).toContain("awaiting ao.taskCompleted");
+	expect(run.steps).toMatchObject([{ name: "task.lead", received: true }]);
+	expect(projectRun(run).headline.reason).toContain("Planning results");
+});
+
+it.skipIf(!inspections)("recognises a presented file awaiting acceptance in engine inspections", () => {
+	const run = inspection("planning-presented");
+	expect(run.active).toBe(true);
+	expect(run.waits).toContain("awaiting ao.taskCompleted");
+	expect(projectRun(run).headline.reason).toBe("Review the presented file in Planning results.");
+});
+
+it("only gives missing PR guidance to an implementation lead", () => {
+	const waiting = { pullRequests: [], waits: ["awaiting ao.taskCompleted"], steps: [{ name: "task.lead", received: true }] };
+	const reason = (taskType?: string) => situation({ ...waiting, taskType }).headline.reason;
+	expect(reason("implementation")).toContain("No pull request");
+	expect(reason("planning")).toContain("Planning results");
+	expect(reason()).not.toContain("pull request");
+	expect(reason("pr_review")).not.toContain("pull request");
+});
+
+it.skipIf(!inspections)("keeps the automatic paths independent in engine inspections", () => {
+	for (const name of ["disabled", "review-only", "merge-only", "both"]) {
+		const run = inspection(name);
+		const view = projectRun(run);
+		const event = (key: string) => [...view.definitions.values()].find(c => c.node?.name === key);
+		expect(event("ao.reviewBatch")?.text).toBe(run.autoReview ? "When a review is due" : "Off for this task");
+		expect(event("ao.mergeEligible")?.text).toBe(run.autoMerge ? "When merge requirements are met" : "Off for this task");
+		expect(event("ao.feedbackReady")?.text).toBe("When feedback arrives");
+		expect(event("ao.sendCI")?.text).toBe("If checks fail");
+		expect(view.headline.tone).not.toBe("attention");
+	}
+	const earlier = inspection("reviewing");
+	const changed = projectRun(inspection("review-disabled"));
+	expect(changed.headline.title).toEqual(projectRun(earlier).headline.title);
+	expect(changed.definitions.get(changed.current!.step!.location!.handler!)?.text).toBe("Off for this task");
+	expect(changed.steps.some(c => c.step?.received)).toBe(true);
+});
+
+it.skipIf(!inspections)("shows both early endings in compact and full engine inspections without inferring a missing cause", async () => {
+	const files = inspection("no-files");
+	const { user, update } = reader(files);
+	expect(await screen.findByText(files.exit!.summary)).toBeVisible();
+	expect(screen.queryByText(/Monitoring task|wait for the lead/i)).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	expect(screen.getByText(files.exit!.summary)).toBeVisible();
+	expect(screen.getByLabelText("Run overview")).toHaveTextContent("Checked the source files");
+	expect(screen.getByLabelText("Run overview")).not.toHaveTextContent(/If needed|Possible|If true/);
+	const readers = inspection("no-findings");
+	await update(readers);
+	const completed = await screen.findByLabelText("Completed readers");
+	expect(screen.getByText(readers.exit!.summary)).toBeVisible();
+	await user.click(within(completed).getByRole("button", { name: /Support/ }));
+	const details = screen.getByLabelText("Step details");
+	expect(details).toHaveTextContent("Evidence reader v1");
+	expect(details).toHaveTextContent(/Requested.*Assigned.*Supplied files/);
+	await user.click(within(completed).getByRole("button", { name: /Challenge/ }));
+	expect(details).toHaveTextContent("Independent agent");
+	expect(details).not.toHaveTextContent("Evidence reader v1");
+	await update(inspection("readers-history"));
+	await user.click(within(screen.getByLabelText("Completed readers")).getByRole("button", { name: /Support/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("Evidence reader v1");
+	await update({ ...readers, steps: readers.steps.map(s => ({ ...s, template: undefined, agentSource: undefined })),
+		topology: { ...readers.topology, nodes: readers.topology!.nodes.map(n => ({ ...n, template: undefined })) } });
+	expect(await screen.findByText("Agent details weren’t recorded")).toBeVisible();
+	expect(screen.queryByText("Independent agent")).toBeNull();
+	await update({ ...files, graphAvailable: false, topology: undefined, exit: undefined, truncated: true });
+	expect(await screen.findByText(/The reason is unavailable/)).toBeVisible();
+	expect(screen.getByText("Some earlier activity is unavailable.")).toBeVisible();
+	expect(screen.queryByText(files.exit!.summary)).toBeNull();
+	expect(projectRun({ ...files, currentEpoch: false }).headline.title).toBe("Earlier run");
+});
+
+const question = "Foldable Android phones?";
+const stagedPDF = ".ao/attachments/attachment-1.pdf";
+const example = withAttachmentReferences(question, ["docs/example.pdf"]);
+it.skipIf(!inspections).each([
+	{ brief: "plain question", draftQuestion: question, expected: question },
+	{ brief: "question with staged PDF", draftQuestion: withAttachmentReferences(question, [stagedPDF]), expected: question },
+	{ brief: "staged PDF only", draftQuestion: withAttachmentReferences("", [stagedPDF]), expected: "" },
+	{ brief: "authored example", draftQuestion: example, expected: example },
+])("opens an isolated unsent draft from empty Chat engine inspections with the keyboard ($brief)", async ({ draftQuestion, expected }) => {
+	const run = inspection("no-files");
+	const user = userEvent.setup();
+	host.POST.mockReset();
+	host.GET.mockReset().mockImplementation(async (path, options) => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
+		if (path.endsWith("/workflows")) return { data: { definitions: [run.workflowRef, "ao.planning@1"].map(ref =>
+			({ ref, taskType: "planning", published: true })) } };
+		return { data: options.params.query?.draftFor ? { ...run, draftQuestion } : run };
+	});
+	writeChatComposerText(newChatDraftScope("h"), "Another draft");
+	render(<QueryClientProvider client={new QueryClient()}>
+		<WorkflowRun summaryOnly hostId="h" id="lead" projectId="project" />
+	</QueryClientProvider>);
+	const action = await screen.findByRole("button", { name: "Add documents" });
+	expect(screen.getByText(run.exit!.summary)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+	action.focus();
+	await user.keyboard("{Enter}");
+	await waitFor(() => expect(useUiStore.getState().newTaskRequest?.recovery?.ref).toBe(run.workflowRef));
+	const draft = useUiStore.getState().newTaskRequest!.recovery!;
+	const scope = newChatDraftScope(JSON.stringify(["h", "project", "recovery", draft.draftId]));
+	expect(readChatSessionDraft(scope).composer.text).toBe(expected);
+	expect(draft.missing).toBe(!expected);
+	expect(readChatSessionDraft(newChatDraftScope("h")).composer.text).toBe("Another draft");
+	host.GET.mockResolvedValueOnce({ data: run });
+	screen.getByRole("button", { name: "Choose another workflow" }).focus();
+	await user.keyboard("{Enter}");
+	await waitFor(() => expect(useUiStore.getState().newTaskRequest?.recovery?.draftId).not.toBe(draft.draftId));
+	expect(useUiStore.getState().newTaskRequest?.recovery?.missing).toBe(true);
+	expect(useUiStore.getState().newTaskRequest?.recovery?.ref).toBeUndefined();
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it.skipIf(!inspections)("explains the final decision in standalone and nested engine inspections", async () => {
+	const standalone = inspection("draft-three");
+	const nested = inspection("final-design");
+	host.POST.mockReset();
+	const { user, update } = reader(standalone);
+	expect(await screen.findByText(/Coding won’t start/)).toBeVisible();
+	expect(screen.getByText(/There is no further draft/)).toBeVisible();
+	await update(nested);
+	expect(await screen.findByText(/Passes this specification to the lead/)).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Review draft 3 of 3" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "revise" })).toBeDisabled();
+	await user.type(screen.getByLabelText("Decision notes"), "Another check");
+	await user.click(screen.getByRole("button", { name: "revise" }));
+	expect(screen.getByRole("button", { name: "Confirm “revise”" })).toBeVisible();
+	expect(host.POST).not.toHaveBeenCalled();
+	const aliases = projectRun(nested).steps.filter(c => c.step?.name === "specification-writer");
+	expect(aliases.map(c => c.step?.template)).toEqual(["ao.impact-reader@1", ...Array(3).fill("ao.specification-writer@1")]);
+	expect(aliases.map(c => c.step?.location?.round)).toEqual([undefined, 1, 2, 3]);
+});
+
+it("keeps custom choices neutral and sends the exact selected answer once", async () => {
+	const step = { ...decision, choices: ["Use draft B", "reject", "Later"] };
+	const run = { ...implementationRun, steps: [step] };
+	host.POST.mockReset().mockResolvedValue({ data: run });
+	const { user } = reader(run);
+	const choice = await screen.findByRole("button", { name: "Use draft B" });
+	expect(choice).toHaveAccessibleDescription(/depends on the workflow/);
+	await user.click(choice);
+	expect(host.POST).not.toHaveBeenCalled();
+	await user.dblClick(screen.getByRole("button", { name: "Confirm “Use draft B”" }));
+	expect(host.POST).toHaveBeenCalledTimes(1);
+	expect(host.POST.mock.calls[0][1].body).toEqual({ choice: "Use draft B", evidence: step.evidence,
+		key: step.key, revision: step.revision, run: run.run, notes: "", requestId: expect.any(String) });
+});
+
+it.skipIf(!inspections)("fences archived and replaced sources in engine inspections", async () => {
+	const run = inspection("no-files");
+	host.POST.mockReset();
+	host.GET.mockReset().mockImplementation(async path => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
+		if (path.endsWith("/workflows")) return { data: { definitions: [
+			{ ref: run.workflowRef, published: true, taskType: "planning", family: { archived: true } },
+			{ ref: "ao.planning@1", published: true, taskType: "planning" },
+		] } };
+		return { data: run };
+	});
+	const cache = new QueryClient();
+	render(<QueryClientProvider client={cache}><WorkflowRun hostId="h" id="lead" projectId="project" /></QueryClientProvider>);
+	const choose = await screen.findByRole("button", { name: "Choose another workflow" });
+	expect(screen.queryByRole("button", { name: "Add documents" })).toBeNull();
+	const before = useUiStore.getState().newTaskRequest;
+	host.GET.mockResolvedValueOnce({ data: { ...run, currentEpoch: false } });
+	await userEvent.setup().click(choose);
+	expect(await screen.findByRole("alert")).toHaveTextContent("Check the current run");
+	expect(useUiStore.getState().newTaskRequest).toBe(before);
+	act(() => { cache.setQueryData(["workflow-run", "h", "lead"], { ...run, lifecycle: "archived" }); });
+	await waitFor(() => expect(choose).not.toBeInTheDocument());
+	expect(host.POST).not.toHaveBeenCalled();
 });

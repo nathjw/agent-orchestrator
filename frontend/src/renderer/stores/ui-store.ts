@@ -160,7 +160,9 @@ export type LoginReturn = {
 	turnId?: string;
 };
 
+export type RunDraft = { draftId: string; ref?: string; missing: boolean };
 type NewTaskOptions = {
+	recovery?: RunDraft;
 	report?: boolean;
 	groupDraft?: { group: GroupRef; draftId: string };
 };

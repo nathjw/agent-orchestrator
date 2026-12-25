@@ -103,7 +103,7 @@ function Progress({ round, choose }: { round: Round; choose: (card: Card) => voi
 		<strong>{count ? votes.filter(v => v.valid).length + " of " + count + (count === 1 ? " valid report" : " valid reports") : "Reports unavailable"}</strong>
 		{count > votes.length && <p>Missing reports · {count - votes.length}</p>}
 		{review.base && <p>Base · {review.base.slice(0, 8)}</p>}
-		<p>{review.comparison === "superseded" ? "Review refers to an earlier version" : review.comparison === "matching" ? "Matching revision" : "Revision unverified"}</p>
+		<p>{review.comparison === "superseded" ? "Earlier version of this PR" : review.comparison === "matching" ? "Matching revision" : "Revision unverified"}</p>
 		{!!working.length && <p>Reviewing · {working.join(", ")}</p>}
 		{votes.length === 1 && votes[0].key === "primary" && plain(review.harness) && <p>Primary · {review.harness}</p>}
 		<p>{review.publication || publication?.name === "ao.submitReview" && confirmed(publication) ?

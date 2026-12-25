@@ -1,3 +1,5 @@
+import { openingStartFor, rememberOpeningStart } from "./LaunchSettingsBar";
+import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { aoBridge } from "../../lib/bridge";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -54,6 +56,8 @@ const {
 	providerSwitchMock: vi.fn(),
 	workspacePathsState: { paths: [] as string[] },
 	conversationCommandState: {
+		localEchos: [] as ConversationLocalEcho[],
+		acknowledgeLocalEcho: vi.fn(),
 		busy: false,
 		send: vi.fn(),
 		chooseSettings: vi.fn(),
@@ -109,7 +113,7 @@ vi.mock("./IndependentSideChats", () => ({
 vi.mock("../../lib/host-clients", () => ({
 	clientForHost: () => ({ GET: getMock }),
 	clientForSessionHost: () => ({ GET: getMock, POST: postMock }),
-	connectedHosts: () => [], subscribeConnectedHosts: () => () => {},
+	connectedHosts: vi.fn().mockReturnValue([]), subscribeConnectedHosts: () => () => {},
 }));
 vi.mock("../../hooks/useSettings", async (original) => {
 	const actual = await original<typeof import("../../hooks/useSettings")>();
@@ -172,6 +176,7 @@ vi.mock("./ChatWorkspace", async () => {
 		SENT_OUTSIDE_TRANSCRIPT: sideMocks.sentOutsideTranscript,
 		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
 		ChatWorkspace: ({
+			localEchos, openingStartedAt,
 			agentSwitch,
 			agentInputDisabled,
 			annotationNavigationRequest,
@@ -194,6 +199,8 @@ vi.mock("./ChatWorkspace", async () => {
 			findRequest,
 			onFindRequestHandled,
 		}: {
+			localEchos?: ConversationLocalEcho[];
+			openingStartedAt?: string;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onAddToSideChat?: typeof sideMocks.attach;
@@ -224,6 +231,8 @@ vi.mock("./ChatWorkspace", async () => {
 				<div>
 					<div
 						data-testid="chat-agent-input"
+						data-opening={openingStartedAt}
+						data-echoes={localEchos?.map(e => e.clientMessageId).join(",")}
 						data-disabled={agentInputDisabled ? "true" : "false"}
 					/>
 					<div
@@ -321,6 +330,8 @@ beforeEach(() => {
 	conversationCommandState.busy = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
+	conversationCommandState.localEchos = [];
+	conversationCommandState.acknowledgeLocalEcho.mockReset();
 	conversationCommandState.echoBeforeSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
@@ -333,6 +344,51 @@ afterEach(() => {
 });
 
 describe("SessionChatSurface recovery", () => {
+	it.each([
+		{ presented: false, otherSend: false }, { presented: false, otherSend: true },
+		{ presented: true, otherSend: false }, { presented: true, otherSend: true },
+	])("settles only the launch echo without a turn (presentation $presented, another send $otherSend)", async ({ presented, otherSend }) => {
+		const client = new QueryClient();
+		const workflowRef = "team.compare@2";
+		const key = ["workflow-run", undefined, session.id];
+		const opened = { clientMessageId: "opening", text: "Question", opening: true, createdAt: session.updatedAt };
+		const commands = conversationCommandState;
+		commands.localEchos = [opened];
+		if (otherSend) commands.localEchos.push({ ...opened, clientMessageId: "later", opening: false });
+		rememberOpeningStart(client, session.id, undefined, opened.createdAt);
+		const running = { workflowRef, run: "first", epoch: 1, currentEpoch: true, active: true, taskType: "planning", steps: [] };
+		getMock.mockImplementation(async (path: string) => ({
+			data: path.endsWith("/workflow/run") ? running : {}, response: { status: 200 },
+		}));
+		const page = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, workflowRef }} /></Wrapper>;
+		const view = render(page());
+		await waitFor(() => expect(client.getQueryData(key)).toEqual(running));
+		const workspace = screen.getByTestId("chat-agent-input");
+		expect(workspace).toHaveAttribute("data-opening", opened.createdAt);
+		const receipt = { name: "ao.present", received: true, status: "settled", receipt: "accepted" };
+		const ready = presented
+			? { ...running, steps: [receipt], waits: ["awaiting ao.taskCompleted"] }
+			: { ...running, active: false, outcome: "insufficient", exit: { kind: "empty_files" } };
+		for (const unconfirmed of [
+			{ ...ready, currentEpoch: false }, { ...ready, epoch: 2 }, { ...ready, workflowRef: "other@1" },
+			...[{ received: false }, { failed: true }, { superseded: true }, { status: "retired" }, { receipt: "unknown" }]
+				.map(change => ({ ...running, steps: [{ ...receipt, ...change }] })),
+		]) {
+			act(() => { client.setQueryData(key, unconfirmed); });
+			view.rerender(page());
+			expect(commands.acknowledgeLocalEcho).not.toHaveBeenCalled();
+			expect(openingStartFor(client, session.id, undefined)).toBe(opened.createdAt);
+		}
+		act(() => { client.setQueryData(key, ready); });
+		await waitFor(() => expect(commands.acknowledgeLocalEcho).toHaveBeenCalledWith(undefined, "opening"));
+		expect(commands.acknowledgeLocalEcho.mock.calls.every(([, id]) => id === "opening")).toBe(true);
+		expect(openingStartFor(client, session.id, undefined)).toBeUndefined();
+		commands.localEchos = commands.localEchos.filter(e => !e.opening);
+		view.rerender(page());
+		expect(workspace).not.toHaveAttribute("data-opening");
+		expect(workspace).toHaveAttribute("data-echoes", otherSend ? "later" : "");
+	});
+
 	it.each<[string, WorkspaceSession, boolean]>([
 		["a live session", session, false],
 		["a terminated session", { ...session, isTerminated: true }, true],

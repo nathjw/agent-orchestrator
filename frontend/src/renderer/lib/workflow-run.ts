@@ -1,10 +1,11 @@
 import type { components } from "../../api/schema";
 import { indexMap, recordedPaths } from "./workflow-run-map";
 import { confirmed, journal, mergeResult, targets } from "./workflow-activity";
+import { operation, port } from "./workflow-language";
 import { workflowName } from "./workflow-definitions";
 import { label, type Edge, type Kind } from "./workflow-graph";
 import {
-	changes, control, describeRun, earlier, mergeApproval, plain, possible, reviewStatus, status, superseded, terminal, unknown, verifiedReview, waitReasons,
+	changes, control, describeRun, earlier, mergeApproval, plain, reviewStatus, status, superseded, terminal, unknown, verifiedReview, waitReasons,
 } from "./workflow-status";
 export { checks, control, plain } from "./workflow-status";
 
@@ -35,22 +36,35 @@ export type Card = Status & {
 export type Panel = { split: Card; branches: Card[]; join: Card; after?: Card; before?: Card };
 
 
-const names: Record<string, string> = {
-	"task.lead": "Lead assignment", "ao.requestNativeReview": "Native review",
-	"ao.reserveReview": "Reserve review", "ao.submitReview": "Publish review",
-	"ao.present": "Present for Planning acceptance", "ao.merge": "Merge request",
-	"ao.requestCompletion": "Request completion", "ao.sendCI": "Send CI failure",
-	"ao.sendConflict": "Send conflict", "ao.sendFeedback": "Feedback to lead",
-	"ao.notifySupervisor": "Notify supervisor", "ao.taskCompleted": "Task completion",
-	"ao.planAccepted": "Planning acceptance", "ao.prOpened": "PR opened",
-	"ao.readyForHuman": "Ready for handoff", "ao.allMerged": "All PRs merged",
-	"ao.reviewBatch": "Native review batch", "ao.reviewTarget": "Review target",
-	"ao.feedbackReady": "Review feedback", "ao.ciFailure": "Check failure", "ao.queueAttention": "Queue assistance",
-	"ao.stackConflict": "Stack conflict", "ao.mergeEligible": "Merge eligibility", "ao.completionCandidate": "Completion check",
-};
+const events = new Map(Object.entries({
+	"ao.reviewBatch": "When a review is due", "ao.reviewTarget": "When ready for review",
+	"ao.feedbackReady": "When feedback arrives", "ao.ciFailure": "If checks fail",
+	"ao.stackConflict": "If there’s a conflict", "ao.mergeEligible": "When merge requirements are met",
+	"ao.completionCandidate": "When the task may be complete", "ao.prOpened": "When a PR opens",
+	"ao.readyForHuman": "When ready for review", "ao.allMerged": "After all PRs merge",
+	"ao.queueAttention": "If the queue needs help", "ao.planAccepted": "After acceptance",
+}));
 
 function name(value: string) {
-	return names[value] ?? plain(label(value.replaceAll(".", " "))) ?? "Workflow step";
+	if (value === "task.lead") return "Lead assignment";
+	return plain(operation(value)) ?? "Workflow step";
+}
+
+// The setting belongs to future automatic work. A concrete command or result
+// at the same location has its own state, even after consent changes.
+function unrecorded(run: Run, node: Node, watch: Node | undefined, ended: boolean, stale: boolean): Status {
+	if (run.exit?.condition === node.id || run.exit?.end === node.id) return status("done", "Ended here");
+	if (ended) return status("unknown", "No record");
+	if (stale) return status("unknown", "Last status unavailable");
+	const event = watch?.name;
+	const automatic = event === "ao.mergeEligible" ? run.autoMerge :
+		event === "ao.reviewBatch" || event === "ao.reviewTarget" ? run.autoReview : undefined;
+	if (automatic === false) return status("skipped", "Off for this task");
+	if (event && ["ao.reviewBatch", "ao.reviewTarget", "ao.mergeEligible"].includes(event) && automatic == null)
+		return status("unknown", "Setting unknown");
+	if (event) return status("possible", events.get(event) ?? "If this happens");
+	if (node.arm === "then" || node.arm === "else") return status("possible", node.arm === "then" ? "If true" : "Otherwise");
+	return status("possible", node.kind === "end" ? "If reached" : "If needed");
 }
 export function version(ref?: string) {
 	if (!ref) return "Workflow";
@@ -60,17 +74,18 @@ export function version(ref?: string) {
 export function nodeTitle(node: Node) {
 	switch (node.kind) {
 		case "action": return name(node.name ?? "action");
-		case "watch": return "On " + name(node.name ?? "event");
+		case "watch": return name(node.name ?? "event");
 		case "wait": return name(node.name ?? "event");
-		case "call": return version(node.name);
+		case "call": return node.name === "ao.output@1" ? "Prepare the result" : version(node.name);
 		case "if": return node.condition === "ctx.assign" ? "If assigning a lead" :
 			node.condition?.includes(".choice = ") ? "If " + node.condition.split(".choice = ")[1] : "Condition";
-		case "transform": return node.name?.startsWith("concat ") ? "Combine " + name(node.name.slice(7)).toLowerCase() :
-			"Transform · " + name(node.binding || "inputs");
+		case "transform": return node.combines?.length ? "Combine " + node.combines.map(c => label(c).toLowerCase()).join(" and ") : node.name?.startsWith("concat ") ? "Combine " + name(node.name.slice(7)).toLowerCase() :
+			"Prepare " + port(node.binding || "inputs").toLowerCase();
 		case "repeat": return "Repeat up to " + node.limit + " times";
-		case "end": return node.name ? "End · " + name(node.name) : "Return";
-		case "emit": return "Signal · " + name(node.name ?? "result");
-		case "agent": if (node.name === "task.lead") return names[node.name]; break;
+		case "end": return node.name === "exhausted" ? "Stop at the revision limit" : node.name ? "End · " + name(node.name) : "Finish with the task result";
+		case "emit": return "Pass on the " + (node.name === "ready" ? "readiness" :
+			node.name === "opened" ? "new PR" : node.name === "merged" ? "merge" : name(node.name ?? "result").toLowerCase()) + " update";
+		case "agent": if (node.name === "task.lead") return name(node.name); break;
 	}
 	return name(node.binding || node.name || node.kind);
 }
@@ -140,6 +155,8 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 	const definitions = new Map<string, Card>();
 	const edges: Edge[] = [];
 	const lanes = new Map<string, string>();
+	const watches = new Map<string, Node>();
+	const responses = Map.groupBy([...nodes.values()].filter(n => n.arm === "handler"), n => n.parent);
 	for (const node of nodes.values()) {
 		const lane = JSON.stringify([node.parent, node.arm]);
 		const previous = lanes.get(lane);
@@ -149,8 +166,17 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 			edges.push({ from: previous, to: node.id, meaning: "next" });
 		}
 		lanes.set(lane, node.id);
-		definitions.set(node.id, add({ id: "node:" + node.id, node, title: nodeTitle(node),
-			kind: node.kind === "watch" ? "event" : node.kind, ...possible }));
+		const watch = node.kind === "watch" ? node : watches.get(node.parent ?? "");
+		if (watch) watches.set(node.id, watch);
+		const children = responses.get(node.id);
+		const action = children?.length === 1 && children[0].kind === "action" ? children[0].name : undefined;
+		const title = run.exit?.condition === node.id ?
+			(run.exit.kind === "empty_files" ? "Checked the source files" : "Checked the readers’ findings") :
+			action === "ao.requestNativeReview" ? "Ask your reviewers" :
+			action === "ao.merge" && run.autoMerge === true ? "Merge when ready" :
+			action ? name(action) : nodeTitle(node);
+		definitions.set(node.id, add({ id: "node:" + node.id, node, title,
+			kind: node.kind === "watch" ? "event" : node.kind, ...unrecorded(run, node, watch, !!ended, stale) }));
 	}
 	const effects = new Map<string, Card>();
 	const groups = new Map(run.groups?.map(g => [g.id, g]));
@@ -256,13 +282,14 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 	for (const [i, wait] of (run.waitDetails ?? []).entries()) {
 		const node = nodes.get(wait.location?.node ?? "");
 		if (!node || ended) continue;
+		if (node.kind === "watch" && (wait.reason === "unsettled" || wait.reason === "disabled" || definitions.get(node.id)?.tone === "skipped")) continue;
 		if (node.kind === "watch" || (node.kind !== "wait" && wait.location?.handler && wait.state === "waiting")) {
 			const tone = wait.state === "failed" || wait.state === "unknown" || wait.state === "blocked" ? wait.state : "waiting";
 			const reason = waitReasons.get(wait.reason ?? "");
 			const subject = wait.subjects?.find(s => s.pr);
 			const isApproval = wait.reason === "approval_required" && wait.location?.event === "ao.mergeEligible";
 			triggers.push(add({ id: JSON.stringify(["trigger", node.id, wait.key || i]), node, kind: "event",
-				location: wait.location, title: nodeTitle(node), note: reason,
+				location: wait.location, title: definitions.get(node.id)!.title, note: reason,
 				pin: isApproval ? approval?.pin : subject?.pr ? [subject.pr, subject.head ?? ""] : undefined,
 				...status(tone, tone === "blocked" ? "Condition unmet" : label(tone)) }));
 			continue;
@@ -294,9 +321,9 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		text: stale ? "Last known" : run.currentEpoch === false ? "Earlier run" : run.outcome === "success" ? "Finished" : headline.title }) : undefined;
 	// Historical projections use the live selection and permissions, mapped
 	// to their own card objects for identity-based UI selection.
-	const current = outcome ?? cards.get(presentation.focus?.id ?? "");
+	const current = definitions.get(run.exit?.condition ?? "") ?? outcome ?? cards.get(presentation.focus?.id ?? "");
 	const actions = presentation.actions.map(c => cards.get(c.id)!);
-	return { cards, map, partial, trails, definitions, edges, outcome, steps, panels, waiting, native, activity, presentation, ...presentation, actions, current };
+	return { ended: !!ended, exit: run.exit, cards, map, partial, trails, definitions, edges, outcome, steps, panels, waiting, native, activity, presentation, ...presentation, actions, current };
 }
 
 export type RunView = ReturnType<typeof projectRun>;

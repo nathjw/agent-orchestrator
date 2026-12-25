@@ -25,7 +25,7 @@ export function useTaskWorkflow(sessionId: string, hostId?: string, live = true)
 }
 
 /** One observer owns both the compact and expanded inspector. */
-export function useWorkflowRun(id: string, hostId?: string) {
+export function useWorkflowRun(id: string, hostId?: string, enabled = true) {
 	const hosts = useConnectedHosts();
 	const connected = !hostId || hosts.includes(hostId);
 	const cache = useQueryClient();
@@ -34,8 +34,8 @@ export function useWorkflowRun(id: string, hostId?: string) {
 		queryKey,
 		retry: false,
 		staleTime: 0,
-		enabled: connected,
-		refetchInterval: connected ? 5000 : false,
+		enabled: enabled && connected,
+		refetchInterval: enabled && connected ? 5000 : false,
 		queryFn: async ({ signal }) => {
 			const previous = cache.getQueryData<Run>(queryKey);
 			const knownSnapshot = previous?.topology ? previous.snapshot : undefined;

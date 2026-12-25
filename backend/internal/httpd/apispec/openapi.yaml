@@ -14968,6 +14968,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Request the original question for a new unsent draft from this
+          exact ended run.
+        in: query
+        name: draftFor
+        schema:
+          description: Request the original question for a new unsent draft from this
+            exact ended run.
+          type: string
       - description: Read earlier journal entries before this revision, without controls.
         in: query
         name: beforeRevision
@@ -15007,8 +15015,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: Inspect pinned workflow and recorded run evidence or read an earlier
-        page
+      summary: Inspect a pinned workflow, read earlier activity or recover an ended
+        run’s question
       tags:
       - sessions
     post:
@@ -31888,6 +31896,24 @@ components:
       - version
       - content
       type: object
+    WorkflowDraftLoop:
+      properties:
+        continuation:
+          enum:
+          - present
+          - implement
+          type: string
+        limit:
+          type: integer
+        returns:
+          type: string
+        stops:
+          type: string
+      required:
+      - limit
+      - returns
+      - stops
+      type: object
     WorkflowDraftOrigin:
       properties:
         generation:
@@ -31902,6 +31928,28 @@ components:
       - generation
       - ref
       - revision
+      type: object
+    WorkflowExitEvidence:
+      properties:
+        condition:
+          type: string
+        end:
+          type: string
+        kind:
+          enum:
+          - empty_files
+          - empty_findings
+          type: string
+        summary:
+          type: string
+        workflow:
+          type: string
+      required:
+      - kind
+      - workflow
+      - condition
+      - end
+      - summary
       type: object
     WorkflowFamily:
       properties:
@@ -31952,6 +32000,14 @@ components:
       properties:
         active:
           type: boolean
+        autoMerge:
+          type:
+          - "null"
+          - boolean
+        autoReview:
+          type:
+          - "null"
+          - boolean
         blockers:
           items:
             type: string
@@ -31963,6 +32019,8 @@ components:
         cycle:
           format: int64
           type: integer
+        draftQuestion:
+          type: string
         epoch:
           format: int64
           type: integer
@@ -31970,6 +32028,8 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowRunEvent'
           type: array
+        exit:
+          $ref: '#/components/schemas/WorkflowExitEvidence'
         graphAvailable:
           type: boolean
         groups:
@@ -32025,6 +32085,12 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowStepView'
           type: array
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
         topology:
           $ref: '#/components/schemas/WorkflowTopology'
         truncated:
@@ -32519,6 +32585,10 @@ components:
           items:
             type: string
           type: array
+        combines:
+          items:
+            type: string
+          type: array
         condition:
           type: string
         forward:
@@ -32548,11 +32618,17 @@ components:
           type: integer
         name:
           type: string
+        origins:
+          items:
+            type: string
+          type: array
         parent:
           type: string
         session:
           type: string
         template:
+          type: string
+        templateName:
           type: string
         workflow:
           type: string
@@ -32740,6 +32816,11 @@ components:
           type: string
         agentSettings:
           type: string
+        agentSource:
+          enum:
+          - linked
+          - independent
+          type: string
         agentTurn:
           type: string
         attempt:
@@ -32759,12 +32840,18 @@ components:
           $ref: '#/components/schemas/WorkflowDecisionView'
         detail:
           type: string
+        draft:
+          $ref: '#/components/schemas/WorkflowDraftLoop'
         effectKey:
           type: string
         evidence:
           type: string
         failed:
           type: boolean
+        fileVersions:
+          items:
+            type: string
+          type: array
         key:
           type: string
         kind:
@@ -32803,6 +32890,8 @@ components:
         report:
           $ref: '#/components/schemas/WorkflowReviewReport'
         request:
+          type: string
+        requestedSettings:
           type: string
         requireNotes:
           items:

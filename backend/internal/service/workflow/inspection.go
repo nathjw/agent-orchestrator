@@ -18,6 +18,11 @@ import (
 )
 
 type StepView struct {
+	Draft             *flow.DraftLoop `json:"draft,omitempty"`
+	AgentSource       string          `json:"agentSource,omitempty" enum:"linked,independent"`
+	RequestedSettings string          `json:"requestedSettings,omitempty"`
+	FileVersions      []string        `json:"fileVersions,omitempty"`
+
 	Workflow       string        `json:"workflow,omitempty"`
 	Template       string        `json:"template,omitempty"`
 	Receipt        string        `json:"receipt,omitempty" enum:"accepted,failed,unknown,checking,unapplied"`
@@ -61,6 +66,12 @@ type StepView struct {
 	Target        string           `json:"target,omitempty"`
 }
 type Inspection struct {
+	TaskType      domain.TaskType    `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoReview    *bool              `json:"autoReview,omitempty"`
+	AutoMerge     *bool              `json:"autoMerge,omitempty"`
+	Exit          *flow.ExitEvidence `json:"exit,omitempty"`
+	DraftQuestion string             `json:"draftQuestion,omitempty"`
+
 	OlderBefore    int64            `json:"olderBefore,omitempty"`
 	Watches        []RunWatch       `json:"watches,omitempty"`
 	Snapshot       string           `json:"snapshot"`
@@ -111,13 +122,14 @@ func agentLabel(parts ...string) string {
 
 // Read the same effective roster and consent as the native services. A
 // failed read must not hide the journal or imply that consent was granted.
-func (c *Coordinator) selection(ctx context.Context, root domain.SessionID) []string {
+func (c *Coordinator) selection(ctx context.Context, root domain.SessionID, settings *Inspection) []string {
 	rec, ok, err := c.Store.GetSession(ctx, root)
 	if err != nil || !ok {
 		return []string{"Task settings unavailable"}
 	}
 	rows := []string{agentLabel("Lead", string(rec.Harness), rec.Metadata.Model, rec.Metadata.Effort)}
-	if rec.TaskType.WithDefault() != domain.TaskImplementation {
+	settings.TaskType = rec.TaskType.WithDefault()
+	if settings.TaskType != domain.TaskImplementation {
 		return rows
 	}
 	toggle := func(enabled bool) string {
@@ -126,18 +138,20 @@ func (c *Coordinator) selection(ctx context.Context, root domain.SessionID) []st
 		}
 		return "off"
 	}
+	settings.AutoReview = &rec.AutoReviewEnabled
 	merge := "unavailable"
 	if enabled, err := c.Store.WorkflowMergeSetting(ctx, root); err == nil {
 		merge = toggle(enabled)
+		settings.AutoMerge = &enabled
 	}
 	rows = append(rows, "Auto Review "+toggle(rec.AutoReviewEnabled)+" · Auto Merge "+merge)
 	// Resolve saved settings through storage only, with no live session hooks.
 	reader := core.New(core.Deps{Store: c.Store, Sessions: c.Store, Projects: c.Store})
-	settings, err := reader.TaskReviewerSettings(ctx, root)
+	roster, err := reader.TaskReviewerSettings(ctx, root)
 	if err != nil {
 		return append(rows, "Reviewer settings unavailable")
 	}
-	for i, member := range settings.Reviewers {
+	for i, member := range roster.Reviewers {
 		if member.Disabled {
 			continue
 		}
@@ -151,7 +165,7 @@ func (c *Coordinator) selection(ctx context.Context, root domain.SessionID) []st
 }
 
 func (c *Coordinator) InspectRun(ctx context.Context, root domain.SessionID, in *GateInput) (Inspection, error) {
-	return c.inspect(ctx, root, in, 0)
+	return c.inspect(ctx, root, in, 0, "")
 }
 
 // InspectHistory uses the same ownership, epoch and evidence checks as Run.
@@ -160,10 +174,19 @@ func (c *Coordinator) InspectHistory(ctx context.Context, root domain.SessionID,
 	if before < 1 {
 		return Inspection{}, ErrStale
 	}
-	return c.inspect(ctx, root, nil, before)
+	return c.inspect(ctx, root, nil, before, "")
 }
 
-func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *GateInput, before int64) (Inspection, error) {
+// InspectDraft returns the original question only on an explicit operator read
+// for the same inactive run. Workflow file pins cannot be reused in another checkout.
+func (c *Coordinator) InspectDraft(ctx context.Context, root domain.SessionID, run string) (Inspection, error) {
+	if run == "" {
+		return Inspection{}, ErrStale
+	}
+	return c.inspect(ctx, root, nil, 0, run)
+}
+
+func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *GateInput, before int64, draftFor string) (Inspection, error) {
 	var out Inspection
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return out, ErrStale
@@ -195,13 +218,14 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			return out, err
 		}
 	}
-	selection := c.selection(ctx, root)
+	var settings Inspection
+	selection := c.selection(ctx, root, &settings)
 	// Decode the immutable graph outside the mutation transaction. Preserve
 	// access to receipts even if a newer host cannot compile this snapshot.
 	var graph flow.Plan
 	var topology *flow.Topology
 	if raw, e := c.Store.WorkflowGraph(ctx, owner.Snapshot); e == nil {
-		graph = c.inspectionPlans.load(raw, owner.Snapshot)
+		graph = c.inspectionPlans.Load(raw, owner.Snapshot)
 		topology = graph.Topology()
 		if topology != nil && topology.Root != owner.WorkflowRef {
 			return out, ErrStale
@@ -233,6 +257,23 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		out.Active, out.Lifecycle, out.Hold, out.Sequence = row.Active, task.Lifecycle, state.Hold, state.Sequence
 		out.Epoch, out.CurrentEpoch = row.Epoch, row.Epoch == task.Epoch
 		out.Item, out.Cycle, out.Contract = row.Item, row.Cycle, row.Contract
+		if out.CurrentEpoch && before == 0 {
+			out.TaskType = settings.TaskType
+			out.AutoReview, out.AutoMerge = settings.AutoReview, settings.AutoMerge
+		} else {
+			out.Selection = nil
+		}
+		if !row.Active {
+			out.Exit = graph.ExplainExit(state)
+		}
+		if draftFor != "" {
+			if draftFor != row.ID || out.Exit == nil || !out.CurrentEpoch || out.Lifecycle != "open" || row.Item != "" || latest.Item != "" {
+				return ErrStale
+			}
+			if inputs, readErr := agentInputs(ctx, q, root, state.Inputs); readErr == nil {
+				out.DraftQuestion, _ = inputs["prompt"].(string)
+			}
+		}
 
 		if err := out.history(ctx, q, graph, state, before); err != nil {
 			return err
@@ -313,12 +354,20 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			if e.Session == "fresh" {
 				r := graph.EffectRole(e)
 				step.Workflow, step.Template = e.Workflow, r.Template
-				if r.Agent != nil {
-					step.AgentSettings = agentLabel(r.Harness, r.Agent.Model, r.Agent.Effort, r.Agent.AccountID)
+				if r.Owner != "" && r.Owner == e.Workflow {
+					step.AgentSource = "independent"
+					if r.Template != "" {
+						step.AgentSource = "linked"
+					}
+					step.RequestedSettings = agentLabel(r.Harness, r.Model, r.Effort)
 				}
+				step.FileVersions = slices.Sorted(maps.Keys(e.AssignedArtifacts()))
 				if cmd.AgentRequest != "" {
 					w := agents[cmd.AgentRequest]
 					step.AgentSession, step.AgentTurn = w.TargetSessionID, w.TargetTurnID
+					if w.TargetSessionID != "" && r.Agent != nil {
+						step.AgentSettings = agentLabel(r.Harness, r.Agent.Model, r.Agent.Effort)
+					}
 					if cmd.Status == "claimed" && w.Phase != "" {
 						step.Status = w.Phase
 					}
@@ -411,6 +460,9 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			}
 			if step.Status == "gate" && (!out.GraphAvailable || !out.CurrentEpoch || allowed(ctx, q, row, state, e, c.now()) != nil) {
 				step.Status = "blocked"
+			}
+			if e.Kind == "human" {
+				step.Draft = graph.DraftDecision(step.Location, state.Context["assign"] == true)
 			}
 			if step.Status == "gate" {
 				step.Control = "decide"

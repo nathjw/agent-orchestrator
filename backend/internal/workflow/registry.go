@@ -39,6 +39,7 @@ type Action struct {
 	Final                                                                 bool
 }
 type Role struct {
+	templateName                                  string
 	Template                                      string `json:",omitempty"`
 	ports                                         scope
 	Owner                                         string `json:",omitempty"`

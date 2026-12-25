@@ -54,7 +54,7 @@ type Observation struct {
 	NextPolicy        int64
 }
 type Coordinator struct {
-	inspectionPlans inspectionCache
+	inspectionPlans flow.InspectionPlans
 	Agents          AgentLauncher
 	ReviewProvider  *github.Provider
 	Reviewers       func(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)

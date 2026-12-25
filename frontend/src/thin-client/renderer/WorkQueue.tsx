@@ -1,3 +1,5 @@
+import { useWorkflowRun } from "../../renderer/hooks/useTaskWorkflow";
+import { projectRun } from "../../renderer/lib/workflow-run";
 import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { TaskGroupPicker, type GroupRef } from "../../renderer/components/TaskGroups";
 import { InheritReviewerDefaults } from "../../renderer/components/settings/ProjectAgentRoleControls";
@@ -42,6 +44,7 @@ export function workQueuePhase(item: Summary, running: boolean) {
  if (item.cancelRequested && item.state !== "completed") return "Cancelling";
  if (item.outcome === "cancelled") return "Cancelled";
  if (item.error) return "Needs attention";
+ if (item.state === "completed" && item.workflowRef) return "Queue received the result";
  if (item.state === "completed") return item.taskType === "planning" ? "Plan accepted" : item.taskType === "pr_review" ? "Review completed" : item.autoMerge ? "Merged" : "Ready to merge";
  if (item.state === "pending") return item.draft ? "Draft" : item.dependencies?.some(dependency=>dependency.state!=="completed"||dependency.outcome!=="completed") ? "Waiting for dependencies" : "Pending";
  if (!running && item.phase !== "paused") return "Stopping";
@@ -240,7 +243,13 @@ function queueAgentSummary(harness: string | undefined, config?: components["sch
 
 function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraft,onMove,onUp,onDown,onRetry,onRemove,onCancelFollowup}: {item: Summary; running: boolean; busy: boolean; hostId: string;projectId: string;lanes: Lane[];onOpen:()=>void;onToggleDraft?:()=>void;onMove?:(lane:string)=>void;onUp?:()=>void;onDown?:()=>void;onRetry?:()=>void;onRemove?:()=>void;onCancelFollowup?:()=>void}) {
  const category=item.category??"other";
- const active=item.state==="in_progress";const label=workQueuePhase(item,running);
+ const active=item.state==="in_progress";
+ const inspect=!!item.workflowRef && !!item.leadSessionId && (active || !!item.canCancelFollowup);
+ const {query,connected}=useWorkflowRun(item.leadSessionId ?? "",hostId,inspect);
+ const run=inspect && query.data?.currentEpoch && query.data.item===item.id ? query.data : undefined;
+ const headline=run && projectRun(run,!connected || query.isError || !query.isFetchedAfterMount).headline;
+ const phase=workQueuePhase(item,running);
+ const label=headline && phase==="Working" ? headline.title : phase;
  const leadSummary=queueAgentSummary(item.lead.agent??"",item.lead.agentConfig);
  const reviewers=[item.reviewer,...item.additionalReviewers??[]].filter(reviewer=>reviewer?.harness);
  const reviewerSummary=reviewers.map(reviewer=>queueAgentSummary(reviewer.harness??"",reviewer.agentConfig)).join("; ");
@@ -250,6 +259,9 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
   </div>
   <button type="button" className="w-full break-words text-left text-sm leading-relaxed hover:text-primary" onClick={onOpen}>{item.title?<><span className="mb-1 block font-medium">{item.title}</span>{" "}<span className="line-clamp-4 text-muted-foreground">{item.promptPreview}</span></>:<span className="line-clamp-4">{item.promptPreview}</span>}</button>
   <div className="mt-1 flex flex-wrap items-center gap-1.5"><TaskTypeBadge type={item.taskType}/>{item.parallelisable&&<span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary" title="Can run alongside other work in this lane, up to the lane’s max concurrency.">Parallelisable</span>}</div>
+  {headline && <p className="mt-2 text-xs" role="status">
+   {label!==headline.title && <strong>{headline.title} · </strong>}{headline.reason} {headline.next}
+  </p>}
   <QueueRelations dependencies={item.dependencies} dependents={item.dependents}/>
   <RaisedByAgent agent={item.raisedByAgent} hostId={hostId} projectId={projectId}/>
   <div className="mt-2 space-y-1 text-xs text-muted-foreground">
@@ -261,9 +273,9 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
      <span className="min-w-0 break-words">{queueAgentSummary(undefined,reviewer.agentConfig)}</span>
     </span>)}
    </div>}
-   {(item.autoReview||item.autoMerge)&&<div className="flex items-center gap-3 whitespace-nowrap">
-    {item.autoReview&&<span className="inline-flex items-center gap-1" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5 shrink-0"/>Auto review</span>}
-    {item.autoMerge&&<span className="inline-flex items-center gap-1" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5 shrink-0"/>Auto merge</span>}
+   {!run && (item.autoReview||item.autoMerge)&&<div className="flex items-center gap-3 whitespace-nowrap">
+    {item.autoReview&&<span className="inline-flex items-center gap-1" title="Saved Auto Review setting for this work item."><ShieldCheck className="size-3.5 shrink-0"/>Auto review</span>}
+    {item.autoMerge&&<span className="inline-flex items-center gap-1" title="Saved Auto Merge setting for this work item."><GitMerge className="size-3.5 shrink-0"/>Auto merge</span>}
    </div>}
    <div className="flex items-center gap-1.5"><TaskCostLimitSummary value={item.maxCostUsd}/></div>
   </div>

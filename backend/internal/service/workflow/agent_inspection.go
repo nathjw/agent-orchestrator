@@ -11,15 +11,16 @@ import (
 )
 
 type AgentRun struct {
-	WorkflowRef    string      `json:"workflowRef"`
-	Lifecycle      string      `json:"lifecycle"`
-	Active         bool        `json:"active"`
-	CurrentEpoch   bool        `json:"currentEpoch"`
-	GraphAvailable bool        `json:"graphAvailable"`
-	Partial        bool        `json:"partial"`
-	Outcome        string      `json:"outcome,omitempty"`
-	Blockers       []string    `json:"blockers,omitempty"`
-	Steps          []AgentStep `json:"steps"`
+	Exit           *flow.ExitEvidence `json:"exit,omitempty"`
+	WorkflowRef    string             `json:"workflowRef"`
+	Lifecycle      string             `json:"lifecycle"`
+	Active         bool               `json:"active"`
+	CurrentEpoch   bool               `json:"currentEpoch"`
+	GraphAvailable bool               `json:"graphAvailable"`
+	Partial        bool               `json:"partial"`
+	Outcome        string             `json:"outcome,omitempty"`
+	Blockers       []string           `json:"blockers,omitempty"`
+	Steps          []AgentStep        `json:"steps"`
 }
 
 type AgentStep struct {
@@ -65,12 +66,15 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 		var plan flow.Plan
 		nodes := map[string]flow.RunNode{}
 		if raw, e := q.WorkflowGraph(ctx, owner.Snapshot); e == nil {
-			plan = c.inspectionPlans.load(raw, owner.Snapshot)
+			plan = c.inspectionPlans.Load(raw, owner.Snapshot)
 			if topo := plan.Topology(); topo != nil {
 				if topo.Root != owner.WorkflowRef {
 					return ErrStale
 				}
 				out.GraphAvailable = true
+				if !row.Active {
+					out.Exit = plan.ExplainExit(state)
+				}
 				for _, n := range topo.Nodes {
 					nodes[n.ID] = n
 				}

@@ -7,44 +7,12 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 const historyWindow = 128
-
-// Only immutable plans are shared between polls. Re-read storage even on a
-// hit so removal or corruption cannot be masked by an earlier compilation.
-type inspectionCache struct {
-	sync.Mutex
-	entries []inspectionPlan
-}
-type inspectionPlan struct {
-	digest, checksum string
-	plan             flow.Plan
-}
-
-func (cache *inspectionCache) load(raw, digest string) flow.Plan {
-	checksum := hash([]byte(raw))
-	cache.Lock()
-	defer cache.Unlock()
-	for _, entry := range cache.entries {
-		if entry.digest == digest && entry.checksum == checksum {
-			return entry.plan
-		}
-	}
-	plan, err := flow.Recompile(raw, digest)
-	if err != nil {
-		plan = flow.Plan{}
-	}
-	if len(cache.entries) == 8 {
-		cache.entries = slices.Delete(cache.entries, 0, 1)
-	}
-	cache.entries = append(cache.entries, inspectionPlan{digest, checksum, plan})
-	return plan
-}
 
 // A revision is the durable journal order. Multiple continuation revisions
 // can share a recorded input sequence and time.

@@ -1,4 +1,5 @@
 import type { RelatedTask } from "./TaskGroups";
+import { LaunchDocuments, documentChecks, type DocumentCheck } from "./LaunchDocuments";
 import { NewChatTray } from "./NewChatTray";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -27,7 +28,8 @@ import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
-import { useUiStore } from "../stores/ui-store";
+import { readRunDraft, recoveryScope } from "../lib/workflow-recovery";
+import { useUiStore, type RunDraft } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
@@ -43,7 +45,7 @@ import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterf
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report, taskAgent, related, workflow }: {
+type NewChatProps = {
 	workflow?: { ref: string; type: "planning" | "implementation"; onCreated: (id: string) => void };
 	related?: RelatedTask;
 	projectId: string;
@@ -51,13 +53,43 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	report?: boolean;
 	/** Embedded in a task: the checkout and navigation are owned by its parent. */
 	taskAgent?: { parentId: string; onCreated: (id: string) => void; onCancel: () => void };
-}) {
+};
+
+export function NewChatPage({ recoveryId, ...props }: NewChatProps & { recoveryId?: string }) {
+	const { hostId, projectId } = props;
+	const recovery = useMemo(() => hostId && recoveryId !== undefined
+		? readRunDraft(hostId, projectId, recoveryId) : undefined, [hostId, projectId, recoveryId]);
+	if (recoveryId !== undefined && !recovery)
+		return <p className="p-6" role="alert">This recovery draft is unavailable. Open the original run to start another draft.</p>;
+	return <ChatDraftPage {...props} recovery={recovery} />;
+}
+
+function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow, recovery }: NewChatProps & { recovery?: RunDraft }) {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const hostKey = workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
+	const hostKey = recovery && hostId ? recoveryScope(hostId, projectId, recovery.draftId) : workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
 	const draftId = `new-chat:${hostKey}`;
-	const draftScope = useMemo(() => newChatDraftScope(workflow || taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
+	const page = useRef<HTMLDivElement>(null);
+	const opened = useRef(false);
+	useEffect(() => {
+		if (!recovery || opened.current || !page.current) return;
+		const element = page.current;
+		const focus = () => {
+			const button = element.querySelector<HTMLButtonElement>(recovery.ref ?
+				'button[aria-label="Attach a file"], button[aria-label="Add"]' : "button[data-workflow-picker]");
+			if (!button || button.matches(":disabled")) return;
+			opened.current = true;
+			observer.disconnect();
+			button.focus();
+			if (!recovery.ref) button.click();
+		};
+		const observer = new MutationObserver(focus);
+		observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+		focus();
+		return () => observer.disconnect();
+	}, [recovery]);
+	const draftScope = useMemo(() => newChatDraftScope(recovery || workflow || taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
 	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
 	const [nameInvalid, setNameInvalid] = useState(false);
 	const nameInput = useRef<HTMLInputElement>(null);
@@ -68,7 +100,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		if (!valid) nameInput.current?.focus();
 		return valid;
 	};
-	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
+	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: recovery ? { taskType: "planning", workflowRef: recovery.ref } : workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -192,6 +224,13 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	// with its project and request, so the retry repeats exactly that request, even
 	// after a reload; the page returns to that project until it is resolved.
 	const pendingLaunch = readPendingLaunch(hostKey, draftScope);
+	const [verified, setVerified] = useState<{ id: string; files: FileAttachmentPayload[] }>();
+	const retryFiles = verified && verified.id === pendingLaunch?.clientMessageId ? verified.files : undefined;
+	const pendingDelivery = recovery && readChatSessionDraft(draftScope).composer.delivery;
+	const missingJournal = pendingDelivery && pendingDelivery.state === "dispatching" && !Array.isArray(pendingLaunch?.documents);
+	const needsFiles = Boolean(recovery && pendingLaunch?.documents?.length && !retryFiles);
+	const retryBlocked = missingJournal ? "The original launch details are unavailable. Check your tasks before starting another run."
+		: needsFiles ? "Reattach the original documents to retry." : undefined;
 	useEffect(() => {
 		if (!pendingLaunch || pendingLaunch.projectId === projectId) return;
 		void navigate({
@@ -202,6 +241,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	}, [hostId, navigate, pendingLaunch, projectId, report]);
 	const resolveLaunch = (clientMessageId: string) => {
 		clearPendingLaunch(hostKey, clientMessageId);
+		setVerified(undefined);
 		setLaunchRevision((revision) => revision + 1);
 	};
 
@@ -275,6 +315,16 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		if (!validateAgentName()) throw Object.assign(new Error("Agent name is required. Enter a name to continue."), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
+		if (recovery && (retryBlocked || (pendingLaunch && !saved))) {
+			throw new Error(retryBlocked ?? "The pending launch changed. Reopen this draft.");
+		}
+		if (recovery && saved) {
+			if (!saved.documents || saved.documents.length !== (retryFiles?.length ?? 0) ||
+				JSON.stringify(saved.documents) !== JSON.stringify(pendingLaunch?.documents)) {
+				throw new Error("Reattach the original documents to retry.");
+			}
+			attachments = retryFiles;
+		}
 		// An echo removes the tray that owns live preview validation. Leave it
 		// mounted for a fresh send so a refetch or consent can still finish.
 		if (!saved && !taskRef.current.workflowPreviewReady) {
@@ -309,7 +359,27 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
-			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings, ...(taskAgent ? { taskAgentName: agentName } : {}) });
+			let documents: DocumentCheck[] | undefined;
+			if (recovery && !saved) {
+				try {
+					documents = await documentChecks(attachments ?? []);
+				} catch {
+					throw Object.assign(new Error("Couldn’t verify the documents for a safe retry. Nothing was sent."), { name: "TaskCreateError" });
+				}
+				if (!mounted.current || targetRef.current.projectId !== target.projectId || targetRef.current.hostId !== target.hostId) {
+					throw Object.assign(new Error("Reopen this draft before sending."), { name: "TaskCreateError" });
+				}
+			}
+			if (!saved) {
+				const recorded = writePendingLaunch(hostKey, {
+					clientMessageId, projectId: target.projectId, replay, settings, documents,
+					...(taskAgent ? { taskAgentName: agentName } : {}),
+				});
+				if (recovery && !recorded) {
+					throw Object.assign(new Error("Couldn’t save the launch details for a safe retry. Nothing was sent."), { name: "TaskCreateError" });
+				}
+				if (documents?.length && attachments) setVerified({ id: clientMessageId, files: attachments });
+			}
 			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments, retryPending: Boolean(saved) });
 			resolveLaunch(clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
@@ -371,8 +441,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		void navigate({ to: "/new", search: { host: hostId, report }, replace: true });
 	}, [frozen, hostId, navigate, projectId, report]);
 	useEffect(() => {
-		if (!report && !frozen) dropReportPrompt(draftScope);
-	}, [draftScope, frozen, report]);
+		if (!recovery && !report && !frozen) dropReportPrompt(draftScope);
+	}, [draftScope, frozen, recovery, report]);
 	pendingRef.current = pending;
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
@@ -381,7 +451,12 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		useUiStore.getState().setNewChatSending(pending);
 		return () => useUiStore.getState().setNewChatSending(false);
 	}, [pending, taskAgent?.parentId]);
-	const notice = pending ? null : task.error && (task.errorAction || fallbackFailed) ? (
+	const notice = pending ? null : missingJournal ? (
+		<p role="alert">{retryBlocked}</p>
+	) : needsFiles && pendingLaunch?.documents ? (
+		<LaunchDocuments key={pendingLaunch.clientMessageId} expected={pendingLaunch.documents}
+			onVerified={files => setVerified({ id: pendingLaunch.clientMessageId, files })} />
+	) : task.error && (task.errorAction || fallbackFailed) ? (
 		<div role="alert" className="flex items-center gap-2 px-1 text-xs text-destructive">
 			<span>{task.error}</span>
 			{task.errorAction ? <div className="flex items-center gap-2">
@@ -396,12 +471,14 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 		</div>
 	) : task.status ? (
 		<p role="status" className="px-1 text-xs text-foreground">{task.status}</p>
-	) : task.fallbackAction ? (
+	) : task.fallbackAction && !(recovery && pendingLaunch) ? (
 		<div className="flex items-center justify-end">
 			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
 		</div>
 	) : pendingLaunch && refusedRetry ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{refusedRetry}</p>
+	) : retryFiles ? (
+		<p role="status" className="break-words text-sm">Ready to retry with the original documents. {retryFiles.map(file => file.name).join(", ")}</p>
 	) : task.remoteLoadError && !task.groupControl?.needsConfirmation && task.remoteLoadError !== reportedLoadError ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{task.remoteLoadError}</p>
 	) : typeof task.modelWarning === "string" ? (
@@ -416,7 +493,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	) : task.modelWarning;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col">
+		<div ref={page} className="flex h-full min-h-0 flex-col">
+			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{recovery.ref ? "Attach your documents before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}
@@ -472,7 +550,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 				openingStartedAt={echo?.createdAt}
 				holdAttachments
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
-				onStageAttachments={workspaceReady ? stagePrepared : undefined}
+				// Workflow input files come from launch attachments. Staging would
+				// replace their bytes with paths in the prompt.
+				onStageAttachments={workspaceReady && !recovery ? stagePrepared : undefined}
 				filePaths={workspaceFiles.data?.paths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				skills={skills}
@@ -485,9 +565,10 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 					</div>
 				) : (
 					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay}>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow || !!recovery} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 					</NewChatTray>
 				)}
+				sendBlockedReason={retryBlocked}
 				validateSend={taskAgent ? validateAgentName : undefined}
 				onSend={send}
 				busy={pending}
@@ -595,7 +676,7 @@ function sendIsUncertain(error: unknown): boolean {
 	return error.name !== "TaskCreateError";
 }
 
-type PendingLaunch = { clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings; taskAgentName?: string };
+type PendingLaunch = { documents?: DocumentCheck[]; clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings; taskAgentName?: string };
 const PENDING_LAUNCH_KEY = "ao.newTask.pendingLaunch.v1";
 
 function readPendingLaunches(): Record<string, PendingLaunch> {
@@ -621,11 +702,12 @@ function readPendingLaunch(hostKey: string, scope: { sessionId: string; incarnat
 	return clientMessageId === undefined || saved.clientMessageId === clientMessageId ? saved : undefined;
 }
 
-function writePendingLaunch(hostKey: string, launch: PendingLaunch): void {
+function writePendingLaunch(hostKey: string, launch: PendingLaunch): boolean {
 	try {
 		window.localStorage.setItem(PENDING_LAUNCH_KEY, JSON.stringify({ ...readPendingLaunches(), [hostKey]: launch }));
+		return true;
 	} catch {
-		// Without it a retry after a reload rebuilds the request from the current picks.
+		return false;
 	}
 }
 

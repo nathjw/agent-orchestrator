@@ -15,6 +15,10 @@ type Topology struct {
 }
 
 type RunNode struct {
+	TemplateName string   `json:"templateName,omitempty"`
+	Origins      []string `json:"origins,omitempty"`
+	Combines     []string `json:"combines,omitempty"`
+
 	Template  string   `json:"template,omitempty"`
 	ID        string   `json:"id"`
 	Parent    string   `json:"parent,omitempty"`
@@ -56,12 +60,23 @@ func (p Plan) topology(paths map[*node]string) *Topology {
 					paths[n] = id
 				}
 				v.Workflow = n.workflow
-				v.Template = p.Role(AgentKey(n.workflow, n.name)).Template
+				role := p.Role(AgentKey(n.workflow, n.name))
+				v.Template, v.TemplateName = role.Template, role.templateName
+				for _, key := range keys(n.inputs) {
+					if expr := n.inputs[key]; expr.op == "ref" {
+						v.Origins = append(v.Origins, strings.Join(expr.path, "."))
+					}
+				}
 			}
 			switch n.kind {
 			case "agent", "action", "call", "wait", "emit":
 				v.Name = n.name
 			case "transform":
+				for _, key := range keys(n.inputs) {
+					if op := n.inputs[key].op; op == "flatten" || op == "concat" {
+						v.Combines = append(v.Combines, key)
+					}
+				}
 				// A single concatenation can name the collection it produces
 				// without exposing any input expressions or literal values.
 				if len(n.inputs) == 1 {

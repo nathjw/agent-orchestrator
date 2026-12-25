@@ -393,6 +393,28 @@ func (q *Queries) EndWorkflowCycle(ctx context.Context, arg EndWorkflowCyclePara
 	return result.RowsAffected()
 }
 
+const endedWorkflowCheckpoint = `-- name: EndedWorkflowCheckpoint :one
+SELECT epoch, checkpoint FROM workflow_runs WHERE id=? AND root=? AND snapshot=? AND active=0
+`
+
+type EndedWorkflowCheckpointParams struct {
+	ID       string
+	Root     string
+	Snapshot string
+}
+
+type EndedWorkflowCheckpointRow struct {
+	Epoch      int64
+	Checkpoint []byte
+}
+
+func (q *Queries) EndedWorkflowCheckpoint(ctx context.Context, arg EndedWorkflowCheckpointParams) (EndedWorkflowCheckpointRow, error) {
+	row := q.db.QueryRowContext(ctx, endedWorkflowCheckpoint, arg.ID, arg.Root, arg.Snapshot)
+	var i EndedWorkflowCheckpointRow
+	err := row.Scan(&i.Epoch, &i.Checkpoint)
+	return i, err
+}
+
 const getWorkflowRecheck = `-- name: GetWorkflowRecheck :one
 SELECT run_id, request_id, effect_key, evidence, actor, requested_at FROM workflow_rechecks WHERE run_id=? AND request_id=?
 `

@@ -165,7 +165,7 @@ export function ThinShell() {
 				if (projectId !== STANDALONE_WORKSPACE_ID) await prepareRemoteProjectModels(target, projectId);
 				if (cancelled) return;
 				const related = newTask.groupDraft && { ...newTask.groupDraft, hostId: target, projectId };
-				void navigate({ to: "/new", search: { host: target, project: projectId, related } });
+				void navigate({ to: "/new", search: { host: target, project: projectId, related, recovery: newTask.recovery?.draftId } });
 			})().catch((error) => {
 				if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not prepare the remote session.");
 			});

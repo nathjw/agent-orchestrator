@@ -22,6 +22,9 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?);
 -- name: GetWorkflowRun :one
 SELECT * FROM workflow_runs WHERE id=?;
 
+-- name: EndedWorkflowCheckpoint :one
+SELECT epoch, checkpoint FROM workflow_runs WHERE id=? AND root=? AND snapshot=? AND active=0;
+
 -- name: CurrentWorkflowRun :one
 SELECT r.* FROM workflow_runs r JOIN workflow_owners o ON r.root=o.root AND o.run_id=r.id AND o.executor=r.executor
 JOIN task_workflows t ON t.task_id=r.root AND t.epoch=r.epoch WHERE r.id=?;

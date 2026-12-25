@@ -14,6 +14,7 @@ import (
 )
 
 type WorkflowRunQuery struct {
+	DraftFor       string `query:"draftFor,omitempty" description:"Request the original question for a new unsent draft from this exact ended run."`
 	BeforeRevision int64  `query:"beforeRevision,omitempty" description:"Read earlier journal entries before this revision, without controls."`
 	KnownSnapshot  string `query:"knownSnapshot,omitempty" description:"Omit static topology if this exact snapshot is still available."`
 }
@@ -115,6 +116,8 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			v, err = c.Workflows.InspectHistory(ctx, id, before)
+		} else if r.Method == http.MethodGet && r.URL.Query().Has("draftFor") {
+			v, err = c.Workflows.InspectDraft(ctx, id, r.URL.Query().Get("draftFor"))
 		} else {
 			v, err = c.Workflows.InspectRun(ctx, id, input)
 		}
