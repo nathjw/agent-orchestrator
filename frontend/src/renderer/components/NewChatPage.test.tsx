@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { purgeFileAttachments } from "../hooks/useFileAttachments";
+import { chatDraftScopeKey, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
@@ -60,8 +61,8 @@ vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
-		if (h.preparedSessionId) return <ChatComposer draftSessionId={props.uiSessionId} onSend={(text, files, id) => props.onSend!(text, files, id)}
-			holdAttachments={props.holdAttachments} onStageAttachments={props.onStageAttachments} />;
+		if (h.preparedSessionId) return <><ChatComposer parkUnsentSends={props.parkUnsentSends} sendBlockedReason={props.sendBlockedReason} draftSessionId={props.uiSessionId} onSend={(text, files, id) => props.onSend!(text, files, id)}
+			holdAttachments={props.holdAttachments} onStageAttachments={props.onStageAttachments} />{props.draftNotice}</>;
 		const fields = typeof props.welcomeFields === "function" ? props.welcomeFields(h.submit) : props.welcomeFields;
 		return <>{fields}{fields || h.recoveryControls ? props.composerTray : null}{props.draftNotice}</>;
 	},
@@ -501,6 +502,75 @@ describe("NewChatPage", () => {
 		await waitFor(() => expect(h.launch).toHaveBeenCalledWith("Question", expect.objectContaining({
 			attachments: [expect.objectContaining({ name: "source.pdf", mimeType: "application/pdf", data: btoa(data) })],
 		})));
+	});
+
+	it.each(["reordered", "separate"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
+		h.preparedSessionId = "prepared";
+		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("next");
+		const key = JSON.stringify(["box", "proj-1", "recovery", "lost"]);
+		const scope = "new-chat:" + key;
+		const open = () => {
+			const cache = new QueryClient();
+			cache.setQueryData(["new-chat-files", key, "prepared"], { paths: ["README"], truncated: false });
+			return render(<QueryClientProvider client={cache}>
+				<NewChatPage hostId="box" projectId="proj-1" recoveryId="lost" />
+			</QueryClientProvider>, { wrapper: TooltipProvider });
+		};
+		writeChatComposerText(scope, "Question");
+		saveRunDraft("box", "proj-1", { draftId: "lost", ref: "team.compare@2", missing: false });
+		const page = open();
+		const user = userEvent.setup();
+		const pdf = (content: string) => new File([content], "source.pdf", { type: "application/pdf" });
+		const data = "%PDF-1.4\nsource material";
+		const notes = new File(["Notes"], "notes.txt", { type: "text/plain" });
+		await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, [pdf(data), notes]);
+		await screen.findByLabelText("Remove source.pdf");
+		await user.click(screen.getByRole("button", { name: "Send message" }));
+		const retry = () => screen.getByRole("button", { name: "Retry message safely" });
+		await waitFor(() => expect(retry()).toBeEnabled());
+		expect(h.launch).toHaveBeenCalledTimes(1);
+		const original = h.launch.mock.calls[0][1];
+		expect(original.attachments).toHaveLength(2);
+		expect(JSON.stringify(localStorage)).not.toContain(btoa(data));
+		page.unmount();
+		purgeFileAttachments(chatDraftScopeKey({ sessionId: scope, incarnation: scope }));
+		open();
+		expect(retry()).toBeDisabled();
+		const reattach = () => screen.getByLabelText("Reattach documents");
+		await user.upload(reattach(), [pdf(data + "!"), notes]);
+		await screen.findByText(/don’t match/);
+		expect(retry()).toBeDisabled();
+		expect(h.launch).toHaveBeenCalledTimes(1);
+		if (selection === "separate") {
+			await user.upload(reattach(), notes);
+			await waitFor(() => expect(reattach()).toBeEnabled());
+			expect(retry()).toBeDisabled();
+			await user.upload(reattach(), pdf(data));
+		} else {
+			await user.upload(reattach(), [notes, pdf(data)]);
+		}
+		await waitFor(() => expect(retry()).toBeEnabled());
+		expect(h.launch).toHaveBeenCalledTimes(1);
+		await user.click(retry());
+		await waitFor(() => expect(h.launch).toHaveBeenCalledTimes(2));
+		expect(h.launch.mock.calls[1]).toEqual(["Question", { ...original, retryPending: true }]);
+		expect(JSON.parse(localStorage.getItem("ao.newTask.pendingLaunch.v1")!)[key]).toBeUndefined();
+	});
+
+	it("blocks an older recovery delivery whose upload cannot be verified", async () => {
+		const key = JSON.stringify(["box", "proj-1", "recovery", "old"]);
+		const scope = "new-chat:" + key;
+		saveRunDraft("box", "proj-1", { draftId: "old", ref: "team.compare@2", missing: false });
+		prepareChatComposerDelivery(scope, { kind: "send", clientMessageId: "old", requestText: "Question", composerText: "Question", attachments: [] });
+		localStorage.setItem("ao.newTask.pendingLaunch.v1", JSON.stringify({
+			[key]: { clientMessageId: "old", projectId: "proj-1", replay: h.replay },
+		}));
+		render(<QueryClientProvider client={new QueryClient()}>
+			<NewChatPage hostId="box" projectId="proj-1" recoveryId="old" />
+		</QueryClientProvider>);
+		expect(screen.getByRole("alert")).toHaveTextContent("original launch details are unavailable");
+		await expect(h.workspace!.onSend!("Question", undefined, "old")).rejects.toThrow("original launch details");
+		expect(h.launch).not.toHaveBeenCalled();
 	});
 
 	it("takes attachments before a workspace exists and uploads them with the task", async () => {
