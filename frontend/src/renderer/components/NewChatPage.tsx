@@ -27,6 +27,7 @@ import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
+import { readRunDraft, recoveryScope } from "../lib/workflow-recovery";
 import { useUiStore, type RunDraft } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
@@ -43,8 +44,7 @@ import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterf
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report, taskAgent, related, workflow, recovery }: {
-	recovery?: RunDraft;
+type NewChatProps = {
 	workflow?: { ref: string; type: "planning" | "implementation"; onCreated: (id: string) => void };
 	related?: RelatedTask;
 	projectId: string;
@@ -52,11 +52,22 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 	report?: boolean;
 	/** Embedded in a task: the checkout and navigation are owned by its parent. */
 	taskAgent?: { parentId: string; onCreated: (id: string) => void; onCancel: () => void };
-}) {
+};
+
+export function NewChatPage({ recoveryId, ...props }: NewChatProps & { recoveryId?: string }) {
+	const { hostId, projectId } = props;
+	const recovery = useMemo(() => hostId && recoveryId !== undefined
+		? readRunDraft(hostId, projectId, recoveryId) : undefined, [hostId, projectId, recoveryId]);
+	if (recoveryId !== undefined && !recovery)
+		return <p className="p-6" role="alert">This recovery draft is unavailable. Open the original run to start another draft.</p>;
+	return <ChatDraftPage {...props} recovery={recovery} />;
+}
+
+function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow, recovery }: NewChatProps & { recovery?: RunDraft }) {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const hostKey = recovery ? JSON.stringify([hostId, projectId, "recovery", recovery.draftId]) : workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
+	const hostKey = recovery && hostId ? recoveryScope(hostId, projectId, recovery.draftId) : workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
 	const draftId = `new-chat:${hostKey}`;
 	const page = useRef<HTMLDivElement>(null);
 	const opened = useRef(false);
@@ -493,7 +504,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related, wor
 				openingStartedAt={echo?.createdAt}
 				holdAttachments
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
-				onStageAttachments={workspaceReady ? stagePrepared : undefined}
+				// Workflow input files come from launch attachments. Staging would
+				// replace their bytes with paths in the prompt.
+				onStageAttachments={workspaceReady && !recovery ? stagePrepared : undefined}
 				filePaths={workspaceFiles.data?.paths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				skills={skills}

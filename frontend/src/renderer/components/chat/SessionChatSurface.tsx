@@ -24,6 +24,7 @@ import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../../lib/api-client";
+import { useWorkflowRun } from "../../hooks/useTaskWorkflow";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
 import { rememberChatSettingsTemplate, rememberChatSkills } from "../../lib/chat-settings-template";
 import {
@@ -237,6 +238,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		localEchos = [],
 		pendingAcceptedTurnId,
 	} = commands;
+	// The host can release a workflow opening without creating a Chat turn.
+	// Only a current, confirmed exit can settle that optimistic message.
+	const openingSend = localEchos.some(echo => echo.opening);
+	const pendingOpening = Boolean((openingSend || openingStartedAt) && session.workflowRef && !session.taskParentId &&
+		snapshot && !snapshot.turns.length);
+	const { query: openingRun, connected } = useWorkflowRun(session.id, hostId, pendingOpening);
+	const run = pendingOpening ? openingRun.data : undefined;
+	const openingEnded = pendingOpening && connected && openingRun.isFetchedAfterMount && openingRun.isSuccess &&
+		run?.currentEpoch && run.epoch === 1 && run.workflowRef === session.workflowRef && run.active === false && !!run.outcome;
 	const conversationWorkKnown = Boolean(snapshot);
 	const [sideWork, setSideWork] = useState(false);
 	const acceptedLocalTurnObserved = Boolean(
@@ -365,13 +375,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		);
 		const queuedTurnIds = new Set(snapshot.turns.filter((turn) => turn.state === "queued").map((turn) => turn.id));
 		for (const echo of localEchos) {
-			if (echo.opening && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
+			if (echo.opening && (openingEnded || durableHumanTurnIds.size > 0)) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
 				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
 		}
-	}, [acknowledgeLocalEcho, localEchos, snapshot]);
+	}, [acknowledgeLocalEcho, localEchos, openingEnded, snapshot]);
 	useEffect(() => {
 		if (!conversationWorkKnown) return;
 		onConversationWorkChange?.({ controllerBusy: controllerBusy || sideWork, hasRunningTurn: hasRunningTurn || sideWork, queuedTurnCount });
@@ -559,7 +569,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const optimisticArrival = Boolean(arriving) && !renderShellFallback;
 	// A task started from the new chat page already shows its brief, so its first
 	// read keeps that frame instead of flashing a loading state.
-	const openingSend = localEchos.some((echo) => echo.opening);
 	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !renderShellFallback) || optimisticArrival;
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number } | null>(null);
 	const renderSnapshot =
@@ -627,7 +636,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [hostId, launchSettings, queryClient, session.id, settingsLoading, settingsReady]);
 	// Once the opening brief's turn has settled the chat is an ordinary one; a later
 	// Undo of that turn must not bring the start-up state back.
-	const openingSettled = Boolean(snapshot?.turns[0] && snapshot.turns[0].state !== "queued" && snapshot.turns[0].state !== "running");
+	const openingSettled = openingEnded || Boolean(snapshot?.turns[0] && snapshot.turns[0].state !== "queued" && snapshot.turns[0].state !== "running");
 	useEffect(() => {
 		if (openingStartedAt && openingSettled) forgetOpeningStart(queryClient, session.id, hostId);
 	}, [hostId, openingSettled, openingStartedAt, queryClient, session.id]);
@@ -892,7 +901,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				settingsReady={settingsReady}
 				settingsLoading={settingsLoading}
 				lastModel={lastModel}
-				openingStartedAt={openingStartedAt}
+				openingStartedAt={openingEnded ? undefined : openingStartedAt}
 				// A task started from the new chat page keeps its chips until the agent's own settings load.
 				draftSettings={launchSettings && (!settingsReady || settingsLoading) ? <LaunchSettingsBar {...launchSettings} /> : undefined}
 				models={models}

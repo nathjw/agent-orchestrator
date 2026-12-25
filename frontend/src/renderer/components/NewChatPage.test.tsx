@@ -8,6 +8,9 @@ import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
 import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
+import { saveRunDraft } from "../lib/workflow-recovery";
+import { TooltipProvider } from "./ui/tooltip";
+import { ChatComposer } from "./chat/ChatComposer";
 import { NewChatPage } from "./NewChatPage";
 import { remoteProjectsQueryKey, remoteSessionsQueryKey, remoteWorkspaceQueryKey, useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { useUiStore } from "../stores/ui-store";
@@ -37,6 +40,7 @@ const h = vi.hoisted(() => ({
 	chooseTurnSettings: vi.fn(),
 	submit: vi.fn(),
 	recoveryControls: false,
+	preparedSessionId: undefined as string | undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -56,6 +60,8 @@ vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
+		if (h.preparedSessionId) return <ChatComposer draftSessionId={props.uiSessionId} onSend={(text, files, id) => props.onSend!(text, files, id)}
+			holdAttachments={props.holdAttachments} onStageAttachments={props.onStageAttachments} />;
 		const fields = typeof props.welcomeFields === "function" ? props.welcomeFields(h.submit) : props.welcomeFields;
 		return <>{fields}{fields || h.recoveryControls ? props.composerTray : null}{props.draftNotice}</>;
 	},
@@ -72,6 +78,7 @@ vi.mock("./TaskComposer", () => ({
 		submitMode: undefined,
 		canSubmit: h.panelValid,
 		workflowPreviewReady: h.panelValid,
+		preparedSessionId: h.preparedSessionId,
 		workflowControl: h.recoveryControls ? { value: { taskType: "planning" }, hostId: "box", projectId: "proj-1",
 			onChange: vi.fn(), review: { worker: "codex", autoReview: false } } : undefined,
 		canRetryPending: true,
@@ -96,7 +103,7 @@ vi.mock("./TaskComposer", () => ({
 vi.mock("../lib/host-clients", async (original) => ({
 	...await original<typeof import("../lib/host-clients")>(),
 	clientForHost: () => ({ GET: h.remoteGet }),
-	clientForSessionHost: () => ({ GET: h.remoteGet }),
+	clientForSessionHost: () => ({ GET: h.remoteGet, POST: async () => ({ data: { paths: ["staged.pdf"] } }) }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", async (original) => ({
 	...await original<typeof import("../hooks/useWorkspaceQuery")>(),
@@ -137,6 +144,7 @@ beforeEach(() => {
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
 	h.recoveryControls = false;
+	h.preparedSessionId = undefined;
 	h.submit.mockReset();
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	window.localStorage.clear();
@@ -147,8 +155,9 @@ describe("NewChatPage", () => {
 		h.recoveryControls = true;
 		h.remoteGet.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-types") ?
 			{ types: [{ type: "planning" }] } : { definitions: [{ ref: "team.compare@2", taskType: "planning", published: true }] } }));
+		saveRunDraft("box", "proj-1", { draftId: "another", missing: true });
 		render(<QueryClientProvider client={new QueryClient()}>
-			<NewChatPage hostId="box" projectId="proj-1" recovery={{ draftId: "another", missing: true }} />
+			<NewChatPage hostId="box" projectId="proj-1" recoveryId="another" />
 		</QueryClientProvider>);
 		const dialog = await screen.findByRole("dialog", { name: "Workflow choices" });
 		expect(dialog).toHaveTextContent("Compare");
@@ -160,8 +169,9 @@ describe("NewChatPage", () => {
 		const scope = "new-chat:" + JSON.stringify(["box", "proj-1", "recovery", "specific"]);
 		writeChatComposerText(scope, "What about foldable phones?");
 		writeChatComposerText("new-chat:box", "Do not replace");
+		saveRunDraft("box", "proj-1", { draftId: "specific", ref: "team.compare@2", missing: false });
 		render(<QueryClientProvider client={new QueryClient()}>
-			<NewChatPage hostId="box" projectId="proj-1" recovery={{ draftId: "specific", ref: "team.compare@2", missing: false }} />
+			<NewChatPage hostId="box" projectId="proj-1" recoveryId="specific" />
 		</QueryClientProvider>);
 		expect(h.launchOptions).toHaveBeenCalledWith(expect.objectContaining({
 			initialWorkflow: { taskType: "planning", workflowRef: "team.compare@2" },
@@ -171,6 +181,49 @@ describe("NewChatPage", () => {
 		expect(readChatSessionDraft("new-chat:box").composer.text).toBe("Do not replace");
 		expect(h.launch).not.toHaveBeenCalled();
 		expect(screen.getByText(/Attach your documents before sending/)).toBeVisible();
+	});
+
+	it.each(["reload", "Back"])("keeps an edited recovery draft addressable after %s", async navigation => {
+		const draft = { draftId: "restore-" + navigation, ref: "team.compare@2", missing: false };
+		const scope = "new-chat:" + JSON.stringify(["box", "proj-1", "recovery", draft.draftId]);
+		saveRunDraft("box", "proj-1", draft);
+		useUiStore.getState().requestNewTask("proj-1", "box", { recovery: draft });
+		writeChatComposerText("new-chat:box", "Ordinary draft");
+		const renderRoute = () => render(<QueryClientProvider client={new QueryClient()}>
+			<NewChatPage hostId="box" projectId="proj-1" recoveryId={draft.draftId} />
+		</QueryClientProvider>);
+		const view = renderRoute();
+		const text = "Edited question";
+		const id = "pending-" + navigation;
+		writeChatComposerText(scope, text);
+		prepareChatComposerDelivery({ sessionId: scope, incarnation: scope }, { kind: "send", clientMessageId: id, requestText: text, composerText: text, attachments: [] });
+		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("next");
+		const send = () => Promise.resolve(h.workspace!.onSend!(text, undefined, id));
+		await act(async () => { await expect(send()).rejects.toThrow("Failed to fetch"); });
+		view.unmount();
+		if (navigation === "reload") useUiStore.setState({ newTaskRequest: null });
+		else useUiStore.getState().requestNewTask("proj-1", "box");
+		renderRoute();
+		expect(h.workspace!.uiSessionId).toBe(scope);
+		expect(h.launchOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+			initialWorkflow: { taskType: "planning", workflowRef: draft.ref },
+		}));
+		expect(readChatSessionDraft(scope).composer.delivery?.clientMessageId).toBe(id);
+		expect(h.launch).toHaveBeenCalledTimes(1);
+		await act(async () => { await send(); });
+		expect(h.launch.mock.calls[1][1]).toMatchObject({ retryPending: true, clientRequestId: id });
+		expect(readChatSessionDraft("new-chat:box").composer.text).toBe("Ordinary draft");
+	});
+
+	it("blocks unavailable recovery metadata instead of opening the ordinary draft", () => {
+		const draft = { draftId: "missing", ref: "team.compare@2", missing: false };
+		saveRunDraft("other-host", "proj-1", draft);
+		saveRunDraft("box", "other-project", draft);
+		render(<QueryClientProvider client={new QueryClient()}>
+			<NewChatPage hostId="box" projectId="proj-1" recoveryId="missing" />
+		</QueryClientProvider>);
+		expect(screen.getByRole("alert")).toHaveTextContent("recovery draft is unavailable");
+		expect(h.workspace).toBeUndefined();
 	});
 
 	it("keeps the host composer separate from the exact library selection across Back", () => {
@@ -426,6 +479,28 @@ describe("NewChatPage", () => {
 		for (const [, options] of h.launch.mock.calls) expect(options).toMatchObject({ clientRequestId: "terminal-retry", replay: { mode: "tui", approvalMode: "bypass-permissions" } });
 		expect(page.getQueryData(["conversation-local-echos"])).toBeUndefined();
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "terminal-session" } })));
+	});
+
+	it("sends recovered documents as launch attachments after workspace preparation", async () => {
+		h.preparedSessionId = "prepared";
+		h.launch.mockResolvedValue("next");
+		const cache = new QueryClient();
+		const scope = JSON.stringify(["box", "proj-1", "recovery", "pdf"]);
+		cache.setQueryData(["new-chat-files", scope, "prepared"], { paths: ["README"], truncated: false });
+		writeChatComposerText("new-chat:" + scope, "Question");
+		saveRunDraft("box", "proj-1", { draftId: "pdf", ref: "team.compare@2", missing: false });
+		render(<QueryClientProvider client={cache}>
+			<NewChatPage hostId="box" projectId="proj-1" recoveryId="pdf" />
+		</QueryClientProvider>, { wrapper: TooltipProvider });
+		expect(h.workspace?.filePaths).toEqual(["README"]);
+		const user = userEvent.setup();
+		const data = "%PDF-1.4\nsource material";
+		await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File([data], "source.pdf", { type: "application/pdf" }));
+		await screen.findByLabelText("Remove source.pdf");
+		await user.click(screen.getByRole("button", { name: "Send message" }));
+		await waitFor(() => expect(h.launch).toHaveBeenCalledWith("Question", expect.objectContaining({
+			attachments: [expect.objectContaining({ name: "source.pdf", mimeType: "application/pdf", data: btoa(data) })],
+		})));
 	});
 
 	it("takes attachments before a workspace exists and uploads them with the task", async () => {

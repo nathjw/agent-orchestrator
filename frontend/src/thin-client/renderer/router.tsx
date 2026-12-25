@@ -1,4 +1,3 @@
-import { useUiStore } from "../../renderer/stores/ui-store";
 import { RemoteHome } from "./RemoteHome";
 import {
 	createHashHistory,
@@ -16,6 +15,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { ThinBackNavigation } from "./BackNavigation";
 import { ArtifactLibrary } from "./ArtifactLibrary";
+import { recoveryScope } from "../../renderer/lib/workflow-recovery";
 import { boardFilters } from "../../renderer/lib/board-filters";
 import type { RelatedTask } from "../../renderer/components/TaskGroups";
 import { WorkQueue } from "./WorkQueue";
@@ -71,7 +71,7 @@ const newChat = createRoute({
 	path: "/new",
 	validateSearch: (search: Record<string, unknown>) => ({
 		related: relatedTask(search),
-		recovery: typeof search.recovery === "string" ? search.recovery : undefined,
+		recovery: typeof search.recovery === "string" ? search.recovery : search.recovery === undefined ? undefined : "",
 		host: typeof search.host === "string" ? search.host : "",
 		project:
 			typeof search.project === "string"
@@ -83,9 +83,6 @@ const newChat = createRoute({
 	},
 	component: function NewRemoteChat() {
 		const { host, project, related, recovery } = newChat.useSearch();
-		const request = useUiStore(state => state.newTaskRequest);
-		const draft = !related && recovery && request && request.hostId === host && request.projectId === project &&
-			request.recovery?.draftId === recovery ? request.recovery : undefined;
 		const connection = useHostConnection(host);
 		if (!connection.baseUrl)
 			return (
@@ -95,8 +92,8 @@ const newChat = createRoute({
 			<Suspense fallback={<p className="p-6">Loading session…</p>}>
 				<NewChatPage
 					related={related}
-					recovery={draft}
-					key={related?.draftId ?? draft?.draftId ?? host}
+					recoveryId={related ? undefined : recovery}
+					key={related?.draftId ?? (recovery === undefined ? host : recoveryScope(host, project, recovery))}
 					hostId={host}
 					projectId={project ?? STANDALONE_WORKSPACE_ID}
 				/>

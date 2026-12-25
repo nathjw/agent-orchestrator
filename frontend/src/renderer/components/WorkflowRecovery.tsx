@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useCatalogue, useTaskTypes, useWorkflowConnection } from "../hooks/useTaskTypes";
 import { newChatDraftScope, writeChatComposerText } from "../lib/chat-drafts";
 import { clientForSessionHost } from "../lib/host-clients";
+import { recoveryScope, saveRunDraft } from "../lib/workflow-recovery";
 import type { Run } from "../lib/workflow-run";
 import { useUiStore } from "../stores/ui-store";
 
@@ -49,13 +50,14 @@ function DraftActions({ run, hostId, projectId, id }: {
 				return;
 			}
 			const draftId = crypto.randomUUID();
-			const scope = newChatDraftScope(JSON.stringify([hostId, projectId, "recovery", draftId]));
+			const scope = newChatDraftScope(recoveryScope(hostId, projectId, draftId));
 			const question = data.draftQuestion;
-			if (question && !writeChatComposerText(scope, question).ok) {
+			const recovery = { draftId, ref, missing: !question };
+			if (!saveRunDraft(hostId, projectId, recovery) || (question && !writeChatComposerText(scope, question).ok)) {
 				setError("Couldn’t save the new draft. Check local storage.");
 				return;
 			}
-			useUiStore.getState().requestNewTask(projectId, hostId, { recovery: { draftId, ref, missing: !question } });
+			useUiStore.getState().requestNewTask(projectId, hostId, { recovery });
 		} catch {
 			if (!controller.signal.aborted) setError("Reconnect to the original host and try again.");
 		} finally {
