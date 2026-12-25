@@ -6,9 +6,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// AuthoringLimits exposes the compiler bounds for an unsaved parent.
+func AuthoringLimits() (int, int) { return maxNodes, maxDepth }
+
 // CallContract describes the expanded, pinned program. These hints never
 // grant authority or replace compiling the caller in its actual scope.
 type CallContract struct {
+	Expanded     int      `json:"expanded,omitempty"`
+	Depth        int      `json:"depth,omitempty"`
 	Dependencies []string `json:"dependencies,omitempty"`
 	Signals      []string `json:"signals,omitempty"`
 	Reactive     bool     `json:"reactive,omitempty"`
@@ -22,6 +27,7 @@ type CallContract struct {
 func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract, error) {
 	var contract CallContract
 	preview, err := InspectWithChecks(def, docs, "", func(p Plan) error {
+		contract.Expanded, contract.Depth = p.expanded, p.depth
 		contract.Signals = keys(p.root.emitted)
 		if p.root.outputs["report"] != nil {
 			reviewers, err := p.manualRoster()

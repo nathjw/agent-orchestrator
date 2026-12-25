@@ -114,18 +114,8 @@ func (s *Store) ManageWorkflow(ctx context.Context, id domain.ProjectID, in flow
 			if published {
 				return errLibraryChanged
 			}
-			n, e := q.DeleteWorkflowDraft(ctx, gen.DeleteWorkflowDraftParams{ProjectID: project, Ref: in.Ref, Revision: in.Revision})
-			if e != nil {
+			if e := removeDraft(ctx, q, &f, rows, in.Ref, in.Revision); e != nil {
 				return e
-			}
-			if n != 1 {
-				return errLibraryChanged
-			}
-			f.DraftFloor = max(f.DraftFloor, in.Revision)
-			if !slices.ContainsFunc(rows, func(d gen.WorkflowCatalogueRow) bool {
-				return d.Ref != in.Ref && flow.FamilyID(d.Ref) == family
-			}) {
-				f.Name, f.Description = "", ""
 			}
 		case "archive", "restore":
 			if !published || f.Archived == (in.Action == "archive") {
@@ -162,6 +152,25 @@ func (s *Store) ManageWorkflow(ctx context.Context, id domain.ProjectID, in flow
 		return err
 	})
 	return usage, err
+}
+
+func removeDraft(ctx context.Context, q *gen.Queries, f *gen.WorkflowFamily, rows []gen.WorkflowCatalogueRow, ref string, revision int64) error {
+	project, family := f.ProjectID, f.Family
+	n, e := q.DeleteWorkflowDraft(ctx, gen.DeleteWorkflowDraftParams{ProjectID: project, Ref: ref, Revision: revision})
+	if e != nil {
+		return e
+	}
+	if n != 1 {
+		return errLibraryChanged
+	}
+	f.DraftFloor = max(f.DraftFloor, revision)
+	if !slices.ContainsFunc(rows, func(d gen.WorkflowCatalogueRow) bool {
+		return d.Ref != ref && flow.FamilyID(d.Ref) == family
+	}) {
+		f.Name, f.Description = "", ""
+	}
+
+	return nil
 }
 
 func (s *Store) assessWorkflow(ctx context.Context, facts libraryFacts, family string) flow.Usage {

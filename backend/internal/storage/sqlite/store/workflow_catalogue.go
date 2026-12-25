@@ -16,6 +16,13 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+func (s *Store) RetiredWorkflowFamilies(ctx context.Context, id domain.ProjectID) ([]string, error) {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return nil, ErrWorkflowScope
+	}
+	return s.qr.RetiredWorkflowFamilies(ctx, string(id))
+}
+
 func (s *Store) WorkflowDefinitions(ctx context.Context, id domain.ProjectID) ([]flow.Definition, error) {
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return s.AgentWorkflowDefinitions(ctx, id)
@@ -47,8 +54,15 @@ func (s *Store) EditWorkflow(ctx context.Context, id domain.ProjectID, op, base 
 }
 
 func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, base string, d flow.Definition, review *flow.ReviewerSelection) (flow.Preview, error) {
+	return s.EditWorkflowDocument(ctx, id, op, base, d, review, nil)
+}
+
+func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, op, base string, d flow.Definition, review *flow.ReviewerSelection, move *flow.DraftOrigin) (flow.Preview, error) {
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return flow.Preview{}, ErrWorkflowScope
+	}
+	if move != nil && (op != "draft" && op != "publish" || move.Ref == d.Ref || !domain.ValidWorkflowRevision(move.Ref) || strings.HasPrefix(move.Ref, "ao.") || move.Revision < 1 || d.Revision != 0) {
+		return flow.Preview{}, errors.New("choose a saved draft and an unused destination")
 	}
 	if review != nil && len(review.Reviewers) > 9 {
 		return flow.Preview{}, errors.New("at most 8 additional reviewers are supported")
@@ -71,6 +85,9 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		// Importing new YAML proposes a new revision, never an overwrite.
 		doc, parseErr := flow.Import(d.Source)
 		if parseErr == nil && doc.Fields["id"] != d.Ref {
+			if move != nil {
+				return flow.Preview{}, errors.New("review the imported destination before moving this draft")
+			}
 			d.Ref, _ = doc.Fields["id"].(string)
 			d.Revision = 0
 			d.Published = false
@@ -204,12 +221,12 @@ func (s *Store) EditWorkflowFor(ctx context.Context, id domain.ProjectID, op, ba
 		}
 		d.Source = v.Definition.Document
 	}
-	return s.saveWorkflow(ctx, id, d, v, workflowProject)
+	return s.saveWorkflow(ctx, id, d, v, move, workflowProject)
 }
 
 // Both entry points use the same family and revision fences. Check the
 // appropriate principal again inside the transaction before touching any row.
-func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.Definition, v flow.Preview, authorize func(context.Context, *gen.Queries, domain.ProjectID) error) (flow.Preview, error) {
+func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.Definition, v flow.Preview, move *flow.DraftOrigin, authorize func(context.Context, *gen.Queries, domain.ProjectID) error) (flow.Preview, error) {
 	// Compile and parse outside the writer. Published sources are immutable.
 	// At commit only retirement can invalidate a previously valid dependency.
 	calls := v.Calls
@@ -238,6 +255,36 @@ func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.De
 		for _, call := range calls {
 			if slices.Contains(retired, flow.FamilyID(call)) {
 				return fmt.Errorf("%s was permanently deleted", call)
+			}
+		}
+		// Remove the source and advance its token floor in this transaction.
+		// A collision or a stale source rolls back both sides of the move.
+		if move != nil {
+			project := string(id)
+			f, e := q.WorkflowFamily(ctx, gen.WorkflowFamilyParams{ProjectID: project, Family: flow.FamilyID(move.Ref)})
+			if errors.Is(e, sql.ErrNoRows) || f.Deleted {
+				return errLibraryChanged
+			}
+			if e != nil {
+				return e
+			}
+			rows, e := q.WorkflowCatalogue(ctx, project)
+			if e != nil {
+				return e
+			}
+			name, description := f.Name, f.Description
+			if e = removeDraft(ctx, q, &f, rows, move.Ref, move.Revision); e != nil {
+				return e
+			}
+			if f.Family == flow.FamilyID(d.Ref) {
+				f.Name, f.Description = name, description
+			}
+			n, e := q.UpdateWorkflowFamily(ctx, gen.UpdateWorkflowFamilyParams{ProjectID: project, Family: f.Family, Generation: f.Generation, Name: f.Name, Description: f.Description, Archived: f.Archived, DraftFloor: f.DraftFloor})
+			if e != nil {
+				return e
+			}
+			if n != 1 {
+				return errLibraryChanged
 			}
 		}
 		f, err := q.TouchWorkflowFamily(ctx, gen.TouchWorkflowFamilyParams{ProjectID: string(id), Family: flow.FamilyID(d.Ref), Name: strings.TrimSpace(details.Name), Description: details.Description})
@@ -331,7 +378,7 @@ func (s *Store) SaveAgentWorkflowDraft(ctx context.Context, id domain.ProjectID,
 	if doc.Fields["id"] != d.Ref {
 		return flow.Definition{}, errors.New("YAML id must match the draft ref")
 	}
-	v, err := s.saveWorkflow(ctx, id, d, flow.Preview{Definition: d}, AuthorizeWorkflowAgent)
+	v, err := s.saveWorkflow(ctx, id, d, flow.Preview{Definition: d}, nil, AuthorizeWorkflowAgent)
 	return v.Definition, err
 }
 
