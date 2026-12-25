@@ -61,7 +61,11 @@ function TemplateInputs({ draft, change }: { draft: TemplateDraft; change: (next
 export function AgentTemplateEditor({ scope, store, draft: opened, back, published }: Props) {
 	// Query notifications are batched. Keep typing synchronous even when the
 	// next input event arrives before the library observes the previous edit.
-	const [draft, setDraft] = useState(opened);
+	const [buffer, setDraft] = useState(opened);
+	// A save started before navigation can finish in this editor's lifetime.
+	// Only adopt the acknowledgement for this local buffer, never the host list's revision.
+	const draft = opened.saved && opened.ref === buffer.ref && opened.saved.revision > (buffer.saved?.revision ?? 0)
+		? { ...buffer, saved: opened.saved } : buffer;
 	const { ref, doc, saved, source, base } = draft;
 	const [raw, setRaw] = useState(!doc);
 	const [review, setReview] = useState<TemplateResponse>();
@@ -103,7 +107,7 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 	function write(operation: "draft" | "publish" | "discard") {
 		void run(operation === "draft" ? "Saving…" : operation === "publish" ? "Publishing…" : "Discarding…",
 			() => store.write({ operation, target, draft }), saved => {
-				if (operation === "draft" && saved) setDraft({ ...draft, saved });
+				if (operation === "draft" && saved) setDraft(current => ({ ...current, saved }));
 				if (operation === "publish") published(ref, base);
 				if (operation === "discard") back();
 			});

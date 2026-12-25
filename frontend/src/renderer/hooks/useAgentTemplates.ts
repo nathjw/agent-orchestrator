@@ -34,11 +34,12 @@ type Write = { operation: Action; target: Template; draft?: TemplateDraft };
 export function useAgentTemplates(scope: TemplateScope) {
 	const cache = useQueryClient();
 	const { hostId, projectId, connection } = scope;
-	const key = ["agent-templates", hostId, projectId];
+	const mutationKey = ["agent-templates", hostId, projectId];
+	const catalogueKey = ["workflow-catalogue", hostId, projectId];
 	const localKey = ["local-templates", hostId, projectId];
 	const { data: local = [] } = useQuery<TemplateDraft[]>({ queryKey: localKey, queryFn: skipToken, gcTime: Infinity });
 	const query = useQuery({
-		queryKey: [...key, connection, "list"], retry: false, refetchOnMount: "always",
+		queryKey: [...catalogueKey, connection, "template-list"], retry: false, refetchOnMount: "always",
 		queryFn: async () => {
 			const result = await requestTemplate(scope, { operation: "list", includeArchived: true });
 			if (!result.templates) throw new Error("Template list unavailable.");
@@ -57,9 +58,9 @@ export function useAgentTemplates(scope: TemplateScope) {
 	function forget(draft: TemplateDraft) {
 		cache.setQueryData<TemplateDraft[]>(localKey, (all = []) => all.filter(d => d.key !== draft.key));
 	}
-	const busy = useIsMutating({ mutationKey: key }) > 0;
+	const busy = useIsMutating({ mutationKey }) > 0;
 	const write = useMutation({
-		mutationKey: key, retry: false, networkMode: "always",
+		mutationKey, retry: false, networkMode: "always",
 		mutationFn: async ({ operation, target, draft }: Write) => {
 			const { ref, revision, generation } = target;
 			const { template } = await requestTemplate(scope, { operation, ref, revision, generation, source: draft?.source });
@@ -68,18 +69,18 @@ export function useAgentTemplates(scope: TemplateScope) {
 					template.revision <= revision)) ||
 				(!draft && template.archived !== (operation === "archive"))))
 				throw new Error("Unexpected template response. Check the host before continuing.");
-			// Never overwrite a newer local buffer, including one reopened on another connection.
-			if (draft && cache.getQueryData<TemplateDraft[]>(localKey)?.some(d => d.key === draft.key &&
-				d.ref === ref && d.source === draft.source && d.saved?.revision === draft.saved?.revision &&
-				JSON.stringify(d.rows) === JSON.stringify(draft.rows))) {
-				if (operation === "draft") remember({ ...draft, saved: template });
-				else if (operation === "discard" || operation === "publish") forget(draft);
+			// A save advances the buffer's base even if its contents have changed.
+			// Publication and discard can retire only the exact submitted snapshot.
+			const current = draft && cache.getQueryData<TemplateDraft[]>(localKey)?.find(d =>
+				d.key === draft.key && d.ref === ref && d.saved?.revision === draft.saved?.revision);
+			if (current && draft) {
+				if (operation === "draft") remember({ ...current, saved: template });
+				else if ((operation === "discard" || operation === "publish") && current.source === draft.source &&
+					JSON.stringify(current.rows) === JSON.stringify(draft.rows)) forget(current);
 			}
 			return template;
 		},
-		onSettled: async () => {
-			await Promise.all([key, ["workflow-catalogue", hostId, projectId]].map(queryKey => cache.invalidateQueries({ queryKey })));
-		},
+		onSettled: () => cache.invalidateQueries({ queryKey: catalogueKey }),
 	});
 	// Keep the originating editor mounted through catalogue refresh so it can
 	// offer the link prompt even after the submitted buffer has been retired.

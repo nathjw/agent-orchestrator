@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { WorkflowLibrary } from "../../thin-client/renderer/WorkflowLibrary";
 import { fixtureDefinition, fixtureTemplates } from "../lib/workflow-fixtures.test-support";
 import type { Definition } from "../lib/workflow-definitions";
-import type { Template, TemplateDraft, TemplateRequest, TemplateResponse } from "../lib/agent-templates";
+import { updateTemplate, type Template, type TemplateDraft, type TemplateRequest, type TemplateResponse } from "../lib/agent-templates";
 import type { Fields } from "../lib/workflow-session";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn() }));
@@ -152,8 +152,9 @@ it("leaves the graph untouched after a failed template publication", async () =>
 	expect(screen.getByText("Security reviewer · v1")).toBeVisible();
 });
 
-it.each(["generation", "revision"] as const)("rechecks the resumed draft before discard after a change of %s", async changed => {
-	const { user, requests, client, templates } = await setup();
+async function openArchivedDraft() {
+	const context = await setup();
+	const { user } = context;
 	await user.click(button(/Security reviewer · v1/));
 	await user.click(await screen.findByRole("button", { name: "Duplicate to project" }));
 	await user.click(button("Review & publish"));
@@ -169,11 +170,36 @@ it.each(["generation", "revision"] as const)("rechecks the resumed draft before 
 	await user.click(button("Back to templates"));
 	await user.click(button(/Drafts/));
 	await user.click(button(/Saved draft · Resume/));
+	return context;
+}
+
+it("refreshes an archived family restored elsewhere while the draft stays open", async () => {
+	const { user, client, templates, requests } = await openArchivedDraft();
+	set("Instructions", "Keep this local edit");
+	await user.click(button("Review & publish"));
+	expect(await screen.findByRole("button", { name: "Publish v2" })).toBeDisabled();
+	for (const [i, t] of templates.entries()) {
+		if (t.archived) templates[i] = { ...t, archived: false, generation: t.generation + 1 };
+	}
+	// The same project prefix as the workflowsChanged event.
+	await act(() => client.invalidateQueries({ queryKey: ["workflow-catalogue", "host", "two"] }));
+	expect(button("Publish v2")).toBeDisabled();
+	await act(() => client.invalidateQueries({ queryKey: ["workflow-catalogue", "host", "one"] }));
+	await waitFor(() => expect(button("Publish v2")).toBeEnabled());
+	await user.click(button("Publish v2"));
+	await screen.findByText(/Published v2/);
+	const published = requests.filter(r => r.operation === "publish").at(-1)!;
+	expect(published).toMatchObject({ ref: "team.security-reviewer@2", revision: 1, generation: 5 });
+	expect(load(published.source!)).toMatchObject({ instructions: "Keep this local edit" });
+});
+
+it.each(["generation", "revision"] as const)("rechecks the resumed draft before discard after a change of %s", async changed => {
+	const { user, requests, client, templates } = await openArchivedDraft();
 	await user.click(button("Discard draft"));
 	expect(button("Confirm discard")).toBeEnabled();
 	const index = templates.findIndex(t => !t.published);
 	templates[index] = { ...templates[index], generation: 5, revision: changed === "revision" ? 2 : 1 };
-	await act(() => client.invalidateQueries({ queryKey: ["agent-templates"] }));
+	await act(() => client.invalidateQueries({ queryKey: ["workflow-catalogue", "host", "one"] }));
 	await waitFor(() => expect(screen.queryByText("Confirm discard")).toBeNull());
 	await user.click(button("Discard draft"));
 	if (changed === "revision") {
@@ -190,15 +216,45 @@ it.each(["generation", "revision"] as const)("rechecks the resumed draft before 
 	]);
 });
 
+function delayNextWrite() {
+	const gate = Promise.withResolvers<void>();
+	const respond = api.POST.getMockImplementation()!;
+	api.POST.mockImplementationOnce(async (...args) => { await gate.promise; return respond(...args); });
+	return gate;
+}
+
+it.each([false, true])("uses the revision acknowledged after reopening a pending save, newer edits present = %s", async newer => {
+	const { user, requests, client } = await setup();
+	await user.click(button("New template"));
+	set("Instructions", "First draft");
+	const gate = delayNextWrite();
+	await user.click(button("Save draft"));
+	await user.click(button("Workflows"));
+	if (newer) client.setQueryData<TemplateDraft[]>(["local-templates", "host", "one"], drafts =>
+		drafts?.map(d => updateTemplate(d, { instructions: "Next draft" })));
+	await user.click(button("Agent templates"));
+	expect(await screen.findByLabelText("Instructions")).toHaveValue(newer ? "Next draft" : "First draft");
+	expect(button("Save draft")).toBeDisabled();
+	gate.resolve();
+	await waitFor(() => expect(client.isMutating()).toBe(0));
+	await screen.findByText(newer ? /Local changes/ : /Draft saved/, { selector: "[role=status]" });
+	expect(screen.queryByText(/Concurrent changes/)).toBeNull();
+	if (!newer) set("Instructions", "Next draft");
+	expect(button("Save draft")).toBeEnabled();
+	await user.click(button("Save draft"));
+	await screen.findByText(/Draft saved/);
+	const saves = requests.filter(r => r.operation === "draft");
+	expect(saves.map(r => r.revision)).toEqual([0, 1]);
+	expect(load(saves[1].source!)).toMatchObject({ instructions: "Next draft" });
+});
+
 it.each([false, true])("reconciles publication after leaving the editor, newer edits present = %s", async newer => {
 	const { user, client } = await setup();
 	await user.click(button(/Security reviewer · v1/));
 	await user.click(await screen.findByRole("button", { name: "Duplicate to project" }));
 	await user.click(button("Review & publish"));
 	await screen.findByRole("button", { name: "Publish v1" });
-	const gate = Promise.withResolvers<void>();
-	const respond = api.POST.getMockImplementation()!;
-	api.POST.mockImplementationOnce(async (...args) => { await gate.promise; return respond(...args); });
+	const gate = delayNextWrite();
 	await user.click(button("Publish v1"));
 	await user.click(button("Workflows"));
 	const localKey = ["local-templates", "host", "one"];
