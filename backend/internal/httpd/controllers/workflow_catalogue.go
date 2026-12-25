@@ -316,3 +316,18 @@ func (c *SessionsController) workflowTemplates(w http.ResponseWriter, r *http.Re
 	result, err := c.Workflows.Store.AgentTemplates(ctx, queueProject(r), in)
 	c.workflowControl(w, r, result, err)
 }
+
+func (c *SessionsController) workflowActivity(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if c.Workflows == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" || r.Header.Get(caller.Header) != "" {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Workflow activity requires an operator connection", nil)
+		return
+	}
+	var in store.WorkflowActivityRequest
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid workflow activity request", nil)
+		return
+	}
+	page, err := c.Workflows.WorkflowActivity(ctx, queueProject(r), in)
+	c.workflowControl(w, r, page, err)
+}

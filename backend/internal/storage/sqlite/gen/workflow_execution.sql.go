@@ -2403,6 +2403,145 @@ func (q *Queries) WorkflowQueueBlocked(ctx context.Context, arg WorkflowQueueBlo
 	return exists, err
 }
 
+const workflowRunPage = `-- name: WorkflowRunPage :many
+SELECT CAST(r.rowid AS INTEGER) AS cursor_id, r.id, r.root, r.snapshot, r.active, r.blocked,
+ s.display_name, o.run_id AS current_id,
+ CAST(COALESCE((SELECT recorded FROM workflow_history h WHERE h.run_id=r.id ORDER BY revision LIMIT 1),0) AS INTEGER) AS started
+FROM workflow_runs r
+JOIN sessions s ON s.id=r.root
+JOIN workflow_owners o ON o.root=r.root
+JOIN workflow_snapshots g ON g.digest=r.snapshot
+WHERE s.project_id=?1 AND r.executor='engine'
+ AND (?2=0 OR r.rowid<?2)
+ AND instr(g.graph,?3)>0
+ORDER BY r.rowid DESC LIMIT 21
+`
+
+type WorkflowRunPageParams struct {
+	ProjectID *domain.ProjectID
+	BeforeID  interface{}
+	SourceKey string
+}
+
+type WorkflowRunPageRow struct {
+	CursorID    int64
+	ID          string
+	Root        string
+	Snapshot    string
+	Active      bool
+	Blocked     bool
+	DisplayName string
+	CurrentID   string
+	Started     int64
+}
+
+// Order by insertion, including runs without a first journal timestamp.
+func (q *Queries) WorkflowRunPage(ctx context.Context, arg WorkflowRunPageParams) ([]WorkflowRunPageRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowRunPage, arg.ProjectID, arg.BeforeID, arg.SourceKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowRunPageRow{}
+	for rows.Next() {
+		var i WorkflowRunPageRow
+		if err := rows.Scan(
+			&i.CursorID,
+			&i.ID,
+			&i.Root,
+			&i.Snapshot,
+			&i.Active,
+			&i.Blocked,
+			&i.DisplayName,
+			&i.CurrentID,
+			&i.Started,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowSavedPage = `-- name: WorkflowSavedPage :many
+SELECT CAST(u.kind AS TEXT) AS kind,u.id,CAST(COALESCE(u.ref,'') AS TEXT) AS ref,
+ CAST(COALESCE(u.snapshot,'') AS TEXT) AS snapshot,
+ CAST(COALESCE(i.title,s.display_name,'') AS TEXT) AS title,
+ CAST(CASE WHEN i.draft THEN 'Draft' ELSE COALESCE(i.state,'') END AS TEXT) AS status,
+ CAST(COALESCE(o.run_id,'') AS TEXT) AS run_id
+FROM workflow_selections u
+LEFT JOIN work_queue_items i ON u.kind='Queue item' AND i.id=u.id AND i.project_id=u.project_id
+LEFT JOIN sessions s ON u.kind='Task' AND s.id=u.id AND s.project_id=u.project_id
+LEFT JOIN workflow_owners o ON o.root=s.id
+LEFT JOIN workflow_snapshots g ON g.digest=u.snapshot
+WHERE u.project_id=?1 AND u.kind IN ('Queue item','Task','Project defaults')
+ AND (u.kind,u.id)>(?2,?3)
+ AND (u.ref=?4 OR instr(g.graph,?5)>0
+      OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
+ORDER BY u.kind,u.id LIMIT 21
+`
+
+type WorkflowSavedPageParams struct {
+	ProjectID string
+	AfterKind string
+	AfterID   string
+	Ref       interface{}
+	SourceKey string
+}
+
+type WorkflowSavedPageRow struct {
+	Kind     string
+	ID       string
+	Ref      string
+	Snapshot string
+	Title    string
+	Status   string
+	RunID    string
+}
+
+func (q *Queries) WorkflowSavedPage(ctx context.Context, arg WorkflowSavedPageParams) ([]WorkflowSavedPageRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowSavedPage,
+		arg.ProjectID,
+		arg.AfterKind,
+		arg.AfterID,
+		arg.Ref,
+		arg.SourceKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowSavedPageRow{}
+	for rows.Next() {
+		var i WorkflowSavedPageRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.Ref,
+			&i.Snapshot,
+			&i.Title,
+			&i.Status,
+			&i.RunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowSelections = `-- name: WorkflowSelections :many
 SELECT CAST(kind AS TEXT) AS kind, id, CAST(COALESCE(ref,'') AS TEXT) AS ref,
  CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid,

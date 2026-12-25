@@ -1,5 +1,5 @@
 import { skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Ellipsis, Folder, Lock, Plus, Search, Workflow } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import { Pressable } from "../../renderer/components/ui/pressable";
@@ -14,6 +14,7 @@ import { dirty } from "../../renderer/lib/workflow-session";
 import { WorkflowThumbnail } from "../../renderer/components/WorkflowThumbnail";
 import type { WorkflowWrite } from "../../renderer/hooks/useWorkflowEditor";
 import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
+import { BackNavigationScope } from "./BackNavigation";
 import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
 import {
@@ -23,7 +24,19 @@ import {
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../renderer/types/workspace";
 import type { DaemonHost } from "./daemon-updates";
 
+import { WorkflowDetail } from "../../renderer/components/WorkflowDetail";
+import type { DetailActions } from "../../renderer/components/WorkflowConnections";
+import type { ActivityItem } from "../../renderer/components/WorkflowActivity";
+
+const NewChatPage = lazy(() => import("../../renderer/components/NewChatPage").then(m => ({ default: m.NewChatPage })));
+const WorkflowRun = lazy(() => import("../../renderer/components/WorkflowRun").then(m => ({ default: m.WorkflowRun })));
+const WorkQueue = lazy(() => import("./WorkQueue").then(m => ({ default: m.WorkQueue })));
+
+const pagePriority = 81;
+type Destination = { kind: "workflow"; ref: string; connections?: boolean } | { kind: "template"; ref: string } |
+	{ kind: "activity"; item: ActivityItem } | { kind: "task"; definition: Definition };
 type Props = {
+	onOpenSession?: (projectId: string, sessionId: string, hostId: string) => void;
 	hostId: string;
 	host?: DaemonHost;
 	workspaces: WorkspaceSummary[];
@@ -34,7 +47,7 @@ type Props = {
 	onClose: () => void;
 };
 
-export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, loaded, failed, onRetry, onClose }: Props) {
+export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, loaded, failed, onRetry, onClose, onOpenSession }: Props) {
 	const cache = useQueryClient();
 	const recentKey = ["workflow-project", hostId];
 	const [chosen, setChosen] = useState(() => cache.getQueryData<string>(recentKey));
@@ -54,11 +67,25 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const [templates, setTemplates] = useState(false);
 	const [intent, setIntent] = useState<TemplateIntent>();
 	const [templateBack, setTemplateBack] = useState<(() => void) | null>(null);
-	const inTemplates = (templates && !editor) || !!intent;
+	const [stack, setStack] = useState<{ page: Destination; trigger: HTMLElement }[]>([]);
+	const page = stack.at(-1)?.page;
+	const inTemplates = (templates && !editor && !page) || !!intent;
+	function push(page: Destination) {
+		const trigger = document.activeElement as HTMLElement;
+		setStack(previous => [...previous, { page, trigger }]);
+		back.current?.focus({ preventScroll: true });
+	}
+	function pop() {
+		const trigger = stack.at(-1)?.trigger;
+		setStack(previous => previous.slice(0, -1));
+		requestAnimationFrame(() => (trigger?.isConnected ? trigger : back.current)?.focus({ preventScroll: true }));
+	}
+	useBackNavigation(!!page && !editor, pop, pagePriority);
 	const scopeKey = JSON.stringify([hostId, project?.id, host?.revision]);
 	const previousScope = useRef(scopeKey);
 	if (previousScope.current !== scopeKey || (intent && !editor)) {
 		previousScope.current = scopeKey;
+		if (page) setStack([]);
 		if (intent) setIntent(undefined);
 		if (editor) setOpened(undefined);
 	}
@@ -68,9 +95,11 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const stepOrigin = useRef<HTMLElement>(null);
 	const navigation = useBackNavigationAction();
 	const closeEditor = () => setOpened(undefined);
-	useBackNavigation(!!editor, closeEditor, 81);
+	useBackNavigation(!!editor, closeEditor, pagePriority);
 	const [manageBack, setManageBack] = useState<(() => void) | null>(null);
 	useLayoutEffect(() => {
+		if (editor && "past" in editor && editor.selection !== "$") return;
+		if (page && !editor && !origin.current?.isConnected) { back.current?.focus(); return; }
 		if (origin.current) {
 			const target = !editor && origin.current.isConnected && !origin.current.matches(":disabled") ? origin.current : back.current;
 			target?.focus({ preventScroll: true });
@@ -95,6 +124,8 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const leave = () => {
 		if (inTemplates) return templateBack ? templateBack() : setTemplates(false);
 		if (editor) return closeEditor();
+		if (page?.kind === "activity" && navigation.dismiss?.()) return;
+		if (page) return pop();
 		if (manageBack) return manageBack();
 		onClose();
 		requestAnimationFrame(() => {
@@ -102,13 +133,28 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		});
 	};
 
-	const backLabel = editor ? (templates ? "Back to agent templates" : "Back to workflows") :
-		manageBack && !inTemplates ? "Back" : "Back to workspace";
+	const revealSession = project && onOpenSession ? (id: string) => onOpenSession(project.id, id, hostId) : undefined;
+	const actions: DetailActions = {
+		open: (d, connections) => d.published ? push({ kind: "workflow", ref: d.ref, connections }) : actions.edit({ definition: d }),
+		template: ref => push({ kind: "template", ref }),
+		activity: item => push({ kind: "activity", item }),
+		start: revealSession ? definition => push({ kind: "task", definition }) : undefined,
+		edit: (doc, trigger) => {
+			if (!project) return;
+			origin.current = trigger ?? document.activeElement as HTMLElement;
+			if (doc.localId) rememberDraft(cache, draftKey(hostId, project.id), doc);
+			setOpened({ project: project.id, doc });
+		},
+	};
+	const parentLabel = templates ? "Back to agent templates" : "Back to workflows";
+	const backLabel = page && (editor || page.kind !== "workflow") ? "Back to workflow"
+		: page && stack.length > 1 ? "Back" : page || editor ? parentLabel
+		: manageBack && !inTemplates ? "Back" : "Back to workspace";
 	const templateScope = query.data && project && { hostId, projectId: project.id, connection: host?.revision, catalogue: query.data };
 	const breadcrumb = (
 		<div className={`flex min-w-0 items-center gap-1 ${editor ? "" : "@max-2xl:w-full"}`}>
 			<Button ref={back} variant="quiet" size="sm" aria-label={backLabel} onClick={inTemplates ? onClose : leave}>
-				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">{templates ? "Agent templates" : "Workflows"}</span> : backLabel}
+				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">{page ? "Workflow" : templates ? "Agent templates" : "Workflows"}</span> : backLabel}
 			</Button>
 			{loaded && project && (
 				<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
@@ -135,11 +181,11 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 				event.stopPropagation();
 				if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement ||
 					(event.target instanceof HTMLInputElement && (editor || event.target.value))) return;
-				if (inTemplates || !editor || !navigation.dismiss?.()) leave();
+				if (inTemplates || (!editor && !page) || !navigation.dismiss?.()) leave();
 			}}>
 			{!editor && <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
 				{breadcrumb}
-				{available && <nav aria-label="Workflow library" className="flex gap-1 rounded-lg bg-muted p-0.5 @2xl:ml-auto">
+				{available && !page && <nav aria-label="Workflow library" className="flex gap-1 rounded-lg bg-muted p-0.5 @2xl:ml-auto">
 					{["Workflows", "Agent templates"].map((name, i) => <Button size="sm" key={name} variant={templates === !!i ? "outline" : "quiet"}
 						aria-pressed={templates === !!i} onClick={() => setTemplates(!!i)}>{name}</Button>)}
 				</nav>}
@@ -151,23 +197,42 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 				</div>
 			) : query.data && project && (
 				<>
-					<div hidden={!!editor || templates} className="min-h-0 overflow-auto">
+					<div hidden={!!editor || templates || !!page} className="min-h-0 overflow-auto">
 						<Gallery key={JSON.stringify([hostId,project.id,host?.revision])} register={setManageBack} connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data}
-							open={(doc, trigger) => {
+							detail={d => actions.open(d)} open={(doc, trigger) => {
 								origin.current = trigger;
 								setOpened({ project: project.id, doc });
 							}} />
 					</div>
 					{templates && templateScope && <div hidden={!inTemplates || !!intent} className="min-h-0 flex-1">
 						<div className="flex h-full flex-col">
-							<AgentTemplateLibrary key={scopeKey} scope={templateScope} active={!editor} register={setTemplateBack}
-								open={definition => {
-									origin.current = document.activeElement as HTMLElement;
-									setOpened({ project: project.id, doc: { definition } });
-								}}
+							<AgentTemplateLibrary key={scopeKey} scope={templateScope} active={!editor && !page} register={setTemplateBack}
+								open={d => actions.open(d, true)}
 								close={() => setTemplates(false)} />
 						</div>
 					</div>}
+					{templateScope && stack.map(({ page: destination }, i) => {
+						const active = !editor && i === stack.length - 1;
+						return <div key={i} hidden={!active} className="min-h-0 flex-1">
+							<div className="flex h-full min-w-0 flex-col">
+								{destination.kind === "workflow" && <WorkflowDetail scope={templateScope} actions={actions} active={active}
+									initial={destination.ref} connections={destination.connections} />}
+								{destination.kind === "template" && <AgentTemplateLibrary scope={templateScope} active={active} close={pop}
+									intent={{ ref: destination.ref }} open={d => actions.open(d, true)} />}
+								<Suspense fallback={<p role="status">Loading…</p>}>
+									{destination.kind === "activity" && <BackNavigationScope priority={pagePriority + 1}>
+										{destination.item.kind === "Queue item"
+										? <WorkQueue embedded hostId={hostId} projectId={project.id} initialItemId={destination.item.id} onOpenSession={revealSession} />
+										: <div className="min-h-0 flex-1 overflow-auto"><WorkflowRun id={destination.item.id} runId={destination.item.run}
+											title={destination.item.title} hostId={hostId} onOpenSession={revealSession} /></div>}
+									</BackNavigationScope>}
+									{destination.kind === "task" && revealSession && <NewChatPage hostId={hostId} projectId={project.id}
+										workflow={{ ref: destination.definition.ref, type: destination.definition.taskType === "planning" ? "planning" : "implementation",
+											onCreated: revealSession }} />}
+								</Suspense>
+							</div>
+						</div>;
+					})}
 					{intent && templateScope && <AgentTemplateLibrary key={scopeKey + "step"} scope={templateScope}
 						active register={setTemplateBack} intent={intent} close={() => {
 							setIntent(undefined);
@@ -215,6 +280,7 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 		if (!!definition.family?.archived !== (filter === "Archived")) continue;
 		// An upgrade may change task eligibility. Search and classify each
 		// immutable revision before grouping the matching versions.
+		if ((filter === "Tasks" || filter === "Reusable") && catalogue.calls && !catalogue.calls[definition.ref]) continue;
 		if (filter === "Tasks" && !definition.taskType) continue;
 		if (filter === "Reusable" && definition.taskType) continue;
 		if (!matches(definition, definition.ref.startsWith("ao.") ? "Built-in" : "Published")) continue;
@@ -237,7 +303,8 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 	});
 }
 
-function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
+function Gallery({ hostId, projectId, connection, catalogue, open, detail, register }: {
+	detail: (d: Definition) => void;
 	connection?: number;
 	register: (handler: (() => () => void) | null) => void;
 	hostId: string;
@@ -330,11 +397,12 @@ function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
 							const selected = managed && managed.doc.localId === doc.localId && managed.kind === kind && managed.doc.definition.ref === d.ref;
 							const draft = !doc.example && !d.published;
 							const saving = draft && pending.some((item) => doc.localId ? item.localId === doc.localId : item.definition.ref === d.ref);
-							const usage = saving ? "Saving…" : draft ? "Resume draft" : doc.example ? "View template" : !d.taskType ? "Callable only" :
+							const usage = saving ? "Saving…" : draft ? "Resume draft" : doc.example ? "View template" :
+								catalogue.calls && !catalogue.calls[d.ref] ? "Readiness unavailable" : !d.taskType ? "Callable only" :
 								d.taskType === "planning" ? "Planning task" : d.taskType === "implementation" ? "Implementation task" : d.taskType;
 							return (
 								<article key={doc.localId ?? kind + d.ref} data-selected={!!selected} className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-sm hover:border-muted-foreground data-[selected=true]:border-primary">
-									<Pressable disabled={saving} className="block w-full rounded-xl disabled:cursor-wait" onClick={(event) => { setManaged(undefined); open(doc, event.currentTarget); }}>
+									<Pressable disabled={saving} className="block w-full rounded-xl disabled:cursor-wait" onClick={(event) => { setManaged(undefined); if (d.published) detail(d); else open(doc, event.currentTarget); }}>
 										<WorkflowThumbnail definition={d} />
 										<span className="flex items-start justify-between gap-2 px-4 pt-1.5">
 											<span className="min-w-0 line-clamp-2 text-base font-semibold [overflow-wrap:anywhere]" title={name}>{name}</span>
@@ -355,10 +423,12 @@ function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
 												<summary className="cursor-pointer">Older revisions ({older.length})</summary>
 												{older.map((item) => (
 													<Pressable key={item.ref} className="block py-1 underline [overflow-wrap:anywhere]"
-														onClick={(event) => { setManaged(undefined); open({ definition: item }, event.currentTarget); }}>{item.ref}</Pressable>
+														onClick={() => { setManaged(undefined); detail(item); }}>{item.ref}</Pressable>
 												))}
 											</details>
 										)}
+										{d.published && <Button size="sm" variant="quiet" aria-label={"Open editor · " + d.ref}
+											onClick={e => { setManaged(undefined); open(doc, e.currentTarget); }}>{kind === "Published" ? "Edit" : "View map"}</Button>}
 										{(catalogue.management || kind === "Unsaved") && <Button data-manage variant="quiet" size="sm" className="ml-auto"
 											aria-label={kind === "Unsaved" ? `Manage local changes · ${d.ref.replace("@", " version ")} · card ${index + 1}` : `Manage ${kind} ${d.ref}`} aria-expanded={!!selected} disabled={saving}
 											onClick={e => {

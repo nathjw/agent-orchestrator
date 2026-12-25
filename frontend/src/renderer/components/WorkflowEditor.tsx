@@ -25,7 +25,8 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 		return g && doc ? wireIssues(g, props.catalogue, doc, failure) : undefined;
 	}, [doc, props.catalogue, failure]);
 	const failedStep = graph && messageNode(graph, failure, props.catalogue);
-	const [jump, setJump] = useState<{ path: string }>();
+	const [jump, setJump] = useState<{ path: string } | undefined>(() =>
+		!session.saved && session.selection !== "$" ? { path: session.selection } : undefined);
 	function locate(path: string) {
 		setHidden(preview);
 		editor.mode(false);

@@ -20,7 +20,26 @@ type Location struct {
 	Round      int      `json:"round,omitempty"`
 }
 
-func (p Plan) Location(path string) (loc Location) {
+func (p Plan) Location(path string) Location {
+	return p.locate(path, nil)
+}
+
+// Invocation identifies one dynamic call including its enclosing rounds,
+// handlers and parent calls. Path is for deduplication, never display.
+type Invocation struct {
+	Ref, Path, Label string
+}
+
+func (p Plan) Invocations(path string) []Invocation {
+	var calls []Invocation
+	loc := p.locate(path, func(call Invocation) { calls = append(calls, call) })
+	if loc.Node == "" {
+		return nil
+	}
+	return calls
+}
+
+func (p Plan) locate(path string, visit func(Invocation)) (loc Location) {
 	if p.root == nil || !strings.HasPrefix(path, "$/") {
 		return
 	}
@@ -86,6 +105,9 @@ func (p Plan) Location(path string) (loc Location) {
 				return Location{}
 			}
 			loc.Calls = append(loc.Calls, n.id+" · "+n.name)
+			if visit != nil {
+				visit(Invocation{Ref: n.name, Path: strings.TrimSuffix(path, "/"+strings.Join(parts[1:], "/")), Label: strings.Join(loc.Calls, " → ")})
+			}
 			fn = n.child
 			steps = fn.steps
 		case "if":

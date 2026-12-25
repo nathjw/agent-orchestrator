@@ -7,6 +7,7 @@ package specgen
 
 import (
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"net/http"
 	"reflect"
 	"strings"
@@ -3858,6 +3859,7 @@ func sessionOperations() []operation {
 		},
 		{method: http.MethodGet, path: "/api/v1/projects/{projectId}/workflows", id: "getWorkflowCatalogue", tag: "sessions", summary: "List project workflows, exact call contracts and expansion limits", pathParams: []any{controllers.WorkQueueProjectIDParam{}, controllers.WorkflowCatalogueQuery{}}, resps: []respUnit{{http.StatusOK, controllers.WorkflowCatalogue{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/projects/{projectId}/workflows/manage", id: "manageWorkflow", tag: "sessions", summary: "Inspect uses or manage a project workflow at its expected revision", pathParams: []any{controllers.WorkQueueProjectIDParam{}}, reqBody: flow.LibraryRequest{}, resps: []respUnit{{http.StatusOK, flow.Usage{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/projects/{projectId}/workflows/activity", id: "workflowActivity", tag: "sessions", summary: "Read project workflow selections or recorded runs", pathParams: []any{controllers.WorkQueueProjectIDParam{}}, reqBody: store.WorkflowActivityRequest{}, resps: []respUnit{{http.StatusOK, store.WorkflowActivityPage{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/projects/{projectId}/workflows/templates", id: "workflowTemplates", tag: "sessions", summary: "Inspect or manage versioned project agent templates", pathParams: []any{controllers.WorkQueueProjectIDParam{}}, reqBody: flow.TemplateRequest{}, resps: []respUnit{{http.StatusOK, flow.TemplateResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/projects/{projectId}/workflows", id: "editWorkflow", tag: "sessions", summary: "Inspect, save, move or publish a workflow", pathParams: []any{controllers.WorkQueueProjectIDParam{}}, reqBody: controllers.WorkflowEdit{}, resps: []respUnit{{http.StatusOK, flow.Preview{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow/run", id: "getWorkflowRun", tag: "sessions", summary: "Inspect pinned workflow and recorded run evidence or read an earlier page", pathParams: []any{controllers.SessionIDParam{}, controllers.WorkflowRunQuery{}}, resps: []respUnit{{http.StatusOK, workflowsvc.Inspection{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},

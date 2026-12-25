@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,6 +72,24 @@ func (c *Coordinator) now() int64 {
 		return c.Clock().UnixMilli()
 	}
 	return time.Now().UnixMilli()
+}
+
+func (c *Coordinator) WorkflowActivity(ctx context.Context, project domain.ProjectID, in store.WorkflowActivityRequest) (store.WorkflowActivityPage, error) {
+	return c.Store.WorkflowActivity(ctx, project, in, func(run gen.WorkflowRun) ([]string, error) {
+		state, err := checkpoint(run)
+		if err != nil {
+			return nil, err
+		}
+		// Entry always creates a frame, even when an immediate end produces
+		// no child transitions or waits. Only project keys, never inputs.
+		var paths []string
+		for path := range state.Frames {
+			if strings.HasSuffix(path, "/call") {
+				paths = append(paths, path)
+			}
+		}
+		return paths, nil
+	})
 }
 
 func (c *Coordinator) Start(ctx context.Context, l Launch) error {

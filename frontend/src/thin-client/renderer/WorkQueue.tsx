@@ -6,7 +6,7 @@ import { SettingsSection } from "../../renderer/components/settings/SettingsSect
 import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { normalizeWorkItemSettings } from "./work-item-defaults";
 import { TaskCostLimitSummary } from "../../renderer/components/TaskCostLimit";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
@@ -59,7 +59,18 @@ function definedConcurrency(value: string) {
 }
 
 /** All scheduling and process control belongs to the connected daemon. */
-export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; projectId: string; initialItemId?: string}) {
+type OpenSession = (id: string) => void;
+const QueueNavigation = createContext<OpenSession | undefined>(undefined);
+
+function QueueSessionLink({ hostId, projectId, sessionId, children, className, title }: {
+ hostId: string; projectId: string; sessionId: string; children: React.ReactNode; className: string; title?: string;
+}) {
+ const open = useContext(QueueNavigation);
+ return open ? <button type="button" title={title} className={className} onClick={() => open(sessionId)}>{children}</button> :
+  <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId}} search={{}} title={title} className={className}>{children}</Link>;
+}
+
+export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embedded = false}: {embedded?: boolean; hostId: string; projectId: string; initialItemId?: string; onOpenSession?: OpenSession}) {
  const connection = useHostConnection(hostId);
  const client = () => clientForSessionHost(hostId);
  const cache = useQueryClient();
@@ -69,7 +80,12 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
  const [completedSearch,setCompletedSearch] = useState("");
  const completedButton = useRef<HTMLButtonElement>(null);
  const draftKey = workQueueDraftKey(hostId,projectId);
- const draft = useWorkQueueDraftStore(state=>state.drafts[draftKey]);
+ // A linked item opens over the project's queue. Only the full queue
+ // resumes an existing draft. An embedded queue can edit one it starts.
+ const projectDraft = useWorkQueueDraftStore(state=>state.drafts[draftKey]);
+ const [startedHere, setStartedHere] = useState<string>();
+ const draft = !embedded || projectDraft?.requestId === startedHere ? projectDraft : undefined;
+ const otherDraft = !!projectDraft && !draft;
  const {setDraft,updateDraft,setSubmission,clearDraft} = useWorkQueueDraftStore.getState();
  const updateEditorDraft=useCallback((update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>updateDraft(draftKey,update),[draftKey,updateDraft]);
  const busy = actionBusy || Boolean(draft?.submitting);
@@ -138,7 +154,12 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   <PageTopbar lead={queueTitle}/>
   <div className="p-6 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>
  </>;
- const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),title:"",category:"other",prompt:"",parallelisable:false,isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:Boolean(data.defaults.autoMerge)})});
+ const openNewItem = (laneId: string) => {
+  if (useWorkQueueDraftStore.getState().drafts[draftKey]) return;
+  const requestId = crypto.randomUUID();
+  setStartedHere(requestId);
+  setDraft(draftKey,{requestId,title:"",category:"other",prompt:"",parallelisable:false,isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:Boolean(data.defaults.autoMerge)})});
+ };
  const saveLane = (editor: LaneEditorState) => run(async()=>{
   const maxConcurrency=Number(editor.maxConcurrency);
   if(editor.id){
@@ -156,12 +177,12 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   }
   return client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:editor.name,maxConcurrency}});
  },()=>setLaneEditor(null));
- const closeEditor = () => {if(busy)return;if(!editor?.item)clearDraft(draftKey);setEditor(null);setError("");};
+ const closeEditor = () => {if(busy)return;if(!editor?.item && draft)clearDraft(draftKey,draft.requestId);setEditor(null);setError("");};
  const active = data.items.filter(item=>item.state==="in_progress");
  const completed = data.items.filter(item=>item.state==="completed").sort((a,b)=>(b.completedAt??b.updatedAt).localeCompare(a.completedAt??a.updatedAt)||a.id.localeCompare(b.id));
  const completedMatches = completed.filter(item=>[item.title,item.promptPreview,item.leadSessionId,item.raisedByAgent?.name].some(text=>text?.toLowerCase().includes(completedSearch.trim().toLowerCase())));
  const completedVisible = completedOpen&&!editor&&!confirmation;
- return <section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
+ return <QueueNavigation.Provider value={onOpenSession}><section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
   {/* The floating title bar is transparent. Only the active view should paint or receive focus. */}
   <div hidden={Boolean(editor)} className="flex min-h-0 flex-1 flex-col">
   <PageTopbar
@@ -169,9 +190,10 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
    actions={<>
     <Button title="Add lane" aria-label="Lane" variant="quiet" size="sm" disabled={busy||data.lanes.length>=16} onClick={()=>setLaneEditor({name:`Lane ${data.lanes.length+1}`,maxConcurrency:"2"})}><Columns2/><span className="@max-[32rem]:hidden">Lane</span></Button>
     <Button title={data.queue.running?"Stop queue":"Start queue"} aria-label={data.queue.running?"Stop queue":"Start queue"} variant="secondary" size="sm" disabled={busy} onClick={()=>data.queue.running&&active.length?setConfirmation({title:"Stop work queue?",description:"Running leads, task agents and reviewers in this queue will stop. Starting the queue resumes their work. History and worktrees are retained.",action:()=>setRunning(false)}):void run(()=>setRunning(!data.queue.running))}>{data.queue.running?<Pause/>:<Play/>}<span className="@max-[32rem]:hidden">{data.queue.running?"Stop queue":"Start queue"}</span></Button>
-    <Button size="sm" disabled={busy} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button>
+    <Button size="sm" disabled={busy || otherDraft} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button>
    </>}
   />
+  {otherDraft && <p className="mx-6 mt-4 text-xs text-muted-foreground">A draft is open in the project queue. Finish it there before adding another work item.</p>}
   {!editor&&!laneEditor&&!confirmation&&!completedVisible&&(error||data.queue.error)&&<div role="alert" className="mx-6 mt-4 flex items-start justify-between gap-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"><div><p>{error||data.queue.error}</p>{data.queue.error&&<Button variant="quiet" size="sm" disabled={busy} onClick={()=>void run(()=>setRunning(data.queue.running))}><RefreshCw/>Retry queue</Button>}</div>{error&&<button aria-label="Dismiss error" onClick={()=>setError("")}><X className="size-4"/></button>}</div>}
   <div className="flex-1 overflow-auto p-6">
    <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground"><span>{data.items.filter(item=>item.state==="pending"&&!item.draft).length} pending</span><span>{data.items.filter(item=>item.draft).length} draft</span><span>{active.length} in progress</span><span>Lanes run in parallel. Each lane runs up to its max concurrency (default 2); unflagged items wait unless an active item is parallelisable.</span><span className="flex items-center gap-1"><CircleCheck className="size-3.5"/>Planning waits for accepted results; PR Review waits for review completion. Implementation follows PR readiness and merge settings.</span></div>
@@ -184,7 +206,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
        onRetry={()=>void run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/retry",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}}))}
        onRemove={()=>setConfirmation(item.state==="pending"?{title:"Delete work item?",description:"This pending prompt will be removed from the queue.",action:()=>client().DELETE("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id},query:{revision:item.revision}}})}:{title:"Cancel this work item?",description:"Its lead, task agents and reviewer will stop. The next pending item can start once shutdown is confirmed. History is retained.",action:()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}})})}/>)}
        {!live.length&&<p className="px-2 py-6 text-center text-xs text-muted-foreground">No pending work</p>}
-       <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy} onClick={()=>openNewItem(lane.id)}><Plus/>Add work</Button>
+       <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy || otherDraft} onClick={()=>openNewItem(lane.id)}><Plus/>Add work</Button>
       </div>
 
      </section>;
@@ -208,7 +230,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} items={data.items} hasMore={data.hasMore} draft={draft} onDraftChange={updateEditorDraft} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(title,prompt,laneId,settings,clientRequestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files)=>void run(async()=>{
    return editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title:title||undefined,prompt,laneId,parallelisable,settings,draft:isDraft,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title,prompt,laneId,parallelisable,settings,clientRequestId,draft:isDraft}});
   },()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
- </section>;
+ </section></QueueNavigation.Provider>;
 }
 
 function queueAgentSummary(harness: string | undefined, config?: components["schemas"]["AgentConfig"]) {
@@ -247,7 +269,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
   </div>
   {item.error&&<p className="mt-2 break-words text-xs text-destructive">{item.error}</p>}
   {onCancelFollowup&&<Button variant="secondary" size="sm" className="mt-3" disabled={busy} onClick={onCancelFollowup}>Cancel follow-up</Button>}
-  {item.leadSessionId&&<Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:item.leadSessionId}} search={{}} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></Link>}
+  {item.leadSessionId&&<QueueSessionLink hostId={hostId} projectId={projectId} sessionId={item.leadSessionId} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></QueueSessionLink>}
  </article>;
 }
 
@@ -260,7 +282,7 @@ function QueueRelations({dependencies,dependents,showEmpty=false}: {dependencies
 
 function RaisedByAgent({agent,hostId,projectId}: {agent?:Item["raisedByAgent"];hostId:string;projectId:string}) {
  if(!agent)return null;
- return <p className="mt-2 text-xs text-muted-foreground">🤖 Raised by agent · <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:agent.sessionId}} search={{}} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</Link></p>;
+ return <p className="mt-2 text-xs text-muted-foreground">🤖 Raised by agent · <QueueSessionLink hostId={hostId} projectId={projectId} sessionId={agent.sessionId} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</QueueSessionLink></p>;
 }
 
 function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,hostId,projectId,busy,error,onClose,onSave}: {items:Summary[];hasMore:boolean;draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,parallelisable:boolean,category:Category,dependencyIds:string[],taskGroup?:GroupRef,files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {

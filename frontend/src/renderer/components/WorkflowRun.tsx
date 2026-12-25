@@ -26,6 +26,7 @@ type Props = {
 	id: string;
 	title?: string;
 	runId?: string;
+	onOpenSession?: (id: string) => void;
 	archived?: boolean;
 	reason?: string;
 	nextAction?: string;
@@ -327,7 +328,7 @@ export function WorkflowRun(props: Props) {
 		refresh={async () => { await query.refetch({ throwOnError: true }); }} />;
 }
 
-function RunReader({ run: live, hostId, id, title, archived, reason, nextAction, stale, refresh }: Props & {
+function RunReader({ run: live, hostId, id, onOpenSession, title, archived, reason, nextAction, stale, refresh }: Props & {
 	run: Run; stale: boolean; refresh: () => Promise<void>;
 }) {
 	const key = sessionUiKey(id, hostId);
@@ -388,8 +389,14 @@ function RunReader({ run: live, hostId, id, title, archived, reason, nextAction,
 		goBack();
 		selectAgent(undefined);
 		openPRTab(key, url);
+		onOpenSession?.(id);
 	} : undefined;
-	const openAgent = (agent: string) => { goBack(); showArchived(true); selectAgent(agent); };
+	const openAgent = (agent: string) => {
+		goBack();
+		showArchived(true);
+		selectAgent(agent);
+		onOpenSession?.(id);
+	};
 	const assignmentFailed = !stale && run.currentEpoch !== false && run.active !== false && !run.hold && !run.outcome &&
 		!current.actions.length && reason === "Lead assignment failed before dispatch" && (nextAction === "Relaunch the Terminal and send the brief manually" ||
 			nextAction === "Check the tracked request and send the brief manually");

@@ -35,7 +35,8 @@ vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({ useRemoteWorkspaces: 
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
-vi.mock("./Sidebar", () => ({ ThinSidebar: ({ onPanel }: { onPanel: (panel: ThinPanel, host: string) => void }) => <>
+vi.mock("./Sidebar", () => ({ ThinSidebar: ({ onPanel, onSettings }: { onSettings: () => void; onPanel: (panel: ThinPanel, host: string) => void }) => <>
+	<button onClick={onSettings}>Settings</button>
 	<button onClick={() => onPanel("workflows", "host")}>Workflows</button>
 	<button onClick={() => onPanel("archive", "host")}>Archive</button>
 	<button onClick={() => onPanel("hostSettings", "host")}>Host settings</button>
@@ -271,4 +272,77 @@ it.each(["Archive", "Host settings", "Workflows"])("dismisses covering host %s b
 	expect(clear).toHaveBeenCalledTimes(1); expect(purge).toHaveBeenCalledTimes(1);
 	expect(useWorkQueueDraftStore.getState().drafts[draftKey]).toBeUndefined();
 	expect(mocks.delete).not.toHaveBeenCalled();
+});
+
+async function embeddedQueue({ draft = false, loading = false } = {}) {
+	const ref = "team.build@1";
+	const source = JSON.stringify({ id: ref, steps: [{ end: {} }] });
+	const item = { id: "saved", state: "pending", prompt: "Saved prompt", laneId: "lane", settings, revision: 1 };
+	const pending = Promise.withResolvers<void>();
+	const get = mocks.get.getMockImplementation()!;
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path.endsWith("/workflows")) return { data: {
+			examples: [], contracts: [], calls: { [ref]: {} }, templates: [],
+			definitions: [{ ref, source, document: source, published: true, taskType: "implementation", revision: 1 }],
+		} };
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "implementation" }] } };
+		if (path.endsWith("/items/{itemId}")) {
+			if (loading) await pending.promise;
+			return { data: { item } };
+		}
+		return get(path);
+	});
+	mocks.post.mockResolvedValue({ data: { items: [{ kind: "Queue item", id: item.id, title: "Linked item", root: ref }] } });
+	const purge = vi.spyOn(attachmentHooks, "purgeFileAttachments");
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={cache}><TooltipProvider><ThinBackNavigation><ThinShell /></ThinBackNavigation></TooltipProvider></QueryClientProvider>);
+	const user = userEvent.setup();
+	const create = await screen.findByRole("button", { name: "Work item" });
+	if (draft) {
+		await user.click(create);
+		await user.type(screen.getByRole("textbox", { name: "Work item prompt" }), "Unrelated draft");
+		await user.upload(screen.getByLabelText("Work item attachments"), new File(["spec"], "original.txt", { type: "text/plain" }));
+		await screen.findByRole("button", { name: "Remove original.txt" });
+	}
+	const original = useWorkQueueDraftStore.getState().drafts[draftKey];
+	await user.click(screen.getByRole("button", { name: "Workflows" }));
+	const library = within(await screen.findByRole("region", { name: "Workflows" }));
+	await user.click(await library.findByRole("button", { name: /Build.*Published/ }));
+	await user.click(library.getByRole("button", { name: "Connections" }));
+	await user.click(await library.findByRole("button", { name: "Open queue item" }));
+	await library.findByRole("region", { name: "Project work queue" });
+	if (!loading) await library.findByRole("dialog", { name: "Work item" });
+	return { user, library, pending, purge, original };
+}
+
+it("closes Settings before the edited work item in workflow activity", async () => {
+	const { user, library, purge } = await embeddedQueue();
+	const prompt = library.getByRole("textbox", { name: "Work item prompt" });
+	await user.type(prompt, " with edits");
+	await user.upload(library.getByLabelText("Work item attachments"), new File(["changes"], "pending.txt", { type: "text/plain" }));
+	await library.findByRole("button", { name: "Remove pending.txt" });
+	await user.click(screen.getByRole("button", { name: "Settings" }));
+	const settingsDialog = await screen.findByRole("dialog", { name: /Appearance/ });
+	fireEvent.keyDown(window, { key: "BrowserBack" });
+	await waitFor(() => expect(settingsDialog).not.toBeInTheDocument());
+	expect(library.getByRole("textbox", { name: "Work item prompt" })).toHaveValue("Saved prompt with edits");
+	expect(library.getByRole("button", { name: "Remove pending.txt" })).toBeVisible();
+	expect(purge).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("preserves the covered queue draft on Back from a linked item (loading %s)", async loading => {
+	const { user, library, pending, purge, original } = await embeddedQueue({ draft: true, loading });
+	if (!loading) fireEvent.keyDown(window, { key: "BrowserBack" });
+	expect(library.queryByRole("dialog", { name: "New work item" })).toBeNull();
+	expect(library.getByRole("button", { name: "Work item" })).toBeDisabled();
+	expect(library.getByRole("button", { name: "Add work" })).toBeDisabled();
+	await user.click(library.getByRole("button", { name: "Back to workflow" }));
+	await act(async () => pending.resolve());
+	expect(useWorkQueueDraftStore.getState().drafts[draftKey]).toEqual(original);
+	expect(purge).not.toHaveBeenCalledWith(JSON.stringify(["queue", "host", "project", original.requestId]));
+	expect(library.getByRole("button", { name: "Connections" })).toBeVisible();
+	await user.click(library.getByRole("button", { name: "Back to workflows" }));
+	await user.click(library.getByRole("button", { name: "Back to workspace" }));
+	expect(screen.getByRole("textbox", { name: "Work item prompt" })).toHaveValue("Unrelated draft");
+	expect(screen.getByRole("button", { name: "Remove original.txt" })).toBeVisible();
 });

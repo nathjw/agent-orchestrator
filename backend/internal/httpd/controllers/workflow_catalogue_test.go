@@ -638,6 +638,8 @@ func TestWorkflowAgentBoundary(t *testing.T) {
 	const draft = `{"operation":"draft","definition":{"ref":"team.new@1","source":"id: team.new@1"}}`
 	call(ctx, "POST", project, id, draft, 403)
 	call(agent, "POST", project, "other", draft, 403)
+	call(agent, "POST", project+"/activity", id, `{"ref":"ao.implementation@1","runs":true}`, 403)
+	call(ctx, "POST", project+"/activity", id, `{"ref":"ao.implementation@1","runs":true}`, 403)
 	call(agent, "POST", project+"/manage", id, `{"action":"deleteDraft"}`, 403)
 	call(agent, "GET", project+"?includeArchived=true", id, "", 403)
 	call(agent, "POST", "/projects/other/workflows", id, draft, 403)

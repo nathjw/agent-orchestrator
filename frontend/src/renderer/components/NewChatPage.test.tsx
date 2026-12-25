@@ -138,6 +138,26 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+	it("keeps the host composer separate from the exact library selection across Back", () => {
+		const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const renderDraft = () => render(<QueryClientProvider client={cache}>
+			<NewChatPage hostId="box" projectId="proj-1" workflow={{ ref: "team.design@9", type: "planning", onCreated: vi.fn() }} />
+		</QueryClientProvider>);
+		writeChatComposerText("new-chat:box", "Do not replace");
+		const view = renderDraft();
+		expect(h.launchOptions).toHaveBeenCalledWith(expect.objectContaining({
+			hostId: "box", projectId: "proj-1", initialWorkflow: { taskType: "planning", workflowRef: "team.design@9" },
+		}));
+		const scope = h.workspace!.uiSessionId!;
+		expect(scope).not.toBe("new-chat:box");
+		writeChatComposerText(scope, "A different unsent task");
+		view.unmount();
+		renderDraft();
+		expect(readChatSessionDraft(h.workspace!.uiSessionId!).composer.text).toBe("A different unsent task");
+		expect(readChatSessionDraft("new-chat:box").composer.text).toBe("Do not replace");
+		expect(h.launch).not.toHaveBeenCalled();
+	});
+
 	it.each(["current", "lagging", "failed"])("opens a new task with a cached board and a %s sidebar refresh", async (refresh) => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: false } } });
 		const projects = [{ id: "proj-1", name: "Project" }];

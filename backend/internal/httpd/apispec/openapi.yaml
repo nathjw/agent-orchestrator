@@ -6818,6 +6818,49 @@ paths:
       summary: Inspect, save, move or publish a workflow
       tags:
       - sessions
+  /api/v1/projects/{projectId}/workflows/activity:
+    post:
+      operationId: workflowActivity
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreWorkflowActivityRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreWorkflowActivityPage'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Read project workflow selections or recorded runs
+      tags:
+      - sessions
   /api/v1/projects/{projectId}/workflows/manage:
     post:
       operationId: manageWorkflow
@@ -29588,6 +29631,61 @@ components:
       required:
       - sessionId
       - state
+      type: object
+    StoreWorkflowActivityItem:
+      properties:
+        calls:
+          items:
+            type: string
+          type: array
+        historical:
+          type: boolean
+        id:
+          type: string
+        kind:
+          type: string
+        root:
+          type: string
+        run:
+          type: string
+        started:
+          format: int64
+          type: integer
+        status:
+          type: string
+        title:
+          type: string
+      required:
+      - kind
+      - id
+      - root
+      type: object
+    StoreWorkflowActivityPage:
+      properties:
+        incomplete:
+          type: boolean
+        items:
+          items:
+            $ref: '#/components/schemas/StoreWorkflowActivityItem'
+          type: array
+        next:
+          type: string
+      required:
+      - items
+      type: object
+    StoreWorkflowActivityRequest:
+      properties:
+        allVersions:
+          type: boolean
+        cursor:
+          type: string
+        ref:
+          type: string
+        runs:
+          type: boolean
+      required:
+      - ref
+      - runs
       type: object
     SubmitAgentUILoginCodeRequest:
       properties:

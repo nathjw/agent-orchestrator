@@ -7,7 +7,7 @@ import { formatSource, identityOf, projection } from "../lib/workflow-session";
 
 // Paths locate the current selection, but indices shift after an edit.
 // Match only among siblings of the same parent and branch.
-function compareSteps(before: Graph, after: Graph) {
+export function compareSteps(before: Graph, after: Graph, strict = false) {
 	const previous = new Map<FlowNode, FlowNode>();
 	const removed: FlowNode[] = [];
 	const moved = new Set<FlowNode>();
@@ -25,7 +25,10 @@ function compareSteps(before: Graph, after: Graph) {
 			group.push(node);
 			byKey.set(id, group);
 		}
+		const counts = new Map<string, number>();
+		for (const node of current.nodes) counts.set(key(node), (counts.get(key(node)) ?? 0) + 1);
 		for (const node of current.nodes) {
+			if (strict && (counts.get(key(node)) !== 1 || byKey.get(key(node))?.length !== 1)) continue;
 			const match = byKey.get(key(node))?.shift();
 			if (!match) continue;
 			unmatched.delete(match);
@@ -38,7 +41,7 @@ function compareSteps(before: Graph, after: Graph) {
 		// A modified anonymous step has no reliable identity. Leave its
 		// removal ambiguous and show the field comparison instead.
 		const unknown = current.nodes.some(n => !n.value.id && !previous.has(n));
-		for (const node of unmatched) if (node.value.id || !unknown) remove(node);
+		for (const node of unmatched) if (strict || node.value.id || !unknown) remove(node);
 		const retained = old.nodes.filter(n => !unmatched.has(n));
 		current.nodes.filter(n => previous.has(n)).forEach((node, i) => {
 			if (previous.get(node) !== retained[i]) moved.add(node);

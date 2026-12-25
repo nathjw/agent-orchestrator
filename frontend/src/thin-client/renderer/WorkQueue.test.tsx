@@ -1,3 +1,9 @@
+import { useState } from "react";
+import { useUiStore } from "../../renderer/stores/ui-store";
+import { useSelectedAgent } from "../../renderer/lib/task-agent-selection";
+import { sessionUiKey } from "../../renderer/lib/hosts";
+import { resetSessionTabState } from "../../renderer/lib/session-tab-state";
+import { resetPRTabs, usePRTabs } from "../../renderer/lib/pr-tabs";
 import { pickWorkflow } from "../../renderer/components/workflow-picker.test-support";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,13 +13,13 @@ import type { components } from "../../api/schema";
 import { WorkQueue, orderedQueueItems, workQueueKey, workQueuePhase } from "./WorkQueue";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
-import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
+import { BackNavigationContext, useBackNavigation, type BackNavigation } from "../../renderer/lib/back-navigation";
 import { ThinBackNavigation } from "./BackNavigation";
 import { createHashHistory } from "@tanstack/react-router";
 import * as attachmentHooks from "../../renderer/hooks/useFileAttachments";
 
 const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn(),connected:true,history:undefined as unknown as ReturnType<typeof createHashHistory>}));
-vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
+vi.mock("../../renderer/hooks/useHostConnection",()=>({useConnectedHosts:()=>["host"],useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({useAgentReadinessQuery:()=>({data:{agents:[]}})}));
 vi.mock("../../renderer/lib/host-clients",()=>({clientForSessionHost:()=>{if(!mocks.connected)throw new Error("Host is not connected");return {GET:mocks.get,POST:mocks.post,PUT:mocks.put,DELETE:mocks.delete};}}));
 vi.mock("@tanstack/react-router",async(original)=>({...await original<typeof import("@tanstack/react-router")>(),useRouter:()=>({history:mocks.history}),Link:({children,params}:{children:React.ReactNode;params:{sessionId:string}})=><a href={`#task/${params.sessionId}`}>{children}</a>}));
@@ -961,4 +967,110 @@ it("shows the Auto Merge blocker alongside the archived queue pin without replac
 	await waitFor(() => expect(save).toBeEnabled());
 	expect(editor.getByText("Archived")).toBeVisible();
 	expect(picker).toHaveValue(ref);
+});
+
+const prUrl = "https://github.com/org/repo/pull/42";
+async function openActivity(kind: "queue" | "run") {
+ const first = "team.build@1";
+ let selected = first;
+ const definitions = [1, 2].map(version => {
+  const ref = "team.build@" + version;
+  const source = JSON.stringify({ id: ref, steps: [{ end: {} }] });
+  return { ref, source, document: source, revision: 1, published: true, taskType: "implementation" };
+ });
+ mocks.get.mockImplementation(async (path: string) => {
+  if (path.endsWith("/task-types")) return { data: { types: [{ type: "implementation" }] } };
+  if (path.endsWith("/workflows")) return { data: { definitions, templates: [], contracts: [], examples: [], replacement: "{}",
+   calls: Object.fromEntries(definitions.map(d => [d.ref, {}])) } };
+  if (path.endsWith("/workflow/run")) return { data: { run: "run", workflowRef: first, revision: 2,
+   pullRequests: [{ url: prUrl, number: 42, head: "abc", ci: "pending", state: "open" }],
+   steps: [{ path: "$/assessment", name: "architect", attempt: 1, revision: 1, status: "settled", agentSession: "designer", agentTurn: "turn" }] } };
+  if (path.includes("/items/")) return { data: { item: { ...data.items[0], prompt: "Saved brief",
+   settings: { ...settings, taskType: "implementation", workflowRef: selected } } } };
+  return { data };
+ });
+ mocks.post.mockImplementation(async (_path: string, { body }) => ({ data: { items: body.runs ?
+  [{ kind: "Run", id: "lead", run: "run", root: first }] :
+  body.ref === selected ? [{ kind: "Queue item", id: "first", title: "Saved choice", root: selected }] : [] } }));
+ mocks.put.mockImplementation(async (_path: string, { body }) => {
+  selected = body.settings.workflowRef;
+  return { data: { ok: true } };
+ });
+ function Workspace() {
+  useBackNavigation(true, () => { throw new Error("Back reached the covered workspace"); }, 80);
+  const [destination, reveal] = useState(["other", "another", "underlying"]);
+  const [host, project, task] = destination;
+  const key = sessionUiKey(task, host);
+  const [agent] = useSelectedAgent(key);
+  const tab = usePRTabs(key).active;
+  return task === "underlying" ? <WorkflowLibrary hostId="host" host={{ hostId: "host", label: "Host", url: "", status: "connected", revision: 1 }}
+   workspaces={[{ id: "p", hostId: "host", name: "Project", path: "/", sessions: [] }]}
+   loaded failed={false} onRetry={vi.fn()} onClose={vi.fn()} onOpenSession={(p, s, h) => reveal([h, p, s])} /> :
+   <output>{[host, project, task, agent ?? tab ?? "chat"].join(" / ")}</output>;
+ }
+ render(<QueryClientProvider client={new QueryClient()}><ThinBackNavigation><Workspace /></ThinBackNavigation></QueryClientProvider>);
+ const user = userEvent.setup();
+ await user.click(await screen.findByRole("button", { name: /Build.*Published/ }));
+ await user.selectOptions(screen.getByLabelText("Workflow version"), first);
+ await user.click(screen.getByRole("button", { name: kind === "queue" ? "Connections" : "Recent runs" }));
+ await user.click(await screen.findByRole("button", { name: kind === "queue" ? "Open queue item" : "View run" }));
+ if (kind === "queue") await screen.findByRole("dialog", { name: "Work item" });
+ else await screen.findByRole("button", { name: "Open Run" });
+ return user;
+}
+const browserBack = () => fireEvent.keyDown(window, { key: "BrowserBack" });
+
+it("refreshes Used by after saving a different version from the embedded queue", async () => {
+ const user = await openActivity("queue");
+ await pickWorkflow(user, await screen.findByRole("button", { name: "Workflow" }), "team.build@2");
+ await user.click(screen.getByRole("button", { name: "Save changes" }));
+ await screen.findByRole("heading", { name: "Work queue" });
+ expect(mocks.put.mock.calls[0][1].body.settings.workflowRef).toBe("team.build@2");
+ browserBack();
+ await screen.findByText("No saved selections found.");
+ await user.selectOptions(screen.getByLabelText("Workflow version"), "team.build@2");
+ expect(await screen.findByText("Saved choice")).toBeVisible();
+});
+
+it("dismisses embedded queue controls before leaving the page and reveals the selected task", async () => {
+ const user = await openActivity("queue");
+ browserBack();
+ await user.click(screen.getByRole("button", { name: /Work item options: Implement first/ }));
+ await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+ expect(screen.getByRole("alertdialog")).toBeVisible();
+ browserBack();
+ expect(screen.queryByRole("alertdialog")).toBeNull();
+ expect(mocks.delete).not.toHaveBeenCalled();
+ await user.click(screen.getByRole("button", { name: "Completed items, 1" }));
+ await user.click(await screen.findByText("Open task"));
+ expect(screen.getByText("host / p / lead-done / chat")).toBeVisible();
+});
+
+it("collapses the embedded Run before leaving Recent runs", async () => {
+ const user = await openActivity("run");
+ await user.click(screen.getByRole("button", { name: "Open Run" }));
+ expect(screen.getByRole("button", { name: "Back to task" })).toBeVisible();
+ browserBack();
+ expect(screen.getByRole("button", { name: "Open Run" })).toBeVisible();
+ browserBack();
+ expect(screen.getByRole("button", { name: "View run" })).toBeVisible();
+});
+
+it.each(["agent", "PR"])("reveals the owning session and its %s tab from the embedded Run", async target => {
+ const { developerMode, prView } = useUiStore.getState();
+ useUiStore.setState({ developerMode: true, prView: true });
+ try {
+  const user = await openActivity("run");
+  await user.click(screen.getByRole("button", { name: "Open Run" }));
+  if (target === "agent") {
+   await user.click(screen.getByRole("button", { name: /Architect.*Attempt 1/ }));
+   await user.click(screen.getByRole("button", { name: "Open agent conversation" }));
+  } else await user.click(screen.getByRole("button", { name: "#42" }));
+  expect(screen.getByText("host / p / lead / " + (target === "agent" ? "designer" : prUrl))).toBeVisible();
+ } finally {
+  cleanup();
+  resetSessionTabState();
+  resetPRTabs();
+  useUiStore.setState({ developerMode, prView });
+ }
 });

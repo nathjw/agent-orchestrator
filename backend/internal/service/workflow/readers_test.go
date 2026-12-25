@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
@@ -293,6 +294,25 @@ func TestWorkflowNestedDesign(t *testing.T) {
 		!slices.Contains(usage.Uses, "Task · "+string(rec.ID)) {
 		t.Fatal("missing nested live usage", usage)
 	}
+	activity := func(ref string, all bool) store.WorkflowActivityPage {
+		t.Helper()
+		page, err := h.WorkflowActivity(h.ctx, "project", store.WorkflowActivityRequest{Ref: ref, Runs: true, AllVersions: all})
+		must(t, err)
+		if page.Incomplete {
+			t.Fatal("incomplete activity", page)
+		}
+		return page
+	}
+	nested := activity(spec.Ref, false)
+	if len(nested.Items) != 1 || nested.Items[0].ID != string(rec.ID) || len(nested.Items[0].Calls) != 1 ||
+		nested.Items[0].Calls[0] != "design · "+spec.Ref || nested.Items[0].Run != inspectStable(h).Run {
+		t.Fatal("two revisions inside one call should be one participation", nested)
+	}
+	for _, item := range activity(domain.ImplementationWorkflow, false).Items {
+		if item.ID == string(rec.ID) {
+			t.Fatal("unreached lead was reported as participation")
+		}
+	}
 	recordInspection(t, "draft-two", inspectStable(h))
 	approval := h.gate("approve")
 	must(t, h.Decide(h.ctx, h.id, approval))
@@ -304,6 +324,22 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	}
 	if drafts.Load() != 2 || len(lead.inputs) != 1 || strings.Contains(lead.inputs[0], "first version") || !strings.Contains(lead.inputs[0], "Approved plan ") || !strings.Contains(lead.inputs[0], "approved version") || strings.Contains(lead.inputs[0], "private analysis") {
 		t.Fatalf("delivery %v %+v", lead.inputs, h.view().State.Failures)
+	}
+	before := inspectStable(h)
+	fresh, err := h.Store.EditWorkflow(h.ctx, "project", "copy", design, flow.Definition{Ref: "team.design-first@12"})
+	must(t, err)
+	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", fresh.Definition)
+	must(t, err)
+	if len(activity(fresh.Definition.Ref, false).Items) != 0 {
+		t.Fatal("new version inherited a previous run")
+	}
+	all := activity(fresh.Definition.Ref, true)
+	if len(all.Items) != 1 || all.Items[0].Root != design || all.Items[0].Historical || all.Items[0].Started == 0 {
+		t.Fatal("missing original run", all)
+	}
+	after := inspectStable(h)
+	if after.Snapshot != before.Snapshot || after.Revision != before.Revision || after.Run != before.Run {
+		t.Fatal("activity changed the approved run")
 	}
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
@@ -463,5 +499,58 @@ func TestOpenedReaderClosureBeforeHostWake(t *testing.T) {
 	advanceLive(h, host)
 	if v := h.view(); len(v.Commands) != 0 || len(v.State.Pending) != 0 {
 		t.Fatal("unsent work retained after host wake", len(v.Commands))
+	}
+}
+
+func TestWorkflowActivityImmediateReturn(t *testing.T) {
+	h := fixture(t, implementation, false)
+	publish := func(ref, source string) {
+		t.Helper()
+		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: source})
+		must(t, err)
+	}
+	publish("team.echo@1", `apiVersion: ao/v1
+id: team.echo@1
+inputs: {brief: Text}
+outputs: {text: Text}
+steps:
+  - end: {text: $in.brief}
+`)
+	publish(design, `apiVersion: ao/v1
+id: team.design-first@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+steps:
+  - id: echo
+    call: team.echo@1
+    with: {brief: $in.prompt}
+  - id: approval
+    human: "Begin work?"
+    with: {brief: $echo.text}
+    choices: [approve, reject]
+  - if: {eq: [$approval.choice, reject]}
+    then:
+      - end: rejected
+  - id: build
+    call: ao.implementation@1
+    with: {prompt: $echo.text, files: $in.files}
+  - end: {result: $build.result}
+`)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: design, Harness: "codex"})
+	must(t, err)
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: design, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: h.dir}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	h.id.Root = rec.ID
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "private brief", true))
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	h.gate("approve")
+	for _, ref := range []string{implementation, "team.echo@1"} {
+		page, err := h.WorkflowActivity(h.ctx, "project", store.WorkflowActivityRequest{Ref: ref, Runs: true})
+		must(t, err)
+		if page.Incomplete || ref == implementation && len(page.Items) != 0 || ref == "team.echo@1" &&
+			(len(page.Items) != 1 || !slices.Equal(page.Items[0].Calls, []string{"echo · team.echo@1"})) {
+			t.Fatalf("wrong participation for %s: %+v", ref, page)
+		}
 	}
 }

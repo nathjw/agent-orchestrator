@@ -515,3 +515,34 @@ SELECT c.pr_url,c.name,c.commit_hash,c.status,c.url,c.created_at
 FROM pr_checks c JOIN pr p ON p.url=c.pr_url AND p.head_sha=c.commit_hash
 WHERE p.session_id=? AND c.commit_hash<>''
 ORDER BY c.pr_url,c.name LIMIT ?;
+
+-- name: WorkflowRunPage :many
+-- Order by insertion, including runs without a first journal timestamp.
+SELECT CAST(r.rowid AS INTEGER) AS cursor_id, r.id, r.root, r.snapshot, r.active, r.blocked,
+ s.display_name, o.run_id AS current_id,
+ CAST(COALESCE((SELECT recorded FROM workflow_history h WHERE h.run_id=r.id ORDER BY revision LIMIT 1),0) AS INTEGER) AS started
+FROM workflow_runs r
+JOIN sessions s ON s.id=r.root
+JOIN workflow_owners o ON o.root=r.root
+JOIN workflow_snapshots g ON g.digest=r.snapshot
+WHERE s.project_id=sqlc.arg(project_id) AND r.executor='engine'
+ AND (sqlc.arg(before_id)=0 OR r.rowid<sqlc.arg(before_id))
+ AND instr(g.graph,sqlc.arg(source_key))>0
+ORDER BY r.rowid DESC LIMIT 21;
+
+-- name: WorkflowSavedPage :many
+SELECT CAST(u.kind AS TEXT) AS kind,u.id,CAST(COALESCE(u.ref,'') AS TEXT) AS ref,
+ CAST(COALESCE(u.snapshot,'') AS TEXT) AS snapshot,
+ CAST(COALESCE(i.title,s.display_name,'') AS TEXT) AS title,
+ CAST(CASE WHEN i.draft THEN 'Draft' ELSE COALESCE(i.state,'') END AS TEXT) AS status,
+ CAST(COALESCE(o.run_id,'') AS TEXT) AS run_id
+FROM workflow_selections u
+LEFT JOIN work_queue_items i ON u.kind='Queue item' AND i.id=u.id AND i.project_id=u.project_id
+LEFT JOIN sessions s ON u.kind='Task' AND s.id=u.id AND s.project_id=u.project_id
+LEFT JOIN workflow_owners o ON o.root=s.id
+LEFT JOIN workflow_snapshots g ON g.digest=u.snapshot
+WHERE u.project_id=sqlc.arg(project_id) AND u.kind IN ('Queue item','Task','Project defaults')
+ AND (u.kind,u.id)>(sqlc.arg(after_kind),sqlc.arg(after_id))
+ AND (u.ref=sqlc.arg(ref) OR instr(g.graph,sqlc.arg(source_key))>0
+      OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
+ORDER BY u.kind,u.id LIMIT 21;

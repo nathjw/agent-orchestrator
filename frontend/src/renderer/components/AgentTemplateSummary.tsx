@@ -1,6 +1,7 @@
 import { useTemplateUses, type TemplateScope } from "../hooks/useAgentTemplates";
 import { provenance, sampleData, settingsOf, signature, templateDocument, templateFamilies, titleOf, type Template } from "../lib/agent-templates";
 import { versionOf, workflowName, type Definition } from "../lib/workflow-definitions";
+import { indexWorkflows, routeName, routes } from "../lib/workflow-detail";
 import { agentLabel } from "../lib/agent-options";
 import { record } from "../lib/workflow-graph";
 import { typeName } from "../lib/workflow-ports";
@@ -72,14 +73,40 @@ export function TemplateUses({ scope, target, open }: {
 	const { data, isError, isFetching, refetch } = useTemplateUses(scope, target);
 	if (isFetching) return <p role="status">Checking uses…</p>;
 	if (isError || !data || data.template?.ref !== target) return <p>Usage unavailable. <button className="underline" onClick={() => refetch()}>Retry</button></p>;
-	return <div className="space-y-2">
-		<strong>Direct uses · {target}</strong>
+	const index = indexWorkflows(scope.catalogue);
+	const groups = new Map<string, NonNullable<typeof data.uses>>();
+	for (const use of data.uses ?? []) {
+		const list = groups.get(use.workflow) ?? [];
+		list.push(use);
+		groups.set(use.workflow, list);
+	}
+	return <div className="space-y-3">
+		<strong>Used by · {target}</strong>
 		{!!data.uncertain?.length ? <p>Usage is incomplete. Could not check {data.uncertain.join(", ")}.</p> :
-			!data.uses?.length && <p>No direct uses in saved workflows.</p>}
-		{data.uses?.map((use, i) => {
-			const def = scope.catalogue.definitions.find(d => d.ref === use.workflow && d.published === use.published);
-			const text = workflowName(use.workflow, def) + " · " + use.workflow + (use.published ? "" : " draft") + " · " + use.agent + (use.step ? " / " + use.step : "");
-			return open && def ? <Pressable className="block text-left underline" key={i} onClick={() => open(def)}>{text}</Pressable> : <p key={i}>{text}</p>;
+			!groups.size && <p>No direct uses in saved workflows.</p>}
+		{[...groups].map(([ref, uses]) => {
+			const def = scope.catalogue.definitions.find(d => d.ref === ref && d.published === uses[0].published);
+			const text = workflowName(ref, def) + " · " + ref + (uses[0].published ? "" : " draft") + (def?.family?.archived ? " · Archived" : "");
+			const incoming = uses[0].published ? routes(index, ref, true) : undefined;
+			return <div key={ref} className="space-y-1 border-t border-border pt-2">
+				<p className={subtle}>Direct owner</p>
+				{open && def ? <Pressable className="block text-left font-semibold underline" onClick={() => open(def)}>{text}</Pressable> : <p>{text}{!def && " · Unavailable"}</p>}
+				{[...new Set(uses.map(u => u.agent))].map(alias => {
+					const steps = uses.filter(u => u.agent === alias && (u.step || u.path));
+					return <div key={alias}>Agent {alias} · {steps.length ? steps.length + (steps.length === 1 ? " step" : " steps") : "Declaration only"}
+						{steps.map((u,i) => <p key={i} className={subtle}>{u.step} {u.path}</p>)}
+					</div>;
+				})}
+				{!!incoming?.routes.length && <>
+					<p>Indirect callers keep this version until they update their call.</p>
+					{incoming.routes.map((path,i) => {
+						const caller = path[0].owner.def;
+						const name = routeName(index, path) + (caller.published ? "" : " · Saved draft") + (caller.family?.archived ? " · Archived" : "");
+						return open ? <Pressable key={i} className="block text-left underline" onClick={() => open(caller)}>{name}</Pressable> : <p key={i}>{name}</p>;
+					})}
+				</>}
+				{incoming?.partial && <p>Showing partial paths.</p>}
+			</div>;
 		})}
 	</div>;
 }
