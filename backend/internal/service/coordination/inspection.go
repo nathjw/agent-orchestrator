@@ -53,6 +53,7 @@ func (s *Service) inspect(ctx context.Context, w domain.CoordinationWork) (domai
 		}
 		dependency := domain.CoordinationDependency{RequestID: id, Phase: "unsubmitted"}
 		if found {
+			dependency.BlockedReason = member.BlockedReason
 			dependency.Phase, dependency.Outcome, dependency.SessionID = member.Phase, member.Outcome, member.TargetSessionID
 		}
 		w.Dependencies = append(w.Dependencies, dependency)

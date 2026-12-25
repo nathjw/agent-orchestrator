@@ -544,13 +544,13 @@ steps: [{agent: unknown, session: fresh}]','null'),
 		forkCount(t, db, "SELECT count(*) FROM workflow_runs WHERE id='native' AND active AND revision=0", 1)
 		forkCount(t, db, "SELECT count(*) FROM workflow_commands WHERE status='inspection' AND superseded AND generation=1 AND agent_request='delivery'", 1)
 		forkCount(t, db, "SELECT count(*) FROM workflow_commands WHERE status='retired' OR status='settled' OR (run_id='native' AND status='pending')", 3)
-		forkCount(t, db, "SELECT count(*) FROM blocked_workflow_deliveries", 2)
+		forkCount(t, db, "SELECT count(*) FROM coordination_work_requests WHERE blocked_reason<>''", 2)
 		if _, err := db.Exec("UPDATE coordination_work_requests SET phase='dispatching' WHERE id='queue'"); err == nil || !strings.Contains(err.Error(), "Inspect") {
 			t.Fatal("queued dispatch not fenced", err)
 		}
 		forkCount(t, db, "SELECT count(*) FROM work_queue_items WHERE prompt='saved brief' AND json_extract(settings_json,'$.workflowSnapshot')=id AND (error='' AND id='compatible' OR error LIKE 'Obsolete%' AND id='obsolete')", 2)
 		s := store.NewStore(db, db)
-		if _, _, err := s.GetCoordinationWork(t.Context(), "delivery"); err == nil || !strings.Contains(err.Error(), "inspect") {
+		if work, found, err := s.GetCoordinationWork(t.Context(), "delivery"); err != nil || !found || !strings.Contains(work.BlockedReason, "Inspect") {
 			t.Fatal(err)
 		}
 		outstanding, err := s.ListOutstandingCoordinationWork(t.Context(), 10)

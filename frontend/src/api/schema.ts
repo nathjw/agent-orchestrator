@@ -7657,6 +7657,7 @@ export interface components {
             turnId?: string;
         };
         CoordinationDependency: {
+            blockedReason?: string;
             outcome?: string;
             phase: string;
             requestId: string;
@@ -7721,6 +7722,7 @@ export interface components {
             acceptedAt?: null | string;
             afterRequests?: string[];
             artifacts?: components["schemas"]["CoordinationArtifact"][];
+            blockedReason?: string;
             callback?: components["schemas"]["CoordinationCallback"];
             callerSessionId: string;
             /** Format: date-time */
@@ -7728,6 +7730,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             dependencies?: components["schemas"]["CoordinationDependency"][];
+            /** Format: date-time */
+            dispatchStartedAt?: null | string;
             errorMessage?: string;
             id: string;
             joinedBy?: string;

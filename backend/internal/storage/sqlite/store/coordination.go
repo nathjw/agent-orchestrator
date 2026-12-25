@@ -31,6 +31,9 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 	var row gen.CoordinationWorkRequest
 	fresh := false
 	err = s.inTx(ctx, "reserve coordination work", func(q *gen.Queries) error {
+		if err := verifyWorkQueueRestoration(ctx, q); err != nil {
+			return err
+		}
 		old, err := q.GetCoordinationWork(ctx, work.ID)
 		if err == nil {
 			row = old
@@ -41,6 +44,13 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		// A saved queue follow-up can be retried without a restoration
+		// context. Check the immutable owner under the same write lock.
+		if meta := work.MessageMetadata; meta != nil && meta.SourceKind == domain.MessageSourceQueue && meta.Intent == domain.MessageIntentWorkflowFollowup && meta.WorkItemID != "" {
+			if err := checkQueueContinuation(ctx, q, meta.WorkItemID); err != nil {
+				return err
+			}
 		}
 		if err := requireTaskExecution(ctx, q, work.CallerSessionID); err != nil {
 			return err
@@ -146,20 +156,6 @@ func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message stri
 // GetCoordinationWork reads one durable request without executing it.
 func (s *Store) GetCoordinationWork(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
 	row, err := s.qr.GetCoordinationWork(ctx, id)
-	if err == nil && (row.Phase == "pending" || row.Phase == "dispatching" || row.Phase == "running") {
-		blocked, e := s.qr.WorkflowDeliveryBlocked(ctx, id)
-		if e != nil {
-			return domain.CoordinationWork{}, false, e
-		}
-		if blocked {
-			if row.Phase != "pending" && row.TargetMode == "chat" && row.TargetSessionID != "" {
-				w := coordinationFromGen(row)
-				w.ObservationOnly = true
-				return w, true, nil
-			}
-			return domain.CoordinationWork{}, false, errors.New("obsolete workflow agents: inspect the original delivery before starting new work")
-		}
-	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.CoordinationWork{}, false, nil
 	}
@@ -560,7 +556,7 @@ func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.
 }
 
 func coordinationFromGen(row gen.CoordinationWorkRequest) domain.CoordinationWork {
-	return domain.CoordinationWork{ID: row.ID, RequestHash: row.RequestHash, CallerSessionID: domain.SessionID(row.CallerSessionID),
+	return domain.CoordinationWork{BlockedReason: row.BlockedReason, ID: row.ID, RequestHash: row.RequestHash, CallerSessionID: domain.SessionID(row.CallerSessionID),
 		MessageMetadata: domain.ParseMessageMetadata(row.MessageMetadataJson), Operation: row.Operation, PayloadJSON: row.PayloadJson, DispatchMessage: row.DispatchMessage, TargetSessionID: domain.SessionID(row.TargetSessionID),
 		TargetMode: domain.SessionMode(row.TargetMode), Phase: row.Phase, TargetTurnID: row.TargetTurnID,
 		TargetLaunchID: row.TargetLaunchID, TargetNativeID: row.TargetNativeID, TargetProviderTurnID: row.TargetProviderTurnID,

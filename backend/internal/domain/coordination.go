@@ -9,7 +9,7 @@ import (
 // CoordinationWork is one explicitly requested turn and its durable callback.
 // PayloadJSON and RequestHash are internal replay data, never exposed by the API.
 type CoordinationWork struct {
-	ObservationOnly      bool                     `json:"-"` // Recover durable Chat receipts only.
+	BlockedReason        string                   `json:"blockedReason,omitempty"`
 	MessageMetadata      *MessageMetadata         `json:"messageMetadata,omitempty"`
 	ID                   string                   `json:"id"`
 	RequestHash          string                   `json:"-"`
@@ -32,7 +32,7 @@ type CoordinationWork struct {
 	CreatedAt            time.Time                `json:"createdAt"`
 	UpdatedAt            time.Time                `json:"updatedAt"`
 	AcceptedAt           *time.Time               `json:"acceptedAt,omitempty"`
-	DispatchStartedAt    *time.Time               `json:"-"`
+	DispatchStartedAt    *time.Time               `json:"dispatchStartedAt,omitempty"`
 	CompletedAt          *time.Time               `json:"completedAt,omitempty"`
 	WakeAcceptedAt       *time.Time               `json:"wakeAcceptedAt,omitempty"`
 	Callback             *CoordinationCallback    `json:"callback,omitempty"`
@@ -44,10 +44,11 @@ type CoordinationWork struct {
 
 // CoordinationDependency describes a declared child's durable outcome or missing submission.
 type CoordinationDependency struct {
-	RequestID string    `json:"requestId"`
-	SessionID SessionID `json:"sessionId,omitempty"`
-	Phase     string    `json:"phase"`
-	Outcome   string    `json:"outcome,omitempty"`
+	BlockedReason string    `json:"blockedReason,omitempty"`
+	RequestID     string    `json:"requestId"`
+	SessionID     SessionID `json:"sessionId,omitempty"`
+	Phase         string    `json:"phase"`
+	Outcome       string    `json:"outcome,omitempty"`
 }
 
 // CoordinationCallback is derived from the callback's exact durable Chat turn.

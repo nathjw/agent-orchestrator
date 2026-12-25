@@ -1,0 +1,116 @@
+package workqueue
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+)
+
+// Put the saved item and its existing requests through the real upgrade.
+func upgradeObsoleteQueue(t *testing.T, dir, item string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	p, err := goose.NewProvider(goose.DialectSQLite3, db, os.DirFS("../../storage/sqlite/migrations"))
+	require.NoError(t, err)
+	_, err = p.DownTo(t.Context(), 20261225072507514)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO workflow_snapshots VALUES('old','{"Root":"team.old@1","Sources":{"team.old@1":"roles: {}"}}')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE work_queue_items SET settings_json=json_set(settings_json,'$.workflowRef','team.old@1','$.workflowSnapshot','old') WHERE id=?`, item)
+	require.NoError(t, err)
+	_, err = p.Up(t.Context())
+	require.NoError(t, err)
+}
+
+func TestWorkflowObsoleteQueueRecovery(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "interrupted", true: "saved continuation"}[saved], func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			s, st, rt, co, d, item, root := ownedInputFixtureAt(t, dir, settingsFixture())
+			rt.Sessions = &followupSessions{store: st, caller: item.OrchestratorID, lead: root.TargetSessionID}
+			sweep(t, s, 2)
+			item = read(t, s, item.ID)
+			require.Equal(t, "running", item.Phase)
+			turn := d.turns[domain.CoordinationWorkDeliveryID(root.ID)]
+			require.NoError(t, st.SettleTurn(ctx, turn.conversation, turn.provider, domain.TurnStateInterrupted, "", time.Now()))
+			generation := view(t, s).Queue.Generation
+			if saved {
+				ok, err := co.ContinueQueueWork(ctx, item.ID, generation, root)
+				require.NoError(t, err)
+				require.True(t, ok)
+				_, err = co.TrackQueueInput(ctx, "saved-input", item.LeadSessionID, "continue", queueFollowupMetadata(item, "saved-input", "continue"))
+				require.NoError(t, err)
+			}
+			before := queueLeadPrompts(t, st, item)
+			sent := d.submits
+			upgradeObsoleteQueue(t, dir, item.ID)
+			s = New(s.d)
+			require.NoError(t, s.Recover(ctx))
+			sweep(t, s, 2)
+			require.NoError(t, co.RunOnce(ctx))
+			if saved {
+				id, found, err := st.WorkQueueContinuation(ctx, root.ID)
+				require.NoError(t, err)
+				require.True(t, found)
+				for _, request := range []string{id, "saved-input"} {
+					w, err := co.Get(ctx, request)
+					require.NoError(t, err)
+					require.Contains(t, w.BlockedReason, "Obsolete")
+					require.Equal(t, "pending", w.Phase)
+					require.NoError(t, co.Process(ctx, request))
+				}
+			}
+			_, err := co.TrackQueueInput(ctx, "late-input", item.LeadSessionID, "continue", queueFollowupMetadata(item, "late-input", "continue"))
+			require.ErrorIs(t, err, domain.ErrWorkQueueConflict)
+			require.Equal(t, sent, d.submits)
+			require.Equal(t, before, queueLeadPrompts(t, st, item))
+			current := read(t, s, item.ID)
+			require.Contains(t, current.Error, "Obsolete workflow agents")
+			require.Equal(t, item.LeadSessionID, current.LeadSessionID)
+			require.Zero(t, current.ResumeGeneration)
+			require.ErrorIs(t, rt.Resume(ctx, current, generation), domain.ErrWorkQueueConflict)
+			if !saved {
+				ok, err := co.ContinueQueueWork(ctx, item.ID, generation, root)
+				require.ErrorIs(t, err, domain.ErrWorkQueueConflict)
+				require.False(t, ok)
+			}
+			stopQueue(t, s)
+			sweep(t, s, 2)
+			pause, found, err := st.GetWorkQueuePause(ctx, item.ID)
+			require.NoError(t, err)
+			require.True(t, found && pause.Stopped)
+			start(t, s)
+			sweep(t, s, 2)
+			current = read(t, s, item.ID)
+			require.Contains(t, current.Error, "Obsolete workflow agents")
+			require.Equal(t, before, queueLeadPrompts(t, st, item))
+			require.NoError(t, s.Cancel(ctx, "p", current.ID, current.Revision))
+			sweep(t, s, 2)
+			require.Equal(t, "cancelled", read(t, s, current.ID).Outcome)
+		})
+	}
+}
+
+func TestWorkflowObsoleteQueueFollowup(t *testing.T) {
+	dir := t.TempDir()
+	s, st, _, item := followupFixtureAt(t, dir, "completed", false)
+	upgradeObsoleteQueue(t, dir, item.ID)
+	followupPR(t, st, item, 2)
+	current := read(t, s, item.ID)
+	admitted, err := st.ReopenWorkQueueItemForPR(t.Context(), current, view(t, s).Queue.Generation, time.Now())
+	require.NoError(t, err)
+	require.False(t, admitted)
+	next := add(t, s, "next", view(t, s).Lanes[0].ID)
+	sweep(t, s, 1)
+	require.Equal(t, "completed", read(t, s, item.ID).State)
+	require.Equal(t, "in_progress", read(t, s, next.ID).State)
+}

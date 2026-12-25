@@ -100,7 +100,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 		s.WakeProject(project)
 		return changed(err)
 	}
-	if i.Phase != "blocked" {
+	if i.ObsoleteAgents || i.Phase != "blocked" {
 		return changed(domain.ErrWorkQueueConflict)
 	}
 	if uncertain, err := s.d.Store.UncertainWorkQueueInput(ctx, i.ID); err != nil {
@@ -140,7 +140,7 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 	if err != nil {
 		return i, err
 	}
-	if !ok || !q.Running || i.CancelRequested || i.Attempt != attempt || i.OrchestratorID != caller || caller == "" {
+	if !ok || i.ObsoleteAgents || !q.Running || i.CancelRequested || i.Attempt != attempt || i.OrchestratorID != caller || caller == "" {
 		return i, apierr.Conflict("WORK_QUEUE_LAUNCH_FENCED", "This startup is no longer active. Do not spawn a replacement lead.", nil)
 	}
 	if i.Phase != "starting" && i.Phase != "running" {
@@ -428,6 +428,9 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 	changedAny := false
 	for _, i := range followups {
 		if q.Running && !i.CancelRequested {
+			if i.ObsoleteAgents {
+				continue
+			}
 			if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil {
 				return changedAny, err
 			} else if held {
@@ -453,7 +456,12 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		return changedAny, err
 	}
 	for _, i := range items {
-		if i.DispatchAccepted && i.LeadSessionID != "" && i.OrchestratorID != "" {
+		// A retired selection still owns its lane until explicit cleanup.
+		// Do not resume a paused controller or generate more assignment input.
+		if i.ObsoleteAgents && q.Running && !i.CancelRequested && i.Phase != "stopping" {
+			continue
+		}
+		if !i.ObsoleteAgents && i.DispatchAccepted && i.LeadSessionID != "" && i.OrchestratorID != "" {
 			// FYI delivery never spends the task's retry budget or gates progress.
 			if err := s.d.Runtime.NotifyStarted(ctx, i); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "work queue: started notice", "item", i.ID, "error", err)
@@ -716,12 +724,16 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Phase = "paused"
 		}
 		i.RuntimeFailures = 0
-		if strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		if i.ObsoleteAgents || strings.HasPrefix(i.Error, manualInterventionPrefix) {
 			i.Error, _, _ = strings.Cut(i.Error, stopFailureDetail)
 		} else {
 			i.Error = ""
 		}
 		return s.save(ctx, i)
+	}
+	// Start can race the queue intent read above. Never restore a retired selection.
+	if i.ObsoleteAgents {
+		return false, nil
 	}
 	if i.Phase == "paused" {
 		if !found {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/pressly/goose/v3"
@@ -114,4 +115,44 @@ steps:
 	usage, err = remove("team.other@1")
 	require.Error(t, err)
 	require.Contains(t, usage.Uncertain, "Cannot verify Run · damaged")
+}
+
+func TestWorkflowObsoleteWorkInspection(t *testing.T) {
+	ctx := t.Context()
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20261225072507514))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/one',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "lead", "codex", 1)
+	forkSession(t, db, "target", "codex", 2)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('old','{"Root":"team.old@1","Sources":{"team.old@1":"roles: {}"}}')`)
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,phase,target_session_id,target_mode,dispatch_started_at,created_at,updated_at) VALUES
+ ('pending','p','lead','spawn','{"spawn":{"workflowSnapshot":"old"}}','pending','','',NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('terminal','t','lead','spawn','{"spawn":{"workflowSnapshot":"old"}}','dispatching','target',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('join','j','lead','send','{"afterRequests":["pending","terminal"]}','pending','lead','chat',NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, domain.SessionModeTUI)
+	forkExec(t, db, `INSERT INTO coordination_join_members(request_id,join_request_id,lead_session_id) VALUES('pending','join','lead'),('terminal','join','lead')`)
+	require.NoError(t, goose.Up(db, "migrations"))
+	st := store.NewStore(db, db)
+	svc := coordination.New(coordination.Deps{Store: st})
+	for range 2 {
+		pending, err := svc.Get(ctx, "pending")
+		require.NoError(t, err)
+		require.Contains(t, pending.BlockedReason, "Obsolete")
+		require.Equal(t, "pending", pending.Phase)
+		require.Equal(t, "join", pending.JoinedBy)
+		terminal, err := svc.Get(ctx, "terminal")
+		require.NoError(t, err)
+		require.Equal(t, "dispatching", terminal.Phase)
+		require.Equal(t, domain.SessionID("target"), terminal.TargetSessionID)
+		require.NotNil(t, terminal.DispatchStartedAt)
+		join, err := svc.Get(ctx, "join")
+		require.NoError(t, err)
+		require.Len(t, join.Dependencies, 2)
+		require.Contains(t, terminal.BlockedReason, "Obsolete")
+		require.Equal(t, terminal.BlockedReason, join.Dependencies[1].BlockedReason)
+		require.Equal(t, pending.BlockedReason, join.Dependencies[0].BlockedReason)
+		require.Equal(t, "dispatching", join.Dependencies[1].Phase)
+		require.NoError(t, svc.RunOnce(ctx))
+		require.NoError(t, svc.Process(ctx, "pending"))
+		require.NoError(t, svc.Process(ctx, "terminal"))
+	}
 }

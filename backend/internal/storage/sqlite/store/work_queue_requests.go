@@ -118,6 +118,17 @@ func (s *Store) WorkQueueContinuation(ctx context.Context, id string) (string, b
 	return r, err == nil, err
 }
 
+func checkQueueContinuation(ctx context.Context, q *gen.Queries, item string) error {
+	obsolete, err := q.ObsoleteQueueSelection(ctx, item)
+	if err != nil {
+		return err
+	}
+	if obsolete {
+		return domain.ErrWorkQueueConflict
+	}
+	return nil
+}
+
 // ReserveWorkQueueContinuation atomically saves its link and suppressed callback.
 func (s *Store) ReserveWorkQueueContinuation(ctx context.Context, original, item string, generation int64, w domain.CoordinationWork) (string, error) {
 	s.writeMu.Lock()
@@ -125,6 +136,9 @@ func (s *Store) ReserveWorkQueueContinuation(ctx context.Context, original, item
 	id := w.ID
 	err := s.inTx(ctx, "continue paused queue work", func(q *gen.Queries) error {
 		if err := verifyWorkQueueRestoration(ctx, q); err != nil {
+			return err
+		}
+		if err := checkQueueContinuation(ctx, q, item); err != nil {
 			return err
 		}
 		old, err := q.GetWorkQueueContinuation(ctx, original)
@@ -139,7 +153,7 @@ func (s *Store) ReserveWorkQueueContinuation(ctx context.Context, original, item
 		if err != nil {
 			return err
 		}
-		if prior.Phase == "finished" {
+		if prior.BlockedReason != "" || prior.Phase == "finished" {
 			return domain.ErrWorkQueueConflict
 		}
 		if err := q.InsertCoordinationWork(ctx, gen.InsertCoordinationWorkParams{ID: w.ID, RequestHash: w.RequestHash, CallerSessionID: string(w.CallerSessionID), TargetSessionID: string(w.TargetSessionID), MessageMetadataJson: w.MessageMetadata.JSON(), Operation: w.Operation, PayloadJson: w.PayloadJSON, CreatedAt: w.CreatedAt, UpdatedAt: w.CreatedAt}); err != nil {

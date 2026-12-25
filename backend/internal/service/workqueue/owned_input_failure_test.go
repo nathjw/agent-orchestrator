@@ -101,7 +101,12 @@ func ownedInputFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRuntime, 
 
 func ownedInputFixtureWithSettings(t *testing.T, settings domain.WorkQueueSettings) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *ownedInputDriver, domain.WorkQueueItem, domain.CoordinationWork) {
 	t.Helper()
-	s, st, _ := fixture(t)
+	return ownedInputFixtureAt(t, t.TempDir(), settings)
+}
+
+func ownedInputFixtureAt(t *testing.T, dir string, settings domain.WorkQueueSettings) (*Service, *sqlite.Store, *SessionRuntime, *coordination.Service, *ownedInputDriver, domain.WorkQueueItem, domain.CoordinationWork) {
+	t.Helper()
+	s, st, _ := fixtureAt(t, dir)
 	s.d.Notifications = notify.New(notify.Deps{Store: st})
 	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "owned-input", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement owned-input", Settings: &settings})
 	if err != nil {

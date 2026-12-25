@@ -27,7 +27,12 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 
 func followupFixtureWithGroup(t *testing.T, outcome string, grouped bool, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
 	t.Helper()
-	s, st, rt := fixture(t)
+	return followupFixtureAt(t, t.TempDir(), outcome, grouped, change...)
+}
+
+func followupFixtureAt(t *testing.T, dir string, outcome string, grouped bool, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
+	t.Helper()
+	s, st, rt := fixtureAt(t, dir)
 	settings := settingsFixture()
 	settings.AutoMerge = true
 	settings.AutoReview = true

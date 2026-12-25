@@ -87,6 +87,19 @@ func (s *Service) ContinueQueueWork(ctx context.Context, item string, generation
 	return err == nil, err
 }
 
+// A linked request takes its result from the saved continuation, even if
+// both are now blocked. Reading that receipt never submits new work.
+func (s *Service) forwardContinuation(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+	st, ok := s.d.Store.(queueContinuationStore)
+	if !ok || w.Phase == "finished" {
+		return false, nil
+	}
+	if _, linked, err := st.WorkQueueContinuation(ctx, w.ID); err != nil || !linked {
+		return false, err
+	}
+	return true, st.ForwardWorkQueueContinuation(ctx, w.ID)
+}
+
 // QueueRequestInFlight reports a process-local spawn/input-delivery lease, not
 // receipt-only observation or provider liveness.
 // Paused queue intent prevents a new lease from passing admission after this check.

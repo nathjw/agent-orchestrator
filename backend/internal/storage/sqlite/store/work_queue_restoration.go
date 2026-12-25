@@ -42,7 +42,7 @@ func verifyWorkQueueRestoration(ctx context.Context, q *gen.Queries) error {
 	if err != nil {
 		return err
 	}
-	if item.Revision != expected.revision {
+	if item.ObsoleteAgents || item.Revision != expected.revision {
 		return domain.ErrWorkQueueConflict
 	}
 	return nil

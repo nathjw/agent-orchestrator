@@ -143,10 +143,6 @@ type AwakeState struct {
 	Document string
 }
 
-type BlockedWorkflowDelivery struct {
-	ID string
-}
-
 type BudgetCharge struct {
 	ID      int64
 	TaskID  sql.NullString
@@ -468,6 +464,7 @@ type CoordinationWorkRequest struct {
 	DispatchMessage      string
 	WakeSuppressed       bool
 	MessageMetadataJson  string
+	BlockedReason        string
 }
 
 type Cue struct {
@@ -1351,6 +1348,7 @@ type WorkQueueItem struct {
 	LastTaskHoldAt          sql.NullTime
 	TaskGroupID             sql.NullString
 	Parallelisable          bool
+	ObsoleteAgents          bool
 }
 
 type WorkQueueLane struct {

@@ -129,7 +129,12 @@ func settingsFixture() domain.WorkQueueSettings {
 }
 func fixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
 	t.Helper()
-	st := sqlitetest.MustOpen(t)
+	return fixtureAt(t, t.TempDir())
+}
+
+func fixtureAt(t *testing.T, dir string) (*Service, *sqlite.Store, *fakeRuntime) {
+	t.Helper()
+	st := sqlitetest.MustOpenAt(t, dir)
 	if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}

@@ -62,28 +62,88 @@ UPDATE workflow_chat_openings AS p SET withdrawn=1
   JOIN sessions s ON s.id=o.root AND s.session_mode='chat'
   WHERE o.root=p.root AND o.obsolete_agents AND o.request_id='' AND o.item=''
  );
+-- Only admitted items have immutable settings and can restore controllers
+-- or reopen a lane. Pending drafts remain editable through normal preflight.
+ALTER TABLE work_queue_items ADD COLUMN obsolete_agents BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE work_queue_items SET obsolete_agents=1
+ WHERE state<>'pending' AND id IN (SELECT id FROM affected_selections WHERE kind='Queue item');
 UPDATE work_queue_items SET error='Obsolete workflow agents. Inspect existing work and select a new workflow version.',revision=revision+1
  WHERE state<>'completed' AND id IN (SELECT id FROM affected_selections WHERE kind='Queue item');
 
+-- An obsolete follow-up cannot reserve a draining lane ahead of a
+-- compatible pending start. Keep this in sync with PR reopen admission.
+DROP VIEW work_queue_start_candidates;
+-- Keep the two PR-review policy settings exposed so the cheap read and atomic
+-- UPDATE use exactly the same lane-head and concurrency rules.
+CREATE VIEW work_queue_start_candidates AS
+SELECT i.id, i.project_id, i.position, i.created_at, policy.pr_review_enabled
+FROM work_queue_items i
+JOIN project_work_queues q ON q.project_id=i.project_id
+JOIN work_queue_lanes l ON l.id=i.lane_id
+CROSS JOIN (SELECT 0 AS pr_review_enabled UNION ALL SELECT 1) policy
+WHERE q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
+ AND (SELECT COUNT(*) FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress') < l.max_concurrency
+ AND (i.parallelisable=TRUE OR NOT EXISTS(SELECT 1 FROM work_queue_items a
+    WHERE a.lane_id=i.lane_id AND a.state='in_progress' AND a.parallelisable=FALSE))
+ -- Let a lane drain while an otherwise eligible follow-up PR is waiting for it;
+ -- follow-up admission runs before pending claims once the lane is empty.
+ AND NOT EXISTS (
+    SELECT 1 FROM work_queue_items f
+    WHERE f.project_id=i.project_id
+      AND f.state='completed' AND f.outcome='completed' AND f.cancel_requested=FALSE AND NOT f.obsolete_agents
+      AND json_extract(f.settings_json,'$.autoMerge')=TRUE
+      AND f.error NOT LIKE 'Manual intervention required:%'
+      AND NOT EXISTS(SELECT 1 FROM task_cost_holds h WHERE h.task_id=f.lead_session_id)
+      AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs u WHERE u.item_id=f.id)
+      AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=f.lead_session_id
+                 AND s.project_id=f.project_id AND s.is_terminated=FALSE
+                 AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
+      AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=f.lead_session_id AND pr.pr_state IN ('open','draft'))
+      AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=f.id)
+      AND (
+        f.original_lane_id=i.lane_id
+        OR NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=f.original_lane_id
+                      AND original.project_id=f.project_id AND original.completed=FALSE)
+      )
+ )
+ AND i.id=(
+    SELECT h.id FROM work_queue_items h
+    WHERE h.project_id=i.project_id AND h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE
+     AND (policy.pr_review_enabled OR json_extract(h.settings_json,'$.taskType') IS NOT 'pr_review')
+     AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=h.task_group_id AND (g.cost_held OR g.resume_required))
+     AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d
+        JOIN work_queue_items dependency ON dependency.id=d.dependency_id
+        WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed'))
+    ORDER BY h.position,h.created_at,h.id LIMIT 1
+ );
+
 -- Do not infer cancellation from a missing reply or replay a queued
 -- delivery. Keep the original request and any subsequent receipt.
-CREATE TABLE blocked_workflow_deliveries(
- id TEXT PRIMARY KEY REFERENCES coordination_work_requests(id) ON DELETE CASCADE
-);
-INSERT INTO blocked_workflow_deliveries
- SELECT id FROM coordination_work_requests WHERE phase IN ('pending','dispatching') AND (
+ALTER TABLE coordination_work_requests ADD COLUMN blocked_reason TEXT NOT NULL DEFAULT '';
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',
+ blocked_reason='Obsolete workflow agents. Inspect the original delivery before starting new work.'
+ WHERE phase IN ('pending','dispatching','running') AND (
  id IN (SELECT id FROM affected_selections WHERE kind='Spawn request')
  OR id IN (SELECT 'queue-lead-'||id FROM affected_selections WHERE kind='Queue item')
+ -- A continuation can already be saved when the process stops. Include
+ -- both linked replacements and standalone queue-owned follow-up inputs.
+ OR id IN (SELECT original_request_id FROM work_queue_continuations
+           WHERE item_id IN (SELECT id FROM affected_selections WHERE kind='Queue item'))
+ OR id IN (SELECT replacement_request_id FROM work_queue_continuations
+           WHERE item_id IN (SELECT id FROM affected_selections WHERE kind='Queue item'))
+ OR (CASE WHEN json_valid(message_metadata_json) THEN
+    json_extract(message_metadata_json,'$.sourceKind')='queue_notice'
+    AND json_extract(message_metadata_json,'$.intent')='workflow_followup'
+    AND json_extract(message_metadata_json,'$.workItemId') IN (SELECT id FROM affected_selections WHERE kind='Queue item') END)
  OR id IN (SELECT request_id FROM workflow_owners WHERE root IN (SELECT id FROM affected_selections WHERE kind='Task'))
  OR id IN (SELECT agent_request FROM workflow_commands WHERE run_id IN (SELECT id FROM affected_runs))
  OR id IN (SELECT effect_key FROM workflow_commands WHERE run_id IN (SELECT id FROM affected_runs)));
-UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable'
- WHERE id IN (SELECT id FROM blocked_workflow_deliveries);
 -- Fence stale dispatch attempts at the writer too. Delayed receipts may
 -- still advance a dispatching request to running or finished.
 -- +goose StatementBegin
 CREATE TRIGGER obsolete_workflow_dispatch BEFORE UPDATE OF phase ON coordination_work_requests
- WHEN NEW.phase='dispatching' AND NEW.id IN (SELECT id FROM blocked_workflow_deliveries) BEGIN
+ WHEN NEW.phase='dispatching' AND OLD.blocked_reason<>'' BEGIN
  SELECT RAISE(ABORT,'Obsolete workflow agents. Inspect the original delivery before starting new work.');
 END;
 -- +goose StatementEnd
@@ -94,14 +154,60 @@ DROP TABLE affected_selections;
 -- +goose Down
 -- Never re-enable a delivery after an uncertain handoff.
 CREATE TEMP TABLE agent_downgrade_guard (count INTEGER CHECK(count=0));
-INSERT INTO agent_downgrade_guard SELECT count(*) FROM blocked_workflow_deliveries;
+INSERT INTO agent_downgrade_guard SELECT count(*) FROM coordination_work_requests WHERE blocked_reason<>'';
 INSERT INTO agent_downgrade_guard SELECT count(*) FROM removed_workflow_versions;
 INSERT INTO agent_downgrade_guard SELECT count(*) FROM removed_workflow_graphs;
 DROP TABLE agent_downgrade_guard;
 DROP TABLE removed_workflow_graphs;
 ALTER TABLE workflow_owners DROP COLUMN obsolete_agents;
 DROP TRIGGER obsolete_workflow_dispatch;
-DROP TABLE blocked_workflow_deliveries;
+ALTER TABLE coordination_work_requests DROP COLUMN blocked_reason;
+DROP VIEW work_queue_start_candidates;
+-- Keep the two PR-review policy settings exposed so the cheap read and atomic
+-- UPDATE use exactly the same lane-head and concurrency rules.
+CREATE VIEW work_queue_start_candidates AS
+SELECT i.id, i.project_id, i.position, i.created_at, policy.pr_review_enabled
+FROM work_queue_items i
+JOIN project_work_queues q ON q.project_id=i.project_id
+JOIN work_queue_lanes l ON l.id=i.lane_id
+CROSS JOIN (SELECT 0 AS pr_review_enabled UNION ALL SELECT 1) policy
+WHERE q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
+ AND (SELECT COUNT(*) FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress') < l.max_concurrency
+ AND (i.parallelisable=TRUE OR NOT EXISTS(SELECT 1 FROM work_queue_items a
+    WHERE a.lane_id=i.lane_id AND a.state='in_progress' AND a.parallelisable=FALSE))
+ -- Let a lane drain while an otherwise eligible follow-up PR is waiting for it;
+ -- follow-up admission runs before pending claims once the lane is empty.
+ AND NOT EXISTS (
+    SELECT 1 FROM work_queue_items f
+    WHERE f.project_id=i.project_id
+      AND f.state='completed' AND f.outcome='completed' AND f.cancel_requested=FALSE
+      AND json_extract(f.settings_json,'$.autoMerge')=TRUE
+      AND f.error NOT LIKE 'Manual intervention required:%'
+      AND NOT EXISTS(SELECT 1 FROM task_cost_holds h WHERE h.task_id=f.lead_session_id)
+      AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs u WHERE u.item_id=f.id)
+      AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=f.lead_session_id
+                 AND s.project_id=f.project_id AND s.is_terminated=FALSE
+                 AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
+      AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=f.lead_session_id AND pr.pr_state IN ('open','draft'))
+      AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=f.id)
+      AND (
+        f.original_lane_id=i.lane_id
+        OR NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=f.original_lane_id
+                      AND original.project_id=f.project_id AND original.completed=FALSE)
+      )
+ )
+ AND i.id=(
+    SELECT h.id FROM work_queue_items h
+    WHERE h.project_id=i.project_id AND h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE
+     AND (policy.pr_review_enabled OR json_extract(h.settings_json,'$.taskType') IS NOT 'pr_review')
+     AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=h.task_group_id AND (g.cost_held OR g.resume_required))
+     AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d
+        JOIN work_queue_items dependency ON dependency.id=d.dependency_id
+        WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed'))
+    ORDER BY h.position,h.created_at,h.id LIMIT 1
+ );
+ALTER TABLE work_queue_items DROP COLUMN obsolete_agents;
 DROP TRIGGER removed_workflow_guard;
 DROP TABLE removed_workflow_versions;
 ALTER TABLE workflow_catalogue ADD COLUMN presets TEXT NOT NULL DEFAULT '[]';

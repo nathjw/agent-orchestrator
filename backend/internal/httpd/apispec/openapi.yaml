@@ -22810,6 +22810,8 @@ components:
       type: object
     CoordinationDependency:
       properties:
+        blockedReason:
+          type: string
         outcome:
           type: string
         phase:
@@ -22973,6 +22975,8 @@ components:
           items:
             $ref: '#/components/schemas/CoordinationArtifact'
           type: array
+        blockedReason:
+          type: string
         callback:
           $ref: '#/components/schemas/CoordinationCallback'
         callerSessionId:
@@ -22989,6 +22993,11 @@ components:
           items:
             $ref: '#/components/schemas/CoordinationDependency'
           type: array
+        dispatchStartedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         errorMessage:
           type: string
         id:

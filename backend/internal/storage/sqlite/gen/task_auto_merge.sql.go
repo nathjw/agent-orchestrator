@@ -62,7 +62,7 @@ func (q *Queries) ListTaskAutoMerge(ctx context.Context) ([]TaskAutoMerge, error
 }
 
 const listTaskAutoMergeWork = `-- name: ListTaskAutoMergeWork :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json, blocked_reason FROM coordination_work_requests
 WHERE (caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR task_parent_id=?1)
  OR target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR task_parent_id=?1))
  AND (phase<>'finished' OR outcome='delivery_unknown' OR wake_state IN ('pending','dispatching','delivery_unknown'))
@@ -119,6 +119,7 @@ func (q *Queries) ListTaskAutoMergeWork(ctx context.Context, taskID domain.Sessi
 			&i.DispatchMessage,
 			&i.WakeSuppressed,
 			&i.MessageMetadataJson,
+			&i.BlockedReason,
 		); err != nil {
 			return nil, err
 		}
