@@ -344,7 +344,10 @@ afterEach(() => {
 });
 
 describe("SessionChatSurface recovery", () => {
-	it.each([false, true])("settles only the launch echo on a confirmed pre-turn exit (another send %s)", async otherSend => {
+	it.each([
+		{ presented: false, otherSend: false }, { presented: false, otherSend: true },
+		{ presented: true, otherSend: false }, { presented: true, otherSend: true },
+	])("settles only the launch echo without a turn (presentation $presented, another send $otherSend)", async ({ presented, otherSend }) => {
 		const client = new QueryClient();
 		const workflowRef = "team.compare@2";
 		const key = ["workflow-run", undefined, session.id];
@@ -353,7 +356,7 @@ describe("SessionChatSurface recovery", () => {
 		commands.localEchos = [opened];
 		if (otherSend) commands.localEchos.push({ ...opened, clientMessageId: "later", opening: false });
 		rememberOpeningStart(client, session.id, undefined, opened.createdAt);
-		const running = { workflowRef, run: "first", epoch: 1, currentEpoch: true, active: true };
+		const running = { workflowRef, run: "first", epoch: 1, currentEpoch: true, active: true, taskType: "planning", steps: [] };
 		getMock.mockImplementation(async (path: string) => ({
 			data: path.endsWith("/workflow/run") ? running : {}, response: { status: 200 },
 		}));
@@ -362,12 +365,21 @@ describe("SessionChatSurface recovery", () => {
 		await waitFor(() => expect(client.getQueryData(key)).toEqual(running));
 		const workspace = screen.getByTestId("chat-agent-input");
 		expect(workspace).toHaveAttribute("data-opening", opened.createdAt);
-		const ended = { ...running, active: false, outcome: "insufficient", exit: { kind: "empty_files" } };
-		act(() => { client.setQueryData(key, { ...ended, currentEpoch: false }); });
-		view.rerender(page());
-		expect(commands.acknowledgeLocalEcho).not.toHaveBeenCalled();
-		expect(openingStartFor(client, session.id, undefined)).toBe(opened.createdAt);
-		act(() => { client.setQueryData(key, ended); });
+		const receipt = { name: "ao.present", received: true, status: "settled", receipt: "accepted" };
+		const ready = presented
+			? { ...running, steps: [receipt], waits: ["awaiting ao.taskCompleted"] }
+			: { ...running, active: false, outcome: "insufficient", exit: { kind: "empty_files" } };
+		for (const unconfirmed of [
+			{ ...ready, currentEpoch: false }, { ...ready, epoch: 2 }, { ...ready, workflowRef: "other@1" },
+			...[{ received: false }, { failed: true }, { superseded: true }, { status: "retired" }, { receipt: "unknown" }]
+				.map(change => ({ ...running, steps: [{ ...receipt, ...change }] })),
+		]) {
+			act(() => { client.setQueryData(key, unconfirmed); });
+			view.rerender(page());
+			expect(commands.acknowledgeLocalEcho).not.toHaveBeenCalled();
+			expect(openingStartFor(client, session.id, undefined)).toBe(opened.createdAt);
+		}
+		act(() => { client.setQueryData(key, ready); });
 		await waitFor(() => expect(commands.acknowledgeLocalEcho).toHaveBeenCalledWith(undefined, "opening"));
 		expect(commands.acknowledgeLocalEcho.mock.calls.every(([, id]) => id === "opening")).toBe(true);
 		expect(openingStartFor(client, session.id, undefined)).toBeUndefined();

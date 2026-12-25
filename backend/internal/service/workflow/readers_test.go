@@ -144,6 +144,7 @@ func TestWorkflowResearchReaders(t *testing.T) {
 	if !task.OutputReady || task.CompletedAt != nil {
 		t.Fatalf("expected acceptance wait %+v %+v", task, view)
 	}
+	recordInspection(t, "planning-presented", view)
 	runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
 	for range 2 {
 		advanceLive(h, host)

@@ -1,4 +1,4 @@
-import { confirmed, mergeResult, targetName, targets } from "./workflow-activity";
+import { confirmed, mergeResult, presentedFile, targetName, targets } from "./workflow-activity";
 import type { Card, Panel, Review, Run, Status, Step, Tone } from "./workflow-run";
 
 type PR = NonNullable<Run["pullRequests"]>[number];
@@ -401,7 +401,7 @@ function fallback(run: Run, waiting?: Card) {
 		if (run.taskType === "implementation" && !run.pullRequests?.length &&
 			run.steps.some(s => s.name === "task.lead" && confirmed(s)))
 			return message("waiting", "The lead received the task", "The task is open. No pull request has been recorded.", waiting, "Open Chat to see the lead’s progress.");
-		const guidance = run.steps.some(s => s.name === "ao.present" && confirmed(s))
+		const guidance = presentedFile(run)
 			? "Review the presented file in Planning results."
 			: run.taskType === "planning" ? "Check Planning results for a plan to review and accept." : "The task is still open.";
 		return message("waiting", "Waiting for task completion", guidance, waiting);

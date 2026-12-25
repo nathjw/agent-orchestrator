@@ -5,6 +5,10 @@ export function confirmed(step: Step) {
 	return !!step.received && !step.failed && (!step.receipt || step.receipt === "accepted");
 }
 
+export function presentedFile(run: Run) {
+	return run.steps?.some(step => step.name === "ao.present" && step.status === "settled" && !step.superseded && confirmed(step));
+}
+
 // An accepted merge request is distinct from a merged PR. Use the
 // recorded outcome here even after a later revision replaces this attempt.
 export function mergeResult(step: Step) {

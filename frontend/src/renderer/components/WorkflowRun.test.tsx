@@ -1863,6 +1863,13 @@ it.skipIf(!inspections)("directs a confirmed Planning lead to Planning results i
 	expect(projectRun(run).headline.reason).toContain("Planning results");
 });
 
+it.skipIf(!inspections)("recognises a presented file awaiting acceptance in engine inspections", () => {
+	const run = inspection("planning-presented");
+	expect(run.active).toBe(true);
+	expect(run.waits).toContain("awaiting ao.taskCompleted");
+	expect(projectRun(run).headline.reason).toBe("Review the presented file in Planning results.");
+});
+
 it("only gives missing PR guidance to an implementation lead", () => {
 	const waiting = { pullRequests: [], waits: ["awaiting ao.taskCompleted"], steps: [{ name: "task.lead", received: true }] };
 	const reason = (taskType?: string) => situation({ ...waiting, taskType }).headline.reason;
