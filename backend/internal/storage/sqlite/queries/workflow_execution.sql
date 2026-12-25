@@ -530,15 +530,6 @@ WHERE s.project_id=sqlc.arg(project_id) AND r.executor='engine'
  AND instr(g.graph,sqlc.arg(source_key))>0
 ORDER BY r.rowid DESC LIMIT 21;
 
--- name: WorkflowParticipation :many
--- Only read path evidence for a page of matching nested snapshots.
-SELECT DISTINCT CAST(json_extract(e.value,'$.Path') AS TEXT) AS path
-FROM workflow_history h, json_each(h.transitions) e WHERE h.run_id=sqlc.arg(run_id) AND instr(json_extract(e.value,'$.Path'),'/call/')>0
-UNION
-SELECT DISTINCT CAST(json_extract(w.value,'$.Path') AS TEXT) AS path
-FROM workflow_history h, json_each(h.waits) w WHERE h.run_id=sqlc.arg(run_id) AND instr(json_extract(w.value,'$.Path'),'/call/')>0
-LIMIT 4097;
-
 -- name: WorkflowSavedPage :many
 SELECT CAST(u.kind AS TEXT) AS kind,u.id,CAST(COALESCE(u.ref,'') AS TEXT) AS ref,
  CAST(COALESCE(u.snapshot,'') AS TEXT) AS snapshot,
@@ -552,5 +543,6 @@ LEFT JOIN workflow_owners o ON o.root=s.id
 LEFT JOIN workflow_snapshots g ON g.digest=u.snapshot
 WHERE u.project_id=sqlc.arg(project_id) AND u.kind IN ('Queue item','Task','Project defaults')
  AND (u.kind,u.id)>(sqlc.arg(after_kind),sqlc.arg(after_id))
- AND (u.ref=sqlc.arg(ref) OR instr(g.graph,sqlc.arg(source_key))>0)
+ AND (u.ref=sqlc.arg(ref) OR instr(g.graph,sqlc.arg(source_key))>0
+      OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
 ORDER BY u.kind,u.id LIMIT 21;

@@ -328,6 +328,6 @@ func (c *SessionsController) workflowActivity(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid workflow activity request", nil)
 		return
 	}
-	page, err := c.Workflows.Store.WorkflowActivity(ctx, queueProject(r), in)
+	page, err := c.Workflows.WorkflowActivity(ctx, queueProject(r), in)
 	c.workflowControl(w, r, page, err)
 }

@@ -296,7 +296,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	}
 	activity := func(ref string, all bool) store.WorkflowActivityPage {
 		t.Helper()
-		page, err := h.Store.WorkflowActivity(h.ctx, "project", store.WorkflowActivityRequest{Ref: ref, Runs: true, AllVersions: all})
+		page, err := h.WorkflowActivity(h.ctx, "project", store.WorkflowActivityRequest{Ref: ref, Runs: true, AllVersions: all})
 		must(t, err)
 		if page.Incomplete {
 			t.Fatal("incomplete activity", page)
@@ -499,5 +499,58 @@ func TestOpenedReaderClosureBeforeHostWake(t *testing.T) {
 	advanceLive(h, host)
 	if v := h.view(); len(v.Commands) != 0 || len(v.State.Pending) != 0 {
 		t.Fatal("unsent work retained after host wake", len(v.Commands))
+	}
+}
+
+func TestWorkflowActivityImmediateReturn(t *testing.T) {
+	h := fixture(t, implementation, false)
+	publish := func(ref, source string) {
+		t.Helper()
+		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: source})
+		must(t, err)
+	}
+	publish("team.echo@1", `apiVersion: ao/v1
+id: team.echo@1
+inputs: {brief: Text}
+outputs: {text: Text}
+steps:
+  - end: {text: $in.brief}
+`)
+	publish(design, `apiVersion: ao/v1
+id: team.design-first@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+steps:
+  - id: echo
+    call: team.echo@1
+    with: {brief: $in.prompt}
+  - id: approval
+    human: "Begin work?"
+    with: {brief: $echo.text}
+    choices: [approve, reject]
+  - if: {eq: [$approval.choice, reject]}
+    then:
+      - end: rejected
+  - id: build
+    call: ao.implementation@1
+    with: {prompt: $echo.text, files: $in.files}
+  - end: {result: $build.result}
+`)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: design, Harness: "codex"})
+	must(t, err)
+	rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: design, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: h.dir}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+	must(t, err)
+	h.id.Root = rec.ID
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "private brief", true))
+	host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	h.gate("approve")
+	for _, ref := range []string{implementation, "team.echo@1"} {
+		page, err := h.WorkflowActivity(h.ctx, "project", store.WorkflowActivityRequest{Ref: ref, Runs: true})
+		must(t, err)
+		if page.Incomplete || ref == implementation && len(page.Items) != 0 || ref == "team.echo@1" &&
+			(len(page.Items) != 1 || !slices.Equal(page.Items[0].Calls, []string{"echo · team.echo@1"})) {
+			t.Fatalf("wrong participation for %s: %+v", ref, page)
+		}
 	}
 }

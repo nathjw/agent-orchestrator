@@ -2312,39 +2312,6 @@ func (q *Queries) WorkflowPageCommands(ctx context.Context, arg WorkflowPageComm
 	return items, nil
 }
 
-const workflowParticipation = `-- name: WorkflowParticipation :many
-SELECT DISTINCT CAST(json_extract(e.value,'$.Path') AS TEXT) AS path
-FROM workflow_history h, json_each(h.transitions) e WHERE h.run_id=?1 AND instr(json_extract(e.value,'$.Path'),'/call/')>0
-UNION
-SELECT DISTINCT CAST(json_extract(w.value,'$.Path') AS TEXT) AS path
-FROM workflow_history h, json_each(h.waits) w WHERE h.run_id=?1 AND instr(json_extract(w.value,'$.Path'),'/call/')>0
-LIMIT 4097
-`
-
-// Only read path evidence for a page of matching nested snapshots.
-func (q *Queries) WorkflowParticipation(ctx context.Context, runID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, workflowParticipation, runID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		items = append(items, path)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const workflowPin = `-- name: WorkflowPin :one
 SELECT run_id, ref, artifact, session, path, version, sha, content FROM workflow_pins WHERE run_id=? AND ref=?
 `
@@ -2515,7 +2482,8 @@ LEFT JOIN workflow_owners o ON o.root=s.id
 LEFT JOIN workflow_snapshots g ON g.digest=u.snapshot
 WHERE u.project_id=?1 AND u.kind IN ('Queue item','Task','Project defaults')
  AND (u.kind,u.id)>(?2,?3)
- AND (u.ref=?4 OR instr(g.graph,?5)>0)
+ AND (u.ref=?4 OR instr(g.graph,?5)>0
+      OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
 ORDER BY u.kind,u.id LIMIT 21
 `
 

@@ -39,7 +39,7 @@ type WorkflowActivityItem struct {
 // WorkflowActivity reads saved selections separately from executions. The SQL
 // source-key filter is just a candidate search over canonical JSON. Confirm
 // exact membership using the signed-off snapshot, never a current definition.
-func (s *Store) WorkflowActivity(ctx context.Context, id domain.ProjectID, in WorkflowActivityRequest) (WorkflowActivityPage, error) {
+func (s *Store) WorkflowActivity(ctx context.Context, id domain.ProjectID, in WorkflowActivityRequest, callPaths func(gen.WorkflowRun) ([]string, error)) (WorkflowActivityPage, error) {
 	page := WorkflowActivityPage{Items: []WorkflowActivityItem{}}
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return page, ErrWorkflowScope
@@ -86,7 +86,12 @@ func (s *Store) WorkflowActivity(ctx context.Context, id domain.ProjectID, in Wo
 				}
 				item := WorkflowActivityItem{ID: row.ID, Kind: row.Kind, Title: row.Title, Status: row.Status, Root: row.Ref, Run: row.RunID}
 				if row.Ref != in.Ref {
-					topology := load(row.Snapshot).Topology()
+					var topology *flow.Topology
+					if row.Kind == "Project defaults" && row.Snapshot == "" {
+						topology = defaultTopology(ctx, q, id, row.Ref)
+					} else {
+						topology = load(row.Snapshot).Topology()
+					}
 					if topology == nil || topology.Root != row.Ref {
 						page.Incomplete = true
 						continue
@@ -140,14 +145,14 @@ func (s *Store) WorkflowActivity(ctx context.Context, id domain.ProjectID, in Wo
 				}
 			}
 			if slices.ContainsFunc(graph.Nodes, func(n flow.RunNode) bool { return n.Kind == "call" && matches(n.Name) }) {
-				paths, err := q.WorkflowParticipation(ctx, row.ID)
-				if err != nil || len(paths) > 4096 {
-					page.Incomplete = true
+				run, err := q.GetWorkflowRun(ctx, row.ID)
+				if err != nil {
+					return err
 				}
-				item.Calls = matchingInvocations(plan, paths, matches)
-				if len(item.Calls) > 64 {
+				calls, complete := matchingInvocations(plan, run, callPaths, matches)
+				item.Calls = calls
+				if !complete {
 					page.Incomplete = true
-					item.Calls = item.Calls[:64]
 				}
 			}
 			if matches(item.Root) || len(item.Calls) > 0 {
@@ -159,22 +164,50 @@ func (s *Store) WorkflowActivity(ctx context.Context, id domain.ProjectID, in Wo
 	return page, err
 }
 
-// A pinned but unreached call (for example after rejection) is not a
-// participation. Multiple receipts inside one dynamic call count once.
-func matchingInvocations(plan flow.Plan, paths []string, matches func(string) bool) []string {
+// Project defaults retain an exact published ref but no launch snapshot.
+// Only resolve this one root. Historical selections never use the catalogue.
+func defaultTopology(ctx context.Context, q *gen.Queries, id domain.ProjectID, ref string) *flow.Topology {
+	docs, err := workflowDefinitions(ctx, q, id)
+	if err != nil {
+		return nil
+	}
+	for _, d := range docs {
+		if d.Published && d.Ref == ref {
+			var topology *flow.Topology
+			_, err = flow.InspectWithChecks(d, docs, "", func(plan flow.Plan) error {
+				topology = plan.Topology()
+				return nil
+			})
+			if err == nil {
+				return topology
+			}
+			break
+		}
+	}
+	return nil
+}
+
+// Every ancestor has its own entry. Count just the call at this frame,
+// retaining distinct occurrences across iterations and event handlers.
+func matchingInvocations(plan flow.Plan, run gen.WorkflowRun, callPaths func(gen.WorkflowRun) ([]string, error), matches func(string) bool) ([]string, bool) {
+	if callPaths == nil {
+		return nil, false
+	}
+	paths, err := callPaths(run)
+	if err != nil {
+		return nil, false
+	}
 	var calls []string
-	seen := map[string]bool{}
+	slices.Sort(paths)
 	for _, path := range paths {
 		for _, call := range plan.Invocations(path) {
-			if seen[call.Path] || !matches(call.Ref) {
-				continue
-			}
-			seen[call.Path] = true
-			calls = append(calls, call.Label)
-			if len(calls) > 64 {
-				return calls
+			if call.Path == path && matches(call.Ref) {
+				calls = append(calls, call.Label)
+				if len(calls) > 64 {
+					return calls[:64], false
+				}
 			}
 		}
 	}
-	return calls
+	return calls, true
 }

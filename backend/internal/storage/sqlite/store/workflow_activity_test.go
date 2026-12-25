@@ -74,17 +74,17 @@ func TestWorkflowActivityExactUpdates(t *testing.T) {
 		require.Equal(t, path[:8], calls[0].Path)
 	}
 	query := store.WorkflowActivityRequest{Ref: spec.Ref}
-	page, err := s.WorkflowActivity(ctx, id, query)
+	page, err := s.WorkflowActivity(ctx, id, query, nil)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	require.Equal(t, "Draft", page.Items[0].Status)
 	require.Len(t, page.Items[0].Calls, 2)
 	require.Empty(t, page.Items[0].Run)
 	require.NoError(t, s.UpsertProject(ctx, domain.ProjectRecord{ID: "foreign", Path: t.TempDir(), RegisteredAt: time.Now()}))
-	foreign, err := s.WorkflowActivity(ctx, "foreign", query)
+	foreign, err := s.WorkflowActivity(ctx, "foreign", query, nil)
 	require.NoError(t, err)
 	require.Empty(t, foreign.Items)
-	_, err = s.WorkflowActivity(caller.WithAgentScope(ctx, "worker", string(id)), id, query)
+	_, err = s.WorkflowActivity(caller.WithAgentScope(ctx, "worker", string(id)), id, query, nil)
 	require.Error(t, err)
 	before.Draft = false
 	require.NoError(t, s.EditWorkQueueItem(ctx, before))
@@ -140,12 +140,12 @@ func TestWorkflowActivityPages(t *testing.T) {
 		return nil
 	}))
 	in := store.WorkflowActivityRequest{Ref: domain.ImplementationWorkflow, Runs: true}
-	first, err := s.WorkflowActivity(ctx, id, in)
+	first, err := s.WorkflowActivity(ctx, id, in, nil)
 	require.NoError(t, err)
 	require.Len(t, first.Items, 20)
 	require.NotEmpty(t, first.Next)
 	in.Cursor = first.Next
-	last, err := s.WorkflowActivity(ctx, id, in)
+	last, err := s.WorkflowActivity(ctx, id, in, nil)
 	require.NoError(t, err)
 	require.Len(t, last.Items, 2)
 	require.Empty(t, last.Next)
@@ -154,4 +154,39 @@ func TestWorkflowActivityPages(t *testing.T) {
 		require.True(t, item.Historical)
 		require.NotContains(t, item.Title, "Private task input")
 	}
+}
+
+func TestWorkflowActivityIndirectDefaults(t *testing.T) {
+	s, id := queueFixture(t)
+	ctx := t.Context()
+	s.SetWorkflowAgentResolver(func(_ context.Context, _ domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		return flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort, AccountID: "fixture"}, nil
+	})
+	examples := flow.ExampleDefinitions()
+	spec, design := examples[0], examples[3]
+	newer := spec
+	newer.Ref = "team.specification@2"
+	newer.Source = strings.Replace(newer.Source, spec.Ref, newer.Ref, 1)
+	for _, d := range []flow.Definition{spec, newer, design} {
+		_, err := s.EditWorkflow(ctx, id, "publish", "", d)
+		require.NoError(t, err)
+	}
+	cfg := queueSettings()
+	cfg.WorkflowRef = design.Ref
+	_, err := s.UpdateProjectSettings(ctx, string(id), "demo", domain.ProjectConfig{WorkQueueDefaults: &cfg})
+	require.NoError(t, err)
+	lookup := func(ref string) []store.WorkflowActivityItem {
+		t.Helper()
+		page, err := s.WorkflowActivity(ctx, id, store.WorkflowActivityRequest{Ref: ref}, nil)
+		require.NoError(t, err)
+		require.False(t, page.Incomplete)
+		return page.Items
+	}
+	require.Len(t, lookup(design.Ref), 1)
+	require.Empty(t, lookup(newer.Ref))
+	items := lookup(spec.Ref)
+	require.Len(t, items, 1)
+	require.Equal(t, "Project defaults", items[0].Kind)
+	require.Equal(t, design.Ref, items[0].Root)
+	require.Equal(t, []string{"design · " + spec.Ref}, items[0].Calls)
 }
