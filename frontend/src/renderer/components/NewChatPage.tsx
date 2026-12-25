@@ -104,19 +104,21 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
+	const stalePick = Boolean(task.account?.value && hostAccounts.data && !accountRows.some((row) => row.id === task.account?.value && row.signedIn));
+	const keepAccount = !!task.workflowControl?.value.workflowRef;
+	const accountBlocked = keepAccount && stalePick ? "Restore the selected account in Host settings or choose another account." : undefined;
+	useEffect(() => {
+		if (stalePick && !keepAccount) task.account?.choose(undefined);
+	}, [stalePick, keepAccount]);
 	const accountChoice: AccountChoice | undefined = task.account && accountRows.length > 0 ? {
 		options: accountRows.map((row) => ({ id: row.id, label: agentAccountLabel(row, accountRows), disabled: !row.signedIn })),
 		value: task.account.value ?? accountRows.find((row) => row.default)?.id,
 		onPick: task.account.choose,
-		disabled: accountRows.length < 2,
+		disabled: !accountBlocked && accountRows.length < 2,
 	} : undefined;
 	// Sends read the latest render's launch, not the one they started in.
 	const taskRef = useRef(task);
 	taskRef.current = task;
-	const stalePick = Boolean(task.account?.value && hostAccounts.data && !accountRows.some((row) => row.id === task.account?.value && row.signedIn));
-	useEffect(() => {
-		if (stalePick) taskRef.current.account?.choose(undefined);
-	}, [stalePick]);
 	// The page this render shows. A send is bound to the page it started on.
 	const targetRef = useRef({ projectId, hostId });
 	targetRef.current = { projectId, hostId };
@@ -147,8 +149,10 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const fallbackRequest = useRef<string | undefined>(undefined);
 	const fallbackInFlight = useRef(false);
 	const [heldAttachments, setHeldAttachments] = useState<FileAttachmentPayload[]>([]);
+	const [heldIds, setHeldIds] = useState<string[]>([]);
 	const [attachmentsPreparing, setAttachmentsPreparing] = useState(false);
-	const onHeldAttachmentsChange = useCallback((attachments: FileAttachmentPayload[], preparing: boolean) => {
+	const onHeldAttachmentsChange = useCallback((attachments: FileAttachmentPayload[], preparing: boolean, ids: string[] = []) => {
+		setHeldIds(ids);
 		setHeldAttachments(attachments);
 		setAttachmentsPreparing(preparing);
 	}, []);
@@ -226,9 +230,12 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const pendingLaunch = readPendingLaunch(hostKey, draftScope);
 	const [verified, setVerified] = useState<{ id: string; files: FileAttachmentPayload[] }>();
 	const retryFiles = verified && verified.id === pendingLaunch?.clientMessageId ? verified.files : undefined;
-	const pendingDelivery = recovery && readChatSessionDraft(draftScope).composer.delivery;
+	// A workflow selected in the ordinary composer may be absent from the
+	// fresh form after a reload. The unresolved request owns its uploads.
+	const verifyRetry = !!(recovery || (pendingLaunch ? pendingLaunch.replay.workflowRef : workflow));
+	const pendingDelivery = verifyRetry && readChatSessionDraft(draftScope).composer.delivery;
 	const missingJournal = pendingDelivery && pendingDelivery.state === "dispatching" && !Array.isArray(pendingLaunch?.documents);
-	const needsFiles = Boolean(recovery && pendingLaunch?.documents?.length && !retryFiles);
+	const needsFiles = Boolean(pendingLaunch?.documents?.length && !retryFiles);
 	const retryBlocked = missingJournal ? "The original launch details are unavailable. Check your tasks before starting another run."
 		: needsFiles ? "Reattach the original documents to retry." : undefined;
 	useEffect(() => {
@@ -315,10 +322,10 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		if (!validateAgentName()) throw Object.assign(new Error("Agent name is required. Enter a name to continue."), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
-		if (recovery && (retryBlocked || (pendingLaunch && !saved))) {
+		if (retryBlocked || (verifyRetry && pendingLaunch && !saved)) {
 			throw new Error(retryBlocked ?? "The pending launch changed. Reopen this draft.");
 		}
-		if (recovery && saved) {
+		if (saved && (verifyRetry || saved.replay.workflowRef)) {
 			if (!saved.documents || saved.documents.length !== (retryFiles?.length ?? 0) ||
 				JSON.stringify(saved.documents) !== JSON.stringify(pendingLaunch?.documents)) {
 				throw new Error("Reattach the original documents to retry.");
@@ -327,9 +334,9 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		}
 		// An echo removes the tray that owns live preview validation. Leave it
 		// mounted for a fresh send so a refetch or consent can still finish.
-		if (!saved && !taskRef.current.workflowPreviewReady) {
+		if (!saved && (accountBlocked || !taskRef.current.workflowPreviewReady)) {
 			throw Object.assign(
-				new Error("Check the workflow preview and confirm the GitHub publisher if required, then send again."),
+				new Error(accountBlocked ?? "Check the workflow preview and confirm the GitHub publisher if required, then send again."),
 				{ name: "TaskCreateError", code: "TASK_CREATE_FAILED" },
 			);
 		}
@@ -360,7 +367,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			let documents: DocumentCheck[] | undefined;
-			if (recovery && !saved) {
+			if (!saved && (recovery || replay.workflowRef)) {
 				try {
 					documents = await documentChecks(attachments ?? []);
 				} catch {
@@ -375,7 +382,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 					clientMessageId, projectId: target.projectId, replay, settings, documents,
 					...(taskAgent ? { taskAgentName: agentName } : {}),
 				});
-				if (recovery && !recorded) {
+				if (documents && !recorded) {
 					throw Object.assign(new Error("Couldn’t save the launch details for a safe retry. Nothing was sent."), { name: "TaskCreateError" });
 				}
 				if (documents?.length && attachments) setVerified({ id: clientMessageId, files: attachments });
@@ -401,7 +408,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const sendFallback = async () => {
 		const text = readChatSessionDraft(draftScope).composer.text.trim();
 		// A second click before the page re-renders must not start it twice.
-		if (!text || fallbackInFlight.current || attachmentsPreparing || !validateAgentName()) return;
+		if (!text || fallbackInFlight.current || accountBlocked || attachmentsPreparing || !validateAgentName()) return;
 		fallbackInFlight.current = true;
 		const target = { ...targetRef.current };
 		fallbackRequest.current ??= crypto.randomUUID();
@@ -471,9 +478,9 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		</div>
 	) : task.status ? (
 		<p role="status" className="px-1 text-xs text-foreground">{task.status}</p>
-	) : task.fallbackAction && !(recovery && pendingLaunch) ? (
+	) : task.fallbackAction && !(verifyRetry && pendingLaunch) ? (
 		<div className="flex items-center justify-end">
-			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
+			<Button size="sm" variant="secondary" disabled={!!accountBlocked || attachmentsPreparing || !task.workflowPreviewReady} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
 		</div>
 	) : pendingLaunch && refusedRetry ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{refusedRetry}</p>
@@ -494,6 +501,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 
 	return (
 		<div ref={page} className="flex h-full min-h-0 flex-col">
+			{accountBlocked && !pendingLaunch && <p role="alert" className="px-4 py-2 text-sm">{accountBlocked}</p>}
 			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{recovery.ref ? "Attach your documents before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
@@ -552,7 +560,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
 				// Workflow input files come from launch attachments. Staging would
 				// replace their bytes with paths in the prompt.
-				onStageAttachments={workspaceReady && !recovery ? stagePrepared : undefined}
+				onStageAttachments={workspaceReady && !recovery && !task.workflowControl?.value.workflowRef ? stagePrepared : undefined}
 				filePaths={workspaceFiles.data?.paths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				skills={skills}
@@ -564,11 +572,14 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 						<Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button>
 					</div>
 				) : (
-					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay}>
+					<NewChatTray key={hostKey} task={task} files={{
+						ids: heldIds, pending: attachmentsPreparing,
+						attach: () => page.current?.querySelector<HTMLInputElement>('[aria-label="Message tools"] input[type="file"]')?.click(),
+					}} frozen={frozen} replay={pendingLaunch?.replay}>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow || !!recovery} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 					</NewChatTray>
 				)}
-				sendBlockedReason={retryBlocked}
+				sendBlockedReason={retryBlocked ?? (!pendingLaunch ? accountBlocked ?? (!task.workflowPreviewReady ? "Check the workflow setup before sending." : undefined) : undefined)}
 				validateSend={taskAgent ? validateAgentName : undefined}
 				onSend={send}
 				busy={pending}

@@ -338,10 +338,14 @@ func (b block) checkPanel(path string, call *node, m Record) {
 
 // A pinned caller may rename or forward inputs. Use the default port
 // only when the lead has no corresponding binding.
+type evidencePort struct{ panel, lead, defaultInput string }
+
+var panelEvidence = []evidencePort{
+	{"prompt", "brief", "prompt"}, {"files", "files", "files"}, {"spec", "plan", "plan"},
+}
+
 func (b block) checkPanelInputs(path string, call *node) {
-	for _, port := range []struct{ panel, lead, defaultInput string }{
-		{"prompt", "brief", "prompt"}, {"files", "files", "files"}, {"spec", "plan", "plan"},
-	} {
+	for _, port := range panelEvidence {
 		e := call.inputs[port.panel]
 		if e == nil {
 			continue

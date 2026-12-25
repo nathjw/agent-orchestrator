@@ -20,7 +20,7 @@ import (
 
 // The digest in a submitted settings object is never trusted. Resolve again
 // when a draft becomes executable or its inputs are edited.
-func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool) (domain.WorkflowLaunch, error) {
+func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool, files []domain.WorkQueueAttachment) (domain.WorkflowLaunch, error) {
 	key := settings.WorkflowPanelKey
 	settings.WorkflowPanelKey = ""
 	if key != "" && (settings.WorkflowRef == "" || !settings.AutoReview || settings.TaskType.WithDefault() != domain.TaskImplementation) {
@@ -37,7 +37,7 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{PanelKey: key, Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Assign: true, HasFiles: workflow.HasQueueFiles(files), PanelKey: key, Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	if err != nil {
 		var invalid workflowSelectionError
 		if !errors.As(err, &invalid) {
@@ -376,10 +376,13 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 	if err != nil {
 		return err
 	}
+	if err = p.CheckAssignment(workflow.HasQueueFiles(i.Attachments)); err != nil {
+		return err
+	}
 	if err = s.workflowAccess(ctx, i.ProjectID, p, &workflow.ReviewerSelection{AutoReview: &cfg.AutoReview, Reviewers: append([]domain.ReviewerConfig{cfg.Reviewer}, cfg.AdditionalReviewers...)}, nil); err != nil {
 		return err
 	}
-	for _, agent := range p.Readers() {
+	for _, agent := range p.RequiredReaders(cfg.AutoReview) {
 		if err := s.CheckPinnedAgent(ctx, i.ProjectID, p.Role(agent.Key())); err != nil {
 			return fmt.Errorf("%s: %w", agent.Role, err)
 		}

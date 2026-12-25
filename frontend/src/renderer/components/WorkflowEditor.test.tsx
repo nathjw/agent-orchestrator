@@ -205,6 +205,11 @@ it("copies Implementation and replaces only its review handler with the selected
 		{ action: "ao.submitReview", with: { pr: "$pr", report: "$panel.report" } },
 	];
 	const replacement = JSON.stringify({ event: "ao.reviewTarget", steps });
+	host.POST.mockImplementationOnce(async (_, { body }) => {
+		const doc = JSON.parse(body.definition.source);
+		doc.watch[1] = { event: "ao.reviewTarget", steps: [steps[0], { ...steps[1], call: panel.id, roster }, steps[2]] };
+		return { data: { definition: { ...body.definition, taskType: "implementation", document: JSON.stringify(doc) }, panelWorkflow: panel.id, panelRoles: roster } };
+	});
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor
@@ -223,10 +228,11 @@ it("copies Implementation and replaces only its review handler with the selected
 	const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
 	expect(load(source)).toEqual({
 		id: "team.implementation@1",
-		inputs: { prompt: "Text", plan: "Artifact" },
+		inputs: { prompt: "Text" },
 		watch: [other, { event: "ao.reviewTarget", steps: [steps[0], { ...steps[1], call: panel.id, roster }, steps[2]] }],
 	});
-	expect(host.POST).not.toHaveBeenCalled();
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ operation: "replaceReview", base: panel.id });
+	host.POST.mockClear();
 	host.POST.mockResolvedValueOnce({ data: {
 		definition: { ref: "team.implementation@1", source, document: JSON.stringify(load(source)), revision: 0 },
 		actions: ["ao.submitReview"], panelRoles: roster, maxTurns: 1, width: 5,

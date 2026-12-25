@@ -28,7 +28,7 @@ export function workflowChoices(definitions: Definition[], evaluate: (d: Definit
 			...compatibility, definition, ref, id, version,
 			name: workflowName(ref, definition),
 			origin: id.startsWith("ao.") ? "Built-in" : "Project",
-			description: family?.description || (taskType === "implementation" ? "Implement changes and review pull requests."
+			description: definition.inspectionIssue ? "Could not validate this version." : family?.description || (taskType === "implementation" ? "Implement changes and review pull requests."
 				: taskType === "planning" ? "Prepare a plan or research a question." : "Use inside another workflow."),
 		};
 		byRef.set(ref, choice);

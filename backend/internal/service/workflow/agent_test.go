@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -260,7 +262,7 @@ func TestWorkflowAgentBeforeReservation(t *testing.T) {
 	}
 }
 
-func TestWorkflowAgentQueueSettings(t *testing.T) {
+func queuedResearch(t *testing.T) (*harness, domain.WorkQueueItem) {
 	h := fixture(t, implementation, false)
 	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
 	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
@@ -276,11 +278,38 @@ func TestWorkflowAgentQueueSettings(t *testing.T) {
 	}
 	item, err := h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{
 		ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "research", CreatedAt: h.now,
+		Attachments: []domain.WorkQueueAttachment{{Path: "attachment-1.md", Bytes: 8}},
 		Settings: domain.WorkQueueSettings{TaskType: domain.TaskPlanning, WorkflowRef: ref,
 			Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}},
 			Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}},
 	})
 	must(t, err)
+	return h, item
+}
+
+func TestWorkflowQueueLostInput(t *testing.T) {
+	h, item := queuedResearch(t)
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+	must(t, err)
+	defer db.Close()
+	_, err = db.Exec("UPDATE work_queue_items SET attachments_json='[]' WHERE id=?", item.ID)
+	must(t, err)
+	for range 2 {
+		_, ok, err := h.Store.ClaimWorkQueueItem(h.ctx, "project", "attempt", "dispatch", h.now)
+		must(t, err)
+		require.False(t, ok)
+		got, _, err := h.Store.GetWorkQueueItem(h.ctx, item.ID)
+		must(t, err)
+		require.Empty(t, got.LeadSessionID)
+		require.Equal(t, item.State, got.State)
+		require.Equal(t, item.Revision+1, got.Revision)
+		require.Equal(t, item.Settings, got.Settings)
+		require.Contains(t, got.Error, "Add at least one source file")
+	}
+}
+
+func TestWorkflowAgentQueueSettings(t *testing.T) {
+	h, item := queuedResearch(t)
 	h.Store.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
 		return flow.TaskAgentSettings{AccountID: "replacement"}, nil
 	})

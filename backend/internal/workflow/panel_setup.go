@@ -13,6 +13,37 @@ var (
 	ErrReviewerUnavailable = errors.New("Install and sign in to the reviewer agent in Host settings, then retry.")
 )
 
+// AgentUnavailable identifies the definition that needs attention while
+// preserving the resolver error for retry and conflict handling.
+type AgentUnavailable struct {
+	Workflow, Agent string
+	Cause           error
+}
+
+func (e AgentUnavailable) Unwrap() error { return e.Cause }
+
+func (e AgentUnavailable) Reason() string {
+	switch {
+	case errors.Is(e.Cause, ErrReviewerModel):
+		return "model"
+	case errors.Is(e.Cause, ErrReviewerAccount):
+		return "account"
+	default:
+		return "availability"
+	}
+}
+
+func (e AgentUnavailable) Error() string {
+	switch e.Reason() {
+	case "model":
+		return e.Agent + " needs a model and effort available on this host. Check the agent in " + e.Workflow + "."
+	case "account":
+		return e.Agent + " needs its account restored in Host settings."
+	default:
+		return e.Agent + " is unavailable. Check Host settings and the agent in " + e.Workflow + "."
+	}
+}
+
 // PanelSetup is an operator preview. Key is a freshness check, never authority
 // to launch a reviewer or post a comment.
 type PanelSetup struct {

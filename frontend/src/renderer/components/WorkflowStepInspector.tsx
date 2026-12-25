@@ -29,7 +29,7 @@ function comparedChoices(reference: string, expression: Value): string[] {
 
 type Props = InspectorProps & { node: FlowNode; inspect: (definition: Definition) => void; remove: () => void };
 
-export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, edit, selection, inspect, remove }: Props) {
+export function WorkflowStepInspector({ hostId, projectId, graph, node, doc, catalogue, readOnly, edit, selection, inspect, remove }: Props) {
 	const v = node.value;
 	const dependents = v.id && node.kind !== "event" ? consumers(graph, v) : [];
 	const sources = availableSources(node, doc, catalogue);
@@ -85,7 +85,7 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 		{node.kind === "event" && <>
 			{selectField("event", "When this happens", events.map(c => c.name))}
 			<p>The trigger supplies the current event. Each occurrence can start these steps while the workflow is active.</p>
-			{!readOnly && v.event === "ao.reviewBatch" && <ReviewReplacement catalogue={catalogue} doc={doc} edit={edit} />}
+			{!readOnly && v.event === "ao.reviewBatch" && <ReviewReplacement hostId={hostId} projectId={projectId} catalogue={catalogue} doc={doc} edit={edit} />}
 			{!readOnly && <button className={button} onClick={remove}>Remove handler</button>}
 		</>}
 		{node.kind === "action" && <>

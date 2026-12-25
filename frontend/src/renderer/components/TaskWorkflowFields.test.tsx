@@ -504,3 +504,95 @@ it("keeps a late v9 preview out of the v12 selection and clears scoped consent",
 	expect(screen.getByRole("status")).toHaveTextContent(JSON.stringify({ workflowRef: latest }));
 	expect(api.post.mock.calls.map(([, request]) => request.body.definition.ref)).toEqual([old, latest]);
 });
+
+it.each([false, true, undefined])("blocks a required analyst independently of automatic review (%s)", async active => {
+	panelCatalogue();
+	const valid = vi.fn();
+	const response = {
+		...example, panelRoles: active === undefined ? [] : example.panelRoles, panel: active === undefined ? undefined : { ...example.panel, active, matches: true },
+		issueOwners: [{ index: 0, workflow: panelRef, agent: "impact-analyst", reason: "model" }],
+		issues: ["impact-analyst: Choose a model available on this host."],
+	};
+	api.post.mockResolvedValue({ data: response });
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="h" projectId="p" review={{ worker: "codex", autoReview: active }}
+			value={{ workflowRef: panelRef, workflowPublisher: active ? example.workflowPublisher : undefined }}
+			onChange={vi.fn()} onValidityChange={valid} />
+	</QueryClientProvider>);
+	await screen.findByText(/Impact analyst needs a model/);
+	expect(valid.mock.calls.at(-1)?.[0]).toBe(false);
+	api.post.mockResolvedValue({ data: { ...response, issues: [], issueOwners: [] } });
+	await userEvent.setup().click(screen.getByRole("button", { name: "Retry setup" }));
+	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
+});
+
+it.each([false, true])("uses confirmed files on the current form only, compact %s", async compact => {
+	const user = userEvent.setup();
+	const ref = "team.compare@4";
+	const other = "team.question@1";
+	const definitions = [ref, other].map(id => ({ ref: id, published: true, taskType: "planning", requiresSourceFiles: id === ref }));
+	api.get.mockResolvedValue({ data: { types: [{type: "planning"}], definitions } });
+	const pending = Promise.withResolvers<{ data: { width: number; maxTurns: number } }>();
+	const ok = { data: { width: 2, maxTurns: 3 } };
+	api.post.mockResolvedValue(ok);
+	const attach = vi.fn();
+	const valid = vi.fn();
+	const ready = () => valid.mock.calls.at(-1)?.[0];
+	const cache = new QueryClient();
+	function Form({ ids, preparing, draft }: { ids: string[]; preparing?: boolean; draft?: boolean }) {
+		const [value, onChange] = useState<WorkflowDraft>({ taskType: "planning", workflowRef: ref });
+		return <QueryClientProvider client={cache}>
+			<textarea aria-label="Question" defaultValue="How could AO support foldable Android phones?" />
+			<TaskWorkflowFields hostId="host" projectId="project" value={value} onChange={onChange}
+				compact={compact} draft={draft} queueAutoMerge={draft === undefined ? undefined : false}
+				files={{ ids, pending: !!preparing, attach }} onValidityChange={valid} />
+		</QueryClientProvider>;
+	}
+	const view = render(<Form ids={[]} />);
+	await screen.findByText(/Add at least one source file/);
+	expect(ready()).toBe(false);
+	await user.click(screen.getByRole("button", { name: "Attach a file" }));
+	expect(attach).toHaveBeenCalledOnce();
+	view.rerender(<Form ids={[]} preparing />);
+	expect(ready()).toBe(false);
+	view.rerender(<Form ids={[]} draft />);
+	await waitFor(() => expect(ready()).toBe(true));
+	expect(screen.getByText(/before approval/)).toBeVisible();
+	view.rerender(<Form ids={[]} draft={false} />);
+	expect(ready()).toBe(false);
+	view.rerender(<Form ids={["retained.txt"]} draft={false} />);
+	await waitFor(() => expect(ready()).toBe(true));
+	api.post.mockReturnValueOnce(pending.promise);
+	view.rerender(<Form ids={["new.txt"]} draft={false} />);
+	expect(ready()).toBe(false);
+	view.rerender(<Form ids={[]} draft={false} />);
+	pending.resolve(ok);
+	await screen.findByText(/Add at least one source file/);
+	expect(ready()).toBe(false);
+	await user.click(screen.getByRole("button", { name: "Choose another workflow" }));
+	await user.type(screen.getByRole("searchbox"), other + "{Enter}");
+	await waitFor(() => expect(ready()).toBe(true));
+	expect(screen.queryByText(/Add at least one source file/)).toBeNull();
+	expect(screen.getByLabelText("Question")).toHaveValue("How could AO support foldable Android phones?");
+	await pickWorkflow(user, screen.getByRole("button", { name: "Workflow" }), ref);
+	await waitFor(() => expect(screen.getByRole("button", { name: "Attach a file" })).toHaveFocus());
+});
+
+it.each([undefined, false])("keeps strict API v1 previews compatible without launch support (queue merge %s)", async queueAutoMerge => {
+	const ref = "ao.implementation@1";
+	const definition = { ref, published: true, revision: 1, taskType: "implementation", source: "implementation" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }], definitions: [definition] } });
+	api.post.mockImplementation(async (_, { body }) => {
+		if (Object.keys(body).some(key => !["operation", "definition", "review"].includes(key)))
+			return { error: { code: "INVALID_WORKFLOW", message: "Invalid definition request" } };
+		return { data: { definition, width: 1, maxTurns: 1 } };
+	});
+	const valid = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="old" projectId="demo" value={{ workflowRef: ref }} queueAutoMerge={queueAutoMerge}
+			onChange={vi.fn()} onValidityChange={valid} />
+	</QueryClientProvider>);
+	await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("launch");
+	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
+});

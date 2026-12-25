@@ -29,7 +29,7 @@ func TestWorkflowPanelKeyRequiresAutomaticQueueCaller(t *testing.T) {
 		{TaskType: domain.TaskPlanning, WorkflowRef: domain.PlanningWorkflow, AutoReview: true},
 	} {
 		settings.WorkflowPanelKey = "untrusted"
-		_, err := new(Store).queueSnapshot(t.Context(), "project", &settings, true)
+		_, err := new(Store).queueSnapshot(t.Context(), "project", &settings, true, nil)
 		require.ErrorIs(t, err, domain.ErrPanelChanged)
 	}
 }

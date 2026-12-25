@@ -27,15 +27,17 @@ type Reader struct {
 	Instructions string `json:"instructions"`
 }
 type Definition struct {
-	templates      TemplateCatalogue
-	Family         *Family  `json:"family,omitempty"`
-	InitialDetails *Details `json:"initialDetails,omitempty"`
-	Ref            string   `json:"ref"`
-	Source         string   `json:"source"`
-	Document       string   `json:"document,omitempty"`
-	Revision       int64    `json:"revision"`
-	Published      bool     `json:"published"`
-	TaskType       string   `json:"taskType,omitempty"`
+	templates           TemplateCatalogue
+	RequiresSourceFiles bool     `json:"requiresSourceFiles,omitempty"`
+	InspectionIssue     string   `json:"inspectionIssue,omitempty"`
+	Family              *Family  `json:"family,omitempty"`
+	InitialDetails      *Details `json:"initialDetails,omitempty"`
+	Ref                 string   `json:"ref"`
+	Source              string   `json:"source"`
+	Document            string   `json:"document,omitempty"`
+	Revision            int64    `json:"revision"`
+	Published           bool     `json:"published"`
+	TaskType            string   `json:"taskType,omitempty"`
 }
 type ReaderContract struct {
 	Workflow string            `json:"workflow,omitempty"`
@@ -48,11 +50,14 @@ type ReaderContract struct {
 
 // IssueOwner links a host setup issue to an agent without deriving identity from its message.
 type IssueOwner struct {
+	Reason   string `json:"reason,omitempty" enum:"model,account,availability"`
 	Index    int    `json:"index"`
 	Workflow string `json:"workflow"`
 	Agent    string `json:"agent"`
 }
 type Preview struct {
+	MissingSourceFiles bool `json:"missingSourceFiles,omitempty"`
+
 	IssueOwners       []IssueOwner              `json:"issueOwners,omitempty"`
 	PanelWorkflow     string                    `json:"panelWorkflow,omitempty"`
 	Assignments       []Assignment              `json:"assignments,omitempty"`
@@ -113,7 +118,11 @@ func (p Plan) Role(name string) Role { return p.snapshot.Registry.Roles[name] }
 func (p Plan) Planning() bool {
 	return p.root != nil && p.root.signals["planAccepted"] != nil && p.root.signals["planAccepted"].kind == "Acceptance"
 }
-func (p Plan) describe() Preview {
+func (p Plan) describe() Preview { return p.describeFor(true) }
+
+// An agent may also be called outside the review handler. Exclude only
+// inactive occurrences, never a local alias across the whole graph.
+func (p Plan) describeFor(automatic bool) Preview {
 	v := Preview{PanelWorkflow: p.panelOwner, PanelRoles: p.PanelRoles(), Digest: p.hash, Calls: keys(p.snapshot.Sources)}
 	var paths map[*node]string
 	seen := map[string]bool{}
@@ -123,6 +132,9 @@ func (p Plan) describe() Preview {
 		walk(fn.steps, n, reactive)
 		for _, h := range fn.handlers {
 			v.Reactive = true
+			if !automatic && h.event == "ao.reviewTarget" {
+				continue
+			}
 			walk(h.steps, 1, true)
 		}
 	}
@@ -171,9 +183,10 @@ func (p Plan) describe() Preview {
 	visit(p.root, 1, false)
 	return v
 }
-func (p Plan) Readers() []Reader { return p.describe().Readers }
+func (p Plan) RequiredReaders(automatic bool) []Reader { return p.describeFor(automatic).Readers }
+func (p Plan) Readers() []Reader                       { return p.describe().Readers }
 func (p Plan) binding() string {
-	if _, err := Start(p, "preview", Record{"prompt": "brief", "files": []any{}}, Record{"assign": true}, 0); err != nil {
+	if err := checked(record(p.root.inputs), "inputs", Record{"prompt": "brief", "files": []any{}}); err != nil {
 		return ""
 	}
 	if _, err := p.ImplementationRoute(); err == nil && !p.Planning() {
@@ -307,6 +320,8 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 	}
 	def.Source = string(b)
 	def.TaskType = p.binding()
+	def.RequiresSourceFiles = p.RequiresSourceFiles()
+	def.InspectionIssue = ""
 	v.Definition = def
 	if base != "" {
 		for _, old := range catalogue {
@@ -330,7 +345,18 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 	return v, nil
 }
 
+// LaunchCheck is advisory. No caller-supplied file state is carried over
+// into resolution or stored with a selection.
+type LaunchCheck struct {
+	Task     domain.TaskType `json:"taskType"`
+	Queued   bool            `json:"queued"`
+	Merge    bool            `json:"autoMerge"`
+	HasFiles bool            `json:"hasFiles"`
+	Draft    bool            `json:"draft"`
+}
+
 type ReviewerSelection struct {
+	Launch     *LaunchCheck            `json:"-"`
 	AutoReview *bool                   `json:"autoReview,omitempty"`
 	Worker     string                  `json:"worker,omitempty"`
 	Reviewers  []domain.ReviewerConfig `json:"reviewers,omitempty"`
@@ -340,6 +366,7 @@ type Selection struct {
 	PanelKey                            string
 	Publisher                           *domain.WorkflowPublisher
 	Draft, Fork                         bool
+	Assign, HasFiles                    bool
 	Review                              *ReviewerSelection
 	Ref                                 string
 	Task                                domain.TaskType
@@ -357,6 +384,11 @@ func (s Selection) Resolve(docs []Definition) (domain.WorkflowLaunch, error) {
 			p, err := build(d, docs, lead, s.Queued, s.Merge, s.Task.WithDefault())
 			if err != nil {
 				return domain.WorkflowLaunch{}, err
+			}
+			if s.Assign && !s.Draft && !s.Fork {
+				if err := p.CheckAssignment(s.HasFiles); err != nil {
+					return domain.WorkflowLaunch{}, err
+				}
 			}
 			return domain.WorkflowLaunch{Graph: p.Snapshot(), Snapshot: p.Digest()}, nil
 		}

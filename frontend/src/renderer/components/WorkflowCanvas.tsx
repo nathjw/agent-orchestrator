@@ -525,7 +525,7 @@ export function WorkflowCanvas(props: Props) {
 					overview ? <div className="wf-agent">
 						<h3>{graph.watch.nodes.length} event handlers</h3>
 						<p>Each trigger runs its own steps in order and returns to listening. Events can overlap or repeat.</p>
-						{!readOnly && <ReviewReplacement catalogue={catalogue} doc={doc} edit={props.edit} />}
+						{!readOnly && <ReviewReplacement hostId={props.hostId} projectId={props.projectId} catalogue={catalogue} doc={doc} edit={props.edit} />}
 					</div> : selected?.kind === "agent" ? <WorkflowAgentInspector key={String(selected.value.agent)} {...props}
 						picker={picker?.path === selected.path ? picker : undefined} fresh={fresh === selected.path} node={selected} /> :
 						selected && selected.kind !== "unknown" ? <WorkflowStepInspector {...props} node={selected} inspect={inspectCall}

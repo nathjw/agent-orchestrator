@@ -1,3 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
+import { clientForSessionHost } from "../lib/host-clients";
+import { apiErrorException } from "../lib/api-error-exception";
+import { useWorkflowConnection } from "../hooks/useTaskTypes";
+import { WorkflowReviewEvidence } from "./WorkflowReviewEvidence";
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { callChoices, callDocument, panelChoices, pinCall, published, reviewSources, signalProblem, suggest } from "../lib/workflow-composition";
@@ -94,40 +99,67 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 
 // Implementation convenience. The daemon verifies each candidate with this
 // replacement, including ordered local agents and the real AO action contracts.
-export function ReviewReplacement({ catalogue, doc, edit }: {
+export function ReviewReplacement({ hostId, projectId, catalogue, doc, edit }: {
+ hostId: string; projectId?: string;
 	catalogue: Catalogue; doc: Fields; edit: (doc: Fields) => void;
 }) {
-	const [panel, choose] = useState("");
 	const handlers = doc.watch;
 	const replacement = projection(catalogue.replacement);
 	const call = Array.isArray(replacement?.steps) ? replacement.steps.find(s => isRecord(s) && s.call) : undefined;
-	if (!Array.isArray(handlers) || handlers.filter(h => record(h).event === "ao.reviewBatch").length !== 1 ||
-		!handlers.some(h => {
-			const { event, steps } = record(h);
-			return event === "ao.reviewBatch" && Array.isArray(steps) && steps.length === 1 &&
-				record(steps[0]).action === "ao.requestNativeReview";
-		}) ||
-		!replacement || !isRecord(call)) return null;
+	if (!Array.isArray(handlers) || !handlers.some(h => record(h).event === "ao.reviewBatch") ||
+		!replacement || !isRecord(call) || !projectId) return null;
 	const panels = panelChoices(catalogue, doc, replacement, call);
+	if (!panels.families.length) return <p>Publish a compatible review panel in this project first.</p>;
+	return <PanelChoice {...{ hostId, projectId, catalogue, doc, edit, panels }} />;
+}
+
+function PanelChoice({ hostId, projectId, catalogue, doc, edit, panels }: {
+	hostId: string; projectId: string; catalogue: Catalogue; doc: Fields; edit: (doc: Fields) => void;
+	panels: ReturnType<typeof panelChoices>;
+}) {
+	const [panel, choose] = useState("");
 	const selected = panels.byRef.get(panel);
-	const reviewers = selected && !selected.blocked && !selected.definition.family?.archived && catalogue.calls?.[panel]?.reviewers;
-	return <section className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
+	const eligible = selected && !selected.blocked && !selected.definition.family?.archived;
+	const source = JSON.stringify(doc);
+	const connection = useWorkflowConnection(hostId);
+	const check = useQuery({
+		queryKey: ["workflow-replacement", hostId, connection, projectId, panel, source],
+		enabled: !!eligible, retry: false, gcTime: 0,
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows", {
+				params: { path: { projectId } },
+				body: { operation: "replaceReview", base: panel, definition: { ref: String(doc.id), source, revision: 0, published: false } },
+			});
+			if (!data || error) throw apiErrorException(error);
+			if (data.panelWorkflow !== panel || data.definition.ref !== doc.id || !data.definition.document)
+				throw new Error("The selection changed. Check the panel again.");
+			return data;
+		},
+	});
+	const preview = eligible && !check.isFetching && !check.isError ? check.data : undefined;
+	const next = projection(preview?.definition.document);
+	const changed = Object.entries(record(next?.inputs)).filter(([name, type]) => record(doc.inputs)[name] === "Artifact?" && type === "Artifact");
+	const handler = Array.isArray(next?.watch) && next.watch.find(h => record(h).event === "ao.reviewTarget");
+	const steps = record(handler).steps;
+	const invocation = Array.isArray(steps) && steps.find(step => record(step).call === panel);
+	return <section className="grid min-w-0 gap-2 rounded-lg bg-muted p-3 [overflow-wrap:anywhere]">
 		<strong>Your usual reviewers</strong>
-		<p>This copy can use a review panel. The panel needs a plan file.</p>
-		{panels.families.length || panel ? <>
-			<WorkflowPicker label="Review workflow" placeholder="Choose published panel"
-				value={panel} choices={panels} onChange={choose} />
-			{reviewers && <>
-				<span>{reviewers.join(" → ")}</span>
-				<p>AO can offer this panel for the task. Confirm the GitHub publisher separately to post one combined comment.</p>
-			</>}
-			<button className={button} disabled={!reviewers} onClick={() => {
-				if (!reviewers) return;
-				call.call = panel;
-				call.roster = reviewers;
-				edit({ ...doc, inputs: { ...record(doc.inputs), plan: "Artifact" },
-					watch: handlers.map(h => record(h).event === "ao.reviewBatch" ? replacement : h) });
-			}}>Use this panel</button>
-		</> : <p>Publish a compatible review panel in this project first.</p>}
+		<p>Keep the usual review or choose a published panel for this copy.</p>
+		<WorkflowPicker label="Review workflow" placeholder="Choose published panel"
+			value={panel} choices={panels} onChange={choose} />
+		{check.isFetching && <p role="status">Checking this copy…</p>}
+		{check.error && <p role="alert">{check.error.message} Check the connections or wire the call manually.{" "}
+			<button type="button" className="underline" onClick={() => void check.refetch()}>Retry</button></p>}
+		{preview && next && <>
+			<p className="font-medium">{preview.definition.taskType === "implementation" ? "Can start directly from an Implementation task." :
+				"Use inside another workflow · This copy cannot start directly from a task."}</p>
+			{changed.map(([key]) => <p key={key}>This copy now requires a {key}. A caller such as Design first must supply the approved specification.</p>)}
+			<div>{Object.entries(record(record(invocation).with)).map(([key, source]) =>
+				<p key={key}>{key} ← {key === "pr" ? "Reserved pull request" : String(source)}</p>)}</div>
+			<WorkflowReviewEvidence preview={preview} catalogue={catalogue} />
+			{preview.issues?.map(issue => <p role="alert" key={issue}>{issue}</p>)}
+			<p>Confirm the GitHub publisher separately at launch.</p>
+		</>}
+		<button type="button" className={button} disabled={!next} onClick={() => next && edit(next)}>Use this panel</button>
 	</section>;
 }

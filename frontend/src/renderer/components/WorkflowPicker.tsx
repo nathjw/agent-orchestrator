@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { WorkflowChoices } from "../lib/workflow-choices";
-import { familyOf, versionOf, workflowName } from "../lib/workflow-definitions";
+import { sourceFileRequirement, familyOf, versionOf, workflowName } from "../lib/workflow-definitions";
 import { useBackNavigation } from "../lib/back-navigation";
 import { ArrowLeft, Check, ChevronsUpDown, History } from "./app-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -85,6 +85,10 @@ export function WorkflowPicker({ choices, label, value, onChange, disabled, comp
 			</PopoverTrigger>
 			<PopoverContent align="start" aria-label={label + " choices"} collisionPadding={8}
 				className="flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[min(24rem,calc(100vw-16px))] flex-col gap-1 p-1.5 text-sm [overflow-wrap:anywhere]"
+				onCloseAutoFocus={event => {
+					// The selected workflow can move focus to a missing input.
+					if (document.activeElement?.hasAttribute("data-workflow-fix")) event.preventDefault();
+				}}
 				onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}
 				onEscapeKeyDown={event => { event.preventDefault(); event.stopPropagation(); back(); }}
 				onKeyDown={event => {
@@ -122,6 +126,7 @@ export function WorkflowPicker({ choices, label, value, onChange, disabled, comp
 								<span className="block text-xs text-muted-foreground">
 									{row.blocked || row.manual || (history ? row === best ? "Latest compatible" : row.ref === value ? "Current selection" : "Published" : row.description)}
 								</span>
+								{row.definition.requiresSourceFiles && <span className="block text-xs">{sourceFileRequirement}</span>}
 								{!history && <span className="block text-xs text-muted-foreground">{row.ref}</span>}
 							</span>
 							{row.ref === value && <Check className="size-4 shrink-0" />}

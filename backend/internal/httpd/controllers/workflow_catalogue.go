@@ -20,9 +20,10 @@ type WorkflowRunQuery struct {
 }
 
 type WorkflowEdit struct {
+	Launch     *flow.LaunchCheck       `json:"launch,omitempty"`
 	MoveFrom   *flow.DraftOrigin       `json:"moveFrom,omitempty"`
 	Review     *flow.ReviewerSelection `json:"review,omitempty"`
-	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse"`
+	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse,replaceReview"`
 	Base       string                  `json:"base,omitempty"`
 	Definition flow.Definition         `json:"definition"`
 }
@@ -33,6 +34,7 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
+	LaunchChecks  bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
 	Reserved      []string                     `json:"reserved,omitempty"`
 	Retired       []string                     `json:"retired,omitempty"`
 	MaxExpanded   int                          `json:"maxExpanded,omitempty"`
@@ -134,6 +136,12 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid definition request", nil)
 			return
 		}
+		if in.Launch != nil && in.Operation == "preview" {
+			if in.Review == nil {
+				in.Review = &flow.ReviewerSelection{}
+			}
+			in.Review.Launch = in.Launch
+		}
 		v, err := c.Workflows.Store.EditWorkflowDocument(ctx, project, in.Operation, in.Base, in.Definition, in.Review, in.MoveFrom)
 		c.workflowControl(w, r, v, err)
 		return
@@ -147,6 +155,9 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		if d.Published {
 			if def, contract, e := flow.CatalogueEntry(d, docs); e == nil {
 				docs[i], calls[d.Ref] = def, contract
+			} else {
+				docs[i].InspectionIssue = e.Error()
+				docs[i].TaskType = ""
 			}
 		}
 	}
@@ -166,7 +177,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	result := WorkflowCatalogue{
-		Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
+		LaunchChecks: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
 		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(),
 	}
 	templates := flow.PublishedTemplates(docs)

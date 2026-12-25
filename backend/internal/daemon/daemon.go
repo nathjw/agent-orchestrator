@@ -572,12 +572,8 @@ func Run(version, commit string) (retErr error) {
 	store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
 		h := domain.AgentHarness(r.Harness)
 		var out flow.TaskAgentSettings
-		ready, err := agentSvc.EnsureAgentReadiness(ctx, r.Harness, domain.AgentReadinessPurposeLaunch)
-		if err != nil {
+		if err := checkWorkflowAgentReadiness(ctx, agentSvc, r.Harness); err != nil {
 			return out, err
-		}
-		if ready.EffectiveReadiness == domain.AgentReadinessNotReady {
-			return out, fmt.Errorf("install and sign in to %s in Host settings", r.Harness)
 		}
 		project, ok, err := store.GetProject(ctx, string(id))
 		if err != nil || !ok {
@@ -1650,6 +1646,17 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 		binary = resolved
 	}
 	return claudecodeagent.GateModelCatalog(ctx, binary, catalog)
+}
+
+func checkWorkflowAgentReadiness(ctx context.Context, provider ports.AgentReadinessProvider, harness string) error {
+	ready, err := provider.EnsureAgentReadiness(ctx, harness, domain.AgentReadinessPurposeLaunch)
+	if err != nil {
+		return err
+	}
+	if ready.EffectiveReadiness == domain.AgentReadinessNotReady {
+		return flow.ErrReviewerUnavailable
+	}
+	return nil
 }
 
 func workflowAgentSettings(cfg ports.SpawnConfig, project domain.ProjectConfig, models ports.AgentModelCatalog) (flow.TaskAgentSettings, error) {

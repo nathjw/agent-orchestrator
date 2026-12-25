@@ -395,7 +395,7 @@ export const ChatComposer = memo(function ChatComposer({
 	 * whose session is created by that send.
 	 */
 	holdAttachments?: boolean;
-	onHeldAttachmentsChange?: (attachments: FileAttachmentPayload[], preparing: boolean) => void;
+	onHeldAttachmentsChange?: (attachments: FileAttachmentPayload[], preparing: boolean, ids: string[]) => void;
 	/** A contextual prompt shown before an otherwise empty conversation begins. */
 	emptyPlaceholder?: string;
 	/** The provider's skills. Empty leaves `/` an ordinary character. */
@@ -752,9 +752,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const canAttach = (Boolean(onStageAttachments) || Boolean(holdAttachments)) && !queuedEditRecovery;
 	useEffect(() => {
 		if (!holdAttachments || !onHeldAttachmentsChange) return;
-		onHeldAttachmentsChange(fileAttachments.attachments.flatMap(({ stagedPath, mimeType, data, name }) =>
-			!stagedPath && data ? [{ mimeType, data, name }] : []), fileAttachments.preparing);
-	}, [fileAttachments.attachments, fileAttachments.preparing, holdAttachments, onHeldAttachmentsChange]);
+		const held = fileAttachments.attachments.filter(file => (!file.stagedPath || !onStageAttachments) && file.data && file.bytes > 0);
+		onHeldAttachmentsChange(held.map(({ mimeType, data, name }) => ({ mimeType, data: data!, name })),
+			fileAttachments.preparing, held.map(file => file.id));
+	}, [fileAttachments.attachments, fileAttachments.preparing, holdAttachments, onHeldAttachmentsChange, onStageAttachments]);
 
 	const slashCommands = useMemo<ChatSkill[]>(() => {
 		const allowedSkills = skills.filter((skill) => !/^(new|clear|daybreak)$/i.test(skill.name));
@@ -1720,7 +1721,9 @@ export const ChatComposer = memo(function ChatComposer({
 		await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
-		const settledAttachments = fileAttachments.getAttachments();
+		// Selecting a workflow after staging must still submit the original bytes.
+		const settledAttachments = fileAttachments.getAttachments().map(file =>
+			holdAttachments && !onStageAttachments && file.data && file.stagedPath ? { ...file, stagedPath: undefined } : file);
 		const settledPaths = settledAttachments.flatMap((attachment) =>
 			attachment.stagedPath ? [attachment.stagedPath] : []);
 		const attachedPaths = [

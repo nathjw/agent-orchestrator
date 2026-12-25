@@ -2,7 +2,7 @@ import { skipToken, useMutationState, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { taskTypeLabels, useTaskTypes } from "../hooks/useTaskTypes";
 import type { WorkflowWrite } from "../hooks/useWorkflowEditor";
-import { draftKey, familyOf, nextVersion, versionOf, workflowName, type Catalogue, type Definition, type WorkflowDocument } from "../lib/workflow-definitions";
+import { sourceFileRequirement, draftKey, familyOf, nextVersion, versionOf, workflowName, type Catalogue, type Definition, type WorkflowDocument } from "../lib/workflow-definitions";
 import { createVersion, history, inspect, title, type Owner } from "../lib/workflow-detail";
 import { label, record, type FlowNode } from "../lib/workflow-graph";
 import { dirty, projection } from "../lib/workflow-session";
@@ -47,6 +47,7 @@ export function WorkflowDetail({ initial, connections, ...props }: DetailProps &
 		if (draft) actions.edit(draft);
 	};
 	const explanation = def.family?.archived ? "Archived · Restore the family to use it for new work." :
+		def.inspectionIssue ? "Could not validate this version · " + def.inspectionIssue :
 		!owner || !contract ? "Readiness unavailable. Inspect the map or source and validate a draft." :
 		!def.taskType ? "Use in a workflow · A calling step supplies the inputs below." :
 		!task || !actions.start || types.isError ? "Task launch unavailable on this host." :
@@ -182,7 +183,7 @@ function Overview({ catalogue, owner, def, map }: { catalogue: Catalogue; owner?
 			<section className={panel}><h2 className="font-semibold">{def.taskType ? "What you supply" : "What the caller supplies"}</h2>
 				{!Object.keys(owner.graph.inputs).length && <p>No declared inputs.</p>}
 				{Object.entries(owner.graph.inputs).map(([k,v]) => <p key={k}>{k === "prompt" && v === "Text" ? "Task instructions" :
-					def.taskType && k === "files" && v === "Artifact[]" ? "Files · Attach any supporting files (optional)" : label(k) + " · " + String(v) + (String(v).endsWith("?") ? " (optional)" : "")}</p>)}
+					def.taskType && k === "files" && v === "Artifact[]" ? (def.requiresSourceFiles ? sourceFileRequirement : "Files · Attach any supporting files (optional)") : label(k) + " · " + String(v) + (String(v).endsWith("?") ? " (optional)" : "")}</p>)}
 				{owner.agents.filter(a => !a.template && a.steps.length).map(a => <p key={a.alias}>Independent agent · {a.alias} · {a.steps.map(n => n.title).join(", ")}</p>)}
 			</section>
 			<section className={panel}><h2 className="font-semibold">Can return on success</h2>

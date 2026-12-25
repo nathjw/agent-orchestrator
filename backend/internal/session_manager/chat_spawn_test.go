@@ -2182,3 +2182,34 @@ func TestWorkflowPanelSeedPrecedesProvision(t *testing.T) {
 		t.Fatal("workflow provisioned without the complete initial roster")
 	}
 }
+
+type fileWorkflowStore struct{ *workflowStore }
+
+func (s *fileWorkflowStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
+	docs := flow.ExampleDefinitions()
+	for i := range docs {
+		docs[i].Published = true
+	}
+	return selection.Resolve(docs)
+}
+
+func TestWorkflowMissingSourceBeforeChatProvision(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(launcher)
+	store := &fileWorkflowStore{&workflowStore{fakeStore: st}}
+	m.store = store
+	cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: "team.research@1", Prompt: "How does this work? https://example.org", ClientRequestID: "files", ClientRequestHash: "original"}
+	for _, files := range [][]ports.SpawnAttachment{nil, {{Ext: ".txt"}}} {
+		cfg.Attachments = files
+		_, _, _, err := m.Spawn(t.Context(), cfg)
+		if !errors.Is(err, flow.ErrSourceFiles) || len(st.sessions) != 0 || len(launcher.started) != 0 || store.id != "" {
+			t.Fatalf("unexpected launch %v / %d sessions", err, len(st.sessions))
+		}
+	}
+	cfg.Attachments = nil
+	cfg.Prompt = ""
+	_, _, _, err := m.Spawn(t.Context(), cfg)
+	if err != nil || store.assign {
+		t.Fatalf("interactive start: %v, assign %t", err, store.assign)
+	}
+}

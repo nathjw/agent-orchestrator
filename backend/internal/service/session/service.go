@@ -21,6 +21,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 const maxDisplayNameLen = 100
@@ -1939,6 +1940,13 @@ func mapSessionError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
+	var unavailable workflow.AgentUnavailable
+	if errors.As(err, &unavailable) {
+		return apierr.Conflict("WORKFLOW_AGENT_UNAVAILABLE", unavailable.Error(), nil)
+	}
+	if errors.Is(err, workflow.ErrSourceFiles) {
+		return apierr.Invalid("WORKFLOW_SOURCE_REQUIRED", workflow.ErrSourceFiles.Error(), nil)
+	}
 	if errors.Is(err, domain.ErrPanelChanged) || errors.Is(err, domain.ErrPublisherChanged) || errors.Is(err, domain.ErrPublisherMissing) || errors.Is(err, domain.ErrPublisherUnavailable) {
 		return apierr.Conflict("WORKFLOW_PANEL_CHANGED", err.Error(), nil)
 	}

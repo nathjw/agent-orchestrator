@@ -1086,3 +1086,40 @@ it.each(["agent", "PR"])("reveals the owning session and its %s tab from the emb
   useUiStore.setState({ developerMode, prView });
  }
 });
+
+it("checks retained and new files when a person approves a planning draft", async () => {
+	const ref = "team.compare@3";
+	const item = { ...make("first", { draft: true, workflowRef: ref }), prompt: "What changes for Android?",
+		settings: { ...settings, taskType: "planning", workflowRef: ref, autoReview: false, autoMerge: false },
+		attachments: [{ path: "attachment-saved.txt", name: "spec.txt", mimeType: "text/plain", bytes: 4 }] };
+	data.items = [item];
+	const definition = { ref, published: true, taskType: "planning", source: "{}", requiresSourceFiles: true };
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "planning", eligibility: {} }] } };
+		if (path.endsWith("/workflows")) return { data: { launchChecks: true, definitions: [definition] } };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	mocks.post.mockImplementation(async (_, { body }) => ({ data: { definition, maxTurns: 2, width: 1, missingSourceFiles: !body.launch.hasFiles } }));
+	const user = await setup();
+	await user.click(screen.getByRole("button", { name: "Implement first" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	const save = editor.getByRole("button", { name: "Save changes" });
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(editor.getByRole("button", { name: "Remove spec.txt" }));
+	await editor.findByText(/before approval/);
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(editor.getByRole("checkbox", { name: "Draft" }));
+	await editor.findByText(/Add at least one source file/);
+	expect(save).toBeDisabled();
+	const input = editor.getByLabelText("Work item attachments");
+	await user.upload(input, new File(["<svg/>"], "unsafe.svg", { type: "image/svg+xml" }));
+	await editor.findByText(/SVG files are not supported/);
+	expect(save).toBeDisabled();
+	expect(mocks.put).not.toHaveBeenCalled();
+	await user.upload(input, new File(["spec"], "actual.txt", { type: "text/plain" }));
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	expect(mocks.put.mock.calls[0][1].body).toMatchObject({
+		prompt: item.prompt, draft: false, settings: { workflowRef: ref }, attachments: [{ name: "actual.txt", data: "c3BlYw==" }],
+	});
+});

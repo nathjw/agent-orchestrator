@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
@@ -172,6 +175,16 @@ func (s liveSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	document := cfg.TaskType == domain.TaskPlanning && cfg.WorkflowRef != domain.PlanningWorkflow
 	if document {
 		cfg.WorkflowLaunch.ReserveChatOpening = true
+		item, _, err := h.Store.GetWorkQueueItem(ctx, cfg.WorkflowLaunch.Item)
+		must(h.T, err)
+		for i, a := range item.Attachments {
+			file, _, err := attachmentstore.New(h.dir).ForWorkQueue().Open(ctx, domain.SessionID(item.ID), a.Path)
+			must(h.T, err)
+			data, err := io.ReadAll(file)
+			must(h.T, err)
+			must(h.T, file.Close())
+			cfg.WorkflowLaunch.Files = append(cfg.WorkflowLaunch.Files, domain.WorkflowInput{Path: fmt.Sprintf(".ao/attachments/attachment-%d%s", i+1, filepath.Ext(a.Path)), Content: data})
+		}
 	}
 	rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{
 		Mode: cfg.RequestedMode, Metadata: domain.SessionMetadata{ArtifactDir: h.TempDir(), WorkspacePath: h.dir},
