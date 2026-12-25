@@ -1,4 +1,7 @@
-import { label, record } from "../lib/workflow-graph";
+import { producerMatches } from "../lib/workflow-composition";
+import { SourceLink } from "./WorkflowSourceLink";
+import { dataType, mismatch, port } from "../lib/workflow-language";
+import { record } from "../lib/workflow-graph";
 import { fits, type Source, typeName } from "../lib/workflow-ports";
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { NamedEntry } from "./WorkflowContracts";
@@ -12,6 +15,7 @@ export type ExpressionContext = {
 	doc: Fields;
 	readOnly: boolean;
 	choices?: Map<string, Value[]>;
+	producers?: Record<string, string>;
 };
 type Props = ExpressionContext & {
 	name: string;
@@ -30,6 +34,10 @@ export function Expression(props: Props) {
 	const args = op ? record(value)[op] : undefined;
 	const parts: Value[] = Array.isArray(args) ? args : args === undefined ? [] : [args];
 	const actual = source || (literal ? { type: typeof value === "number" ? "Int" : typeof value === "boolean" ? "Bool" : "Text", ref: "", title: "" } : undefined);
+	const required = props.producers && Object.hasOwn(props.producers, name) ? props.producers[name] : undefined;
+	const constrained = expected && !["Unknown", "Expression"].includes(expected);
+	const options = [...sources.values()].filter(item => (!constrained || fits(item, expected!, doc)) &&
+		(!required || producerMatches(item, required)));
 	const first = sources.get(String(parts[0]))?.type;
 	const listProblem = op === "empty" || op === "concat" || op === "flatten" ? parts.some(part => {
 		const type = sources.get(String(part))?.type;
@@ -39,13 +47,14 @@ export function Expression(props: Props) {
 	const problem = listProblem ? op === "concat" ? "Join lists of the same type." :
 		op === "flatten" ? "Choose a list of lists." : "Choose a list." :
 		ref && !source ? "Source unavailable. Choose a value in this scope." :
-		expected && value === undefined && !expected.endsWith("?") ? "Required · Choose a source." :
+		expected && value === undefined && !expected.endsWith("?") ? options.length ? "Choose a source." : "No compatible source at this point." :
 		expected && !["Unknown", "Expression"].includes(expected) && actual && !["Unknown", "Expression"].includes(actual.type) && !fits(actual, expected, doc)
-			? "Check type · " + actual.type + " → " + expected : "";
+			? mismatch(actual.type, expected, source ? source.ref === "$in.prompt" ? "The task description" : source.title : undefined)
+			: source && !options.includes(source) ? "Choose the verified result required by this step." : "";
 	const outcomes = op === "eq" && typeof parts[1] === "string" && !parts[1].startsWith("$") ? choices?.get(String(parts[0])) : undefined;
 	return <div className="wf-port">
 		<select className={input + " w-full"} aria-label={"Bind " + name} value={mode} disabled={readOnly}
-			aria-invalid={!!problem} title={source ? source.ref : undefined}
+			aria-invalid={!!problem} title={source ? source.title : undefined}
 			onChange={e => {
 				const key = e.target.value;
 				if (!key.startsWith("#")) return change(key);
@@ -55,18 +64,29 @@ export function Expression(props: Props) {
 				if (kind === "boolean") return change(true);
 				change({ [kind]: ["eq", "concat"].includes(kind) ? [value ?? "", ""] : value ?? "" });
 			}}>
-			<option disabled value="">Choose source</option>
-			{ref && !source && <option value={value}>{value} · Unavailable</option>}
-			{[...sources.values()].map(s => <option key={s.ref} value={s.ref}>{s.title} · {s.type}</option>)}
-			<optgroup label="Literal">
-				<option value="#string">Text</option><option value="#boolean">True or false</option><option value="#number">Integer</option>
-			</optgroup>
+			<option disabled value="">Get from…</option>
+			{ref && (!source || !options.includes(source)) && <option disabled value={value}>{source ? source.title + " · " + dataType(source.type) : "Unavailable source"}</option>}
+			{options.map(s => <option key={s.ref} value={s.ref}>{s.title} · {dataType(s.type, true)}</option>)}
+			{!required && <optgroup label="Literal">
+				{[["string", "Text"], ["boolean", "Bool"], ["number", "Int"]].map(([kind, type]) => {
+					const permitted = !constrained || expected?.replace(/\?$/, "") === type;
+					return permitted || mode === "#" + kind ? <option disabled={!permitted} key={kind} value={"#" + kind}>{dataType(type)}</option> : null;
+				})}
+			</optgroup>}
 			<optgroup label="Operation">
-				{Object.entries(operators).map(([k, title]) => <option key={k} value={"#" + k}>{title}</option>)}
+				{Object.entries(operators).map(([k, title]) => {
+					const permitted = !required && (!constrained || (["eq", "all", "empty"].includes(k) ?
+						expected?.startsWith("Bool") && !expected.includes("[") : expected?.includes("[]")));
+					return permitted || op === k ? <option disabled={!permitted} key={k} value={"#" + k}>{title}</option> : null;
+				})}
 			</optgroup>
 		</select>
 		{value !== undefined && !op && !literal && !ref && <p className="text-error">Choose a value or fix this expression in YAML.</p>}
-		{source && <span className="text-xs text-muted-foreground">{source.ref} · {source.type}</span>}
+		{source && <SourceLink source={source} />}
+		{value === undefined && options.length > 0 && constrained && <p>Get from {options.slice(0, 2).map(s => s.title).join(" or ")}{options.length > 2 && " or another earlier value"}.</p>}
+		{(expected || ref || op) && <details className="text-xs"><summary>Details</summary>
+			<code>{name} · {expected} {value !== undefined ? JSON.stringify(value) : ""}</code>
+		</details>}
 		{literal && (typeof value === "boolean" ?
 			<select className={input} aria-label={name + " value"} value={String(value)} disabled={readOnly}
 				onChange={e => change(e.target.value === "true")}><option>true</option><option>false</option></select> :
@@ -105,7 +125,7 @@ export function Mappings({ title, fields, expected, add, change, ...context }: E
 	return <section><strong>{title}</strong>
 		{[...keys].map(key => <div className="grid gap-1" key={key}>
 			<div className="flex items-center gap-1">
-				<span>{label(key)} {expected?.[key] && "· " + typeName(expected[key])}</span>
+				<span>{port(key)} {expected?.[key] && "· " + dataType(expected[key], true)}</span>
 				{Object.hasOwn(fields, key) && !context.readOnly && <button className="ml-auto px-1 text-xs"
 					aria-label={"Disconnect " + key} onClick={() => {
 						const next = { ...fields };

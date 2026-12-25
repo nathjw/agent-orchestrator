@@ -7,7 +7,10 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { provenance, templateDocument, titleOf } from "../lib/agent-templates";
 import { draftKey, versionOf, workflowName, type WorkflowDocument } from "../lib/workflow-definitions";
 import { history, propose, title, type Change, type Owner } from "../lib/workflow-detail";
-import { callChoices, messageNode } from "../lib/workflow-composition";
+import { dataType, expressionName, label } from "../lib/workflow-language";
+import { diagnostic, explain, technical } from "../lib/workflow-diagnostics";
+import { workflowGraph } from "../lib/workflow-graph";
+import { callChoices } from "../lib/workflow-composition";
 import { availableSources, consumers } from "../lib/workflow-ports";
 import { record } from "../lib/workflow-graph";
 import { projection } from "../lib/workflow-session";
@@ -55,7 +58,12 @@ export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows", {
 				signal, params: { path: { projectId } }, body: { operation: "validate", base: base.ref, definition: { ...proposed!, document: undefined } },
 			});
-			if (error && response?.status === 409) return { problem: apiErrorException(error, "Check the bindings in the draft.").message };
+			if (error && response?.status === 409) {
+				const doc = projection(proposed?.document);
+				const graph = doc && workflowGraph(doc);
+				const d = diagnostic(error);
+				return { problem: technical(apiErrorException(error).message), repair: d && graph && doc && explain(d, doc, graph, catalogue) };
+			}
 			if (!data || data.definition.ref !== proposed?.ref) throw apiErrorException(error, "Validation unavailable. Reconnect and retry.");
 			return { preview: data };
 		},
@@ -83,8 +91,8 @@ export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 			fail("Could not confirm the same source and a free draft version. Close this comparison and check the library again.");
 			return;
 		}
-		const binding = problem && messageNode(owner.graph, problem, catalogue);
-		edit(binding ? { ...draft, selection: binding.path } : draft);
+		const path = check.data?.repair?.path;
+		edit(path ? { ...draft, selection: path } : draft);
 	}
 	const preview = check.data?.preview;
 	const problem = check.data?.problem;
@@ -105,14 +113,14 @@ export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 		{!!uses.length && <p>Check the result in {uses.map(n => n.title).join(", ")}</p>}
 		{shared && <label>Update{" "}<select className="max-w-full rounded border border-border bg-background p-1" value={choice} disabled={busy} onChange={e => select(e.target.value)}>
 			<option value="">Choose affected steps…</option><option value="all">All {nodes.length} steps using {change.alias}</option>
-			{nodes.map(n => <option value={n.path} key={n.path}>Only {n.title} · {n.path}</option>)}
+			{nodes.map(n => <option value={n.path} key={n.path}>Only {n.title} · {n.scope.parent?.title} · Step {n.index + 1}</option>)}
 		</select></label>}
 		{shared && choice && choice !== "all" && <p>This step gets a separate workflow agent. Other steps keep {change.alias}.</p>}
 		{affected.map(n => <div key={n.path}>
-			<strong>{n.title}</strong> · {n.path}
+			<strong title={n.path}>{n.title}</strong>
 			{Object.entries(record(after?.inputs)).map(([k, type]) => {
 				const value = record(n.value.with)[k];
-				return <p key={k}>{k} · {String(type)} ← {value !== undefined ? JSON.stringify(value) :
+				return <p key={k}>{k} · {dataType(type)} ← {value !== undefined ? expressionName(value) :
 					String(type).endsWith("?") ? "Optional" : <span className="text-error">Required · Connect {k} at {n.title}</span>}</p>;
 			})}
 			{Object.keys(record(n.value.with)).filter(k => !Object.hasOwn(record(after?.inputs), k)).map(k => <p key={k}>No matching input for {k}</p>)}
@@ -122,11 +130,11 @@ export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 			!after || !before ? <p>Cannot verify both sources. Check the original binding in the editor.</p> :
 			!draft ? <p>{shared && !choice ? "Choose which steps to update." : "No higher draft version available."}</p> :
 			check.isFetching ? <p role="status">Checking the proposed workflow…</p> :
-			check.isError ? <p role="alert">{check.error.message} <button className="underline" onClick={() => check.refetch()}>Retry</button></p> :
+			check.isError ? <p role="alert">Validation unavailable. <details><summary>Technical details</summary>{technical(check.error.message)}</details> <button className="underline" onClick={() => check.refetch()}>Retry</button></p> :
 			check.data && <>
-				{problem && <p role="alert" className="text-error">{problem}</p>}
-				{preview && <div><strong>Compiles · {preview.definition.taskType || "Reusable only"}</strong>
-					{preview.issues?.map(issue => <p className="text-error" key={issue}>{issue}</p>)}
+				{problem && <><p role="alert" className="text-error">{check.data.repair?.message || "Review this draft before publishing."}</p><details><summary>Technical details</summary>{problem}</details></>}
+				{preview && <div><strong>Compiles · {preview.definition.taskType ? label(preview.definition.taskType) : "Use inside another workflow"}</strong>
+					{preview.issues?.map(issue => <details key={issue}><summary>Check the host setup before publishing</summary>{technical(issue)}</details>)}
 					{preview.delivery?.map(d => <p key={d}>Queue · {d}</p>)}
 				</div>}
 				{base.family?.archived ? <p>Restore this archived workflow before updating it.</p> : <>

@@ -34,7 +34,7 @@ export function WorkflowAgentFields({
 	const pendingModel = useRef<string | undefined>(undefined);
 	if (readOnly) {
 		return (
-			<div className="flex flex-wrap gap-x-4 gap-y-1 py-1">
+			<div data-repair="settings" tabIndex={-1} className="flex flex-wrap gap-x-4 gap-y-1 py-1">
 				<span>Harness · {harness || "default"}</span>
 				<span>Model · {modelLabel || "default"}</span>
 				<span>Effort · {effort || "default"}</span>
@@ -42,7 +42,7 @@ export function WorkflowAgentFields({
 		);
 	}
 	return (
-		<div className="flex flex-wrap items-center gap-2">
+		<div data-repair="settings" tabIndex={-1} className="flex flex-wrap items-center gap-2">
 			<RequiredAgentField
 				id={id}
 				label={name + " harness"}

@@ -1,6 +1,7 @@
 import { WorkflowAgentChoice } from "./WorkflowAgentChoice";
 import { changeRoleResult, renameAgent, reservedAgentNames } from "../lib/workflow-edits";
 import { record } from "../lib/workflow-graph";
+import { dataType, versionName } from "../lib/workflow-language";
 import { agentFor, usedRoles } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { ContractFields, NamedEntry, TypeChoice } from "./WorkflowContracts";
@@ -37,9 +38,9 @@ export function WorkflowAgents(props: InspectorProps) {
 				const uses = usedRoles(graph, name);
 				const change = (patch: Fields) => save(name, { ...role, ...patch });
 				return (
-					<details key={name}>
+					<details key={name} data-agent-owner={name}>
 						<summary>
-							{name} · {String(declaration.template ?? role.returns ?? "Choose result")}
+							{name} · {linked ? versionName(String(declaration.template), catalogue, true) : "Independent agent · " + dataType(role.returns)}
 						</summary>
 						<div className="space-y-2 py-2">
 							<p>Used by {uses.map(n => n.title).join(", ") || "no steps"}</p>
@@ -49,7 +50,7 @@ export function WorkflowAgents(props: InspectorProps) {
 								<NamedEntry name="local agent" taken={taken} action="Rename agent"
 									add={next => edit(renameAgent(doc, name, next))} />
 							</details>}
-							{role.harness !== undefined && (
+							{(!linked || settings) && (
 								<WorkflowAgentFields
 									hostId={hostId}
 									readOnly={readOnly || linked}
@@ -63,7 +64,7 @@ export function WorkflowAgents(props: InspectorProps) {
 							<label>
 								Agent instructions
 								<textarea
-									readOnly={readOnly || linked}
+									aria-label="Agent instructions" readOnly={readOnly || linked}
 									className={input + " w-full"}
 									rows={5}
 									value={String(role.instructions ?? "")}
@@ -73,9 +74,9 @@ export function WorkflowAgents(props: InspectorProps) {
 							{linked ? (
 								<p>
 									{Object.entries(inputs)
-										.map(([k, v]) => k + " · " + v)
+										.map(([k, v]) => k + " · " + dataType(v))
 										.join(", ")}{" "}
-									→ {String(result ?? "Unavailable")}
+									→ {dataType(result ?? "Unavailable")}
 								</p>
 							) : (
 								<>

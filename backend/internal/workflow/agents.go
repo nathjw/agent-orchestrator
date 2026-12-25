@@ -137,7 +137,7 @@ func (c *compiler) link(s *schemas, path, ref string) Role {
 	}
 	source := c.templates[ref]
 	if source == "" {
-		s.fail(path, "publish or restore "+ref+" in this project, or link an available version")
+		s.reject(path, "publish or restore "+ref+" in this project, or link an available version", "missing_template", "", "")
 	}
 	schema, r, err := parseTemplate(source, ref, c.base)
 	if err != nil {

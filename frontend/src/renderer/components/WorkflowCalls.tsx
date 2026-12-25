@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
-import { callChoices, callDocument, panelChoices, pinCall, published, signalProblem, suggest } from "../lib/workflow-composition";
+import { callChoices, callDocument, panelChoices, pinCall, published, reviewSources, signalProblem, suggest } from "../lib/workflow-composition";
 import { record, type Graph, type Scope } from "../lib/workflow-graph";
-import { typeName } from "../lib/workflow-ports";
+import { dataType, port, updateName, versionName } from "../lib/workflow-language";
 import { projection, isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { WorkflowPicker } from "./WorkflowPicker";
 import { button } from "./WorkflowField";
@@ -18,7 +18,7 @@ type Props = ExpressionContext & {
 };
 
 function signature(fields: Value) {
-	return Object.entries(record(fields)).map(([k, type]) => k + " · " + typeName(type)).join(", ") || "None";
+	return Object.entries(record(fields)).map(([k, type]) => port(k) + " · " + dataType(type)).join(", ") || "None";
 }
 
 export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, ...context }: Props) {
@@ -31,7 +31,7 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 	const selected = choice?.definition;
 	const next = callDocument(selected);
 	const problem = choice?.blocked || selected?.family?.archived;
-	const proposed = next && suggest(record(next.inputs), sources, doc, next);
+	const proposed = next && suggest(record(next.inputs), sources, doc, next, reviewSources(doc, scope));
 	const missing = next && Object.entries(record(next.inputs)).filter(([key, type]) =>
 		!String(type).endsWith("?") && !Object.hasOwn(record(step.with), key) && !proposed?.[key]).map(([key]) => key);
 	const forwarded = Array.isArray(step.forward) ? step.forward.map(String) : [];
@@ -39,15 +39,15 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 	const signals = new Set([...Object.keys(record(current?.signals)), ...forwarded]);
 	return <>
 		{step.call && <section>
-			<strong>Pinned version</strong>
-			<span>{String(step.call)}{target?.family?.archived && " · Archived"}</span>
+			<strong>Use another workflow</strong>
+			<span title={String(step.call)}>{versionName(String(step.call), catalogue)}{target?.family?.archived && " · Archived"}</span>
 			{target && current && <button className={button} onClick={() => inspect(target)}>Inspect workflow</button>}
 		</section>}
 		{!readOnly && <section>
-			<strong>{step.call ? "Replace pinned version" : "Published workflows"}</strong>
+			<strong>{step.call ? "Change workflow or version" : "Published workflows"}</strong>
 			<WorkflowPicker label="Workflow version" placeholder="Choose a workflow" allowReselect
 				value={candidate || String(step.call ?? "")} choices={choices} onChange={choose} />
-			{!candidate && <p>Publish missing versions in this project. A new version never updates existing calls.</p>}
+			{!candidate && <p>This step keeps the version you choose.</p>}
 			{selected && next && <>
 				<p>Receives {signature(next.inputs)}</p>
 				<p>Returns {signature(next.outputs)}</p>
@@ -61,15 +61,16 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 			</>}
 		</section>}
 		{step.call && <>
-			<Mappings {...context} doc={current ?? doc} title="Arguments" fields={record(step.with)} expected={current && record(current.inputs)}
+			<Mappings {...context} doc={current ?? doc} title="What this step receives"
+				producers={reviewSources(doc, scope)} fields={record(step.with)} expected={current && record(current.inputs)}
 				change={fields => change({ ...step, with: fields })} />
-			{current && <section><strong>Returns</strong><span>{signature(current.outputs)}</span></section>}
+			{current && <section><strong>What comes back</strong><span>{signature(current.outputs)}</span></section>}
 			{scope.event === "ao.reviewTarget" && meta?.reviewers && <section>
-				<strong>Reviewer order</strong>
+				<strong>Reviewers in order</strong>
 				<span>{meta.reviewers.join(" → ")}</span>
-				<p>Match the enabled roster in this order when selecting the task.</p>
+				<p>AO can offer these reviewers when you start the task.</p>
 			</section>}
-			{!!signals.size && <section><strong>Forward signals</strong>
+			{!!signals.size && <section><strong>Pass updates to the parent workflow</strong>
 				{[...signals].map(key => {
 					const type = record(current?.signals)[key];
 					const checked = forwarded.includes(key);
@@ -81,8 +82,8 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 								const next = { ...step, forward } as Fields;
 								if (!forward.length) delete next.forward;
 								change(next);
-							}} /> {key} · {typeName(type)}
-						{!compatible && <p className="text-error">Check the caller’s signals and the callee’s emitted values.</p>}
+							}} /> {updateName(key, type)} · {dataType(type)}
+						{!compatible && <p className="text-error">Declare the same update and type in both workflows.</p>}
 					</label>;
 				})}
 			</section>}
@@ -110,14 +111,14 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 	const selected = panels.byRef.get(panel);
 	const reviewers = selected && !selected.blocked && !selected.definition.family?.archived && catalogue.calls?.[panel]?.reviewers;
 	return <section className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
-		<strong>Native review</strong>
-		<p>Keep the current handler or require a plan and replace it on this copy.</p>
+		<strong>Your usual reviewers</strong>
+		<p>This copy can use a review panel. The panel needs a plan file.</p>
 		{panels.families.length || panel ? <>
 			<WorkflowPicker label="Review workflow" placeholder="Choose published panel"
 				value={panel} choices={panels} onChange={choose} />
 			{reviewers && <>
 				<span>{reviewers.join(" → ")}</span>
-				<p>Reserve the target → call the panel → submit one combined review. Match the roster and confirm publication when selecting the task.</p>
+				<p>AO can offer this panel for the task. Confirm the GitHub publisher separately to post one combined comment.</p>
 			</>}
 			<button className={button} disabled={!reviewers} onClick={() => {
 				if (!reviewers) return;
@@ -125,7 +126,7 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 				call.roster = reviewers;
 				edit({ ...doc, inputs: { ...record(doc.inputs), plan: "Artifact" },
 					watch: handlers.map(h => record(h).event === "ao.reviewBatch" ? replacement : h) });
-			}}>Replace native review with panel</button>
+			}}>Use this panel</button>
 		</> : <p>Publish a compatible review panel in this project first.</p>}
 	</section>;
 }

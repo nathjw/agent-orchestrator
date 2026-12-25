@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useBackNavigation } from "../lib/back-navigation";
 import { assignAgent, materialize, portableAgent, settingsOf, titleOf } from "../lib/agent-templates";
 import { reservedAgentNames } from "../lib/workflow-edits";
+import { dataType, expressionName, versionName } from "../lib/workflow-language";
 import { familyOf, versionOf } from "../lib/workflow-definitions";
 import { record, type FlowNode } from "../lib/workflow-graph";
 import { agentFor, availableSources, consumers, fits, typeName, usedRoles } from "../lib/workflow-ports";
@@ -19,8 +20,8 @@ export function AgentComparison({ current, next }: { current?: Fields; next: Fie
 	const rows = [
 		["Instructions", (d: Fields) => String(d.instructions ?? "")],
 		["Settings", settingsOf],
-		["Inputs", (d: Fields) => formatSource(d.inputs)],
-		["Result", (d: Fields) => typeName(d.returns)],
+		["Inputs", (d: Fields) => Object.entries(record(d.inputs)).map(([key, type]) => key + " · " + dataType(type)).join("\n")],
+		["Result", (d: Fields) => dataType(d.returns)],
 		["Records and validation", (d: Fields) => formatSource({ types: d.types, validate: d.validate })],
 	] as const;
 	return <div className="space-y-2">
@@ -31,6 +32,7 @@ export function AgentComparison({ current, next }: { current?: Fields; next: Fie
 				<summary>{title} · {same ? "Unchanged" : current ? "Changed" : "Proposed"}</summary>
 				{!same && current && <><p>Current</p><pre className={codeBlock}>{before}</pre><p>Proposed</p></>}
 				<pre className={codeBlock}>{after}</pre>
+				{title === "Inputs" && <details><summary>Input schema</summary><pre className={codeBlock}>{formatSource(next.inputs)}</pre></details>}
 			</details>;
 		})}
 	</div>;
@@ -52,13 +54,13 @@ function Connections({ nodes, props, agent, document }: { nodes: FlowNode[]; pro
 					const repair = !Object.hasOwn(inputs, key) ? "No matching input" :
 						source === undefined ? expected.endsWith("?") ? "" : "Required input" :
 						origin && !fits(origin, expected, document) ? "Check type" : "";
-					return <p key={key} className={repair ? "text-error" : ""}>{key} ← {JSON.stringify(source) ?? "Unconnected"} {repair}</p>;
+					return <p key={key} className={repair ? "text-error" : ""}>{key} ← {source === undefined ? "Unconnected" : expressionName(source)} {repair}</p>;
 				})}
-				<p>Returns {typeName(n.value.returns)}{uses.length ? " → " + uses.map(u => u.title).join(", ") : ""}</p>
-				{n.value.returns !== agent.returns && <p className="text-error">Check result · Agent returns {typeName(agent.returns)}</p>}
+				<p>Returns {dataType(n.value.returns)}{uses.length ? " → " + uses.map(u => u.title).join(", ") : ""}</p>
+				{n.value.returns !== agent.returns && <p className="text-error">Check result · Agent returns {dataType(agent.returns)}</p>}
 			</div>;
 		})}
-		<p>Prompts, bindings and returns stay in place. Validate the workflow after applying.</p>
+		<p>Prompts, connections and results stay in place. Validate the workflow after applying.</p>
 	</div>;
 }
 
@@ -125,13 +127,13 @@ export function WorkflowAgentChoice(props: Props) {
 	}}>
 		{pinned ? <>
 			<strong>{titleOf(pinned)} · v{versionOf(ref)}{pinned.archived && " · Archived"}</strong>
-			<p>{ref} · {pinned.included ? "Included with AO" : "Project"}</p>
+			<details><summary>{pinned.included ? "Included with AO" : "Project template"}</summary>{ref}</details>
 		</> : ref ? <p className="text-error">Template unavailable · {ref}. Choose an exact published version.</p> :
 			current.local && <strong>Independent agent · {name}</strong>}
 		<div className="flex flex-wrap gap-2">
 			{pinned && navigate && <button className="underline" onClick={() => navigate({ ref })}>View template</button>}
 			{!readOnly && <>
-				<button className={button} onClick={() => begin("choose")}>{current.settings && !props.fresh ? "Choose another" : "Choose agent"}</button>
+				<button data-repair="Choose agent" className={button} onClick={() => begin("choose")}>{current.settings && !props.fresh ? "Choose another" : "Choose agent"}</button>
 				{latest && <button className="underline" onClick={() => begin({ ref: latest.ref })}>Compare v{versionOf(latest.ref)}</button>}
 				{current.settings && (!current.local || node) && <button className="underline" aria-expanded={independent}
 					onClick={() => begin(independent ? undefined : "copy")}>{current.local ? "Copy for this step" : "Make independent"}</button>}
@@ -155,7 +157,7 @@ export function WorkflowAgentChoice(props: Props) {
 							const blocked = link && !templates.some(t => t.published && !t.archived && t.ref === link);
 							return <button key={k} className={button + " block w-full text-left"} disabled={k === name || !!blocked}
 								onClick={() => begin({ reuse: k })}>{k} · {count} {count === 1 ? "step" : "steps"}
-								<span className="block text-xs text-muted-foreground">{String(link ?? "Independent agent")}{blocked && " · Unavailable"}</span></button>;
+								<span className="block text-xs text-muted-foreground">{link ? versionName(String(link), catalogue, true) : "Independent agent"}{blocked && " · Unavailable"}</span></button>;
 						})}
 						<button className={button} onClick={() => begin("new")}>Define an independent agent</button>
 					</>}
@@ -168,7 +170,7 @@ export function WorkflowAgentChoice(props: Props) {
 						effort: "default", instructions: "", inputs: current.inputs, returns: node?.value.returns ?? "Text" })} />
 				</> : unavailable || !copy || !portable ? <p className="text-error">Agent unavailable for new links. Choose another or restore the template.</p> : <>
 					{!independent && <>
-						<strong>{ref || name} → {proposed || reuse}</strong>
+						<strong>{ref ? versionName(ref, catalogue, true) : name} → {proposed ? versionName(proposed, catalogue, true) : reuse}</strong>
 						<AgentComparison current={current.settings && portableAgent(current.settings, current.local ? doc : current.settings)} next={portable} />
 					</>}
 					{independent && <p>Copy settings, instructions and the data contract. Future releases cannot change this copy.</p>}

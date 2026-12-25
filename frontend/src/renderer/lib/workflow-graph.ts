@@ -1,3 +1,5 @@
+import { missingInput, dataType, expressionName, label, operation, versionName } from "./workflow-language";
+export { label } from "./workflow-language";
 import type { Catalogue } from "./workflow-definitions";
 import { projection, isRecord, type Fields, type Value } from "./workflow-session";
 
@@ -30,6 +32,7 @@ export type FlowNode = {
 	children: Scope[];
 	terminal: boolean;
 	problems: string[];
+	repairs: { message: string; field?: string; agent?: string; yaml?: boolean }[];
 };
 export type Edge = {
 	from: string;
@@ -37,11 +40,6 @@ export type Edge = {
 	meaning: "next" | "split" | "join" | "then" | "else" | "body" | "handler";
 };
 
-export function label(value: string) {
-	const text = value.replace(/^ao\./, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ");
-	if (/^(pr|ci)( |$)/.test(text)) return text.slice(0, 2).toUpperCase() + text.slice(2);
-	return text.charAt(0).toUpperCase() + text.slice(1);
-}
 export function record(value?: Value): Fields {
 	return isRecord(value) ? value : {};
 }
@@ -49,27 +47,22 @@ function describe(v: Fields, kind: Kind, doc: Fields) {
 	const id = typeof v.id === "string" ? label(v.id) : "";
 	const outputs = Object.keys(record(v.end));
 	const types = outputs.map(k => record(doc.outputs)[k] || record(v.end)[k]);
-	const expression = (value: Value) => {
-		if (!isRecord(value)) return String(value);
-		if (Array.isArray(value.eq) && typeof value.eq[0] === "string" && /^\$[\w-]+\.choice$/.test(value.eq[0]))
-			return label(value.eq[0].slice(1, -7)) + " is " + String(value.eq[1]);
-		if (Array.isArray(value.eq)) return value.eq.map(v => isRecord(v) ? JSON.stringify(v) : String(v)).join(" = ");
-		if (typeof value.empty === "string") return value.empty + " is empty";
-		return JSON.stringify(value);
-	};
+	const expression = (v: Value) => isRecord(v) && Array.isArray(v.eq) &&
+		typeof v.eq[0] === "string" && v.eq[0].endsWith(".choice")
+		? label(v.eq[0].slice(1, -7)) + " is " + String(v.eq[1]) : expressionName(v);
 	switch (kind) {
 		case "agent": return [id || label(String(v.agent)), String(v.agent)];
-		case "call": return [id || "Call workflow", String(v.call)];
-		case "parallel": return [id || "Branches", v.join === "all" ? "Join all in order" : "Check join"];
+		case "call": return [id || "Use another workflow", versionName(String(v.call))];
+		case "parallel": return [id || "Branches", v.join === "all" ? "Results stay in the order shown" : "Check join"];
 		case "if": return ["Condition", expression(v.if)];
-		case "repeat": return ["Repeat up to " + v.repeat + " times", "Bounded repeat"];
-		case "end": return [typeof v.end === "string" ? "End · " + v.end : ("Return " + outputs.join(", ")).trim(), types.join(" · ") || "End workflow"];
+		case "repeat": return ["Repeat up to " + v.repeat + " times", "Continue after the last attempt"];
+		case "end": return [typeof v.end === "string" ? v.end === "exhausted" ? "End after the last attempt" : "End · " + v.end : "Finish with these results", types.map(t => dataType(t)).join(" · ") || "End workflow"];
 		case "human": return [String(v.human) || "Human decision", "Human decision · " + [v.choices].flat().join(" / ")];
-		case "wait": return ["Wait for " + label(String(v.wait)), id || "Event"];
-		case "emit": return ["Emit " + v.emit, expression(v.value)];
-		case "action": return [label(String(v.action)) || "Choose action", Object.entries(record(v.with)).map(([k, source]) => label(k) + " ← " + expression(source)).join(" · ") || "Action"];
-		case "event": return v.event ? [label(String(v.event)), "On event"] : ["Incomplete handler · " + id, "Choose a trigger"];
-		case "transform": return [id || "Transform", "Transform · " + Object.keys(record(v.transform)).join(", ")];
+		case "wait": return ["Wait for " + operation(String(v.wait)), id || "Event"];
+		case "emit": return ["Send update · " + v.emit, expression(v.value)];
+		case "action": return [operation(String(v.action)) || "Choose action", Object.entries(record(v.with)).map(([k, source]) => label(k) + " ← " + expression(source)).join(" · ") || "Action"];
+		case "event": return v.event ? [operation(String(v.event)), "When this happens"] : ["Incomplete handler · " + id, "Choose a trigger"];
+		case "transform": return [id || "Prepare values", Object.values(record(v.transform)).map(expressionName).join(" · ") || "Prepare values"];
 		default: return [id || "Incomplete step", "Check fields in YAML"];
 	}
 }
@@ -128,7 +121,15 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 			const kind = lane === "watch" ? "event" : operations.find(key => Object.hasOwn(value, key)) ?? "unknown";
 			const [title, detail] = describe(value, kind, doc);
 			const sources = [...new Set(["with", "transform", "end", "initial", "if", "value"].flatMap(k => references(value[k])))];
-			const problems = sources.filter(source => !check(source, doc, available, scope.event)).map(s => "Unavailable binding " + s);
+			const problems: string[] = [];
+			const repairs: FlowNode["repairs"] = [];
+			for (const source of sources.filter(s => !check(s, doc, available, scope.event))) {
+				const section = ["with", "transform", "end", "initial"].find(k => references(value[k]).includes(source));
+				const name = section && Object.keys(record(value[section])).find(k => references(record(value[section])[k]).includes(source));
+				const message = expressionName(source) + " is unavailable. Choose an earlier value.";
+				problems.push(message);
+				repairs.push({ message, field: name ? "Bind " + name : kind === "if" ? "Bind condition" : undefined });
+			}
 			if (lane === "watch" && !value.event) problems.push("Choose a trigger for this handler.");
 			if (lane === "parallel" && value.returns === "ReviewResult" && scope.nodes.some(other => other.value.agent === value.agent))
 				problems.push("Choose a distinct agent before using this panel for automatic review");
@@ -136,11 +137,11 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 			const supplied = record(value.with);
 			const bindings = Object.entries(supplied).map(([name, source]) => ({ name, source, type: expected[name] }));
 			for (const [key, type] of Object.entries(expected)) {
-				if (!Object.hasOwn(supplied, key) && !String(type).endsWith("?")) problems.push("Missing " + key + " · " + type);
+				if (!Object.hasOwn(supplied, key) && !String(type).endsWith("?")) problems.push(missingInput({ kind, title }, key, String(type)));
 			}
 			const node: FlowNode = {
 				path: path + "." + index, index, scope, value, kind, title, detail, sources, bindings,
-				children: [], available: available.slice(), terminal: kind === "end", problems,
+				children: [], available: available.slice(), terminal: kind === "end", problems, repairs,
 			};
 			nodes.set(node.path, node);
 			const prev = scope.nodes.at(-1);
@@ -158,7 +159,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 			scope.nodes.push(node);
 			if (kind === "parallel") {
 				node.children.push(visit("parallel", available, node));
-				if (value.join !== "all") problems.push("Parallel requires join all");
+				if (value.join !== "all") problems.push("Wait for every branch before continuing.");
 				if (!node.children[0].rows.length) problems.push("Add a branch");
 			} else if (kind === "if") {
 				node.children.push(visit("then", available, node), visit("else", available, node));
@@ -168,7 +169,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 				node.children.push(body);
 				const local = [...available, value, ...body.nodes.map(n => n.value)];
 				for (const ref of references(value.next))
-					if (!check(ref, doc, local, scope.event)) problems.push("Unavailable next binding " + ref);
+					if (!check(ref, doc, local, scope.event)) problems.push("Choose an available value for the next iteration · " + expressionName(ref));
 			}
 			if (lane !== "parallel" && lane !== "watch" && value.id) available.push(value);
 		}

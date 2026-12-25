@@ -58,10 +58,12 @@ it("excludes service receipts, decisions, cycles and unsafe nested records from 
 	} })).toEqual(["Text", "Bool", "Int", "Artifact", "Good"]);
 });
 
-it("keeps uncertain fields selectable without accepting a missing field or known type mismatch", () => {
+it("only offers complete compatible fields and excludes circular records", () => {
 	const doc = { types: { Output: { items: "Text[]", approved: "Bool" } } };
 	const source = { ref: "$report", title: "Report", type: "Record" };
-	expect(fits({ ...source, fields: { items: "Expression", approved: "Bool" } }, "Output", doc)).toBe(true);
+	expect(fits({ ...source, fields: { items: "Text[]", approved: "Bool" } }, "Output", doc)).toBe(true);
+	expect(fits({ ...source, fields: { items: "Expression", approved: "Bool" } }, "Output", doc)).toBe(false);
+	expect(fits({ ...source, type: "Loop" }, "Loop", { types: { Loop: { item: "Loop" } } })).toBe(false);
 	expect(fits({ ...source, fields: { items: "Expression", approved: "Text" } }, "Output", doc)).toBe(false);
 	expect(fits({ ...source, fields: { items: "Expression", renamed: "Unknown" } }, "Output", doc)).toBe(false);
 });

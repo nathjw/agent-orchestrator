@@ -35,19 +35,36 @@ func (b bindings) shape() scope {
 	}
 	return s
 }
+func (t *schema) displayType() string {
+	if t == nil {
+		return ""
+	}
+	name := t.name
+	if name == "" {
+		name = t.kind
+	}
+	if t.elem != nil {
+		name = t.elem.displayType() + "[]"
+	}
+	if t.optional {
+		name += "?"
+	}
+	return name
+}
+
 func (d Document) bind(p string, v any, env, want scope) bindings {
 	m := d.object(p, v)
 	b := bindings{}
 	for _, k := range keys(m) {
 		e := d.expr(p+"."+k, m[k], env)
 		if want != nil && !want[k].accepts(e.typ) {
-			d.fail(p+"."+k, "unexpected or incompatible binding")
+			d.reject(p+"."+k, "unexpected or incompatible binding", "incompatible", want[k].displayType(), e.typ.displayType())
 		}
 		b[k] = e
 	}
 	for _, k := range keys(want) {
 		if b[k] == nil && !want[k].optional {
-			d.fail(p+"."+k, "missing input")
+			d.reject(p+"."+k, "missing input", "required", want[k].displayType(), "")
 		}
 	}
 	return b
@@ -76,7 +93,7 @@ func (d Document) expr(p string, v any, env scope) *expression {
 		for i, part := range e.path {
 			e.typ = fields[strings.TrimSuffix(part, "[]")]
 			if e.typ == nil {
-				d.fail(p, "unresolved reference "+x)
+				d.reject(p, "unresolved reference "+x, "source", "", "")
 			}
 			if strings.HasSuffix(part, "[]") {
 				if project || e.typ.optional || e.typ.elem == nil || i == len(e.path)-1 {

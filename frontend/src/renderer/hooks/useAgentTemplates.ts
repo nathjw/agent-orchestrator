@@ -1,5 +1,6 @@
 import { skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
+import { diagnostic, technical, type Diagnostic } from "../lib/workflow-diagnostics";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { Template, TemplateDraft, TemplateRequest, TemplateResponse } from "../lib/agent-templates";
@@ -93,26 +94,32 @@ export function useTemplateRead() {
 	const generation = useRef(0);
 	const [pending, setPending] = useState("");
 	const [error, setError] = useState("");
+	const [issue, setIssue] = useState<Diagnostic>();
 	useLayoutEffect(() => () => { generation.current++; }, []);
 	function reset() {
 		generation.current++;
 		setPending("");
 		setError("");
+		setIssue(undefined);
 	}
 	async function run<T>(label: string, task: () => Promise<T>, success: (data: T) => void) {
 		const token = ++generation.current;
 		setPending(label);
 		setError("");
+		setIssue(undefined);
 		try {
 			const result = await task();
 			if (token === generation.current) success(result);
 		} catch (e) {
-			if (token === generation.current) setError((e as Error).message);
+			if (token === generation.current) {
+				setError(technical((e as Error).message));
+				setIssue(diagnostic(e));
+			}
 		} finally {
 			if (token === generation.current) setPending("");
 		}
 	}
-	return { pending, error, reset, run, setError };
+	return { pending, error, issue, reset, run, setError };
 }
 
 export function useTemplateUses(scope: TemplateScope, ref?: string) {

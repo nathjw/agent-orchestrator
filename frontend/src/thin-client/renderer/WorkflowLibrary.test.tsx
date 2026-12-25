@@ -189,7 +189,7 @@ it("offers a newer host draft after a conflict and preserves the stale local edi
 	api.get.mockResolvedValue({ data: { ...catalogue, definitions: [newer] } });
 	api.post.mockRejectedValueOnce(new Error("Revision changed"));
 	await user.click(button("Save draft"));
-	await screen.findByText("Revision changed");
+	await screen.findByText("Conflicted");
 	await user.click(button("Back to workflows"));
 	await user.click(button(/Broken.*Host draft/));
 	expect(screen.getByLabelText("Workflow YAML")).toHaveValue(newer.source);
@@ -251,7 +251,7 @@ it("reloads a competing revision and can fork the preserved local document with 
 		.mockResolvedValue({ data: { ...catalogue, definitions: [newer] } });
 	const { user } = setup();
 	await user.click(await screen.findByRole("button", { name: /Busy/ }));
-	await user.click(button("Insert after Wait for Task Completed"));
+	await user.click(button("Insert after Wait for Task completion"));
 	await user.click(await screen.findByRole("menuitem", { name: "Human decision" }));
 	api.post.mockRejectedValueOnce(new Error("revision changed or published, reload the draft or choose a new revision"));
 	await user.click(button("Save draft"));

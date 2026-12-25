@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { label, record, type FlowNode, type Scope } from "../lib/workflow-graph";
+import { port, dataType, expressionName } from "../lib/workflow-language";
+import { record, type FlowNode, type Scope } from "../lib/workflow-graph";
 import type { Fields } from "../lib/workflow-session";
 import { LogIn, ChevronLeft, ChevronRight } from "./app-icons";
 import { nodeIcon } from "./WorkflowThumbnail";
@@ -96,8 +97,8 @@ export function FocusSummary({ stage, inputs }: { stage?: FlowNode; inputs: Fiel
 	if (!Object.keys(fields).length) return null;
 	return <dl className="wf-summary">
 		{Object.entries(fields).map(([name, value]) => <div key={name}>
-			<dt>{label(name)}</dt>
-			<dd>{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd>
+			<dt>{port(name)}</dt>
+			<dd title={JSON.stringify(value)}>{stage ? expressionName(value) : dataType(value)}</dd>
 		</div>)}
 	</dl>;
 }

@@ -57,9 +57,10 @@ it("round-trips independent Security settings and a typed fifth reviewer through
 	await user.click(button("Next"));
 	expect(field("Step prompt")).toHaveValue("Check boundaries.");
 	await user.click(button("Choose another"));
-	await user.click(screen.getByRole("button", { name: /General reviewer · v1/ }));
+	await user.click(screen.getByRole("button", { name: /General reviewer · v1.*ao.general-reviewer@1/ }));
 	await user.click(button("Apply assignment"));
 	await user.click(button("Undo"));
+	await user.click(screen.getByText("Included with AO"));
 	expect(screen.getByText(/ao.security-reviewer@1/)).toBeVisible();
 	await user.click(button("Redo"));
 	await user.click(button("Add branch"));
@@ -82,11 +83,11 @@ it("round-trips independent Security settings and a typed fifth reviewer through
 	await user.selectOptions(field("files type"), "Artifact");
 	await user.click(field("files list"));
 	await user.click(button("Disconnect pr"));
-	expect(screen.getAllByText(/Required input/)).toHaveLength(2);
+	expect(screen.getAllByText("Choose a source.")).toHaveLength(2);
 	await user.selectOptions(field("Bind pr"), "$in.pr");
 	await user.selectOptions(field("Bind files"), "$in.files");
-	expect(screen.getByText("Returns · Review Result")).toBeVisible();
-	expect(screen.getByText("Used by Combined")).toBeVisible();
+	expect(screen.getByText("What comes back · ReviewResult")).toBeVisible();
+	expect(within(screen.getByRole("complementary", { name: "Step inspector" })).getByRole("button", { name: "Combined" })).toBeVisible();
 	expect(screen.getByText("Required Changes")).toBeVisible();
 	const saved = await save();
 
@@ -179,8 +180,8 @@ it("creates a record, typed agent and optional collection without losing the exi
 	await user.click(screen.getByText("Workflow agents"));
 	set("agent name", "auditor");
 	await user.click(button("Add agent"));
-	await user.click(screen.getByText("auditor · Text"));
-	const roles = within(screen.getByText("auditor · Text").parentElement!);
+	await user.click(screen.getByText("auditor · Independent agent · Text"));
+	const roles = within(screen.getByText("auditor · Independent agent · Text").parentElement!);
 	await user.selectOptions(roles.getByLabelText("auditor result type"), "Audit");
 	await user.selectOptions(roles.getByLabelText("prompt type"), "Artifact");
 	await user.click(roles.getByLabelText("prompt list"));
@@ -204,7 +205,7 @@ it("escapes literal dollars, preserves false and zero, and uses the role once fo
 	await user.click(button("Check"));
 	for (const port of ["count", "enabled", "brief"]) await user.selectOptions(field("Bind " + port), "#literal");
 	set("brief literal", "$not.a.reference");
-	expect(screen.getByText("Returns · Assessment")).toBeVisible();
+	expect(screen.getByText("What comes back · Assessment")).toBeVisible();
 	await user.selectOptions(field("Result type"), "Text");
 	const saved = projection((await save()).document)!;
 	const edited = saved.steps as Fields[];
@@ -274,7 +275,7 @@ it("reconnects the Research transform after disconnecting evidence", async () =>
 	await user.click(button("Make independent"));
 	expect(field("Bind evidence")).toHaveValue("$material");
 	await user.click(button("Disconnect evidence"));
-	const source = within(field("Bind evidence")).getByRole("option", { name: "Step · Material · Record" });
+	const source = within(field("Bind evidence")).getByRole("option", { name: "Material · Record" });
 	expect(source).toBeEnabled();
 	await user.selectOptions(field("Bind evidence"), "$material");
 	const saved = projection((await save()).document)!;
@@ -344,6 +345,7 @@ it("repairs an unavailable exact link and imports missing nested types and valid
 	await user.click(button("Security"));
 	expect(screen.getByText(/Template unavailable.*team.unavailable@9/)).toBeVisible();
 	expect(screen.queryByText(/Undeclared input/)).toBeNull();
+	await user.click(screen.getByText("Existing connections"));
 	expect(screen.getByText(/"pr": "\$in.pr"/)).toBeVisible();
 	await user.click(button("Choose agent"));
 	await user.click(screen.getByRole("button", { name: /Security reviewer · v1/ }));
@@ -388,7 +390,7 @@ it("compares an exact update, explicitly splits shared uses and keeps unresolved
 	expect(result.agents).toMatchObject({ security: { template: original.ref }, audit: { template: newer.ref } });
 	expect((result.steps as Fields[])[0].parallel).toEqual(rows.map((r, i) => i === 3 ? { ...r, agent: "audit" } : r));
 	await user.click(button("Agents"));
-	const audit = screen.getByText("audit · ao.security-reviewer@2");
+	const audit = screen.getByText("audit · Security reviewer · v2");
 	await user.click(audit);
 	const controls = within(audit.parentElement!);
 	await user.click(controls.getByText("Rename across 1 step"));

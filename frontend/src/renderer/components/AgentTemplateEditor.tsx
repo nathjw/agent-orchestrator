@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { definitionProblem, lineOf, technical } from "../lib/workflow-diagnostics";
+import { useRef, useState } from "react";
 import { inputError, updateTemplate, type TemplateDraft, type TemplateResponse } from "../lib/agent-templates";
 import { familyOf, nextVersion, versionOf } from "../lib/workflow-definitions";
 import { record } from "../lib/workflow-graph";
@@ -70,7 +71,7 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 	const [raw, setRaw] = useState(!doc);
 	const [review, setReview] = useState<TemplateResponse>();
 	const [confirm, setConfirm] = useState<string>();
-	const { pending, error, run, reset, setError } = useTemplateRead();
+	const { pending, error, issue, run, reset, setError } = useTemplateRead();
 	const remote = store.templates.find(t => t.ref === ref);
 	const conflict = !!store.query.data && (remote ? remote.published || remote.revision !== (saved?.revision ?? 0) : !!saved);
 	const family = store.templates.filter(t => familyOf(t.ref) === familyOf(ref));
@@ -126,8 +127,28 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 			setRaw(false);
 		});
 	}
-	const problem = (path: string) => error.includes("$." + path) && <p className="text-error">{error}</p>;
-	return <div className="space-y-4">
+	const area = useRef<HTMLDivElement>(null);
+	function locate() {
+		const [, section, key] = issue?.path.split(".") ?? [];
+		const index = Object.keys(record(doc?.inputs)).indexOf(key);
+		const name = raw || !doc ? "Template YAML" : section === "inputs" && index >= 0 ? "Input " + (index + 1) + " type" :
+			section === "instructions" ? "Instructions" : section === "returns" ? "Result type" :
+			section === "validate" ? "Bind " + key + " rule" : ["model", "effort", "harness"].includes(section) ? "settings" : "";
+		const target = Array.from(area.current?.querySelectorAll<HTMLElement>("[aria-label], [data-repair]") ?? [])
+			.find(el => el.getAttribute("aria-label") === name || el.dataset.repair === name);
+		if (!target) return;
+		for (let el = target.parentElement; el && el !== area.current; el = el.parentElement)
+			if (el instanceof HTMLDetailsElement) el.open = true;
+		target.focus();
+		target.scrollIntoView?.({ block: "center" });
+		const line = lineOf(issue, ref);
+		if (name === "Template YAML" && target instanceof HTMLTextAreaElement && line > 0) {
+			const lines = target.value.split("\n");
+			const offset = lines.slice(0, line - 1).reduce((n, row) => n + row.length + 1, 0);
+			if (lines[line - 1] !== undefined) target.setSelectionRange(offset, offset + lines[line - 1].length);
+		}
+	}
+	return <div ref={area} className="space-y-4">
 		<div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-background py-2">
 			<div>
 				<h1 className="text-xl font-semibold">{validated ? "Review before publishing" : "Edit agent template"}</h1>
@@ -149,7 +170,12 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 			</div>
 		</div>
 		{occupied && <p className="text-error">Choose a different ID. This one belongs to a workflow or another local draft.</p>}
-		{error && !conflict && <p className="text-error" role="alert">{error}</p>}
+		{error && !conflict && <div className="space-y-1">
+			<p className="text-error" role="alert">{issue ? definitionProblem(issue) : draft.rows || invalid || !source.trim() ? error : "Check the template and host connection, then retry."}</p>
+			{issue && !validated && (raw || !doc || ["inputs", "returns", "instructions", "harness", "model", "effort", "validate"].includes(issue.path.split(".")[1])) &&
+				<button type="button" className="underline" onClick={locate}>Fix here</button>}
+			<details><summary>Technical details</summary>{error}</details>
+		</div>}
 		{conflict && <div role="alert" className={panel}>
 			<p>{remote?.published ? "This version was published." : "The host draft changed."} Your work is still here. Continue separately to keep both versions.</p>
 			{next && <Button disabled={locked || stale} onClick={recover}>Continue as v{versionOf(next)}</Button>}
@@ -171,7 +197,9 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 				<TemplateSummary doc={validated} />
 			</div>
 			<div className={panel}>
-				{review?.issues?.map(issue => <p className="text-error" key={issue}>{issue}</p>)}
+				{review?.issues?.map(issue => <details key={issue}>
+					<summary>Check host access, model and account settings before publishing.</summary>{technical(issue)}
+				</details>)}
 				{review?.effective && <p>Host preview · {review.effective.harness} · {review.effective.model} · {review.effective.effort}</p>}
 				<p>Publishing makes this version available in the project. Existing assignments stay pinned.</p>
 				{base && <TemplateUses scope={scope} target={base} />}
@@ -201,31 +229,25 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 					{(["name", "description"] as const).map(key => <label key={key} className="block space-y-1">
 						{key === "name" ? "Name" : "Description"}
 						<Input value={String(doc[key] ?? "")} onChange={e => patch({ [key]: e.target.value })} />
-						{problem(key)}
 					</label>)}
 					<WorkflowAgentFields hostId={scope.hostId} name="Template" harness={String(doc.harness ?? "")} model={String(doc.model ?? "")}
 						effort={String(doc.effort ?? "")} readOnly={false} onChange={patch} />
-					{problem("harness")}{problem("model")}{problem("effort")}
 					<label className="block space-y-1">Instructions
 						<textarea aria-label="Instructions" className={input + " w-full leading-relaxed"} rows={9} value={String(doc.instructions ?? "")}
 							onChange={e => patch({ instructions: e.target.value })} />
 					</label>
-					{problem("instructions")}
 					<p className={subtle}>Applies to every use. Put the individual assignment in the step prompt.</p>
 					{source !== formatSource(doc) && <p className={subtle}>Visual changes reformat YAML and remove comments.</p>}
 				</div>
 				<div className={panel}>
 					<TemplateInputs draft={draft} change={change} />
-					{problem("inputs")}{problem("returns")}
 					<details><summary>Record types</summary><RecordTypes doc={doc} edit={patch} /></details>
-					{problem("types")}
 					<details><summary>Validation rules</summary>
 						<ValidationRules doc={doc} catalogue={scope.catalogue} readOnly={false} edit={next => {
 							const updated = updateTemplate({ ...draft, doc: next }, {});
 							change(updated);
 						}} />
 					</details>
-					{problem("validate")}
 					{!draft.rows && <DataExample doc={doc} />}
 					<details><summary>Exact data contract</summary><pre className={codeBlock}>
 						{formatSource({ inputs: doc.inputs, returns: doc.returns, types: doc.types, validate: doc.validate })}

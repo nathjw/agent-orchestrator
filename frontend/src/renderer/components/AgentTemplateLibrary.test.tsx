@@ -320,3 +320,19 @@ it("opens exact template detail inside Inspect workflow and returns to the selec
 	await user.keyboard("{Escape}");
 	expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("focuses the real template YAML location and retains invalid text", async () => {
+	const { user } = await setup();
+	await user.click(button("New template"));
+	await user.click(button("YAML"));
+	const source = "inputs:\n  name: Text\n  name: Artifact";
+	set("Template YAML", source);
+	api.POST.mockResolvedValueOnce({ error: { code: "WORKFLOW_DIAGNOSTIC", message: "duplicate field",
+		details: { document: "", reason: "duplicate", path: "$.inputs.name", line: 3 } } });
+	await user.click(button("Review & publish"));
+	await user.click(await screen.findByRole("button", { name: "Fix here" }));
+	const yaml = field("Template YAML") as HTMLTextAreaElement;
+	expect(yaml).toHaveFocus();
+	expect(yaml).toHaveValue(source);
+	expect(source.slice(yaml.selectionStart, yaml.selectionEnd)).toBe("  name: Artifact");
+});

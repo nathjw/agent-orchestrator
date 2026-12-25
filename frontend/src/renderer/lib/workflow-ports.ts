@@ -1,3 +1,4 @@
+import { operation, port } from "./workflow-language";
 import type { Catalogue } from "./workflow-definitions";
 import { label, record, references, type FlowNode, type Graph } from "./workflow-graph";
 import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
@@ -86,28 +87,36 @@ export function matchingTypes(child: Fields, from: Value, doc: Fields, to: Value
 	// Ports require the same wrappers in both directions. Record names are
 	// local to each document, including those used by nested fields.
 	const checked = new Set<string>();
+	const complete = new Set<string>();
+	let remaining = 4096;
 	function matches(from: Value, to: Value, shape?: Fields): boolean {
+		if (--remaining < 0 || checked.size > 16) return false;
 		if (typeof from !== "string" || typeof to !== "string") return sameRecord(from, to);
 		const source = baseName(from), target = baseName(to);
 		if (from.slice(source.length) !== to.slice(target.length)) return false;
 		const fields = shape ?? record(child.types)[source], expected = record(doc.types)[target];
 		if (!isRecord(fields) || !isRecord(expected)) return fields === expected && from === to;
 		const pair = source + ":" + target;
-		if (checked.has(pair)) return true;
+		if (complete.has(pair)) return true;
+		if (checked.has(pair)) return false;
 		checked.add(pair);
-		return identityOf(record(child.validate)[source]) === identityOf(record(doc.validate)[target]) &&
+		const valid = identityOf(record(child.validate)[source]) === identityOf(record(doc.validate)[target]) &&
 			Object.keys(fields).length === Object.keys(expected).length &&
 			Object.entries(fields).every(([k, type]) => Object.hasOwn(expected, k) &&
-				((shape && (type === "Expression" || type === "Unknown")) || matches(type, expected[k])));
+				matches(type, expected[k]));
+		checked.delete(pair);
+		if (valid) complete.add(pair);
+		return valid;
 	}
 	return matches(from, to, hints);
 }
 
 // Named records belong to the document that produced the value, including
 // outputs projected from earlier calls in the same scope.
-export type Source = { ref: string; title: string; type: string; fields?: Fields; owner?: Fields };
+export type Source = { ref: string; title: string; type: string; fields?: Fields; owner?: Fields; producer?: Fields };
 export function fits(source: Source, expected: string, doc: Fields, target = doc) {
 	if (source.type.endsWith("?") && !expected.endsWith("?")) return false;
+	if (source.type === "Unknown" || source.type === "Expression") return false;
 	const actual = source.type.replace(/\?$/, "");
 	const wanted = expected.replace(/\?$/, "");
 	if (!isRecord(record(target.types)[baseName(wanted)])) return actual === wanted;
@@ -116,6 +125,7 @@ export function fits(source: Source, expected: string, doc: Fields, target = doc
 
 function sourceTree(document: Fields, validation = false) {
 	const items = new Map<string, Source>();
+	let producer: Fields | undefined;
 	function add(ref: string, title: string, value: Value, owner: Fields = document,
 		fields?: Value, projected = false, depth = 0) {
 		if (depth > 16 || items.size >= 4096) return;
@@ -125,7 +135,7 @@ function sourceTree(document: Fields, validation = false) {
 		const type = enumeration ? "Text" : typeName(value);
 		const shape = fields ?? record(owner.types)[baseName(type)];
 		const entry = {
-			ref, owner, title: enumeration ? title + " · " + typeName(value) : title,
+			ref, owner, producer, title: enumeration ? title + " · " + typeName(value) : title,
 			type: type + (projected ? "[]" : ""), fields: isRecord(shape) ? shape : undefined,
 		};
 		items.set(ref, entry);
@@ -134,11 +144,11 @@ function sourceTree(document: Fields, validation = false) {
 		for (const [key, child] of Object.entries(entry.fields)) {
 			if (items.size >= 4096) break;
 			const path = ref + (list ? "[]." : ".") + key;
-			add(path, validation ? path : title + (list ? " · Each " : " · ") + label(key),
+			add(path, validation ? path : title + (list ? " → Each " : " → ") + port(key),
 				child, owner, undefined, projected || list, depth + 1);
 		}
 	}
-	return { items, add };
+	return { items, add, producing: (step?: Fields) => { producer = step; } };
 }
 
 export function validationSources(name: string, doc: Fields, catalogue: Catalogue) {
@@ -153,18 +163,30 @@ export function validationSources(name: string, doc: Fields, catalogue: Catalogu
 // final compatibility to the host compiler.
 export function availableSources(node: Pick<FlowNode, "available">, doc: Fields, catalogue: Catalogue) {
 	const owner = { types: { ...catalogue.records, ...record(doc.types) }, validate: doc.validate };
-	const { items, add } = sourceTree(owner);
-	function hint(v: Value) {
+	const { items, add, producing } = sourceTree(owner);
+	function hint(v: Value): string {
 		if (typeof v === "boolean") return "Bool";
 		if (typeof v === "number") return "Int";
 		if (typeof v === "string") return /^\$[^$]/.test(v) ? items.get(v)?.type ?? "Unknown" : "Text";
+		if (isRecord(v)) {
+			if (Array.isArray(v.concat) && v.concat.length) {
+				const types: string[] = v.concat.map(hint);
+				if (types[0].endsWith("[]") && types.every(t => t === types[0])) return types[0];
+			}
+			if (typeof v.flatten === "string") {
+				const type = items.get(v.flatten)?.type;
+				if (type?.endsWith("[][]")) return type.slice(0, -2);
+			}
+			if (v.all || v.empty || v.eq) return "Bool";
+		}
 		return "Expression";
 	}
 	const hints = (fields: Fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, hint(v)]));
-	for (const [key, type] of Object.entries(record(doc.inputs))) add("$in." + key, "Workflow · " + label(key), typeName(type));
+	for (const [key, type] of Object.entries(record(doc.inputs))) add("$in." + key, port(key), typeName(type));
 	for (const step of node.available) {
+		producing(step);
 		if (step.event) {
-			add("$event", "Event · " + label(String(step.event)), catalogue.contracts.find(c => c.name === step.event)?.result ?? "Unknown");
+			add("$event", "Current event · " + operation(String(step.event)), catalogue.contracts.find(c => c.name === step.event)?.result ?? "Unknown");
 		} else if (isRecord(step.initial)) {
 			const state = hints(step.initial);
 			for (const ref of items.keys()) if (ref.startsWith("$state.")) items.delete(ref);
@@ -174,7 +196,7 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 			const group = Array.isArray(step.parallel);
 			const origin = Array.isArray(step.parallel) ? record(step.parallel[0]) : step;
 			const suffix = group ? "[]" : "";
-			const title = (group ? "Group" : origin.call ? "Call" : "Step") + " · " + label(String(step.id));
+			const title = label(String(step.id));
 			if (origin.call) {
 				const definition = catalogue.definitions.find(d => d.published && d.ref === origin.call);
 				const call = projection(definition?.document ?? definition?.source);
@@ -188,6 +210,7 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 			}
 		}
 	}
+	producing();
 	add("$ctx.assign", "Task · Assign work", "Bool");
 	return items;
 }

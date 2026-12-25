@@ -32,6 +32,7 @@ function open(definition: Definition, hostId = "one", projectId = "p") {
 it("preserves one reviewer, history, viewport and draft through all three views and a save", async () => {
 	const doc = JSON.parse(panel.document!);
 	doc.inputs.other = "PullRequest";
+	doc.steps[0].parallel[3].with.pr = "$in.other";
 	const { user, show, drafts } = open({ ...panel, source: formatSource(doc), document: JSON.stringify(doc) });
 	host.POST.mockImplementation((_path, { body }) => ({ data: { definition: {
 		...body.definition, document: JSON.stringify(load(body.definition.source)), revision: 2,
@@ -42,12 +43,13 @@ it("preserves one reviewer, history, viewport and draft through all three views 
 	await user.click(button("Focus"));
 	expect(stage(2)).toHaveAttribute("aria-current", "step");
 	expect(button("Security")).toHaveAttribute("aria-pressed", "true");
-	expect(button("Security")).toHaveAccessibleDescription(/security.*pr.*\$in.pr/);
+	expect(button("Security")).toHaveAccessibleDescription(/security.*pr.*\$in.other/);
 	expect(screen.getByText(/Wait for all 4/)).toBeVisible();
 	await user.click(button("Move Security earlier"));
 	expect(button("Security")).toHaveFocus();
 	expect(within(inspector()).getByText(/Branch 3 of 4/)).toBeVisible();
-	await user.selectOptions(field("Bind pr"), "$in.other");
+	expect(field("Bind pr").querySelector('option[value="$in.other"]')).toBeDisabled();
+	await user.selectOptions(field("Bind pr"), "$in.pr");
 	await user.click(button("YAML"));
 	const yaml = field("Workflow YAML") as HTMLTextAreaElement;
 	fireEvent.change(yaml, { target: { value: yaml.value.replace("Check access.", "Check role access.") } });
@@ -56,7 +58,7 @@ it("preserves one reviewer, history, viewport and draft through all three views 
 	expect(button("Reset zoom")).toHaveTextContent("110%");
 	expect(button("Security")).toHaveAttribute("data-node", "$.steps.0.parallel.2");
 	expect(field("Step prompt")).toHaveValue("Check role access.");
-	expect(field("Bind pr")).toHaveValue("$in.other");
+	expect(field("Bind pr")).toHaveValue("$in.pr");
 	await user.click(button("YAML"));
 	expect((field("Workflow YAML") as HTMLTextAreaElement).selectionStart).toBe(15);
 	await user.click(button("Focus"));
@@ -66,7 +68,7 @@ it("preserves one reviewer, history, viewport and draft through all three views 
 	expect(field("Step prompt")).toHaveValue("Check access.");
 	await user.click(button("Canvas"));
 	await user.click(button("Undo"));
-	expect(field("Bind pr")).toHaveValue("$in.pr");
+	expect(field("Bind pr")).toHaveValue("$in.other");
 	await user.click(button("Undo"));
 	expect(button("Security")).toHaveAttribute("data-node", "$.steps.0.parallel.3");
 	for (let i = 0; i < 3; i++) await user.click(button("Redo"));
@@ -76,7 +78,7 @@ it("preserves one reviewer, history, viewport and draft through all three views 
 	cleanup();
 	show(drafts()[0]);
 	expect(field("Step ID")).toHaveValue("security");
-	expect(field("Bind pr")).toHaveValue("$in.other");
+	expect(field("Bind pr")).toHaveValue("$in.pr");
 	await user.click(button("Validate and preview"));
 	await screen.findByText("Validation passed");
 	expect(host.POST.mock.calls.map(([, req]) => req.body.operation)).toEqual(["parse", "draft", "validate"]);
@@ -135,8 +137,8 @@ it("keeps subscriptions independent and restores the main selection", async () =
 	await user.click(stage(3));
 	await user.click(button("While running"));
 	expect(screen.queryByLabelText("Workflow stages")).toBeNull();
-	await user.click(button("Review Batch"));
-	expect(stage(2)).toHaveAccessibleName(/Request Native Review/);
+	await user.click(button("A review is due"));
+	expect(stage(2)).toHaveAccessibleName(/Ask your usual reviewers/);
 	await user.click(stage(2));
 	expect(field("action")).toBeDisabled();
 	await user.click(button("Main flow"));
@@ -259,7 +261,7 @@ it("edits nested and projected validation sources within the compiler's projecti
 	const operand = field("Bind Batch rule 1");
 	expect(operand).toHaveAttribute("aria-invalid", "false");
 	const refs = Array.from(operand.querySelectorAll("option"), option => option.value);
-	expect(refs).toContain("$value.single.info.verified");
+	expect(refs).not.toContain("$value.single.info.verified");
 	expect(refs).toContain("$value.single.more[].verified");
 	expect(refs).not.toContain("$value.items[].more[].verified");
 	expect(refs).not.toContain("$value.maybe.approved");

@@ -328,7 +328,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			n.workflow = b.owner
 			declared, _ := b.Fields["agents"].(Record)
 			if declared[n.name] == nil {
-				b.fail(path, "declare agent "+n.name+" in this workflow")
+				b.reject(path, "declare agent "+n.name+" in this workflow", "unknown_agent", "", "")
 			}
 			defer agentContext(n.name, n.id)
 			n.with, _ = m["with"].(Record)
@@ -340,7 +340,11 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		n.session, _ = m["session"].(string)
 		n.prompt, _ = m["prompt"].(string)
 		if role.Version != 1 || role.Model == "" || role.Harness == "" || n.session != role.Session || strings.TrimSpace(n.prompt) == "" {
-			b.fail(path, "invalid agent, session or prompt")
+			reason := "session"
+			if strings.TrimSpace(n.prompt) == "" {
+				reason = "prompt"
+			}
+			b.reject(path, "invalid agent, session or prompt", reason, "", "")
 		}
 		n.result = b.resolve(p+".returns", m["returns"], 0)
 		ports := role.ports
@@ -349,7 +353,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			ports = b.contracts.fields(path, role.Inputs, 0)
 		}
 		if !role.output.same(n.result) {
-			b.fail(p+".returns", "agent contract mismatch")
+			b.reject(p+".returns", "agent contract mismatch", "result", role.Result, n.result.displayType())
 		}
 
 		switch n.session {
@@ -401,20 +405,26 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			for _, k := range keys(n.inputs) {
 				e := n.inputs[k]
 				if e.typ.kind == b.Registry.Facts[a.Event].Result && !slices.Equal(e.path, []string{"event"}) {
-					b.fail(p+".with."+k, "requires current event")
+					b.reject(p+".with."+k, "requires current event", "event", "", "")
 				}
 			}
 		}
 		for _, k := range keys(a.Producers) {
 			e := n.inputs[k]
 			if e == nil || len(e.path) == 0 || env[e.path[0]] == nil || env[e.path[0]].producer != a.Producers[k] {
-				b.fail(p+".with."+k, "requires result from "+a.Producers[k])
+				b.reject(p+".with."+k, "requires result from "+a.Producers[k], "producer", a.Producers[k], "")
 			}
 		}
 		n.result = b.contracts.resolve(path, a.Result, 0)
 	case "call":
 		if b.stack[n.name] || len(b.stack) >= maxDepth || b.catalogue[n.name] == "" {
-			b.fail(path, "recursive, missing or too deep call "+n.name)
+			reason := "missing_call"
+			if b.stack[n.name] {
+				reason = "recursive_call"
+			} else if len(b.stack) >= maxDepth {
+				reason = "call_depth"
+			}
+			b.reject(path, "recursive, missing or too deep call "+n.name, reason, "", "")
 		}
 		n.child = b.compile(n.name, b.weight, b.parallel, b.underWatch)
 		n.inputs = b.bind(p+".with", m["with"], env, n.child.inputs)
@@ -461,7 +471,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	case "if":
 		n.expr = b.expr(path, value, env)
 		if !boolType.same(n.expr.typ) {
-			b.fail(path, "expected Bool")
+			b.reject(path, "expected Bool", "condition", "Bool", "")
 		}
 		var left, right bool
 		n.body, left = b.sequence(p+".then", m["then"], maps.Clone(env))
@@ -479,7 +489,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			n.notes = b.names(p+".requireNotes", x)
 			for _, k := range n.notes {
 				if !slices.Contains(n.choices, k) {
-					b.fail(p+".requireNotes", "unknown choice "+k)
+					b.reject(p+".requireNotes", "unknown choice "+k, "choice", "", "")
 				}
 			}
 		}

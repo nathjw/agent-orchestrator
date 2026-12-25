@@ -321,11 +321,11 @@ func (r Registry) panelReviewers(steps []*node, expected *schema) ([]string, err
 func (b block) checkPanel(path string, call *node, m Record) {
 	readers, err := b.Registry.panelReviewers(call.child.steps, b.contracts.resolve(path, "ReviewResult", 0))
 	if err != nil {
-		b.fail(path, err.Error())
+		b.reject(path, err.Error(), "review", "", "")
 	}
 	v, ok := m["roster"]
 	if !ok || !slices.Equal(b.names(path+".roster", v), readers) {
-		b.fail(path+".roster", "list the reviewers in declared order: "+strings.Join(readers, ", "))
+		b.reject(path+".roster", "list the reviewers in declared order: "+strings.Join(readers, ", "), "review", "", "")
 	}
 	b.panel = readers
 	for _, step := range call.child.steps {
@@ -350,11 +350,11 @@ func (b block) checkPanelInputs(path string, call *node) {
 		if lead := b.fn.leadInputs[port.lead]; lead != nil {
 			source = lead.inputPort
 			if source == "" {
-				b.fail(path+".with."+port.panel, "cannot verify lead "+port.lead+" evidence, use the same workflow input or identity projection")
+				b.reject(path+".with."+port.panel, "cannot verify lead "+port.lead+" evidence, use the same workflow input or identity projection", "review_evidence", "", "")
 			}
 		}
 		if e.inputPort != source {
-			b.fail(path+".with."+port.panel, "expected $in."+source)
+			b.reject(path+".with."+port.panel, "expected $in."+source, "review_evidence", source, "")
 		}
 	}
 }

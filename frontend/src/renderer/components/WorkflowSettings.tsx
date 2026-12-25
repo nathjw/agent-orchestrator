@@ -1,3 +1,4 @@
+import type { previousLink } from "../lib/workflow-repair";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { record, type Graph } from "../lib/workflow-graph";
 import { primitives, validationSources } from "../lib/workflow-ports";
@@ -16,21 +17,20 @@ export type InspectorProps = {
 	edit: (doc: Fields, target?: EditTarget) => void;
 	update: (draft: Definition) => void;
 	readOnly: boolean;
-	message: string;
-	preview?: { issues?: string[] };
+	previousLink?: NonNullable<ReturnType<typeof previousLink>> & { restore: () => void; pending: boolean };
 	selection: string;
 };
 
 export function WorkflowSettings(props: InspectorProps) {
-	const { catalogue, doc, edit, readOnly, message } = props;
+	const { catalogue, doc, edit, readOnly } = props;
 	const workflowTypes = [...new Set([...primitives, ...Object.keys(record(doc.types)), "Decision", "Receipt",
 		...catalogue.contracts.filter(c => c.kind === "event" && !catalogue.records?.[c.result]).map(c => c.result)])];
 	return (
 		<fieldset className="min-w-0 space-y-3 data-[readonly=true]:[&_button]:hidden" data-readonly={readOnly} disabled={readOnly}>
 			{(["inputs", "outputs", "signals", "types", "validate", "agents"] as const).map(k => (
-				<details key={k} open={k === "inputs" || message.includes("$." + k) || undefined}>
+				<details key={k} data-section={k} open={k === "inputs" || undefined}>
 					<summary className="font-medium">
-						{{ inputs: "Inputs", outputs: "Outputs", signals: "Signals", types: "Record types",
+						{{ inputs: "Inputs", outputs: "Outputs", signals: "Updates to pass on", types: "Record types",
 							validate: "Validation rules", agents: "Workflow agents" }[k]}
 					</summary>
 					{k === "types" ? <RecordTypes doc={doc} edit={edit} /> :

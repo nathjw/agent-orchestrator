@@ -1,6 +1,7 @@
 import type { components } from "../../api/schema";
 import { familyOf, versionOf, workflowName } from "./workflow-definitions";
-import { baseName, matchingTypes, typeName, validName } from "./workflow-ports";
+import { dataType } from "./workflow-language";
+import { baseName, matchingTypes, validName } from "./workflow-ports";
 import { record, type FlowNode } from "./workflow-graph";
 import { formatSource, isRecord, projection, type Fields, type Value } from "./workflow-session";
 import { replaceNode, reservedAgentNames } from "./workflow-edits";
@@ -23,7 +24,7 @@ export const titleOf = (t: Template) => t.name?.trim() || workflowName(t.ref);
 export const provenance = (t: Template) => t.included ? "Included with AO" : "Project";
 export const settingsOf = (d: Fields) => [d.harness, d.model, d.effort].join(" · ");
 export const signature = (d: Fields) => (Object.entries(record(d.inputs)).map(([k, v]) =>
-	k + " · " + typeName(v)).join(", ") || "No inputs") + " → " + typeName(d.returns);
+	k + " · " + dataType(v)).join(", ") || "No inputs") + " → " + dataType(d.returns);
 
 export function templateFamilies(templates: Template[], search: string, archived = false) {
 	const query = search.toLowerCase().trim();

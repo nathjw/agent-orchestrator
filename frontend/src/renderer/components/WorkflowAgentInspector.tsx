@@ -1,18 +1,21 @@
 import { useRef, useState } from "react";
 import { replaceNode, changeRoleResult } from "../lib/workflow-edits";
-import { label, record, type FlowNode } from "../lib/workflow-graph";
+import { Uses } from "./WorkflowSourceLink";
+import { dataType, versionName } from "../lib/workflow-language";
+import { versionOf } from "../lib/workflow-definitions";
+import { record, type FlowNode } from "../lib/workflow-graph";
 import { consumers, agentFor, agentNames, safeTypes, usedRoles } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { button, input, WorkflowAgentFields } from "./WorkflowField";
 import { WorkflowBindings } from "./WorkflowBindings";
 import { ContractFields, ResultShape, TypeChoice } from "./WorkflowContracts";
-import { WorkflowAgentChoice } from "./WorkflowAgentChoice";
+import { AgentComparison, WorkflowAgentChoice } from "./WorkflowAgentChoice";
 import type { InspectorProps } from "./WorkflowSettings";
 
 type Props = InspectorProps & { node: FlowNode; fresh?: boolean; picker?: object };
 
 export function WorkflowAgentInspector(props: Props) {
-	const { node, graph, catalogue, doc, edit, readOnly, hostId, preview } = props;
+	const { node, graph, catalogue, doc, edit, readOnly, hostId, previousLink } = props;
 	const step = node.value;
 	const name = String(step.agent);
 	const role = agentFor(name, doc, catalogue, step.returns);
@@ -24,7 +27,6 @@ export function WorkflowAgentInspector(props: Props) {
 	const names = [...agentNames(doc)];
 	const group = node.scope.lane === "parallel" ? node.scope.parent : undefined;
 	const downstream = consumers(graph, group?.value ?? step);
-	const destinations = [...new Set(downstream.map(n => n.title))].join(" · ");
 
 	const editInputs = useRef<HTMLButtonElement>(null);
 	const [ports, setPorts] = useState(false);
@@ -63,15 +65,15 @@ export function WorkflowAgentInspector(props: Props) {
 				<select aria-label="Agent" className={input + " w-full"} value={name} disabled={readOnly}
 					onChange={e => assign(e.target.value)}>
 					{!names.includes(name) && <option disabled>{name}</option>}
-					{names.map(n => <option key={n} value={n} disabled={(n === "task.lead" && !canLead) || catalogue.templates?.some(t => t.archived && t.ref === record(agents[n]).template)}>
+					{names.map(n => <option key={n} value={n} disabled={(n === "task.lead" && !canLead) || (!!record(agents[n]).template && !catalogue.templates?.some(t => t.published && !t.archived && t.ref === record(agents[n]).template))}>
 						{n === "task.lead" ? "Task lead" : n}
 					</option>)}
 				</select>
 			</label>
 		</div>
-		{!group && downstream.length > 0 && <p>Other steps use this ID. See Returns for connections.</p>}
+		{!group && <Uses nodes={downstream} />}
 		{step.session !== (lead ? "lead" : "fresh") && <button className={button} disabled={readOnly}
-			onClick={() => assign(name)}>Use {lead ? "task lead" : "fresh"} session</button>}
+			onClick={() => assign(name)}>{lead ? "Use the task lead" : "Start a separate agent conversation"}</button>}
 		{!lead && <WorkflowAgentChoice {...props} name={name} detached={() => setPorts(true)} />}
 		{lead ? <p>The task lead uses its saved harness, model and permissions.</p> : settings ? <section>
 			{shared.length > 1 && <p>Agent edits affect {shared.map(n => n.title).join(", ")}.</p>}
@@ -80,7 +82,7 @@ export function WorkflowAgentInspector(props: Props) {
 				harness={String(settings.harness ?? "")} model={String(settings.model ?? "")} effort={String(settings.effort ?? "")}
 				onChange={configure} />
 			</details>
-			{preview?.issues?.filter(issue => issue.includes(name)).map(issue => <p key={issue} className="text-error">{issue}</p>)}
+
 			<details>
 				<summary>Agent instructions</summary>
 				<p>Fixed for every step using this agent. Each conversation shares the task worktree.</p>
@@ -89,11 +91,11 @@ export function WorkflowAgentInspector(props: Props) {
 			</details>
 			{!!role.missing.length && <p className="text-error">Define compatible records for {role.missing.join(", ")} or choose an agent to import its contract.</p>}
 		</section> : !declared && <p className="text-error">Agent unavailable. Choose an agent or add one in Workflow settings.</p>}
-		<label>Step prompt<textarea className={input + " w-full"} aria-label="Step prompt" rows={5}
+		<label>What to do here<textarea className={input + " w-full"} aria-label="Step prompt" rows={5}
 			readOnly={readOnly} value={String(step.prompt ?? "")} onChange={e => change({ prompt: e.target.value })} /></label>
 		<section>
 			<div className="flex items-center justify-between">
-				<strong>Receives</strong>
+				<strong>What to send</strong>
 				{!readOnly && local && <button ref={editInputs} aria-expanded={ports}
 					onClick={() => setPorts(!ports)}>Edit inputs</button>}
 			</div>
@@ -107,23 +109,28 @@ export function WorkflowAgentInspector(props: Props) {
 				</>}
 				<ContractFields name="input" fields={inputs} doc={doc} change={next => configure({ inputs: next })} />
 			</>}
-			{settings || lead ? <WorkflowBindings doc={doc} catalogue={catalogue} node={node} readOnly={readOnly} inputs={inputs}
+			{settings || lead ? <WorkflowBindings extra={previousLink && { key: previousLink.added, content: <div className="space-y-2 rounded-lg bg-muted p-2">
+				<p>{versionName(previousLink.now, catalogue, true)} added this input. Switching back affects {previousLink.count} {previousLink.count === 1 ? "step" : "steps"}.</p>
+				<details><summary>Compare versions</summary><AgentComparison current={previousLink.before} next={previousLink.after} /></details>
+				<button type="button" className={button} disabled={previousLink.pending} onClick={previousLink.restore}>Use v{versionOf(previousLink.ref)} again</button>
+			</div> }} doc={doc} catalogue={catalogue} node={node} readOnly={readOnly}
+				target={local ? doc : settings} inputs={settings && !local ? record(settings.inputs) : inputs}
 				change={bindings => change({ with: bindings })} /> :
-				<pre className="whitespace-pre-wrap break-all">{JSON.stringify(step.with ?? {}, null, 2)}</pre>}
+				<details><summary>Existing connections</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify(step.with ?? {}, null, 2)}</pre></details>}
 		</section>
 		<details className="wf-result" open>
-			<summary>Returns · {label(resultType) || "Choose result"}</summary>
+			<summary>What comes back · {dataType(resultType) || "Choose result"}</summary>
 			{settings && !local && !lead && !readOnly && <p>Fixed by the template. Make an independent agent to change the contract.</p>}
 			{local && !readOnly && shared.length > 1 && <p>Changes the result for all {shared.length} steps.</p>}
 			{local && !readOnly && <TypeChoice doc={doc} value={resultType} name="Result" result change={next => {
 				edit(changeRoleResult(doc, name, next), target);
 			}} />}
-			{!lead && !safe.includes(resultType.replace(/(\[\])+$/, "")) && <p className="text-error">Use a required data or artifact result. Check the record definition.</p>}
+			{!lead && !safe.includes(resultType.replace(/(\[\])+$/, "")) && <p className="text-error">Choose a required file or data result. Check the record definition.</p>}
 			<ResultShape doc={doc} type={resultType} />
 			{resultType === "Receipt" && lead && <p>AO records the lead assignment.</p>}
-			{group && <p>Result {node.index + 1} in {group.title}. The join keeps branch order.</p>}
-			<p>{downstream.length ? "Used by " + destinations : "No downstream binding."}</p>
+			{group && <p>Result {node.index + 1} in {group.title}. Results stay in the order shown.</p>}
+			{group && <Uses nodes={downstream} />}
 		</details>
-		{outputMismatch && <button disabled={readOnly} className={button} onClick={() => change({ returns: result })}>Match agent result · {result}</button>}
+		{outputMismatch && <button data-repair="Match agent result" disabled={readOnly} className={button} onClick={() => change({ returns: result })}>Match agent result · {result}</button>}
 	</div>;
 }

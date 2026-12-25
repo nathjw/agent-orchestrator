@@ -218,7 +218,7 @@ it("copies Implementation and replaces only its review handler with the selected
 	await duplicateWorkflow(user);
 	await user.click(screen.getByText("While running"));
 	await pickWorkflow(user, screen.getByLabelText("Review workflow"), panel.id);
-	await user.click(screen.getByRole("button", { name: "Replace native review with panel" }));
+	await user.click(screen.getByRole("button", { name: "Use this panel" }));
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
 	expect(load(source)).toEqual({
@@ -234,7 +234,7 @@ it("copies Implementation and replaces only its review handler with the selected
 	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
 	expect(host.POST.mock.calls[0][1].body.operation).toBe("validate");
 	expect(host.POST.mock.calls[0][1].body).not.toHaveProperty("review");
-	expect(await screen.findByText(/Required reviewers in order/)).toHaveTextContent(roster.join(" → "));
+	expect(await screen.findByText(/Reviewers in order/)).toHaveTextContent(roster.join(" → "));
 });
 
 it("binds a differently named record to an ordinary reviewer input by shape", () => {
@@ -283,7 +283,7 @@ it("saves the chosen model and its effort for an independent agent", async () =>
 		</QueryClientProvider>,
 	);
 	await user.click(screen.getByText("Workflow agents"));
-	await user.click(screen.getByText("writer · Artifact"));
+	await user.click(screen.getByText("writer · Independent agent · File"));
 	await user.click(screen.getByRole("button", { name: "Model" }));
 	await user.click(await screen.findByText("Replacement"));
 	await user.click(action("Undo"));
@@ -320,7 +320,7 @@ it("shows a missing pinned template without selecting another version", () => {
 		</QueryClientProvider>,
 	);
 	fireEvent.click(screen.getByText("Workflow agents"));
-	fireEvent.click(screen.getByText("writer · team.writer@1"));
+	fireEvent.click(screen.getByText("writer · Writer · v1"));
 	expect(screen.getByText(/Template unavailable/)).toHaveTextContent("team.writer@1");
 	expect(host.POST).not.toHaveBeenCalled();
 });
