@@ -42,7 +42,7 @@ func (s *Store) GetTaskWorkflow(ctx context.Context, id domain.SessionID) (domai
 		return domain.TaskWorkflow{}, false, err
 	}
 	result := taskWorkflowFromRow(row)
-	if err := workflowStatus(ctx, q, &result); err != nil {
+	if err := s.workflowStatus(ctx, q, &result); err != nil {
 		return domain.TaskWorkflow{}, false, err
 	}
 	if err := reviewWorkflow(ctx, q, &result); err != nil {

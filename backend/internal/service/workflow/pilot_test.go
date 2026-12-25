@@ -210,6 +210,9 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	require.Equal(t, []domain.SessionID{root}, sink.targets)
 	require.Contains(t, sink.inputs[0], "upper bound")
 	require.Contains(t, sink.inputs[0], "boundary test")
+	if auto && ref == implementation {
+		recordInspection(t, "correcting", inspectStable(h))
+	}
 	delivery(0)
 	idle()
 	stale := scm.RecordedObservation(pr, nil)
@@ -333,6 +336,9 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	delivery(1)
 	require.Equal(t, []domain.SessionID{root, root}, sink.targets)
 	require.Contains(t, sink.inputs[1], "late finding")
+	if ref == implementation {
+		recordInspection(t, "manual-followup", inspectStable(h))
+	}
 	require.Equal(t, 2, launcher.launches)
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)

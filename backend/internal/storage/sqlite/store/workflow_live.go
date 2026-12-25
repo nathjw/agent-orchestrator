@@ -208,7 +208,7 @@ func (s *Store) WorkflowGraph(ctx context.Context, digest string) (string, error
 	return s.qr.WorkflowGraph(ctx, digest)
 }
 
-func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow) error {
+func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow) error {
 	owner, err := q.WorkflowOwner(ctx, t.TaskID)
 	if err != nil {
 		return err
@@ -253,10 +253,49 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 			t.WaitReason, t.NextAction = "Unconfirmed workflow receipt", "Check delivery before retrying"
 			return nil
 		}
-		t.WaitReason, t.NextAction = cmd.Path, "Wait for "+cmd.Status+" operation"
+		t.WaitReason, t.NextAction = "Workflow in progress", "Open Run for the latest step"
+		if cmd.Status == "gate" {
+			t.WaitReason, t.NextAction = "A decision is pending", "Open Run to review the question"
+		}
 	}
 	if len(cmds) > 0 {
 		return nil
+	}
+	// An inactive execution may leave the task open. Consult only its own
+	// checkpoint, before applying the generic idle/assignment fallbacks.
+	data, err := q.EndedWorkflowCheckpoint(ctx, gen.EndedWorkflowCheckpointParams{ID: owner.RunID, Root: owner.Root, Snapshot: owner.Snapshot})
+	if err == nil {
+		if data.Epoch != t.Epoch {
+			t.WaitReason, t.NextAction = "Earlier run", "Open the current task"
+			return nil
+		}
+		t.WaitReason, t.NextAction = "Run ended", "Open Run for details"
+		var state workflow.RunState
+		if gob.NewDecoder(bytes.NewReader(data.Checkpoint)).Decode(&state) == nil && state.Run == owner.RunID && state.Plan == owner.Snapshot {
+			switch state.Outcome {
+			case "success":
+				t.WaitReason = "Run complete"
+			case "rejected":
+				t.WaitReason = "Decision rejected"
+			case "stopped":
+				t.WaitReason = "Run stopped"
+			case "exhausted":
+				t.WaitReason = "Revision limit reached"
+			default:
+				if raw, readErr := q.WorkflowGraph(ctx, owner.Snapshot); readErr == nil {
+					if exit := s.inspectionPlans.Load(raw, owner.Snapshot).ExplainExit(state); exit != nil {
+						t.WaitReason = exit.Summary
+					}
+				}
+			}
+		}
+		if owner.Item != "" {
+			t.NextAction = "Open the work item"
+		}
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	// A failed tracked launch is a resolved receipt. Keep the failure
 	// actionable until the lead receives new input or its lifecycle changes.
@@ -288,7 +327,7 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	if err = json.Unmarshal([]byte(raw), &waits); err != nil {
 		return err
 	}
-	t.WaitReason, t.NextAction = "Monitoring task", "Continue the lead or accept completed local work"
+	t.WaitReason, t.NextAction = "Task open", "Open Run for the latest step"
 	if owner.Item != "" {
 		t.NextAction = "Check the queue item and tracked PRs"
 	}

@@ -202,7 +202,10 @@ func (l *designLead) SendWorkflowBrief(_ context.Context, _ domain.SessionID, br
 	return nil
 }
 
-func TestWorkflowNestedDesign(t *testing.T) {
+func TestWorkflowNestedDesign(t *testing.T)   { nestedDesign(t, false) }
+func TestRunEvidenceFinalDesign(t *testing.T) { nestedDesign(t, true) }
+
+func nestedDesign(t *testing.T, final bool) {
 	var drafts atomic.Int32
 	h := fixture(t, implementation, false)
 	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
@@ -221,6 +224,9 @@ func TestWorkflowNestedDesign(t *testing.T) {
 				}
 				return `{"content":"first version"}`
 			}
+			if drafts.Load() == 3 {
+				return `{"content":"last version"}`
+			}
 			previous, _ := data.Inputs["previous"].(flow.Record)
 			previousID, _ := previous["ID"].(string)
 			if len(data.Files) != 3 || data.Inputs["changes"] != "add a boundary test" || data.Files[previousID].Size != int64(len("first version")) {
@@ -235,6 +241,11 @@ func TestWorkflowNestedDesign(t *testing.T) {
 		return `{"content":"private analysis"}`
 	})
 	for _, d := range flow.ExampleDefinitions() {
+		// The caller and child intentionally use the same local alias.
+		if final && d.Ref == design {
+			d.Source = strings.ReplaceAll(d.Source, "impact-reader:", "specification-writer:")
+			d.Source = strings.ReplaceAll(d.Source, "agent: impact-reader", "agent: specification-writer")
+		}
 		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
 		must(t, err)
 	}
@@ -271,7 +282,9 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	spec := flow.LibraryRequest{Ref: "team.specification@1", Generation: 1, Revision: 1, Action: "archive"}
 	_, err = h.Store.ManageWorkflow(h.ctx, "project", spec)
 	must(t, err)
-	recordInspection(t, "draft-one", inspectStable(h))
+	if !final {
+		recordInspection(t, "draft-one", inspectStable(h))
+	}
 	change := h.gate("revise")
 	change.Notes = "add a boundary test"
 	must(t, h.Decide(h.ctx, h.id, change))
@@ -313,7 +326,32 @@ func TestWorkflowNestedDesign(t *testing.T) {
 			t.Fatal("unreached lead was reported as participation")
 		}
 	}
-	recordInspection(t, "draft-two", inspectStable(h))
+	second := inspectStable(h)
+	if !final {
+		recordInspection(t, "draft-two", second)
+	}
+	if s := second.Steps[len(second.Steps)-1]; s.Draft == nil || s.Draft.Continuation != "implement" {
+		t.Fatalf("missing implementation consequence %#v", s.Draft)
+	}
+	if final {
+		must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
+		h.restart()
+		host = makeHost()
+		for range 3 {
+			advanceLive(h, host)
+		}
+		third := inspectStable(h)
+		step := third.Steps[len(third.Steps)-1]
+		if step.Draft == nil || step.Draft.Continuation != "implement" || step.Location.Round != step.Draft.Limit {
+			t.Fatalf("wrong final draft %+v", step)
+		}
+		recordInspection(t, "final-design", third)
+		must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
+		if h.view().State.Outcome != "exhausted" || len(lead.inputs) != 0 {
+			t.Fatal("revision limit did not stop implementation")
+		}
+		return
+	}
 	approval := h.gate("approve")
 	must(t, h.Decide(h.ctx, h.id, approval))
 	must(t, h.Decide(h.ctx, h.id, approval))

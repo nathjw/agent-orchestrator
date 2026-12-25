@@ -148,6 +148,7 @@ func (c *compiler) link(s *schemas, path, ref string) Role {
 	}
 	c.Registry.Templates[ref] = schema.Canonical()
 	r.Template = ref
+	r.templateName, _ = schema.Fields["name"].(string)
 	c.resolved[ref] = r
 	return r
 }

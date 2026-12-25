@@ -14,6 +14,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
@@ -458,6 +460,171 @@ func TestRunEvidenceAgentWatchWithoutCommand(t *testing.T) {
 			raw, err := json.Marshal(agent)
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), "private-")
+		})
+	}
+}
+
+func TestRunEvidenceEndings(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind string
+		files      []domain.WorkflowInput
+		commands   int
+	}{
+		{"no-files", "empty_files", []domain.WorkflowInput{}, 0},
+		{"no-findings", "empty_findings", []domain.WorkflowInput{{Path: "source.md", Content: []byte("source material")}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
+			publishReader := func(ref string) {
+				t.Helper()
+				for _, template := range flow.IncludedTemplates() {
+					if template.Ref == "ao.evidence-reader@1" {
+						source, err := flow.DuplicateTemplate(template, ref)
+						must(t, err)
+						_, err = h.Store.AgentTemplates(h.ctx, "project", flow.TemplateRequest{Operation: "publish", Ref: ref, Source: source})
+						must(t, err)
+						return
+					}
+				}
+				t.Fatal("missing reader")
+			}
+			publishReader("team.reader@1")
+			for _, d := range flow.ExampleDefinitions() {
+				if d.Ref == "team.research@1" {
+					d.Source = strings.Replace(d.Source, "ao.evidence-reader@1", "team.reader@1", 1)
+					d.Ref = "team.comparison@2"
+					d.Source = strings.Replace(d.Source, "team.research@1", d.Ref, 1)
+					d.Source = inlineAgent(t, d.Source, "critical-reader", "codex", "test", "high")
+					_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+					must(t, err)
+				}
+			}
+			const question = "How could AO support foldable Android phones?"
+			testReaders(t, func(_ string, data assignment) string { return `{"claims":[],"gaps":[]}` })
+			host := provisionPlanning(h, "team.comparison@2", question, true, tc.files...)
+			publishReader("team.reader@2")
+			for range 4 {
+				advanceLive(h, host)
+			}
+			view := inspectStable(h)
+			recordInspection(t, tc.name, view)
+			require.Equal(t, "insufficient", view.Outcome)
+			require.False(t, view.Active)
+			require.Len(t, view.Steps, tc.commands)
+			for _, s := range view.Steps {
+				require.True(t, s.Received)
+				require.NotEmpty(t, s.AgentSession)
+				require.Len(t, s.FileVersions, 1)
+			}
+			require.NotNil(t, view.Exit)
+			require.Equal(t, tc.kind, view.Exit.Kind)
+			require.Empty(t, view.DraftQuestion)
+			draft, err := h.InspectDraft(h.ctx, h.id.Root, view.Run)
+			must(t, err)
+			require.Equal(t, question, draft.DraftQuestion)
+			_, err = h.InspectDraft(h.ctx, h.id.Root, "different")
+			require.Error(t, err)
+			h.restart()
+			after := inspectStable(h)
+			require.Equal(t, view.Exit, after.Exit)
+			scoped := inspectAsAgent(t, h)
+			require.Equal(t, view.Exit, scoped.Exit)
+			recordInspection(t, tc.name+"-scoped", scoped)
+			history, err := h.InspectHistory(h.ctx, h.id.Root, view.Revision+1)
+			must(t, err)
+			require.Equal(t, view.Exit, history.Exit)
+			if tc.commands > 0 {
+				var sources []string
+				for _, step := range history.Steps {
+					sources = append(sources, step.AgentSource)
+					if step.AgentSource == "linked" {
+						require.Equal(t, "team.reader@1", step.Template)
+					}
+					require.NotEmpty(t, step.AgentSettings)
+					require.Empty(t, step.Control)
+				}
+				require.ElementsMatch(t, []string{"linked", "independent"}, sources)
+				recordInspection(t, "readers-history", history)
+			}
+			task, found, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+			must(t, err)
+			require.True(t, found)
+			require.Equal(t, domain.TaskOpen, task.Lifecycle)
+			require.Empty(t, task.PlanningResults)
+			require.False(t, task.OutputReady)
+			require.Equal(t, view.Exit.Summary, task.WaitReason)
+			_, err = h.Replay(h.ctx, h.id)
+			must(t, err)
+			if tc.commands == 0 {
+				must(t, sqlitetest.ArchiveTask(h.ctx, h.Store, h.id.Root))
+				_, err = h.InspectDraft(h.ctx, h.id.Root, view.Run)
+				require.ErrorIs(t, err, ErrStale)
+				archived, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+				must(t, err)
+				_, err = taskworkflow.New(h.Store, inert{}).Run(h.ctx, taskworkflow.Request{TaskID: h.id.Root, Command: domain.TaskRestore, RequestID: "restore", ExpectedRevision: archived.Revision})
+				must(t, err)
+				_, err = h.InspectDraft(h.ctx, h.id.Root, view.Run)
+				require.ErrorIs(t, err, ErrStale)
+				restored, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
+				must(t, err)
+				require.Greater(t, restored.Epoch, task.Epoch)
+				require.NotEqual(t, view.Exit.Summary, restored.WaitReason)
+				require.NotContains(t, restored.NextAction, "accept completed")
+			}
+		})
+	}
+}
+
+func TestRunEvidenceDraftLimit(t *testing.T) {
+	h := fixture(t, implementation, false)
+	testReaders(t, func(_ string, data assignment) string {
+		if data.Inputs["changes"] == "more" {
+			return `{"content":"Verify offline and connected modes.\nAdd a reconnect test."}`
+		}
+		return `{"content":"Verify connected mode."}`
+	})
+	host := livePlanning(h, "team.specification@1")
+	for i := 1; i <= 3; i++ {
+		for range 3 {
+			advanceLive(h, host)
+		}
+		view := inspectStable(h)
+		step := view.Steps[len(view.Steps)-1]
+		require.NotNil(t, step.Draft)
+		require.Equal(t, "present", step.Draft.Continuation)
+		require.Equal(t, i, step.Location.Round)
+		if i == 3 {
+			recordInspection(t, "draft-three", view)
+		}
+		must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
+	}
+	require.Equal(t, "exhausted", h.view().State.Outcome)
+}
+
+func TestRunEvidenceAutomation(t *testing.T) {
+	for _, name := range []string{"disabled", "review-only", "merge-only", "both"} {
+		t.Run(name, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			review := name == "review-only" || name == "both"
+			merge := name == "merge-only" || name == "both"
+			launch, err := flow.ResolveImplementation(implementation, "codex", "test", "default", "auto", false, false)
+			must(t, err)
+			rec, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{WorkflowRef: implementation, WorkflowLaunch: launch, ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: review, Metadata: domain.SessionMetadata{WorkspacePath: h.dir}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
+			must(t, err)
+			h.id.Root = rec.ID
+			if merge {
+				_, err = h.Store.SetTaskAutoMerge(h.ctx, rec.ID, true, 0)
+				must(t, err)
+			}
+			must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "test", true))
+			host := liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
+			host.Sessions = &designLead{}
+			advanceLive(h, host)
+			view := inspectStable(h)
+			require.Equal(t, &review, view.AutoReview)
+			require.Equal(t, &merge, view.AutoMerge)
+			recordInspection(t, name, view)
 		})
 	}
 }

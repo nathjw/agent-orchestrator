@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -286,4 +287,35 @@ func TestWorkflowPresetHelp(t *testing.T) {
 	require.NoError(t, err)
 	help := strings.Join(strings.Fields(out), " ")
 	require.NotContains(t, help, "--presets")
+}
+
+// Exercise the CLI against the scoped responses captured after host restart.
+func TestWorkflowRunEndings(t *testing.T) {
+	dir := os.Getenv("AO_WORKFLOW_TEST_INSPECTIONS")
+	if dir == "" {
+		t.Skip("workflow-acceptance journeys supplies host responses")
+	}
+	cfg := setConfigEnv(t)
+	for name, reason := range map[string]string{"no-files": "No agents started.", "no-findings": "No briefing was written."} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(dir, name+"-scoped.json"))
+			require.NoError(t, err)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/sessions/demo-1/workflow/run") {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(raw)
+			}))
+			defer srv.Close()
+			require.NoError(t, runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Now().UTC()}))
+			out, stderr, err := executeCLI(t, Deps{}, "workflows", "run", "demo-1")
+			require.NoError(t, err, stderr)
+			require.Contains(t, out, reason)
+			require.NotContains(t, out, "foldable")
+			require.NotContains(t, out, "source material")
+			require.JSONEq(t, string(raw), out)
+		})
+	}
 }

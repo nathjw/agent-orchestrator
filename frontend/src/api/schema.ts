@@ -4863,7 +4863,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Inspect pinned workflow and recorded run evidence or read an earlier page */
+        /** Inspect a pinned workflow, read earlier activity or recover an ended run’s question */
         get: operations["getWorkflowRun"];
         put?: never;
         /** Decide a pinned workflow gate or request a receipt recheck */
@@ -11171,12 +11171,27 @@ export interface components {
             content: string;
             version: string;
         };
+        WorkflowDraftLoop: {
+            /** @enum {string} */
+            continuation?: "present" | "implement";
+            limit: number;
+            returns: string;
+            stops: string;
+        };
         WorkflowDraftOrigin: {
             /** Format: int64 */
             generation: number;
             ref: string;
             /** Format: int64 */
             revision: number;
+        };
+        WorkflowExitEvidence: {
+            condition: string;
+            end: string;
+            /** @enum {string} */
+            kind: "empty_files" | "empty_findings";
+            summary: string;
+            workflow: string;
         };
         WorkflowFamily: {
             archived: boolean;
@@ -11199,14 +11214,18 @@ export interface components {
         };
         WorkflowInspection: {
             active: boolean;
+            autoMerge?: null | boolean;
+            autoReview?: null | boolean;
             blockers?: string[];
             contract?: string;
             currentEpoch: boolean;
             /** Format: int64 */
             cycle?: number;
+            draftQuestion?: string;
             /** Format: int64 */
             epoch: number;
             events?: components["schemas"]["WorkflowRunEvent"][];
+            exit?: components["schemas"]["WorkflowExitEvidence"];
             graphAvailable: boolean;
             groups?: components["schemas"]["WorkflowRunGroup"][];
             hold?: string;
@@ -11417,6 +11436,7 @@ export interface components {
             arm: "main" | "watch" | "handler" | "then" | "else" | "body" | "branch" | "call";
             binding?: string;
             choices?: string[];
+            combines?: string[];
             condition?: string;
             forward?: string[];
             id: string;
@@ -11425,9 +11445,11 @@ export interface components {
             kind: "agent" | "action" | "call" | "parallel" | "transform" | "if" | "human" | "repeat" | "wait" | "emit" | "end" | "watch";
             limit?: number;
             name?: string;
+            origins?: string[];
             parent?: string;
             session?: string;
             template?: string;
+            templateName?: string;
             workflow: string;
         };
         WorkflowRunObservation: {
@@ -11506,6 +11528,8 @@ export interface components {
             agentRequest?: string;
             agentSession?: string;
             agentSettings?: string;
+            /** @enum {string} */
+            agentSource?: "linked" | "independent";
             agentTurn?: string;
             attempt: number;
             candidate?: components["schemas"]["WorkflowDocumentVersion"];
@@ -11514,9 +11538,11 @@ export interface components {
             control?: "decide" | "recheck";
             decision?: components["schemas"]["WorkflowDecisionView"];
             detail?: string;
+            draft?: components["schemas"]["WorkflowDraftLoop"];
             effectKey?: string;
             evidence?: string;
             failed?: boolean;
+            fileVersions?: string[];
             key?: string;
             kind?: string;
             location?: components["schemas"]["WorkflowLocation"];
@@ -11535,6 +11561,7 @@ export interface components {
             receivedAt?: number;
             report?: components["schemas"]["WorkflowReviewReport"];
             request?: string;
+            requestedSettings?: string;
             requireNotes?: string[];
             reviewBatch?: string;
             reviewPass?: string;
@@ -30284,6 +30311,8 @@ export interface operations {
     getWorkflowRun: {
         parameters: {
             query?: {
+                /** @description Request the original question for a new unsent draft from this exact ended run. */
+                draftFor?: string;
                 /** @description Read earlier journal entries before this revision, without controls. */
                 beforeRevision?: number;
                 /** @description Omit static topology if this exact snapshot is still available. */

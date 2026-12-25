@@ -803,6 +803,18 @@ func exerciseDesignPanel(t *testing.T, lose, correction, linked bool) {
 		partial := inspectStable(h)
 		if correction {
 			recordInspection(t, "reviewing", partial)
+			// A setting changes future reservations, not the receipts already
+			// recorded for the current pass. Inspection must not wake the run.
+			_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, false, h.now)
+			must(t, err)
+			disabled := inspectStable(h)
+			require.NotNil(t, disabled.AutoReview)
+			require.False(t, *disabled.AutoReview)
+			require.Equal(t, partial.Steps, disabled.Steps)
+			require.Equal(t, partial.Events, disabled.Events)
+			recordInspection(t, "review-disabled", disabled)
+			_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
+			must(t, err)
 			// A work-in-progress revision must not change the active panel or its caller.
 			_, err = h.Store.EditWorkflow(h.ctx, "project", "draft", "", flow.Definition{
 				Ref: "team.design-first@3", Source: "id: team.design-first@3\nsteps: [",
