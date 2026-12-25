@@ -10,15 +10,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend:
-    name: Frontend
+  frontend-build:
+    name: Typecheck, build and audit clients
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.22.3'
           cache: npm
@@ -27,51 +29,102 @@ jobs:
       - run: npm --prefix packages/product-ui test
       - run: npm --prefix packages/product-ui run build
       - run: npm --prefix frontend run typecheck
-      - run: npm --prefix frontend test
       - run: npm --prefix frontend run thin:package
       - run: npm --prefix frontend run thin:audit
 
-  backend:
-    name: Backend
+  frontend-tests:
+    name: Vitest ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
+    steps:
+      - *checkout
+      - *node
+      - run: npm ci
+      - run: node .github/scripts/frontend-tests.mjs "${{ matrix.shard }}"
+
+  journeys:
+    name: Workflow journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - &go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci
+      - run: scripts/workflow-acceptance.sh journeys
+
+  frontend:
+    name: Frontend
+    needs: [frontend-build, frontend-tests, journeys]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all frontend checks
+        run: |
+          test "${{ needs.frontend-build.result }}" = success
+          test "${{ needs.frontend-tests.result }}" = success
+          test "${{ needs.journeys.result }}" = success
+
+  validation:
+    name: Go validation and CI tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *go
+      - run: node --test scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs
+      - run: python3 -m unittest discover -s scripts -p 'test_asb_daemon.py'
+      - name: Check formatting, build and vet
+        working-directory: backend
+        run: |
+          test -z "$(gofmt -l .)"
+          go build ./...
+          go vet ./...
+      - name: Test controlled daemon restart
+        working-directory: backend
+        run: |
+          go build -o "$RUNNER_TEMP/ao" ./cmd/ao
+          AO_IMPLEMENTATION_PILOT_BINARY="$RUNNER_TEMP/ao" go test -count=1 -v ./internal/service/workflow -run '^TestImplementationPilotDaemon$'
+
+  backend-tests:
+    name: Go race tests (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: backend
-        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [storage, sessions, controllers, services, remaining]
     env:
       GOFLAGS: -gcflags=modernc.org/...=-race=false
       skip_global_compinit: '1'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+      - *checkout
+      - *node
+      - *go
       - name: Install test shells
-        run: sudo apt-get update && sudo apt-get install -y zsh fish
-      - run: test -z "$(gofmt -l .)"
-      - run: go build ./...
-      - run: go vet ./...
-      - name: Test large Go packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh fish
+      - working-directory: backend
+        run: node ../.github/scripts/go-tests.mjs "${{ matrix.group }}"
+
+  backend:
+    name: Backend
+    needs: [validation, backend-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all backend checks
         run: |
-          ../.github/scripts/go-test-parallel.sh 4 \
-            ./internal/storage/sqlite ./internal/service/chat \
-            ./internal/session_manager ./internal/storage/sqlite/store
-      - name: Test timing-sensitive cost guard
-        run: go test -race -count=1 -timeout=10m ./internal/httpd/controllers -run '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
-      - name: Test remaining Go controllers
-        run: go test -race -count=1 -timeout=10m ./internal/httpd/controllers -skip '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
-      - name: Test remaining Go packages
-        run: |
-          set -o pipefail
-          go list ./... | grep -v \
-            -e '/internal/storage/sqlite$' -e '/internal/service/chat$' \
-            -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$' \
-            -e '/internal/httpd/controllers$' \
-            | xargs go test -race -count=1 -timeout=10m
+          test "${{ needs.validation.result }}" = success
+          test "${{ needs.backend-tests.result }}" = success
 
   native-daemon:
     name: Daemon installer (${{ matrix.target }})

@@ -30,7 +30,9 @@ for pkg in "$@"; do
 		exit 1
 	fi
 	dir=$(go list -f '{{.Dir}}' "$pkg")
-	mapfile -t tests < <("$bin" -test.list '.*' | grep -E '^(Test|Example|Fuzz)')
+	# Process substitution would hide a failed listing after partial output.
+	"$bin" -test.list '.*' > "$bin.list"
+	mapfile -t tests < <(grep -E '^(Test|Example|Fuzz)' "$bin.list")
 	if [ "${#tests[@]}" -eq 0 ]; then
 		echo "$pkg: no tests listed" >&2
 		exit 1
