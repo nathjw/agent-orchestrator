@@ -48,8 +48,8 @@ const templates = [2,3,4].map(v => {
 		inputs: v === 4 ? { brief: "Text", design: "Artifact" } : { brief: "Text" }, returns: "Artifact",
 	}) };
 });
-function setup() {
-	const definitions = [design, original, child, definition("team.prepare@2", { steps: [{ end: {} }] }), archived,
+function setup(current = design) {
+	const definitions = [current, original, child, definition("team.prepare@2", { steps: [{ end: {} }] }), archived,
 		{ ...fixtureDefinition("testdata/design"), ref: "invalid@1", document: undefined, source: "steps: [" }];
 	const data: Catalogue = { definitions, examples: [], contracts: [], replacement: "{}", management: true, templates,
 		calls: Object.fromEntries(definitions.filter(d => d.published).map(d => [d.ref, {}])) };
@@ -210,4 +210,21 @@ it("checks just the second call and refuses a draft if the library changes durin
 	await screen.findByText(/Could not confirm|library changed/);
 	expect(screen.queryByLabelText("Revision")).toBeNull();
 	expect(api.POST.mock.calls.some(([, args]) => args.body.operation === "draft")).toBe(false);
+});
+
+it("distinguishes identical Check steps and updates only the Else occurrence", async () => {
+	const steps = [{ if: "$ctx.assign", then: [agent("check")], else: [agent("check")] }];
+	const { user } = setup({ ...design, ...definition(design.ref, { ...source, steps }) });
+	await user.click(await card());
+	await user.click(button("Connections"));
+	await user.click(screen.getAllByRole("button", { name: "Compare v3" })[0]);
+	const update = await screen.findByLabelText("Update");
+	expect(within(update).getByRole("option", { name: /Only Check.*Then.*Step 1/ })).toBeInTheDocument();
+	await user.selectOptions(update, within(update).getByRole("option", { name: /Only Check.*Else.*Step 1/ }));
+	await user.click(await screen.findByRole("button", { name: "Create updated draft" }));
+	await screen.findByLabelText("Revision");
+	await user.click(button("YAML"));
+	const yaml = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
+	expect(load(yaml)).toMatchObject({ agents: { impact: pin, "impact-2": { template: "team.impact@3" } },
+		steps: [{ ...steps[0], else: [agent("check", "impact-2")] }] });
 });

@@ -470,3 +470,36 @@ it("uses the compatible panel once, allows an older pin, and replaces that exact
 	await user.click(button("Undo"));
 	expect(source()).toHaveProperty("watch.0.steps.1.call", versions[0].ref);
 });
+
+it.each([
+	["renamed plan", "$in.approvedSpec", "$in.approvedSpec", "$in.approvedSpec", false],
+	["same plan", "$in.plan", "$chosen.doc", "$in.plan", false],
+	["forwarded plan", "$in.other", "$forwarded.plan", "$in.other", true],
+	["unproven plan", "$draft", "$forwarded.plan", undefined, false],
+] as const)("matches panel evidence in the lead and handler scopes independently · %s", async (_, input, binding, expected, matchesLocal) => {
+	const draft = fixtureDefinition("implementation");
+	const doc = JSON.parse(draft.document!);
+	const branch = doc.steps[0].then;
+	branch[0].with.plan = binding;
+	branch.unshift({ id: "draft", agent: "writer", returns: "Artifact" },
+		{ id: "chosen", transform: { doc: input } }, { id: "forwarded", transform: { plan: "$chosen.doc" } });
+	doc.inputs = { ...doc.inputs, plan: "Artifact", other: "Artifact", approvedSpec: "Artifact" };
+	const handler = JSON.parse(fixtureDefinition("testdata/replacement").document!);
+	delete handler.steps[1].with.spec;
+	handler.steps.splice(1, 0, { id: "chosen", transform: { doc: "$in.other" } });
+	doc.watch[0] = handler;
+	const sourceText = JSON.stringify(doc);
+	const user = open({ ...draft, source: sourceText, document: sourceText });
+	await user.click(button("While running"));
+	await user.click(button("A pull request is ready for review"));
+	await user.click(button("Panel"));
+	const picker = field("Bind spec");
+	const offered = [...picker.querySelectorAll("option:enabled")].map(o => o.getAttribute("value"));
+	expect(offered).toEqual(matchesLocal ? [expected, "$chosen.doc"] : expected ? [expected] : []);
+	await pickWorkflow(user, field("Workflow version"), panel.ref);
+	await user.click(button("Replace with " + panel.ref));
+	expect(field("Bind spec")).toHaveValue(expected ?? "");
+	await user.click(button("YAML"));
+	const args = handler.steps[2].with;
+	expect(source()).toHaveProperty("watch.0.steps.2.with", expected ? { ...args, spec: expected } : args);
+});

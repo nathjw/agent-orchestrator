@@ -9,7 +9,7 @@ import { draftKey, versionOf, workflowName, type WorkflowDocument } from "../lib
 import { history, propose, title, type Change, type Owner } from "../lib/workflow-detail";
 import { dataType, expressionName, label } from "../lib/workflow-language";
 import { diagnostic, explain, technical } from "../lib/workflow-diagnostics";
-import { workflowGraph } from "../lib/workflow-graph";
+import { workflowGraph, type FlowNode } from "../lib/workflow-graph";
 import { callChoices } from "../lib/workflow-composition";
 import { availableSources, consumers } from "../lib/workflow-ports";
 import { record } from "../lib/workflow-graph";
@@ -18,6 +18,14 @@ import { panel, subtle } from "./AgentTemplateSummary";
 import { AgentComparison } from "./WorkflowAgentChoice";
 import { WorkflowComparison } from "./WorkflowComparison";
 import { Button } from "./ui/button";
+
+function occurrence(node: FlowNode): string {
+	const { lane, parent } = node.scope;
+	const position = node.index + 1;
+	const segment = lane === "watch" ? "Handler " + position : lane === "parallel" ? "Branch " + position :
+		(lane === "then" || lane === "else" ? label(lane) + " · " : "") + "Step " + position;
+	return parent ? occurrence(parent) + " · " + parent.title + " → " + segment : segment;
+}
 
 export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 	scope: TemplateScope; owner: Owner; change: Change; taken: string[];
@@ -113,7 +121,7 @@ export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 		{!!uses.length && <p>Check the result in {uses.map(n => n.title).join(", ")}</p>}
 		{shared && <label>Update{" "}<select className="max-w-full rounded border border-border bg-background p-1" value={choice} disabled={busy} onChange={e => select(e.target.value)}>
 			<option value="">Choose affected steps…</option><option value="all">All {nodes.length} steps using {change.alias}</option>
-			{nodes.map(n => <option value={n.path} key={n.path}>Only {n.title} · {n.scope.parent?.title} · Step {n.index + 1}</option>)}
+			{nodes.map(n => <option value={n.path} key={n.path}>Only {n.title} · {occurrence(n)}</option>)}
 		</select></label>}
 		{shared && choice && choice !== "all" && <p>This step gets a separate workflow agent. Other steps keep {change.alias}.</p>}
 		{affected.map(n => <div key={n.path}>

@@ -202,7 +202,15 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 				await refresh();
 			} catch (error) {
 				const message = (error as Error).message;
-				if (mounted.current && latest.current.definition === snapshot.definition) report(error);
+				if (mounted.current && latest.current.localId === snapshot.localId) {
+					if (latest.current.definition === snapshot.definition) report(error);
+					else if (operation === "draft") {
+						// The write still failed, but its field locations describe an older document.
+						setFailure("Couldn’t save the draft. Your latest edits are still here. Try saving again.");
+						setDetail(diagnostic(error) ? "" : technical(message));
+						setIssue(undefined);
+					}
+				}
 				if (/revision changed|already published|workflow changed/i.test(message)) {
 					const ref = /workflow changed/i.test(message) && target.saved ? target.saved.ref : target.definition.ref;
 					if (latest.current.definition.ref === snapshot.definition.ref)

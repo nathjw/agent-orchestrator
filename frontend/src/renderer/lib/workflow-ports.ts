@@ -9,6 +9,13 @@ export const typeName = (type?: Value) => isRecord(type) && Array.isArray(type.e
 	? type.enum.join(" | ") : String(type ?? "Unknown");
 export const baseName = (type: string) => type.replace(/[?\[\]]+$/, "");
 
+export function literalType(value: Value) {
+	if (typeof value === "boolean") return "Bool";
+	if (typeof value === "number") return "Int";
+	if (typeof value === "string" && (!value.startsWith("$") || value.startsWith("$$"))) return "Text";
+	return undefined;
+}
+
 export function safeTypes(doc: Fields) {
 	const records = record(doc.types);
 	const safe = new Set(primitives);
@@ -113,7 +120,7 @@ export function matchingTypes(child: Fields, from: Value, doc: Fields, to: Value
 
 // Named records belong to the document that produced the value, including
 // outputs projected from earlier calls in the same scope.
-export type Source = { ref: string; title: string; type: string; fields?: Fields; owner?: Fields; producer?: Fields };
+export type Source = { ref: string; title: string; type: string; fields?: Fields; owner?: Fields; producer?: Fields; inputRef?: string };
 export function fits(source: Source, expected: string, doc: Fields, target = doc) {
 	if (source.type.endsWith("?") && !expected.endsWith("?")) return false;
 	if (source.type === "Unknown" || source.type === "Expression") return false;
@@ -182,7 +189,12 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 		return "Expression";
 	}
 	const hints = (fields: Fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, hint(v)]));
-	for (const [key, type] of Object.entries(record(doc.inputs))) add("$in." + key, port(key), typeName(type));
+	for (const [key, type] of Object.entries(record(doc.inputs))) {
+		const ref = "$in." + key;
+		add(ref, port(key), typeName(type));
+		const source = items.get(ref);
+		if (source) source.inputRef = ref;
+	}
 	for (const step of node.available) {
 		producing(step);
 		if (step.event) {
@@ -201,8 +213,15 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 				const definition = catalogue.definitions.find(d => d.published && d.ref === origin.call);
 				const call = projection(definition?.document ?? definition?.source);
 				if (call) add(ref, title, "Record" + suffix, call, call.outputs);
-			} else if (isRecord(origin.transform)) add(ref, title, "Record" + suffix, owner, hints(origin.transform));
-			else if (origin.human) add(ref, title, "Decision" + suffix, owner,
+			} else if (isRecord(origin.transform)) {
+				add(ref, title, "Record" + suffix, owner, hints(origin.transform));
+				// Like the compiler's inputPort, only whole fields copied unchanged
+				// from earlier values in this scope preserve input identity.
+				if (!group) for (const [key, value] of Object.entries(origin.transform)) {
+					const field = items.get(ref + "." + key);
+					if (field && typeof value === "string") field.inputRef = items.get(value)?.inputRef;
+				}
+			} else if (origin.human) add(ref, title, "Decision" + suffix, owner,
 				{ choice: "Text", notes: "Text", actor: "Text", evidence: "Text" });
 			else {
 				const result = origin.returns ?? catalogue.contracts.find(c => c.name === (origin.action ?? origin.wait))?.result;

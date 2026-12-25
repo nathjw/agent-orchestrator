@@ -30,7 +30,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const repairs: Repair[] = graph ? [...graph.nodes.values()].flatMap(node =>
 		node.repairs.map(r => ({ ...r, path: node.path }))) : [];
 	if (hostIssue) {
-		const index = repairs.findIndex(r => r.path === hostIssue.path && r.field === hostIssue.field);
+		const index = repairs.findIndex(r => r.path === hostIssue.path && r.field === hostIssue.field && r.section === hostIssue.section);
 		if (index >= 0) repairs.splice(index, 1);
 		repairs.unshift(hostIssue);
 	}

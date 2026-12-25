@@ -186,7 +186,7 @@ it("checks complete parallel join results even when only one output is projected
 });
 
 it("only suggests reserved review evidence and the same plan the lead received", () => {
-	const doc = { steps: [{ agent: "task.lead", with: { plan: "$in.approved" } }] };
+	const doc = { inputs: { approved: "Artifact" }, steps: [{ agent: "task.lead", with: { plan: "$in.approved" } }] };
 	const panel = { ...version(1), source: JSON.stringify({ inputs: { pr: "PullRequest", spec: "Artifact" } }) };
 	const scope = { ...workflowGraph(doc)!.main, event: "ao.reviewTarget" };
 	const catalogue: Catalogue = { definitions: [panel], contracts: [], examples: [], replacement: "" };

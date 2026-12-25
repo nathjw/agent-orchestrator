@@ -32,7 +32,7 @@ export type FlowNode = {
 	children: Scope[];
 	terminal: boolean;
 	problems: string[];
-	repairs: { message: string; field?: string; agent?: string; yaml?: boolean }[];
+	repairs: { message: string; section?: string; field?: string; agent?: string; yaml?: boolean }[];
 };
 export type Edge = {
 	from: string;
@@ -128,7 +128,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 				const name = section && Object.keys(record(value[section])).find(k => references(record(value[section])[k]).includes(source));
 				const message = expressionName(source) + " is unavailable. Choose an earlier value.";
 				problems.push(message);
-				repairs.push({ message, field: name ? "Bind " + name : kind === "if" ? "Bind condition" : undefined });
+				repairs.push({ message, section: section === "initial" ? section : undefined, field: name ? "Bind " + name : kind === "if" ? "Bind condition" : undefined });
 			}
 			if (lane === "watch" && !value.event) problems.push("Choose a trigger for this handler.");
 			if (lane === "parallel" && value.returns === "ReviewResult" && scope.nodes.some(other => other.value.agent === value.agent))
@@ -168,8 +168,14 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 				const body = visit("steps", [...available, value], node);
 				node.children.push(body);
 				const local = [...available, value, ...body.nodes.map(n => n.value)];
-				for (const ref of references(value.next))
-					if (!check(ref, doc, local, scope.event)) problems.push("Choose an available value for the next iteration · " + expressionName(ref));
+				for (const [key, update] of Object.entries(record(value.next))) {
+					for (const ref of references(update)) {
+						if (check(ref, doc, local, scope.event)) continue;
+						const message = "Choose an available value for the next iteration · " + expressionName(ref);
+						problems.push(message);
+						repairs.push({ message, section: "next", field: "Bind " + key });
+					}
+				}
 			}
 			if (lane !== "parallel" && lane !== "watch" && value.id) available.push(value);
 		}

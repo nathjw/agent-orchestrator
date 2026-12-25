@@ -3,7 +3,7 @@ import { missingInput, dataType, mismatch, versionName, operation } from "./work
 import { workflowChoices } from "./workflow-choices";
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, references, workflowGraph, type Graph, type Scope } from "./workflow-graph";
-import { agentFor, availableSources, baseName, consumers, fits, matchingTypes, typeName, validName, type Source } from "./workflow-ports";
+import { agentFor, availableSources, baseName, consumers, fits, literalType, matchingTypes, typeName, validName, type Source } from "./workflow-ports";
 import { isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export function published(catalogue: Catalogue, ref: Value) {
@@ -77,13 +77,6 @@ function usedOutputs(graph: Graph, producer: Fields) {
 	return [...ports];
 }
 
-function literalType(value: Value) {
-	if (typeof value === "boolean") return "Bool";
-	if (typeof value === "number") return "Int";
-	if (typeof value === "string" && (!value.startsWith("$") || value.startsWith("$$"))) return "Text";
-	return undefined;
-}
-
 function inconclusive(type: Value) {
 	return type === "Unknown" || type === "Expression";
 }
@@ -124,7 +117,8 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 	for (let node = scope.parent; node; node = node.scope.parent)
 		if (node.kind === "repeat") weight *= Number(node.value.repeat);
 	const assigned = otherLead(doc, catalogue, step);
-	const binding = suggestedBinding(sources, doc, reviewSources(doc, scope));
+	const required = reviewSources(doc, scope, catalogue, graph);
+	const binding = suggestedBinding(sources, doc, required);
 	return workflowChoices(catalogue.definitions, def => {
 		const blocked = callProblem(def, catalogue, doc, scope, step, assigned) || expansionIssue(catalogue, def.ref, parent, weight);
 		if (blocked) return { blocked };
@@ -137,6 +131,8 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 			const name = typeName(type);
 			const arg = args[key];
 			const bound = typeof arg === "string" && sources.get(arg);
+			if (required && Object.hasOwn(required, key) && Object.hasOwn(args, key) &&
+				(!bound || !producerMatches(bound, required[key]))) return true;
 			if (bound) return !inconclusive(bound.type) && !fits(bound, name, doc, child);
 			if (Object.hasOwn(args, key)) {
 				const literal = literalType(arg);
@@ -200,15 +196,19 @@ export function actionOptions(catalogue: Catalogue, scope: Scope) {
 		(!c.event || (scope.event === c.event && !repeated(scope))));
 }
 
-// Ranking and pinning must agree on the exact wire that will be written.
-// Prefer the matching input, otherwise require a single compatible source.
-export function reviewSources(doc: Fields, scope?: Scope): Record<string, string> | undefined {
-	if (scope?.event !== "ao.reviewTarget") return;
-	const lead = Array.isArray(doc.steps) && doc.steps.find(s => record(s).agent === "task.lead");
-	const ports = record(record(lead).with);
+export function reviewSources(doc: Fields, scope: Scope, catalogue: Catalogue, graph?: Graph): Record<string, string> | undefined {
+	if (scope.event !== "ao.reviewTarget") return;
+	// The lead and the handler have separate lexical scopes, even for identical step IDs.
+	const workflow = graph ?? workflowGraph(doc);
+	const leads = workflow && [...workflow.nodes.values()].filter(n => n.value.agent === "task.lead" && !n.scope.event);
+	const lead = leads?.[0];
+	const sources = lead && availableSources(lead, doc, catalogue);
+	const ports = record(lead?.value.with);
 	const input = (key: string, fallback: string) => {
-		const value = ports[key] ?? "$in." + fallback;
-		return typeof value === "string" && value.startsWith("$in.") ? value : "unverified";
+		if (!leads || leads.length > 1) return "unverified";
+		if (!Object.hasOwn(ports, key)) return "$in." + fallback;
+		const value = ports[key];
+		return (typeof value === "string" && sources?.get(value)?.inputRef) || "unverified";
 	};
 	return { pr: "ao.reserveReview", spec: input("plan", "plan"), prompt: input("brief", "prompt"), files: input("files", "files") };
 }
@@ -222,7 +222,7 @@ export function actionSources(action?: Catalogue["contracts"][number], event?: C
 }
 
 export function producerMatches(item: Source, required: string) {
-	if (required.startsWith("$")) return item.ref === required;
+	if (required.startsWith("$")) return item.ref === required || item.inputRef === required;
 	if (required === "call") return !!item.producer?.call && item.ref === "$" + item.producer.id + ".report";
 	if (required === "event") return item.ref === "$event";
 	return item.producer?.action === required && item.ref === "$" + item.producer.id;
@@ -232,6 +232,9 @@ function suggestedBinding(sources: Map<string, Source>, doc: Fields, required?: 
 	const unique = new Map<string, string | undefined>();
 	return (key: string, type: string, target: Fields) => {
 		if (required && Object.hasOwn(required, key)) {
+			// Prefer the original input when several references forward that same value.
+			const direct = sources.get(required[key]);
+			if (direct && fits(direct, type, doc, target)) return direct.ref;
 			const matches = [...sources.values()].filter(s => producerMatches(s, required[key]) && fits(s, type, doc, target));
 			return matches.length === 1 ? matches[0].ref : undefined;
 		}
@@ -268,7 +271,7 @@ export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Field
 export function pinCall(step: Fields, def: Definition, scope: Scope, catalogue: Catalogue, doc: Fields, sources: Map<string, Source>) {
 	const target = callDocument(def)!;
 	const inputs = record(target.inputs);
-	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc, target, reviewSources(doc, scope)), ...record(step.with) } };
+	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc, target, reviewSources(doc, scope, catalogue)), ...record(step.with) } };
 	const reviewers = catalogue.calls?.[def.ref]?.reviewers;
 	if (scope.event === "ao.reviewTarget" && reviewers) next.roster = reviewers;
 	else delete next.roster;

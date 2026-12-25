@@ -9,7 +9,7 @@ import { WorkflowEditor } from "./WorkflowEditor";
 import { type Catalogue, type Definition } from "../lib/workflow-definitions";
 import { type Fields, formatSource } from "../lib/workflow-session";
 import { dataType } from "../lib/workflow-language";
-import { fixtureTemplates } from "../lib/workflow-fixtures.test-support";
+import { fixtureDefinition, fixtureTemplates } from "../lib/workflow-fixtures.test-support";
 
 const host = vi.hoisted(() => ({ POST: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => host }));
@@ -183,3 +183,44 @@ it("restores a split link without retargeting the sibling that still uses the or
 	await user.click(button("Undo"));
 	expect(field("Agent")).toHaveValue("other");
 });
+
+it("repairs next.notes without changing the initial notes in Specification", async () => {
+	const original = fixtureDefinition("testdata/specification");
+	const parsed = JSON.parse(original.document!);
+	delete parsed.steps[0].next.notes;
+	const user = open(definition({ ...parsed, id: ref }));
+	host.POST.mockResolvedValueOnce({ error: { ...error, details: {
+		document: ref, path: "$.steps.0.next.notes", reason: "required", expected: "Text",
+	} } });
+	await user.click(button("Validate and preview"));
+	await screen.findByText("Technical details");
+	await user.click(button("Fix here"));
+	const next = within(screen.getByText("Next iteration").parentElement!).getByLabelText("Bind notes");
+	expect(next).toHaveFocus();
+	await user.selectOptions(next, "$decision.notes");
+	await user.click(button("YAML"));
+	expect(load((field("Workflow YAML") as HTMLTextAreaElement).value)).toEqual({ ...JSON.parse(original.document!), id: ref });
+});
+
+it.each(["$$Keep this exactly.\n  Even spacing.", { eq: ["$in.prompt", "review"] }, 42])(
+	"checks the previous pin without rewriting literal or operator bindings · %j", async brief => {
+		const old = fixtureTemplates.find(t => t.ref === "ao.impact-reader@1")!;
+		const inputs = { brief: typeof brief === "object" ? "Bool" : "Text", files: "Artifact[]" };
+		const versions = [1, 4].map(v => ({ ...old, ref: "ao.impact-reader@" + v, source: JSON.stringify({
+			...JSON.parse(old.source), inputs: v === 1 ? inputs : { ...inputs, design: "Artifact" },
+		}) }));
+		const prior: Fields = { ...doc, steps: [{ ...step, with: { ...step.with, brief } }, { end: {} }] };
+		const user = open(definition({ ...prior, agents: { impact: { template: versions[1].ref } } }),
+			{ ...catalogue, definitions: [definition(prior)], templates: versions });
+		await user.click(button("Fix here"));
+		if (brief === 42) {
+			expect(screen.queryByRole("button", { name: "Use v1 again" })).toBeNull();
+			return;
+		}
+		host.POST.mockResolvedValueOnce({ data: { definition: definition(prior) } });
+		await user.click(button("Use v1 again"));
+		await screen.findByText("Validation passed");
+		expect(load(host.POST.mock.calls[0][1].body.definition.source)).toEqual(prior);
+		await user.click(button("YAML"));
+		expect(load((field("Workflow YAML") as HTMLTextAreaElement).value)).toEqual(prior);
+	});

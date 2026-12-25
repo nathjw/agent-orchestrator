@@ -104,7 +104,9 @@ export function explain(d: Diagnostic, doc: Fields, graph: Graph, catalogue: Cat
 	const node = [...graph.nodes.values()].reverse().find(n => d.path === n.path || d.path.startsWith(n.path + "."));
 	if (!node || d.step && node.value.id !== d.step || d.agent && d.agent !== node.value.agent) return fallback;
 	const [section, key] = d.path.slice(node.path.length + 1).split(".");
-	const fix = (message: string, field = fieldFor(section, key)) => ({ message, path: node.path, field });
+	const fix = (message: string, field = fieldFor(section, key)) => ({
+		message, path: node.path, field, section: section === "initial" || section === "next" ? section : undefined,
+	});
 	const title = node.title;
 	if (!key && ["required", "incompatible"].includes(d.reason ?? "")) return fallback;
 	switch (d.reason) {

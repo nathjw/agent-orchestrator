@@ -146,8 +146,8 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 			<label>Maximum iterations<input className={input + " w-full"} aria-label="Maximum iterations" type="number" min={1} max={10} value={Number(v.repeat) || ""}
 				readOnly={readOnly} onChange={e => patch({ repeat: Number(e.target.value) })} /></label>
 			<p>An end inside the loop exits the workflow. At the limit, continue to the next step.</p>
-			<Mappings {...context} title="Initial state" fields={initial} add="state" change={fields => patch({ initial: fields })} />
-			<Mappings {...context} title="Next iteration" fields={record(v.next)} sources={nextSources}
+			<Mappings {...context} title="Initial state" section="initial" fields={initial} add="state" change={fields => patch({ initial: fields })} />
+			<Mappings {...context} title="Next iteration" section="next" fields={record(v.next)} sources={nextSources}
 				expected={Object.fromEntries(Object.keys(initial).map(key => [key, nextSources.get("$state." + key)?.type ?? "Unknown"]))}
 				change={next => patch({ next })} />
 		</>}

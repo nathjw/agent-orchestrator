@@ -31,7 +31,8 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 	const selected = choice?.definition;
 	const next = callDocument(selected);
 	const problem = choice?.blocked || selected?.family?.archived;
-	const proposed = next && suggest(record(next.inputs), sources, doc, next, reviewSources(doc, scope));
+	const required = reviewSources(doc, scope, catalogue, graph);
+	const proposed = next && suggest(record(next.inputs), sources, doc, next, required);
 	const missing = next && Object.entries(record(next.inputs)).filter(([key, type]) =>
 		!String(type).endsWith("?") && !Object.hasOwn(record(step.with), key) && !proposed?.[key]).map(([key]) => key);
 	const forwarded = Array.isArray(step.forward) ? step.forward.map(String) : [];
@@ -62,7 +63,7 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 		</section>}
 		{step.call && <>
 			<Mappings {...context} doc={current ?? doc} title="What this step receives"
-				producers={reviewSources(doc, scope)} fields={record(step.with)} expected={current && record(current.inputs)}
+				producers={required} fields={record(step.with)} expected={current && record(current.inputs)}
 				change={fields => change({ ...step, with: fields })} />
 			{current && <section><strong>What comes back</strong><span>{signature(current.outputs)}</span></section>}
 			{scope.event === "ao.reviewTarget" && meta?.reviewers && <section>

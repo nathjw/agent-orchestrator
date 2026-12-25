@@ -534,3 +534,25 @@ it("does not write when the host disconnects while resolving a direct save", asy
 	expect(host.POST).toHaveBeenCalledTimes(1);
 	expect(host.POST.mock.calls[0][1].body.operation).toBe("parse");
 });
+
+it.each(["disconnect", "diagnostic"])("reports a failed save after more typing without applying an old field error · %s", async cause => {
+	const user = await openDraft();
+	const save = Promise.withResolvers<unknown>();
+	host.POST.mockReturnValueOnce(save.promise);
+	await user.click(action("YAML"));
+	await user.click(action("Save draft"));
+	await waitFor(() => expect(host.POST).toHaveBeenCalledOnce());
+	const current = "id: team.a@1\nsteps: []\n# keep writing";
+	typeSource(current);
+	await act(async () => {
+		if (cause === "disconnect") save.reject(new Error("Host disconnected"));
+		else save.resolve({ error: { code: "WORKFLOW_DIAGNOSTIC", message: "Obsolete field problem", details: {
+			document: "team.a@1", path: "$.inputs.prompt", line: 2, reason: "unknown_type",
+		} } });
+	});
+	expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save the draft");
+	expect(screen.queryByText("Obsolete field problem")).toBeNull();
+	expect(screen.queryByText("Go to line 2")).toBeNull();
+	expect(raw()).toHaveValue(current);
+	expect(action("Save draft")).toBeEnabled();
+});

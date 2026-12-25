@@ -1,8 +1,8 @@
 import { assignAgent } from "./agent-templates";
 import { familyOf, versionOf, type Catalogue, type Definition } from "./workflow-definitions";
 import { record, workflowGraph, type FlowNode, type Graph } from "./workflow-graph";
-import { agentFor, availableSources, fits, usedRoles } from "./workflow-ports";
-import { identityOf, projection, recoverSelection, type Fields } from "./workflow-session";
+import { agentFor, availableSources, fits, literalType, usedRoles } from "./workflow-ports";
+import { identityOf, isRecord, projection, recoverSelection, type Fields } from "./workflow-session";
 
 // Require evidence of a previous pin on the same occurrence. Never infer
 // history from version ordering, an alias alone, or a similarly named step.
@@ -35,9 +35,18 @@ export function previousLink(node: FlowNode, doc: Fields, graph: Graph, previous
 		const sources = availableSources(step, doc, catalogue);
 		if (step.value.returns !== old.result || Object.keys(args).some(k => !Object.hasOwn(old.inputs, k))) return;
 		for (const [key, type] of Object.entries(old.inputs)) {
-			const source = sources.get(String(args[key]));
-			if (args[key] === undefined && String(type).endsWith("?")) continue;
-			if (!source || !fits(source, String(type), doc)) return;
+			const value = args[key];
+			const expected = String(type);
+			if (value === undefined && expected.endsWith("?")) continue;
+			// Only the host can type-check an operator against the proposed document.
+			if (isRecord(value)) continue;
+			const literal = literalType(value);
+			if (literal) {
+				if (literal !== expected.replace(/\?$/, "")) return;
+				continue;
+			}
+			const source = typeof value === "string" && sources.get(value);
+			if (!source || !fits(source, expected, doc)) return;
 		}
 	}
 	return { proposed, ref, now, count: affected.length, added, before: current.settings, after: old.settings };

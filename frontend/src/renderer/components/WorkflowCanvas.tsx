@@ -131,7 +131,7 @@ export function WorkflowCanvas(props: Props) {
 		}
 	}
 	const lastSelection = useRef(selection);
-	const [returnTo, setReturn] = useState<{ path: string; doc: typeof doc; top: number; field?: string }>();
+	const [returnTo, setReturn] = useState<{ path: string; doc: typeof doc; top: number; field?: string; section?: string }>();
 	const pendingField = useRef<Props["jump"]>(undefined);
 	const handled = useRef<Props["jump"]>(undefined);
 	const focus = useRef<"inspector" | "node" | null>(null);
@@ -188,7 +188,7 @@ export function WorkflowCanvas(props: Props) {
 				pendingField.current = undefined;
 				const owner = destination?.agent ? Array.from(pane.querySelectorAll<HTMLDetailsElement>("[data-agent-owner]"))
 					.find(el => el.dataset.agentOwner === destination.agent) :
-					destination?.section ? Array.from(pane.querySelectorAll<HTMLDetailsElement>("[data-section]"))
+					destination?.section ? Array.from(pane.querySelectorAll<HTMLElement>("[data-section]"))
 						.find(el => el.dataset.section === destination.section) : pane;
 				if (owner instanceof HTMLDetailsElement) owner.open = true;
 				const preferred = destination?.field ?? (destination && selected?.repairs[0]?.field);
@@ -504,7 +504,8 @@ export function WorkflowCanvas(props: Props) {
 				<SourceNavigation.Provider value={{ graph, visit: path => {
 					const fields = inspector.current?.querySelector(".wf-fields");
 					const field = document.activeElement?.closest(".wf-port")?.querySelector("select")?.getAttribute("aria-label") ?? undefined;
-					setReturn({ path: selection, doc, top: fields?.scrollTop ?? 0, field });
+					const section = document.activeElement?.closest<HTMLElement>("[data-section]")?.dataset.section;
+					setReturn({ path: selection, doc, top: fields?.scrollTop ?? 0, field, section });
 					inspect(path, true);
 				} }}>
 				<div key={selection} className="wf-fields"

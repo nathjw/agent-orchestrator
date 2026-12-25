@@ -118,11 +118,11 @@ export function Expression(props: Props) {
 	</div>;
 }
 
-export function Mappings({ title, fields, expected, add, change, ...context }: ExpressionContext & {
-	title: string; fields: Fields; expected?: Fields; add?: string; change: (fields: Fields) => void;
+export function Mappings({ title, section, fields, expected, add, change, ...context }: ExpressionContext & {
+	title: string; section?: "initial" | "next"; fields: Fields; expected?: Fields; add?: string; change: (fields: Fields) => void;
 }) {
 	const keys = new Set([...Object.keys(expected ?? {}), ...Object.keys(fields)]);
-	return <section><strong>{title}</strong>
+	return <section data-section={section}><strong>{title}</strong>
 		{[...keys].map(key => <div className="grid gap-1" key={key}>
 			<div className="flex items-center gap-1">
 				<span>{port(key)} {expected?.[key] && "· " + dataType(expected[key], true)}</span>
