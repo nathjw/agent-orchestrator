@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useContext, useMemo, useLayoutEffect, useRef, useState } from "react";
 import {
 	addBranch, addHandler, insertCall, addRoleBranch, performanceBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit, type StepKind,
 } from "../lib/workflow-edits";
@@ -13,6 +13,7 @@ import {
 	PanelRight, Plus, Trash2, X, Zap, ChevronUp, ChevronDown,
 } from "./app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { AgentTemplateLibrary, TemplateNavigation, type TemplateIntent } from "./AgentTemplateLibrary";
 import { WorkflowAgents } from "./WorkflowAgents";
 import { WorkflowAgentInspector } from "./WorkflowAgentInspector";
 import { WorkflowSettings, type InspectorProps } from "./WorkflowSettings";
@@ -554,13 +555,33 @@ function Callee({ definition, focusMode, catalogue, hostId, close, restore }: Pi
 	}, [doc, catalogue]);
 	const [selection, select] = useState("$");
 	const [views] = useState(newViewports);
+	// Keep detail inside the Radix focus boundary and preserve the callee viewport.
+	const navigation = useContext(TemplateNavigation);
+	const [template, setTemplate] = useState<TemplateIntent>();
+	const origin = useRef<HTMLElement | null>(null);
+	function backToStep() {
+		setTemplate(undefined);
+		requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
+	}
+	useBackNavigation(!!template, backToStep, 101);
 	return <Dialog open onOpenChange={value => { if (!value) close(); }}>
-		<DialogContent onCloseAutoFocus={e => { e.preventDefault(); restore(); }} className="workflow-page h-[92vh] max-w-[96vw] p-2 [overflow-wrap:anywhere]" onKeyDown={e => { if (!isBackShortcut(e.nativeEvent)) e.stopPropagation(); }}>
+		<DialogContent className="workflow-page h-[92vh] max-w-[96vw] p-2 [overflow-wrap:anywhere]"
+			onCloseAutoFocus={e => { e.preventDefault(); restore(); }}
+			onEscapeKeyDown={e => { if (template) { e.preventDefault(); backToStep(); } }}
+			onKeyDown={e => { if (!isBackShortcut(e.nativeEvent)) e.stopPropagation(); }}>
 			<DialogTitle className="pr-10">{definition.ref} · Read-only</DialogTitle>
 			<DialogDescription>Close to return to the caller.</DialogDescription>
-			{graph && doc ? <WorkflowCanvas inCallee focusMode={focusMode} hostId={hostId} catalogue={catalogue} draft={definition} graph={graph} doc={doc}
-				selection={selection} select={select} views={views} message="" readOnly edit={() => {}} update={() => {}} /> :
-				<pre className="overflow-auto">{definition.source}</pre>}
+			{template && navigation && <AgentTemplateLibrary scope={navigation.scope} active intent={template} close={backToStep} />}
+			<TemplateNavigation.Provider value={navigation && { scope: navigation.scope, open: intent => {
+				origin.current = document.activeElement as HTMLElement;
+				setTemplate(intent);
+			} }}>
+				<div hidden={!!template} className="flex min-h-0 flex-1">
+					{graph && doc ? <WorkflowCanvas inCallee focusMode={focusMode} hostId={hostId} catalogue={catalogue} draft={definition} graph={graph} doc={doc}
+						selection={selection} select={select} views={views} message="" readOnly edit={() => {}} update={() => {}} /> :
+						<pre className="overflow-auto">{definition.source}</pre>}
+				</div>
+			</TemplateNavigation.Provider>
 		</DialogContent>
 	</Dialog>;
 }

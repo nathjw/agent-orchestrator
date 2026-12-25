@@ -1,9 +1,10 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useBackNavigation } from "../lib/back-navigation";
 import { assignAgent, materialize, portableAgent, settingsOf, titleOf } from "../lib/agent-templates";
+import { reservedAgentNames } from "../lib/workflow-edits";
 import { familyOf, versionOf } from "../lib/workflow-definitions";
 import { record, type FlowNode } from "../lib/workflow-graph";
-import { agentFor, agentNames, availableSources, consumers, fits, typeName, usedRoles } from "../lib/workflow-ports";
+import { agentFor, availableSources, consumers, fits, typeName, usedRoles } from "../lib/workflow-ports";
 import { formatSource, projection, type Fields } from "../lib/workflow-session";
 import { TemplateNavigation } from "./AgentTemplateLibrary";
 import { TemplateList, codeBlock } from "./AgentTemplateSummary";
@@ -63,7 +64,7 @@ function Connections({ nodes, props, agent, document }: { nodes: FlowNode[]; pro
 
 export function WorkflowAgentChoice(props: Props) {
 	const { doc, node, graph, catalogue, name, readOnly, edit, detached } = props;
-	const navigate = useContext(TemplateNavigation);
+	const navigate = useContext(TemplateNavigation)?.open;
 	const [choice, choose] = useState<Choice>();
 	const [search, setSearch] = useState("");
 	const [all, setAll] = useState<boolean>();
@@ -71,7 +72,6 @@ export function WorkflowAgentChoice(props: Props) {
 	const [origin, setOrigin] = useState<Fields>();
 	const declared = record(doc.agents);
 	const ref = String(record(declared[name]).template ?? "");
-	const names = [...agentNames(doc)];
 	const current = agentFor(name, doc, catalogue, node?.value.returns);
 	const templates = catalogue.templates ?? [];
 	const pinned = templates.find(t => t.ref === ref && t.published);
@@ -164,7 +164,7 @@ export function WorkflowAgentChoice(props: Props) {
 					<TemplateList search={search} templates={templates} choose={t => begin({ ref: t.ref })} />
 				</> : choice === "new" ? <>
 					<p>Use a new name for this step. Set instructions and choose a harness after adding it.</p>
-					<NamedEntry name="agent" taken={names} add={key => apply(key, { harness: "", model: "default",
+					<NamedEntry name="agent" taken={[...reservedAgentNames(doc)]} add={key => apply(key, { harness: "", model: "default",
 						effort: "default", instructions: "", inputs: current.inputs, returns: node?.value.returns ?? "Text" })} />
 				</> : unavailable || !copy || !portable ? <p className="text-error">Agent unavailable for new links. Choose another or restore the template.</p> : <>
 					{!independent && <>
@@ -181,7 +181,7 @@ export function WorkflowAgentChoice(props: Props) {
 					</div>}
 					<Connections props={props} nodes={affected} agent={copy.agent} document={copy.document} />
 					{(!split || all !== undefined) && (split && !all || !name || (independent && current.local && node) ?
-						<NamedEntry name="agent" taken={names} add={key => apply(key, declaration, copy.document)} /> :
+						<NamedEntry name="agent" taken={[...reservedAgentNames(doc)]} add={key => apply(key, declaration, copy.document)} /> :
 						<button className={button} onClick={() => apply(reuse || name, declaration, copy.document)}>
 							{independent ? "Use independent copy" : "Apply assignment"}
 						</button>)}

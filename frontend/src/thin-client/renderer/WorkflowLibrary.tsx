@@ -173,10 +173,10 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 							setIntent(undefined);
 							requestAnimationFrame(() => stepOrigin.current?.focus({ preventScroll: true }));
 						}} />}
-					{editor && <TemplateNavigation.Provider value={next => {
+					{editor && templateScope && <TemplateNavigation.Provider value={{ scope: templateScope, open: next => {
 						stepOrigin.current = document.activeElement as HTMLElement;
 						setIntent(next);
-					}}>
+					} }}>
 						<div hidden={!!intent} className="min-h-0 flex-1">
 							<div className="flex h-full flex-col">
 								<WorkflowEditor breadcrumb={breadcrumb} destination={project.name + " on " + (host?.label ?? hostId)}

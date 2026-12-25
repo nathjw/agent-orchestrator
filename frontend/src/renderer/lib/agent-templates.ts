@@ -3,7 +3,7 @@ import { familyOf, versionOf, workflowName } from "./workflow-definitions";
 import { baseName, matchingTypes, typeName, validName } from "./workflow-ports";
 import { record, type FlowNode } from "./workflow-graph";
 import { formatSource, isRecord, projection, type Fields, type Value } from "./workflow-session";
-import { replaceNode } from "./workflow-edits";
+import { replaceNode, reservedAgentNames } from "./workflow-edits";
 
 export type Template = components["schemas"]["WorkflowTemplate"];
 export type TemplateRequest = components["schemas"]["WorkflowTemplateRequest"];
@@ -147,6 +147,7 @@ export function materialize(doc: Fields, settings: Fields, preferred?: Value) {
 }
 
 export function assignAgent(doc: Fields, node: FlowNode | undefined, name: string, declaration?: Fields) {
+	if (declaration && node && node.value.agent !== name && reservedAgentNames(doc).has(name)) return doc;
 	const next = declaration ? { ...doc, agents: { ...record(doc.agents), [name]: declaration } } : doc;
 	if (!node) return next;
 	if (node.value.agent === "task.lead" || name === "task.lead") return doc;

@@ -65,7 +65,7 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 	const { ref, doc, saved, source, base } = draft;
 	const [raw, setRaw] = useState(!doc);
 	const [review, setReview] = useState<TemplateResponse>();
-	const [confirm, setConfirm] = useState(false);
+	const [confirm, setConfirm] = useState<string>();
 	const { pending, error, run, reset, setError } = useTemplateRead();
 	const remote = store.templates.find(t => t.ref === ref);
 	const conflict = !!store.query.data && (remote ? remote.published || remote.revision !== (saved?.revision ?? 0) : !!saved);
@@ -78,16 +78,19 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 	const stale = !scope.catalogue.management || !store.query.data || store.query.isError || store.query.isFetching;
 	const occupied = !saved && (scope.catalogue.definitions.some(t => familyOf(t.ref) === familyOf(ref)) ||
 		store.local.some(d => d.key !== draft.key && d.ref === ref));
-	const target = saved ?? { ref, revision: 0, generation: 0, published: false, archived: false };
+	// A family can advance without changing this draft revision (archive or restore).
+	const target = saved && remote && !conflict ? remote : saved ?? { ref, revision: 0, generation: 0, published: false, archived: false };
+	const discardToken = JSON.stringify([ref, remote?.revision, remote?.generation, remote?.published, !!saved && !conflict]);
 	const change = (value: TemplateDraft) => {
 		reset();
 		setReview(undefined);
-		setConfirm(false);
+		setConfirm(undefined);
 		setDraft(value);
 		store.remember(value);
 	};
 	const patch = (fields: Fields) => change(updateTemplate(draft, fields));
 	const check = async () => {
+		setConfirm(undefined);
 		if (draft.rows) return setError("Fix the highlighted input names before review.");
 		if (invalid || !source.trim()) return setError("Choose a project ID with a numeric version and enter the template YAML.");
 		await run("Checking template…", async () => {
@@ -133,7 +136,7 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 				</> : <>
 					<Button size="sm" variant="quiet" disabled={locked || stale} onClick={() => {
 						if (!saved && draft.initial === source && !draft.rows) { store.forget(draft); back(); }
-						else setConfirm(true);
+						else setConfirm(discardToken);
 					}}>Discard draft</Button>
 					<Button size="sm" variant="outline" disabled={locked || stale || occupied || conflict || invalid || !!draft.rows || !dirty}
 						onClick={() => write("draft")}>Save draft</Button>
@@ -149,10 +152,11 @@ export function AgentTemplateEditor({ scope, store, draft: opened, back, publish
 			{!doc && <p>After recovery, update the id in YAML before review.</p>}
 		</div>}
 		{archived && <p>Restore the archived family before publishing.</p>}
-		{confirm && <div className={panel}>
+		{confirm === discardToken && <div className={panel}>
 			<p>{saved && !conflict ? "Discard this saved draft and its local changes?" : "Discard these local changes? Host versions will stay unchanged."}</p>
-			<Button disabled={locked} variant="outline" onClick={() => setConfirm(false)}>Cancel</Button>{" "}
+			<Button disabled={locked} variant="outline" onClick={() => setConfirm(undefined)}>Cancel</Button>{" "}
 			<Button disabled={locked || stale} onClick={() => {
+				setConfirm(undefined);
 				if (saved && !conflict) write("discard");
 				else { store.forget(draft); back(); }
 			}}>Confirm discard</Button>

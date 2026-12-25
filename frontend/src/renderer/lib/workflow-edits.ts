@@ -210,7 +210,7 @@ export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, catal
 		record(n.value.with).pr === "$in.pr");
 	const role = "performance-reviewer";
 	if (!source || !canDuplicate(source) || !isRecord(record(doc.types).ReviewResult) ||
-		!graph.inputs.pr || agentNames(doc).has(role) || scope.nodes.some(n => n.value.agent === role)) return;
+		!graph.inputs.pr || reservedAgentNames(doc).has(role)) return;
 	const settings = agentSettings(String(source.value.agent), doc, catalogue);
 	if (!settings || !settings.harness || !settings.model || !settings.effort) return;
 	const { harness, model, effort } = settings;
@@ -224,11 +224,28 @@ export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, catal
 	});
 }
 
+const stepLists = ["steps", "watch", "parallel", "then", "else"];
+
+// A new declaration must not silently bind another step in an incomplete draft.
+// Keep unresolved references out of the list of selectable agents.
+export function reservedAgentNames(doc: Fields) {
+	const names = agentNames(doc);
+	function visit(step: Fields) {
+		if (typeof step.agent === "string") names.add(step.agent);
+		for (const key of stepLists) {
+			const rows = step[key];
+			if (Array.isArray(rows)) for (const row of rows) if (isRecord(row)) visit(row);
+		}
+	}
+	visit(doc);
+	return names;
+}
+
 function updateAgentSteps(doc: Fields, name: string, patch: Fields) {
 	function visit(step: Fields) {
 		const next = { ...step };
 		if (step.agent === name) Object.assign(next, patch);
-		for (const key of ["steps", "watch", "parallel", "then", "else"]) {
+		for (const key of stepLists) {
 			const rows = step[key];
 			if (Array.isArray(rows)) next[key] = rows.map(v => isRecord(v) ? visit(v) : v);
 		}
@@ -239,7 +256,7 @@ function updateAgentSteps(doc: Fields, name: string, patch: Fields) {
 
 export function renameAgent(doc: Fields, name: string, next: string) {
 	const agents = { ...record(doc.agents) };
-	if (!Object.hasOwn(agents, name) || agentNames(doc).has(next) || name === "task.lead") return doc;
+	if (!Object.hasOwn(agents, name) || reservedAgentNames(doc).has(next) || name === "task.lead") return doc;
 	agents[next] = agents[name];
 	delete agents[name];
 	return { ...updateAgentSteps(doc, name, { agent: next }), agents };

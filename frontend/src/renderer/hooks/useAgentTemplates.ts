@@ -70,9 +70,10 @@ export function useAgentTemplates(scope: TemplateScope) {
 				throw new Error("Unexpected template response. Check the host before continuing.");
 			// Never overwrite a newer local buffer, including one reopened on another connection.
 			if (draft && cache.getQueryData<TemplateDraft[]>(localKey)?.some(d => d.key === draft.key &&
-				d.ref === ref && d.source === draft.source && d.saved?.revision === draft.saved?.revision)) {
+				d.ref === ref && d.source === draft.source && d.saved?.revision === draft.saved?.revision &&
+				JSON.stringify(d.rows) === JSON.stringify(draft.rows))) {
 				if (operation === "draft") remember({ ...draft, saved: template });
-				else if (operation === "discard") forget(draft);
+				else if (operation === "discard" || operation === "publish") forget(draft);
 			}
 			return template;
 		},
@@ -80,7 +81,10 @@ export function useAgentTemplates(scope: TemplateScope) {
 			await Promise.all([key, ["workflow-catalogue", hostId, projectId]].map(queryKey => cache.invalidateQueries({ queryKey })));
 		},
 	});
-	return { query, templates, local, hasLocal, remember, forget, busy, write: write.mutateAsync };
+	// Keep the originating editor mounted through catalogue refresh so it can
+	// offer the link prompt even after the submitted buffer has been retired.
+	const submitting = write.isPending ? write.variables.draft : undefined;
+	return { query, templates, local, hasLocal, remember, forget, busy, submitting, write: write.mutateAsync };
 }
 export type TemplateStore = ReturnType<typeof useAgentTemplates>;
 
@@ -112,7 +116,8 @@ export function useTemplateRead() {
 
 export function useTemplateUses(scope: TemplateScope, ref?: string) {
 	return useQuery<TemplateResponse>({
-		queryKey: ["agent-templates", scope.hostId, scope.projectId, scope.connection, "uses", ref],
+		// Workflow saves and workflowsChanged invalidate this project prefix.
+		queryKey: ["workflow-catalogue", scope.hostId, scope.projectId, scope.connection, "template-uses", ref],
 		enabled: !!ref, retry: false, refetchOnMount: "always",
 		queryFn: () => requestTemplate(scope, { operation: "uses", ref }),
 	});

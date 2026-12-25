@@ -13,7 +13,7 @@ import { AgentTemplateEditor } from "./AgentTemplateEditor";
 import { panel, subtle, TemplateList, TemplateSummary, TemplateUses } from "./AgentTemplateSummary";
 
 export type TemplateIntent = { ref: string } | { agent: Fields; link: (ref: string) => void };
-export const TemplateNavigation = createContext<((intent: TemplateIntent) => void) | undefined>(undefined);
+export const TemplateNavigation = createContext<{ scope: TemplateScope; open: (intent: TemplateIntent) => void } | undefined>(undefined);
 const filters = ["All", "Project", "Included with AO", "Drafts", "Archived"] as const;
 type View = { search: string; filter: typeof filters[number]; ref?: string; key?: string };
 type Props = {
@@ -21,7 +21,7 @@ type Props = {
 	active: boolean;
 	close: () => void;
 	open?: (d: Definition) => void;
-	register: (back: (() => () => void) | null) => void;
+	register?: (back: (() => () => void) | null) => void;
 	intent?: TemplateIntent;
 };
 
@@ -38,7 +38,7 @@ export function AgentTemplateLibrary({ scope, active, open, close, intent, regis
 	const [full, setFull] = useState<{ ref: string; doc: Fields }>();
 	const { pending, error, reset, run } = useTemplateRead();
 	const current = templates.find(t => t.ref === ref && t.published);
-	const draft = local.find(d => d.key === key);
+	const draft = local.find(d => d.key === key) ?? (store.submitting?.key === key ? store.submitting : undefined);
 	const taken = [...templates, ...local, ...scope.catalogue.definitions].map(t => t.ref);
 	const create = (original?: Fields, base?: string) => {
 		const target = base ? nextVersion(base, taken) : projectRef(String(original?.name || "new-agent"), taken);
@@ -81,8 +81,8 @@ export function AgentTemplateLibrary({ scope, active, open, close, intent, regis
 	useLayoutEffect(() => {
 		if (!intent) cache.setQueryData(viewKey, view);
 		if (!active) return;
-		register(() => back);
-		return () => register(null);
+		register?.(() => back);
+		return () => register?.(null);
 	}, [active, view, confirm, intent]);
 	useLayoutEffect(() => {
 		if (!active) return;
@@ -227,7 +227,6 @@ export function AgentTemplateLibrary({ scope, active, open, close, intent, regis
 		{draft && <div className="min-h-0 overflow-auto">
 			<div className="mx-auto max-w-6xl p-4">
 				<AgentTemplateEditor key={key} draft={draft} store={store} scope={scope} back={back} published={(ref, base) => {
-					store.forget(draft);
 					if (list.current) list.current.scrollTop = 0;
 					origin.current = null;
 					navigate({ key: undefined, ref });

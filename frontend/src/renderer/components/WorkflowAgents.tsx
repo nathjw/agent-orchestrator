@@ -1,7 +1,7 @@
 import { WorkflowAgentChoice } from "./WorkflowAgentChoice";
-import { changeRoleResult, renameAgent } from "../lib/workflow-edits";
+import { changeRoleResult, renameAgent, reservedAgentNames } from "../lib/workflow-edits";
 import { record } from "../lib/workflow-graph";
-import { agentNames, agentFor, usedRoles } from "../lib/workflow-ports";
+import { agentFor, usedRoles } from "../lib/workflow-ports";
 import type { Fields } from "../lib/workflow-session";
 import { ContractFields, NamedEntry, TypeChoice } from "./WorkflowContracts";
 import { button, input, WorkflowAgentFields } from "./WorkflowField";
@@ -10,13 +10,14 @@ import type { InspectorProps } from "./WorkflowSettings";
 export function WorkflowAgents(props: InspectorProps) {
 	const { hostId, catalogue, doc, readOnly, edit, graph } = props;
 	const agents = record(doc.agents);
+	const taken = [...reservedAgentNames(doc)];
 	const save = (name: string, role: Fields) => edit({ ...doc, agents: { ...agents, [name]: role } });
 	return (
 		<div className="space-y-3 py-2">
 			<p>Each agent has a new conversation in the shared worktree. Changes here apply to every step using the same agent.</p>
 			<NamedEntry
 				name="agent"
-				taken={[...agentNames(doc)]}
+				taken={taken}
 				add={key =>
 					save(key, {
 						harness: "",
@@ -45,7 +46,7 @@ export function WorkflowAgents(props: InspectorProps) {
 							<WorkflowAgentChoice {...props} name={name} />
 							{!readOnly && <details>
 								<summary>Rename across {uses.length} {uses.length === 1 ? "step" : "steps"}</summary>
-								<NamedEntry name="local agent" taken={[...agentNames(doc)]} action="Rename agent"
+								<NamedEntry name="local agent" taken={taken} action="Rename agent"
 									add={next => edit(renameAgent(doc, name, next))} />
 							</details>}
 							{role.harness !== undefined && (

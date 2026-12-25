@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { fixtureDefinition, fixtureTemplates } from "./workflow-fixtures.test-support";
 import { assignAgent, materialize, portableAgent, templateDraft, templateFamilies, updateTemplate } from "./agent-templates";
 import { editFields, openSession, projection, travel, type Fields } from "./workflow-session";
+import { renameAgent } from "./workflow-edits";
 import { workflowGraph } from "./workflow-graph";
 
 const security = fixtureTemplates.find(t => t.ref === "ao.security-reviewer@1")!;
@@ -56,4 +57,14 @@ it("renames conflicts throughout nested records, reuses equivalent declarations 
 	expect(projection(travel(travel(after), true).definition.document)).toEqual(next);
 	expect(workflowGraph(next)!.nodes.get(node.path)?.value).toEqual({ ...node.value, agent: "audit" });
 	expect((next.agents as Fields).security).toEqual({ template: security.ref });
+});
+
+it("reserves unresolved step references during rename and split without treating input data as a step", () => {
+	const doc = projection(fixtureDefinition("testdata/panel").document)!;
+	doc.watch = [{ steps: [{ then: [{ agent: "audit" }] }] }];
+	const node = [...workflowGraph(doc, [], fixtureTemplates)!.nodes.values()].find(n => n.value.agent === "security")!;
+	expect(renameAgent(doc, "security", "audit")).toBe(doc);
+	expect(assignAgent(doc, node, "audit", { template: security.ref })).toBe(doc);
+	node.value.with = { agent: "payload" };
+	expect(renameAgent(doc, "security", "payload")).not.toBe(doc);
 });

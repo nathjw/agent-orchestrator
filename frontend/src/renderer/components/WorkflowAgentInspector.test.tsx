@@ -361,7 +361,7 @@ it("compares an exact update, explicitly splits shared uses and keeps unresolved
 	const definition = fixtureDefinition("testdata/panel");
 	const doc = projection(definition.document)!;
 	const rows = (doc.steps as Fields[])[0].parallel as Fields[];
-	rows.push({ ...rows[3], id: "uploads", prompt: "Only files" });
+	rows.push({ ...rows[3], id: "uploads", prompt: "Only files" }, { ...rows[3], id: "orphan", agent: "undeclared" });
 	const original = fixtureTemplates.find(t => t.ref === "ao.security-reviewer@1")!;
 	const newer = { ...original, ref: "ao.security-reviewer@2", source: JSON.stringify({
 		...projection(original.source), instructions: "Inspect API access", inputs: { pr: "PullRequest", brief: "Text" },
@@ -376,6 +376,8 @@ it("compares an exact update, explicitly splits shared uses and keeps unresolved
 	expect(screen.getByText("Inspect API access")).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Apply assignment" })).toBeNull();
 	await user.click(button("Only this step"));
+	set("agent name", "undeclared");
+	expect(button("Add agent")).toBeDisabled();
 	set("agent name", "audit");
 	await user.click(button("Add agent"));
 	expect(field("Bind brief")).toHaveAttribute("aria-invalid", "true");
@@ -390,6 +392,8 @@ it("compares an exact update, explicitly splits shared uses and keeps unresolved
 	await user.click(audit);
 	const controls = within(audit.parentElement!);
 	await user.click(controls.getByText("Rename across 1 step"));
+	fireEvent.change(controls.getByLabelText("local agent name"), { target: { value: "undeclared" } });
+	expect(controls.getByRole("button", { name: "Rename agent" })).toBeDisabled();
 	fireEvent.change(controls.getByLabelText("local agent name"), { target: { value: "access" } });
 	await user.click(controls.getByRole("button", { name: "Rename agent" }));
 	await user.click(button("Security"));
