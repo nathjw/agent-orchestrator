@@ -5,7 +5,13 @@ import type { components } from "../../api/schema";
 export type Definition = components["schemas"]["WorkflowDefinition"];
 export type Catalogue = components["schemas"]["ControllersWorkflowCatalogue"];
 
-export function workflowName(ref: string) {
+export function familyOf(ref: string) {
+	return ref.split("@")[0];
+}
+
+export function workflowName(ref: string, definition?: Definition) {
+	const label = definition?.initialDetails?.name || definition?.family?.name;
+	if (label?.trim()) return label;
 	const name = ref.replace(/@\d+$/, "").replace(/^(ao|team)\./, "").replace(/[-_.]+/g, " ");
 	return name.charAt(0).toUpperCase() + name.slice(1) || "Untitled workflow";
 }

@@ -4,7 +4,7 @@ import type { components } from "../../api/schema";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import {
-	draftKey, newWorkflow, rememberDraft, type Catalogue, type Definition, type WorkflowDocument,
+	draftKey, familyOf, newWorkflow, rememberDraft, type Catalogue, type Definition, type WorkflowDocument,
 } from "../lib/workflow-definitions";
 import {
 	acknowledge, dirty, editFields, openSession, parsed, projection, transact, travel, type EditTarget, type Fields, type Session,
@@ -99,7 +99,11 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 					operation,
 					// A broken draft cannot provide a semantic comparison.
 					base: original?.document || projection(original?.source) ? snapshot.base : undefined,
-					definition: { ...snapshot.definition, document: undefined },
+					definition: {
+						...snapshot.definition, document: undefined,
+						initialDetails: catalogue.definitions.some(item => familyOf(item.ref) === familyOf(snapshot.definition.ref))
+							? undefined : snapshot.definition.initialDetails,
+					},
 				},
 			},
 		);

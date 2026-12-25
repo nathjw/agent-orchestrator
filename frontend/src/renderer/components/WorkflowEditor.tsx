@@ -10,6 +10,8 @@ import { Code2, Copy, PanelLeft, Undo2, Workflow, X } from "./app-icons";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { newViewports } from "./useWorkflowViewport";
 import { WorkflowPreview } from "./WorkflowPreview";
+import { familyOf, workflowName } from "../lib/workflow-definitions";
+import { WorkflowDetails } from "./WorkflowDetails";
 import { WorkflowSource } from "./WorkflowSource";
 
 export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; destination?: string }) {
@@ -60,7 +62,10 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const status = writing ? publishing ? "Publishing…" : "Saving…" : conflict ? "Conflicted" :
 		readOnly ? session.example ? "Example · Read-only" : "Published · Read-only" :
 		editor.unsaved ? "Unsaved" : "Draft saved";
-	const canPublish = preview && !preview.issues?.length && !writing && !conflict && !draft.ref.startsWith("ao.");
+	const family = !session.example && props.catalogue.definitions.find(d => familyOf(d.ref) === familyOf(draft.ref))?.family;
+	const archived = family && family.archived;
+	const invalidDetails = !family && draft.initialDetails && !draft.initialDetails.name.trim();
+	const canPublish = !archived && !invalidDetails && preview && !preview.issues?.length && !writing && !conflict && !draft.ref.startsWith("ao.");
 	const view = yaml || !doc || !graph;
 
 	return (
@@ -127,12 +132,23 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					</div>}
 					<span role="status" className="ml-auto text-xs text-muted-foreground">{status}</span>
 					<div className="flex flex-wrap gap-2 @max-2xl:ml-auto">
-						{!readOnly && <Button size="sm" variant="outline" disabled={!!writing} onClick={() => editor.submit("draft")}>Save draft</Button>}
+						{!readOnly && <Button size="sm" variant="outline" disabled={!!writing || !!invalidDetails} onClick={() => editor.submit("draft")}>Save draft</Button>}
 						<Button ref={validate} size="sm" variant="accent" aria-disabled={reading === "validate"} disabled={!!writing} onClick={() => reading !== "validate" && editor.submit("validate")}>
 							{reading === "validate" ? "Validating…" : "Validate and preview"}
 						</Button>
 					</div>
 				</div>
+				{archived && <p className="px-3 pb-2">Archived · Restore this workflow in the library before publishing.</p>}
+				{!readOnly && !family && props.catalogue.management && (
+					<details className="px-3 pb-2">
+						<summary className="cursor-pointer text-xs">Name and description · {workflowName(draft.ref, draft)}</summary>
+						<div className="max-w-md py-2">
+							<WorkflowDetails value={draft.initialDetails ?? { name: workflowName(draft.ref), description: "" }}
+								disabled={!!writing} change={initialDetails => editor.update({ ...draft, initialDetails })} />
+						</div>
+					</details>
+				)}
+				{family && family.name && <p className="px-3 pb-2 text-xs">{family.name}</p>}
 				{oversized && <p className="px-3 pb-2">This draft exceeds the visual editor limit of {visualNodeLimit} steps and handlers. Edit it in YAML.</p>}
 				{reading === "parse" && <p className="px-3 pb-2">Parsing YAML…</p>}
 				{conflict && (

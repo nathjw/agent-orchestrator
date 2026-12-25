@@ -24,9 +24,9 @@ export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...cont
 	const [candidate, choose] = useState("");
 	const target = published(catalogue, step.call);
 	const current = callDocument(target);
-	const selected = published(catalogue, candidate);
+	const selected = catalogue.definitions.find(d => d.published && !d.family?.archived && d.ref === candidate);
 	const next = callDocument(selected);
-	const alternatives = catalogue.definitions.filter(d => d.published).map(def => {
+	const alternatives = catalogue.definitions.filter(d => !d.family?.archived && d.published).map(def => {
 		const inputs = record(callDocument(def)?.inputs);
 		const needs = Object.values(inputs).some(type => {
 			const name = typeName(type);
@@ -45,7 +45,7 @@ export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...cont
 	return <>
 		{step.call && <section>
 			<strong>Pinned version</strong>
-			<span>{String(step.call)}</span>
+			<span>{String(step.call)}{target?.family?.archived && " · Archived"}</span>
 			{target && current && <button className={button} onClick={() => inspect(target)}>Inspect workflow</button>}
 		</section>}
 		{!readOnly && <section>
@@ -53,7 +53,7 @@ export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...cont
 			<select className={input} aria-label="Workflow version" value={candidate} onChange={e => choose(e.target.value)}>
 				<option value="">Choose a version</option>
 				{alternatives.map(({ def, problem, needs }) => <option key={def.ref} value={def.ref} disabled={!!problem}>
-					{def.ref}{problem ? " · Unavailable" : needs ? " · Check inputs" : ""}
+					{def.family?.name && def.family.name + " · "}{def.ref}{problem ? " · Unavailable" : needs ? " · Check inputs" : ""}
 				</option>)}
 			</select>
 			{alternatives.some(a => a.problem) && <details>
@@ -119,7 +119,7 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 				record(steps[0]).action === "ao.requestNativeReview";
 		}) ||
 		!replacement || !isRecord(call)) return null;
-	const panels = catalogue.definitions.filter(d => d.published && catalogue.calls?.[d.ref]?.reviewers?.length &&
+	const panels = catalogue.definitions.filter(d => !d.family?.archived && d.published && catalogue.calls?.[d.ref]?.reviewers?.length &&
 		!catalogue.calls[d.ref].panelIssue && !catalogue.calls[d.ref].dependencies?.includes(String(doc.id)));
 	const reviewers = panels.find(d => d.ref === panel) && catalogue.calls?.[panel]?.reviewers;
 	return <section className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
@@ -128,7 +128,7 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 		{panels.length ? <>
 			<select aria-label="Review workflow" className={input} value={panel} onChange={e => choose(e.target.value)}>
 				<option value="">Choose published panel</option>
-				{panels.map(d => <option key={d.ref}>{d.ref}</option>)}
+				{panels.map(d => <option key={d.ref} value={d.ref}>{d.family?.name && d.family.name + " · "}{d.ref}</option>)}
 			</select>
 			{reviewers && <>
 				<span>{reviewers.join(" → ")}</span>
@@ -142,7 +142,7 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 					watch: handlers.map(h => record(h).event === "ao.reviewBatch" ? replacement : h) });
 			}}>Replace native review with panel</button>
 		</> : <p>Publish a compatible review panel in this project first.</p>}
-		{Object.entries(catalogue.calls ?? {}).map(([ref, meta]) => meta.panelIssue &&
+		{Object.entries(catalogue.calls ?? {}).map(([ref, meta]) => !published(catalogue, ref)?.family?.archived && meta.panelIssue &&
 			<details key={ref}><summary>Check {ref}</summary>
 				{meta.reviewers?.length && <p>Wire this panel manually. It cannot use the replacement handler.</p>}
 				{meta.panelIssue}</details>)}

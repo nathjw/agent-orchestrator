@@ -385,3 +385,23 @@ it.each([
 		expect(toggle).toBeChecked();
 	} else expect(toggle).toBeDisabled();
 });
+
+it("keeps an archived exact call inspectable while excluding it from replacements", async () => {
+	const family = { name: "Prepare specification", description: "", generation: 2, archived: true };
+	const user = open(fixtureDefinition("testdata/design"), { definitions: [implementation, { ...spec, family }] });
+	await user.click(button("Design"));
+	expect(inspector().getByText(spec.ref + " · Archived")).toBeVisible();
+	expect(within(field("Workflow version")).queryByText(/specification/i)).toBeNull();
+	await user.click(button("Inspect workflow"));
+	expect(screen.getByRole("dialog")).toBeVisible();
+	expect(host.POST).not.toHaveBeenCalled();
+});
+
+it("excludes archived panels from the review replacement picker", async () => {
+	const family = { name: "Former panel", description: "", generation: 2, archived: true };
+	const user = open(implementation, { definitions: [implementation, { ...panel, family }] });
+	await user.click(button("Make a copy"));
+	await user.click(button("While running"));
+	expect(screen.queryByLabelText("Review workflow")).toBeNull();
+	expect(button("Request Native Review")).toBeVisible();
+});

@@ -288,12 +288,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									projectId?: unknown;
 									payload?: {
 										conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown;
-										shellTerminalHandleId?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
+										shellTerminalHandleId?: unknown; workflowsChanged?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
 										harnessCostsChanged?: unknown; taskParentId?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
 										sessionId?: unknown;
 									};
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
+								if (payload?.workflowsChanged === true) {
+									invalidate(typeof decoded.projectId === "string"
+										? ["workflow-catalogue", hostId, decoded.projectId] : ["workflow-catalogue", hostId]);
+									return;
+								}
 								if (payload?.harnessCostsChanged === true) {
 									invalidate(["harness-cost-settings", hostId]);
 									invalidate(["task-cost-limit", hostId]);

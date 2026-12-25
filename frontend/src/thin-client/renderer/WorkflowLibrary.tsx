@@ -1,12 +1,13 @@
 import { skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, Folder, Lock, Plus, Search, Workflow } from "../../renderer/components/app-icons";
+import { ArrowLeft, ArrowUpRight, Ellipsis, Folder, Lock, Plus, Search, Workflow } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import { Pressable } from "../../renderer/components/ui/pressable";
 import { Input } from "../../renderer/components/ui/input";
 import {
 	DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "../../renderer/components/ui/dropdown-menu";
+import { WorkflowManagement } from "./WorkflowManagement";
 import { WorkflowEditor } from "../../renderer/components/WorkflowEditor";
 import { dirty } from "../../renderer/lib/workflow-session";
 import { WorkflowThumbnail } from "../../renderer/components/WorkflowThumbnail";
@@ -15,7 +16,7 @@ import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
 import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
 import {
-	draftKey, newWorkflow, rememberDraft, workflowName,
+	draftKey, familyOf, newWorkflow, rememberDraft, workflowName,
 	type Catalogue, type Definition, type WorkflowDocument,
 } from "../../renderer/lib/workflow-definitions";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../renderer/types/workspace";
@@ -54,6 +55,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const navigation = useBackNavigationAction();
 	const closeEditor = () => setOpened(undefined);
 	useBackNavigation(!!editor, closeEditor, 81);
+	const [manageBack, setManageBack] = useState<(() => void) | null>(null);
 	useLayoutEffect(() => {
 		if (origin.current) {
 			const target = !editor && origin.current.isConnected && !origin.current.matches(":disabled") ? origin.current : back.current;
@@ -75,6 +77,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		(!connected || failed || project?.folderMissing || query.isError);
 	const leave = () => {
 		if (editor) return closeEditor();
+		if (manageBack) return manageBack();
 		onClose();
 		requestAnimationFrame(() => {
 			document.querySelector<HTMLElement>(`[data-host-id="${CSS.escape(hostId)}"] button[aria-label^="Host settings"]`)?.focus();
@@ -83,8 +86,8 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 
 	const breadcrumb = (
 		<div className={`flex min-w-0 items-center gap-1 ${editor ? "" : "@max-2xl:w-full"}`}>
-			<Button ref={back} variant="quiet" size="sm" aria-label={editor ? "Back to workflows" : "Back to workspace"} onClick={leave}>
-				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">Workflows</span> : "Back to workspace"}
+			<Button ref={back} variant="quiet" size="sm" aria-label={editor ? "Back to workflows" : manageBack ? "Back" : "Back to workspace"} onClick={leave}>
+				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">Workflows</span> : manageBack ? "Back" : "Back to workspace"}
 			</Button>
 			{loaded && project && (
 				<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
@@ -122,7 +125,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 			) : query.data && project && (
 				<>
 					<div hidden={!!editor} className="min-h-0 overflow-auto">
-						<Gallery key={project.id} hostId={hostId} projectId={project.id} catalogue={query.data}
+						<Gallery key={JSON.stringify([hostId,project.id,host?.revision])} register={setManageBack} connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data}
 							open={(doc, trigger) => {
 								origin.current = trigger;
 								setOpened({ project: project.id, doc });
@@ -138,13 +141,15 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	);
 }
 
-const filters = ["All workflows", "Tasks", "Reusable", "Examples", "Drafts"] as const;
+const filters = ["All workflows", "Tasks", "Reusable", "Examples", "Drafts", "Archived"] as const;
 
 function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof filters[number], search: string) {
 	const groups = new Map<string, Definition[]>();
+	const families = new Map(catalogue.definitions.map(d => [familyOf(d.ref), d.family]));
 	const matches = (d: Definition, kind: string) => {
+		const family = kind === "Example" ? undefined : families.get(familyOf(d.ref));
 		if (/^[^\s@]+@\d+$/.test(search)) return d.ref.toLowerCase() === search;
-		return [workflowName(d.ref), d.ref, d.taskType, kind].join(" ").toLowerCase().includes(search);
+		return [workflowName(d.ref, { ...d, family }), d.initialDetails?.description ?? family?.description, d.ref, d.taskType, kind].join(" ").toLowerCase().includes(search);
 	};
 	const cards: { doc: WorkflowDocument; kind: string; older?: Definition[] }[] = [];
 	const unsaved = local.filter((doc) => !("past" in doc) || dirty(doc) || doc.conflict);
@@ -155,9 +160,10 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 			const resumed = local.find((doc) => "past" in doc && !dirty(doc) && !doc.conflict &&
 				doc.definition.ref === definition.ref && doc.definition.revision === definition.revision);
 			if (!edits.some((doc) => doc.definition.revision === definition.revision && !("conflict" in doc && doc.conflict)))
-				cards.push({ doc: resumed ?? { definition }, kind: edits.length ? "Host draft" : "Draft" });
+				cards.push({ doc: resumed ? { ...resumed, definition: { ...resumed.definition, family: definition.family } } : { definition }, kind: edits.length ? "Host draft" : "Draft" });
 			continue;
 		}
+		if (!!definition.family?.archived !== (filter === "Archived")) continue;
 		// An upgrade may change task eligibility. Search and classify each
 		// immutable revision before grouping the matching versions.
 		if (filter === "Tasks" && !definition.taskType) continue;
@@ -170,10 +176,11 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 	}
 	for (const revisions of groups.values()) {
 		const [definition, ...older] = revisions.sort((a, b) => Number(b.ref.split("@")[1]) - Number(a.ref.split("@")[1]));
-		cards.push({ doc: { definition }, kind: definition.ref.startsWith("ao.") ? "Built-in" : "Published", older });
+		cards.push({ doc: { definition }, kind: definition.family?.archived ? "Archived" : definition.ref.startsWith("ao.") ? "Built-in" : "Published", older });
 	}
 	for (const definition of catalogue.examples) cards.push({ doc: { definition, example: true }, kind: "Example" });
 	return cards.filter(({ doc: { definition, example }, kind }) => {
+		if (filter === "Archived" && !definition.published) return false;
 		if (filter === "Drafts" && (definition.published || example)) return false;
 		if (filter === "Examples" && !example) return false;
 		if ((filter === "Tasks" || filter === "Reusable") && !definition.published) return false;
@@ -181,7 +188,9 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 	});
 }
 
-function Gallery({ hostId, projectId, catalogue, open }: {
+function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
+	connection?: number;
+	register: (handler: (() => () => void) | null) => void;
 	hostId: string;
 	projectId: string;
 	catalogue: Catalogue;
@@ -196,21 +205,45 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 	const { data: local = [] } = useQuery<WorkflowDocument[]>({
 		queryKey: key, queryFn: skipToken, gcTime: Infinity,
 	});
-	const [filter, setFilter] = useState<typeof filters[number]>("All workflows");
-	const [search, setSearch] = useState("");
+	const [managed, setManaged] = useState<{ doc: WorkflowDocument; kind: string; index: number }>();
+	const [notice, setNotice] = useState("");
+	const managementOrigin = useRef<HTMLButtonElement>(null);
+	const gallery = useRef<HTMLDivElement>(null);
+	type View = { filter: typeof filters[number]; search: string };
+	const viewKey = ["workflow-library-view", hostId, projectId];
+	const remembered = cache.getQueryData<View>(viewKey);
+	const [filter, setFilter] = useState<View["filter"]>(remembered?.filter ?? "All workflows");
+	const [search, setSearch] = useState(remembered?.search ?? "");
+	useLayoutEffect(() => {
+		cache.setQueryData(viewKey, { filter, search });
+	}, [filter, search, hostId, projectId, cache]);
 	const create = useRef<HTMLButtonElement>(null);
 	const start = (template?: Definition) => {
+		setManaged(undefined);
 		const taken = [...catalogue.definitions.map((d) => d.ref), ...local.map((d) => d.definition.ref)];
 		const next = newWorkflow(taken, template);
 		rememberDraft(cache, key, next);
 		open(next, create.current!);
 	};
 	const cards = entries(catalogue, local, filter, search.trim().toLowerCase());
+	const close = (message = "") => {
+		setManaged(undefined);
+		setNotice(message);
+		const index = managed?.index ?? 0;
+		requestAnimationFrame(() => {
+			const items = gallery.current?.querySelectorAll<HTMLButtonElement>("[data-manage]");
+			const el = managementOrigin.current?.isConnected ? managementOrigin.current :
+				items?.[Math.min(index, items.length - 1)] ?? create.current;
+			el?.focus({ preventScroll: true });
+			el?.scrollIntoView?.({ block: "nearest" });
+		});
+	};
+	const families = new Map(catalogue.definitions.map(d => [familyOf(d.ref), d.family]));
 
 	return (
-		<div className="@container mx-auto max-w-7xl p-[clamp(16px,3vw,40px)]">
+		<div ref={gallery} className="@container mx-auto max-w-7xl p-[clamp(16px,3vw,40px)]">
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h1 className="text-2xl font-semibold tracking-tight">Workflows</h1>
+				<h1 className="text-xl font-semibold tracking-tight">Workflows</h1>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild><Button ref={create}><Plus />New workflow</Button></DropdownMenuTrigger>
 					<DropdownMenuContent align="end" className="data-[state=closed]:animate-none!">
@@ -222,9 +255,9 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 				</DropdownMenu>
 			</div>
 			<div className="mt-5 flex flex-wrap-reverse items-center justify-between gap-x-4 gap-y-2 border-b border-border">
-				<div className="flex flex-wrap gap-x-3 @lg:gap-x-5">
+				<div className="flex flex-wrap gap-x-2 @lg:gap-x-5">
 					{filters.map((name) => (
-						<Pressable key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}
+						<Pressable key={name} aria-pressed={filter === name} onClick={() => { setFilter(name); setManaged(undefined); setNotice(""); }}
 							className="border-b-2 border-transparent py-3 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground @lg:text-sm">
 							{name}
 						</Pressable>
@@ -233,52 +266,75 @@ function Gallery({ hostId, projectId, catalogue, open }: {
 				<label className="relative mb-1 w-full @2xl:w-60">
 					<Search className="absolute left-2.5 top-2 size-4 text-muted-foreground" />
 					<Input type="search" aria-label="Search workflows" placeholder="Search workflows" className="h-8 pl-8"
-						value={search} onChange={(event) => setSearch(event.target.value)} />
+						value={search} onChange={(event) => { setSearch(event.target.value); setManaged(undefined); }} />
 				</label>
 			</div>
-			<div className="mt-5 grid grid-cols-1 items-start gap-4 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4">
-				{cards.map(({ doc, kind, older }) => {
-					const d = doc.definition;
-					const draft = !doc.example && !d.published;
-					const saving = draft && pending.some((item) => doc.localId ? item.localId === doc.localId : item.definition.ref === d.ref);
-					const usage = saving ? "Saving…" : draft ? "Resume draft" : doc.example ? "View template" : !d.taskType ? "Callable only" :
-						d.taskType === "planning" ? "Planning task" : d.taskType === "implementation" ? "Implementation task" : d.taskType;
-					return (
-						<article key={doc.localId ?? kind + d.ref} className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-sm hover:border-muted-foreground">
-							<Pressable disabled={saving} className="block w-full rounded-xl disabled:cursor-wait" onClick={(event) => open(doc, event.currentTarget)}>
-								<WorkflowThumbnail definition={d} />
-								<span className="flex items-start justify-between gap-2 px-4 pt-1.5">
-									<span className="min-w-0 truncate text-base font-semibold" title={workflowName(d.ref)}>{workflowName(d.ref)}</span>
-									<span className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs ${draft ? "bg-status-needs-you/15" : kind === "Built-in" ? "bg-status-working/15" : "bg-muted"}`}>
-										{d.published && <Lock className="size-3" />}{kind}
-									</span>
-								</span>
-								<span className="block px-4 py-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{d.ref || "No revision yet"}</span>
-								<span className="flex items-center gap-1.5 px-4 pb-4 pt-2 text-xs">
-									<Workflow className="size-4" />{usage}<ArrowUpRight className="ml-auto size-4" />
-								</span>
-							</Pressable>
-							{!!older?.length && (
-								<details className="border-t border-border px-4 py-2 text-xs">
-									<summary className="cursor-pointer">Older revisions ({older.length})</summary>
-									{older.map((item) => (
-										<Pressable key={item.ref} className="block py-1 underline [overflow-wrap:anywhere]"
-											onClick={(event) => open({ definition: item }, event.currentTarget)}>{item.ref}</Pressable>
-									))}
-								</details>
-							)}
-						</article>
-					);
-				})}
-			</div>
-			{!cards.length && (
-				<div className="space-y-2 rounded-xl border border-dashed border-border p-6 text-center">
-					<p>{search ? "No matching workflows." : "No workflows here yet."}</p>
-					{search || filter !== "All workflows"
-						? <Button variant="outline" onClick={() => { setSearch(""); setFilter("All workflows"); }}>Show all workflows</Button>
-						: <Button variant="outline" onClick={() => start()}>Start from scratch</Button>}
+			{notice && <p role="status" className="mt-3 [overflow-wrap:anywhere]">{notice}</p>}
+			<div className="mt-5 flex items-start gap-4">
+				<div className={managed ? "hidden min-w-0 flex-1 @3xl:block" : "min-w-0 flex-1"}>
+					<div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,245px),1fr))] items-start gap-4">
+						{cards.map(({ doc, kind, older }, index) => {
+							const d = doc.definition;
+							const family = doc.example ? undefined : families.get(familyOf(d.ref));
+							const name = workflowName(d.ref, { ...d, family });
+							const description = d.initialDetails?.description ?? family?.description;
+							const selected = managed && managed.doc.localId === doc.localId && managed.kind === kind && managed.doc.definition.ref === d.ref;
+							const draft = !doc.example && !d.published;
+							const saving = draft && pending.some((item) => doc.localId ? item.localId === doc.localId : item.definition.ref === d.ref);
+							const usage = saving ? "Saving…" : draft ? "Resume draft" : doc.example ? "View template" : !d.taskType ? "Callable only" :
+								d.taskType === "planning" ? "Planning task" : d.taskType === "implementation" ? "Implementation task" : d.taskType;
+							return (
+								<article key={doc.localId ?? kind + d.ref} data-selected={!!selected} className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-sm hover:border-muted-foreground data-[selected=true]:border-primary">
+									<Pressable disabled={saving} className="block w-full rounded-xl disabled:cursor-wait" onClick={(event) => { setManaged(undefined); open(doc, event.currentTarget); }}>
+										<WorkflowThumbnail definition={d} />
+										<span className="flex items-start justify-between gap-2 px-4 pt-1.5">
+											<span className="min-w-0 line-clamp-2 text-base font-semibold [overflow-wrap:anywhere]" title={name}>{name}</span>
+											<span className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs ${draft ? "bg-status-needs-you/15" : kind === "Built-in" ? "bg-status-working/15" : "bg-muted"}`}>
+												{d.published && <Lock className="size-3" />}{kind}
+											</span>
+										</span>
+										{description && <span title={description} className="mt-1 line-clamp-2 px-4 text-sm [overflow-wrap:anywhere]">{description}</span>}
+										<span className="block px-4 py-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{kind === "Published" || kind === "Archived" ? "Project · " : ""}{d.ref || "No revision yet"}</span>
+										{draft && family?.archived && <span className="block px-4 text-xs">Family archived</span>}
+										<span className="flex items-center gap-1.5 px-4 pb-3 pt-2 text-xs">
+											<Workflow className="size-4" />{usage}<ArrowUpRight className="ml-auto size-4" />
+										</span>
+									</Pressable>
+									<div className="flex flex-wrap items-center justify-between border-t border-border px-3 py-1">
+										{!!older?.length && (
+											<details className="min-w-0 px-1 py-1 text-xs">
+												<summary className="cursor-pointer">Older revisions ({older.length})</summary>
+												{older.map((item) => (
+													<Pressable key={item.ref} className="block py-1 underline [overflow-wrap:anywhere]"
+														onClick={(event) => { setManaged(undefined); open({ definition: item }, event.currentTarget); }}>{item.ref}</Pressable>
+												))}
+											</details>
+										)}
+										{(catalogue.management || kind === "Unsaved") && <Button data-manage variant="quiet" size="sm" className="ml-auto"
+											aria-label={kind === "Unsaved" ? `Manage local changes · ${d.ref.replace("@", " version ")} · card ${index + 1}` : `Manage ${kind} ${d.ref}`} aria-expanded={!!selected} disabled={saving}
+											onClick={e => {
+												managementOrigin.current = e.currentTarget;
+												setNotice("");
+												setManaged({ doc, kind, index });
+											}}><Ellipsis />Manage</Button>}
+									</div>
+								</article>
+							);
+						})}
+					</div>
+					{!cards.length && (
+						<div className="space-y-2 rounded-xl border border-dashed border-border p-6 text-center">
+							<p>{search ? "No matching workflows." : filter === "Archived" ? "No archived workflows. Archive a published project workflow to hide it from new choices. Restore it here at any time." : "No workflows here yet."}</p>
+							{search || filter !== "All workflows"
+								? <Button variant="outline" onClick={() => { setSearch(""); setFilter("All workflows"); }}>Show all workflows</Button>
+								: <Button variant="outline" onClick={() => start()}>Start from scratch</Button>}
+						</div>
+					)}
 				</div>
-			)}
+				{managed && <WorkflowManagement key={JSON.stringify([managed.doc.localId, managed.doc.definition.ref, managed.kind])}
+					hostId={hostId} projectId={projectId} connection={connection} catalogue={catalogue} local={local}
+					doc={managed.doc} kind={managed.kind} close={close} register={register} />}
+			</div>
 		</div>
 	);
 }
