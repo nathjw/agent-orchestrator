@@ -7221,6 +7221,7 @@ export interface components {
                 };
             };
             replacement: string;
+            reserved?: string[];
             retired?: string[];
             templates?: components["schemas"]["WorkflowTemplate"][];
         };

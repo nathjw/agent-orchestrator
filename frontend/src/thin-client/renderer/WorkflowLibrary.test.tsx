@@ -685,6 +685,24 @@ it("edits the latest project version, resumes the unsaved buffer and restores ol
 	expect(screen.getAllByRole("button", { name: /Design first.*Published/ })).toHaveLength(1);
 });
 
+it("skips exact versions reserved by the workflow agent cutover", async () => {
+	api.get.mockResolvedValue({ data: {
+		...catalogue, management: true, definitions: [definition("team.build@1")],
+		reserved: ["team.build@2", "team.report@1"],
+	} });
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: /Build.*Published/ }));
+	await user.click(button("Edit workflow"));
+	expect(screen.getByText(/From team.build@1/)).toHaveTextContent("Publish as team.build@3");
+	await user.click(button("Back to workflows"));
+	await user.click(button(/Build.*Published/));
+	await user.click(button("Duplicate as new"));
+	const field = screen.getByLabelText("New workflow name");
+	await user.clear(field);
+	await user.type(field, "Report");
+	expect(screen.getByText(/New draft · team.report-2@1/)).toBeVisible();
+});
+
 it("duplicates an exhausted family independently of archived and retired names and saves new details", async () => {
 	const source = definition("team.design@999999999");
 	const archived = { ...definition("team.release@8"), family: { archived: true } };

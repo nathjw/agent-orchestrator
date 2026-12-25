@@ -146,12 +146,17 @@ func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message stri
 // GetCoordinationWork reads one durable request without executing it.
 func (s *Store) GetCoordinationWork(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
 	row, err := s.qr.GetCoordinationWork(ctx, id)
-	if err == nil && (row.Phase == "pending" || row.Phase == "dispatching") {
+	if err == nil && (row.Phase == "pending" || row.Phase == "dispatching" || row.Phase == "running") {
 		blocked, e := s.qr.WorkflowDeliveryBlocked(ctx, id)
 		if e != nil {
 			return domain.CoordinationWork{}, false, e
 		}
 		if blocked {
+			if row.Phase != "pending" && row.TargetMode == "chat" && row.TargetSessionID != "" {
+				w := coordinationFromGen(row)
+				w.ObservationOnly = true
+				return w, true, nil
+			}
 			return domain.CoordinationWork{}, false, errors.New("obsolete workflow agents: inspect the original delivery before starting new work")
 		}
 	}

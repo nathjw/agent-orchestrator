@@ -21666,6 +21666,10 @@ components:
           type: object
         replacement:
           type: string
+        reserved:
+          items:
+            type: string
+          type: array
         retired:
           items:
             type: string

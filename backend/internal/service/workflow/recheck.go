@@ -27,6 +27,13 @@ func (c *Coordinator) recheck(ctx context.Context, id Run, in GateInput) error {
 		if err != nil {
 			return err
 		}
+		owner, err := q.WorkflowOwner(ctx, id.Root)
+		if err != nil {
+			return err
+		}
+		if owner.ObsoleteAgents {
+			return ErrStale
+		}
 		cmd, err := q.WorkflowCommand(ctx, in.Key)
 		if err != nil || cmd.RunID != id.ID || cmd.Revision != in.Revision || r.Executor != "engine" {
 			return ErrStale

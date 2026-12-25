@@ -44,6 +44,8 @@ func TestWorkflowAuthorisationAtWrite(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrWorkflowScope)
 	_, err = s.EditWorkflowDocument(agent, "p", "draft", "", flow.Definition{Ref: "team.edit@2", Source: "id: team.edit@2\nsteps: []"}, nil, &flow.DraftOrigin{Ref: draft.Ref, Revision: draft.Revision})
 	require.ErrorIs(t, err, store.ErrWorkflowScope)
+	_, err = s.ReservedWorkflowVersions(agent, "p")
+	require.ErrorIs(t, err, store.ErrWorkflowScope)
 	_, err = s.RetiredWorkflowFamilies(agent, "p")
 	require.ErrorIs(t, err, store.ErrWorkflowScope)
 	// Change durable fences after a successful read, without going via the broker.

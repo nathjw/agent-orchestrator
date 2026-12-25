@@ -453,6 +453,10 @@ func (s *Service) Get(ctx context.Context, id string) (domain.CoordinationWork, 
 	if !found {
 		return domain.CoordinationWork{}, apierr.NotFound("WORK_REQUEST_NOT_FOUND", "Unknown work request")
 	}
+	if w.ObservationOnly {
+		// Resolving obsolete dependencies cannot affect receipt lookup.
+		return w, nil
+	}
 	return s.inspect(ctx, w)
 }
 
@@ -623,6 +627,12 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	defer s.inFlight.Delete(id)
 	w, err := s.Get(ctx, id)
 	if err != nil {
+		return err
+	}
+	// A stopped workflow may have committed its Chat turn just before
+	// shutdown. Never infer non-delivery or re-enter dispatch on a miss.
+	if w.ObservationOnly {
+		_, err = s.observeChat(ctx, w)
 		return err
 	}
 	if assignment != nil && (w.Phase != "pending" || w.RequestHash != assignment.RequestHash || w.TargetSessionID != assignment.TargetSessionID) {

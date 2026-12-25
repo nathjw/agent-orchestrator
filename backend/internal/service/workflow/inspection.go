@@ -491,7 +491,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				}
 			}
 			step.review(e, state)
-			if before > 0 {
+			if before > 0 || latest.ObsoleteAgents {
 				step.Control, step.Key, step.Evidence = "", "", ""
 				step.Choices, step.RequireNotes = nil, nil
 			}

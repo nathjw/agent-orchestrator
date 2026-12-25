@@ -32,6 +32,7 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
+	Reserved      []string                     `json:"reserved,omitempty"`
 	Retired       []string                     `json:"retired,omitempty"`
 	MaxExpanded   int                          `json:"maxExpanded,omitempty"`
 	MaxDepth      int                          `json:"maxDepth,omitempty"`
@@ -176,6 +177,9 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		result.Templates = append(result.Templates, t)
 	}
 	result.MaxExpanded, result.MaxDepth = flow.AuthoringLimits()
+	if err == nil {
+		result.Reserved, err = c.Workflows.Store.ReservedWorkflowVersions(ctx, project)
+	}
 	if err == nil && r.URL.Query().Get("includeArchived") == "true" {
 		result.Retired, err = c.Workflows.Store.RetiredWorkflowFamilies(ctx, project)
 		result.Archived, result.ArchivedCalls = archived, hidden

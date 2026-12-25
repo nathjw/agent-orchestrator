@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,8 +52,27 @@ func (p *openingChat) SendWorkflowBrief(ctx context.Context, id domain.SessionID
 
 func openingRoot(t *testing.T, tracked bool) (*harness, domain.SessionRecord) {
 	t.Helper()
+	return openingFixture(t, tracked, false)
+}
+
+func openingFixture(t *testing.T, tracked, gate bool) (*harness, domain.SessionRecord) {
 	h := fixture(t, implementation, false)
-	l, err := flow.ResolveImplementation(implementation, "codex", "test", "default", "auto", false, false)
+	ref := implementation
+	if gate {
+		ref = "team.early-gate@1"
+		src := strings.Replace(flow.Implementation, implementation, ref, 1)
+		src = strings.Replace(src, "  - if: $ctx.assign", `  - id: check
+    human: Start the task?
+    with: {brief: $in.prompt}
+    choices: [approve, reject]
+  - if: {eq: [$check.choice, reject]}
+    then:
+      - end: rejected
+  - if: $ctx.assign`, 1)
+		_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: src})
+		must(t, err)
+	}
+	l, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex", Model: "test", Effort: "default", Permissions: "auto"})
 	must(t, err)
 	l.ReserveChatOpening = true
 	client := "direct"
@@ -64,7 +84,7 @@ func openingRoot(t *testing.T, tracked bool) (*harness, domain.SessionRecord) {
 		_, _, err = h.Store.ReserveCoordinationWork(h.ctx, domain.CoordinationWork{ID: l.RequestID, CallerSessionID: l.Sender, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"workflowAssignment":true,"message":"brief","spawn":{"workflowRef":"ao.implementation@1","prompt":"brief"}}`, WakeState: "unavailable", MessageMetadata: meta, CreatedAt: h.now})
 		must(t, err)
 	}
-	rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{ClientRequestID: client, ClientRequestHash: "hash", ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now, WorkflowRef: implementation, WorkflowLaunch: l})
+	rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{ClientRequestID: client, ClientRequestHash: "hash", ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now, WorkflowRef: ref, WorkflowLaunch: l})
 	must(t, err)
 	h.id.Root = rec.ID
 	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "brief", true))
@@ -74,7 +94,7 @@ func openingRoot(t *testing.T, tracked bool) (*harness, domain.SessionRecord) {
 	}
 	_, err = h.Store.CreateConversation(h.ctx, "chat", domain.ConversationScopeSession, rec.ProjectID, rec.ID, h.now)
 	must(t, err)
-	plan, err := flow.PinnedImplementation(l.Graph, l.Snapshot, implementation, false, false)
+	plan, err := flow.PinnedImplementation(l.Graph, l.Snapshot, ref, false, false)
 	must(t, err)
 	must(t, h.Start(h.ctx, Launch{Run: h.id, Live: true, Epoch: 1, Policy: 1, Plan: plan, Inputs: flow.Record{"prompt": "brief", "files": []any{}}, Context: flow.Record{"assign": true}}))
 	return h, rec

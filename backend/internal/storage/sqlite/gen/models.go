@@ -727,6 +727,10 @@ type ProjectWorkQueue struct {
 	UpdatedAt      time.Time
 }
 
+type RemovedWorkflowGraph struct {
+	Digest string
+}
+
 type RemovedWorkflowVersion struct {
 	ProjectID string
 	Ref       string
@@ -1464,17 +1468,18 @@ type WorkflowInput struct {
 }
 
 type WorkflowOwner struct {
-	Root        string
-	Executor    string
-	RunID       string
-	WorkflowRef string
-	Snapshot    string
-	Item        string
-	RequestID   string
-	Problem     string
-	Brief       string
-	Provisioned bool
-	Assign      bool
+	Root           string
+	Executor       string
+	RunID          string
+	WorkflowRef    string
+	Snapshot       string
+	Item           string
+	RequestID      string
+	Problem        string
+	Brief          string
+	Provisioned    bool
+	Assign         bool
+	ObsoleteAgents bool
 }
 
 type WorkflowPin struct {

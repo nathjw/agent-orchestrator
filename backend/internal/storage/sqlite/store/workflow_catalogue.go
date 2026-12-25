@@ -15,6 +15,13 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+func (s *Store) ReservedWorkflowVersions(ctx context.Context, id domain.ProjectID) ([]string, error) {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return nil, ErrWorkflowScope
+	}
+	return s.qr.ReservedWorkflowVersions(ctx, string(id))
+}
+
 func (s *Store) RetiredWorkflowFamilies(ctx context.Context, id domain.ProjectID) ([]string, error) {
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
 		return nil, ErrWorkflowScope

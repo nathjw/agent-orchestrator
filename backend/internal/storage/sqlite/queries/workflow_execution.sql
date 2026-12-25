@@ -139,7 +139,7 @@ SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
  (is_terminated=1 OR task_agent_locked=1 OR task_agent_archived=1 OR task_agent_stop_pending=1));
 
 -- name: SelectWorkflow :execrows
-UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
+UPDATE workflow_owners SET executor='engine',obsolete_agents=0,workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id='';
 
 -- name: ProvisionWorkflow :execrows
@@ -280,14 +280,16 @@ SELECT EXISTS(
  JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
  WHERE o.root=? AND o.executor='engine'
-  AND ((EXISTS(
+  AND ((o.obsolete_agents AND o.request_id='' AND o.item='' AND EXISTS(
+    SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch AND p.withdrawn
+  )) OR (NOT o.obsolete_agents AND EXISTS(
     SELECT 1 FROM workflow_commands c JOIN planning_results d ON d.request_id=c.effect_key
     WHERE c.run_id=o.run_id AND c.status='settled' AND c.superseded=0
      AND d.task_id=o.root AND d.epoch=t.epoch
   ) AND (o.request_id='' OR (w.operation='spawn' AND w.target_mode='chat'
     AND w.phase='finished' AND w.outcome='completed'
     AND w.accepted_at IS NULL AND w.dispatch_started_at IS NULL)))
-  OR (o.request_id='' AND EXISTS(
+  OR (NOT o.obsolete_agents AND o.request_id='' AND EXISTS(
     SELECT 1 FROM workflow_runs r WHERE r.id=o.run_id AND r.active=0 AND r.blocked=1
   )) OR (w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
@@ -357,6 +359,9 @@ VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING;
 UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?
 WHERE project_id=? AND ref=? AND revision=? AND NOT published;
 
+-- name: ReservedWorkflowVersions :many
+SELECT ref FROM removed_workflow_versions WHERE project_id=? ORDER BY ref;
+
 -- name: RetiredWorkflowFamilies :many
 SELECT family FROM workflow_families WHERE project_id=? AND deleted;
 
@@ -372,7 +377,8 @@ DELETE FROM workflow_catalogue WHERE project_id=? AND substr(ref,1,instr(ref,'@'
 
 -- name: WorkflowSelections :many
 SELECT CAST(kind AS TEXT) AS kind, id, CAST(COALESCE(ref,'') AS TEXT) AS ref,
- CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid
+ CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid,
+ CAST(COALESCE(snapshot IN (SELECT digest FROM removed_workflow_graphs),0) AS INTEGER) AS obsolete
 FROM workflow_selections WHERE project_id=sqlc.arg(project_id) AND (invalid OR COALESCE(ref,'')<>'' OR COALESCE(snapshot,'')<>'') ORDER BY kind,id;
 
 -- name: PinWorkflowOutput :exec
@@ -383,7 +389,7 @@ VALUES(?,?,?,?,?,?,?,?);
 SELECT * FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid;
 
 -- name: ResetPlanningOwner :exec
-UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
+UPDATE workflow_owners SET executor='legacy',obsolete_agents=0,workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
 WHERE root=? AND run_id='' AND item='';
 
 -- name: PriorWorkflowRun :one

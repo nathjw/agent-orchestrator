@@ -417,7 +417,8 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 const listOutstandingCoordinationWork = `-- name: ListOutstandingCoordinationWork :many
 SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests
 WHERE (phase <> 'finished' OR wake_state IN ('pending', 'dispatching'))
-AND id NOT IN (SELECT id FROM blocked_workflow_deliveries)
+AND (id NOT IN (SELECT id FROM blocked_workflow_deliveries)
+ OR (phase IN ('dispatching','running') AND target_mode='chat' AND target_session_id<>''))
 ORDER BY updated_at, created_at, id LIMIT ?
 `
 

@@ -3,10 +3,12 @@ package controllers_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -510,7 +512,8 @@ func TestWorkflowEditorRoundTrip(t *testing.T) {
 
 func TestWorkflowLibraryControl(t *testing.T) {
 	ctx := t.Context()
-	db, err := sqlite.Open(t.TempDir())
+	dir := t.TempDir()
+	db, err := sqlite.Open(dir)
 	require.NoError(t, err)
 	defer db.Close()
 	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "demo", Path: t.TempDir(), RegisteredAt: time.Now()}))
@@ -537,6 +540,15 @@ func TestWorkflowLibraryControl(t *testing.T) {
 		var catalogue controllers.WorkflowCatalogue
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &catalogue))
 		return catalogue
+	}
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: "other", Path: t.TempDir(), RegisteredAt: time.Now()}))
+	raw, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.Exec("INSERT INTO removed_workflow_versions VALUES('demo','team.build@2'),('other','team.private@1')")
+	require.NoError(t, err)
+	for _, query := range []string{"", "?includeArchived=true"} {
+		require.Equal(t, []string{"team.build@2"}, list(query).Reserved)
 	}
 	req := flow.LibraryRequest{Revision: 1, Generation: 1, Action: "details", Details: &flow.Details{Name: "Implementation"}}
 	for _, d := range append(flow.Builtins(), flow.ExampleDefinitions()...) {

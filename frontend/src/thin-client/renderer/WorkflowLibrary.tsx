@@ -225,7 +225,7 @@ function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
 	const start = (template?: Definition) => {
 		setManaged(undefined);
 		const taken = [...catalogue.definitions.map((d) => d.ref), ...local.map((d) => d.definition.ref)];
-		const next = newWorkflow(projectRef(template ? workflowName(template.ref) : "new", [...taken, ...catalogue.retired ?? []]), template);
+		const next = newWorkflow(projectRef(template ? workflowName(template.ref) : "new", [...taken, ...catalogue.retired ?? [], ...catalogue.reserved ?? []]), template);
 		rememberDraft(cache, key, next);
 		open(next, create.current!);
 	};

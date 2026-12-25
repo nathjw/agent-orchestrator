@@ -503,7 +503,7 @@ func (q *Queries) InsertWorkflowRun(ctx context.Context, arg InsertWorkflowRunPa
 }
 
 const liveWorkflows = `-- name: LiveWorkflows :many
-SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.request_id, o.problem, o.brief, o.provisioned, o.assign FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
+SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.request_id, o.problem, o.brief, o.provisioned, o.assign, o.obsolete_agents FROM workflow_owners o LEFT JOIN workflow_runs r ON o.run_id=r.id
 LEFT JOIN work_queue_items i ON i.id=o.item
 WHERE o.executor='engine' AND o.provisioned=1 AND
  (r.id IS NULL OR r.active=1 OR i.state='in_progress' OR EXISTS(
@@ -539,6 +539,7 @@ func (q *Queries) LiveWorkflows(ctx context.Context) ([]WorkflowOwner, error) {
 			&i.Brief,
 			&i.Provisioned,
 			&i.Assign,
+			&i.ObsoleteAgents,
 		); err != nil {
 			return nil, err
 		}
@@ -1045,8 +1046,35 @@ func (q *Queries) ReserveWorkflowCommand(ctx context.Context, arg ReserveWorkflo
 	return err
 }
 
+const reservedWorkflowVersions = `-- name: ReservedWorkflowVersions :many
+SELECT ref FROM removed_workflow_versions WHERE project_id=? ORDER BY ref
+`
+
+func (q *Queries) ReservedWorkflowVersions(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, reservedWorkflowVersions, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		items = append(items, ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const resetPlanningOwner = `-- name: ResetPlanningOwner :exec
-UPDATE workflow_owners SET executor='legacy',workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
+UPDATE workflow_owners SET executor='legacy',obsolete_agents=0,workflow_ref='',snapshot='',item='',request_id='',brief='',provisioned=0,assign=0,problem=''
 WHERE root=? AND run_id='' AND item=''
 `
 
@@ -1202,7 +1230,7 @@ func (q *Queries) SaveWorkflowSnapshot(ctx context.Context, arg SaveWorkflowSnap
 }
 
 const selectWorkflow = `-- name: SelectWorkflow :execrows
-UPDATE workflow_owners SET executor='engine',workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
+UPDATE workflow_owners SET executor='engine',obsolete_agents=0,workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id=''
 `
 
@@ -1510,14 +1538,16 @@ SELECT EXISTS(
  JOIN conversations v ON v.current_session_id=o.root AND v.scope='session'
  JOIN conversation_turns u ON u.conversation_id=v.id AND u.handled_by_session_id=o.root
  WHERE o.root=? AND o.executor='engine'
-  AND ((EXISTS(
+  AND ((o.obsolete_agents AND o.request_id='' AND o.item='' AND EXISTS(
+    SELECT 1 FROM workflow_chat_openings p WHERE p.root=o.root AND p.epoch=t.epoch AND p.withdrawn
+  )) OR (NOT o.obsolete_agents AND EXISTS(
     SELECT 1 FROM workflow_commands c JOIN planning_results d ON d.request_id=c.effect_key
     WHERE c.run_id=o.run_id AND c.status='settled' AND c.superseded=0
      AND d.task_id=o.root AND d.epoch=t.epoch
   ) AND (o.request_id='' OR (w.operation='spawn' AND w.target_mode='chat'
     AND w.phase='finished' AND w.outcome='completed'
     AND w.accepted_at IS NULL AND w.dispatch_started_at IS NULL)))
-  OR (o.request_id='' AND EXISTS(
+  OR (NOT o.obsolete_agents AND o.request_id='' AND EXISTS(
     SELECT 1 FROM workflow_runs r WHERE r.id=o.run_id AND r.active=0 AND r.blocked=1
   )) OR (w.operation='spawn' AND w.target_mode='chat'
   AND w.phase='finished' AND w.outcome IN ('failed','cancelled','interrupted')
@@ -2204,7 +2234,7 @@ func (q *Queries) WorkflowOpeningUnadmitted(ctx context.Context, arg WorkflowOpe
 }
 
 const workflowOwner = `-- name: WorkflowOwner :one
-SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.request_id, o.problem, o.brief, o.provisioned, o.assign FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)
+SELECT o.root, o.executor, o.run_id, o.workflow_ref, o.snapshot, o.item, o.request_id, o.problem, o.brief, o.provisioned, o.assign, o.obsolete_agents FROM workflow_owners o JOIN sessions s ON o.root=COALESCE(s.task_parent_id,s.id)
 WHERE s.id=?
 `
 
@@ -2223,6 +2253,7 @@ func (q *Queries) WorkflowOwner(ctx context.Context, id domain.SessionID) (Workf
 		&i.Brief,
 		&i.Provisioned,
 		&i.Assign,
+		&i.ObsoleteAgents,
 	)
 	return i, err
 }
@@ -2374,7 +2405,8 @@ func (q *Queries) WorkflowQueueBlocked(ctx context.Context, arg WorkflowQueueBlo
 
 const workflowSelections = `-- name: WorkflowSelections :many
 SELECT CAST(kind AS TEXT) AS kind, id, CAST(COALESCE(ref,'') AS TEXT) AS ref,
- CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid
+ CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid,
+ CAST(COALESCE(snapshot IN (SELECT digest FROM removed_workflow_graphs),0) AS INTEGER) AS obsolete
 FROM workflow_selections WHERE project_id=?1 AND (invalid OR COALESCE(ref,'')<>'' OR COALESCE(snapshot,'')<>'') ORDER BY kind,id
 `
 
@@ -2384,6 +2416,7 @@ type WorkflowSelectionsRow struct {
 	Ref      string
 	Snapshot string
 	Invalid  int64
+	Obsolete int64
 }
 
 func (q *Queries) WorkflowSelections(ctx context.Context, projectID string) ([]WorkflowSelectionsRow, error) {
@@ -2401,6 +2434,7 @@ func (q *Queries) WorkflowSelections(ctx context.Context, projectID string) ([]W
 			&i.Ref,
 			&i.Snapshot,
 			&i.Invalid,
+			&i.Obsolete,
 		); err != nil {
 			return nil, err
 		}

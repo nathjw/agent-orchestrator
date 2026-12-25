@@ -26,7 +26,8 @@ ORDER BY created_at DESC, id DESC LIMIT ?;
 -- name: ListOutstandingCoordinationWork :many
 SELECT * FROM coordination_work_requests
 WHERE (phase <> 'finished' OR wake_state IN ('pending', 'dispatching'))
-AND id NOT IN (SELECT id FROM blocked_workflow_deliveries)
+AND (id NOT IN (SELECT id FROM blocked_workflow_deliveries)
+ OR (phase IN ('dispatching','running') AND target_mode='chat' AND target_session_id<>''))
 ORDER BY updated_at, created_at, id LIMIT ?;
 
 -- name: TouchCoordinationWork :exec
