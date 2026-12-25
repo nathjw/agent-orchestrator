@@ -14,7 +14,7 @@ import { dirty } from "../../renderer/lib/workflow-session";
 import { WorkflowThumbnail } from "../../renderer/components/WorkflowThumbnail";
 import type { WorkflowWrite } from "../../renderer/hooks/useWorkflowEditor";
 import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
-import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
+import { BackNavigationScope, useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
 import {
 	draftKey, familyOf, newWorkflow, projectRef, versionOf, rememberDraft, workflowName,
@@ -31,10 +31,11 @@ const NewChatPage = lazy(() => import("../../renderer/components/NewChatPage").t
 const WorkflowRun = lazy(() => import("../../renderer/components/WorkflowRun").then(m => ({ default: m.WorkflowRun })));
 const WorkQueue = lazy(() => import("./WorkQueue").then(m => ({ default: m.WorkQueue })));
 
+const pagePriority = 81;
 type Destination = { kind: "workflow"; ref: string; connections?: boolean } | { kind: "template"; ref: string } |
 	{ kind: "activity"; item: ActivityItem } | { kind: "task"; definition: Definition };
 type Props = {
-	onCreated?: (projectId: string, sessionId: string, hostId: string) => void;
+	onOpenSession?: (projectId: string, sessionId: string, hostId: string) => void;
 	hostId: string;
 	host?: DaemonHost;
 	workspaces: WorkspaceSummary[];
@@ -45,7 +46,7 @@ type Props = {
 	onClose: () => void;
 };
 
-export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, loaded, failed, onRetry, onClose, onCreated }: Props) {
+export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, loaded, failed, onRetry, onClose, onOpenSession }: Props) {
 	const cache = useQueryClient();
 	const recentKey = ["workflow-project", hostId];
 	const [chosen, setChosen] = useState(() => cache.getQueryData<string>(recentKey));
@@ -78,7 +79,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		setStack(previous => previous.slice(0, -1));
 		requestAnimationFrame(() => (trigger?.isConnected ? trigger : back.current)?.focus({ preventScroll: true }));
 	}
-	useBackNavigation(!!page && !editor, pop, 81);
+	useBackNavigation(!!page && !editor, pop, pagePriority);
 	const scopeKey = JSON.stringify([hostId, project?.id, host?.revision]);
 	const previousScope = useRef(scopeKey);
 	if (previousScope.current !== scopeKey || (intent && !editor)) {
@@ -93,7 +94,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const stepOrigin = useRef<HTMLElement>(null);
 	const navigation = useBackNavigationAction();
 	const closeEditor = () => setOpened(undefined);
-	useBackNavigation(!!editor, closeEditor, 81);
+	useBackNavigation(!!editor, closeEditor, pagePriority);
 	const [manageBack, setManageBack] = useState<(() => void) | null>(null);
 	useLayoutEffect(() => {
 		if (editor && "past" in editor && editor.selection !== "$") return;
@@ -122,6 +123,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const leave = () => {
 		if (inTemplates) return templateBack ? templateBack() : setTemplates(false);
 		if (editor) return closeEditor();
+		if (page?.kind === "activity" && navigation.dismiss?.()) return;
 		if (page) return pop();
 		if (manageBack) return manageBack();
 		onClose();
@@ -130,11 +132,12 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		});
 	};
 
+	const revealSession = project && onOpenSession ? (id: string) => onOpenSession(project.id, id, hostId) : undefined;
 	const actions: DetailActions = {
 		open: (d, connections) => d.published ? push({ kind: "workflow", ref: d.ref, connections }) : actions.edit({ definition: d }),
 		template: ref => push({ kind: "template", ref }),
 		activity: item => push({ kind: "activity", item }),
-		start: onCreated ? definition => push({ kind: "task", definition }) : undefined,
+		start: revealSession ? definition => push({ kind: "task", definition }) : undefined,
 		edit: (doc, trigger) => {
 			if (!project) return;
 			origin.current = trigger ?? document.activeElement as HTMLElement;
@@ -216,13 +219,15 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 								{destination.kind === "template" && <AgentTemplateLibrary scope={templateScope} active={active} close={pop}
 									intent={{ ref: destination.ref }} open={d => actions.open(d, true)} />}
 								<Suspense fallback={<p role="status">Loading…</p>}>
-									{destination.kind === "activity" && (destination.item.kind === "Queue item"
-										? <WorkQueue hostId={hostId} projectId={project.id} initialItemId={destination.item.id} />
+									{destination.kind === "activity" && <BackNavigationScope offset={pagePriority + 1}>
+										{destination.item.kind === "Queue item"
+										? <WorkQueue hostId={hostId} projectId={project.id} initialItemId={destination.item.id} onOpenSession={revealSession} />
 										: <div className="min-h-0 flex-1 overflow-auto"><WorkflowRun id={destination.item.id} runId={destination.item.run}
-											title={destination.item.title} hostId={hostId} /></div>)}
-									{destination.kind === "task" && onCreated && <NewChatPage hostId={hostId} projectId={project.id}
+											title={destination.item.title} hostId={hostId} onOpenSession={revealSession} /></div>}
+									</BackNavigationScope>}
+									{destination.kind === "task" && revealSession && <NewChatPage hostId={hostId} projectId={project.id}
 										workflow={{ ref: destination.definition.ref, type: destination.definition.taskType === "planning" ? "planning" : "implementation",
-											onCreated: id => onCreated(project.id, id, hostId) }} />}
+											onCreated: revealSession }} />}
 								</Suspense>
 							</div>
 						</div>;

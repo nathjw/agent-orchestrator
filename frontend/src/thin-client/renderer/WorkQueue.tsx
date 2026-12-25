@@ -6,7 +6,7 @@ import { SettingsSection } from "../../renderer/components/settings/SettingsSect
 import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { normalizeWorkItemSettings } from "./work-item-defaults";
 import { TaskCostLimitSummary } from "../../renderer/components/TaskCostLimit";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
@@ -59,7 +59,18 @@ function definedConcurrency(value: string) {
 }
 
 /** All scheduling and process control belongs to the connected daemon. */
-export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; projectId: string; initialItemId?: string}) {
+type OpenSession = (id: string) => void;
+const QueueNavigation = createContext<OpenSession | undefined>(undefined);
+
+function QueueSessionLink({ hostId, projectId, sessionId, children, className, title }: {
+ hostId: string; projectId: string; sessionId: string; children: React.ReactNode; className: string; title?: string;
+}) {
+ const open = useContext(QueueNavigation);
+ return open ? <button type="button" title={title} className={className} onClick={() => open(sessionId)}>{children}</button> :
+  <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId}} search={{}} title={title} className={className}>{children}</Link>;
+}
+
+export function WorkQueue({hostId, projectId, initialItemId, onOpenSession}: {hostId: string; projectId: string; initialItemId?: string; onOpenSession?: OpenSession}) {
  const connection = useHostConnection(hostId);
  const client = () => clientForSessionHost(hostId);
  const cache = useQueryClient();
@@ -161,7 +172,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
  const completed = data.items.filter(item=>item.state==="completed").sort((a,b)=>(b.completedAt??b.updatedAt).localeCompare(a.completedAt??a.updatedAt)||a.id.localeCompare(b.id));
  const completedMatches = completed.filter(item=>[item.title,item.promptPreview,item.leadSessionId,item.raisedByAgent?.name].some(text=>text?.toLowerCase().includes(completedSearch.trim().toLowerCase())));
  const completedVisible = completedOpen&&!editor&&!confirmation;
- return <section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
+ return <QueueNavigation.Provider value={onOpenSession}><section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
   {/* The floating title bar is transparent. Only the active view should paint or receive focus. */}
   <div hidden={Boolean(editor)} className="flex min-h-0 flex-1 flex-col">
   <PageTopbar
@@ -208,7 +219,7 @@ export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; p
   {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} items={data.items} hasMore={data.hasMore} draft={draft} onDraftChange={updateEditorDraft} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(title,prompt,laneId,settings,clientRequestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files)=>void run(async()=>{
    return editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title:title||undefined,prompt,laneId,parallelisable,settings,draft:isDraft,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title,prompt,laneId,parallelisable,settings,clientRequestId,draft:isDraft}});
   },()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
- </section>;
+ </section></QueueNavigation.Provider>;
 }
 
 function queueAgentSummary(harness: string | undefined, config?: components["schemas"]["AgentConfig"]) {
@@ -247,7 +258,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
   </div>
   {item.error&&<p className="mt-2 break-words text-xs text-destructive">{item.error}</p>}
   {onCancelFollowup&&<Button variant="secondary" size="sm" className="mt-3" disabled={busy} onClick={onCancelFollowup}>Cancel follow-up</Button>}
-  {item.leadSessionId&&<Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:item.leadSessionId}} search={{}} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></Link>}
+  {item.leadSessionId&&<QueueSessionLink hostId={hostId} projectId={projectId} sessionId={item.leadSessionId} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></QueueSessionLink>}
  </article>;
 }
 
@@ -260,7 +271,7 @@ function QueueRelations({dependencies,dependents,showEmpty=false}: {dependencies
 
 function RaisedByAgent({agent,hostId,projectId}: {agent?:Item["raisedByAgent"];hostId:string;projectId:string}) {
  if(!agent)return null;
- return <p className="mt-2 text-xs text-muted-foreground">🤖 Raised by agent · <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:agent.sessionId}} search={{}} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</Link></p>;
+ return <p className="mt-2 text-xs text-muted-foreground">🤖 Raised by agent · <QueueSessionLink hostId={hostId} projectId={projectId} sessionId={agent.sessionId} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</QueueSessionLink></p>;
 }
 
 function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,hostId,projectId,busy,error,onClose,onSave}: {items:Summary[];hasMore:boolean;draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,parallelisable:boolean,category:Category,dependencyIds:string[],taskGroup?:GroupRef,files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {

@@ -9,14 +9,14 @@ import { subtle } from "./AgentTemplateSummary";
 
 export type ActivityItem = components["schemas"]["StoreWorkflowActivityItem"];
 
-export function WorkflowActivity({ scope, target, runs, open }: {
-	scope: TemplateScope; target: string; runs: boolean; open: (item: ActivityItem) => void;
+export function WorkflowActivity({ scope, target, runs, open, active }: {
+	active: boolean; scope: TemplateScope; target: string; runs: boolean; open: (item: ActivityItem) => void;
 }) {
 	const { hostId, projectId, connection, catalogue } = scope;
 	const [all, setAll] = useState(false);
 	const query = useInfiniteQuery({
 		queryKey: ["workflow-catalogue", hostId, projectId, connection, "activity", target, runs, all],
-		initialPageParam: "", retry: false, refetchOnMount: "always",
+		initialPageParam: "", enabled: active, staleTime: 0, retry: false, refetchOnMount: "always",
 		queryFn: async ({ pageParam, signal }) => {
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows/activity", {
 				signal, params: { path: { projectId } }, body: { ref: target, runs, allVersions: all, cursor: pageParam },

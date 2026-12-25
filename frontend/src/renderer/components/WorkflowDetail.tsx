@@ -81,7 +81,7 @@ export function WorkflowDetail({ initial, connections, ...props }: DetailProps &
 				{tab === "Overview" && <Overview owner={owner} catalogue={catalogue} def={def} map={() => actions.edit({ definition: def })} />}
 				{tab === "Versions" && <Versions catalogue={catalogue} versions={versions} def={def} choose={choose} />}
 				{tab === "Connections" && (owner ? <WorkflowConnections {...props} owner={owner} taken={taken} /> : <p>Connections unavailable for this source.</p>)}
-				{tab === "Recent runs" && <div className={panel}><WorkflowActivity scope={scope} target={ref} runs open={actions.activity} /></div>}
+				{tab === "Recent runs" && <div className={panel}><WorkflowActivity active={active} scope={scope} target={ref} runs open={actions.activity} /></div>}
 			</div>
 		</div>
 	</div>;

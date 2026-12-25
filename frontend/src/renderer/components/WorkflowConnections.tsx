@@ -100,7 +100,7 @@ export function WorkflowConnections({ scope, actions, active, owner, taken }: De
 						<Button size="sm" variant="outline" onClick={() => actions.open(d, true)}>{d.published ? "Open caller" : "Open draft"}</Button>
 					</div>;
 				})}
-				<WorkflowActivity scope={scope} target={ref} runs={false} open={actions.activity} />
+				<WorkflowActivity active={active} scope={scope} target={ref} runs={false} open={actions.activity} />
 			</section>
 		</div>
 		{change && <div className="min-w-0 @max-4xl:row-start-1">

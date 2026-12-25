@@ -379,7 +379,7 @@ export function ThinShell() {
 					{workflowsOpen && panelHostId && (
 						<WorkflowLibrary
 							key={panelHostId}
-							onCreated={openSession}
+							onOpenSession={openSession}
 							hostId={panelHostId}
 							host={workflowHost}
 							workspaces={workspaces}

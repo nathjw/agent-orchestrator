@@ -16,7 +16,7 @@ export type BackNavigation = {
 };
 
 export const BackNavigationContext = createContext<BackNavigation | null>(null);
-const DialogDepth = createContext(0);
+const PriorityOffset = createContext(0);
 const noLayers = () => false;
 const noSubscription = () => () => {};
 
@@ -29,7 +29,7 @@ export function useBackNavigationAction() {
 /** Inert in the full desktop. The thin shell owns temporary-view navigation. */
 export function useBackNavigation(active: boolean, dismiss: () => void, priority = 0) {
 	const navigation = useContext(BackNavigationContext);
-	const depth = useContext(DialogDepth);
+	const depth = useContext(PriorityOffset);
 	const latest = useRef(dismiss);
 	useLayoutEffect(() => { latest.current = dismiss; });
 	useLayoutEffect(() => {
@@ -38,7 +38,12 @@ export function useBackNavigation(active: boolean, dismiss: () => void, priority
 	}, [navigation, active, priority, depth]);
 }
 
+/** Keep an embedded page’s local dismissal order above its containing panel. */
+export function BackNavigationScope({ children, offset }: { children: ReactNode; offset: number }) {
+	const depth = useContext(PriorityOffset);
+	return <PriorityOffset.Provider value={depth + offset}>{children}</PriorityOffset.Provider>;
+}
+
 export function BackNavigationDialogScope({ children }: { children: ReactNode }) {
-	const depth = useContext(DialogDepth);
-	return <DialogDepth.Provider value={depth + 1}>{children}</DialogDepth.Provider>;
+	return <BackNavigationScope offset={1}>{children}</BackNavigationScope>;
 }

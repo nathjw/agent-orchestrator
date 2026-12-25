@@ -71,7 +71,7 @@ function setup() {
 	render(<QueryClientProvider client={cache}>
 		<WorkflowLibrary hostId="box" host={{ hostId: "box", revision: 1, label: "Box", status: "connected", url: "" }} loaded
 			workspaces={[{ hostId: "box", id: "project", name: "Shop", sessions: [], path: "/" }]}
-			onRetry={vi.fn()} failed={false} onClose={vi.fn()} onCreated={api.created} />
+			onRetry={vi.fn()} failed={false} onClose={vi.fn()} onOpenSession={api.created} />
 	</QueryClientProvider>);
 	return { user: userEvent.setup(), definitions, data };
 }
