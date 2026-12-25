@@ -11,6 +11,7 @@ import { useArchivedAgents, useAgentTurn, useSelectedAgent } from "../lib/task-a
 import { sessionUiKey } from "../lib/hosts";
 import { projectRun, type Run } from "../lib/workflow-run";
 import { WorkflowRun } from "./WorkflowRun";
+import { withAttachmentReferences } from "./chat/messageAttachments";
 import implementationResponse from "./testdata/implementation-run.json";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 
@@ -1931,7 +1932,15 @@ it.skipIf(!inspections)("shows both early endings in compact and full engine ins
 	expect(projectRun({ ...files, currentEpoch: false }).headline.title).toBe("Earlier run");
 });
 
-it.skipIf(!inspections)("opens an isolated unsent draft from empty Chat engine inspections with the keyboard", async () => {
+const question = "Foldable Android phones?";
+const stagedPDF = ".ao/attachments/attachment-1.pdf";
+const example = withAttachmentReferences(question, ["docs/example.pdf"]);
+it.skipIf(!inspections).each([
+	{ brief: "plain question", draftQuestion: question, expected: question },
+	{ brief: "question with staged PDF", draftQuestion: withAttachmentReferences(question, [stagedPDF]), expected: question },
+	{ brief: "staged PDF only", draftQuestion: withAttachmentReferences("", [stagedPDF]), expected: "" },
+	{ brief: "authored example", draftQuestion: example, expected: example },
+])("opens an isolated unsent draft from empty Chat engine inspections with the keyboard ($brief)", async ({ draftQuestion, expected }) => {
 	const run = inspection("no-files");
 	const user = userEvent.setup();
 	host.POST.mockReset();
@@ -1939,7 +1948,7 @@ it.skipIf(!inspections)("opens an isolated unsent draft from empty Chat engine i
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
 		if (path.endsWith("/workflows")) return { data: { definitions: [run.workflowRef, "ao.planning@1"].map(ref =>
 			({ ref, taskType: "planning", published: true })) } };
-		return { data: options.params.query?.draftFor ? { ...run, draftQuestion: "Foldable Android phones?" } : run };
+		return { data: options.params.query?.draftFor ? { ...run, draftQuestion } : run };
 	});
 	writeChatComposerText(newChatDraftScope("h"), "Another draft");
 	render(<QueryClientProvider client={new QueryClient()}>
@@ -1953,12 +1962,14 @@ it.skipIf(!inspections)("opens an isolated unsent draft from empty Chat engine i
 	await waitFor(() => expect(useUiStore.getState().newTaskRequest?.recovery?.ref).toBe(run.workflowRef));
 	const draft = useUiStore.getState().newTaskRequest!.recovery!;
 	const scope = newChatDraftScope(JSON.stringify(["h", "project", "recovery", draft.draftId]));
-	expect(readChatSessionDraft(scope).composer.text).toBe("Foldable Android phones?");
+	expect(readChatSessionDraft(scope).composer.text).toBe(expected);
+	expect(draft.missing).toBe(!expected);
 	expect(readChatSessionDraft(newChatDraftScope("h")).composer.text).toBe("Another draft");
 	host.GET.mockResolvedValueOnce({ data: run });
 	screen.getByRole("button", { name: "Choose another workflow" }).focus();
 	await user.keyboard("{Enter}");
-	await waitFor(() => expect(useUiStore.getState().newTaskRequest?.recovery?.missing).toBe(true));
+	await waitFor(() => expect(useUiStore.getState().newTaskRequest?.recovery?.draftId).not.toBe(draft.draftId));
+	expect(useUiStore.getState().newTaskRequest?.recovery?.missing).toBe(true);
 	expect(useUiStore.getState().newTaskRequest?.recovery?.ref).toBeUndefined();
 	expect(host.POST).not.toHaveBeenCalled();
 });

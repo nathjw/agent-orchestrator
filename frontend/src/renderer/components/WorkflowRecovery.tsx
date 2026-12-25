@@ -6,6 +6,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { recoveryScope, saveRunDraft } from "../lib/workflow-recovery";
 import type { Run } from "../lib/workflow-run";
 import { useUiStore } from "../stores/ui-store";
+import { stagedAttachmentParts } from "./chat/messageAttachments";
 
 export function WorkflowRecovery({ run, hostId, projectId, id }: {
 	run: Run; hostId: string; projectId: string; id: string;
@@ -51,7 +52,9 @@ function DraftActions({ run, hostId, projectId, id }: {
 			}
 			const draftId = crypto.randomUUID();
 			const scope = newChatDraftScope(recoveryScope(hostId, projectId, draftId));
-			const question = data.draftQuestion;
+			// Staged attachments belong to the original workspace, even when
+			// the host received no workflow input files for that launch.
+			const { body: question } = stagedAttachmentParts(data.draftQuestion ?? "");
 			const recovery = { draftId, ref, missing: !question };
 			if (!saveRunDraft(hostId, projectId, recovery) || (question && !writeChatComposerText(scope, question).ok)) {
 				setError("Couldn’t save the new draft. Check local storage.");
