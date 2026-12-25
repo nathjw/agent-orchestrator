@@ -65,7 +65,10 @@ UPDATE workflow_chat_openings AS p SET withdrawn=1
 -- Only admitted items have immutable settings and can restore controllers
 -- or reopen a lane. Pending drafts remain editable through normal preflight.
 ALTER TABLE work_queue_items ADD COLUMN obsolete_agents BOOLEAN NOT NULL DEFAULT FALSE;
-UPDATE work_queue_items SET obsolete_agents=1
+-- Release the project startup slot while retaining the lane, attempt
+-- and any delivery receipts for inspection or explicit cancellation.
+UPDATE work_queue_items SET obsolete_agents=1,
+ phase=CASE WHEN phase='starting' THEN 'blocked' ELSE phase END
  WHERE state<>'pending' AND id IN (SELECT id FROM affected_selections WHERE kind='Queue item');
 UPDATE work_queue_items SET error='Obsolete workflow agents. Inspect existing work and select a new workflow version.',revision=revision+1
  WHERE state<>'completed' AND id IN (SELECT id FROM affected_selections WHERE kind='Queue item');

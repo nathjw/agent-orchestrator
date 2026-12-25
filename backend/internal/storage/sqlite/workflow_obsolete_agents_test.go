@@ -156,3 +156,54 @@ func TestWorkflowObsoleteWorkInspection(t *testing.T) {
 		require.NoError(t, svc.Process(ctx, "terminal"))
 	}
 }
+
+func TestWorkflowObsoleteTerminalContinuation(t *testing.T) {
+	ctx := t.Context()
+	db := openForkBaselineTestDB(t)
+	require.NoError(t, goose.UpTo(db, "migrations", 20261225072507514))
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/one',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "lead", "codex", 1)
+	forkSession(t, db, "target", "codex", 2)
+	forkExec(t, db, `UPDATE sessions SET session_mode='tui' WHERE id='target'`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('old','{"Root":"team.old@1","Sources":{"team.old@1":"roles: {}"}}')`)
+	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,created_at,updated_at,state,phase,lead_session_id)
+ VALUES('item','p','lane',1,'saved brief','{"workflowSnapshot":"old"}','hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'in_progress','paused','lead')`)
+	// The replacement finished before shutdown. Its original still owns the
+	// join binding. A second unsubmitted member keeps the join waiting.
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,phase,target_session_id,target_mode,target_launch_id,target_provider_turn_id,outcome,result_excerpt,wake_state,created_at,updated_at,accepted_at,completed_at) VALUES
+ ('original','a','lead','send','{}','running','target','tui','first','interrupted','','','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL),
+ ('replacement','b','lead','send','{}','finished','target','tui','second','done','completed','saved result','unavailable',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('join','c','lead','send','{"afterRequests":["original","other"]}','pending','lead','chat','','','','','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,NULL)`)
+	forkExec(t, db, `INSERT INTO coordination_join_members(request_id,join_request_id,lead_session_id) VALUES('original','join','lead'),('other','join','lead')`)
+	forkExec(t, db, `INSERT INTO work_queue_continuations VALUES('original','replacement','item',1,CURRENT_TIMESTAMP)`)
+	require.NoError(t, goose.Up(db, "migrations"))
+	st := store.NewStore(db, db)
+	for range 2 {
+		svc := coordination.New(coordination.Deps{Store: st})
+		require.NoError(t, svc.RunOnce(ctx))
+		w, err := svc.Get(ctx, "original")
+		require.NoError(t, err)
+		require.Contains(t, w.BlockedReason, "Obsolete")
+		require.Equal(t, "join", w.JoinedBy)
+		require.Equal(t, "finished", w.Phase)
+		require.Equal(t, "completed", w.Outcome)
+		require.Equal(t, "saved result", w.ResultExcerpt)
+		require.Equal(t, "second", w.TargetLaunchID)
+		require.Equal(t, "done", w.TargetProviderTurnID)
+		require.NotNil(t, w.CompletedAt)
+		require.Equal(t, "unavailable", w.WakeState)
+		require.Nil(t, w.WakeAcceptedAt)
+		join, err := svc.Get(ctx, "join")
+		require.NoError(t, err)
+		require.Equal(t, "pending", join.Phase)
+		require.Len(t, join.Dependencies, 2)
+		require.Equal(t, "completed", join.Dependencies[0].Outcome)
+		require.Equal(t, "unsubmitted", join.Dependencies[1].Phase)
+		rows, err := st.ListOutstandingCoordinationWork(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, "join", rows[0].ID)
+	}
+}

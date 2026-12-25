@@ -27,7 +27,12 @@ ORDER BY created_at DESC, id DESC LIMIT ?;
 SELECT * FROM coordination_work_requests
 WHERE (phase <> 'finished' OR wake_state IN ('pending', 'dispatching'))
 AND (blocked_reason=''
- OR (phase IN ('dispatching','running') AND target_mode='chat' AND target_session_id<>''))
+ OR (phase IN ('dispatching','running') AND target_mode='chat' AND target_session_id<>'')
+ OR (phase='running' AND EXISTS (
+    SELECT 1 FROM work_queue_continuations c
+    JOIN coordination_work_requests replacement ON replacement.id=c.replacement_request_id
+    WHERE c.original_request_id=coordination_work_requests.id AND replacement.phase='finished'
+ )))
 ORDER BY updated_at, created_at, id LIMIT ?;
 
 -- name: TouchCoordinationWork :exec

@@ -625,16 +625,15 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	if err != nil {
 		return err
 	}
-	// A stopped workflow may have committed its Chat turn just before
-	// shutdown. Never infer non-delivery or re-enter dispatch on a miss.
+	// A saved continuation owns the receipt in either session mode.
+	// Only Chat can also recover a committed turn by its delivery ID.
 	if w.BlockedReason != "" {
-		if w.TargetMode != domain.SessionModeChat || w.TargetSessionID == "" || (w.Phase != "dispatching" && w.Phase != "running") {
-			return nil
-		}
 		if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
 			return err
 		}
-		_, err = s.observeChat(ctx, w)
+		if w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" && (w.Phase == "dispatching" || w.Phase == "running") {
+			_, err = s.observeChat(ctx, w)
+		}
 		return err
 	}
 	if assignment != nil && (w.Phase != "pending" || w.RequestHash != assignment.RequestHash || w.TargetSessionID != assignment.TargetSessionID) {
