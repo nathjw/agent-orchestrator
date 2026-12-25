@@ -21,7 +21,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const field = (name: string) => screen.getByLabelText(name);
 function set(name: string, value: string) { fireEvent.change(field(name), { target: { value } }); }
 
-function open(definition = fixtureDefinition("testdata/panel")) {
+function open(definition = fixtureDefinition("testdata/panel"), library = catalogue) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(["agent-readiness", "isolated"], {
 		agents: ["codex", "deepseek-harness"].map(id => ({
@@ -38,7 +38,7 @@ function open(definition = fixtureDefinition("testdata/panel")) {
 		...body.definition, document: JSON.stringify(load(body.definition.source)), revision: 2,
 	} } }));
 	render(<QueryClientProvider client={client}><WorkflowEditor hostId="isolated" projectId="demo"
-		document={{ definition }} catalogue={catalogue} /></QueryClientProvider>);
+		document={{ definition }} catalogue={library} /></QueryClientProvider>);
 	return userEvent.setup();
 }
 async function save() {
@@ -56,9 +56,11 @@ it("round-trips independent Security settings and a typed fifth reviewer through
 	expect(field("Step ID")).toHaveValue("compliance");
 	await user.click(button("Next"));
 	expect(field("Step prompt")).toHaveValue("Check boundaries.");
-	await user.selectOptions(field("Template for security"),"ao.general-reviewer@1");
+	await user.click(button("Choose another"));
+	await user.click(screen.getByRole("button", { name: /General reviewer · v1/ }));
+	await user.click(button("Apply assignment"));
 	await user.click(button("Undo"));
-	expect(field("Template for security")).toHaveValue("ao.security-reviewer@1");
+	expect(screen.getByText(/ao.security-reviewer@1/)).toBeVisible();
 	await user.click(button("Redo"));
 	await user.click(button("Add branch"));
 	await user.click(await screen.findByRole("menuitem", { name: /Performance/ }));
@@ -83,7 +85,7 @@ it("round-trips independent Security settings and a typed fifth reviewer through
 	expect(screen.getAllByText(/Required input/)).toHaveLength(2);
 	await user.selectOptions(field("Bind pr"), "$in.pr");
 	await user.selectOptions(field("Bind files"), "$in.files");
-	await user.click(screen.getByText("Returns · Review Result"));
+	expect(screen.getByText("Returns · Review Result")).toBeVisible();
 	expect(screen.getByText("Used by Combined")).toBeVisible();
 	expect(screen.getByText("Required Changes")).toBeVisible();
 	const saved = await save();
@@ -118,6 +120,7 @@ it("inspects a shared link and detaches one step without altering its siblings",
 	expect(field("Agent instructions")).toHaveAttribute("readonly");
 	expect(screen.getByText(/Agent edits affect Security, Security2/)).toBeVisible();
 	await user.click(button("Make independent"));
+	await user.click(button("Only this step"));
 	set("agent name", "general");
 	expect(button("Add agent")).toBeDisabled();
 	set("agent name", "audit");
@@ -201,7 +204,7 @@ it("escapes literal dollars, preserves false and zero, and uses the role once fo
 	await user.click(button("Check"));
 	for (const port of ["count", "enabled", "brief"]) await user.selectOptions(field("Bind " + port), "#literal");
 	set("brief literal", "$not.a.reference");
-	await user.click(screen.getByText("Returns · Assessment"));
+	expect(screen.getByText("Returns · Assessment")).toBeVisible();
 	await user.selectOptions(field("Result type"), "Text");
 	const saved = projection((await save()).document)!;
 	const edited = saved.steps as Fields[];
@@ -215,9 +218,8 @@ it("copies a link into an independent agent and connects panel evidence in one e
 	await user.click(button("Security"));
 	await user.click(screen.getByText("Agent instructions"));
 
-	await user.click(button("Add input"));
-	set("agent name", "permissions");
-	await user.click(button("Add agent"));
+	await user.click(button("Make independent"));
+	await user.click(button("Use independent copy"));
 	set("Agent instructions", "Evaluate permission changes.");
 	await user.click(button("Connect brief"));
 	expect(field("Bind brief")).toHaveValue("$in.prompt");
@@ -227,10 +229,10 @@ it("copies a link into an independent agent and connects panel evidence in one e
 	const saved = await save();
 
 	const doc = projection(saved.document)!;
-	expect(doc.agents).toMatchObject({ permissions: { instructions: "Evaluate permission changes.",
+	expect(doc.agents).toMatchObject({ security: { instructions: "Evaluate permission changes.",
 		harness: "deepseek-harness", model: "default", effort: "default", inputs: { pr: "PullRequest", brief: "Text" } } });
 	expect(((doc.steps as Fields[])[0].parallel as Fields[])[3]).toMatchObject({
-		id: "security", agent: "permissions", with: { pr: "$in.pr", brief: "$in.prompt" },
+		id: "security", agent: "security", with: { pr: "$in.pr", brief: "$in.prompt" },
 	});
 });
 
@@ -243,7 +245,7 @@ it("keeps omitted optional bindings disconnected when making a local agent indep
 	const source = JSON.stringify(doc);
 	const user = open({ ...definition, source, document: source });
 	await user.click(button("Check"));
-	await user.click(button("Make independent"));
+	await user.click(button("Copy for this step"));
 	set("agent name", "independent");
 	await user.click(button("Add agent"));
 	const saved = projection((await save()).document)!;
@@ -257,10 +259,9 @@ it("uses the panel's local PR type when detaching Security", async () => {
 	const user = open({ ...definition, source, document: source });
 	await user.click(button("Security"));
 	await user.click(button("Make independent"));
-	set("agent name", "security-local");
-	await user.click(button("Add agent"));
+	await user.click(button("Use independent copy"));
 	const saved = projection((await save()).document)!;
-	expect(saved.agents).toMatchObject({ "security-local": { inputs: { pr: "Comparison" }, returns: "ReviewResult" } });
+	expect(saved.agents).toMatchObject({ security: { inputs: { pr: "Comparison" }, returns: "ReviewResult" } });
 	expect(((saved.steps as Fields[])[0].parallel as Fields[])[3].with).toEqual({ pr: "$in.pr" });
 	expect(field("Bind pr")).toHaveAttribute("aria-invalid", "false");
 });
@@ -269,7 +270,7 @@ it("reconnects the Research transform after disconnecting evidence", async () =>
 	const user = open(fixtureDefinition("testdata/research"));
 	await user.click(button("Report"));
 	await user.click(button("Make independent"));
-	expect(field("agent name")).toBeVisible();
+	expect(button("Use independent copy")).toBeVisible();
 	await user.click(button("Make independent"));
 	expect(field("Bind evidence")).toHaveValue("$material");
 	await user.click(button("Disconnect evidence"));
@@ -286,10 +287,9 @@ it("resolves nested Research record aliases when detaching Report", async () => 
 	const user = open({ ...definition, source, document: source });
 	await user.click(button("Report"));
 	await user.click(button("Make independent"));
-	set("agent name", "local-writer");
-	await user.click(button("Add agent"));
+	await user.click(button("Use independent copy"));
 	const saved = projection((await save()).document)!;
-	expect(saved.agents).toMatchObject({ "local-writer": { inputs: { evidence: "ResearchData" }, returns: "Artifact" } });
+	expect(saved.agents).toMatchObject({ "research-writer": { inputs: { evidence: "ResearchData" }, returns: "Artifact" } });
 	expect(saved.types).toMatchObject({ ResearchData: { claims: "Citation[]" } });
 	expect((saved.steps as Fields[])[4].with).toMatchObject({ evidence: "$material" });
 });
@@ -345,13 +345,57 @@ it("repairs an unavailable exact link and imports missing nested types and valid
 	expect(screen.getByText(/Template unavailable.*team.unavailable@9/)).toBeVisible();
 	expect(screen.queryByText(/Undeclared input/)).toBeNull();
 	expect(screen.getByText(/"pr": "\$in.pr"/)).toBeVisible();
-	await user.selectOptions(field("Template for security"), "ao.security-reviewer@1");
-	await user.click(button("Add required types and validation"));
+	await user.click(button("Choose agent"));
+	await user.click(screen.getByRole("button", { name: /Security reviewer · v1/ }));
+	expect(screen.getByText(/Add records and validation/)).toBeVisible();
+	await user.click(button("Apply assignment"));
 	await user.click(button("Make independent"));
-	set("agent name", "permissions");
-	await user.click(button("Add agent"));
+	await user.click(button("Use independent copy"));
 	const saved = projection((await save()).document)!;
 	expect(saved.types).toMatchObject({ Finding: { file: "Text" }, ReviewResult: { requiredChanges: "Finding[]" } });
 	expect(saved.validate).toEqual(projection(definition.document)!.validate);
-	expect(saved.agents).toMatchObject({ permissions: { harness: "deepseek-harness", returns: "ReviewResult" } });
+	expect(saved.agents).toMatchObject({ security: { harness: "deepseek-harness", returns: "ReviewResult" } });
+});
+
+it("compares an exact update, explicitly splits shared uses and keeps unresolved inputs through undo and redo", async () => {
+	const definition = fixtureDefinition("testdata/panel");
+	const doc = projection(definition.document)!;
+	const rows = (doc.steps as Fields[])[0].parallel as Fields[];
+	rows.push({ ...rows[3], id: "uploads", prompt: "Only files" }, { ...rows[3], id: "orphan", agent: "undeclared" });
+	const original = fixtureTemplates.find(t => t.ref === "ao.security-reviewer@1")!;
+	const newer = { ...original, ref: "ao.security-reviewer@2", source: JSON.stringify({
+		...projection(original.source), instructions: "Inspect API access", inputs: { pr: "PullRequest", brief: "Text" },
+	}) };
+	const source = JSON.stringify(doc);
+	const user = open({ ...definition, source, document: source }, { ...catalogue, templates: [...fixtureTemplates, newer] });
+	await user.click(button("Actions for Security"));
+	await user.click(await screen.findByRole("menuitem", { name: "Choose agent" }));
+	expect(field("Find a template")).toBeVisible();
+	await user.click(button("Cancel"));
+	await user.click(button("Compare v2"));
+	expect(screen.getByText("Inspect API access")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Apply assignment" })).toBeNull();
+	await user.click(button("Only this step"));
+	set("agent name", "undeclared");
+	expect(button("Add agent")).toBeDisabled();
+	set("agent name", "audit");
+	await user.click(button("Add agent"));
+	expect(field("Bind brief")).toHaveAttribute("aria-invalid", "true");
+	await user.click(button("Undo"));
+	expect(field("Agent")).toHaveValue("security");
+	await user.click(button("Redo"));
+	const result = projection((await save()).document)!;
+	expect(result.agents).toMatchObject({ security: { template: original.ref }, audit: { template: newer.ref } });
+	expect((result.steps as Fields[])[0].parallel).toEqual(rows.map((r, i) => i === 3 ? { ...r, agent: "audit" } : r));
+	await user.click(button("Agents"));
+	const audit = screen.getByText("audit · ao.security-reviewer@2");
+	await user.click(audit);
+	const controls = within(audit.parentElement!);
+	await user.click(controls.getByText("Rename across 1 step"));
+	fireEvent.change(controls.getByLabelText("local agent name"), { target: { value: "undeclared" } });
+	expect(controls.getByRole("button", { name: "Rename agent" })).toBeDisabled();
+	fireEvent.change(controls.getByLabelText("local agent name"), { target: { value: "access" } });
+	await user.click(controls.getByRole("button", { name: "Rename agent" }));
+	await user.click(button("Security"));
+	expect(field("Agent")).toHaveValue("access");
 });

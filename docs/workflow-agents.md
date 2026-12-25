@@ -1,10 +1,22 @@
 # Define a task agent
 
-Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** or in **Focus** to edit its step prompt, agent and incoming connections. **Expression** shows the exact binding. Expand **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
+Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** or in **Focus** to edit its step prompt, agent and incoming connections. **Expression** shows the exact binding. Check **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
 
 For a large panel, select the parallel stage in **Focus**. Each card shows the agent and connected inputs. Choose a reviewer to edit the step prompt, then use **Previous** or **Next** in the inspector to compare neighbours. Use the up and down controls or the card menu to move a branch. Check the caller’s reviewer order after a move. Switching back to **Canvas** keeps that reviewer selected.
 
-Declare every fresh agent under `agents` in the workflow that uses it. Select a template version to link its settings and contract. Choose **Make independent** and give the copy a name to edit just one step. **Edit inputs** changes that independent agent’s contract. Check connections on every affected step. The task lead keeps the task’s saved settings.
+## Agent templates
+
+Open **Workflows → Agent templates** on the host and check the project. Search by purpose, name or exact ID. **All versions** includes earlier publications. Open any version to see its instructions, settings, data contract and direct uses. Included versions are read-only. Choose **Duplicate to project** to start your own history or **New template** to start from scratch.
+
+Set a project ID such as `team.api-security@1`. Choose a harness, model and effort. Put instructions that apply to every assignment here. Define inputs, a required result and any record types and validation rules. **YAML** shows the complete source. **Save draft** stores even incomplete YAML on the host. Until then, local changes stay in the current client session. Resume from **Drafts**. If another author saved first, continue as a separate version to keep both copies.
+
+**Review & publish** asks the host to check the definition. Confirm publication to make that exact version available. No task starts. **Edit as v2** leaves v1 and its uses intact. **Archive** hides every version from future selection. Saved links still resolve. Choose **Archived** to restore a family.
+
+## Choose an agent for a step
+
+Open **Agents** to see the local definitions. Select a step and choose **Choose another** to reuse a local agent, create an independent one or compare a template version. Review the affected steps, inputs and results. For a shared name, choose **Only this step** and supply a new name to leave the other assignments alone. Check any unresolved connections and run **Validate and preview**. Undo and redo act on the workflow draft.
+
+Declare every fresh agent under `agents` in the workflow that uses it. Select a template version to link its settings and contract. Choose **Make independent** to copy the linked settings and reachable records into this workflow. **Save as template** starts a project copy of an independent agent. Its step prompt and connections stay in the workflow. After publication, review a link to the new version or leave the agent independent. **Edit inputs** changes that independent agent’s contract. Check connections on every affected step. The task lead keeps the task’s saved settings.
 
 ```yaml
 agents:

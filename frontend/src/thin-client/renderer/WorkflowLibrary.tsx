@@ -7,6 +7,7 @@ import { Input } from "../../renderer/components/ui/input";
 import {
 	DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "../../renderer/components/ui/dropdown-menu";
+import { AgentTemplateLibrary, TemplateNavigation, type TemplateIntent } from "../../renderer/components/AgentTemplateLibrary";
 import { WorkflowManagement } from "./WorkflowManagement";
 import { WorkflowEditor } from "../../renderer/components/WorkflowEditor";
 import { dirty } from "../../renderer/lib/workflow-session";
@@ -50,9 +51,21 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	// The current edits remain available on the appropriate draft card.
 	if (opened && (opened.project !== project?.id || !available || !query.data || query.isError)) setOpened(undefined);
 	const editor = opened?.doc;
+	const [templates, setTemplates] = useState(false);
+	const [intent, setIntent] = useState<TemplateIntent>();
+	const [templateBack, setTemplateBack] = useState<(() => void) | null>(null);
+	const inTemplates = (templates && !editor) || !!intent;
+	const scopeKey = JSON.stringify([hostId, project?.id, host?.revision]);
+	const previousScope = useRef(scopeKey);
+	if (previousScope.current !== scopeKey || (intent && !editor)) {
+		previousScope.current = scopeKey;
+		if (intent) setIntent(undefined);
+		if (editor) setOpened(undefined);
+	}
 	const library = useRef<HTMLElement>(null);
 	const back = useRef<HTMLButtonElement>(null);
 	const origin = useRef<HTMLElement>(null);
+	const stepOrigin = useRef<HTMLElement>(null);
 	const navigation = useBackNavigationAction();
 	const closeEditor = () => setOpened(undefined);
 	useBackNavigation(!!editor, closeEditor, 81);
@@ -80,6 +93,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	const retry = !!problem && host?.status !== "connecting" &&
 		(!connected || failed || project?.folderMissing || query.isError);
 	const leave = () => {
+		if (inTemplates) return templateBack ? templateBack() : setTemplates(false);
 		if (editor) return closeEditor();
 		if (manageBack) return manageBack();
 		onClose();
@@ -88,10 +102,13 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		});
 	};
 
+	const backLabel = editor ? (templates ? "Back to agent templates" : "Back to workflows") :
+		manageBack && !inTemplates ? "Back" : "Back to workspace";
+	const templateScope = query.data && project && { hostId, projectId: project.id, connection: host?.revision, catalogue: query.data };
 	const breadcrumb = (
 		<div className={`flex min-w-0 items-center gap-1 ${editor ? "" : "@max-2xl:w-full"}`}>
-			<Button ref={back} variant="quiet" size="sm" aria-label={editor ? "Back to workflows" : manageBack ? "Back" : "Back to workspace"} onClick={leave}>
-				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">Workflows</span> : manageBack ? "Back" : "Back to workspace"}
+			<Button ref={back} variant="quiet" size="sm" aria-label={backLabel} onClick={inTemplates ? onClose : leave}>
+				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">{templates ? "Agent templates" : "Workflows"}</span> : backLabel}
 			</Button>
 			{loaded && project && (
 				<label className="flex min-w-0 items-center gap-1 rounded-md bg-muted px-2 py-1">
@@ -118,9 +135,15 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 				event.stopPropagation();
 				if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement ||
 					(event.target instanceof HTMLInputElement && (editor || event.target.value))) return;
-				if (!editor || !navigation.dismiss?.()) leave();
+				if (inTemplates || !editor || !navigation.dismiss?.()) leave();
 			}}>
-			{!editor && <header className="flex min-h-12 shrink-0 items-center border-b border-border px-3 py-2">{breadcrumb}</header>}
+			{!editor && <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+				{breadcrumb}
+				{available && <nav aria-label="Workflow library" className="flex gap-1 rounded-lg bg-muted p-0.5 @2xl:ml-auto">
+					{["Workflows", "Agent templates"].map((name, i) => <Button size="sm" key={name} variant={templates === !!i ? "outline" : "quiet"}
+						aria-pressed={templates === !!i} onClick={() => setTemplates(!!i)}>{name}</Button>)}
+				</nav>}
+			</header>}
 			{problem ? (
 				<div className="flex flex-wrap items-center gap-3 p-6">
 					<p role={retry ? "alert" : "status"}>{problem}</p>
@@ -128,17 +151,39 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 				</div>
 			) : query.data && project && (
 				<>
-					<div hidden={!!editor} className="min-h-0 overflow-auto">
+					<div hidden={!!editor || templates} className="min-h-0 overflow-auto">
 						<Gallery key={JSON.stringify([hostId,project.id,host?.revision])} register={setManageBack} connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data}
 							open={(doc, trigger) => {
 								origin.current = trigger;
 								setOpened({ project: project.id, doc });
 							}} />
 					</div>
-					{editor && (
-						<WorkflowEditor breadcrumb={breadcrumb} destination={project.name + " on " + (host?.label ?? hostId)}
-							connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data} document={editor} />
-					)}
+					{templates && templateScope && <div hidden={!inTemplates || !!intent} className="min-h-0 flex-1">
+						<div className="flex h-full flex-col">
+							<AgentTemplateLibrary key={scopeKey} scope={templateScope} active={!editor} register={setTemplateBack}
+								open={definition => {
+									origin.current = document.activeElement as HTMLElement;
+									setOpened({ project: project.id, doc: { definition } });
+								}}
+								close={() => setTemplates(false)} />
+						</div>
+					</div>}
+					{intent && templateScope && <AgentTemplateLibrary key={scopeKey + "step"} scope={templateScope}
+						active register={setTemplateBack} intent={intent} close={() => {
+							setIntent(undefined);
+							requestAnimationFrame(() => stepOrigin.current?.focus({ preventScroll: true }));
+						}} />}
+					{editor && templateScope && <TemplateNavigation.Provider value={{ scope: templateScope, open: next => {
+						stepOrigin.current = document.activeElement as HTMLElement;
+						setIntent(next);
+					} }}>
+						<div hidden={!!intent} className="min-h-0 flex-1">
+							<div className="flex h-full flex-col">
+								<WorkflowEditor breadcrumb={breadcrumb} destination={project.name + " on " + (host?.label ?? hostId)}
+									connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data} document={editor} />
+							</div>
+						</div>
+					</TemplateNavigation.Provider>}
 				</>
 			)}
 		</section>

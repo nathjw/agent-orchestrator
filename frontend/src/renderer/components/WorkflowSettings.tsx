@@ -25,6 +25,26 @@ export function WorkflowSettings(props: InspectorProps) {
 	const { catalogue, doc, edit, readOnly, message } = props;
 	const workflowTypes = [...new Set([...primitives, ...Object.keys(record(doc.types)), "Decision", "Receipt",
 		...catalogue.contracts.filter(c => c.kind === "event" && !catalogue.records?.[c.result]).map(c => c.result)])];
+	return (
+		<fieldset className="min-w-0 space-y-3 data-[readonly=true]:[&_button]:hidden" data-readonly={readOnly} disabled={readOnly}>
+			{(["inputs", "outputs", "signals", "types", "validate", "agents"] as const).map(k => (
+				<details key={k} open={k === "inputs" || message.includes("$." + k) || undefined}>
+					<summary className="font-medium">
+						{{ inputs: "Inputs", outputs: "Outputs", signals: "Signals", types: "Record types",
+							validate: "Validation rules", agents: "Workflow agents" }[k]}
+					</summary>
+					{k === "types" ? <RecordTypes doc={doc} edit={edit} /> :
+						k === "agents" ? <WorkflowAgents {...props} /> :
+						k === "validate" ? <ValidationRules {...props} /> : <ContractFields workflowTypes={workflowTypes}
+							name={k === "inputs" ? "workflow input" : k === "signals" ? "signal" : "workflow output"} doc={doc}
+							fields={record(doc[k])} change={fields => edit({ ...doc, [k]: fields })} />}
+				</details>
+			))}
+		</fieldset>
+	);
+}
+
+export function ValidationRules({ doc, catalogue, readOnly, edit }: Pick<InspectorProps, "doc" | "catalogue" | "readOnly" | "edit">) {
 	const rules = record(doc.validate);
 	function rule(name: string) {
 		function save(next: Fields) {
@@ -46,24 +66,8 @@ export function WorkflowSettings(props: InspectorProps) {
 			</> : !readOnly && <button className={button} onClick={() => save({ ...rules, [name]: true })}>Add rule for {name}</button>}
 		</div>;
 	}
-	return (
-		<fieldset className="min-w-0 space-y-3 data-[readonly=true]:[&_button]:hidden" data-readonly={readOnly} disabled={readOnly}>
-			{(["inputs", "outputs", "signals", "types", "validate", "agents"] as const).map(k => (
-				<details key={k} open={k === "inputs" || message.includes("$." + k) || undefined}>
-					<summary className="font-medium">
-						{{ inputs: "Inputs", outputs: "Outputs", signals: "Signals", types: "Record types",
-							validate: "Validation rules", agents: "Workflow agents" }[k]}
-					</summary>
-					{k === "types" ? <RecordTypes doc={doc} edit={edit} /> :
-						k === "agents" ? <WorkflowAgents {...props} /> :
-						k === "validate" ? <>
-							<p>Check a record before accepting it. Define its fields under Record types.</p>
-							{Object.keys({ ...rules, ...(!readOnly && record(doc.types)) }).map(rule)}
-						</> : <ContractFields workflowTypes={workflowTypes}
-							name={k === "inputs" ? "workflow input" : k === "signals" ? "signal" : "workflow output"} doc={doc}
-							fields={record(doc[k])} change={fields => edit({ ...doc, [k]: fields })} />}
-				</details>
-			))}
-		</fieldset>
-	);
+	return <>
+		<p>Check a record before accepting it. Define its fields under Record types.</p>
+		{Object.keys({ ...rules, ...(!readOnly && record(doc.types)) }).map(rule)}
+	</>;
 }
