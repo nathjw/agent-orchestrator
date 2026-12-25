@@ -34,6 +34,7 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
+	LaunchChecks  bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
 	Reserved      []string                     `json:"reserved,omitempty"`
 	Retired       []string                     `json:"retired,omitempty"`
 	MaxExpanded   int                          `json:"maxExpanded,omitempty"`
@@ -176,7 +177,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	result := WorkflowCatalogue{
-		Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
+		LaunchChecks: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
 		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(),
 	}
 	templates := flow.PublishedTemplates(docs)

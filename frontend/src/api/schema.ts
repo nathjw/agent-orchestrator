@@ -2311,7 +2311,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List project workflows, exact call contracts and expansion limits */
+        /** List project workflows, preview capabilities, exact call contracts and expansion limits */
         get: operations["getWorkflowCatalogue"];
         put?: never;
         /** Check task readiness, preview a panel replacement, inspect, save, move or publish a workflow */
@@ -7229,6 +7229,8 @@ export interface components {
             contracts: components["schemas"]["WorkflowNodeContract"][];
             definitions: components["schemas"]["WorkflowDefinition"][];
             examples: components["schemas"]["WorkflowDefinition"][];
+            /** @description Accepts launch metadata on a workflow preview and checks the selected published task. */
+            launchChecks?: boolean;
             management?: boolean;
             maxDepth?: number;
             maxExpanded?: number;

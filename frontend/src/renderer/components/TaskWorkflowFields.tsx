@@ -162,6 +162,8 @@ export function TaskWorkflowFields({
 	const picker = useRef<HTMLDivElement>(null);
 	const fix = useRef<HTMLButtonElement>(null);
 	const hasFiles = !!files?.ids.length;
+	// API v1 hosts without this capability strictly reject unknown edit fields.
+	const launchChecks = catalogue.data?.launchChecks === true;
 	const launch = { taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft, hasFiles };
 	const scope = JSON.stringify([
 		formId,
@@ -176,7 +178,7 @@ export function TaskWorkflowFields({
 	]);
 	const target = JSON.stringify([scope, review?.reviewers, draft, disabled, queueAutoMerge, files?.ids, files?.pending]);
 	const check = useQuery({
-		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, launch, formId, files?.ids, definition?.revision],
+		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, launchChecks, launch, formId, files?.ids, definition?.revision],
 		enabled: !!hostId && !!projectId && !!definition && !defaultsOnly && !readOnly,
 		gcTime: 0,
 		retry: false,
@@ -185,7 +187,8 @@ export function TaskWorkflowFields({
 				params: { path: { projectId: projectId! } },
 				// Direct preview and launch both use the host's current project policy.
 				body: {
-					operation: "preview", launch,
+					operation: "preview",
+					...(launchChecks && { launch }),
 					definition: { ...definition!, document: undefined },
 					review: review?.reviewers ? review : review && { worker: review.worker },
 				},

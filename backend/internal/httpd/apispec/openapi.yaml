@@ -6785,7 +6785,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: List project workflows, exact call contracts and expansion limits
+      summary: List project workflows, preview capabilities, exact call contracts
+        and expansion limits
       tags:
       - sessions
     post:
@@ -21704,6 +21705,10 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowDefinition'
           type: array
+        launchChecks:
+          description: Accepts launch metadata on a workflow preview and checks the
+            selected published task.
+          type: boolean
         management:
           type: boolean
         maxDepth:

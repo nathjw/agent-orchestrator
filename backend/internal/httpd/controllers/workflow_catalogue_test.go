@@ -161,6 +161,9 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &catalogue); err != nil {
 		t.Fatal(err)
 	}
+	if !catalogue.LaunchChecks {
+		t.Fatal("missing task preview capability")
+	}
 	if len(catalogue.Calls["team.review-panel@1"].Reviewers) != 4 || !catalogue.Calls["team.design-first@1"].Reactive {
 		t.Fatal(catalogue.Calls)
 	}

@@ -577,3 +577,22 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 	await pickWorkflow(user, screen.getByRole("button", { name: "Workflow" }), ref);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Attach a file" })).toHaveFocus());
 });
+
+it.each([undefined, false])("keeps strict API v1 previews compatible without launch support (queue merge %s)", async queueAutoMerge => {
+	const ref = "ao.implementation@1";
+	const definition = { ref, published: true, revision: 1, taskType: "implementation", source: "implementation" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }], definitions: [definition] } });
+	api.post.mockImplementation(async (_, { body }) => {
+		if (Object.keys(body).some(key => !["operation", "definition", "review"].includes(key)))
+			return { error: { code: "INVALID_WORKFLOW", message: "Invalid definition request" } };
+		return { data: { definition, width: 1, maxTurns: 1 } };
+	});
+	const valid = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="old" projectId="demo" value={{ workflowRef: ref }} queueAutoMerge={queueAutoMerge}
+			onChange={vi.fn()} onValidityChange={valid} />
+	</QueryClientProvider>);
+	await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("launch");
+	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
+});
