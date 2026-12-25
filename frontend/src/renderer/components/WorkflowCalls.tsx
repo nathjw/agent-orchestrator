@@ -91,7 +91,7 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 }
 
 // Implementation convenience. The daemon verifies each candidate with this
-// replacement, including ordered custom roles and the real AO action contracts.
+// replacement, including ordered local agents and the real AO action contracts.
 export function ReviewReplacement({ catalogue, doc, edit }: {
 	catalogue: Catalogue; doc: Fields; edit: (doc: Fields) => void;
 }) {

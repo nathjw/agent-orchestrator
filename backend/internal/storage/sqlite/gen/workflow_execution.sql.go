@@ -281,8 +281,8 @@ func (q *Queries) ConsumeWorkflowOffer(ctx context.Context, arg ConsumeWorkflowO
 }
 
 const createWorkflowDefinition = `-- name: CreateWorkflowDefinition :execrows
-INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
-VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING
+INSERT INTO workflow_catalogue(project_id,ref,revision,published,source)
+VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING
 `
 
 type CreateWorkflowDefinitionParams struct {
@@ -291,7 +291,6 @@ type CreateWorkflowDefinitionParams struct {
 	Revision  int64
 	Published bool
 	Source    string
-	Presets   string
 }
 
 func (q *Queries) CreateWorkflowDefinition(ctx context.Context, arg CreateWorkflowDefinitionParams) (int64, error) {
@@ -301,7 +300,6 @@ func (q *Queries) CreateWorkflowDefinition(ctx context.Context, arg CreateWorkfl
 		arg.Revision,
 		arg.Published,
 		arg.Source,
-		arg.Presets,
 	)
 	if err != nil {
 		return 0, err
@@ -1115,14 +1113,13 @@ func (q *Queries) RetiredWorkflowFamilies(ctx context.Context, projectID string)
 }
 
 const saveWorkflowDefinition = `-- name: SaveWorkflowDefinition :execrows
-UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?,presets=?
+UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?
 WHERE project_id=? AND ref=? AND revision=? AND NOT published
 `
 
 type SaveWorkflowDefinitionParams struct {
 	Published bool
 	Source    string
-	Presets   string
 	ProjectID string
 	Ref       string
 	Revision  int64
@@ -1132,7 +1129,6 @@ func (q *Queries) SaveWorkflowDefinition(ctx context.Context, arg SaveWorkflowDe
 	result, err := q.db.ExecContext(ctx, saveWorkflowDefinition,
 		arg.Published,
 		arg.Source,
-		arg.Presets,
 		arg.ProjectID,
 		arg.Ref,
 		arg.Revision,
@@ -1455,7 +1451,7 @@ func (q *Queries) WorkflowAgentCommand(ctx context.Context, agentRequest string)
 }
 
 const workflowCatalogue = `-- name: WorkflowCatalogue :many
-SELECT c.project_id, c.ref, c.revision, c.published, c.source, c.presets, f.generation, f.name, f.description, f.archived
+SELECT c.project_id, c.ref, c.revision, c.published, c.source, f.generation, f.name, f.description, f.archived
 FROM workflow_catalogue c JOIN workflow_families f
  ON f.project_id=c.project_id AND f.family=substr(c.ref,1,instr(c.ref,'@')-1)
 WHERE c.project_id=? ORDER BY c.ref
@@ -1467,7 +1463,6 @@ type WorkflowCatalogueRow struct {
 	Revision    int64
 	Published   bool
 	Source      string
-	Presets     string
 	Generation  int64
 	Name        string
 	Description string
@@ -1489,7 +1484,6 @@ func (q *Queries) WorkflowCatalogue(ctx context.Context, projectID string) ([]Wo
 			&i.Revision,
 			&i.Published,
 			&i.Source,
-			&i.Presets,
 			&i.Generation,
 			&i.Name,
 			&i.Description,

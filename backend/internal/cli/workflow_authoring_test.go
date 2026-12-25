@@ -115,7 +115,7 @@ func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
 		run(false, stale.Source+"\n# stale", "draft", "--project", "demo", "--ref", reused, "--revision", "1", "--file", "-")
 		require.Equal(t, stale.Source, get(reused).Source)
 		d := get(ref)
-		require.Equal(t, []flow.Preset{}, d.Presets)
+
 		require.Equal(t, draft.Revision, d.Revision)
 		source := strings.Replace(d.Source, "Carry out the brief", "Build and test", 1)
 		require.NotEqual(t, d.Source, source)
@@ -150,16 +150,20 @@ func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
 		var example svc.AuthorSource
 		require.NoError(t, json.Unmarshal([]byte(run(true, "", "get", "--project", "demo", "--example", "--ref", "team.specification@1")), &example))
 		independent := strings.Replace(example.Source, example.Ref, second, 1)
-		preset := filepath.Join(dir, "preset.json")
-		require.NoError(t, os.WriteFile(preset, []byte(`[{"role":"specification-writer","harness":"codex","model":"demo","effort":"default","instructions":"Fixture instructions"}]`), 0600))
-		run(true, independent, "draft", "--project", "demo", "--file", "-", "--presets", preset)
+		run(false, independent, "draft", "--project", "demo", "--file", "-", "--presets", "unused")
+		run(true, independent, "draft", "--project", "demo", "--file", "-")
 		run(true, independent+"\n# edit", "draft", "--project", "demo", "--revision", "1", "--ref", second, "--file", "-")
-		require.Len(t, get(second).Presets, 1)
-		require.Contains(t, run(true, "", "preview", "--project", "demo", "--ref", second), "Fixture instructions")
+		require.Contains(t, get(second).Source, "ao.specification-writer@1")
+		require.Contains(t, run(true, "", "preview", "--project", "demo", "--ref", second), "ao.specification-writer@1")
 		require.Contains(t, run(false, "apiVersion: ao/v1\nid: team.test@1\nsteps: []", "validate", "--project", "demo", "--file", "-"), "problem")
-		require.NoError(t, os.WriteFile(preset, []byte("[]"), 0600))
-		require.NotContains(t, run(true, independent, "validate", "--project", "demo", "--file", "-", "--presets", preset), "Fixture instructions")
-		require.Len(t, get(second).Presets, 1)
+		require.Contains(t, run(true, independent, "validate", "--project", "demo", "--file", "-"), "ao.specification-writer@1")
+		require.Contains(t, get(second).Source, "ao.specification-writer@1")
+		inline, err := os.ReadFile("../workflow/testdata/architecture.yaml")
+		require.NoError(t, err)
+		run(true, string(inline), "draft", "--project", "demo", "--file", "-")
+		require.Contains(t, run(true, "", "preview", "--project", "demo", "--ref", "team.architecture@1", "--revision", "1"), "architect")
+		require.Contains(t, run(true, "", "template", "--project", "demo", "--ref", "ao.security-reviewer@1"), "Trace inputs")
+		run(false, string(inline)+"\nroles: {}", "validate", "--project", "demo", "--file", "-")
 		testScopedRun(t, c, run)
 	})
 	require.NoError(t, db.Close())
@@ -183,7 +187,7 @@ func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
 		if d.Ref == ref {
 			require.Contains(t, d.Source, "human edit")
 		} else {
-			require.Len(t, d.Presets, 1)
+			require.Contains(t, d.Source, "ao.specification-writer@1")
 		}
 		b, err := json.Marshal(controllers.WorkflowEdit{Operation: "publish", Definition: d})
 		require.NoError(t, err)
@@ -196,6 +200,29 @@ func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
 		t.Logf("operator reopened %s draft r%d and published", d.Ref, d.Revision)
 	}
 	require.Equal(t, 2, count)
+	require.Len(t, library.Templates, 11)
+	t.Run("operator", func(t *testing.T) {
+		srv := httptest.NewServer(router)
+		defer srv.Close()
+		require.NoError(t, runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: now}))
+		run := func(input string, args ...string) string {
+			t.Helper()
+			out, stderr, err := executeCLI(t, Deps{In: strings.NewReader(input)}, append([]string{"workflows", "--project", "demo"}, args...)...)
+			require.NoError(t, err, stderr)
+			return out
+		}
+		require.Contains(t, run("", "template", "--ref", "ao.security-reviewer@1"), "Trace inputs")
+		for _, example := range []struct{ file, token string }{{"architecture", "architect"}, {"research", "ao.evidence-reader@1"}} {
+			source, err := os.ReadFile("../workflow/testdata/" + example.file + ".yaml")
+			require.NoError(t, err)
+			edited := strings.Replace(string(source), "id: team.", "id: team.operator-", 1)
+			for _, op := range []string{"validate", "preview", "draft"} {
+				require.Contains(t, run(edited, op, "--file", "-"), example.token)
+			}
+		}
+		_, _, err := executeCLI(t, Deps{}, "workflows", "list", "--project", "demo", "--presets", "unused")
+		require.ErrorContains(t, err, "unknown flag")
+	})
 }
 
 func testScopedRun(t *testing.T, c *svc.Coordinator, run func(bool, string, ...string) string) {
@@ -258,6 +285,5 @@ func TestWorkflowPresetHelp(t *testing.T) {
 	out, _, err := executeCLI(t, Deps{}, "workflows", "--help")
 	require.NoError(t, err)
 	help := strings.Join(strings.Fields(out), " ")
-	require.Contains(t, help, "Scoped agents can omit --presets to retain draft overrides")
-	require.Contains(t, help, "Operators must supply --presets on draft and publish to retain overrides")
+	require.NotContains(t, help, "--presets")
 }

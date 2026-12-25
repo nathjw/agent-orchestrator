@@ -44,7 +44,7 @@ func testAgentSettings(_ context.Context, _ domain.ProjectID, r flow.Role) (flow
 func bindTestAgents(p flow.Plan) (flow.Plan, error) {
 	settings := map[string]flow.TaskAgentSettings{}
 	for _, r := range p.Readers() {
-		settings[r.Role] = flow.TaskAgentSettings{}
+		settings[r.Key()] = flow.TaskAgentSettings{}
 	}
 	return p.WithAgents(settings, testPublisher)
 }
@@ -218,7 +218,7 @@ func TestWorkflowAgentTurnRecovery(t *testing.T) {
 			_, err = host.inspectReceipt(h.ctx, a, h.view())
 			must(t, err)
 			next := h.view().Commands
-			if len(next) != 1 || scenario == "submitted" && next[0].Status != "gate" || scenario == "no result" && next[0].Status != "pending" {
+			if scenario == "submitted" && (len(next) != 1 || next[0].Status != "gate") || scenario == "no result" && len(next) != 0 {
 				t.Fatalf("unexpected successor %+v", next)
 			}
 			limit, err := h.Store.TaskCostLimit(h.ctx, h.id.Root)

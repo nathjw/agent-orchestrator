@@ -44,7 +44,7 @@ type WorkflowCatalogue struct {
 	Definitions   []flow.Definition            `json:"definitions"`
 	Examples      []flow.Definition            `json:"examples"`
 	Replacement   string                       `json:"replacement"`
-	Presets       []flow.Preset                `json:"presets"`
+	Templates     []flow.Template              `json:"templates,omitempty"`
 }
 
 func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
@@ -163,7 +163,17 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 	}
 	result := WorkflowCatalogue{
 		Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
-		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets(),
+		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(),
+	}
+	templates := flow.PublishedTemplates(docs)
+	for _, t := range flow.TemplateSummaries(templates, true) {
+		// Project only the portable definition and its reachable data types.
+		preview, e := flow.PreviewTemplate(t.Ref, templates[t.Ref].Source)
+		if e != nil {
+			continue
+		}
+		t.Source = preview.Copy.Source(t.Ref)
+		result.Templates = append(result.Templates, t)
 	}
 	result.MaxExpanded, result.MaxDepth = flow.AuthoringLimits()
 	if err == nil && r.URL.Query().Get("includeArchived") == "true" {

@@ -24,7 +24,7 @@ func TestAuthoringContracts(t *testing.T) {
 	// Same input and output names, but two copies of one reviewer. This is
 	// still a valid ordinary parallel workflow, not an automatic panel.
 	bad := docs[3]
-	bad.Source = strings.Replace(bad.Source, "security-reviewer", "general-reviewer", 1)
+	bad.Source = strings.Replace(bad.Source, "agent: security", "agent: general", 1)
 	badDocs := slices.Clone(docs)
 	badDocs[3] = bad
 	_, contract, err = CatalogueEntry(bad, badDocs)
@@ -32,7 +32,7 @@ func TestAuthoringContracts(t *testing.T) {
 		t.Fatal(err, contract)
 	}
 	wrong := docs[4]
-	wrong.Source = strings.Replace(wrong.Source, "call: "+panel, "call: "+panel+"\n        roster: [security-reviewer, general-reviewer]", 1)
+	wrong.Source = strings.Replace(wrong.Source, "[general, intent, compliance, security]", "[security, general]", 1)
 	if _, err := InspectDefinition(wrong, docs, ""); err == nil || !strings.Contains(err.Error(), "declared order") {
 		t.Fatalf("wrong roster: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestAuthoringManualReviewPanel(t *testing.T) {
 	}
 	call := caller.Fields["watch"].([]any)[0].(Record)["steps"].([]any)[1].(Record)
 	call["with"] = Record{"pr": "$pr"}
-	want := []string{"general-reviewer", "security-reviewer"}
+	want := []string{"general", "security"}
 	call["roster"] = []any{want[0], want[1]}
 	v, err := InspectDefinition(Definition{Ref: custom, Source: caller.Canonical()}, docs, "")
 	if err != nil || !slices.Equal(v.PanelRoles, want) {

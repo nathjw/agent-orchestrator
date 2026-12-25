@@ -107,6 +107,15 @@ func compile(root string, catalogue map[string]string, r Registry, restore bool)
 	}
 	// Deep-copy host bindings, including input schemas.
 	templates := r.Templates
+	if !restore {
+		templates = maps.Clone(templates)
+		if templates == nil {
+			templates = map[string]string{}
+		}
+		for _, t := range IncludedTemplates() {
+			templates[t.Ref] = t.Source
+		}
+	}
 	r.Templates = nil
 	var pinned Registry
 	if err = json.Unmarshal([]byte(canonical(r)), &pinned); err != nil {
@@ -157,7 +166,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	if err != nil {
 		panic(Diagnostic{Document: id, Path: "$", Problem: err.Error()})
 	}
-	d.closed("$", d.Fields, "apiVersion id types validate roles agents inputs outputs signals watch steps")
+	d.closed("$", d.Fields, "apiVersion id types validate agents inputs outputs signals watch steps")
 	if d.Fields["apiVersion"] != "ao/v1" {
 		d.fail("$.apiVersion", "expected ao/v1")
 	}
@@ -179,8 +188,6 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 			owner = c.Registry.OutputOwner
 		}
 		c.declareAgents(s, owner)
-	} else {
-		c.declareReaders(s, id)
 	}
 	fn := &program{inputs: s.fields("$.inputs", d.Fields["inputs"], 0), outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
 	if v, ok := d.Fields["signals"]; ok {
@@ -319,38 +326,30 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 				b.fail(path, "expected local agent name")
 			}
 			n.workflow = b.owner
-			if b.owner != "" {
-				if b.Fields["agents"].(Record)[n.name] == nil {
-					b.fail(path, "declare agent "+n.name+" in this workflow")
-				}
-				defer agentContext(n.name, n.id)
-				n.with, _ = m["with"].(Record)
-				n.returns, _ = m["returns"].(string)
+			declared, _ := b.Fields["agents"].(Record)
+			if declared[n.name] == nil {
+				b.fail(path, "declare agent "+n.name+" in this workflow")
 			}
+			defer agentContext(n.name, n.id)
+			n.with, _ = m["with"].(Record)
+			n.returns, _ = m["returns"].(string)
 		}
 		key := AgentKey(n.workflow, n.name)
 		b.used[key] = true
 		role := b.Registry.Roles[key]
-		contract := b.contracts
-		if role.Owner != "" && n.workflow == "" {
-			if role.Owner != b.Fields["id"] {
-				b.fail(path, "role belongs to another workflow, call its revision instead")
-			}
-			contract = b.schemas
-		}
 		n.session, _ = m["session"].(string)
 		n.prompt, _ = m["prompt"].(string)
 		if role.Version != 1 || role.Model == "" || role.Harness == "" || n.session != role.Session || strings.TrimSpace(n.prompt) == "" {
-			b.fail(path, "invalid role, session or prompt")
+			b.fail(path, "invalid agent, session or prompt")
 		}
 		n.result = b.resolve(p+".returns", m["returns"], 0)
 		ports := role.ports
 		if ports == nil {
-			role.output = contract.resolve(path, role.Result, 0)
-			ports = contract.fields(path, role.Inputs, 0)
+			role.output = b.contracts.resolve(path, role.Result, 0)
+			ports = b.contracts.fields(path, role.Inputs, 0)
 		}
 		if !role.output.same(n.result) {
-			b.fail(p+".returns", "role contract mismatch")
+			b.fail(p+".returns", "agent contract mismatch")
 		}
 
 		switch n.session {
@@ -379,7 +378,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		}
 		for _, k := range keys(role.Bindings) {
 			if e := n.inputs[k]; e == nil || strings.Join(e.path, ".") != role.Bindings[k] {
-				b.fail(p+".with."+k, "outside role context")
+				b.fail(p+".with."+k, "outside agent context")
 			}
 		}
 	case "action":

@@ -1,0 +1,27 @@
+apiVersion: ao/v1
+id: ao.context-reviewer@1
+name: Context reviewer
+description: Check the change against the request and supplied files.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Compare the implementation with the brief and supporting material. Report concrete omissions or unintended scope changes.
+  Leave the shared checkout unchanged.
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
+  Finding:
+    file: Text
+    line: "Int?"
+    severity: {enum: [low, medium, high, critical]}
+    description: Text
+    recommendation: Text
+  ReviewResult:
+    approved: Bool
+    summary: Text
+    requiredChanges: "Finding[]"
+    suggestions: "Finding[]"
+validate:
+  ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
+inputs: {pr: PullRequest, brief: Text, files: "Artifact[]"}
+returns: ReviewResult

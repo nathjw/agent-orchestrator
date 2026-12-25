@@ -8,6 +8,10 @@ copy. The fragment alone is not a workflow.
 
 ## Workflow agents and templates
 
+Open the [ten included documents](templates/) or the [authoring guide](../../../docs/workflow-agents.md).
+Each fresh step references an agent declared in its own workflow. The host
+binds `task.lead`. Links always name an exact published template revision.
+
 [Impact analyst v2](testdata/guide-1.yaml) is a standalone document.
 [Check change](testdata/guide-2.yaml) links it and defines a second agent
 inline. The saved workflow keeps the exact link and the assignment separately.
@@ -78,7 +82,7 @@ and its independent approved digest test when replacing the shipped examples.
    the output service supplies `Issued`. Human evidence is a Decision reference
    with the gate key as ID and choice, notes, actor and evidence digest as fields.
    `Retryable` requires proof of non-acceptance or a completed read-only
-   preset or panel turn missing its result. A fresh branch gets at most
+   reserved panel turn missing its result. A fresh branch gets at most
    one additional attempt. A general agent may have edited the checkout
    before returning an invalid result, so block that branch. A refused
    watch action drops its reservation and requires a fresh ready observation
@@ -119,7 +123,7 @@ exhausted retry stays with its request key across later decisions.
 See [Implementation adapters and comparisons](../service/workflow/implementation.md)
 for the controlled service bindings and the legacy dispatch inventory.
 
-`SimulationRegistry()` supplies fake roles, capabilities and evidence contracts.
+`SimulationRegistry()` supplies a simulated lead, capabilities and evidence contracts. Fresh agents resolve from the same documents as live runs.
 It grants no live permissions. `EvaluateImplementation` adapts increment 01
 checks without merging the queue assignment and lifecycle decisions. The
 autoreview and lifecycle parity tests map their own ordered candidates into

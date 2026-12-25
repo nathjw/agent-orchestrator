@@ -28,7 +28,7 @@ const catalogue = {
 		definition("team.panel@2"), definition("team.panel@10"),
 		{ ...definition("team.broken@1", false), document: undefined, source: "steps: [" },
 	],
-	examples: [definition("team.panel@1", false)], presets: [], contracts: [], replacement: "{}",
+	examples: [definition("team.panel@1", false)], contracts: [], replacement: "{}",
 };
 
 function setup() {
@@ -623,9 +623,8 @@ it("requires a choice when a local sibling saves its own family details first", 
 it("edits the latest project version, resumes the unsaved buffer and restores older content above it", async () => {
 	const versions = [9, 10, 12].map(n => {
 		const ref = "team.design@" + n;
-		const source = JSON.stringify({ id: ref, steps: [{ id: "step" + n, call: "team.prepare@2" }] });
-		return { ...definition(ref), source, document: source, revision: 43, family: { name: "Design first", generation: 1 },
-			presets: [{ role: "reader", harness: "codex", effort: "high", model: "default", instructions: "v" + n }] };
+		const source = JSON.stringify({ id: ref, agents:{reader:{template:"team.read@"+n}}, steps: [{ id: "step" + n, call: "team.prepare@2" }] });
+		return { ...definition(ref), source, document: source, revision: 43, family: { name: "Design first", generation: 1 } };
 	});
 	api.get.mockResolvedValue({ data: { ...catalogue, management: true, definitions: versions, examples: [] } });
 	const { user } = setup();
@@ -650,8 +649,9 @@ it("edits the latest project version, resumes the unsaved buffer and restores ol
 	await user.click(button("Save draft"));
 	await screen.findByText("Conflicted");
 	const restored = api.post.mock.calls[0][1].body.definition;
-	expect(restored).toMatchObject({ ref: "team.design@14", revision: 0, presets: versions[0].presets });
+	expect(restored).toMatchObject({ ref: "team.design@14", revision: 0 });
 	expect(restored.source).toContain("step9");
+	expect(restored.source).toContain("team.read@9");
 	expect(restored.source).toContain("team.prepare@2");
 	await user.click(button("Use team.design@15"));
 	expect(button("Publish")).toBeDisabled();

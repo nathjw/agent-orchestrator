@@ -1,4 +1,4 @@
-import type { Catalogue, Definition } from "./workflow-definitions";
+import type { Catalogue } from "./workflow-definitions";
 import { label, record, references, type FlowNode, type Graph } from "./workflow-graph";
 import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
 
@@ -31,62 +31,57 @@ export function sameRecord(a: Value | undefined, b: Value | undefined) {
 	return shape(a) === shape(b);
 }
 
-// Presets name records in the host catalogue. Local declarations and
-// step results must name records in the document. Compare the two namespaces
-// independently, including field wrappers and the catalogue's encoded enums.
-// Validation rules remain the compiler's responsibility.
-function presetType(type: string, preferred: Value | undefined, doc: Fields, catalogue: Catalogue) {
-	const types = record(doc.types);
-	const records = catalogue.records ?? {};
-	const base = baseName(type);
-	if (!Object.hasOwn(records, base)) {
-		return primitives.includes(base) || base === "Receipt" || Object.hasOwn(types, base) ? type : undefined;
-	}
-
-	function matches(local: Value, expected: string, depth: number): boolean {
-		if (depth > 16) return false;
-		if (isRecord(local)) return sameRecord(local, projection(expected));
-		if (typeof local !== "string") return false;
-		const target = baseName(expected);
-		if (!Object.hasOwn(records, target)) return local === expected;
-		const name = baseName(local);
-		if (local.slice(name.length) !== expected.slice(target.length)) return false;
-		const fields = types[name];
-		const schema = records[target];
-		return isRecord(fields) && Object.keys(fields).length === Object.keys(schema).length &&
-			Object.entries(schema).every(([key, field]) => Object.hasOwn(fields, key) &&
-				matches(fields[key], field, depth + 1));
-	}
-
-	const current = typeof preferred === "string" ? baseName(preferred) : "";
-	const alias = [current, base, ...Object.keys(types)].find(name => matches(name, base, 0));
-	return alias ? alias + type.slice(base.length) : undefined;
+// Linked contracts keep their own type namespace. Prefer a compatible
+// local alias, including its validation rules, when editing a step.
+export function agentSettings(name: string, doc: Fields, catalogue: Catalogue) {
+	const declaration = record(doc.agents)[name];
+	if (!isRecord(declaration)) return;
+	if (!Object.hasOwn(declaration, "template")) return declaration;
+	return projection(catalogue.templates?.find(t => t.published && t.ref === declaration.template)?.source);
 }
 
-export function roleSettings(name: string, doc: Fields, draft: Definition, catalogue: Catalogue) {
-	const local = record(doc.roles)[name];
-	return isRecord(local) ? local : draft.presets?.find(p => p.role === name) ?? catalogue.presets.find(p => p.role === name);
-}
-
-export function roleFor(name: string, doc: Fields, draft: Definition, catalogue: Catalogue, currentResult?: Value) {
-	const settings = roleSettings(name, doc, draft, catalogue);
-	const local = record(doc.roles)[name];
-	if (isRecord(local)) return { local: true, settings, inputs: record(local.inputs), result: String(local.returns ?? "") };
-	const contract = catalogue.contracts.find(c => c.kind === "agent" && c.name === name);
-	const inputs: Fields = {};
+export function agentFor(name: string, doc: Fields, catalogue: Catalogue, currentResult?: Value) {
+	const settings = agentSettings(name, doc, catalogue);
+	const local = !!settings && !Object.hasOwn(record(record(doc.agents)[name]), "template");
+	const lead = name === "task.lead" ? catalogue.contracts.find(c => c.kind === "agent" && c.name === name) : undefined;
 	const missing = new Set<string>();
-	for (const [port, type] of Object.entries(contract?.inputs ?? {})) {
-		const alias = presetType(type, record(doc.inputs)[port], doc, catalogue);
-		if (!alias) missing.add(type);
-		inputs[port] = alias ?? type;
+	function alias(type: Value, preferred?: Value) {
+		if (!settings || local || typeof type !== "string") return type;
+		const base = baseName(type);
+		if (!Object.hasOwn(record(settings.types), base)) return type;
+		const current = typeof preferred === "string" ? baseName(preferred) : "";
+		const match = [current, base, ...Object.keys(record(doc.types))].find(
+			key => Object.hasOwn(record(doc.types), key) && matchingTypes(settings, base, doc, key),
+		);
+		if (!match) missing.add(base);
+		return (match || base) + type.slice(base.length);
 	}
-	const result = contract && presetType(contract.result, currentResult, doc, catalogue);
-	if (contract && !result) missing.add(contract.result);
-	return { local: false, settings, inputs, result, presetResult: contract?.result, missing: [...missing] };
+	const inputs: Fields = {};
+	for (const [port, type] of Object.entries(record(settings?.inputs) ?? {}))
+		inputs[port] = alias(type, record(doc.inputs)[port]);
+	const result = lead?.result ?? (settings && String(alias(settings.returns, currentResult) ?? ""));
+	return { local, settings, inputs: lead?.inputs ?? inputs, result, missing: [...missing] };
 }
 
-export function roleNames(doc: Fields, catalogue: Catalogue) {
-	return new Set(["task.lead", ...catalogue.presets.map(p => p.role), ...Object.keys(record(doc.roles))]);
+// Add missing records only by explicit request. Never silently change a
+// workflow's own validation rules or replace an incompatible nested type.
+export function addTemplateTypes(doc: Fields, name: string, catalogue: Catalogue) {
+	const { settings, missing } = agentFor(name, doc, catalogue);
+	if (!settings || !missing.length) return;
+	const types = { ...record(doc.types) };
+	const validate = { ...record(doc.validate) };
+	for (const [key, fields] of Object.entries(record(settings.types))) {
+		if (Object.hasOwn(types, key) || Object.hasOwn(validate, key)) continue;
+		types[key] = fields;
+		const predicate = record(settings.validate)[key];
+		if (predicate !== undefined) validate[key] = predicate;
+	}
+	const next = { ...doc, types, ...(Object.keys(validate).length ? { validate } : {}) };
+	return agentFor(name, next, catalogue).missing.length ? undefined : next;
+}
+
+export function agentNames(doc: Fields) {
+	return new Set(["task.lead", ...Object.keys(record(doc.agents))]);
 }
 
 export function usedRoles(graph: Graph, name: string) {
@@ -113,7 +108,7 @@ export function matchingTypes(child: Fields, from: Value, doc: Fields, to: Value
 		const source = baseName(from), target = baseName(to);
 		if (from.slice(source.length) !== to.slice(target.length)) return false;
 		const fields = shape ?? record(child.types)[source], expected = record(doc.types)[target];
-		if (!isRecord(fields) || !isRecord(expected)) return from === to;
+		if (!isRecord(fields) || !isRecord(expected)) return fields === expected && from === to;
 		const pair = source + ":" + target;
 		if (checked.has(pair)) return true;
 		checked.add(pair);

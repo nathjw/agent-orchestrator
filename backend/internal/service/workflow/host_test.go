@@ -2,7 +2,10 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -656,4 +659,40 @@ func TestLiveImplementationWithoutCompletionHandler(t *testing.T) {
 	}
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
+}
+
+// Exercise the original approved bytes through queue preflight, dispatch,
+// a crash after acceptance, and receipt recovery. No library reconstruction.
+func TestWorkflowPreAgentsQueueRecovery(t *testing.T) {
+	h := fixture(t, implementation, false)
+	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
+	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
+	must(t, err)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+	must(t, err)
+	_, err = h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{
+		ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "hash", Prompt: "saved test", CreatedAt: h.now,
+		Settings: domain.WorkQueueSettings{TaskType: domain.TaskImplementation, WorkflowRef: implementation,
+			Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}},
+			Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
+	must(t, err)
+	const digest = "09faa175386da785985b7c8bc23c0438737fa44f111805800593fc29b6e96790"
+	raw, err := os.ReadFile("../../workflow/testdata/pre-agents.json")
+	must(t, err)
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+	must(t, err)
+	_, err = db.Exec("INSERT INTO workflow_snapshots VALUES(?,?)", digest, string(raw))
+	must(t, err)
+	_, err = db.Exec("UPDATE work_queue_items SET settings_json=json_set(settings_json,'$.workflowSnapshot',?) WHERE id='item'", digest)
+	must(t, err)
+	must(t, db.Close())
+	h.restart()
+	live := admitTestQueue(h, q, false, afterAcceptance, nil)
+	h.now = h.now.Add(lease + time.Second)
+	for range 3 {
+		advanceLive(h, live.host)
+	}
+	if len(h.view().Commands) != 0 || live.lead.sends != 1 || live.item.Settings.WorkflowSnapshot != digest {
+		t.Fatal("lost or replayed pinned assignment")
+	}
 }

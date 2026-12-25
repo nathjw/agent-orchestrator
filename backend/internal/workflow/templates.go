@@ -1,12 +1,52 @@
 package workflow
 
 import (
+	"embed"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 )
 
 // The bundled catalogue is populated separately from the project library.
 // Included IDs live exclusively in the ao. namespace.
-func IncludedTemplates() []Template { return nil }
+//
+//go:embed templates/*.yaml
+var included embed.FS
+
+var bundled = sync.OnceValue(func() []Template {
+	files, err := included.ReadDir("templates")
+	if err != nil {
+		panic(err)
+	}
+	seen := map[string]bool{}
+	var out []Template
+	for _, f := range files {
+		data, err := included.ReadFile("templates/" + f.Name())
+		if err != nil {
+			panic(err)
+		}
+		doc, err := Import(string(data))
+		if err != nil {
+			panic(err)
+		}
+		ref, _ := doc.Fields["id"].(string)
+		if !strings.HasPrefix(ref, "ao.") || seen[ref] {
+			panic("invalid or duplicate included template: " + ref)
+		}
+		seen[ref] = true
+		v, err := PreviewTemplate(ref, string(data))
+		if err != nil {
+			panic(err)
+		}
+		t := *v.Template
+		t.Included, t.Published, t.Source = true, true, string(data)
+		out = append(out, t)
+	}
+	return out
+})
+
+func IncludedTemplates() []Template { return slices.Clone(bundled()) }
 
 type TemplateRequest struct {
 	Operation       string `json:"operation" enum:"list,get,validate,preview,draft,publish,duplicate,extract,independent,discard,archive,restore,uses,deletePermanently"`

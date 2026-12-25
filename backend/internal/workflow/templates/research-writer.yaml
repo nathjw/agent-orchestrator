@@ -1,0 +1,21 @@
+apiVersion: ao/v1
+id: ao.research-writer@1
+name: Research writer
+description: Synthesize findings, dissent and evidence gaps.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Answer the question using the cited claims. Preserve source IDs and locators, explain disagreement and identify limits to the conclusion.
+  Leave the shared checkout unchanged.
+types:
+  Claim:
+    statement: Text
+    source: Artifact
+    locator: Text
+    stance: {enum: [supports, challenges, uncertain]}
+  Evidence:
+    claims: "Claim[]"
+    gaps: "Text[]"
+inputs: {question: Text, sources: "Artifact[]", evidence: Evidence}
+returns: Artifact

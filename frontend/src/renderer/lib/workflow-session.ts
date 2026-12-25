@@ -57,8 +57,7 @@ export function openSession(opened: WorkflowDocument): Session {
 
 export function dirty(s: Session) {
 	const d = s.definition;
-	return !s.saved || s.saved.ref !== d.ref || s.saved.source !== d.source ||
-		JSON.stringify(s.saved.presets) !== JSON.stringify(d.presets);
+	return !s.saved || s.saved.ref !== d.ref || s.saved.source !== d.source;
 }
 
 // The daemon canonicalises object keys. Ignore key order when matching
@@ -142,11 +141,11 @@ export function travel(s: Session, redo = false): Session {
 	}, next);
 }
 
-export type EditTarget = { selection: string; inPlace?: boolean; presets?: Definition["presets"] };
+export type EditTarget = { selection: string; inPlace?: boolean };
 
-export function editFields(s: Session, next: Fields, merge = false, selectedPath?: string, presets = s.definition.presets) {
+export function editFields(s: Session, next: Fields, merge = false, selectedPath?: string) {
 	return transact(s, {
-		...s.definition, presets, ref: typeof next.id === "string" ? next.id : "",
+		...s.definition, ref: typeof next.id === "string" ? next.id : "",
 		source: formatSource(next), document: JSON.stringify(next),
 	}, merge, selectedPath);
 }

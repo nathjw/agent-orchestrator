@@ -7,7 +7,7 @@ types:
     risks: "Risk[]"
 validate:
   Assessment: {eq: [{eq: [$value.verdict, clear]}, {empty: $value.risks}]}
-roles:
+agents:
   architect:
     harness: deepseek-harness
     model: default

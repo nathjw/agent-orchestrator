@@ -52,7 +52,7 @@ go build ./... && go vet ./...
    `BindLead` with resolved settings and the authorised signal/type. Compile
    the exact catalogue and validate `Plan.ImplementationRoute()`. A copied
    definition uses the same compiler and receiver. Allow one route. Only
-   grant reader roles when the host can provide the matching approved roster,
+   enable panel agents when the host can provide the matching approved roster,
    shared task agents, authenticated result intake and an approved GitHub publisher.
    On restart reconcile the original assignment, agent session,
    turn, attempt and submitted result against the private reservation.

@@ -120,7 +120,7 @@ func systemPrompt(r flow.Role, e flow.Effect) string {
 	scope := "Keep any edits to the shared checkout within the explicitly assigned scope. Preserve other work."
 	if r.ReviewsPR(e.Inputs) {
 		scope = "Inspect the assigned base and head commits in the named repository using Git or provider tools. Review only that comparison. Ignore local edits. Leave the shared checkout and branch unchanged. If the comparison is unavailable, report the block instead of voting."
-	} else if r.IsReview() || e.Workflow == "" && flow.InspectionPreset(e.Name) {
+	} else if r.IsReview() {
 		scope = "Leave the shared checkout and branch unchanged. Return your work through the result only."
 	}
 	shape := scope + "\nNormal AO permissions apply. This assignment grants no additional authority. " +
@@ -273,7 +273,7 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 	if len(prompt) > coordination.MaxSpawnPromptBytes {
 		prompt = instructions + "\nRead the labelled assignment data with ao workflows inputs."
 		if len(prompt) > coordination.MaxSpawnPromptBytes {
-			return Result{Failure: fmt.Sprintf("%s: instructions exceed the %d-byte task agent limit, shorten the step prompt or role instructions", e.Name, coordination.MaxSpawnPromptBytes)}
+			return Result{Failure: fmt.Sprintf("%s: instructions exceed the %d-byte task agent limit, shorten the step prompt or agent instructions", e.Name, coordination.MaxSpawnPromptBytes)}
 		}
 	}
 	rec, ok, err := a.Coordinator.Store.GetSession(ctx, c.Root)
@@ -334,7 +334,7 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 		// Delivery succeeded. A new turn could repeat edits even if the
 		// workflow never received a result before restart.
 		const missing = "assigned turn ended without a valid workflow result"
-		if cmd.ReviewPass != "" || e.Workflow == "" && flow.InspectionPreset(e.Name) {
+		if cmd.ReviewPass != "" && a.Plan.PanelMember(e) && a.Plan.EffectRole(e).ReviewsPR(e.Inputs) {
 			return Result{Failure: missing, retryInspection: true}
 		}
 		return Result{Failure: missing + ". Inspect the shared checkout before assigning more work."}

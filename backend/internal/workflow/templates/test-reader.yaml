@@ -1,0 +1,12 @@
+apiVersion: ao/v1
+id: ao.test-reader@1
+name: Test analyst
+description: Find coverage gaps and suggest regression checks.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Locate existing tests and explain what they cover. Propose concrete missing checks with inputs and expected outcomes.
+  Leave the shared checkout unchanged.
+inputs: {brief: Text, files: "Artifact[]"}
+returns: Artifact

@@ -797,7 +797,7 @@ it.each(["ao.implementation@1","team.build@1"])("shows an agent's proposed %s an
  data.items=[item];
  mocks.get.mockImplementation(async(path:string)=>{
   if(path==="/api/v1/task-types")return {data:{types:[{type:"implementation",workflowRefs:["ao.implementation@1"]}]}};
-  if(path.endsWith("/workflows"))return {data:{examples:[],presets:[],replacement:"{}",definitions:[{ref:workflowRef,published:true,taskType:"implementation",document:"{}",source:"{}"}]}};
+  if(path.endsWith("/workflows"))return {data:{examples:[],templates: [],replacement:"{}",definitions:[{ref:workflowRef,published:true,taskType:"implementation",document:"{}",source:"{}"}]}};
   return {data:path.includes("/items/")?{item}:data};
  });
  const user=await setup();
@@ -823,7 +823,7 @@ it("protects the retained queue selection after navigating to the workflow libra
   if (!path.endsWith("/workflows")) return { data };
   const row = { ref, revision: 1, published: true, taskType: "implementation", document: "{}", source: "{}",
    family: { name: "Build", description: "", generation: 2, archived } };
-  return { data: { management: true, contracts: [], examples: [], presets: [], replacement: "{}",
+  return { data: { management: true, contracts: [], examples: [], templates: [], replacement: "{}",
    definitions: archived ? [] : [row], archived: archived ? [row] : [] } };
  });
  const cache = new QueryClient();

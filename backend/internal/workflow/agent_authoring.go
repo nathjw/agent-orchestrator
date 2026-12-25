@@ -20,10 +20,9 @@ type AgentEdit struct {
 }
 
 type AgentDocument struct {
-	Ref      string    `json:"ref"`
-	Revision int64     `json:"revision,omitempty"`
-	Source   *string   `json:"source,omitempty"`
-	Presets  *[]Preset `json:"presets,omitempty"`
+	Ref      string  `json:"ref"`
+	Revision int64   `json:"revision,omitempty"`
+	Source   *string `json:"source,omitempty"`
 }
 
 func AuthorAllowed(s domain.SessionRecord) bool {
@@ -47,12 +46,12 @@ var ErrAgentEdit = errors.New("expected copy, draft, validate or preview with on
 func (in AgentEdit) Check() error {
 	d := in.Definition
 	if d.Revision < 0 || d.Ref != "" && !domain.ValidWorkflowRevision(d.Ref) || in.Base != "" && !domain.ValidWorkflowRevision(in.Base) ||
-		d.Source != nil && len(*d.Source) > maxBytes || d.Presets != nil && len(*d.Presets) > 32 {
+		d.Source != nil && len(*d.Source) > maxBytes {
 		return errors.New("invalid workflow ref, revision or document size")
 	}
 	switch in.Operation {
 	case "copy":
-		if in.Base != "" && d.Ref != "" && d.Revision == 0 && d.Source == nil && d.Presets == nil {
+		if in.Base != "" && d.Ref != "" && d.Revision == 0 && d.Source == nil {
 			return nil
 		}
 	case "draft":
@@ -60,7 +59,7 @@ func (in AgentEdit) Check() error {
 			return nil
 		}
 	case "validate", "preview":
-		if d.Source != nil || d.Ref != "" && d.Presets == nil {
+		if d.Source != nil || d.Ref != "" {
 			return nil
 		}
 	}
@@ -68,21 +67,13 @@ func (in AgentEdit) Check() error {
 }
 
 // Both transport and controller decode the same closed request. Reject
-// ambiguous duplicate keys and nulls (especially presets, where [] clears).
+// ambiguous duplicate keys and nulls.
 func DecodeAgentEdit(data []byte) (AgentEdit, error) {
 	var in AgentEdit
 	if !strictAuthorInput(data, &in) {
 		return in, ErrAgentEdit
 	}
 	return in, in.Check()
-}
-
-func DecodeAgentPresets(data []byte) ([]Preset, error) {
-	var presets []Preset
-	if !strictAuthorInput(data, &presets) {
-		return nil, ErrAgentEdit
-	}
-	return presets, nil
 }
 
 func strictAuthorInput(data []byte, out any) bool {

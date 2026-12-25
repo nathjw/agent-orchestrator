@@ -22,14 +22,12 @@ type AuthorDefinition struct {
 
 type AuthorSource struct {
 	AuthorDefinition
-	Source  string        `json:"source"`
-	Presets []flow.Preset `json:"presets"`
+	Source string `json:"source"`
 }
 
 type AuthorCatalogue struct {
 	Templates   []flow.Template    `json:"templates,omitempty"`
 	Definitions []AuthorDefinition `json:"definitions"`
-	Presets     []flow.Preset      `json:"presets"`
 }
 
 func describeDefinition(d flow.Definition, example bool) AuthorDefinition {
@@ -73,7 +71,7 @@ func (c *Coordinator) AgentCatalogue(ctx context.Context, project domain.Project
 			if ref == "" {
 				out.Definitions = append(out.Definitions, v)
 			} else if ref == d.Ref && example == group.example {
-				return AuthorSource{AuthorDefinition: v, Source: d.Source, Presets: append([]flow.Preset{}, d.Presets...)}, nil
+				return AuthorSource{AuthorDefinition: v, Source: d.Source}, nil
 			}
 		}
 	}
@@ -81,7 +79,6 @@ func (c *Coordinator) AgentCatalogue(ctx context.Context, project domain.Project
 		return nil, errors.New("unknown workflow ref")
 	}
 	out.Templates = flow.TemplateSummaries(flow.PublishedTemplates(docs), false)
-	out.Presets = flow.Presets()
 	return out, nil
 }
 
@@ -155,10 +152,7 @@ func (c *Coordinator) AgentAuthor(ctx context.Context, project domain.ProjectID,
 		}
 	} else if data.Source != nil {
 		d.Source = *data.Source
-		d.Presets = current.Presets
-		if data.Presets != nil {
-			d.Presets = *data.Presets
-		}
+
 	} else {
 		if current.Ref == "" {
 			return nil, errors.New("unknown saved workflow")

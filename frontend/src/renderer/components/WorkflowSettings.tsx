@@ -1,12 +1,11 @@
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
-import { modelIdLabel } from "../lib/model-labels";
 import { record, type Graph } from "../lib/workflow-graph";
 import { primitives, validationSources } from "../lib/workflow-ports";
 import type { EditTarget, Fields } from "../lib/workflow-session";
 import { ContractFields, RecordTypes } from "./WorkflowContracts";
 import { Expression } from "./WorkflowExpression";
-import { button, input, WorkflowAgentFields } from "./WorkflowField";
-import { WorkflowRoles } from "./WorkflowRoles";
+import { button } from "./WorkflowField";
+import { WorkflowAgents } from "./WorkflowAgents";
 
 export type InspectorProps = {
 	graph: Graph;
@@ -23,12 +22,9 @@ export type InspectorProps = {
 };
 
 export function WorkflowSettings(props: InspectorProps) {
-	const { hostId, catalogue, doc, draft, edit, update, readOnly, message, preview, graph } = props;
-	const activeRoles = new Set(Array.from(graph.nodes.values(), n => n.value.agent));
+	const { catalogue, doc, edit, readOnly, message } = props;
 	const workflowTypes = [...new Set([...primitives, ...Object.keys(record(doc.types)), "Decision", "Receipt",
 		...catalogue.contracts.filter(c => c.kind === "event" && !catalogue.records?.[c.result]).map(c => c.result)])];
-	const presets = new Map(catalogue.presets.filter((p) => activeRoles.has(p.role)).map((p) => [p.role, p]));
-	for (const saved of draft.presets ?? []) presets.set(saved.role, saved);
 	const rules = record(doc.validate);
 	function rule(name: string) {
 		function save(next: Fields) {
@@ -52,14 +48,14 @@ export function WorkflowSettings(props: InspectorProps) {
 	}
 	return (
 		<fieldset className="min-w-0 space-y-3 data-[readonly=true]:[&_button]:hidden" data-readonly={readOnly} disabled={readOnly}>
-			{(["inputs", "outputs", "signals", "types", "validate", "roles"] as const).map(k => (
+			{(["inputs", "outputs", "signals", "types", "validate", "agents"] as const).map(k => (
 				<details key={k} open={k === "inputs" || message.includes("$." + k) || undefined}>
 					<summary className="font-medium">
 						{{ inputs: "Inputs", outputs: "Outputs", signals: "Signals", types: "Record types",
-							validate: "Validation rules", roles: "Custom fresh roles" }[k]}
+							validate: "Validation rules", agents: "Workflow agents" }[k]}
 					</summary>
 					{k === "types" ? <RecordTypes doc={doc} edit={edit} /> :
-						k === "roles" ? <WorkflowRoles {...props} /> :
+						k === "agents" ? <WorkflowAgents {...props} /> :
 						k === "validate" ? <>
 							<p>Check a record before accepting it. Define its fields under Record types.</p>
 							{Object.keys({ ...rules, ...(!readOnly && record(doc.types)) }).map(rule)}
@@ -68,29 +64,6 @@ export function WorkflowSettings(props: InspectorProps) {
 							fields={record(doc[k])} change={fields => edit({ ...doc, [k]: fields })} />}
 				</details>
 			))}
-			<details>
-				<summary>Task agent presets</summary>
-				{Array.from(presets, ([name, role]) => {
-					const others = draft.presets?.filter(p => p.role !== name) ?? [];
-					function configure(patch: Partial<typeof role>) {
-						update({ ...draft, presets: [...others, { ...role, ...patch }] });
-					}
-					return <details className="p-2" key={name}>
-						<summary>
-							{name} · {modelIdLabel(role.model)}
-							{preview?.issues?.some(issue => issue.startsWith(name + ".")) && " · unavailable"}
-						</summary>
-						<button type="button" className={button}
-							onClick={() => update({ ...draft, presets: others })}>Reset preset</button>
-						<WorkflowAgentFields hostId={hostId} readOnly={readOnly} name={name}
-							harness={role.harness} model={role.model} effort={role.effort} onChange={configure} />
-						<label className="block">Role instructions
-							<textarea className={input + " w-full"} rows={5} value={role.instructions}
-								onChange={e => configure({ instructions: e.target.value })} />
-						</label>
-					</details>;
-				})}
-			</details>
 		</fieldset>
 	);
 }

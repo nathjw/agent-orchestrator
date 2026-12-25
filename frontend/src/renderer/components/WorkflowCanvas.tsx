@@ -4,7 +4,7 @@ import {
 } from "../lib/workflow-edits";
 import { isBackShortcut, useBackNavigation } from "../lib/back-navigation";
 import { label, record, visibleScope, workflowGraph, type FlowNode, type Scope } from "../lib/workflow-graph";
-import { availableSources, roleSettings } from "../lib/workflow-ports";
+import { availableSources, agentSettings } from "../lib/workflow-ports";
 import { agentLabel } from "../lib/agent-options";
 import { modelIdLabel } from "../lib/model-labels";
 import { formatSource } from "../lib/workflow-session";
@@ -282,7 +282,7 @@ export function WorkflowCanvas(props: Props) {
 		const prior = node.scope.nodes[node.index - 1];
 		const combined = node.kind === "transform" && prior?.kind === "parallel" && prior.value.join === "all" &&
 			node.sources.some(ref => ref === "$" + prior.value.id || ref.startsWith("$" + prior.value.id + "[]."));
-		const settings = node.kind === "agent" && roleSettings(String(v.agent), doc, draft, props.catalogue);
+		const settings = node.kind === "agent" && agentSettings(String(v.agent), doc, props.catalogue);
 		const detail = settings ? [
 			settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : modelIdLabel(String(settings.model ?? "")),
 			settings.effort === "default" ? "Default" : label(String(settings.effort)),
@@ -329,8 +329,8 @@ export function WorkflowCanvas(props: Props) {
 		const count = branches.nodes.length;
 		const stacked = focusMode || view.width > 0 && (view.width < 610 || view.width < count * 178 + 44);
 		const sources = branches.nodes.filter(canDuplicate);
-		const roles = Array.from(branchRoles(doc, graph, branches).keys());
-		const performance = !readOnly && performanceBranch(doc, graph, branches, draft, props.catalogue);
+		const roles = Array.from(branchRoles(doc, graph, branches, props.catalogue).keys());
+		const performance = !readOnly && performanceBranch(doc, graph, branches, props.catalogue);
 		const width = stacked ? Math.min(520, Math.max(292, view.width - 24)) : Math.max(460, Math.min(view.width - 52, count * 211 + 24));
 		return (
 			<div className="wf-group" {...cardProps(node)} data-stack={stacked} style={focusMode ? undefined : { width }}>
@@ -345,9 +345,9 @@ export function WorkflowCanvas(props: Props) {
 							<Plus />Add branch
 						</DropdownMenuTrigger>
 						<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">
-							{performance && <DropdownMenuItem onSelect={() => apply(performance)}>Performance · New local role</DropdownMenuItem>}
+							{performance && <DropdownMenuItem onSelect={() => apply(performance)}>Performance · New independent agent</DropdownMenuItem>}
 							{roles.map(role => <DropdownMenuItem key={role}
-								onSelect={() => apply(addRoleBranch(doc, graph, branches, role))}>Use {role}</DropdownMenuItem>)}
+								onSelect={() => apply(addRoleBranch(doc, graph, branches, role, props.catalogue))}>Use {role}</DropdownMenuItem>)}
 							{sources.map(source => <DropdownMenuItem key={source.path}
 								onSelect={() => apply(addBranch(doc, graph, branches, source))}>Start from {source.title}</DropdownMenuItem>)}
 						</DropdownMenuContent>
@@ -407,7 +407,7 @@ export function WorkflowCanvas(props: Props) {
 						</DropdownMenuItem>)}</DropdownMenuContent>
 					</DropdownMenu>}
 					{focusMode && parent && <span className="min-w-0 flex-1 truncate" title={title}>{title}</span>}
-					{focusMode && <button className="ml-auto" aria-label="Workflow settings" title="Inputs, outputs and roles"
+					{focusMode && <button className="ml-auto" aria-label="Workflow settings" title="Inputs, outputs and agents"
 						onClick={() => inspect("$.inputs", true)}><PanelRight /></button>}
 				</nav>}
 				{focusMode && !overview && scope.lane !== "parallel" && <WorkflowStages scope={scope} active={stage}
@@ -466,13 +466,12 @@ export function WorkflowCanvas(props: Props) {
 					<button aria-label="Reset zoom" title="Reset zoom" onClick={() => view.fit(true)}>{Math.round(view.zoom * 100)}%</button>
 					<button aria-label="Zoom in" title="Zoom in" disabled={view.zoom >= 2} onClick={() => view.scale(view.zoom + 0.1)}><Plus /></button>
 					<button aria-label="Fit workflow" title="Fit workflow" onClick={() => view.fit()}><Maximize2 /></button>
-					<button aria-label="Workflow settings" title="Inputs, outputs, roles and handlers" onClick={() => inspect("$.inputs", true)}><PanelRight /></button>
+					<button aria-label="Workflow settings" title="Inputs, outputs, agents and handlers" onClick={() => inspect("$.inputs", true)}><PanelRight /></button>
 				</div>}
 			</div>
 			{showInspector && <aside ref={inspector} tabIndex={-1} aria-label="Step inspector" className="wf-inspector">
 				<header>
-					<InspectorIcon /><strong>{selected?.value.returns === "ReviewResult" && selected.kind === "agent"
-						? "Reviewer" : selected ? name(selected) : overview ? "While running" : "Workflow settings"}</strong>
+					<InspectorIcon /><strong>{selected ? name(selected) : overview ? "While running" : "Workflow settings"}</strong>
 					<button aria-label="Close inspector" onClick={close}><X /></button>
 				</header>
 				<div key={selection} className="wf-fields"
@@ -531,7 +530,7 @@ function Callee({ definition, focusMode, catalogue, hostId, close, restore }: Pi
 	const doc = useMemo(() => callDocument(definition), [definition]);
 	const graph = useMemo(() => {
 		if (!doc) return undefined;
-		const parsed = workflowGraph(doc, catalogue.contracts);
+		const parsed = workflowGraph(doc, catalogue.contracts, catalogue.templates);
 		return parsed && wireIssues(parsed, catalogue, doc, "");
 	}, [doc, catalogue]);
 	const [selection, select] = useState("$");

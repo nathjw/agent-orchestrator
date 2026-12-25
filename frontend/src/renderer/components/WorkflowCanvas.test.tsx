@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { load } from "js-yaml";
 import { afterEach, expect, it, vi } from "vitest";
-import { fixtureDefinition } from "../lib/workflow-fixtures.test-support";
+import { fixtureDefinition, fixtureTemplates } from "../lib/workflow-fixtures.test-support";
 import { WorkflowEditor } from "./WorkflowEditor";
 import { WorkflowThumbnail } from "./WorkflowThumbnail";
 
@@ -15,7 +15,7 @@ function open(name: string, published = false) {
 	const definition = { ...fixtureDefinition(name), published };
 	render(<QueryClientProvider client={new QueryClient()}>
 		<WorkflowEditor hostId="fake" projectId="isolated" document={{ definition }}
-			catalogue={{ definitions: [definition], examples: [], presets: [], contracts: [], replacement: "{}" }} />
+			catalogue={{ templates: fixtureTemplates, definitions: [definition], examples: [], contracts: [], replacement: "{}" }} />
 	</QueryClientProvider>);
 	return userEvent.setup();
 }
@@ -166,7 +166,7 @@ it("keeps a 20,000-step uncompiled draft accessible in YAML in both the gallery 
 	render(<QueryClientProvider client={new QueryClient()}>
 		<WorkflowThumbnail definition={definition} />
 		<WorkflowEditor hostId="fake" projectId="isolated" document={{ definition }}
-			catalogue={{ definitions: [definition], examples: [], presets: [], contracts: [], replacement: "{}" }} />
+			catalogue={{ templates: fixtureTemplates, definitions: [definition], examples: [], contracts: [], replacement: "{}" }} />
 	</QueryClientProvider>);
 	expect(screen.getByText("Open YAML to inspect this draft")).toBeVisible();
 	expect(screen.getByText(/exceeds the visual editor limit/)).toBeVisible();

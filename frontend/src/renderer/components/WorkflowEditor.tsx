@@ -21,7 +21,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const { definition: draft, yaml, lastParsed } = session;
 	const doc = useMemo(() => projection(draft.document), [draft.document]);
 	const graph = useMemo(() => {
-		const g = doc && workflowGraph(doc, props.catalogue.contracts);
+		const g = doc && workflowGraph(doc, props.catalogue.contracts, props.catalogue.templates);
 		return g && doc ? wireIssues(g, props.catalogue, doc, failure) : undefined;
 	}, [doc, props.catalogue, failure]);
 	const failedStep = graph && messageNode(graph, failure, props.catalogue);
@@ -242,7 +242,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 					<WorkflowSource views={views} source={draft.source} name={draft.ref} readOnly={readOnly || publishing} failure={failure}
 						update={(source) => editor.update({ ...draft, source, document: undefined })}
 						reset={!readOnly && !writing && lastParsed && lastParsed.source !== draft.source ?
-							() => editor.update({ ...lastParsed, presets: draft.presets }) : undefined} />
+							() => editor.update(lastParsed) : undefined} />
 				) : (
 					<WorkflowCanvas focusMode={focus} key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
 						draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}

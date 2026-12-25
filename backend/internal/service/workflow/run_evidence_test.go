@@ -91,16 +91,20 @@ func TestRunEvidenceNativeRoster(t *testing.T) {
 }
 
 func TestRunEvidenceRetry(t *testing.T) {
-	count := 0
 	testReaders(t, func(string, assignment) string {
-		count++
-		if count == 1 {
-			return "{}"
-		}
 		return `{"content":"candidate"}`
 	})
 	h := fixture(t, implementation, false)
 	host := livePlanning(h, "team.specification@1")
+	// Only confirmed nondelivery may retry an ordinary agent.
+	schedule := host.scheduleReader
+	host.scheduleReader = func(func() error) {}
+	advanceLive(h, host)
+	cmd := h.view().Commands[0]
+	e, err := request(cmd)
+	must(t, err)
+	must(t, h.finish(h.ctx, Claim{Run: h.id, Version: h.view().Version, Effect: e, Generation: cmd.Generation}, Result{NotAccepted: true, Failure: "delivery refused"}))
+	host.scheduleReader = schedule
 	for range 3 {
 		advanceLive(h, host)
 	}

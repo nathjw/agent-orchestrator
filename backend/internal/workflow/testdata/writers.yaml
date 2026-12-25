@@ -3,7 +3,7 @@ id: team.writers@1
 types:
   PullRequest: {url: Text, repository: Text, head: Text, base: Text}
   Change: {file: Text, summary: Text}
-roles:
+agents:
   implementer:
     harness: deepseek-harness
     model: default

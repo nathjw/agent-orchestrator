@@ -1,0 +1,27 @@
+apiVersion: ao/v1
+id: ao.spec-reviewer@1
+name: Specification reviewer
+description: Trace acceptance criteria to the implementation.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Check each criterion against changed code and tests. Identify unmet criteria with supporting file and line references.
+  Leave the shared checkout unchanged.
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
+  Finding:
+    file: Text
+    line: "Int?"
+    severity: {enum: [low, medium, high, critical]}
+    description: Text
+    recommendation: Text
+  ReviewResult:
+    approved: Bool
+    summary: Text
+    requiredChanges: "Finding[]"
+    suggestions: "Finding[]"
+validate:
+  ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
+inputs: {pr: PullRequest, spec: Artifact}
+returns: ReviewResult

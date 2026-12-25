@@ -2,6 +2,9 @@ apiVersion: ao/v1
 id: team.design-first@1
 types:
   PullRequest: {url: Text, repository: Text, head: Text, base: Text}
+agents:
+  impact-reader: {template: ao.impact-reader@1}
+  test-reader: {template: ao.test-reader@1}
 inputs: {prompt: Text, files: "Artifact[]"}
 outputs: {plan: Artifact, result: Settlement}
 signals: {opened: PullRequest, ready: ReadyProof, merged: MergeProof}

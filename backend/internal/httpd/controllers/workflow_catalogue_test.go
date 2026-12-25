@@ -61,6 +61,10 @@ func TestWorkflowCatalogueControl(t *testing.T) {
 	if rr.Code != 403 {
 		t.Fatal(rr.Code)
 	}
+	rr = httptest.NewRecorder()
+	router.ServeHTTP(rr, httptest.NewRequest("POST", "/projects/demo/workflows", strings.NewReader(`{"operation":"draft","definition":{"ref":"team.invalid@1","presets":[]}}`)))
+	require.Equal(t, 400, rr.Code)
+	edit("draft", flow.Definition{Ref: "team.invalid@1", Source: "id: team.invalid@1\nroles: {}"}, 409, false)
 	parsed := edit("parse", flow.Definition{Source: "id: team.edit@1\nsteps: []"}, 200, false)
 	if parsed.Document != `{"id":"team.edit@1","steps":[]}` {
 		t.Fatal(parsed)
@@ -210,7 +214,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if route, err := p.ReviewRoute([]string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"}); route != "ao.reviewTarget" || err != nil {
+	if route, err := p.ReviewRoute([]string{"general", "intent", "compliance", "security"}); route != "ao.reviewTarget" || err != nil {
 		t.Fatal(route, err)
 	}
 	if p.Publisher().Approved() || calls != 0 || len(p.Readers()) != 7 {
@@ -225,7 +229,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 		t.Fatal("incompatible roster admitted", err)
 	}
 	v, err := db.EditWorkflowFor(ctx, "demo", "preview", "", design, selection.Review)
-	if err != nil || len(v.Issues) == 0 || !strings.Contains(v.Issues[0], "general-reviewer") {
+	if err != nil || len(v.Issues) == 0 || !strings.Contains(v.Issues[0], "general") {
 		t.Fatal(v.Issues, err)
 	}
 	enabled = false
@@ -234,7 +238,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	}
 	enabled = true
 	for _, role := range p.PanelRoles() {
-		selection.Review.Reviewers = append(selection.Review.Reviewers, domain.ReviewerConfig{Harness: domain.ReviewerHarness(p.Role(role).Harness)})
+		selection.Review.Reviewers = append(selection.Review.Reviewers, domain.ReviewerConfig{Harness: domain.ReviewerHarness(p.PanelRole(role).Harness)})
 	}
 	if _, err = db.ResolveWorkflow(ctx, "demo", selection); !errors.Is(err, domain.ErrPublisherMissing) {
 		t.Fatal(err)
@@ -339,7 +343,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if agent := bound.Role(p.PanelRoles()[1]).Agent; agent == nil || agent.Model != "support-model" || agent.Effort != "high" || agent.AccountID != "host-account" {
+	if agent := bound.PanelRole(p.PanelRoles()[1]).Agent; agent == nil || agent.Model != "support-model" || agent.Effort != "high" || agent.AccountID != "host-account" {
 		t.Fatalf("lost reviewer settings: %+v", agent)
 	}
 	selection.Review.Reviewers = selection.Review.Reviewers[:1]
@@ -434,30 +438,23 @@ func TestWorkflowEditorRoundTrip(t *testing.T) {
 	fixtures := append(flow.Builtins(), flow.ExampleDefinitions()...)
 	for _, d := range flow.ExampleDefinitions() {
 		if d.Ref == "team.review-panel@1" {
-			// Custom roles own their settings inline. Built-in readers
-			// beside them keep their overrides in the definition presets.
 			d.Source = strings.NewReplacer(
 				d.Ref, "team.custom@1",
-				"agent: security-reviewer", "agent: specialist",
-				"types:", `roles:
+				"agent: security", "agent: specialist",
+				"agents:", `agents:
   specialist:
     harness: codex
     model: custom
     effort: high
     instructions: Assess this change.
     inputs: {pr: PullRequest}
-    returns: ReviewResult
-types:`).Replace(d.Source)
-			d.Presets = []flow.Preset{{Role: "general-reviewer", Model: "fixture", Harness: "codex", Effort: "medium", Instructions: "Check for regressions."}}
+    returns: ReviewResult`).Replace(d.Source)
 			fixtures = append(fixtures, d)
 		}
 	}
 	for _, d := range fixtures {
 		if d.Published {
 			d.Source = strings.Replace(d.Source, d.Ref, strings.Replace(d.Ref, "ao.", "team.", 1), 1)
-		}
-		if d.Ref == "team.research@1" {
-			d.Presets = []flow.Preset{{Role: "evidence-reader", Model: "fixture", Harness: "codex", Effort: "high", Instructions: "Cite every claim."}}
 		}
 		initial := edit("parse", d)
 		initial.Source = "# draft\n" + initial.Source
@@ -467,7 +464,7 @@ types:`).Replace(d.Source)
 		}
 		validated := edit("validate", draft)
 		again := edit("parse", validated)
-		if again.Document != initial.Document || again.EncodePresets() != initial.EncodePresets() {
+		if again.Document != initial.Document {
 			t.Fatalf("changed on import: %s", initial.Ref)
 		}
 		published := edit("publish", draft)
@@ -478,7 +475,7 @@ types:`).Replace(d.Source)
 			t.Fatal("stale publication succeeded")
 		}
 		// The same display name is legal for independent identities. Compare
-		// the stored bytes, presets and compiled call graph, including the
+		// the stored bytes and compiled call graph, including the
 		// caller with its nested specification and the custom reader roles.
 		before, err := db.WorkflowDefinitions(ctx, "demo")
 		require.NoError(t, err)
@@ -497,12 +494,12 @@ types:`).Replace(d.Source)
 		for index, stored := range definitions {
 			if stored.Ref == initial.Ref {
 				require.Equal(t, before[index].Source, stored.Source)
-				require.Equal(t, before[index].Presets, stored.Presets)
+
 				after, e := flow.InspectDefinition(stored, definitions, "")
 				require.NoError(t, e)
 				require.Equal(t, preview.Calls, after.Calls)
 				require.Equal(t, preview.Digest, after.Digest)
-				found = stored.Published && stored.EncodePresets() == initial.EncodePresets() && edit("parse", stored).Document == initial.Document
+				found = stored.Published && edit("parse", stored).Document == initial.Document
 			}
 		}
 		if !found {

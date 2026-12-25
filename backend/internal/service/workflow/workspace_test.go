@@ -162,11 +162,7 @@ func workspacePlan(t *testing.T) flow.Plan {
 	const id = "team.implementation@1"
 	src := panelSources(t)
 	reg := flow.SimulationRegistry()
-	for _, name := range panelPlan(t, reg).PanelRoles() {
-		r := reg.Roles[name]
-		r.Harness = string(domain.ReviewerClaudeCode)
-		reg.Roles[name] = r
-	}
+	inlinePanel(t, src)
 	p, err := flow.Compile(id, src, reg)
 	must(t, err)
 	return p
@@ -197,14 +193,14 @@ func TestSharedWorkspaceReview(t *testing.T) {
 		calls.Add(1)
 		raw, _ := json.Marshal(data)
 		role, _, _ := strings.Cut(prompt, "\n")
-		assert.Equal(t, role == "context-reviewer", strings.Contains(string(raw), "original brief"))
+		assert.Equal(t, role == "intent", strings.Contains(string(raw), "original brief"))
 		assert.NotContains(t, string(raw), "authorised attachment")
 		assert.NotContains(t, string(raw), "approved spec")
-		if role == "context-reviewer" || role == "spec-reviewer" {
+		if role == "intent" || role == "compliance" {
 			assert.Len(t, data.Files, 1)
 			for _, file := range data.Files {
 				assert.Equal(t, "plan.md", file.Name)
-				assert.Equal(t, map[string]int64{"spec-reviewer": 1, "context-reviewer": 2}[role], file.Version)
+				assert.Equal(t, map[string]int64{"compliance": 1, "intent": 2}[role], file.Version)
 			}
 		} else {
 			assert.Empty(t, data.Files)
@@ -217,14 +213,14 @@ func TestSharedWorkspaceReview(t *testing.T) {
 			assert.NotContains(t, string(raw), bad)
 		}
 		assert.Contains(t, prompt, "shared checkout")
-		if role == "security-reviewer" {
+		if role == "security" {
 			assert.Contains(t, prompt, "related source")
 		}
 		assert.Equal(t, flow.Record{
 			"url": "https://github.com/org/alpha/pull/1", "repository": "org/alpha",
 			"head": w.head["alpha"], "base": w.base["alpha"],
 		}, data.Inputs["pr"])
-		assert.Len(t, data.Inputs, map[string]int{"general-reviewer": 1, "context-reviewer": 3, "spec-reviewer": 2, "security-reviewer": 1}[role])
+		assert.Len(t, data.Inputs, map[string]int{"general": 1, "intent": 3, "compliance": 2, "security": 1}[role])
 		return `{"approved":true,"summary":"checked","requiredChanges":[],"suggestions":[]}`
 	})
 	a, pr := reserveWorkspacePanel(h, w)
@@ -601,7 +597,7 @@ func setupDesignPanel(t *testing.T, five, linked bool) (*harness, domain.Project
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now, Config: source}))
 	const custom = "team.implementation@1"
 	const caller = "team.design-first@2"
-	roles := []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"}
+	roles := []string{"general", "intent", "compliance", "security"}
 	harnesses := []domain.ReviewerHarness{domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerDeepSeek, domain.ReviewerOpenCodeV2}
 
 	sources := panelSources(t)
@@ -617,14 +613,12 @@ func setupDesignPanel(t *testing.T, five, linked bool) (*harness, domain.Project
 	for _, d := range flow.ExampleDefinitions() {
 		switch d.Ref {
 		case "team.review-panel@1":
-			for i, role := range roles {
-				d.Presets = append(d.Presets, flow.Preset{Role: role, Harness: string(harnesses[i]), Model: "default", Effort: "default", Instructions: role})
-			}
 			d.Source = sources[d.Ref]
+			for i, name := range roles {
+				d.Source = inlineAgent(t, d.Source, name, string(harnesses[i]), "default", "default")
+			}
 			if linked {
 				d.Source = linkedPanel(h, d)
-				d.Presets = nil
-				sources[custom] = strings.Replace(sources[custom], "call: "+d.Ref, "call: "+d.Ref+"\n        roster: ["+strings.Join(roles, ", ")+"]", 1)
 			}
 			publish(d)
 			publish(flow.Definition{Ref: custom, Source: sources[custom]})
@@ -684,8 +678,8 @@ func exerciseDesignPanel(t *testing.T, lose, correction, linked bool) {
 	require.Equal(t, roles, pinned.PanelRoles())
 	if linked {
 		require.Equal(t, "team.review-panel@1", preview.PanelWorkflow)
-		require.Equal(t, "team.audit@1", pinned.PanelRole("security-reviewer").Template)
-		require.True(t, pinned.PanelRole("security-reviewer").IsReview())
+		require.Equal(t, "team.audit@1", pinned.PanelRole("security").Template)
+		require.True(t, pinned.PanelRole("security").IsReview())
 	}
 	must(t, h.Store.CheckPanel(h.ctx, "project", pinned, launch.Reviewers.Reviewers))
 	launch.Files = []domain.WorkflowInput{{Path: ".ao/attachments/request.md", Content: []byte("attachment")}}
@@ -1198,7 +1192,7 @@ func TestWorkflowPanelReplacementInheritsCompatibleEffort(t *testing.T) {
 	require.Equal(t, domain.AgentConfig{Model: "performance-model", Permissions: domain.PermissionModeAuto}, launch.Reviewers.Reviewers[4].AgentConfig)
 	pinned, err := flow.Recompile(launch.Graph, launch.Snapshot)
 	must(t, err)
-	require.Equal(t, "low", pinned.Role(row.Role).Agent.Effort)
+	require.Equal(t, "low", pinned.PanelRole(row.Role).Agent.Effort)
 	h.Store.SetWorkflowAgentResolver(testAgentSettings)
 	compatible, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, &flow.ReviewerSelection{Worker: "codex"})
 	must(t, err)

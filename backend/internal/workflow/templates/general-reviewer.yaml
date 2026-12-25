@@ -1,0 +1,27 @@
+apiVersion: ao/v1
+id: ao.general-reviewer@1
+name: General reviewer
+description: Find regressions in the assigned comparison.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Check changed behaviour and edge cases. Cite the affected lines and explain how to reproduce consequential defects.
+  Leave the shared checkout unchanged.
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
+  Finding:
+    file: Text
+    line: "Int?"
+    severity: {enum: [low, medium, high, critical]}
+    description: Text
+    recommendation: Text
+  ReviewResult:
+    approved: Bool
+    summary: Text
+    requiredChanges: "Finding[]"
+    suggestions: "Finding[]"
+validate:
+  ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
+inputs: {pr: PullRequest}
+returns: ReviewResult

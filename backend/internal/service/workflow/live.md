@@ -174,9 +174,9 @@ A timeout, cancellation during submission, lost commit or legacy inspection with
 Use the operator connection. The agent transport cannot publish or decide.
 The catalogue is keyed by project in the selected daemon's SQLite database.
 `GET /api/v1/projects/{projectId}/workflows` returns definitions, examples,
-the replacement handler, editable presets and typed input contracts.
+the replacement handler, published template contracts and typed input contracts.
 POST to the same URL with `operation`, optional `base` and `definition`.
-The definition carries `ref`, `source`, optional `presets` and the last
+The definition carries `ref`, `source` and the last
 saved numeric `revision` for compare-and-swap. Use zero for a new draft.
 Publish validates all calls against published revisions. Preview describes
 static structure, initial logical turns and reader availability on this host.
@@ -187,6 +187,7 @@ From the repository root with a scratch host selected, for example,
 
 ```sh
 ao workflows list --project demo
+ao workflows template --project demo --ref ao.security-reviewer@1
 ao workflows copy --project demo --base ao.implementation@1 --ref team.build@1
 file=backend/internal/workflow/testdata/research.yaml
 ao workflows validate --project demo --file "$file"
@@ -197,11 +198,10 @@ ao workflows run "$SESSION"
 ao workflows decide "$SESSION" --file decision.json
 ```
 
-Supply the same `--presets` JSON array on edits when overriding a reader.
-Each element has `role`, `harness`, `model`, `effort` and `instructions`.
+Declare fresh agents in the source. Link an exact template or define the entire agent inline.
 Preview with `--base team.build@1` to compare a new version. Replacing a
 call requires editing its caller. Queue approval and launch store a digest
-of the resolved graph. Changes to an agent preset cannot silently rebind it.
+of the resolved graph. Publishing another template version leaves existing pins intact.
 
 `GET /api/v1/sessions/{sessionId}/workflow/run` exposes ordered steps.
 For an active gate, POST `run`, the step's `key`, `revision` and `evidence`,
@@ -218,7 +218,7 @@ resolves the project defaults. Queue approval and direct launch pin the
 effective settings for the expanded graph, including nested calls.
 
 Each fresh step has its own conversation in the lead's live task directory.
-Ordinary access, memory, tools and spend limits apply. Treat a role prompt
+Ordinary access, memory, tools and spend limits apply. Treat an agent prompt
 as instructions to a trusted collaborator. Only use trusted definitions.
 Run shows the assigned session and turn. The coordination request suppresses
 the normal completion message to the lead.
@@ -240,20 +240,12 @@ including after restart. AO can still recover an accepted turn. If a PR
 closed before reservation, recovery retires the unsent step once its
 claim expires, even if the PR never changes again.
 
-The first update discards incompatible experimental sessions, snapshots,
-queue selections and definitions. Shutdown must be confirmed before AO
-removes ownership. Startup uses the interrupted task operation’s identity
-to stop its members without resuming the operation. Missing terminal history
-does not prevent shutdown. If a runtime or shell cannot confirm shutdown,
-the affected work stays fenced for the next startup. The upgrade removes
-checkpoint pauses involving those sessions and cancels their pending
-notices without sending a resume message to surviving participants.
-
-The upgrade preserves reported USD by harness before removing the old
-journal. Tasks that switched to ordinary Implementation keep their spend.
-For removed members, AO transfers the reconciled charges to the group in
-the same transaction that deletes the sessions. A surviving dependency
-on cancelled work stays blocked.
+The local-agent upgrade retires incompatible experimental documents and
+their callers within each project. Retired versions cannot be reused.
+Affected runs stop advancing. Inspect the recorded request, outstanding
+deliveries and shared checkout before starting new work. A missing receipt
+does not establish cancellation. The upgrade keeps approvals, journals,
+evidence and compatible pinned graphs, including native Implementation.
 Default and omitted selections continue to use the existing executor.
 
 ### Save an assigned file
@@ -293,7 +285,7 @@ metadata. File bytes stay in the pins. If the JSON would exceed the
 100 KiB launch prompt budget, the agent gets instructions to run
 `ao workflows inputs`. The instructions must still fit the prompt.
 Typed submissions are limited to 256 KiB. The document decoder also
-applies its own smaller limit. [Task agents](../../../../docs/workflow-roles.md#work-in-the-shared-checkout)
+applies its own smaller limit. [Task agents](../../../../docs/workflow-agents.md#work-in-the-shared-checkout)
 share the lead’s worktree with normal AO permissions. Assign dependent
 edits in sequence. After an accepted custom writing turn with missing
 output, inspect the changes before assigning more work. Recovery cannot
@@ -302,7 +294,7 @@ Review resolves the registered repository and verifies the provider's
 base and head commits before dispatch and publication.
 
 For a custom automatic panel, enable Auto Review and match the enabled
-primary and three supporting reviewers to the ordered panel presets.
+primary and three supporting reviewers to the ordered panel agents.
 The primary reviewer is a task agent. The **GitHub publisher** is the
 account authenticated by the daemon’s existing GitHub connection.
 Check the login in preview and choose **Use @login for GitHub review

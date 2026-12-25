@@ -96,11 +96,16 @@ func TestWorkflowResearchReaders(t *testing.T) {
 		}
 		return `{"claims":[{"statement":"` + statement + `","locator":"p1","source":"` + id + `","stance":"` + stance + `"}],"gaps":[]}`
 	})
+	h.Agents.(*controlledAgents).correctSubmission = func(prompt string, data assignment) string {
+		fn, _ := responses.Load(t)
+		return fn.(func(string, assignment) string)(prompt, data)
+	}
 	for _, d := range flow.ExampleDefinitions() {
 		if d.Ref == "team.research@1" {
 			d.Ref = "team.mixed@1"
 			d.Source = strings.Replace(d.Source, "team.research@1", d.Ref, 1)
-			d.Presets = []flow.Preset{{Role: "critical-reader", Harness: "codex", Model: "test", Effort: "high", Instructions: "critical-reader"}, {Role: "research-writer", Harness: "opencode-v2", Model: "provider/model", Effort: "default", Instructions: "research-writer"}}
+			d.Source = inlineAgent(t, d.Source, "critical-reader", "codex", "test", "high")
+			d.Source = inlineAgent(t, d.Source, "research-writer", "opencode-v2", "provider/model", "default")
 			_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
 			must(t, err)
 		}
@@ -127,7 +132,7 @@ func TestWorkflowResearchReaders(t *testing.T) {
 		sessions[step.AgentSession] = true
 		harnesses[rec.Harness] = true
 	}
-	if len(sessions) != 4 || len(harnesses) != 3 {
+	if len(sessions) != 3 || len(harnesses) != 3 {
 		t.Fatal(sessions, harnesses)
 	}
 	if support.Load() != 2 || challenge.Load() != 1 || writer.Load() != 1 || len(view.Blockers) > 0 {
@@ -177,8 +182,8 @@ func TestWorkflowDecisionAfterRestart(t *testing.T) {
 }
 
 func TestWorkflowRestrictedSubmission(t *testing.T) {
-	e := flow.Effect{Name: "general-reviewer", Session: "fresh", Attempt: 1}
-	role := panelPlan(t, flow.SimulationRegistry()).Role(e.Name)
+	e := flow.Effect{Name: "general", Session: "fresh", Attempt: 1}
+	role := panelPlan(t, flow.SimulationRegistry()).PanelRole(e.Name)
 	for _, bad := range []string{"looks good", `{"approved":false,"summary":"OK","requiredChanges":[],"suggestions":[]}`, `{"approved":true,"summary":" ","requiredChanges":[],"suggestions":[]}`} {
 		if result := submission(Run{}, e, role, bad); result.NotAccepted || result.Failure == "" || result.Value != nil {
 			t.Fatal(result)
@@ -208,7 +213,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 		}
 	}
 	testReaders(t, func(prompt string, data assignment) string {
-		if strings.HasPrefix(prompt, "specification-writer") {
+		if data.Inputs["changes"] != nil {
 			if drafts.Add(1) == 1 {
 				if len(data.Files) != 2 {
 					t.Error("unexpected planner scope", data)
@@ -223,7 +228,7 @@ func TestWorkflowNestedDesign(t *testing.T) {
 			return `{"content":"approved version"}`
 		}
 		if len(data.Files) != 0 || !strings.Contains(prompt, "shared worktree") ||
-			!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") || strings.Contains(prompt, "Keep any edits") {
+			!strings.Contains(prompt, "Leave the shared checkout unchanged") || !strings.Contains(prompt, "Keep any edits") {
 			t.Error("wrong shared workspace assignment", data)
 		}
 		return `{"content":"private analysis"}`
@@ -408,7 +413,7 @@ func publishedOnOpen(h *harness, steps string) (*Host, domain.PullRequest) {
 	h.Helper()
 	t := h.T
 	const ref = "team.on-open@1"
-	source := strings.Replace(flow.Implementation, implementation, ref, 1)
+	source := strings.Replace(flow.Implementation, implementation, ref, 1) + "\nagents: {specification-writer: {template: ao.specification-writer@1}}\n"
 	source = strings.Replace(source, "      - {emit: opened", steps+"\n      - {emit: opened", 1)
 	_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: source})
 	must(t, err)

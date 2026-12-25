@@ -97,19 +97,19 @@ steps:
 	r := projectRegistry()
 	r.RequiredSignal, r.RequiredType = "ready", "ReadyProof"
 	r.Publisher = domain.WorkflowPublisher{ID: 1, Login: "operator"}
-	for _, name := range readers {
-		role := r.Roles[name]
-		role.Agent = &TaskAgentSettings{}
-		r.Roles[name] = role
+	compiled, err := Compile(custom, src, r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	snap := Snapshot{Version: ReducerVersion, Root: custom, Sources: map[string]string{}, Registry: r}
-	for _, id := range []string{custom, panel, aggregate} {
-		d, err := Import(src[id])
-		if err != nil {
-			t.Fatal(err)
-		}
-		snap.Sources[id] = d.Canonical()
+	settings := map[string]TaskAgentSettings{}
+	for _, reader := range compiled.Readers() {
+		settings[reader.Key()] = TaskAgentSettings{}
 	}
+	compiled, err = compiled.WithAgents(settings, r.Publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := compiled.snapshot
 	original := digest(snap)
 	p, err := PinnedImplementation(canonical(snap), original, custom, true, false)
 	if err != nil {
@@ -139,19 +139,19 @@ func TestRestorePanelWithRenamedPlanInput(t *testing.T) {
 	lead := r.Roles["task.lead"]
 	lead.Bindings = map[string]string{"brief": "in.prompt", "files": "in.files"}
 	r.BindLead(lead)
-	for _, name := range append([]string{"impact-reader", "test-reader", "specification-writer"}, readers...) {
-		role := r.Roles[name]
-		role.Agent = &TaskAgentSettings{}
-		r.Roles[name] = role
+	compiled, err := Compile(design, src, r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	snap := Snapshot{Version: ReducerVersion, Root: design, Sources: map[string]string{}, Registry: r}
-	for _, id := range []string{design, spec, custom, panel} {
-		d, err := Import(src[id])
-		if err != nil {
-			t.Fatal(err)
-		}
-		snap.Sources[id] = d.Canonical()
+	settings := map[string]TaskAgentSettings{}
+	for _, reader := range compiled.Readers() {
+		settings[reader.Key()] = TaskAgentSettings{}
 	}
+	compiled, err = compiled.WithAgents(settings, r.Publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := compiled.snapshot
 	original := digest(snap)
 	p, err := PinnedImplementation(canonical(snap), original, design, true, false)
 	if err != nil {
@@ -206,6 +206,7 @@ func TestPanelTransformedEvidence(t *testing.T) {
         transform: {plan: $chosen.doc}
       - id: work`
 			if tc.leadSource == "$draft" {
+				src[custom] += "\nagents: {specification-writer: {template: ao.specification-writer@1}}\n"
 				prepare = `      - id: draft
         agent: specification-writer
         session: fresh
@@ -233,7 +234,7 @@ func TestPanelTransformedEvidence(t *testing.T) {
 	}
 }
 
-func TestPresetPanelRejectionReplay(t *testing.T) {
+func TestLinkedPanelRejectionReplay(t *testing.T) {
 	src := catalogue(t)
 	src[panel] = strings.Replace(src[panel], "end: {report: $combined}", "end: rejected", 1)
 	in := brief()

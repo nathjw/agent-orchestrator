@@ -1,5 +1,5 @@
-import type { Catalogue, Definition } from "./workflow-definitions";
-import { roleSettings, roleNames } from "./workflow-ports";
+import type { Catalogue } from "./workflow-definitions";
+import { agentSettings, agentNames, agentFor } from "./workflow-ports";
 import { isRecord, type Fields, type Value } from "./workflow-session";
 import { record, type Graph, type Scope, type FlowNode } from "./workflow-graph";
 
@@ -93,13 +93,24 @@ export function insertCall(doc: Fields, graph: Graph, scope: Scope, index: numbe
 	return insert(doc, scope, index, { ...value, id: allocator(graph)("call") });
 }
 
+// Declare a new starter explicitly. An existing local name can have an unrelated contract.
+function starter(doc: Fields) {
+	const agents = record(doc.agents);
+	let agent: string = templates.Agent.agent;
+	for (let i = 2; Object.hasOwn(agents, agent); i++) agent = templates.Agent.agent + i;
+	return { doc: { ...doc, agents: { ...agents, [agent]: { template: "ao.specification-writer@1" } } }, agent };
+}
+
 export function insertStep(doc: Fields, graph: Graph, scope: Scope, index: number, kind: StepKind) {
 	if (!insertKinds(scope, index).includes(kind)) return;
 	const allocate = allocator(graph);
 	const value: Fields = structuredClone(templates[kind]);
 	if (typeof value.id === "string") value.id = allocate(value.id);
-	if (kind === "Parallel") {
-		value.parallel = [1, 2].map(() => ({ ...templates.Agent, id: allocate("reader") }));
+	if (kind === "Agent" || kind === "Parallel") {
+		const start = starter(doc);
+		doc = start.doc;
+		if (kind === "Agent") value.agent = start.agent;
+		else value.parallel = [1, 2].map(() => ({ ...templates.Agent, agent: start.agent, id: allocate("reader") }));
 	}
 	if (kind === "Condition") {
 		delete value.else;
@@ -133,35 +144,40 @@ export function addBranch(doc: Fields, graph: Graph, scope: Scope, source?: Flow
 		if (Array.isArray(value.parallel)) copy.parallel = value.parallel.map(v => isRecord(v) ? clone(v) : v);
 		return copy;
 	}
-	return insert(doc, scope, index, clone(source?.value ?? templates.Agent));
+	if (source) return insert(doc, scope, index, clone(source.value));
+	const start = starter(doc);
+	return insert(start.doc, scope, index, clone({ ...templates.Agent, agent: start.agent }));
 }
 
-// Offer unused local roles when their declared inputs can be wired
+// Offer unused local agents when their declared inputs can be wired
 // directly. Other contracts can be configured from a duplicate.
-export function branchRoles(doc: Fields, graph: Graph, scope: Scope) {
+export function branchRoles(doc: Fields, graph: Graph, scope: Scope, catalogue?: Catalogue) {
 	const roles = new Map<string, Fields>();
 	const result = scope.nodes[0]?.value.returns;
 	if (!scope.editable || scope.lane !== "parallel" || scope.nodes.length >= 8 || typeof result !== "string") return roles;
-	for (const [name, value] of Object.entries(record(doc.roles))) {
+	for (const [name, declaration] of Object.entries(record(doc.agents))) {
+		const resolved: ReturnType<typeof agentFor> | undefined = catalogue && agentFor(name, doc, catalogue, result);
+		const value: Value = resolved ? { inputs: resolved.inputs, returns: resolved.result ?? "" } : declaration;
 		if (!isRecord(value) || !isRecord(value.inputs) || value.returns !== result ||
 			scope.nodes.some(n => n.value.agent === name)) continue;
 		const bindings: Fields = {};
 		let complete = true;
 		for (const [key, type] of Object.entries(value.inputs)) {
-			if (graph.inputs[key] === type) bindings[key] = "$in." + key;
+			const port = key === "brief" ? "prompt" : key;
+			if (graph.inputs[port] === type) bindings[key] = "$in." + port;
 			else if (!String(type).endsWith("?")) complete = false;
 		}
 		if (!complete) continue;
 		roles.set(name, {
 			id: allocator(graph)(name), agent: name, session: "fresh",
-			prompt: "Follow the assigned role instructions and return the declared result.", with: bindings, returns: result,
+			prompt: "Follow the assigned agent instructions and return the declared result.", with: bindings, returns: result,
 		});
 	}
 	return roles;
 }
 
-export function addRoleBranch(doc: Fields, graph: Graph, scope: Scope, name: string) {
-	const value = branchRoles(doc, graph, scope).get(name);
+export function addRoleBranch(doc: Fields, graph: Graph, scope: Scope, name: string, catalogue?: Catalogue) {
+	const value = branchRoles(doc, graph, scope, catalogue).get(name);
 	return value ? insert(doc, scope, scope.rows.length, value) : undefined;
 }
 
@@ -189,27 +205,27 @@ export function removeNode(doc: Fields, node: FlowNode): GraphEdit | undefined {
 
 // A reviewer shortcut is available only on a panel with a declared PR
 // comparison and review result. Reuse its assignment and ordered join.
-export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, draft: Definition, catalogue: Catalogue) {
+export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, catalogue: Catalogue) {
 	const source = scope.nodes.find(n => n.value.session === "fresh" && n.value.returns === "ReviewResult" &&
 		record(n.value.with).pr === "$in.pr");
 	const role = "performance-reviewer";
 	if (!source || !canDuplicate(source) || !isRecord(record(doc.types).ReviewResult) ||
-		!graph.inputs.pr || roleNames(doc, catalogue).has(role) || scope.nodes.some(n => n.value.agent === role)) return;
-	const settings = roleSettings(String(source.value.agent), doc, draft, catalogue);
+		!graph.inputs.pr || agentNames(doc).has(role) || scope.nodes.some(n => n.value.agent === role)) return;
+	const settings = agentSettings(String(source.value.agent), doc, catalogue);
 	if (!settings || !settings.harness || !settings.model || !settings.effort) return;
 	const { harness, model, effort } = settings;
 	const declaration = {
 		harness, model, effort, instructions: "Inspect the assigned commits for performance regressions.",
 		inputs: { pr: graph.inputs.pr }, returns: source.value.returns,
 	};
-	return insert({ ...doc, roles: { ...record(doc.roles), [role]: declaration } }, scope, scope.rows.length, {
+	return insert({ ...doc, agents: { ...record(doc.agents), [role]: declaration } }, scope, scope.rows.length, {
 		id: allocator(graph)("performance"), agent: role, session: "fresh", with: { pr: "$in.pr" },
 		prompt: "Identify avoidable work and cite the affected lines.", returns: declaration.returns,
 	});
 }
 
 export function changeRoleResult(doc: Fields, name: string, returns: Value) {
-	const roles = record(doc.roles);
+	const roles = record(doc.agents);
 	function visit(step: Fields) {
 		const next = { ...step };
 		if (step.agent === name) next.returns = returns;
@@ -219,5 +235,5 @@ export function changeRoleResult(doc: Fields, name: string, returns: Value) {
 		}
 		return next;
 	}
-	return { ...visit(doc), roles: { ...roles, [name]: { ...record(roles[name]), returns } } };
+	return { ...visit(doc), agents: { ...roles, [name]: { ...record(roles[name]), returns } } };
 }

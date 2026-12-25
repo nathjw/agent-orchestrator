@@ -143,6 +143,10 @@ type AwakeState struct {
 	Document string
 }
 
+type BlockedWorkflowDelivery struct {
+	ID string
+}
+
 type BudgetCharge struct {
 	ID      int64
 	TaskID  sql.NullString
@@ -721,6 +725,11 @@ type ProjectWorkQueue struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+type RemovedWorkflowVersion struct {
+	ProjectID string
+	Ref       string
 }
 
 type Report struct {
@@ -1393,7 +1402,6 @@ type WorkflowCatalogue struct {
 	Revision  int64
 	Published bool
 	Source    string
-	Presets   string
 }
 
 type WorkflowChatOpening struct {

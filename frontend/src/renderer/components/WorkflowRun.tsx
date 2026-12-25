@@ -87,6 +87,7 @@ function Details({ card, view, agent, choose, hostId }: {
 		{node?.kind === "call" && <p>Calls {version(node.name)} at its pinned version.</p>}
 		{node?.kind === "repeat" && node.limit && <p>The body can run up to {node.limit} times. An earlier return ends the sequence.</p>}
 		{node?.kind === "parallel" && !group && <p>Waits for all {view.edges.filter(e => e.from === node.id && e.meaning === "split").length} branch results.</p>}
+		{step?.workflow && <p>{step.workflow} · {step.template ?? "Independent agent"}</p>}
 		{step?.agentSettings && <p>{plain(step.agentSettings)}</p>}
 		{step?.agentSession && <button className="wr-link" type="button" onClick={() => {
 			jumpToTurn(step.agentTurn);

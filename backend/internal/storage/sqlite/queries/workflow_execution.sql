@@ -350,11 +350,11 @@ WHERE NOT deleted AND (excluded.name='' OR NOT EXISTS (
 RETURNING *;
 
 -- name: CreateWorkflowDefinition :execrows
-INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
-VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING;
+INSERT INTO workflow_catalogue(project_id,ref,revision,published,source)
+VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING;
 
 -- name: SaveWorkflowDefinition :execrows
-UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?,presets=?
+UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?
 WHERE project_id=? AND ref=? AND revision=? AND NOT published;
 
 -- name: RetiredWorkflowFamilies :many

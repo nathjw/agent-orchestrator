@@ -25,7 +25,8 @@ ORDER BY created_at DESC, id DESC LIMIT ?;
 
 -- name: ListOutstandingCoordinationWork :many
 SELECT * FROM coordination_work_requests
-WHERE phase <> 'finished' OR wake_state IN ('pending', 'dispatching')
+WHERE (phase <> 'finished' OR wake_state IN ('pending', 'dispatching'))
+AND id NOT IN (SELECT id FROM blocked_workflow_deliveries)
 ORDER BY updated_at, created_at, id LIMIT ?;
 
 -- name: TouchCoordinationWork :exec
@@ -118,3 +119,6 @@ ORDER BY delivered_turn.depth DESC LIMIT 1;
 
 -- name: SetCoordinationMessageMetadata :exec
 UPDATE coordination_work_requests SET message_metadata_json = ? WHERE id = ?;
+
+-- name: WorkflowDeliveryBlocked :one
+SELECT EXISTS(SELECT 1 FROM blocked_workflow_deliveries WHERE id=?);

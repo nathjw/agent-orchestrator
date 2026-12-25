@@ -105,7 +105,9 @@ func TestWorkflowAgentLibraryFences(t *testing.T) {
 	require.Greater(t, saved.Family.Generation, d.Family.Generation)
 	_, err = s.SaveAgentWorkflowDraft(agent, "p", edit)
 	require.ErrorContains(t, err, "revision changed")
-	require.Equal(t, saved, projectWorkflow(t, s, "p", ref))
+	stored := []flow.Definition{projectWorkflow(t, s, "p", ref)}
+	flow.AttachTemplates(stored, nil)
+	require.Equal(t, saved, stored[0])
 	pub, err := s.EditWorkflow(ctx, "p", "publish", "", saved)
 	require.NoError(t, err)
 	_, err = s.ManageWorkflow(ctx, "p", libraryRequest(pub.Definition, "archive"))

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { fixtureDefinition, fixtureTemplates } from "../lib/workflow-fixtures.test-support";
 import { WorkflowEditor } from "./WorkflowEditor";
 
 const host = vi.hoisted(() => ({ POST: vi.fn() }));
@@ -27,7 +28,7 @@ async function openDraft(revision = 1) {
 				document={{ definition: definitions[0] }}
 				hostId="h"
 				projectId="p"
-				catalogue={{ definitions, management: true, contracts: [], examples: [], presets: [], replacement: "{}" }}
+				catalogue={{ definitions, management: true, contracts: [], examples: [], replacement: "{}" }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -159,7 +160,7 @@ it("switches typed call versions without losing a valid mapping, then previews t
 				document={{ definition: d }}
 				hostId="h"
 				projectId="p"
-				catalogue={{ definitions: [d, ...defs], contracts: [], examples: [], presets: [], replacement: "{}" }}
+				catalogue={{ definitions: [d, ...defs], contracts: [], examples: [], replacement: "{}" }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -186,10 +187,10 @@ it("copies Implementation and replaces only its review handler with the selected
 		inputs: { prompt: "Text" },
 		watch: [other, { event: "ao.reviewBatch", steps: [{ action: "ao.requestNativeReview" }] }],
 	};
-	const roster = ["general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer", "performance"];
+	const roster = ["general", "intent", "compliance", "security", "performance"];
 	const panel = {
 		id: "team.panel@2", outputs: { report: "PanelReport" },
-		roles: { performance: { inputs: { pr: "Comparison" } } },
+		agents: { ...JSON.parse(fixtureDefinition("testdata/panel").document!).agents, performance: { inputs: { pr: "PullRequest" } } },
 		steps: [{ parallel: roster.map((agent) => ({ agent })) }],
 	};
 	const definitions = [original, panel].map((doc) => ({
@@ -210,7 +211,7 @@ it("copies Implementation and replaces only its review handler with the selected
 				document={{ definition: definitions[0] }}
 				hostId="h"
 				projectId="p"
-				catalogue={{ definitions, calls: { [panel.id]: { reviewers: roster } }, contracts: [], examples: [], presets: [], replacement }}
+				catalogue={{ definitions, templates: fixtureTemplates, calls: { [panel.id]: { reviewers: roster } }, contracts: [], examples: [], replacement }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -239,18 +240,19 @@ it("copies Implementation and replaces only its review handler with the selected
 it("binds a differently named record to an ordinary reviewer input by shape", () => {
 	const doc = {
 		id: "team.check@1",
+		agents: { general: { template: "ao.general-reviewer@1" } },
 		types: { Comparison: { head: "Text", base: "Text", repository: "Text", url: "Text" } },
 		inputs: { pr: "Comparison" },
-		steps: [{ id: "general", agent: "general-reviewer", session: "fresh", with: { pr: "$in.pr" }, returns: "ReviewResult" }],
+		steps: [{ id: "general", agent: "general", session: "fresh", with: { pr: "$in.pr" }, returns: "ReviewResult" }],
 	};
 	const d = { ref: doc.id, revision: 1, published: false, source: JSON.stringify(doc), document: JSON.stringify(doc) };
 	render(
 		<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor document={{ definition: d }} hostId="h" projectId="p" catalogue={{
 				definitions: [d],
-				contracts: [{ name: "general-reviewer", kind: "agent", inputs: { pr: "PullRequest" }, result: "ReviewResult" }],
+				contracts: [], templates: fixtureTemplates,
 				records: { PullRequest: { url: "Text", repository: "Text", head: "Text", base: "Text" } },
-				examples: [], presets: [], replacement: "{}",
+				examples: [], replacement: "{}",
 			}} />
 		</QueryClientProvider>,
 	);
@@ -258,7 +260,7 @@ it("binds a differently named record to an ordinary reviewer input by shape", ()
 	expect(screen.getByLabelText("Bind pr").querySelector('option[value="$in.pr"]')).toBeTruthy();
 });
 
-it.each(["preset", "inline"])("saves the chosen model and its effort for the %s role", async (kind) => {
+it("saves the chosen model and its effort for an independent agent", async () => {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(["agent-models", "h", "codex"], {
 		models: [
@@ -266,23 +268,22 @@ it.each(["preset", "inline"])("saves the chosen model and its effort for the %s 
 			{ id: "replacement", label: "Replacement", efforts: ["high"], defaultEffort: "high" },
 		],
 	});
-	const preset = { harness: "codex", model: "previous", effort: "low", instructions: "Write" };
+	const settings = { harness: "codex", model: "previous", effort: "low", instructions: "Write" };
 	const ref = "team.models@1";
 	const source = JSON.stringify({
 		apiVersion: "ao/v1", id: ref, steps: [{ agent: "writer", session: "fresh" }],
-		roles: kind === "inline" ? { writer: { ...preset, inputs: {}, returns: "Artifact" } } : {},
+		agents: { writer: { ...settings, inputs: {}, returns: "Artifact" } },
 	});
 	const definitions = [{ ref, source, document: source, revision: 1, published: false }];
-	const presets = kind === "preset" ? [{ ...preset, role: "writer" }] : [];
 	const user = userEvent.setup();
 	render(
 		<QueryClientProvider client={client}>
 			<WorkflowEditor document={{ definition: definitions[0] }} hostId="h" projectId="p"
-				catalogue={{ definitions, contracts: [], examples: [], presets, replacement: "{}" }} />
+				catalogue={{ definitions, contracts: [], examples: [], replacement: "{}" }} />
 		</QueryClientProvider>,
 	);
-	await user.click(screen.getByText(kind === "preset" ? "Task agent presets" : "Custom fresh roles"));
-	if (kind === "preset") await user.click(screen.getByText("writer · previous"));
+	await user.click(screen.getByText("Workflow agents"));
+	await user.click(screen.getByText("writer · Artifact"));
 	await user.click(screen.getByRole("button", { name: "Model" }));
 	await user.click(await screen.findByText("Replacement"));
 	await user.click(action("Undo"));
@@ -295,29 +296,32 @@ it.each(["preset", "inline"])("saves the chosen model and its effort for the %s 
 	host.POST.mockRejectedValue(new Error("Conflict"));
 	await user.click(screen.getByRole("button", { name: "Save draft" }));
 	const saved = host.POST.mock.calls[0][1].body.definition;
-	const role = kind === "preset" ? saved.presets[0] : (load(saved.source) as typeof saved).roles.writer;
+	const role = (load(saved.source) as typeof saved).agents.writer;
 	expect(role).toMatchObject({ model: "replacement", effort: "high" });
 });
 
-it.each(["changed", "removed"])("shows saved published settings when a preset has %s", (state) => {
-	const preset = { role: "writer", harness: "codex", model: "review-model", effort: "high", instructions: "Write" };
-	const definition = {
-		ref: "team.writing@1", source: '{"steps":[{"agent":"writer"}]}', document: '{"steps":[{"agent":"writer"}]}', revision: 1, published: true, presets: [preset],
-	};
+it("shows a missing pinned template without selecting another version", () => {
+	const source = JSON.stringify({ agents: { writer: { template: "team.writer@1" } }, steps: [{ agent: "writer" }] });
+	const definition = { ref: "team.writing@1", source, document: source, revision: 1, published: true };
 	render(
 		<QueryClientProvider client={new QueryClient()}>
-			<WorkflowEditor document={{ definition }} hostId="h" projectId="p" catalogue={{
-				definitions: [definition], contracts: [], examples: [], replacement: "{}",
-				presets: state === "removed" ? [] : [{ ...preset, harness: "other", model: "default", effort: "low" }],
-			}} />
+			<WorkflowEditor
+				document={{ definition }}
+				hostId="h"
+				projectId="p"
+				catalogue={{
+					definitions: [definition],
+					contracts: [],
+					examples: [],
+					replacement: "{}",
+					templates: [{ ref: "team.writer@2", revision: 1, generation: 1, published: true, archived: false }],
+				}}
+			/>
 		</QueryClientProvider>,
 	);
-	fireEvent.click(screen.getByText("Task agent presets"));
-	fireEvent.click(screen.getByText("writer · review-model"));
-	expect(screen.getByText("Harness · codex")).toBeVisible();
-	expect(screen.getByText("Model · review-model")).toBeVisible();
-	expect(screen.getByText("Effort · high")).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Model" })).toBeNull();
+	fireEvent.click(screen.getByText("Workflow agents"));
+	fireEvent.click(screen.getByText("writer · team.writer@1"));
+	expect(screen.getByText(/Template unavailable/)).toHaveTextContent("team.writer@1");
 	expect(host.POST).not.toHaveBeenCalled();
 });
 

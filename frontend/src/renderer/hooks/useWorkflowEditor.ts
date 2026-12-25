@@ -233,7 +233,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		select: (selection: string) => store({ ...latest.current, selection }),
 		edit: (doc: Fields, target?: EditTarget) => {
 			const merge = (!target || target.inPlace) && mergeTyping();
-			change(editFields(latest.current, doc, merge, target?.selection, target?.presets));
+			change(editFields(latest.current, doc, merge, target?.selection));
 		},
 		update: (definition: Definition) => change(transact(latest.current, definition, mergeTyping())),
 		history: (redo: boolean) => { invalidate(); store(travel(latest.current, redo)); },

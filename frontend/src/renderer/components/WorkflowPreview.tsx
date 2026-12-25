@@ -95,8 +95,8 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 				<span key={n.path}>Removed · {n.title}</span>)}
 			{preview.changes?.map(k => <details key={k}>
 				<summary>{label(k)} · Compare fields</summary>
-				<pre className="whitespace-pre-wrap">Before{"\n"}{formatSource(k === "presets" ? original?.presets : defaults?.[k]) || "—"}
-					{"\n"}After{"\n"}{formatSource(k === "presets" ? draft.presets : doc?.[k]) || "—"}</pre>
+				<pre className="whitespace-pre-wrap">Before{"\n"}{formatSource(defaults?.[k]) || "—"}
+					{"\n"}After{"\n"}{formatSource(doc?.[k]) || "—"}</pre>
 			</details>)}
 		</section>
 		{!!calls.length && <section><strong>Pinned workflows</strong>{calls.map(ref => <span key={ref}>{ref}{catalogue.archived?.some(d => d.ref === ref) && " · Archived"}</span>)}</section>}
@@ -112,10 +112,10 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 		<section>
 			<strong>Host readiness</strong>
 			<p>{preview.issues?.length ? "Resolve host issues before publishing." : preview.readers?.length ? "Agent settings resolved on this host." : "No fresh agents to resolve."}</p>
-			{preview.readers?.map(r => <details key={r.role}>
-				<summary>{r.role} · {r.harness} · {modelIdLabel(r.model)} · {r.effort}</summary>
+			{preview.readers?.map(r => <details key={JSON.stringify([r.workflow,r.role])}>
+				<summary>{r.workflow} · {r.role} · {r.template ?? "Independent"} · {r.harness} · {modelIdLabel(r.model)} · {r.effort}</summary>
 				<p className="whitespace-pre-wrap">{r.instructions}</p>
-				{preview.readerContracts?.filter(c => c.role === r.role).map(c => <div key={c.role}>
+				{preview.readerContracts?.filter(c => c.workflow === r.workflow && c.role === r.role).map(c => <div key={c.role}>
 					<p>{Object.entries(c.inputs ?? {}).map(([k, t]) => k + " · " + t).join(", ")} → {c.returns}</p>
 					<p className="font-mono text-xs">{c.output}</p>
 				</div>)}

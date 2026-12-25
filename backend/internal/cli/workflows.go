@@ -19,7 +19,7 @@ import (
 )
 
 func newWorkflowsCommand(c *commandContext) *cobra.Command {
-	var project, ref, base, file, presets, output string
+	var project, ref, base, file, output string
 	var revision int64
 	var example bool
 	cmd := &cobra.Command{
@@ -28,13 +28,13 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 		Long: `Prepare a host draft for a person to publish in Workflows → Drafts.
 Project leads and orchestrators can list, get, copy, draft, validate and preview.
 Use template --ref ID@VERSION for a published agent contract.
-Use get --ref ID@VERSION (--example for templates) to read source and revision.
+Use get --ref ID@VERSION (--example for example workflows) to read source and revision.
 Omit --file for structural checks of a saved ref on a scoped agent connection.
-Scoped agents can omit --presets to retain draft overrides.
-Operators must supply --presets on draft and publish to retain overrides.
+Declare fresh agents in YAML using agents with exact template versions or inline definitions.
 run SESSION reads an existing run. Publication, decisions, rechecks and launch
 consent require an operator. See ao guide workflows.`,
 		Example: `  ao workflows list --project demo
+  ao workflows template --project demo --ref ao.security-reviewer@1
   ao workflows copy --project demo --base ao.implementation@1 --ref team.build@1
   ao workflows get --project demo --ref team.build@1
   ao workflows draft --project demo --ref team.build@1 --revision 1 --file edited.yaml
@@ -100,7 +100,7 @@ consent require an operator. See ao guide workflows.`,
 				return e
 			}
 			path := "sessions/" + url.PathEscape(id) + "/workflow/run"
-			if op == "run" && (file != "" || ref != "" || base != "" || revision != 0 || presets != "") {
+			if op == "run" && (file != "" || ref != "" || base != "" || revision != 0) {
 				return usageError{errors.New("run reads a session and takes no control input")}
 			}
 			if op == "run" {
@@ -152,13 +152,13 @@ consent require an operator. See ao guide workflows.`,
 			case "copy", "draft", "validate", "preview", "publish":
 				d := flow.AgentDocument{Ref: ref, Revision: revision}
 				saved := scoped && (op == "validate" || op == "preview") && file == ""
-				if saved && (ref == "" || presets != "") {
+				if saved && (ref == "") {
 					return usageError{errors.New("use --ref for saved contents or --file for an in-memory check")}
 				}
 				if scoped && op == "draft" && revision != 0 && ref == "" {
 					return usageError{errors.New("use --ref with --revision to identify the draft to edit")}
 				}
-				if op == "copy" && (file != "" || presets != "" || revision != 0) {
+				if op == "copy" && (file != "" || revision != 0) {
 					return usageError{errors.New("copy creates a fresh draft from --base")}
 				}
 				if op != "copy" && !saved {
@@ -181,14 +181,7 @@ consent require an operator. See ao guide workflows.`,
 				} else if op == "copy" && (base == "" || ref == "") {
 					return usageError{fmt.Errorf("provide --base and --ref")}
 				}
-				if presets != "" {
-					b, e := os.ReadFile(presets)
-					values, decodeErr := flow.DecodeAgentPresets(b)
-					if e != nil || decodeErr != nil {
-						return usageError{fmt.Errorf("provide a JSON array of presets")}
-					}
-					d.Presets = &values
-				}
+
 				err = c.postJSON(cmd.Context(), path, flow.AgentEdit{Operation: op, Definition: d, Base: base}, &result)
 			default:
 				return usageError{fmt.Errorf("unknown workflow operation %q", op)}
@@ -210,7 +203,6 @@ consent require an operator. See ao guide workflows.`,
 	f.StringVar(&output, "output", "", "New local file for save (never overwritten)")
 	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
 	f.StringVar(&file, "file", "", "Workflow YAML or decision/recheck JSON, - for standard input")
-	f.StringVar(&presets, "presets", "", "File containing a JSON array of role presets. Use [] to clear overrides")
 	f.Int64Var(&revision, "revision", 0, "Expected storage revision from get, omit for create only (distinct from @version)")
 	return cmd
 }

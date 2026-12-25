@@ -20,6 +20,11 @@ types:
     reports: "ReviewResult[]"
 validate:
   ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
+agents:
+  general: {template: ao.general-reviewer@1}
+  intent: {template: ao.context-reviewer@1}
+  compliance: {template: ao.spec-reviewer@1}
+  security: {template: ao.security-reviewer@1}
 inputs:
   pr: PullRequest
   prompt: Text
@@ -30,25 +35,25 @@ steps:
   - id: reviews
     parallel:
       - id: general
-        agent: general-reviewer
+        agent: general
         session: fresh
         prompt: "Review only the assigned PR diff for bugs and regressions. Cite the changed lines. Leave the checkout unchanged."
         with: {pr: $in.pr}
         returns: ReviewResult
       - id: intent
-        agent: context-reviewer
+        agent: intent
         session: fresh
         prompt: "Compare the change with the user's request and supporting files. Leave the checkout unchanged."
         with: {pr: $in.pr, brief: $in.prompt, files: $in.files}
         returns: ReviewResult
       - id: compliance
-        agent: spec-reviewer
+        agent: compliance
         session: fresh
         prompt: "Check each acceptance criterion. Cite concrete gaps in the change. Leave the checkout unchanged."
         with: {pr: $in.pr, spec: $in.spec}
         returns: ReviewResult
       - id: security
-        agent: security-reviewer
+        agent: security
         session: fresh
         prompt: "Inspect the assigned change and related source at the assigned commits. Check permissions, input handling and trust boundaries. Leave the checkout unchanged."
         with: {pr: $in.pr}

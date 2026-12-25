@@ -42,7 +42,7 @@ it("ranks actual ports, recursion, expanded work and panel contracts independent
 	const doc = { id: "team.parent@1", steps: [{ end: {} }] };
 	const catalogue: Catalogue = {
 		definitions: [9, 10, 12, 14, 15, 16].map(v => v === 12 ? { ...version(v), source: '{"inputs":{"plan":"Artifact"}}' } : version(v)),
-		contracts: [], examples: [], presets: [], replacement: "", maxExpanded: 128, maxDepth: 8,
+		contracts: [], examples: [], replacement: "", maxExpanded: 128, maxDepth: 8,
 		calls: Object.fromEntries([9, 10, 12, 14, 15, 16].map(v => [version(v).ref, {
 			reviewers: ["general"], expanded: v === 15 ? 128 : 1, depth: v === 16 ? 8 : 1,
 			dependencies: v === 14 ? [doc.id] : [], panelIssue: v === 10 || v === 12 ? "Extra bindings" : undefined,
@@ -74,7 +74,7 @@ it.each([false, true])("ranks an added required input using the pin's suggested 
 	if (exact) inputs.title = "Text";
 	const doc = { id: "team.parent@1", inputs, steps: [step] };
 	const latest = { ...version(12), source: JSON.stringify({ inputs: { title: "Text" } }) };
-	const catalogue: Catalogue = { definitions: [version(9), latest], contracts: [], examples: [], presets: [], replacement: "" };
+	const catalogue: Catalogue = { definitions: [version(9), latest], contracts: [], examples: [], replacement: "" };
 	const graph = workflowGraph(doc)!;
 	const sources = availableSources(graph.main.nodes[0], doc, catalogue);
 	const choices = callChoices(catalogue, doc, graph.main, step, sources, graph);
@@ -90,7 +90,7 @@ it.each([true, false])("resolves same-named records independently for each candi
 		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
 			inputs: { payload: "Payload" }, types: { Payload: { count: n === 9 ? "Int" : "Text" } },
 		}) })),
-		contracts: [], examples: [], presets: [], replacement: "",
+		contracts: [], examples: [], replacement: "",
 	};
 	const graph = workflowGraph(doc)!;
 	const sources = availableSources(graph.main.nodes[0], doc, catalogue);
@@ -115,7 +115,7 @@ it.each([
 		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
 			inputs: { count: n === 9 ? "Int" : type }, outputs: { [n === 9 ? "spec" : output]: "Artifact" },
 		}) })),
-		contracts: [], examples: [], presets: [], replacement: "",
+		contracts: [], examples: [], replacement: "",
 	};
 	const graph = workflowGraph(doc)!;
 	const choices = callChoices(catalogue, doc, graph.main, step, new Map(), graph);
@@ -134,7 +134,7 @@ it("only checks outputs used in the replaced call's own scope", () => {
 		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
 			inputs: {}, outputs: n === 9 ? { spec: "Artifact", result: "Artifact" } : { result: "Artifact" },
 		}) })),
-		contracts: [], examples: [], presets: [], replacement: "",
+		contracts: [], examples: [], replacement: "",
 	};
 	const graph = workflowGraph(doc)!;
 	const [yes, no] = graph.main.nodes[0].children;
@@ -149,7 +149,7 @@ it("checks Design first outputs even when concat produces an inconclusive input 
 	const renamed = spec.document!.replace(spec.ref, ref).replaceAll('"spec":', '"result":');
 	const catalogue: Catalogue = {
 		definitions: [spec, { ...spec, ref, document: renamed, source: renamed }],
-		contracts: [], examples: [], presets: [], replacement: "",
+		contracts: [], examples: [], replacement: "",
 	};
 	const graph = workflowGraph(doc)!;
 	const design = graph.main.nodes.find(n => n.value.id === "design")!;
@@ -171,7 +171,7 @@ it("checks complete parallel join results even when only one output is projected
 		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
 			inputs: {}, outputs: n === 9 ? { spec: "Artifact" } : { spec: "Artifact", extra: "Text" },
 		}) })),
-		contracts: [], examples: [], presets: [], replacement: "",
+		contracts: [], examples: [], replacement: "",
 	};
 	const graph = workflowGraph(doc)!;
 	const scope = graph.main.nodes[0].children[0];

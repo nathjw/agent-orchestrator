@@ -1,0 +1,27 @@
+apiVersion: ao/v1
+id: ao.security-reviewer@1
+name: Security reviewer
+description: Check permissions, trust boundaries and input handling.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Trace inputs across trust boundaries and verify permission checks. Describe affected paths, consequences and specific remedies.
+  Leave the shared checkout unchanged.
+types:
+  PullRequest: {url: Text, repository: Text, head: Text, base: Text}
+  Finding:
+    file: Text
+    line: "Int?"
+    severity: {enum: [low, medium, high, critical]}
+    description: Text
+    recommendation: Text
+  ReviewResult:
+    approved: Bool
+    summary: Text
+    requiredChanges: "Finding[]"
+    suggestions: "Finding[]"
+validate:
+  ReviewResult: {eq: [$value.approved, {empty: $value.requiredChanges}]}
+inputs: {pr: PullRequest}
+returns: ReviewResult

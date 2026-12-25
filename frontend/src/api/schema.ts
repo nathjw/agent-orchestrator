@@ -7215,7 +7215,6 @@ export interface components {
             management?: boolean;
             maxDepth?: number;
             maxExpanded?: number;
-            presets: components["schemas"]["WorkflowPreset"][];
             records?: {
                 [key: string]: {
                     [key: string]: string;
@@ -7223,6 +7222,7 @@ export interface components {
             };
             replacement: string;
             retired?: string[];
+            templates?: components["schemas"]["WorkflowTemplate"][];
         };
         ControllersWorkflowEdit: {
             base?: string;
@@ -11111,7 +11111,6 @@ export interface components {
             document?: string;
             family?: components["schemas"]["WorkflowFamily"];
             initialDetails?: components["schemas"]["WorkflowDetails"];
-            presets?: components["schemas"]["WorkflowPreset"][];
             published: boolean;
             ref: string;
             /** Format: int64 */
@@ -11247,13 +11246,6 @@ export interface components {
             from?: number;
             required?: components["schemas"]["WorkflowPanelAgent"];
             role?: string;
-        };
-        WorkflowPreset: {
-            effort: string;
-            harness: string;
-            instructions: string;
-            model: string;
-            role: string;
         };
         WorkflowPreview: {
             actions?: string[];

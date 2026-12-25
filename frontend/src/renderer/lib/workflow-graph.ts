@@ -1,5 +1,5 @@
 import type { Catalogue } from "./workflow-definitions";
-import { isRecord, type Fields, type Value } from "./workflow-session";
+import { projection, isRecord, type Fields, type Value } from "./workflow-session";
 
 // Paths are opaque selection keys shared with the source editor. Navigation,
 // scope and ordering come from walking the projection, never from decoding a key.
@@ -97,9 +97,14 @@ function check(source: string, doc: Fields, available: Fields[], event?: string)
 // Allow a handler per step on top of the engine's 128-step work limit.
 export const visualNodeLimit = 256;
 
-export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = []) {
-	const ports = new Map<string, Fields>(contracts.map(c => [c.name, c.inputs ?? {}]));
-	for (const [key, role] of Object.entries(record(doc.roles))) ports.set(key, record(record(role).inputs));
+export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [], templates?: Catalogue["templates"]) {
+	const ports = new Map<string, Fields>(contracts.filter(c => c.kind !== "agent" || c.name === "task.lead")
+		.map(c => [c.name, c.inputs ?? {}]));
+	for (const [key, raw] of Object.entries(record(doc.agents))) {
+		const agent = record(raw);
+		const linked = templates?.find(t => t.published && t.ref === agent.template);
+		ports.set(key, record(linked ? projection(linked.source)?.inputs : agent.inputs));
+	}
 	let remaining = visualNodeLimit;
 	const nodes = new Map<string, FlowNode>();
 	const scopes = new Map<string, Scope>();
@@ -126,7 +131,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 			const problems = sources.filter(source => !check(source, doc, available, scope.event)).map(s => "Unavailable binding " + s);
 			if (lane === "watch" && !value.event) problems.push("Choose a trigger for this handler.");
 			if (lane === "parallel" && value.returns === "ReviewResult" && scope.nodes.some(other => other.value.agent === value.agent))
-				problems.push("Choose a distinct reviewer role before using this panel for automatic review");
+				problems.push("Choose a distinct agent before using this panel for automatic review");
 			const expected = ports.get(String(value.agent ?? value.action)) ?? {};
 			const supplied = record(value.with);
 			const bindings = Object.entries(supplied).map(([name, source]) => ({ name, source, type: expected[name] }));

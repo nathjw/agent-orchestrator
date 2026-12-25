@@ -11,7 +11,7 @@ import (
 
 func TestWorkflowTemplateContracts(t *testing.T) {
 	const ref = "team.architect@2"
-	source := strings.Replace(fixture(t, "architecture"), "roles:", "agents:", 1)
+	source := fixture(t, "architecture")
 	source = strings.Replace(source, "types:", `types:
   Unrelated: {ignored: Text}`, 1)
 	source = strings.Replace(source, "validate:", "validate:\n  Risk: {eq: [$value.detail, urgent]}", 1)
@@ -181,7 +181,7 @@ func TestWorkflowReviewReaderOutsidePanel(t *testing.T) {
 	require.NoError(t, err)
 	agents := Record{}
 	for _, name := range readers {
-		r := SimulationRegistry().Roles[name]
+		r := compileFixture(t, panel, src).Role(AgentKey(panel, name))
 		agents[name] = Record{"inputs": r.Inputs, "returns": "ReviewResult", "instructions": name, "harness": "codex", "model": "panel", "effort": "high"}
 	}
 	d.Fields["agents"] = agents
@@ -213,7 +213,7 @@ func panelInputsForTask() Record {
 func TestWorkflowUnusedDeclarationsRoundTrip(t *testing.T) {
 	for _, tc := range []struct{ fixture, field, owner string }{
 		{"guide-2", "agents", "team.check-change@1"},
-		{"architecture", "roles", ""},
+		{"architecture", "agents", architect},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			doc, err := Import(fixture(t, tc.fixture))
@@ -230,4 +230,60 @@ func TestWorkflowUnusedDeclarationsRoundTrip(t *testing.T) {
 			require.Equal(t, p.Snapshot(), restored.Snapshot())
 		})
 	}
+}
+
+func TestWorkflowIncludedAgents(t *testing.T) {
+	templates := TemplateCatalogue{}
+	for _, v := range IncludedTemplates() {
+		require.True(t, v.Included && v.Published)
+		require.NotEmpty(t, v.Name)
+		require.NotEmpty(t, v.Description)
+		require.NotContains(t, templates, v.Ref)
+		templates[v.Ref] = v
+	}
+	require.Len(t, templates, 10)
+	used := map[string]bool{}
+	src := catalogue(t)
+	for _, ref := range []string{design, spec, panel, research} {
+		linked := compileFixture(t, ref, src)
+		doc, err := Import(src[ref])
+		require.NoError(t, err)
+		agents := doc.Fields["agents"].(Record)
+		for name := range agents {
+			r := linked.Role(AgentKey(ref, name))
+			require.Contains(t, templates, r.Template)
+			used[r.Template] = true
+			copy, err := Independent(src[ref], name, "", templates)
+			require.NoError(t, err)
+			require.Empty(t, copy.Conflict)
+			require.Empty(t, copy.Add)
+			if r.IsReview() {
+				require.Contains(t, copy.Types, "Finding")
+				require.Contains(t, copy.Validate, "ReviewResult")
+			}
+			if r.Result == "Evidence" || r.Inputs["evidence"] == "Evidence" {
+				require.Contains(t, copy.Types, "Claim")
+			}
+			agents[name] = copy.Definition
+		}
+		all := catalogue(t)
+		all[ref] = doc.Canonical()
+		inline := compileFixture(t, ref, all)
+		for name := range agents {
+			key := AgentKey(ref, name)
+			require.Equal(t, linked.Role(key).OutputContract(), inline.Role(key).OutputContract())
+		}
+	}
+	require.Len(t, used, 10)
+	for _, bad := range []string{
+		strings.Replace(src[panel], "agents:", "roles:", 1),
+		strings.Replace(src[panel], "agent: security", "agent: security-reviewer", 1),
+		strings.Replace(src[panel], "ao.security-reviewer@1", "ao.security-reviewer@1, model: other", 1),
+	} {
+		_, err := Compile(panel, map[string]string{panel: bad}, SimulationRegistry())
+		require.Error(t, err)
+	}
+	src[custom] = strings.Replace(src[custom], "roster: [general, intent, compliance, security]", "", 1)
+	_, err := Compile(custom, src, SimulationRegistry())
+	require.ErrorContains(t, err, "roster")
 }

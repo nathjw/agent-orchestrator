@@ -32,7 +32,7 @@ function Binding({ name, type, value, doc, sources, change, readOnly }: Port) {
 	const missing = value === undefined;
 	const actualLiteral = typeof value === "boolean" ? "Bool" : typeof value === "number" ? "Int" : "Text";
 	let error = "";
-	if (!type) error = "Undeclared input. Remove it or update the role.";
+	if (!type) error = "Undeclared input. Remove it or update the agent.";
 	else if (missing && !optional) error = "Required input · Choose a source.";
 	else if (ref && !source) error = "Source unavailable. Check its name and scope.";
 	else if (source && !matching.includes(source)) error = source.type + " may not fit " + expected + ". Check with Validate.";

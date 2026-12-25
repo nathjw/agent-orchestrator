@@ -6,6 +6,7 @@ steps:
     with: {target: $event}
   - id: panel
     call: team.review-panel@1
+    roster: [general, intent, compliance, security]
     with:
       pr: $pr
       prompt: $in.prompt

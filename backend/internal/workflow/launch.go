@@ -9,8 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// ResolveImplementation uses the ordinary compiler and an authorised role,
-// without granting the caller any of the simulation registry's extra roles.
+// ResolveImplementation binds only the host-authorised lead.
 func ResolveImplementation(ref, harness, model, effort, permissions string, queued, merge bool) (domain.WorkflowLaunch, error) {
 	return (Selection{Ref: ref, Task: domain.TaskImplementation, Harness: harness, Model: model,
 		Effort: effort, Permissions: permissions, Queued: queued, Merge: merge}).Resolve(Builtins())

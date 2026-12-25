@@ -33,7 +33,7 @@ func TestSequentialWorkflowWriters(t *testing.T) {
 			advance()
 			var assignments []domain.CoordinationWork
 			const fixed = "package fixture\nfunc Double(x int) int { return 2*x }\n"
-			for i, name := range []string{"implementer", "test-author"} {
+			for i, name := range []string{"security-reviewer", "test-author"} {
 				require.Empty(t, lead.inputs)
 				work, data := writerAssignment(h, name, dir)
 				id := work.TargetSessionID
@@ -98,7 +98,7 @@ func TestSequentialWorkflowWriters(t *testing.T) {
 				require.Empty(t, h.view().Commands)
 				require.NoFileExists(t, filepath.Join(dir, "double_test.go"))
 				if scenario == "missing" {
-					require.Contains(t, view.Blockers[0], "without a valid workflow result")
+					require.Contains(t, view.Blockers[0], "Inspect the shared checkout")
 				}
 			}
 			for i, assigned := range assignments {
@@ -150,7 +150,7 @@ func writerFixture(t *testing.T, brief string, assign bool) (*harness, domain.Se
 	const ref = "team.writers@1"
 	src, err := os.ReadFile("../../workflow/testdata/writers.yaml")
 	must(t, err)
-	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: string(src)})
+	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: strings.ReplaceAll(string(src), "implementer", "security-reviewer")})
 	must(t, err)
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})
 	must(t, err)
@@ -198,7 +198,7 @@ func writerAssignment(h *harness, name, dir string) (domain.CoordinationWork, as
 	var data assignment
 	must(t, json.Unmarshal([]byte(raw), &data))
 	require.Equal(t, writerBrief, data.Inputs["brief"])
-	if name == "implementer" {
+	if name == "security-reviewer" {
 		require.Contains(t, system, "Implement only the requested change in double.go")
 	} else {
 		require.Contains(t, system, "Add regression coverage only in double_test.go")

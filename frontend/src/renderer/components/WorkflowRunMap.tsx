@@ -24,7 +24,7 @@ export function Badge({ tone, text }: Status) {
 export function Symbol({ card }: { card: Card }) {
 	const role = card.node?.name ?? card.step?.name;
 	const Icon = card.id.startsWith("join:") ? GitMerge : workflowIcon(card.kind, role);
-	return <span className="wr-symbol" data-kind={card.kind} data-security={role === "security-reviewer"}><Icon /></span>;
+	return <span className="wr-symbol" data-kind={card.kind}><Icon /></span>;
 }
 
 type Props = {
