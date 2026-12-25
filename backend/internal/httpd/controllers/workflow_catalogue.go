@@ -20,9 +20,10 @@ type WorkflowRunQuery struct {
 }
 
 type WorkflowEdit struct {
+	Launch     *flow.LaunchCheck       `json:"launch,omitempty"`
 	MoveFrom   *flow.DraftOrigin       `json:"moveFrom,omitempty"`
 	Review     *flow.ReviewerSelection `json:"review,omitempty"`
-	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse"`
+	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse,replaceReview"`
 	Base       string                  `json:"base,omitempty"`
 	Definition flow.Definition         `json:"definition"`
 }
@@ -134,6 +135,12 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid definition request", nil)
 			return
 		}
+		if in.Launch != nil && in.Operation == "preview" {
+			if in.Review == nil {
+				in.Review = &flow.ReviewerSelection{}
+			}
+			in.Review.Launch = in.Launch
+		}
 		v, err := c.Workflows.Store.EditWorkflowDocument(ctx, project, in.Operation, in.Base, in.Definition, in.Review, in.MoveFrom)
 		c.workflowControl(w, r, v, err)
 		return
@@ -147,6 +154,9 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		if d.Published {
 			if def, contract, e := flow.CatalogueEntry(d, docs); e == nil {
 				docs[i], calls[d.Ref] = def, contract
+			} else {
+				docs[i].InspectionIssue = e.Error()
+				docs[i].TaskType = ""
 			}
 		}
 	}

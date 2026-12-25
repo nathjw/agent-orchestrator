@@ -37,3 +37,31 @@ func TestDraftHintRequiresTheActualContinuation(t *testing.T) {
 	docs[spec] = strings.Replace(docs[spec], "changes: $state.notes", "changes: $in.prompt", 1)
 	require.Nil(t, compileFixture(t, design, docs).DraftDecision(loc, true))
 }
+
+func TestWorkflowFileGuardFollowsOnlyEntryEvidence(t *testing.T) {
+	src := catalogue(t)
+	const root = "team.question@3"
+	src[root] = `apiVersion: ao/v1
+id: team.question@3
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {briefing: Artifact}
+steps:
+  - id: read
+    call: team.research@1
+    with: {prompt: $in.prompt, source: $in.files}
+  - end: {briefing: $read.briefing}`
+	src[research] = strings.NewReplacer("files:", "source:", "$in.files", "$in.source").Replace(src[research])
+	p := compileFixture(t, root, src)
+	require.True(t, p.RequiresSourceFiles())
+	require.ErrorIs(t, p.CheckAssignment(false), ErrSourceFiles)
+	require.NoError(t, p.CheckAssignment(true))
+	x := start(t, p, Record{"prompt": "question", "files": []any{}}, true)
+	x.expect(x.send())
+	require.Equal(t, "insufficient", x.s.Outcome)
+	require.Equal(t, "empty_files", p.ExplainExit(x.s).Kind)
+	src[research] = strings.Replace(src[research], "  - if: {empty: $in.source}\n    then:\n      - end: insufficient\n", "", 1)
+	other := compileFixture(t, root, src)
+	require.False(t, other.RequiresSourceFiles())
+	y := start(t, other, Record{"prompt": "question", "files": []any{}}, true)
+	y.expect(y.send(), "evidence-reader", "critical-reader")
+}

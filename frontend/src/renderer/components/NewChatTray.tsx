@@ -10,8 +10,9 @@ import { TaskGroupPicker, useTaskGroups } from "./TaskGroups";
 import { TaskWorkflowFields } from "./TaskWorkflowFields";
 import { Button } from "./ui/button";
 
-export function NewChatTray({ children, task, frozen, replay }: {
+export function NewChatTray({ children, task, frozen, replay, files }: {
 	children: ReactNode;
+	files?: React.ComponentProps<typeof TaskWorkflowFields>["files"];
 	task: TaskLaunch;
 	frozen: boolean;
 	replay?: LaunchReplay;
@@ -47,7 +48,7 @@ export function NewChatTray({ children, task, frozen, replay }: {
 				{children}
 				{task.workflowControl ? (
 					<fieldset disabled={frozen} className="min-w-0 max-w-full space-y-3 has-[section]:w-full has-[section]:max-h-[45vh] has-[section]:overflow-y-auto">
-						<TaskWorkflowFields {...task.workflowControl} disabled={frozen} compact />
+						<TaskWorkflowFields {...task.workflowControl} disabled={frozen} files={files} compact />
 						{task.reviewerControl}
 					</fieldset>
 				) : null}

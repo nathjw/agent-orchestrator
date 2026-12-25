@@ -170,7 +170,11 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 		if err != nil {
 			return domain.CoordinationWork{}, err
 		}
-		if _, err = workflow.PinnedImplementation(raw, i.Settings.WorkflowSnapshot, i.Settings.WorkflowRef, true, i.Settings.AutoMerge); err != nil {
+		plan, err := workflow.PinnedImplementation(raw, i.Settings.WorkflowSnapshot, i.Settings.WorkflowRef, true, i.Settings.AutoMerge)
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
+		if err = plan.CheckAssignment(workflow.HasQueueFiles(i.Attachments)); err != nil {
 			return domain.CoordinationWork{}, err
 		}
 	}

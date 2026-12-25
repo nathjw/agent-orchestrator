@@ -40,6 +40,16 @@ function open(definition: Definition, overrides: Partial<Catalogue> = {}) {
 			{ kind: "action", name: "ao.sendFeedback", event: "ao.feedbackReady", result: "Receipt", inputs: { batch: "FeedbackBatch" } },
 		], ...overrides,
 	};
+	host.POST.mockImplementation(async (_, { body }) => {
+		if (body.operation !== "replaceReview") throw new Error("Unexpected operation");
+		const original = JSON.parse(body.definition.source);
+		const change = JSON.parse(catalogue.replacement);
+		const reviewers = catalogue.calls![body.base].reviewers;
+		change.steps[1] = { ...change.steps[1], call: body.base, roster: reviewers };
+		original.inputs.plan = "Artifact";
+		original.watch[0] = change;
+		return { data: { definition: { ...body.definition, document: JSON.stringify(original) }, panelWorkflow: body.base, panelRoles: reviewers } };
+	});
 	render(<QueryClientProvider client={new QueryClient()}>
 		<WorkflowEditor hostId="fixture" projectId="demo" catalogue={catalogue} document={{ definition }} />
 	</QueryClientProvider>);
@@ -269,9 +279,9 @@ it("locks outcomes used in reversed comparisons and nested transform expressions
 	expect(button("Remove choice revise")).toBeDisabled();
 });
 
-it("allows a PR-only panel on a manually wired review target but excludes it from the shortcut", async () => {
+it("allows manual wiring when a panel requires another input", async () => {
 	const doc = JSON.parse(panel.document!);
-	doc.inputs = { pr: "PullRequest" };
+	doc.inputs = { pr: "PullRequest", extra: "Text" };
 	doc.steps[0].parallel = doc.steps[0].parallel.filter((s: { id: string }) => ["general", "security"].includes(s.id));
 	const slim = { ...panel, ref: "team.slim@1", document: JSON.stringify({ ...doc, id: "team.slim@1" }) };
 	const roles = [roster[0], roster[3]];
@@ -296,7 +306,7 @@ it("allows a PR-only panel on a manually wired review target but excludes it fro
 	expect(inspector().queryByText("Extra template bindings")).toBeNull();
 	expect(field("Bind pr")).toHaveValue("$pr");
 	await user.click(button("YAML"));
-	expect(source()).toHaveProperty("watch.0.steps.1", { id: "panel", call: slim.ref, roster: roles, with: { pr: "$pr" } });
+	expect(source()).toHaveProperty("watch.0.steps.1", { id: "panel", call: slim.ref, roster: roles, with: { pr: "$pr", extra: "$in.prompt" } });
 });
 
 it.each([

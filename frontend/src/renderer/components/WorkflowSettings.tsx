@@ -11,6 +11,7 @@ import { WorkflowAgents } from "./WorkflowAgents";
 export type InspectorProps = {
 	graph: Graph;
 	hostId: string;
+ projectId?: string;
 	catalogue: Catalogue;
 	doc: Fields;
 	draft: Definition;

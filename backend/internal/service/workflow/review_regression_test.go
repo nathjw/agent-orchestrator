@@ -106,11 +106,12 @@ func TestWorkflowQueueDocument(t *testing.T) {
 	for _, outcome := range []string{"approve", "rejected", "exhausted", "insufficient"} {
 		t.Run(outcome, func(t *testing.T) {
 			testReaders(t, func(_ string, _ assignment) string { return `{"content":"draft"}` })
-			ref := "team.specification@1"
+			var l liveQueue
 			if outcome == "insufficient" {
-				ref = "team.research@1"
+				l = launchQueueWithSource(t)
+			} else {
+				l = launchQueueDefinition(t, false, beforeTick, "team.specification@1", domain.TaskPlanning)
 			}
-			l := launchQueueDefinition(t, false, beforeTick, ref, domain.TaskPlanning)
 			h := l.h
 			l.host.Versions = artifactversions.New(h.Store, h.dir, nil)
 			advanceLive(h, l.host)

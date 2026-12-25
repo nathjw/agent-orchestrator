@@ -355,6 +355,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     <div className="min-w-0 space-y-5">
      <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
      <TaskWorkflowFields hostId={hostId} projectId={projectId} draft={isDraft} readOnly={readOnly} queueAutoMerge={Boolean(settings.autoMerge)}
+      formId={requestId} files={{ids:files.attachments.filter(file=>file.bytes>0&&(file.stagedPath||file.data)).map(file=>file.id),pending:files.preparing,attach:()=>picker.current?.click()}}
       onValidityChange={validatePanel} lead={JSON.stringify(settings.lead)} undo={panelUndo}
       review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}}
       value={{taskType:settings.taskType,workflowRef:settings.workflowRef,workflowPublisher:settings.workflowPublisher,

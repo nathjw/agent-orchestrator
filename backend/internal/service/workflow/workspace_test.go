@@ -621,7 +621,12 @@ func setupDesignPanel(t *testing.T, five, linked bool) (*harness, domain.Project
 				d.Source = linkedPanel(h, d)
 			}
 			publish(d)
-			publish(flow.Definition{Ref: custom, Source: sources[custom]})
+			parent := flow.Definition{Ref: custom, Source: strings.Replace(flow.Implementation, implementation, custom, 1)}
+			proposed, err := h.Store.EditWorkflow(h.ctx, "project", "replaceReview", d.Ref, parent)
+			must(t, err)
+			require.Empty(t, proposed.Definition.TaskType)
+			require.Empty(t, proposed.Issues)
+			publish(proposed.Definition)
 		case design:
 			d.Ref = caller
 			d.Source = strings.NewReplacer(design, caller, implementation, custom).Replace(d.Source)

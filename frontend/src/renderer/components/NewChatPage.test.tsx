@@ -775,11 +775,11 @@ describe("NewChatPage", () => {
 		renderPage();
 		const files = [{ mimeType: "text/plain", data: btoa("hello"), name: "notes.txt" }];
 		const removedFile = { mimeType: "image/png", data: "iVBORw==", name: "removed.png" };
-		act(() => h.workspace?.onHeldAttachmentsChange?.([...files, removedFile], true));
+		act(() => h.workspace?.onHeldAttachmentsChange?.([...files, removedFile], true, ["first","removed"]));
 		const button = screen.getByRole("button", { name: "Create as Terminal UI" });
 		expect(button).toBeDisabled();
 
-		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false));
+		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false, ["first"]));
 		await act(async () => fireEvent.click(button));
 		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files);
 	});

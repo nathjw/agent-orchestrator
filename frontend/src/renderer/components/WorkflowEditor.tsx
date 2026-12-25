@@ -276,7 +276,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						reset={!readOnly && !writing && lastParsed && lastParsed.source !== draft.source ?
 							() => editor.update(lastParsed) : undefined} />
 				) : (
-					<WorkflowCanvas focusMode={focus} key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
+					<WorkflowCanvas projectId={props.projectId} focusMode={focus} key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
 						draft={draft} readOnly={readOnly || publishing}
 						previousLink={prior && { ...prior, pending: !!reading || !!writing || !!conflict,
 							restore: () => void editor.restoreLink(prior.proposed, session.selection) }}

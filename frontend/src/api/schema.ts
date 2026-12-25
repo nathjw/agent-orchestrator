@@ -2314,7 +2314,7 @@ export interface paths {
         /** List project workflows, exact call contracts and expansion limits */
         get: operations["getWorkflowCatalogue"];
         put?: never;
-        /** Inspect, save, move or publish a workflow */
+        /** Check task readiness, preview a panel replacement, inspect, save, move or publish a workflow */
         post: operations["editWorkflow"];
         delete?: never;
         options?: never;
@@ -7245,9 +7245,10 @@ export interface components {
         ControllersWorkflowEdit: {
             base?: string;
             definition: components["schemas"]["WorkflowDefinition"];
+            launch?: components["schemas"]["WorkflowLaunchCheck"];
             moveFrom?: components["schemas"]["WorkflowDraftOrigin"];
             /** @enum {string} */
-            operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse";
+            operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse" | "replaceReview";
             review?: components["schemas"]["WorkflowReviewerSelection"];
         };
         ControllersWorkspaceRepoCandidatesResponse: {
@@ -11156,8 +11157,10 @@ export interface components {
             document?: string;
             family?: components["schemas"]["WorkflowFamily"];
             initialDetails?: components["schemas"]["WorkflowDetails"];
+            inspectionIssue?: string;
             published: boolean;
             ref: string;
+            requiresSourceFiles?: boolean;
             /** Format: int64 */
             revision: number;
             source: string;
@@ -11259,7 +11262,16 @@ export interface components {
         WorkflowIssueOwner: {
             agent: string;
             index: number;
+            /** @enum {string} */
+            reason?: "model" | "account" | "availability";
             workflow: string;
+        };
+        WorkflowLaunchCheck: {
+            autoMerge: boolean;
+            draft: boolean;
+            hasFiles: boolean;
+            queued: boolean;
+            taskType: string;
         };
         WorkflowLibraryRequest: {
             /** @enum {string} */
@@ -11333,6 +11345,7 @@ export interface components {
             issueOwners?: components["schemas"]["WorkflowIssueOwner"][];
             issues?: string[];
             maxTurns: number;
+            missingSourceFiles?: boolean;
             panel?: components["schemas"]["WorkflowPanelPreview"];
             panelRoles?: string[];
             panelWorkflow?: string;

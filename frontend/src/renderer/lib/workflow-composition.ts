@@ -163,6 +163,8 @@ export function panelChoices(catalogue: Catalogue, doc: Fields, replacement: Fie
 		+ expandedSteps(replacement, catalogue, call);
 	return workflowChoices(catalogue.definitions, def => {
 		const meta = catalogue.calls?.[def.ref];
+		if (def.inspectionIssue && record(callDocument(def)?.outputs).report)
+			return { blocked: "Could not validate · " + def.inspectionIssue };
 		if (!meta?.reviewers?.length && !meta?.panelIssue) return;
 		if (def.ref === doc.id || meta.dependencies?.includes(String(doc.id))) return { blocked: "Recursive call. Choose another version." };
 		if (meta.panelIssue) return { blocked: (meta.reviewers?.length ? "Wire this panel manually. " : "") + meta.panelIssue };

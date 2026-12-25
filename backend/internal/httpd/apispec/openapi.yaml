@@ -6815,7 +6815,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: Inspect, save, move or publish a workflow
+      summary: Check task readiness, preview a panel replacement, inspect, save, move
+        or publish a workflow
       tags:
       - sessions
   /api/v1/projects/{projectId}/workflows/activity:
@@ -21741,6 +21742,8 @@ components:
           type: string
         definition:
           $ref: '#/components/schemas/WorkflowDefinition'
+        launch:
+          $ref: '#/components/schemas/WorkflowLaunchCheck'
         moveFrom:
           $ref: '#/components/schemas/WorkflowDraftOrigin'
         operation:
@@ -21751,6 +21754,7 @@ components:
           - validate
           - publish
           - parse
+          - replaceReview
           type: string
         review:
           $ref: '#/components/schemas/WorkflowReviewerSelection'
@@ -31856,10 +31860,14 @@ components:
           $ref: '#/components/schemas/WorkflowFamily'
         initialDetails:
           $ref: '#/components/schemas/WorkflowDetails'
+        inspectionIssue:
+          type: string
         published:
           type: boolean
         ref:
           type: string
+        requiresSourceFiles:
+          type: boolean
         revision:
           format: int64
           type: integer
@@ -32127,12 +32135,37 @@ components:
           type: string
         index:
           type: integer
+        reason:
+          enum:
+          - model
+          - account
+          - availability
+          type: string
         workflow:
           type: string
       required:
       - index
       - workflow
       - agent
+      type: object
+    WorkflowLaunchCheck:
+      properties:
+        autoMerge:
+          type: boolean
+        draft:
+          type: boolean
+        hasFiles:
+          type: boolean
+        queued:
+          type: boolean
+        taskType:
+          type: string
+      required:
+      - taskType
+      - queued
+      - autoMerge
+      - hasFiles
+      - draft
       type: object
     WorkflowLibraryRequest:
       properties:
@@ -32320,6 +32353,8 @@ components:
           type: array
         maxTurns:
           type: integer
+        missingSourceFiles:
+          type: boolean
         panel:
           $ref: '#/components/schemas/WorkflowPanelPreview'
         panelRoles:

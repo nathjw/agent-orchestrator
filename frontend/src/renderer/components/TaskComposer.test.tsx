@@ -2843,6 +2843,9 @@ describe("saved workflow creation", () => {
   let task!:ReturnType<typeof useTaskLaunch>;
   function Launcher(){task=useTaskLaunch({projectId:"proj-1",initialWorkflow:{taskType:"implementation",workflowRef:"team.design@9"}});return null;}
   render(<Wrap><Launcher/></Wrap>);
+  expect(task.canSubmit).toBe(false);
+  await expect(task.launch("too early")).rejects.toThrow(/workflow preview/);
+  act(()=>task.workflowControl!.onValidityChange(true));
   await waitFor(()=>expect(task.canSubmit).toBe(true));
   expect(task.launchSnapshot().workflowRef).toBe("team.design@9");
   expect(delegated()).toHaveLength(0);

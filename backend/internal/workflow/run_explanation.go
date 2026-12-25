@@ -2,9 +2,12 @@ package workflow
 
 import (
 	"crypto/sha256"
+	"errors"
 	"slices"
 	"strconv"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // Only immutable plans are shared between polls. Re-read storage even on a
@@ -74,21 +77,61 @@ func (p Plan) entry() (*program, string) {
 	return fn, "$"
 }
 
+// Follow only an unconditional first call forwarding the exact task input.
+// An empty result after any agent, alternative branch or computed file list
+// cannot establish an initial requirement.
+func (p Plan) fileGuard() (*program, string, string) {
+	fn, prefix := p.entry()
+	ports := map[string]bool{"files": true}
+	for fn != nil && len(fn.handlers) == 0 && len(fn.steps) > 0 {
+		first := fn.steps[0]
+		for name := range ports {
+			if fn.inputs[name].displayType() == "Artifact[]" && emptyExit(first, "in", name) {
+				return fn, prefix, name
+			}
+		}
+		if first.kind != "call" {
+			break
+		}
+		next := map[string]bool{}
+		for name, e := range first.inputs {
+			if ports[e.inputPort] && fn.inputs[e.inputPort].displayType() == "Artifact[]" {
+				next[name] = true
+			}
+		}
+		fn, prefix, ports = first.child, prefix+"/0/call", next
+	}
+	return nil, "", ""
+}
+
 // RequiresSourceFiles is a structural prerequisite, independent of any run.
 func (p Plan) RequiresSourceFiles() bool {
-	fn, _ := p.entry()
-	return fn != nil && len(fn.handlers) == 0 && len(fn.steps) > 0 && fn.inputs["files"].displayType() == "Artifact[]" && emptyExit(fn.steps[0], "in", "files")
+	fn, _, _ := p.fileGuard()
+	return fn != nil
+}
+
+var ErrSourceFiles = errors.New("Add at least one source file or choose another workflow.")
+
+func (p Plan) CheckAssignment(hasFiles bool) error {
+	if !hasFiles && p.RequiresSourceFiles() {
+		return ErrSourceFiles
+	}
+	return nil
+}
+
+func HasQueueFiles(files []domain.WorkQueueAttachment) bool {
+	return slices.ContainsFunc(files, func(f domain.WorkQueueAttachment) bool { return f.Path != "" && f.Bytes > 0 })
 }
 
 func (p Plan) ExplainExit(s RunState) *ExitEvidence {
-	if s.Outcome == "" || s.Plan != p.hash || !p.RequiresSourceFiles() {
+	fn, prefix, port := p.fileGuard()
+	if s.Outcome == "" || s.Plan != p.hash || fn == nil {
 		return nil
 	}
-	fn, prefix := p.entry()
-	if prefix != "$" && s.Context["assign"] != true {
+	if p.Planning() && prefix != "$" && s.Context["assign"] != true {
 		return nil
 	}
-	files, ok := s.Frames[prefix]["files"].([]any)
+	files, ok := s.Frames[prefix][port].([]any)
 	if !ok {
 		return nil
 	}
@@ -120,7 +163,7 @@ func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 		return nil
 	}
 	for _, reader := range group.body {
-		if reader.kind != "agent" || !reference(reader.inputs["sources"], "in", "files") || reader.result.fields["claims"] == nil || reader.result.fields["claims"].elem == nil || reader.result.fields["claims"].elem.fields["source"].displayType() != "Artifact" {
+		if reader.kind != "agent" || !reference(reader.inputs["sources"], "in", port) || reader.result.fields["claims"] == nil || reader.result.fields["claims"].elem == nil || reader.result.fields["claims"].elem.fields["source"].displayType() != "Artifact" {
 			return nil
 		}
 	}

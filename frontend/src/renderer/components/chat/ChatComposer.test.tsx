@@ -2527,6 +2527,24 @@ describe("attachments", () => {
 		]);
 	});
 
+	it("uses the actual file after choosing a workflow on a staged draft", async () => {
+		const stage = vi.fn().mockResolvedValue([".ao/attachments/staged.txt"]);
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const held = vi.fn();
+		const props = { holdAttachments: true, draftSessionId: "workflow-staged", onHeldAttachmentsChange: held, onSend };
+		const view = render(<ChatComposer {...props} onStageAttachments={stage} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "What does this document say?");
+		fireEvent.paste(field, { clipboardData: clipboardData([textFile()]) });
+		await screen.findByLabelText("Remove notes.txt");
+		view.rerender(<ChatComposer {...props} />);
+		const files = [{ mimeType: "text/plain", data: btoa("hello"), name: "notes.txt" }];
+		await waitFor(() => expect(held).toHaveBeenLastCalledWith(files, false, [expect.any(String)]));
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0].slice(0, 2)).toEqual(["What does this document say?", files]);
+	});
+
 	// A send whose answer was lost retains its identity and files across remounts.
 	it("retries a pending send with the same identity and files after remounting", async () => {
 		const sessionId = "composer-files-pending-retry";

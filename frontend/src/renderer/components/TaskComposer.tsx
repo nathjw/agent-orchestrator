@@ -180,7 +180,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
-	const [panelValid, setPanelValid] = useState(true);
+	const [panelValid, setPanelValid] = useState(!initialWorkflow?.workflowRef);
 	const validatePanel = useCallback((valid: boolean) => setPanelValid(valid), []);
 	const [workflow, setWorkflow] = useState<WorkflowDraft>(initialWorkflow ?? {});
  const types = useTaskTypes(hostId, hostConnected && !taskParentId, projectId===STANDALONE_WORKSPACE_ID?undefined:projectId);
@@ -253,6 +253,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const requestRef = useRef<{ payload: string; id: string } | undefined>(undefined);
 	const {
 		attachments,
+		preparing: preparingFiles,
 		error: attachmentError,
 		addFiles,
 		remove: removeAttachment,
@@ -974,6 +975,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	};
 
 	return {
+		workflowFileIds: attachments.filter(file => file.bytes > 0 && file.data).map(file => file.id),
+		preparingFiles,
 		workflowControl: taskParentId ? undefined : {value:workflow, onValidityChange:validatePanel, lead:JSON.stringify([requestedModel,requestedEffort,accountId]), review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType!==workflow.taskType)setAutoMerge(false);if(value.workflowRef!==workflow.workflowRef||value.workflowPublisher)setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
    compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
@@ -1115,7 +1118,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		},
 		attachments: {
 			items: attachments.map(({ id, name, dataUrl }) => ({ id, name, previewUrl: dataUrl })),
-			error: attachmentError,
+			preparing: preparingFiles,
+		error: attachmentError,
 			onAddFiles: (files: File[]) => void addFiles(files),
 			onRemove: removeAttachment,
 		},
@@ -1160,6 +1164,7 @@ export function TaskComposer({
 			: "";
 	}, []);
 	const task = useTaskLaunch({ projectId, hostId });
+	const workflowInput = useRef<HTMLInputElement>(null);
 	const [isPromptDirty, setIsPromptDirty] = useState(false);
 	const isDirty = isPromptDirty || task.isDirty;
 	const handlePromptChange = useCallback((value: string) => {
@@ -1188,7 +1193,12 @@ export function TaskComposer({
 				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
 			/>
 		</div> : null}
-		{task.workflowControl ? <div className="has-[section]:max-h-[45vh] has-[section]:overflow-y-auto px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}/>{task.reviewerControl}</div> : null}
+		{task.workflowControl ? <div className="has-[section]:max-h-[45vh] has-[section]:overflow-y-auto px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}
+			files={{ ids: task.workflowFileIds, pending: task.preparingFiles, attach: () => workflowInput.current?.click() }} />
+			{task.workflowControl.value.workflowRef && <input ref={workflowInput} hidden type="file" multiple onChange={e => {
+				task.attachments.onAddFiles(Array.from(e.currentTarget.files ?? []));
+				e.currentTarget.value = "";
+			}} />}{task.reviewerControl}</div> : null}
 		{task.memories ? <div className="px-3 py-2"><MemoryOptIn {...task.memories} /></div> : null}
 		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} compact /></div> : null}
 		{task.groupControl ? <div className="px-3 py-2"><TaskGroupPicker {...task.groupControl} disabled={task.isSubmitting} /></div> : null}

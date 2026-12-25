@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { WorkflowReviewEvidence } from "./WorkflowReviewEvidence";
+import { sourceFileRequirement, workflowName } from "../lib/workflow-definitions";
 import { WorkflowPanelComparison } from "./WorkflowPanelComparison";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
@@ -102,6 +104,8 @@ function originalRoster(undo: PanelUndo, reviewers: Reviewer[]) {
 
 export function TaskWorkflowFields({
 	draft = false,
+	files,
+	formId,
 	readOnly = false,
 	lead,
 	undo,
@@ -120,6 +124,8 @@ export function TaskWorkflowFields({
 	value: WorkflowDraft;
 	onChange: (value: WorkflowDraft, reviewers?: Reviewer[], undo?: PanelUndo) => void;
 	draft?: boolean;
+	files?: { ids: string[]; pending: boolean; attach: () => void };
+	formId?: string;
 	readOnly?: boolean;
 	lead?: string;
 	undo?: PanelUndo;
@@ -140,6 +146,7 @@ export function TaskWorkflowFields({
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
 	const selected = value.taskType ?? "implementation";
 	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d => {
+		if (d.inspectionIssue) return { blocked: "Could not validate · " + d.inspectionIssue };
 		if (d.taskType !== selected) return { blocked: d.taskType
 			? "For " + (taskTypeLabels[d.taskType as TaskType] ?? d.taskType) + " tasks only"
 			: "Use inside another workflow" };
@@ -152,7 +159,12 @@ export function TaskWorkflowFields({
 	const current = choices.byRef.get(value.workflowRef ?? "");
 	const definition = current && !current.blocked ? current.definition : undefined;
 	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
+	const picker = useRef<HTMLDivElement>(null);
+	const fix = useRef<HTMLButtonElement>(null);
+	const hasFiles = !!files?.ids.length;
+	const launch = { taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft, hasFiles };
 	const scope = JSON.stringify([
+		formId,
 		hostId,
 		connection,
 		projectId,
@@ -162,22 +174,27 @@ export function TaskWorkflowFields({
 		review?.worker,
 		review?.autoReview,
 	]);
-	const target = JSON.stringify([scope, review?.reviewers, draft, disabled, queueAutoMerge]);
+	const target = JSON.stringify([scope, review?.reviewers, draft, disabled, queueAutoMerge, files?.ids, files?.pending]);
 	const check = useQuery({
-		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, value.taskType],
-		enabled: !!hostId && !!projectId && !!definition,
+		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, launch, formId, files?.ids, definition?.revision],
+		enabled: !!hostId && !!projectId && !!definition && !defaultsOnly && !readOnly,
+		gcTime: 0,
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows", {
 				params: { path: { projectId: projectId! } },
 				// Direct preview and launch both use the host's current project policy.
 				body: {
-					operation: "preview",
+					operation: "preview", launch,
 					definition: { ...definition!, document: undefined },
 					review: review?.reviewers ? review : review && { worker: review.worker },
 				},
 			});
 			if (error || !data) throw apiErrorException(error);
+			if (data.definition && (data.definition.ref !== value.workflowRef ||
+				(data.definition.taskType && data.definition.taskType !== selected))) {
+				throw new Error("The workflow changed. Check the selected version again.");
+			}
 			return data;
 		},
 	});
@@ -193,9 +210,36 @@ export function TaskWorkflowFields({
 		!!panel?.key &&
 		value.workflowPanelKey === panel.key &&
 		(queued ? !!undo && !undo.edited && panel.matches : !panel.matches);
-	const ready = !panel || (!!panel.key && (panel.matches || applied));
+	const ready = !panel || (!!panel.key && !panel.blocker && !panel.rows?.some(row => row.blocker) && (panel.matches || applied));
+	const needsFiles = !!(definition?.requiresSourceFiles || preview?.definition?.requiresSourceFiles);
+	const missing = !defaultsOnly && !readOnly && ((needsFiles && !hasFiles) || preview?.missingSourceFiles);
+	const problems = (preview?.issues ?? []).flatMap((issue, index) => {
+		const owner = preview?.issueOwners?.find(o => o.index === index);
+		if (owner) {
+			const label = workflowName(owner.agent);
+			if (owner.reason === "model") return [label + " needs a model and effort available on this host. Check the agent in " + owner.workflow + "."];
+			if (owner.reason === "account") return [label + " needs its account restored in Host settings."];
+			if (owner.reason === "availability") return [label + " is unavailable. Check Host settings and the agent in " + owner.workflow + "."];
+			return [label + " · " + issue + " Check " + owner.workflow + "."];
+		}
+		// The comparison owns remediable differences and the per-row messages.
+		if (issue === panel?.currentIssue || issue === panel?.blocker ||
+			panel?.rows?.some(row => row.blocker && issue === row.role + ": " + row.blocker)) return [];
+		const member = /^reviewers\[(\d+)\]: (.*)$/.exec(issue);
+		if (!member) return [issue];
+		const label = member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1];
+		return [label + " · " + member[2] + ". " + (review?.reviewers ? "Check Review & merge." : "Check the project’s reviewer settings.")];
+	});
+	const setupBlocked = !!preview?.issueOwners?.length || problems.length > 0;
+	const missingBefore = useRef(false);
+	useLayoutEffect(() => {
+		if (missing && !missingBefore.current && !files?.pending) fix.current?.focus();
+		missingBefore.current = !!missing && !files?.pending;
+	}, [missing, files?.pending]);
 	const valid = !value.workflowRef || (workflowSupported(value, types.data) &&
-		(!definition ? fallback : defaultsOnly || (!!preview && (!active || (ready && (draft || !!samePublisher))))));
+		(!definition ? fallback : defaultsOnly || (!catalogue.isError && !types.isError && !!preview &&
+			!setupBlocked && !files?.pending && (!missing || draft) &&
+			(!active || (ready && (draft || !!samePublisher))))));
 	const panelActive = preview ? active : undefined;
 	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive), [onValidityChange, valid, panel, panelActive]);
 
@@ -244,7 +288,8 @@ export function TaskWorkflowFields({
 		const fresh = await check.refetch();
 		if (attempt.current !== id || fresh.isError) return;
 		const next = fresh.data?.panel;
-		if (!next?.reviewers?.length || next.key !== panel.key) {
+		if (!next?.reviewers?.length || next.key !== panel.key ||
+			fresh.data?.workflowPublisher?.id !== publisher?.id || fresh.data?.workflowPublisher?.login !== publisher?.login) {
 			setNotice("The panel changed. Check the reviewers again.");
 			return;
 		}
@@ -300,7 +345,7 @@ export function TaskWorkflowFields({
 			)}
 			{(catalogue.data || (value.workflowRef && !fallback)) && selected !== "pr_review" && (
 				<>
-					<div className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
+					<div ref={picker} className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
 						<span>Workflow</span>
 						<WorkflowPicker key={JSON.stringify([hostId, projectId, connection, selected])}
 							label="Workflow" compact={compact} disabled={disabled}
@@ -309,6 +354,22 @@ export function TaskWorkflowFields({
 							value={value.workflowRef ?? ""} choices={choices}
 							onChange={ref => reset({ ...value, workflowRef: ref || undefined })} />
 					</div>
+					{needsFiles && <p className="w-full text-foreground">{sourceFileRequirement}</p>}
+					{missing && <div className="flex w-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-2 text-foreground">
+						<strong>{files?.pending ? "Preparing files…" : "Add at least one source file"}</strong>
+						{draft && <span>You can save a draft. Attach a file before approval.</span>}
+						{files && <button ref={fix} data-workflow-fix type="button" disabled={files.pending} className="underline" onClick={files.attach}>Attach a file</button>}
+						<button type="button" className="underline" onClick={() => picker.current?.querySelector<HTMLButtonElement>("[data-workflow-picker]")?.click()}>Choose another workflow</button>
+					</div>}
+					{definition && check.isFetching && <p className="w-full text-muted-foreground">Checking workflow setup…</p>}
+					{setupBlocked && <div className="w-full text-error [overflow-wrap:anywhere]">
+						<p role="alert" className="font-medium">{problems[0] ?? "Check the workflow agents in Host settings."}</p>
+						{problems.length > 1 && <details>
+							<summary>Other setup problems ({problems.length - 1})</summary>
+							{problems.slice(1).map((problem, index) => <p key={index}>{problem}</p>)}
+						</details>}
+						<button className="underline" type="button" onClick={() => void check.refetch()}>Retry setup</button>
+					</div>}
 					{notice && (
 						<p role="alert" className="w-full">
 							{notice}
@@ -365,7 +426,7 @@ export function TaskWorkflowFields({
 									<button
 										type="button"
 										className="rounded-md border border-border px-2 py-1 hover:bg-muted"
-										disabled={check.isFetching || check.isError}
+										disabled={setupBlocked || check.isFetching || check.isError}
 										onClick={() => {
 											setNotice("");
 											onChange(
@@ -413,30 +474,6 @@ export function TaskWorkflowFields({
 							</button>
 						</p>
 					)}
-					{preview?.issues
-						?.filter(
-							(issue) =>
-								defaultsOnly ||
-								(issue !== panel?.currentIssue &&
-									issue !== panel?.blocker &&
-									!panel?.rows?.some((row) => row.blocker && issue === row.role + ": " + row.blocker)),
-						)
-						.map((problem) => {
-							const member = /^reviewers\[(\d+)\]: (.*)$/.exec(problem);
-							return (
-								<p key={problem} className="w-full text-error [overflow-wrap:anywhere]" role="alert">
-									{member ? (
-										<>
-											{member[1] === "0" ? "Primary reviewer" : "Enabled supporting reviewer " + member[1]} ·{" "}
-											{member[2]}.{" "}
-											{review?.reviewers ? "Check Review & merge." : "Check the project’s reviewer settings."}
-										</>
-									) : (
-										problem
-									)}
-								</p>
-							);
-						})}
 					{preview && (
 						<details className="w-full [overflow-wrap:anywhere]">
 							<summary>
@@ -450,9 +487,13 @@ export function TaskWorkflowFields({
 									incur new charges.
 								</p>
 							)}
-							{preview.bindings?.map((line, i) => <p key={i}>{line}</p>)}
-							{preview.readers?.map((reader) => (
-								<p key={reader.role}>
+							{catalogue.data && <WorkflowReviewEvidence preview={preview} catalogue={catalogue.data} />}
+							{!!preview.bindings?.length && <details>
+								<summary>Technical details · Connections</summary>
+								{preview.bindings.map((line, i) => <p key={i}>{line}</p>)}
+							</details>}
+							{preview.readers?.filter(reader => !preview.panelWorkflow || reader.workflow !== preview.panelWorkflow || !preview.panelRoles?.includes(reader.role)).map((reader) => (
+								<p key={JSON.stringify([reader.workflow, reader.role])}>
 									{reader.role} · {reader.harness} · {modelIdLabel(reader.model)} · {reader.effort}
 								</p>
 							))}

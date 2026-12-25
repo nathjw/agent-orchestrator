@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import type { Catalogue, Definition } from "../lib/workflow-definitions";
+import { sourceFileRequirement, type Catalogue, type Definition } from "../lib/workflow-definitions";
 import { modelIdLabel } from "../lib/model-labels";
 import { label, workflowGraph, type FlowNode, type Graph, type Scope } from "../lib/workflow-graph";
 import { setupRepair, technical } from "../lib/workflow-diagnostics";
@@ -90,6 +90,7 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 		})}
 		<section>
 			<strong>{task ? label(task) + " task" : "Use inside another workflow"}</strong>
+			{preview.definition.requiresSourceFiles && <p>{sourceFileRequirement}</p>}
 			{!task && <p>{required.length ? "Starting a task directly cannot supply " + required.join(", ") + "." : "This version cannot start a task directly."}</p>}
 			{preview.maxTurns > 0 && <p>Up to {preview.maxTurns} initial agent assignments. This does not predict total turns, time or cost.</p>}
 			{preview.width > 1 && <p>Up to {preview.width} branches run together.</p>}

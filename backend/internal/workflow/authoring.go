@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -38,7 +39,7 @@ func CatalogueEntry(def Definition, docs []Definition) (Definition, CallContract
 			reviewers, err := p.manualRoster()
 			contract.Reviewers = reviewers
 			if err == nil {
-				err = checkReplacement(def.Ref, docs, reviewers)
+				_, err = p.replaceReview(Definition{Ref: domain.ImplementationWorkflow, Source: Implementation}, docs, reviewers)
 			}
 			if err != nil {
 				contract.PanelIssue = err.Error()
@@ -84,31 +85,95 @@ func (p Plan) manualRoster() ([]string, error) {
 	return readers, err
 }
 
-// Check the full shortcut separately. Manual callers can bind a different
-// input set and are validated when their own graph is compiled.
-func checkReplacement(ref string, docs []Definition, roster []string) error {
-	caller, err := Import(Implementation)
-	if err != nil {
-		return err
+// ReplaceReview prepares one edit against the actual unsaved parent. Only the
+// editor applies it. Publishing still compiles the resulting source separately.
+func ReplaceReview(parent Definition, ref string, docs []Definition) (Definition, error) {
+	if strings.HasPrefix(parent.Ref, "ao.") {
+		return Definition{}, fmt.Errorf("duplicate the built-in workflow first")
 	}
-	replacement, err := Import(ReviewReplacement())
-	if err != nil {
-		return err
+	for _, d := range docs {
+		if !d.Published || d.Ref != ref || d.Family != nil && d.Family.Archived {
+			continue
+		}
+		panel, err := build(d, docs, Role{Harness: "task", Model: "saved"}, false, false, "")
+		if err != nil {
+			return Definition{}, err
+		}
+		roster, err := panel.manualRoster()
+		if err != nil {
+			return Definition{}, err
+		}
+		return panel.replaceReview(parent, docs, roster)
 	}
+	return Definition{}, fmt.Errorf("choose a published panel in this project")
+}
+
+func (panel Plan) replaceReview(parent Definition, docs []Definition, roster []string) (Definition, error) {
+	lead := Role{Harness: "task", Model: "saved"}
+	original, err := build(parent, docs, lead, false, false, "")
+	if err != nil {
+		return Definition{}, err
+	}
+	caller, _ := Import(parent.Source)
+	native, _ := Import(Implementation)
+	var expected string
+	for _, h := range native.Fields["watch"].([]any) {
+		if h.(Record)["event"] == "ao.reviewBatch" {
+			expected = canonical(h)
+		}
+	}
+	handlers, _ := caller.Fields["watch"].([]any)
+	at := -1
+	for i, h := range handlers {
+		if canonical(h) == expected {
+			at = i
+		}
+	}
+	if at < 0 {
+		return Definition{}, fmt.Errorf("the usual review handler has changed. Wire this panel manually")
+	}
+	inputs, _ := caller.Fields["inputs"].(Record)
+	with := Record{"pr": "$pr"}
+	for _, name := range keys(panel.root.inputs) {
+		if name == "pr" {
+			continue
+		}
+		port := panel.root.inputs[name]
+		i := slices.IndexFunc(panelEvidence, func(e evidencePort) bool { return e.panel == name })
+		if i < 0 {
+			if port.optional {
+				continue
+			}
+			return Definition{}, fmt.Errorf("no verified source for required panel input %s", name)
+		}
+		evidence := panelEvidence[i]
+		binding := original.root.leadInputs[evidence.lead]
+		if binding == nil || binding.inputPort == "" {
+			if binding == nil && port.optional {
+				continue
+			}
+			return Definition{}, fmt.Errorf("connect the lead’s %s to a workflow input to supply %s", evidence.lead, name)
+		}
+		source := binding.inputPort
+		t := original.root.inputs[source]
+		if name == "spec" && !port.optional && t.displayType() == "Artifact?" {
+			inputs[source] = "Artifact"
+		} else if !port.accepts(t) {
+			return Definition{}, fmt.Errorf("panel input %s needs %s, but the lead receives %s", name, port.displayType(), t.displayType())
+		}
+		with[name] = "$in." + source
+	}
+	replacement, _ := Import(ReviewReplacement())
 	for _, step := range replacement.Fields["steps"].([]any) {
 		if row := step.(Record); row["call"] != nil {
-			row["call"], row["roster"] = ref, roster
+			row["call"], row["roster"], row["with"] = panel.snapshot.Root, roster, with
 		}
 	}
-	caller.Fields["inputs"].(Record)["plan"] = "Artifact"
-	for i, handler := range caller.Fields["watch"].([]any) {
-		if handler.(Record)["event"] == "ao.reviewBatch" {
-			caller.Fields["watch"].([]any)[i] = replacement.Fields
-		}
-	}
-	def := Definition{Ref: domain.ImplementationWorkflow, Source: caller.Canonical()}
-	_, err = build(def, docs, Role{Harness: "task", Model: "saved"}, false, false, "")
-	return err
+	handlers[at] = replacement.Fields
+	parent.Source = caller.Canonical()
+	parent.Published = false
+	_, err = build(parent, docs, lead, false, false, "")
+	return parent, err
 }
 
 // Check the same delivery requirements as selection without a task, roster,

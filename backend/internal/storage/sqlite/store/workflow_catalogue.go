@@ -90,6 +90,27 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 	if err != nil {
 		return flow.Preview{}, err
 	}
+	var launch *flow.LaunchCheck
+	if op == "preview" && review != nil && review.Launch != nil {
+		launch = review.Launch
+		i := slices.IndexFunc(docs, func(candidate flow.Definition) bool { return candidate.Published && candidate.Ref == d.Ref })
+		if i < 0 {
+			return flow.Preview{}, fmt.Errorf("publish %s in this project first", d.Ref)
+		}
+		d = docs[i]
+		// Check the real task wrapper and delivery rule, independently of source validation.
+		_, err = (flow.Selection{Ref: d.Ref, Task: launch.Task, Harness: "task", Queued: launch.Queued, Merge: launch.Merge}).Resolve(docs)
+		if err != nil {
+			return flow.Preview{}, err
+		}
+	}
+	if op == "replaceReview" {
+		d, err = flow.ReplaceReview(d, base, docs)
+		if err != nil {
+			return flow.Preview{}, err
+		}
+		op, base, review = "validate", "", nil
+	}
 	if op == "copy" {
 		copied, err := flow.CopyDefinition(docs, base, d.Ref)
 		if err != nil {
@@ -170,9 +191,15 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 			}
 			v, err := flow.InspectWithChecks(d, docs, base, check)
 			v.Panel = setup
+			if launch != nil {
+				v.MissingSourceFiles = plan.CheckAssignment(launch.HasFiles) != nil
+			}
 			if err == nil {
 				if authoring {
 					v.CheckDelivery(docs)
+				}
+				if setup != nil && !setup.Active {
+					v.Readers = plan.RequiredReaders(false)
 				}
 				for i, agent := range v.Readers {
 					cfg, bound := agents[agent.Key()]
@@ -190,8 +217,9 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 						cfg, e = s.resolveAgent(ctx, id, plan.Role(agent.Key()))
 					}
 					if e != nil {
-						v.IssueOwners = append(v.IssueOwners, flow.IssueOwner{Index: len(v.Issues), Workflow: agent.Workflow, Agent: agent.Role})
-						v.Issues = append(v.Issues, agent.Role+": "+e.Error())
+						issue := flow.AgentUnavailable{Workflow: agent.Workflow, Agent: agent.Role, Cause: e}
+						v.IssueOwners = append(v.IssueOwners, flow.IssueOwner{Index: len(v.Issues), Workflow: agent.Workflow, Agent: agent.Role, Reason: issue.Reason()})
+						v.Issues = append(v.Issues, issue.Error())
 						continue
 					}
 					agents[agent.Key()] = cfg
@@ -212,6 +240,9 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 							current = setup.Reviewers
 						}
 						setup.Key = plan.PanelKey(id, review.Worker, current, setup.Reviewers, agents)
+					}
+					if launch != nil && launch.Draft {
+						return v, nil
 					}
 					publisher, lookup := s.currentPublisher(ctx)
 					if lookup != nil {
@@ -487,12 +518,15 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 			return domain.WorkflowLaunch{}, err
 		}
 	}
-	for _, reader := range plan.Readers() {
+	for _, reader := range plan.RequiredReaders(automatic) {
 		if _, bound := agents[reader.Key()]; bound {
 			continue
 		}
 		cfg, err := s.resolveAgent(ctx, id, plan.Role(reader.Key()))
 		if err != nil {
+			if errors.Is(err, flow.ErrReviewerModel) || errors.Is(err, flow.ErrReviewerAccount) || errors.Is(err, flow.ErrReviewerUnavailable) {
+				return domain.WorkflowLaunch{}, workflowSelectionError{flow.AgentUnavailable{Workflow: reader.Workflow, Agent: reader.Role, Cause: err}}
+			}
 			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", reader.Role, err)
 		}
 		agents[reader.Key()] = cfg
@@ -679,7 +713,7 @@ func (s *Store) CheckWorkflowAgents(ctx context.Context, p flow.Plan, automatic 
 	if automatic && len(p.PanelRoles()) > 0 && !p.Publisher().Approved() {
 		return domain.ErrPublisherMissing
 	}
-	for _, agent := range p.Readers() {
+	for _, agent := range p.RequiredReaders(automatic) {
 		r := p.Role(agent.Key())
 		if r.Agent == nil {
 			return fmt.Errorf("missing task agent settings for %s", agent.Role)

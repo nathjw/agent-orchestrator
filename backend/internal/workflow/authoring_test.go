@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -110,7 +112,109 @@ func TestAuthoringManualReviewPanel(t *testing.T) {
 		t.Fatalf("manual call: %v, %v", err, v.PanelRoles)
 	}
 	_, contract, err := CatalogueEntry(slim, docs)
-	if err != nil || !slices.Equal(contract.Reviewers, v.PanelRoles) || contract.PanelIssue == "" {
-		t.Fatalf("manual panel should be available outside the replacement shortcut: %+v, %v", contract, err)
+	if err != nil || !slices.Equal(contract.Reviewers, v.PanelRoles) || contract.PanelIssue != "" {
+		t.Fatalf("PR-only panel should also be available in the replacement shortcut: %+v, %v", contract, err)
+	}
+}
+
+func TestReplacementEvidenceAndObligations(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		inputs  Record
+		order   []int
+		plan    string
+		problem string
+	}{
+		{"diff", Record{"pr": "PullRequest"}, []int{3, 0}, "Artifact?", ""},
+		{"intent", Record{"pr": "PullRequest", "prompt": "Text", "files": "Artifact[]"}, []int{0, 1, 3}, "Artifact?", ""},
+		{"optional", Record{"pr": "PullRequest", "spec": "Artifact?"}, []int{0, 3}, "Artifact?", ""},
+		{"unused but required", Record{"pr": "PullRequest", "spec": "Artifact"}, []int{0, 3}, "Artifact", ""},
+		{"spec", Record{"pr": "PullRequest", "prompt": "Text", "files": "Artifact[]", "spec": "Artifact"}, []int{0, 1, 2, 3}, "Artifact", ""},
+		{"manual", Record{"pr": "PullRequest", "design": "Artifact"}, []int{0, 3}, "", "design"},
+		{"wrong type", Record{"pr": "PullRequest", "files": "Text"}, []int{0, 3}, "", "needs Text"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := catalogue(t)
+			doc, err := Import(src[panel])
+			require.NoError(t, err)
+			group := doc.Fields["steps"].([]any)[0].(Record)
+			branches := group["parallel"].([]any)
+			var selected []any
+			var roster []string
+			for _, idx := range tc.order {
+				selected = append(selected, branches[idx])
+				roster = append(roster, branches[idx].(Record)["agent"].(string))
+			}
+			group["parallel"] = selected
+			doc.Fields["inputs"] = tc.inputs
+			d := Definition{Ref: panel, Source: doc.Canonical(), Published: true}
+			docs := append(Builtins(), d)
+			_, contract, err := CatalogueEntry(d, docs)
+			require.NoError(t, err)
+			require.Equal(t, roster, contract.Reviewers)
+			parent := Definition{Ref: custom, Source: strings.Replace(Implementation, implementation, custom, 1)}
+			edited, err := ReplaceReview(parent, panel, docs)
+			if tc.problem != "" {
+				require.ErrorContains(t, err, tc.problem)
+				require.Contains(t, contract.PanelIssue, tc.problem)
+				return
+			}
+			require.Empty(t, contract.PanelIssue)
+			require.NoError(t, err)
+			result, err := Import(edited.Source)
+			require.NoError(t, err)
+			require.Equal(t, tc.plan, result.Fields["inputs"].(Record)["plan"])
+			call := result.Fields["watch"].([]any)[0].(Record)["steps"].([]any)[1].(Record)
+			with := call["with"].(Record)
+			require.Len(t, with, len(tc.inputs))
+			for key := range tc.inputs {
+				require.Equal(t, map[string]string{"pr": "$pr", "prompt": "$in.prompt", "files": "$in.files", "spec": "$in.plan"}[key], with[key])
+			}
+			_, err = ReplaceReview(edited, panel, docs)
+			require.ErrorContains(t, err, "handler has changed")
+			stricter := parent
+			stricter.Source = strings.Replace(parent.Source, "Artifact?", "Artifact", 1)
+			stillRequired, err := ReplaceReview(stricter, panel, docs)
+			require.NoError(t, err)
+			require.Contains(t, stillRequired.Source, `"plan":"Artifact"`)
+			src[custom], src[panel] = edited.Source, d.Source
+			id := custom
+			if tc.plan == "Artifact" {
+				id = design
+				src[design] = strings.Replace(src[design], implementation, custom, 1)
+			}
+			x := start(t, compileFixture(t, id, src), brief(), true)
+			decision := x.send()
+			plan := ref("Artifact", "approved")
+			if id == design {
+				analysts := x.expect(decision, "impact-reader", "test-reader")
+				writer := x.expect(x.send(reply(analysts[1], ref("Artifact", "tests")), reply(analysts[0], ref("Artifact", "impact"))), "specification-writer")[0]
+				gate := x.send(reply(writer, plan)).Effects[0]
+				decision = x.send(x.gate(gate, "approve", ""))
+			}
+			lead := x.expect(decision, "task.lead")[0]
+			x.expect(x.send(ack(lead)))
+			x.expect(x.signal(facts(bHead, "prOpened"), "opened"))
+			reserve := x.expect(x.step(facts(bHead, "reviewTarget")), "ao.reserveReview")[0]
+			pr := panelInputs()["pr"]
+			effects := x.expect(x.send(reply(reserve, pr)), roster...)
+			for i := len(effects) - 1; i >= 0; i-- {
+				expected := Record{"pr": pr}
+				switch tc.order[i] {
+				case 1:
+					expected["brief"], expected["files"] = lead.Inputs["brief"], lead.Inputs["files"]
+				case 2:
+					expected["spec"] = plan
+				}
+				require.Equal(t, expected, effects[i].Inputs)
+				decision = x.send(reply(effects[i], review(i, true)))
+				if i > 0 {
+					x.expect(decision)
+				}
+			}
+			submit := x.expect(decision, "ao.submitReview")[0]
+			require.Len(t, submit.Inputs["report"].(Record)["reports"], len(roster))
+			x.expect(x.send(ack(submit)))
+		})
 	}
 }
