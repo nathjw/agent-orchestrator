@@ -21,14 +21,23 @@ type WorkflowEdit struct {
 	Base       string                  `json:"base,omitempty"`
 	Definition flow.Definition         `json:"definition"`
 }
+
+// WorkflowCatalogueQuery opts in to archived definitions for inspection and exact selections.
+type WorkflowCatalogueQuery struct {
+	IncludeArchived bool `query:"includeArchived,omitempty" description:"Return archived versions separately for inspection and saved references."`
+}
+
 type WorkflowCatalogue struct {
-	Calls       map[string]flow.CallContract `json:"calls,omitempty"`
-	Records     map[string]map[string]string `json:"records,omitempty"`
-	Contracts   []flow.NodeContract          `json:"contracts"`
-	Definitions []flow.Definition            `json:"definitions"`
-	Examples    []flow.Definition            `json:"examples"`
-	Replacement string                       `json:"replacement"`
-	Presets     []flow.Preset                `json:"presets"`
+	Management    bool                         `json:"management,omitempty"`
+	Archived      []flow.Definition            `json:"archived,omitempty"`
+	ArchivedCalls map[string]flow.CallContract `json:"archivedCalls,omitempty"`
+	Calls         map[string]flow.CallContract `json:"calls,omitempty"`
+	Records       map[string]map[string]string `json:"records,omitempty"`
+	Contracts     []flow.NodeContract          `json:"contracts"`
+	Definitions   []flow.Definition            `json:"definitions"`
+	Examples      []flow.Definition            `json:"examples"`
+	Replacement   string                       `json:"replacement"`
+	Presets       []flow.Preset                `json:"presets"`
 }
 
 func (c *SessionsController) workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
@@ -48,6 +57,21 @@ func allowWorkflowPublisher(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+func (c *SessionsController) manageWorkflow(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if c.Workflows == nil || caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORKFLOW_CONTROL", "Workflow control requires an operator connection", nil)
+		return
+	}
+	var in flow.LibraryRequest
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid library request", nil)
+		return
+	}
+	result, err := c.Workflows.Store.ManageWorkflow(ctx, queueProject(r), in)
+	c.workflowControl(w, r, result, err)
 }
 
 func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +130,29 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	c.workflowControl(w, r, WorkflowCatalogue{Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(), Definitions: docs, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets()}, err)
+	// Compile against every exact source before partitioning discovery.
+	active := make([]flow.Definition, 0, len(docs))
+	var archived []flow.Definition
+	hidden := map[string]flow.CallContract{}
+	for _, d := range docs {
+		if d.Published && d.Family != nil && d.Family.Archived {
+			archived = append(archived, d)
+			if contract, ok := calls[d.Ref]; ok {
+				hidden[d.Ref] = contract
+				delete(calls, d.Ref)
+			}
+		} else {
+			active = append(active, d)
+		}
+	}
+	result := WorkflowCatalogue{
+		Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
+		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets(),
+	}
+	if r.URL.Query().Get("includeArchived") == "true" {
+		result.Archived, result.ArchivedCalls = archived, hidden
+	}
+	c.workflowControl(w, r, result, err)
 }
 
 type WorkflowAgentRequest struct {

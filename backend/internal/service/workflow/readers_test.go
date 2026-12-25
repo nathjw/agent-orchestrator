@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -259,6 +260,11 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	if len(lead.inputs) != 0 {
 		t.Fatal("early assignment")
 	}
+	// Retiring a dependency mid-run must leave inspection, recovery and
+	// future exact resolutions of this published caller untouched.
+	spec := flow.LibraryRequest{Ref: "team.specification@1", Generation: 1, Revision: 1, Action: "archive"}
+	_, err = h.Store.ManageWorkflow(h.ctx, "project", spec)
+	must(t, err)
 	recordInspection(t, "draft-one", inspectStable(h))
 	change := h.gate("revise")
 	change.Notes = "add a boundary test"
@@ -269,6 +275,18 @@ func TestWorkflowNestedDesign(t *testing.T) {
 	h.restart()
 	if drafts.Load() != 2 || len(lead.inputs) != 0 {
 		t.Fatal("wrong draft or premature assignment")
+	}
+	again, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: design, Harness: "codex"})
+	must(t, err)
+	if again.Graph != launch.Graph || again.Snapshot != launch.Snapshot {
+		t.Fatal("archiving changed the pinned graph")
+	}
+	spec.Action, spec.Generation = "assess", 2
+	usage, err := h.Store.ManageWorkflow(h.ctx, "project", spec)
+	must(t, err)
+	if len(usage.Uncertain) != 0 || !slices.Contains(usage.Uses, "Run · "+inspectStable(h).Run) ||
+		!slices.Contains(usage.Uses, "Task · "+string(rec.ID)) {
+		t.Fatal("missing nested live usage", usage)
 	}
 	recordInspection(t, "draft-two", inspectStable(h))
 	approval := h.gate("approve")

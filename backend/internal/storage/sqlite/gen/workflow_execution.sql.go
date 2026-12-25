@@ -280,6 +280,35 @@ func (q *Queries) ConsumeWorkflowOffer(ctx context.Context, arg ConsumeWorkflowO
 	return result.RowsAffected()
 }
 
+const createWorkflowDefinition = `-- name: CreateWorkflowDefinition :execrows
+INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
+VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING
+`
+
+type CreateWorkflowDefinitionParams struct {
+	ProjectID string
+	Ref       string
+	Revision  int64
+	Published bool
+	Source    string
+	Presets   string
+}
+
+func (q *Queries) CreateWorkflowDefinition(ctx context.Context, arg CreateWorkflowDefinitionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createWorkflowDefinition,
+		arg.ProjectID,
+		arg.Ref,
+		arg.Revision,
+		arg.Published,
+		arg.Source,
+		arg.Presets,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const currentWorkflowRun = `-- name: CurrentWorkflowRun :one
 SELECT r.id, r.root, r.epoch, r.executor, r.snapshot, r.policy, r.item, r.cycle, r.generation, r.item_revision, r.contract, r.checkout, r.revision, r.active, r.blocked, r.continuation, r.deadline, r.checkpoint FROM workflow_runs r JOIN workflow_owners o ON r.root=o.root AND o.run_id=r.id AND o.executor=r.executor
 JOIN task_workflows t ON t.task_id=r.root AND t.epoch=r.epoch WHERE r.id=?
@@ -309,6 +338,41 @@ func (q *Queries) CurrentWorkflowRun(ctx context.Context, id string) (WorkflowRu
 		&i.Checkpoint,
 	)
 	return i, err
+}
+
+const deleteWorkflowDraft = `-- name: DeleteWorkflowDraft :execrows
+DELETE FROM workflow_catalogue WHERE project_id=? AND ref=? AND revision=? AND NOT published
+`
+
+type DeleteWorkflowDraftParams struct {
+	ProjectID string
+	Ref       string
+	Revision  int64
+}
+
+func (q *Queries) DeleteWorkflowDraft(ctx context.Context, arg DeleteWorkflowDraftParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteWorkflowDraft, arg.ProjectID, arg.Ref, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteWorkflowPublications = `-- name: DeleteWorkflowPublications :execrows
+DELETE FROM workflow_catalogue WHERE project_id=? AND substr(ref,1,instr(ref,'@')-1)=?2 AND published
+`
+
+type DeleteWorkflowPublicationsParams struct {
+	ProjectID string
+	Family    string
+}
+
+func (q *Queries) DeleteWorkflowPublications(ctx context.Context, arg DeleteWorkflowPublicationsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteWorkflowPublications, arg.ProjectID, arg.Family)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const endWorkflowCycle = `-- name: EndWorkflowCycle :execrows
@@ -1023,6 +1087,62 @@ func (q *Queries) RetireWorkflowCommand(ctx context.Context, effectKey string) e
 	return err
 }
 
+const retiredWorkflowFamilies = `-- name: RetiredWorkflowFamilies :many
+SELECT family FROM workflow_families WHERE project_id=? AND deleted
+`
+
+func (q *Queries) RetiredWorkflowFamilies(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, retiredWorkflowFamilies, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var family string
+		if err := rows.Scan(&family); err != nil {
+			return nil, err
+		}
+		items = append(items, family)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveWorkflowDefinition = `-- name: SaveWorkflowDefinition :execrows
+UPDATE workflow_catalogue SET revision=revision+1,published=?,source=?,presets=?
+WHERE project_id=? AND ref=? AND revision=? AND NOT published
+`
+
+type SaveWorkflowDefinitionParams struct {
+	Published bool
+	Source    string
+	Presets   string
+	ProjectID string
+	Ref       string
+	Revision  int64
+}
+
+func (q *Queries) SaveWorkflowDefinition(ctx context.Context, arg SaveWorkflowDefinitionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, saveWorkflowDefinition,
+		arg.Published,
+		arg.Source,
+		arg.Presets,
+		arg.ProjectID,
+		arg.Ref,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const saveWorkflowInput = `-- name: SaveWorkflowInput :exec
 INSERT INTO workflow_inputs(root,position,path,sha,content) VALUES(?,?,?,?,?)
 `
@@ -1202,6 +1322,78 @@ func (q *Queries) TakeWorkflowChatOpening(ctx context.Context, root string) (tim
 	return reserved_at, err
 }
 
+const touchWorkflowFamily = `-- name: TouchWorkflowFamily :one
+INSERT INTO workflow_families(project_id,family,name,description) VALUES(?1,?2,?3,?4)
+ON CONFLICT(project_id,family) DO UPDATE SET generation=generation+1,
+ name=CASE WHEN excluded.name='' THEN name ELSE excluded.name END,
+ description=CASE WHEN excluded.name='' THEN description ELSE excluded.description END
+WHERE NOT deleted AND (excluded.name='' OR NOT EXISTS (
+ SELECT 1 FROM workflow_catalogue c WHERE c.project_id=excluded.project_id AND substr(c.ref,1,instr(c.ref,'@')-1)=excluded.family
+))
+RETURNING project_id, family, generation, name, description, archived, deleted, draft_floor
+`
+
+type TouchWorkflowFamilyParams struct {
+	ProjectID   string
+	Family      string
+	Name        string
+	Description string
+}
+
+func (q *Queries) TouchWorkflowFamily(ctx context.Context, arg TouchWorkflowFamilyParams) (WorkflowFamily, error) {
+	row := q.db.QueryRowContext(ctx, touchWorkflowFamily,
+		arg.ProjectID,
+		arg.Family,
+		arg.Name,
+		arg.Description,
+	)
+	var i WorkflowFamily
+	err := row.Scan(
+		&i.ProjectID,
+		&i.Family,
+		&i.Generation,
+		&i.Name,
+		&i.Description,
+		&i.Archived,
+		&i.Deleted,
+		&i.DraftFloor,
+	)
+	return i, err
+}
+
+const updateWorkflowFamily = `-- name: UpdateWorkflowFamily :execrows
+UPDATE workflow_families SET name=?,description=?,archived=?,deleted=?,draft_floor=?,generation=generation+1
+WHERE project_id=? AND family=? AND generation=? AND NOT deleted
+`
+
+type UpdateWorkflowFamilyParams struct {
+	Name        string
+	Description string
+	Archived    bool
+	Deleted     bool
+	DraftFloor  int64
+	ProjectID   string
+	Family      string
+	Generation  int64
+}
+
+func (q *Queries) UpdateWorkflowFamily(ctx context.Context, arg UpdateWorkflowFamilyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateWorkflowFamily,
+		arg.Name,
+		arg.Description,
+		arg.Archived,
+		arg.Deleted,
+		arg.DraftFloor,
+		arg.ProjectID,
+		arg.Family,
+		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const withdrawInterruptedWorkflowOpening = `-- name: WithdrawInterruptedWorkflowOpening :execrows
 UPDATE workflow_chat_openings SET withdrawn=1
 WHERE workflow_chat_openings.root=?1 AND epoch=?2 AND withdrawn=0
@@ -1263,18 +1455,34 @@ func (q *Queries) WorkflowAgentCommand(ctx context.Context, agentRequest string)
 }
 
 const workflowCatalogue = `-- name: WorkflowCatalogue :many
-SELECT project_id, ref, revision, published, source, presets FROM workflow_catalogue WHERE project_id=? ORDER BY ref
+SELECT c.project_id, c.ref, c.revision, c.published, c.source, c.presets, f.generation, f.name, f.description, f.archived
+FROM workflow_catalogue c JOIN workflow_families f
+ ON f.project_id=c.project_id AND f.family=substr(c.ref,1,instr(c.ref,'@')-1)
+WHERE c.project_id=? ORDER BY c.ref
 `
 
-func (q *Queries) WorkflowCatalogue(ctx context.Context, projectID string) ([]WorkflowCatalogue, error) {
+type WorkflowCatalogueRow struct {
+	ProjectID   string
+	Ref         string
+	Revision    int64
+	Published   bool
+	Source      string
+	Presets     string
+	Generation  int64
+	Name        string
+	Description string
+	Archived    bool
+}
+
+func (q *Queries) WorkflowCatalogue(ctx context.Context, projectID string) ([]WorkflowCatalogueRow, error) {
 	rows, err := q.db.QueryContext(ctx, workflowCatalogue, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WorkflowCatalogue{}
+	items := []WorkflowCatalogueRow{}
 	for rows.Next() {
-		var i WorkflowCatalogue
+		var i WorkflowCatalogueRow
 		if err := rows.Scan(
 			&i.ProjectID,
 			&i.Ref,
@@ -1282,6 +1490,10 @@ func (q *Queries) WorkflowCatalogue(ctx context.Context, projectID string) ([]Wo
 			&i.Published,
 			&i.Source,
 			&i.Presets,
+			&i.Generation,
+			&i.Name,
+			&i.Description,
+			&i.Archived,
 		); err != nil {
 			return nil, err
 		}
@@ -1457,6 +1669,31 @@ func (q *Queries) WorkflowExecutionLocked(ctx context.Context, root domain.Sessi
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const workflowFamily = `-- name: WorkflowFamily :one
+SELECT project_id, family, generation, name, description, archived, deleted, draft_floor FROM workflow_families WHERE project_id=? AND family=?
+`
+
+type WorkflowFamilyParams struct {
+	ProjectID string
+	Family    string
+}
+
+func (q *Queries) WorkflowFamily(ctx context.Context, arg WorkflowFamilyParams) (WorkflowFamily, error) {
+	row := q.db.QueryRowContext(ctx, workflowFamily, arg.ProjectID, arg.Family)
+	var i WorkflowFamily
+	err := row.Scan(
+		&i.ProjectID,
+		&i.Family,
+		&i.Generation,
+		&i.Name,
+		&i.Description,
+		&i.Archived,
+		&i.Deleted,
+		&i.DraftFloor,
+	)
+	return i, err
 }
 
 const workflowGraph = `-- name: WorkflowGraph :one
@@ -2141,6 +2378,49 @@ func (q *Queries) WorkflowQueueBlocked(ctx context.Context, arg WorkflowQueueBlo
 	return exists, err
 }
 
+const workflowSelections = `-- name: WorkflowSelections :many
+SELECT CAST(kind AS TEXT) AS kind, id, CAST(COALESCE(ref,'') AS TEXT) AS ref,
+ CAST(COALESCE(snapshot,'') AS TEXT) AS snapshot, CAST(invalid AS INTEGER) AS invalid
+FROM workflow_selections WHERE project_id=?1 AND (invalid OR COALESCE(ref,'')<>'' OR COALESCE(snapshot,'')<>'') ORDER BY kind,id
+`
+
+type WorkflowSelectionsRow struct {
+	Kind     string
+	ID       string
+	Ref      string
+	Snapshot string
+	Invalid  int64
+}
+
+func (q *Queries) WorkflowSelections(ctx context.Context, projectID string) ([]WorkflowSelectionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, workflowSelections, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowSelectionsRow{}
+	for rows.Next() {
+		var i WorkflowSelectionsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.Ref,
+			&i.Snapshot,
+			&i.Invalid,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const workflowSignals = `-- name: WorkflowSignals :many
 SELECT run_id, signal_key, name, revision, evidence, offered, receipt FROM workflow_signals WHERE run_id=? ORDER BY revision,rowid
 `
@@ -2260,36 +2540,4 @@ func (q *Queries) WorkflowTimer(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const writeWorkflowDefinition = `-- name: WriteWorkflowDefinition :execrows
-INSERT INTO workflow_catalogue(project_id,ref,revision,published,source,presets)
-SELECT ?1,?2,?3+1,?4,?5,?6
-WHERE ?3=0 OR EXISTS(SELECT 1 FROM workflow_catalogue WHERE project_id=?1 AND ref=?2)
-ON CONFLICT(project_id,ref) DO UPDATE SET revision=excluded.revision,published=excluded.published,source=excluded.source,presets=excluded.presets
-WHERE workflow_catalogue.published=0 AND workflow_catalogue.revision=excluded.revision-1
-`
-
-type WriteWorkflowDefinitionParams struct {
-	ProjectID string
-	Ref       string
-	Expected  interface{}
-	Published bool
-	Source    string
-	Presets   string
-}
-
-func (q *Queries) WriteWorkflowDefinition(ctx context.Context, arg WriteWorkflowDefinitionParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, writeWorkflowDefinition,
-		arg.ProjectID,
-		arg.Ref,
-		arg.Expected,
-		arg.Published,
-		arg.Source,
-		arg.Presets,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }

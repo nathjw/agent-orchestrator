@@ -474,3 +474,20 @@ func TestWorkflowUnusedOpenedContractAfterUpgrade(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowLibraryUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261223160744939); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.first@1',3,1,'original','[]'),('p','team.first@2',7,0,'steps: [','[]')`)
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_families WHERE family='team.first' AND generation=1 AND NOT archived`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM workflow_catalogue WHERE revision=3 AND source='original' AND published`, 1)
+	if _, err := db.Exec("UPDATE workflow_catalogue SET source='changed'"); err == nil {
+		t.Fatal("mutable publication")
+	}
+}
