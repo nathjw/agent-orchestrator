@@ -31,8 +31,9 @@ export function WorkflowPicker({ choices, label, value, onChange, disabled, comp
 	const family = families.find(f => f.best.id === familyOf(value));
 	const latest = family?.best;
 	const version = versionOf(value);
-	const hint = status || (current?.definition.family?.archived ? "Archived" : current?.blocked ||
-		(value && !current ? "Missing" : latest && !latest.blocked && !latest.manual && latest.version > version ? "v" + latest.version + " available" : ""));
+	const issues = [current?.definition.family?.archived && "Archived", current?.blocked].filter(Boolean).join(" · ");
+	const hint = status || issues || (value && !current ? "Missing" :
+		latest && !latest.blocked && !latest.manual && latest.version > version ? "v" + latest.version + " available" : "");
 	const name = value ? current?.name || workflowName(value) : placeholder ?? "Default";
 	const duplicate = (names.get(name.toLowerCase()) ?? 0) > 1;
 	const query = search.trim().toLowerCase();
