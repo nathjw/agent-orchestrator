@@ -16,7 +16,7 @@ import { useCatalogue } from "../../renderer/hooks/useTaskTypes";
 import { useBackNavigation, useBackNavigationAction } from "../../renderer/lib/back-navigation";
 import { remoteHostStatus } from "../../renderer/lib/remote-hosts";
 import {
-	draftKey, familyOf, newWorkflow, rememberDraft, workflowName,
+	draftKey, familyOf, newWorkflow, projectRef, versionOf, rememberDraft, workflowName,
 	type Catalogue, type Definition, type WorkflowDocument,
 } from "../../renderer/lib/workflow-definitions";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../renderer/types/workspace";
@@ -156,7 +156,7 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 	for (const doc of unsaved) cards.push({ doc, kind: "Unsaved" });
 	for (const definition of catalogue.definitions) {
 		if (!definition.published) {
-			const edits = unsaved.filter((doc) => doc.base === definition.ref && doc.definition.ref === definition.ref);
+			const edits = unsaved.filter((doc) => "saved" in doc && doc.saved?.ref === definition.ref && doc.definition.ref === definition.ref);
 			const resumed = local.find((doc) => "past" in doc && !dirty(doc) && !doc.conflict &&
 				doc.definition.ref === definition.ref && doc.definition.revision === definition.revision);
 			if (!edits.some((doc) => doc.definition.revision === definition.revision && !("conflict" in doc && doc.conflict)))
@@ -169,13 +169,13 @@ function entries(catalogue: Catalogue, local: WorkflowDocument[], filter: typeof
 		if (filter === "Tasks" && !definition.taskType) continue;
 		if (filter === "Reusable" && definition.taskType) continue;
 		if (!matches(definition, definition.ref.startsWith("ao.") ? "Built-in" : "Published")) continue;
-		const name = definition.ref.split("@")[0];
+		const name = familyOf(definition.ref);
 		const revisions = groups.get(name) ?? [];
 		revisions.push(definition);
 		groups.set(name, revisions);
 	}
 	for (const revisions of groups.values()) {
-		const [definition, ...older] = revisions.sort((a, b) => Number(b.ref.split("@")[1]) - Number(a.ref.split("@")[1]));
+		const [definition, ...older] = revisions.sort((a, b) => versionOf(b.ref) - versionOf(a.ref));
 		cards.push({ doc: { definition }, kind: definition.family?.archived ? "Archived" : definition.ref.startsWith("ao.") ? "Built-in" : "Published", older });
 	}
 	for (const definition of catalogue.examples) cards.push({ doc: { definition, example: true }, kind: "Example" });
@@ -221,7 +221,7 @@ function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
 	const start = (template?: Definition) => {
 		setManaged(undefined);
 		const taken = [...catalogue.definitions.map((d) => d.ref), ...local.map((d) => d.definition.ref)];
-		const next = newWorkflow(taken, template);
+		const next = newWorkflow(projectRef(template ? workflowName(template.ref) : "new", [...taken, ...catalogue.retired ?? []]), template);
 		rememberDraft(cache, key, next);
 		open(next, create.current!);
 	};

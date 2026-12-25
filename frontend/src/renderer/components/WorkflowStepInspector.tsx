@@ -76,7 +76,7 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 			{!!dependents.length && <p>Used by {dependents.map(d => d.title).join(", ")}. Disconnect before renaming.</p>}
 			{v.id && !validName(String(v.id)) && <p className="text-error">Use a letter first, then letters, numbers, underscores or hyphens.</p>}
 		</label>}
-		{node.kind === "call" && <WorkflowCalls {...context} scope={node.scope} catalogue={catalogue} step={v} change={change} inspect={inspect} />}
+		{node.kind === "call" && <WorkflowCalls {...context} graph={graph} scope={node.scope} catalogue={catalogue} step={v} change={change} inspect={inspect} />}
 		{node.kind === "event" && <>
 			{selectField("event", "When this happens", events.map(c => c.name))}
 			<p>The trigger supplies the current event. Each occurrence can start these steps while the workflow is active.</p>

@@ -6785,7 +6785,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: List project workflow definitions, callable revisions and event contracts
+      summary: List project workflows, exact call contracts and expansion limits
       tags:
       - sessions
     post:
@@ -6815,7 +6815,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: editWorkflow
+      summary: Inspect, save, move or publish a workflow
       tags:
       - sessions
   /api/v1/projects/{projectId}/workflows/manage:
@@ -21611,6 +21611,10 @@ components:
           type: array
         management:
           type: boolean
+        maxDepth:
+          type: integer
+        maxExpanded:
+          type: integer
         presets:
           items:
             $ref: '#/components/schemas/WorkflowPreset'
@@ -21623,6 +21627,10 @@ components:
           type: object
         replacement:
           type: string
+        retired:
+          items:
+            type: string
+          type: array
       required:
       - contracts
       - definitions
@@ -21636,6 +21644,8 @@ components:
           type: string
         definition:
           $ref: '#/components/schemas/WorkflowDefinition'
+        moveFrom:
+          $ref: '#/components/schemas/WorkflowDraftOrigin'
         operation:
           enum:
           - copy
@@ -31562,9 +31572,17 @@ components:
           items:
             type: string
           type: array
+        depth:
+          type: integer
+        expanded:
+          type: integer
         lead:
           type: boolean
+        mergeIssue:
+          type: string
         panelIssue:
+          type: string
+        queueIssue:
           type: string
         reactive:
           type: boolean
@@ -31640,6 +31658,21 @@ components:
       required:
       - version
       - content
+      type: object
+    WorkflowDraftOrigin:
+      properties:
+        generation:
+          format: int64
+          type: integer
+        ref:
+          type: string
+        revision:
+          format: int64
+          type: integer
+      required:
+      - generation
+      - ref
+      - revision
       type: object
     WorkflowFamily:
       properties:

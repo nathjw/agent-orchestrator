@@ -2311,10 +2311,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List project workflow definitions, callable revisions and event contracts */
+        /** List project workflows, exact call contracts and expansion limits */
         get: operations["getWorkflowCatalogue"];
         put?: never;
-        /** editWorkflow */
+        /** Inspect, save, move or publish a workflow */
         post: operations["editWorkflow"];
         delete?: never;
         options?: never;
@@ -7196,6 +7196,8 @@ export interface components {
             definitions: components["schemas"]["WorkflowDefinition"][];
             examples: components["schemas"]["WorkflowDefinition"][];
             management?: boolean;
+            maxDepth?: number;
+            maxExpanded?: number;
             presets: components["schemas"]["WorkflowPreset"][];
             records?: {
                 [key: string]: {
@@ -7203,10 +7205,12 @@ export interface components {
                 };
             };
             replacement: string;
+            retired?: string[];
         };
         ControllersWorkflowEdit: {
             base?: string;
             definition: components["schemas"]["WorkflowDefinition"];
+            moveFrom?: components["schemas"]["WorkflowDraftOrigin"];
             /** @enum {string} */
             operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse";
             review?: components["schemas"]["WorkflowReviewerSelection"];
@@ -11037,8 +11041,12 @@ export interface components {
         };
         WorkflowCallContract: {
             dependencies?: string[];
+            depth?: number;
+            expanded?: number;
             lead?: boolean;
+            mergeIssue?: string;
             panelIssue?: string;
+            queueIssue?: string;
             reactive?: boolean;
             reviewers?: string[];
             signals?: string[];
@@ -11067,6 +11075,13 @@ export interface components {
         WorkflowDocumentVersion: {
             content: string;
             version: string;
+        };
+        WorkflowDraftOrigin: {
+            /** Format: int64 */
+            generation: number;
+            ref: string;
+            /** Format: int64 */
+            revision: number;
         };
         WorkflowFamily: {
             archived: boolean;

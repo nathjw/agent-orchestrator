@@ -1,3 +1,4 @@
+import { pickWorkflow } from "../../renderer/components/workflow-picker.test-support";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -255,8 +256,8 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	});
 	const { user, dialog } = await editor();
 	await user.click(dialog.getByRole("checkbox", { name: "Draft" }));
-	const picker = dialog.getByRole("combobox", { name: "Workflow" });
-	await user.selectOptions(picker, ref);
+	const picker = dialog.getByRole("button", { name: "Workflow" });
+	await pickWorkflow(user, picker, ref);
 	const apply = async () => {
 		await user.click(await dialog.findByRole("button", { name: "Use these reviewers" }));
 		await waitFor(() => expect(dialog.getByLabelText("Reviewer harness")).toHaveValue("claude-code"));
@@ -269,10 +270,10 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	await user.click(dialog.getByText("Additional reviewers", { exact: true }));
 	await user.click(dialog.getByRole("button", { name: "Remove additional reviewer 1" }));
 	expect(dialog.queryByRole("button", { name: "Undo" })).toBeNull();
-	await user.selectOptions(picker, "");
+	await pickWorkflow(user, picker, "");
 	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
 	expect(dialog.getByLabelText("Reviewer harness")).toHaveValue(defaults.reviewer.harness);
-	await user.selectOptions(picker, ref);
+	await pickWorkflow(user, picker, ref);
 	await apply();
 	expect(dialog.queryByText(/Use @owner/)).toBeNull();
 	expect(dialog.getByRole("textbox", { name: "Work item prompt" })).toHaveValue("Fix the regression");
@@ -369,7 +370,7 @@ it("preserves the project model inherited by both reviewers when a saved panel d
 	const reopen = savedPanelFixture();
 	const { user, dialog } = await editor();
 	await user.click(dialog.getByRole("checkbox", { name: "Draft" }));
-	await user.selectOptions(dialog.getByRole("combobox", { name: "Workflow" }), panelRef);
+	await pickWorkflow(user, dialog.getByRole("button", { name: "Workflow" }), panelRef);
 	await user.click(await dialog.findByText("Use these reviewers"));
 	const save = dialog.getByText("Save draft");
 	await waitFor(() => expect(save).toBeEnabled());
@@ -416,13 +417,13 @@ it("sends the fresh panel key on brief-only pending edits and retains the edit o
 it("drops an inherited supporting reviewer on Default after a primary approval edit", async () => {
 	savedPanelFixture();
 	const { user, dialog } = await editor();
-	const picker = dialog.getByRole("combobox", { name: "Workflow" });
-	await user.selectOptions(picker, panelRef);
+	const picker = dialog.getByRole("button", { name: "Workflow" });
+	await pickWorkflow(user, picker, panelRef);
 	await user.click(await dialog.findByText("Use these reviewers"));
 	await dialog.findByText("Undo");
 	await user.click(dialog.getByRole("button", { name: "Reviewer approval" }));
 	await dialog.findByText(/Already matches/);
-	await user.selectOptions(picker, "");
+	await pickWorkflow(user, picker, "");
 	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
 	await user.click(dialog.getByText("Add to queue"));
 	const settings = api.post.mock.calls.find(([path]) => path.endsWith("/work-queue/items"))![1].body.settings;

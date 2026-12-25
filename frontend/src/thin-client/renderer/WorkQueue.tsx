@@ -320,7 +320,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
    <div className="mx-auto grid w-full max-w-6xl min-w-0 grid-cols-1 gap-6 @min-[56rem]:grid-cols-[minmax(0,1fr)_24rem] @min-[64rem]:gap-8">
     <div className="min-w-0 space-y-5">
      <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
-     <TaskWorkflowFields hostId={hostId} projectId={projectId} draft={isDraft} readOnly={readOnly}
+     <TaskWorkflowFields hostId={hostId} projectId={projectId} draft={isDraft} readOnly={readOnly} queueAutoMerge={Boolean(settings.autoMerge)}
       onValidityChange={validatePanel} lead={JSON.stringify(settings.lead)} undo={panelUndo}
       review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}}
       value={{taskType:settings.taskType,workflowRef:settings.workflowRef,workflowPublisher:settings.workflowPublisher,

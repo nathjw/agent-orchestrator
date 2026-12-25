@@ -30,6 +30,7 @@ export type Session = Frame & {
 	localId: string;
 	example?: boolean;
 	base?: string;
+	sourceRef?: string;
 	saved?: Definition;
 	yaml: boolean;
 	past: Frame[];
@@ -46,6 +47,7 @@ export function openSession(opened: WorkflowDocument): Session {
 	} : d;
 	return {
 		definition, example: opened.example, localId: opened.localId ?? crypto.randomUUID(),
+		sourceRef: opened.sourceRef,
 		base: opened.base ?? (opened.localId || opened.example ? undefined : d.ref),
 		saved: opened.localId ? undefined : definition,
 		lastParsed: doc ? definition : undefined,
@@ -164,7 +166,7 @@ export function parsed(s: Session, result: Definition): Session {
 
 export function acknowledge(s: Session, saved: Definition, submitted = s.definition): Session {
 	if (saved.published) return openSession({ definition: saved });
-	const base = { ...s, base: saved.ref, saved, conflict: undefined };
+	const base = { ...s, base: s.sourceRef && s.base === s.sourceRef ? s.base : saved.ref, saved, conflict: undefined };
 	if (s.definition !== submitted) {
 		// Typing during a direct YAML save moves the submitted text into
 		// history. Apply the acknowledged identity to that frame and any

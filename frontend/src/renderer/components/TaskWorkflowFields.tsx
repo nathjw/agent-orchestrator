@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WorkflowPanelComparison } from "./WorkflowPanelComparison";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { modelIdLabel } from "../lib/model-labels";
 import { apiErrorException } from "../lib/api-error-exception";
-import { workflowName } from "../lib/workflow-definitions";
+import { workflowChoices } from "../lib/workflow-choices";
+import { WorkflowPicker } from "./WorkflowPicker";
 import {
 	useCatalogue,
 	useWorkflowConnection,
@@ -110,6 +111,7 @@ export function TaskWorkflowFields({
 	hostId,
 	projectId,
 	review,
+	queueAutoMerge,
 	disabled = false,
 	allowReview = true,
 	defaultsOnly = false,
@@ -125,6 +127,8 @@ export function TaskWorkflowFields({
 	hostId?: string;
 	projectId?: string;
 	review?: components["schemas"]["WorkflowReviewerSelection"];
+	/** Undefined for direct tasks, which have no queue delivery requirement. */
+	queueAutoMerge?: boolean;
 	disabled?: boolean;
 	allowReview?: boolean;
 	defaultsOnly?: boolean;
@@ -134,9 +138,19 @@ export function TaskWorkflowFields({
 	const types = useTaskTypes(hostId, true, projectId);
 	const catalogue = useCatalogue(hostId, projectId);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
-	const definition = catalogue.data?.definitions.find(
-		(d) => d.published && d.ref === value.workflowRef && (refs.includes(d.ref) || (d.family?.archived && d.taskType === (value.taskType ?? "implementation"))),
-	);
+	const selected = value.taskType ?? "implementation";
+	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d => {
+		if (d.taskType !== selected) return { blocked: d.taskType
+			? "For " + (taskTypeLabels[d.taskType as TaskType] ?? d.taskType) + " tasks only"
+			: "Use inside another workflow" };
+		if (queueAutoMerge === undefined) return {};
+		const contract = catalogue.data?.calls?.[d.ref];
+		const merge = selected === "implementation" && queueAutoMerge;
+		const issue = merge ? contract?.mergeIssue : contract?.queueIssue;
+		return issue ? { blocked: (merge ? "Auto Merge unavailable · " : "Queue delivery unavailable · ") + issue } : {};
+	}), [catalogue.data, selected, queueAutoMerge]);
+	const current = choices.byRef.get(value.workflowRef ?? "");
+	const definition = current && !current.blocked ? current.definition : undefined;
 	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
 	const scope = JSON.stringify([
 		hostId,
@@ -148,9 +162,9 @@ export function TaskWorkflowFields({
 		review?.worker,
 		review?.autoReview,
 	]);
-	const target = JSON.stringify([scope, review?.reviewers, draft, disabled]);
+	const target = JSON.stringify([scope, review?.reviewers, draft, disabled, queueAutoMerge]);
 	const check = useQuery({
-		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead],
+		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, value.taskType],
 		enabled: !!hostId && !!projectId && !!definition,
 		retry: false,
 		queryFn: async () => {
@@ -167,7 +181,7 @@ export function TaskWorkflowFields({
 			return data;
 		},
 	});
-	const preview = definition && !check.isError ? check.data : undefined;
+	const preview = definition && !check.isError && !check.isFetching ? check.data : undefined;
 	const publisher = preview?.workflowPublisher;
 	const selectedPublisher = value.workflowPublisher;
 	const samePublisher =
@@ -180,7 +194,8 @@ export function TaskWorkflowFields({
 		value.workflowPanelKey === panel.key &&
 		(queued ? !!undo && !undo.edited && panel.matches : !panel.matches);
 	const ready = !panel || (!!panel.key && (panel.matches || applied));
-	const valid = !definition || (!check.isFetching && !!preview && (!active || (ready && (draft || !!samePublisher))));
+	const valid = !value.workflowRef || (workflowSupported(value, types.data) &&
+		(!definition ? fallback : defaultsOnly || (!!preview && (!active || (ready && (draft || !!samePublisher))))));
 	const panelActive = preview ? active : undefined;
 	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive), [onValidityChange, valid, panel, panelActive]);
 
@@ -246,7 +261,6 @@ export function TaskWorkflowFields({
 				: undefined,
 		);
 	};
-	const selected = value.taskType ?? "implementation";
 	const supported =
 		workflowSupported(value, types.data) &&
 		(selected === "implementation" || types.data?.some((option) => option.type === selected));
@@ -275,7 +289,7 @@ export function TaskWorkflowFields({
 			/>
 			{!types.isPending && !(projectId && catalogue.isPending) && (!supported || types.isError) && (
 				<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
-					{types.error?.message ??
+					{(catalogue.isError && value.workflowRef ? "Could not check " + value.workflowRef + " on this host." : types.error?.message) ??
 						(value.workflowRef
 							? `This host does not support ${value.workflowRef} for ${taskTypeLabels[selected]}. Choose another revision or Default.`
 							: `${taskTypeLabels[selected]} is temporarily unavailable.`)}
@@ -286,22 +300,15 @@ export function TaskWorkflowFields({
 			)}
 			{(catalogue.data || (value.workflowRef && !fallback)) && selected !== "pr_review" && (
 				<>
-					<WorkflowSelect
-						label="Workflow"
-						compact={compact}
-						disabled={disabled}
-						value={value.workflowRef ?? ""}
-						onChange={(ref) => reset({ ...value, workflowRef: ref || undefined })}
-						options={[
-							{ value: "", label: "Default" },
-							...Array.from(new Set([...refs, ...(value.workflowRef ? [value.workflowRef] : [])])).map((ref) => ({
-								value: ref,
-								label: workflowName(ref, catalogue.data?.definitions.find(d => d.ref === ref)) + " · " + ref +
-									(refs.includes(ref) ? "" : definition?.family?.archived ? " · Archived" : " · unavailable"),
-								disabled: !refs.includes(ref),
-							})),
-						]}
-					/>
+					<div className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
+						<span>Workflow</span>
+						<WorkflowPicker key={JSON.stringify([hostId, projectId, connection, selected])}
+							label="Workflow" compact={compact} disabled={disabled}
+							status={catalogue.isError || types.isError ? "Temporarily unavailable" :
+								projectId && catalogue.isPending ? "Loading workflows…" : undefined}
+							value={value.workflowRef ?? ""} choices={choices}
+							onChange={ref => reset({ ...value, workflowRef: ref || undefined })} />
+					</div>
 					{notice && (
 						<p role="alert" className="w-full">
 							{notice}
@@ -459,18 +466,17 @@ export function TaskWorkflowFields({
 						type="checkbox"
 						className="accent-primary"
 						checked={!!value.workflowRef}
-						onChange={(event) =>
-							onChange({
-								...value,
-								workflowPanelKey: undefined,
-								workflowRef: event.target.checked ? "ao.implementation@1" : undefined,
-								workflowPublisher: undefined,
-							})
-						}
+						onChange={event => reset({ ...value, workflowRef: event.target.checked ? "ao.implementation@1" : undefined })}
 					/>
 					Use workflow engine (preview)
 				</label>
 			)}
+			{fallback && value.workflowRef && <span className="text-xs text-muted-foreground">Implementation v1 · {value.workflowRef}</span>}
+			{projectId && catalogue.isError && selected !== "pr_review" && <div className="text-xs text-muted-foreground">
+				{!catalogue.data && (!value.workflowRef || fallback) && "Project workflows temporarily unavailable. "}
+				<button type="button" disabled={catalogue.isFetching} className="underline"
+					onClick={() => void catalogue.refetch()}>Retry workflows</button>
+			</div>}
 			{selected === "planning" && (
 				<WorkflowSelect
 					label="Expected output"

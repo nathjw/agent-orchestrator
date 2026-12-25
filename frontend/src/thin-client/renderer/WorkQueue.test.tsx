@@ -1,3 +1,4 @@
+import { pickWorkflow } from "../../renderer/components/workflow-picker.test-support";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -802,11 +803,11 @@ it.each(["ao.implementation@1","team.build@1"])("shows an agent's proposed %s an
  const user=await setup();
  await user.click(screen.getByRole("button",{name:"Implement first"}));
  const editor=within(await screen.findByRole("dialog",{name:"Work item"}));
- const workflow=await editor.findByRole("combobox",{name:"Workflow"});
+ const workflow=await editor.findByRole("button",{name:"Workflow"});
  expect(workflow).toHaveValue(workflowRef);
  expect(editor.getByRole("checkbox",{name:"Draft"})).toBeChecked();
  expect(mocks.put).not.toHaveBeenCalled();
- await user.selectOptions(workflow,"");
+ await pickWorkflow(user,workflow,"");
  await user.click(editor.getByRole("button",{name:"Save changes"}));
  const body=mocks.put.mock.calls[0][1].body;
  expect(body).toMatchObject({draft:true,revision:1,settings:{autoReview:true,autoMerge:true}});
@@ -828,7 +829,7 @@ it("protects the retained queue selection after navigating to the workflow libra
  const cache = new QueryClient();
  const user = await setup("host", "p", null, cache);
  await user.click(screen.getByRole("button", { name: "Work item" }));
- await user.selectOptions(await screen.findByRole("combobox", { name: "Workflow" }), ref);
+ await pickWorkflow(user, await screen.findByRole("button", { name: "Workflow" }), ref);
  cleanup();
  expect(cache.getQueryCache().findAll({ queryKey: ["workflow-preview"], type: "active" })).toHaveLength(0);
  archived = true;
@@ -849,4 +850,115 @@ it("protects the retained queue selection after navigating to the workflow libra
  await user.click(remove());
  act(() => useWorkQueueDraftStore.setState({ drafts }));
  expect(remove()).toBeDisabled();
+});
+
+it.each([9, 12])("retains a saved exact queue pin across catalogue refresh until an explicit change (v%s)", async version => {
+	const cache = new QueryClient();
+	const old = "team.design-first@9", latest = "team.design-first@12";
+	const item = { ...make("first", { draft: true, workflowRef: old }), prompt: "Saved brief",
+		settings: { ...settings, taskType: "implementation", workflowRef: old, workflowSnapshot: "saved" } };
+	data.items = [item];
+	const refs = [old];
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
+		if (path.endsWith("/workflows")) return { data: {
+			definitions: refs.map(ref => ({ ref, published: true, taskType: "implementation", source: "{}" })),
+		} };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	const user = await setup("host", "p", null, cache);
+	await user.click(screen.getByRole("button", { name: "Implement first" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	await editor.findByText(/2 initial turns/);
+	refs.push(latest);
+	await act(async () => { await cache.invalidateQueries({ queryKey: ["workflow-catalogue"] }); });
+	await editor.findByText("v12 available");
+	const picker = editor.getByRole("button", { name: "Workflow" });
+	expect(picker).toHaveValue(old);
+	await user.type(editor.getByLabelText("Work item title"), "Edited title");
+	if (version === 12) {
+		await user.click(picker);
+		await user.click(screen.getByRole("button", { name: /team.design-first@12/ }));
+	}
+	const save = editor.getByRole("button", { name: "Save changes" });
+	await waitFor(() => expect(save).toBeEnabled());
+	await user.click(save);
+	const ref = version === 12 ? latest : old;
+	expect(mocks.post.mock.calls.at(-1)![1].body.definition.ref).toBe(ref);
+	expect(mocks.put.mock.calls[0][1].body).toMatchObject({
+		draft: true, title: "Edited title", settings: { autoReview: true, autoMerge: true, workflowRef: ref },
+	});
+});
+
+it("ranks queue delivery before grouping and keeps the pin when Auto merge changes", async () => {
+	const old = "team.design-first@9", latest = "team.design-first@12";
+	const item = { ...make("first", { draft: true, workflowRef: old }), prompt: "Saved brief",
+		settings: { ...settings, taskType: "implementation", autoMerge: true, workflowRef: old, workflowSnapshot: "saved" } };
+	data.items = [item];
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
+		if (path.endsWith("/workflows")) return { data: {
+			definitions: [old, latest].map(ref => ({ ref, published: true, taskType: "implementation", source: "{}" })),
+			calls: { [old]: {}, [latest]: { mergeIssue: "signals.merged: missing or incompatible offer" } },
+		} };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	const user = await setup("host", "p");
+	await user.click(screen.getByRole("button", { name: "Implement first" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	await editor.findByText(/2 initial turns/);
+	const picker = editor.getByRole("button", { name: "Workflow" });
+	const merge = editor.getByRole("checkbox", { name: "Auto merge" });
+	await user.click(picker);
+	expect(screen.getByRole("button", { name: /team.design-first@9/ })).toBeEnabled();
+	await user.click(screen.getByRole("button", { name: /Choose another version/ }));
+	expect(screen.getByRole("button", { name: /team.design-first@12/ })).toBeDisabled();
+	await user.keyboard("{Escape}{Escape}");
+	await user.click(merge);
+	expect(picker).toHaveValue(old);
+	await editor.findByText("v12 available");
+	await user.click(picker);
+	await user.click(screen.getByRole("button", { name: /team.design-first@12/ }));
+	await user.click(merge);
+	expect(picker).toHaveValue(latest);
+	expect(editor.getByText(/signals.merged/)).toBeVisible();
+	expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	await user.click(merge);
+	await waitFor(() => expect(editor.getByRole("button", { name: "Save changes" })).toBeEnabled());
+	expect(picker).toHaveValue(latest);
+});
+
+it("shows the Auto Merge blocker alongside the archived queue pin without replacing it", async () => {
+	const ref = "team.design-first@9";
+	const item = { ...make("first", { draft: true, workflowRef: ref }), prompt: "Saved brief",
+		settings: { ...settings, taskType: "implementation", autoMerge: false, workflowRef: ref, workflowSnapshot: "saved" } };
+	data.items = [item];
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
+		if (path.endsWith("/workflows")) return { data: {
+			definitions: [], archived: [{ ref, published: true, taskType: "implementation", source: "{}",
+				family: { archived: true, name: "Design first", description: "", generation: 3 } }],
+			archivedCalls: { [ref]: { mergeIssue: "signals.merged: missing or incompatible offer" } },
+		} };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	const user = await setup("host", "p");
+	await user.click(screen.getByRole("button", { name: "Implement first" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	await editor.findByText(/2 initial turns/);
+	const picker = editor.getByRole("button", { name: "Workflow" });
+	const merge = editor.getByRole("checkbox", { name: "Auto merge" });
+	const save = editor.getByRole("button", { name: "Save changes" });
+	expect(editor.getByText("Archived")).toBeVisible();
+	await user.click(merge);
+	expect(save).toBeDisabled();
+	expect(picker).toHaveValue(ref);
+	expect(editor.getByText(/Archived/)).toHaveTextContent(/Auto Merge.*signals.merged/);
+	await user.click(merge);
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(editor.getByText("Archived")).toBeVisible();
+	expect(picker).toHaveValue(ref);
 });

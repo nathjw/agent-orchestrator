@@ -168,7 +168,7 @@ export function WorkflowCanvas(props: Props) {
 			target()?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 			const pane = inspector.current;
 			if (pane) {
-				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled, select:enabled"))
+				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled, select:enabled, button[data-workflow-picker]:enabled"))
 					.filter(el => !el.closest("details:not([open]), [hidden], [inert]") && (el.checkVisibility?.() ?? true));
 				const error = selected?.problems.includes(props.message) ? props.message : "";
 				const key = error.match(/\.(?:with|next|end|initial|transform)\.([\w-]+)/)?.[1];
@@ -511,7 +511,7 @@ export function WorkflowCanvas(props: Props) {
 					<DialogTitle>Call a workflow</DialogTitle>
 					<DialogDescription>Choose a published revision from this project.</DialogDescription>
 					{inserting !== undefined && <div className="wf-agent text-sm">
-						<WorkflowCalls step={{}} scope={scope} catalogue={catalogue} doc={doc} inspect={inspectCall}
+						<WorkflowCalls step={{}} graph={graph} scope={scope} catalogue={catalogue} doc={doc} inspect={inspectCall}
 							readOnly={readOnly} sources={availableSources({ available: [...scope.inherited, ...scope.rows.slice(0, inserting).map(record)] }, doc, catalogue)}
 							change={step => {
 								insert(undefined);

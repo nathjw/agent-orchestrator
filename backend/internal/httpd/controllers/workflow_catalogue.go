@@ -19,6 +19,7 @@ type WorkflowRunQuery struct {
 }
 
 type WorkflowEdit struct {
+	MoveFrom   *flow.DraftOrigin       `json:"moveFrom,omitempty"`
 	Review     *flow.ReviewerSelection `json:"review,omitempty"`
 	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse"`
 	Base       string                  `json:"base,omitempty"`
@@ -31,6 +32,9 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
+	Retired       []string                     `json:"retired,omitempty"`
+	MaxExpanded   int                          `json:"maxExpanded,omitempty"`
+	MaxDepth      int                          `json:"maxDepth,omitempty"`
 	Management    bool                         `json:"management,omitempty"`
 	Archived      []flow.Definition            `json:"archived,omitempty"`
 	ArchivedCalls map[string]flow.CallContract `json:"archivedCalls,omitempty"`
@@ -121,7 +125,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid definition request", nil)
 			return
 		}
-		v, err := c.Workflows.Store.EditWorkflowFor(ctx, project, in.Operation, in.Base, in.Definition, in.Review)
+		v, err := c.Workflows.Store.EditWorkflowDocument(ctx, project, in.Operation, in.Base, in.Definition, in.Review, in.MoveFrom)
 		c.workflowControl(w, r, v, err)
 		return
 	}
@@ -156,7 +160,9 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
 		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(), Presets: flow.Presets(),
 	}
-	if r.URL.Query().Get("includeArchived") == "true" {
+	result.MaxExpanded, result.MaxDepth = flow.AuthoringLimits()
+	if err == nil && r.URL.Query().Get("includeArchived") == "true" {
+		result.Retired, err = c.Workflows.Store.RetiredWorkflowFamilies(ctx, project)
 		result.Archived, result.ArchivedCalls = archived, hidden
 	}
 	c.workflowControl(w, r, result, err)

@@ -19,12 +19,13 @@ type Snapshot struct {
 	Registry Registry
 }
 type Plan struct {
-	observed map[string]bool
-	panel    []string
-	root     *program
-	facts    scope
-	snapshot Snapshot
-	hash     string
+	expanded, depth int
+	observed        map[string]bool
+	panel           []string
+	root            *program
+	facts           scope
+	snapshot        Snapshot
+	hash            string
 }
 
 // Observes reports watches and waits in the expanded graph, excluding unused registry entries.
@@ -74,7 +75,7 @@ type compiler struct {
 	base                             scope
 	contracts                        *schemas
 	stack, routes, actions, observed map[string]bool
-	cost, writers                    int
+	cost, writers, depth             int
 }
 type block struct {
 	*compiler
@@ -108,15 +109,22 @@ func Compile(root string, catalogue map[string]string, r Registry) (plan Plan, e
 		facts[name] = c.contracts.resolve("facts."+name, spec.Result, 0)
 	}
 	fn := c.compile(root, 1, false, false)
-	if r.RequiredAction != "" && !c.actions[r.RequiredAction] {
-		return plan, fmt.Errorf("steps: missing guarded action %s", r.RequiredAction)
+	if err := r.checkDelivery(fn, func(name string) bool { return c.actions[name] }); err != nil {
+		return plan, err
+	}
+	return Plan{expanded: c.cost, depth: c.depth, observed: c.observed, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
+}
+
+func (r Registry) checkDelivery(fn *program, hasAction func(string) bool) error {
+	if r.RequiredAction != "" && !hasAction(r.RequiredAction) {
+		return fmt.Errorf("steps: missing guarded action %s", r.RequiredAction)
 	}
 	if k := r.RequiredSignal; k != "" {
 		if !fn.emitted[k] || fn.signals[k].optional || fn.signals[k].kind != r.RequiredType {
-			return plan, fmt.Errorf("signals.%s: missing or incompatible offer", k)
+			return fmt.Errorf("signals.%s: missing or incompatible offer", k)
 		}
 	}
-	return Plan{observed: c.observed, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
+	return nil
 }
 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
@@ -132,6 +140,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		d.fail("$.id", "expected pinned revision "+id)
 	}
 	c.stack[id] = true
+	c.depth = max(c.depth, len(c.stack))
 	defer delete(c.stack, id)
 	c.Sources[id] = d.Canonical()
 	if len(c.Sources[id]) > maxBytes {

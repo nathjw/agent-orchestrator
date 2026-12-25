@@ -1,14 +1,16 @@
 import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
-import { callDocument, callProblem, pinCall, published, signalProblem, suggest } from "../lib/workflow-composition";
-import { record, type Scope } from "../lib/workflow-graph";
-import { fits, typeName } from "../lib/workflow-ports";
+import { callChoices, callDocument, panelChoices, pinCall, published, signalProblem, suggest } from "../lib/workflow-composition";
+import { record, type Graph, type Scope } from "../lib/workflow-graph";
+import { typeName } from "../lib/workflow-ports";
 import { projection, isRecord, type Fields, type Value } from "../lib/workflow-session";
-import { button, input } from "./WorkflowField";
+import { WorkflowPicker } from "./WorkflowPicker";
+import { button } from "./WorkflowField";
 import { Mappings, type ExpressionContext } from "./WorkflowExpression";
 
 type Props = ExpressionContext & {
 	catalogue: Catalogue;
+	graph: Graph;
 	scope: Scope;
 	step: Fields;
 	change: (step: Fields) => void;
@@ -19,24 +21,17 @@ function signature(fields: Value) {
 	return Object.entries(record(fields)).map(([k, type]) => k + " · " + typeName(type)).join(", ") || "None";
 }
 
-export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...context }: Props) {
+export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, ...context }: Props) {
 	const { doc, sources, readOnly } = context;
 	const [candidate, choose] = useState("");
 	const target = published(catalogue, step.call);
 	const current = callDocument(target);
-	const selected = catalogue.definitions.find(d => d.published && !d.family?.archived && d.ref === candidate);
+	const choices = callChoices(catalogue, doc, scope, step, sources, graph);
+	const choice = choices.byRef.get(candidate);
+	const selected = choice?.definition;
 	const next = callDocument(selected);
-	const alternatives = catalogue.definitions.filter(d => !d.family?.archived && d.published).map(def => {
-		const inputs = record(callDocument(def)?.inputs);
-		const needs = Object.values(inputs).some(type => {
-			const name = typeName(type);
-			return !name.endsWith("?") && !["Text", "Int", "Bool"].includes(name) &&
-				![...sources.values()].some(source => fits(source, name, doc));
-		});
-		return { def, problem: callProblem(def, catalogue, doc, scope, step), needs };
-	}).sort((a, b) => Number(!!a.problem) - Number(!!b.problem) || Number(a.needs) - Number(b.needs));
-	const problem = selected && callProblem(selected, catalogue, doc, scope, step);
-	const proposed = next && suggest(record(next.inputs), sources, doc);
+	const problem = choice?.blocked || selected?.family?.archived;
+	const proposed = next && suggest(record(next.inputs), sources, doc, next);
 	const missing = next && Object.entries(record(next.inputs)).filter(([key, type]) =>
 		!String(type).endsWith("?") && !Object.hasOwn(record(step.with), key) && !proposed?.[key]).map(([key]) => key);
 	const forwarded = Array.isArray(step.forward) ? step.forward.map(String) : [];
@@ -50,16 +45,8 @@ export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...cont
 		</section>}
 		{!readOnly && <section>
 			<strong>{step.call ? "Replace pinned version" : "Published workflows"}</strong>
-			<select className={input} aria-label="Workflow version" value={candidate} onChange={e => choose(e.target.value)}>
-				<option value="">Choose a version</option>
-				{alternatives.map(({ def, problem, needs }) => <option key={def.ref} value={def.ref} disabled={!!problem}>
-					{def.family?.name && def.family.name + " · "}{def.ref}{problem ? " · Unavailable" : needs ? " · Check inputs" : ""}
-				</option>)}
-			</select>
-			{alternatives.some(a => a.problem) && <details>
-				<summary>Why are some unavailable?</summary>
-				{alternatives.map(({ def, problem }) => problem && <p key={def.ref}>{def.ref} · {problem}</p>)}
-			</details>}
+			<WorkflowPicker label="Workflow version" placeholder="Choose a workflow" allowReselect
+				value={candidate || String(step.call ?? "")} choices={choices} onChange={choose} />
 			{!candidate && <p>Publish missing versions in this project. A new version never updates existing calls.</p>}
 			{selected && next && <>
 				<p>Receives {signature(next.inputs)}</p>
@@ -74,7 +61,7 @@ export function WorkflowCalls({ catalogue, scope, step, change, inspect, ...cont
 			</>}
 		</section>}
 		{step.call && <>
-			<Mappings {...context} title="Arguments" fields={record(step.with)} expected={current && record(current.inputs)}
+			<Mappings {...context} doc={current ?? doc} title="Arguments" fields={record(step.with)} expected={current && record(current.inputs)}
 				change={fields => change({ ...step, with: fields })} />
 			{current && <section><strong>Returns</strong><span>{signature(current.outputs)}</span></section>}
 			{scope.event === "ao.reviewTarget" && meta?.reviewers && <section>
@@ -119,17 +106,15 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 				record(steps[0]).action === "ao.requestNativeReview";
 		}) ||
 		!replacement || !isRecord(call)) return null;
-	const panels = catalogue.definitions.filter(d => !d.family?.archived && d.published && catalogue.calls?.[d.ref]?.reviewers?.length &&
-		!catalogue.calls[d.ref].panelIssue && !catalogue.calls[d.ref].dependencies?.includes(String(doc.id)));
-	const reviewers = panels.find(d => d.ref === panel) && catalogue.calls?.[panel]?.reviewers;
+	const panels = panelChoices(catalogue, doc, replacement, call);
+	const selected = panels.byRef.get(panel);
+	const reviewers = selected && !selected.blocked && !selected.definition.family?.archived && catalogue.calls?.[panel]?.reviewers;
 	return <section className="grid min-w-0 gap-2 rounded-lg bg-muted p-3">
 		<strong>Native review</strong>
 		<p>Keep the current handler or require a plan and replace it on this copy.</p>
-		{panels.length ? <>
-			<select aria-label="Review workflow" className={input} value={panel} onChange={e => choose(e.target.value)}>
-				<option value="">Choose published panel</option>
-				{panels.map(d => <option key={d.ref} value={d.ref}>{d.family?.name && d.family.name + " · "}{d.ref}</option>)}
-			</select>
+		{panels.families.length || panel ? <>
+			<WorkflowPicker label="Review workflow" placeholder="Choose published panel"
+				value={panel} choices={panels} onChange={choose} />
 			{reviewers && <>
 				<span>{reviewers.join(" → ")}</span>
 				<p>Reserve the target → call the panel → submit one combined review. Match the roster and confirm publication when selecting the task.</p>
@@ -142,9 +127,5 @@ export function ReviewReplacement({ catalogue, doc, edit }: {
 					watch: handlers.map(h => record(h).event === "ao.reviewBatch" ? replacement : h) });
 			}}>Replace native review with panel</button>
 		</> : <p>Publish a compatible review panel in this project first.</p>}
-		{Object.entries(catalogue.calls ?? {}).map(([ref, meta]) => !published(catalogue, ref)?.family?.archived && meta.panelIssue &&
-			<details key={ref}><summary>Check {ref}</summary>
-				{meta.reviewers?.length && <p>Wire this panel manually. It cannot use the replacement handler.</p>}
-				{meta.panelIssue}</details>)}
 	</section>;
 }
