@@ -397,11 +397,15 @@ function fallback(run: Run, waiting?: Card) {
 	if (run.waits?.includes("requires_fresh_settlement")) return message("waiting", "Waiting for an update", "AO needs a fresh status before closing the run.", waiting);
 	if (run.waits?.includes("resource_busy")) return message("waiting", "Waiting for another operation", "Work can continue once the resource is free.", waiting);
 	if (run.waits?.includes("awaiting ao.planAccepted")) return message("waiting", "Waiting for Planning acceptance", "Review the plan in task results.", waiting);
-	if (run.waits?.includes("awaiting ao.taskCompleted") && !run.pullRequests?.length &&
-		run.steps.some(s => s.name === "task.lead" && confirmed(s)))
-		return message("waiting", "The lead received the task", "The task is open. No pull request has been recorded.", waiting, "Open Chat to see the lead’s progress.");
-	if (run.waits?.includes("awaiting ao.taskCompleted")) return message("waiting", "Waiting for task completion",
-		run.steps.some(s => s.name === "ao.present" && confirmed(s)) ? "Review the presented file in Planning results." : "The task is still open.", waiting);
+	if (run.waits?.includes("awaiting ao.taskCompleted")) {
+		if (run.taskType === "implementation" && !run.pullRequests?.length &&
+			run.steps.some(s => s.name === "task.lead" && confirmed(s)))
+			return message("waiting", "The lead received the task", "The task is open. No pull request has been recorded.", waiting, "Open Chat to see the lead’s progress.");
+		const guidance = run.steps.some(s => s.name === "ao.present" && confirmed(s))
+			? "Review the presented file in Planning results."
+			: run.taskType === "planning" ? "Check Planning results for a plan to review and accept." : "The task is still open.";
+		return message("waiting", "Waiting for task completion", guidance, waiting);
+	}
 	if (waiting) return message(waiting.tone, "Waiting for " + waiting.title, "AO will continue when this event is recorded.", waiting);
 	return message("unknown", "Awaiting an update", "Check the latest recorded activity.");
 }

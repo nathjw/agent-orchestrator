@@ -1,4 +1,5 @@
 {
+  "taskType": "implementation",
   "autoReview": false,
   "autoMerge": false,
   "watches": [

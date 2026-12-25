@@ -11247,6 +11247,8 @@ export interface components {
             signals?: components["schemas"]["WorkflowRunSignal"][];
             snapshot: string;
             steps: components["schemas"]["WorkflowStepView"][];
+            /** @enum {string} */
+            taskType?: "implementation" | "planning" | "pr_review";
             topology?: components["schemas"]["WorkflowTopology"];
             truncated?: boolean;
             waitDetails?: components["schemas"]["WorkflowRunWait"][];

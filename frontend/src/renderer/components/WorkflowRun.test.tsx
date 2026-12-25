@@ -1856,6 +1856,22 @@ it("uses the blocking approval observation across merge candidates and falls bac
 	expect(history.map.occurrences.get("$/watch/merge")?.map(c => c.pin)).toEqual([undefined, undefined]);
 });
 
+it.skipIf(!inspections)("directs a confirmed Planning lead to Planning results in engine inspections", () => {
+	const run = inspection("planning-lead");
+	expect(run.waits).toContain("awaiting ao.taskCompleted");
+	expect(run.steps).toMatchObject([{ name: "task.lead", received: true }]);
+	expect(projectRun(run).headline.reason).toContain("Planning results");
+});
+
+it("only gives missing PR guidance to an implementation lead", () => {
+	const waiting = { pullRequests: [], waits: ["awaiting ao.taskCompleted"], steps: [{ name: "task.lead", received: true }] };
+	const reason = (taskType?: string) => situation({ ...waiting, taskType }).headline.reason;
+	expect(reason("implementation")).toContain("No pull request");
+	expect(reason("planning")).toContain("Planning results");
+	expect(reason()).not.toContain("pull request");
+	expect(reason("pr_review")).not.toContain("pull request");
+});
+
 it.skipIf(!inspections)("keeps the automatic paths independent in engine inspections", () => {
 	for (const name of ["disabled", "review-only", "merge-only", "both"]) {
 		const run = inspection(name);

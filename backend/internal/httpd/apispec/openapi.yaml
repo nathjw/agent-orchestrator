@@ -32085,6 +32085,12 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowStepView'
           type: array
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
         topology:
           $ref: '#/components/schemas/WorkflowTopology'
         truncated:

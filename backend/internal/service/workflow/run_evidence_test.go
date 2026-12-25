@@ -1,12 +1,14 @@
 package workflow
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -464,14 +466,28 @@ func TestRunEvidenceAgentWatchWithoutCommand(t *testing.T) {
 	}
 }
 
+func TestRunEvidencePlanningLead(t *testing.T) {
+	h := fixture(t, implementation, false)
+	host := livePlanning(h, "ao.planning@1")
+	lead := &designLead{Sessions: host.Sessions}
+	host.Sessions = lead
+	advanceLive(h, host)
+	view := inspectStable(h)
+	require.Len(t, lead.inputs, 1)
+	require.Contains(t, view.Waits, "awaiting ao.taskCompleted")
+	recordInspection(t, "planning-lead", view)
+}
+
 func TestRunEvidenceEndings(t *testing.T) {
+	const path = ".ao/attachments/attachment-1.pdf"
+	const document = "%PDF-1.4\nsource material"
 	for _, tc := range []struct {
 		name, kind string
 		files      []domain.WorkflowInput
 		commands   int
 	}{
 		{"no-files", "empty_files", []domain.WorkflowInput{}, 0},
-		{"no-findings", "empty_findings", []domain.WorkflowInput{{Path: "source.md", Content: []byte("source material")}}, 2},
+		{"no-findings", "empty_findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := fixture(t, implementation, false)
@@ -500,6 +516,19 @@ func TestRunEvidenceEndings(t *testing.T) {
 					must(t, err)
 				}
 			}
+			var readers atomic.Int32
+			h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+				readers.Add(1)
+				if len(data.Files) != 1 {
+					t.Errorf("expected one pinned source, got %d", len(data.Files))
+				}
+				for ref, file := range data.Files {
+					got, err := h.AgentArtifact(ctx, id, ref, 0)
+					if err != nil || file.Name != filepath.Base(path) || string(got) != document {
+						t.Errorf("reader did not receive the launch attachment: %s, %v", file.Name, err)
+					}
+				}
+			}
 			const question = "How could AO support foldable Android phones?"
 			testReaders(t, func(_ string, data assignment) string { return `{"claims":[],"gaps":[]}` })
 			host := provisionPlanning(h, "team.comparison@2", question, true, tc.files...)
@@ -512,6 +541,7 @@ func TestRunEvidenceEndings(t *testing.T) {
 			require.Equal(t, "insufficient", view.Outcome)
 			require.False(t, view.Active)
 			require.Len(t, view.Steps, tc.commands)
+			require.Equal(t, tc.commands, int(readers.Load()))
 			for _, s := range view.Steps {
 				require.True(t, s.Received)
 				require.NotEmpty(t, s.AgentSession)

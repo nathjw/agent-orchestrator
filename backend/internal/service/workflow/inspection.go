@@ -66,6 +66,7 @@ type StepView struct {
 	Target        string           `json:"target,omitempty"`
 }
 type Inspection struct {
+	TaskType      domain.TaskType    `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	AutoReview    *bool              `json:"autoReview,omitempty"`
 	AutoMerge     *bool              `json:"autoMerge,omitempty"`
 	Exit          *flow.ExitEvidence `json:"exit,omitempty"`
@@ -127,7 +128,8 @@ func (c *Coordinator) selection(ctx context.Context, root domain.SessionID, sett
 		return []string{"Task settings unavailable"}
 	}
 	rows := []string{agentLabel("Lead", string(rec.Harness), rec.Metadata.Model, rec.Metadata.Effort)}
-	if rec.TaskType.WithDefault() != domain.TaskImplementation {
+	settings.TaskType = rec.TaskType.WithDefault()
+	if settings.TaskType != domain.TaskImplementation {
 		return rows
 	}
 	toggle := func(enabled bool) string {
@@ -256,6 +258,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		out.Epoch, out.CurrentEpoch = row.Epoch, row.Epoch == task.Epoch
 		out.Item, out.Cycle, out.Contract = row.Item, row.Cycle, row.Contract
 		if out.CurrentEpoch && before == 0 {
+			out.TaskType = settings.TaskType
 			out.AutoReview, out.AutoMerge = settings.AutoReview, settings.AutoMerge
 		} else {
 			out.Selection = nil
