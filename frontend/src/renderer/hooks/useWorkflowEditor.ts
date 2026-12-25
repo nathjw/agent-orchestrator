@@ -105,14 +105,14 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		store(openSession(next));
 	}
 
-	function freshVersion() {
-		if (!next || !conflict || write.isPending) return;
+	function freshVersion(destination = next) {
+		if (!destination || !conflict || write.isPending) return;
 		const doc = projection(session.definition.document);
 		if (!doc) return;
 		// The contested draft belongs to another writer. Keep this buffer
 		// and its history but never move or borrow the other writer's token.
 		const detached = session.saved?.ref === conflict ? { ...session, saved: undefined, base: session.sourceRef } : session;
-		change(editFields(detached, { ...doc, id: next }));
+		change(editFields(detached, { ...doc, id: destination }));
 	}
 
 	async function refresh() {
@@ -129,7 +129,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 					operation,
 					moveFrom: (operation === "draft" || operation === "publish") && snapshot.saved &&
 						snapshot.saved.ref !== snapshot.definition.ref
-						? { ref: snapshot.saved.ref, revision: snapshot.saved.revision } : undefined,
+						? { ref: snapshot.saved.ref, revision: snapshot.saved.revision, generation: snapshot.saved.family?.generation ?? 0 } : undefined,
 					// A broken draft cannot provide a semantic comparison.
 					base: original?.document || projection(original?.source) ? snapshot.base : undefined,
 					// Only an explicit choice in the editor can give up pending creation details.

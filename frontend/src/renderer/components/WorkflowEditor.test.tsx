@@ -17,7 +17,8 @@ afterEach(() => {
 async function openDraft(revision = 1) {
 	const definitions = ["team.a@1", "team.b@1"].map((ref) => {
 		const source = JSON.stringify({ apiVersion: "ao/v1", id: ref, inputs: { prompt: "Text", files: "Artifact[]" }, outputs: {}, steps: [] });
-		return { ref, source, document: source, revision, published: false };
+		return { ref, source, document: source, revision, published: false,
+			family: { name: ref, description: "", generation: 7, archived: false } };
 	});
 	const user = userEvent.setup();
 	render(
@@ -26,7 +27,7 @@ async function openDraft(revision = 1) {
 				document={{ definition: definitions[0] }}
 				hostId="h"
 				projectId="p"
-				catalogue={{ definitions, contracts: [], examples: [], presets: [], replacement: "{}" }}
+				catalogue={{ definitions, management: true, contracts: [], examples: [], presets: [], replacement: "{}" }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -64,9 +65,29 @@ it("continues editing the reference returned by a direct YAML save without previ
 	await user.click(save);
 	await screen.findByText("Draft saved");
 	expect(host.POST.mock.calls[1][1].body).toMatchObject({ operation: "draft", definition: { source, revision: 0 },
-		moveFrom: { ref: "team.a@1", revision: 1 } });
+		moveFrom: { ref: "team.a@1", revision: 1, generation: 7 } });
 	await user.click(save);
 	expect(host.POST.mock.calls[2][1].body.definition).toMatchObject(saved);
+});
+
+it("detaches a stale move source when recovering under a suggested project ID with details", async () => {
+	const user = await openDraft();
+	fireEvent.change(screen.getByLabelText("Revision"), { target: { value: "team.new@1" } });
+	await user.click(screen.getByText(/Name and description/));
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Independent" } });
+	fireEvent.change(screen.getByLabelText("Description"), { target: { value: "My changes" } });
+	host.POST.mockRejectedValueOnce(new Error("workflow changed, was published or no longer exists"))
+		.mockResolvedValueOnce(reply("team.independent@1"));
+	const save = screen.getByRole("button", { name: "Save draft" });
+	await user.click(save);
+	await user.click(await screen.findByRole("button", { name: "Use team.independent@1" }));
+	await user.click(save);
+	await screen.findByText("Draft saved");
+	const retry = host.POST.mock.calls[1][1].body;
+	expect(retry.moveFrom).toBeUndefined();
+	expect(retry.definition).toMatchObject({ ref: "team.independent@1", revision: 0,
+		initialDetails: { name: "Independent", description: "My changes" } });
+	expect(host.POST.mock.calls[0][1].body.moveFrom).toEqual({ ref: "team.a@1", revision: 1, generation: 7 });
 });
 
 it("keeps invalid YAML after a parse error and returns to Focus to inspect an invalid gate binding", async () => {

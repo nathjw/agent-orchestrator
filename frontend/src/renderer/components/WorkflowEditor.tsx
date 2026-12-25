@@ -223,10 +223,10 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 						<p role="alert">{conflict} changed on the host. Your local edits stay in Drafts.</p>
 						<Button size="sm" variant="outline" disabled={!!writing} onClick={editor.reload}>Reload host version</Button>
 						{draft.initialDetails && doc ?
-							<Button size="sm" disabled={!!writing} onClick={() => editor.edit({ ...doc, id: editor.suggestId(name) })}>
+							<Button size="sm" disabled={!!writing} onClick={() => editor.freshVersion(editor.suggestId(name))}>
 								Use {editor.suggestId(name)}
 							</Button> : !editor.next ? <span>No higher version available.</span> : doc ?
-							<Button size="sm" disabled={!!writing} onClick={editor.freshVersion}>Use {editor.next}</Button> :
+							<Button size="sm" disabled={!!writing} onClick={() => editor.freshVersion()}>Use {editor.next}</Button> :
 							<Button size="sm" disabled={!!writing} onClick={() => editor.submit("parse")}>Check YAML ID</Button>}
 					</div>
 				)}
