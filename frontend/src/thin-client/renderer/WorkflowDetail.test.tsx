@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import { WorkflowComparison } from "../../renderer/components/WorkflowComparison";
 import { fixtureDefinition, fixtureTemplates } from "../../renderer/lib/workflow-fixtures.test-support";
+import { record, workflowGraph } from "../../renderer/lib/workflow-graph";
 import { indexWorkflows, inspect, propose, routes } from "../../renderer/lib/workflow-detail";
 import type { Catalogue, Definition } from "../../renderer/lib/workflow-definitions";
 import { projection, type Fields } from "../../renderer/lib/workflow-session";
@@ -63,9 +64,12 @@ function setup(current = design) {
 			uses: definitions.filter(d => d.source.includes(body.ref)).map(d => ({
 				workflow: d.ref, template: body.ref, agent: "impact-2", step: "check-impact", published: d.published,
 			})) } };
-		const d = { ...body.definition, document: JSON.stringify(load(body.definition.source)), revision: 1 };
+		const doc = load(body.definition.source) as Fields;
+		const d = { ...body.definition, document: JSON.stringify(doc), revision: 1 };
 		if (body.operation === "draft") definitions.push(d);
-		return { data: { definition: { ...d, taskType: "implementation" }, issues: d.source.includes("impact@4") ? ["Missing design file"] : [] } };
+		const missing = [...workflowGraph(doc)!.nodes.values()].some(({ value }) =>
+			record(record(doc.agents)[String(value.agent)]).template === "team.impact@4" && !record(value.with).design);
+		return { data: { definition: { ...d, taskType: "implementation" }, issues: missing ? ["Missing design file"] : [] } };
 	});
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 	render(<QueryClientProvider client={cache}>
@@ -212,19 +216,27 @@ it("checks just the second call and refuses a draft if the library changes durin
 	expect(api.POST.mock.calls.some(([, args]) => args.body.operation === "draft")).toBe(false);
 });
 
-it("distinguishes identical Check steps and updates only the Else occurrence", async () => {
+it("distinguishes identical Check steps and restores only the split Else occurrence", async () => {
 	const steps = [{ if: "$ctx.assign", then: [agent("check")], else: [agent("check")] }];
-	const { user } = setup({ ...design, ...definition(design.ref, { ...source, steps }) });
+	const { user } = setup({ ...design, ...definition(design.ref, { ...source, inputs: { prompt: "Text" }, steps }) });
 	await user.click(await card());
 	await user.click(button("Connections"));
 	await user.click(screen.getAllByRole("button", { name: "Compare v3" })[0]);
 	const update = await screen.findByLabelText("Update");
 	expect(within(update).getByRole("option", { name: /Only Check.*Then.*Step 1/ })).toBeInTheDocument();
 	await user.selectOptions(update, within(update).getByRole("option", { name: /Only Check.*Else.*Step 1/ }));
-	await user.click(await screen.findByRole("button", { name: "Create updated draft" }));
+	await user.selectOptions(screen.getByLabelText("Proposed version"), "team.impact@4");
+	await user.click(await screen.findByRole("button", { name: "Open draft for repair" }));
 	await screen.findByLabelText("Revision");
+	await user.click(button("Fix here"));
+	expect(screen.getByLabelText("Agent")).toHaveValue("impact-2");
+	expect(screen.getByLabelText("Bind design")).toHaveFocus();
+	await user.click(button("Use v2 again"));
+	await screen.findByText("Validation passed");
 	await user.click(button("YAML"));
-	const yaml = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
-	expect(load(yaml)).toMatchObject({ agents: { impact: pin, "impact-2": { template: "team.impact@3" } },
+	const yaml = () => load((screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value);
+	expect(yaml()).toMatchObject({ agents: { impact: pin }, steps });
+	await user.click(button("Undo"));
+	expect(yaml()).toMatchObject({ agents: { impact: pin, "impact-2": { template: "team.impact@4" } },
 		steps: [{ ...steps[0], else: [agent("check", "impact-2")] }] });
 });

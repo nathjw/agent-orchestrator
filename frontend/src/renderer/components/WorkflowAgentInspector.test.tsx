@@ -401,3 +401,33 @@ it("compares an exact update, explicitly splits shared uses and keeps unresolved
 	await user.click(button("Security"));
 	expect(field("Agent")).toHaveValue("access");
 });
+
+it.each(["spec", "other"])("checks forwarded panel evidence by its original input · %s", async input => {
+	const definition = fixtureDefinition("testdata/panel");
+	const doc = JSON.parse(definition.document!);
+	doc.inputs.other = "Artifact";
+	doc.steps[0].parallel[2].with.spec = "$prep.spec";
+	doc.steps.unshift({ id: "prep", transform: { spec: "$in." + input } });
+	const user = open({ ...definition, document: JSON.stringify(doc) });
+	await user.click(button("Compliance"));
+	const picker = field("Bind spec");
+	const forwarded = picker.querySelector('option[value="$prep.spec"]');
+	expect(picker).toHaveValue("$prep.spec");
+	expect(picker).toHaveAttribute("aria-invalid", String(input !== "spec"));
+	if (input === "spec") expect(forwarded).toBeEnabled();
+	else expect(forwarded).toBeDisabled();
+	expect(picker.querySelector('option[value="$in.other"]')).toBeNull();
+});
+
+it("keeps the exact task lead path even for an identity transform", async () => {
+	const definition = fixtureDefinition("implementation");
+	const doc = JSON.parse(definition.document!);
+	doc.steps[0].then[0].with.brief = "$prep.brief";
+	doc.steps.unshift({ id: "prep", transform: { brief: "$in.prompt" } });
+	const user = open({ ...definition, document: JSON.stringify(doc) });
+	await user.click(screen.getByRole("button", { name: /Then.*Work/ }));
+	await user.click(button("Work"));
+	const picker = field("Bind brief");
+	expect(picker).toHaveAttribute("aria-invalid", "true");
+	expect(picker.querySelector('option[value="$prep.brief"]')).toBeDisabled();
+});

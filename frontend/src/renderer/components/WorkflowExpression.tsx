@@ -2,7 +2,7 @@ import { producerMatches } from "../lib/workflow-composition";
 import { SourceLink } from "./WorkflowSourceLink";
 import { dataType, mismatch, port } from "../lib/workflow-language";
 import { record } from "../lib/workflow-graph";
-import { fits, type Source, typeName } from "../lib/workflow-ports";
+import { fits, sameList, type Source, typeName } from "../lib/workflow-ports";
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { NamedEntry } from "./WorkflowContracts";
 import { button, input } from "./WorkflowField";
@@ -38,11 +38,11 @@ export function Expression(props: Props) {
 	const constrained = expected && !["Unknown", "Expression"].includes(expected);
 	const options = [...sources.values()].filter(item => (!constrained || fits(item, expected!, doc)) &&
 		(!required || producerMatches(item, required)));
-	const first = sources.get(String(parts[0]))?.type;
+	const first = sources.get(String(parts[0]));
 	const listProblem = op === "empty" || op === "concat" || op === "flatten" ? parts.some(part => {
-		const type = sources.get(String(part))?.type;
-		return type && !["Unknown", "Expression"].includes(type) &&
-			(!type.endsWith(op === "flatten" ? "[][]" : "[]") || (op === "concat" && first && first !== type));
+		const item = sources.get(String(part));
+		return item && !["Unknown", "Expression"].includes(item.type) &&
+			(!item.type.endsWith(op === "flatten" ? "[][]" : "[]") || (op === "concat" && first && !sameList(first, item, doc)));
 	}) : false;
 	const problem = listProblem ? op === "concat" ? "Join lists of the same type." :
 		op === "flatten" ? "Choose a list of lists." : "Choose a list." :
@@ -108,7 +108,7 @@ export function Expression(props: Props) {
 						{outcomes.map(v => <option key={String(v)}>{String(v)}</option>)}
 					</select> :
 						<Expression {...props} name={name + " " + (i + 1)} value={part} change={update}
-							expected={op === "all" ? "Bool[]" : op === "eq" && i === 1 ? first : undefined} />}
+							expected={op === "all" ? "Bool[]" : op === "eq" && i === 1 ? first?.type : undefined} />}
 					{op === "concat" && !readOnly && parts.length > 1 && <button onClick={() => change({ concat: parts.filter((_, j) => j !== i) })}>Remove list {i + 1}</button>}
 				</div>;
 			})}

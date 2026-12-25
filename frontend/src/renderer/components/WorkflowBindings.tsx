@@ -20,9 +20,10 @@ type Port = {
 	readOnly: boolean;
 	extra?: ReactNode;
 	fixed?: string;
+	lead: boolean;
 };
 
-function Binding({ name, type, value, doc, sources, change, readOnly, extra, fixed }: Port) {
+function Binding({ name, type, value, doc, sources, change, readOnly, extra, fixed, lead }: Port) {
 	const feedback = useId();
 	const picker = useRef<HTMLSelectElement>(null);
 	const [inspect, setInspect] = useState(false);
@@ -32,15 +33,16 @@ function Binding({ name, type, value, doc, sources, change, readOnly, extra, fix
 	const ref = typeof value === "string" && value.startsWith("$") && !value.startsWith("$$");
 	const source = ref ? sources.get(value) : undefined;
 	const literal = !ref && value !== undefined && typeof value !== "object";
-	const matching: Source[] = [];
-	for (const item of sources.values()) if ((!fixed || item.ref === fixed) && fits(item, expected, doc)) matching.push(item);
+	// The lead requires the exact path. A panel also accepts unchanged projections.
+	const matchesInput = (item?: Source) => !fixed || (lead ? item?.ref : item?.inputRef) === fixed;
+	const matching = [...sources.values()].filter(item => matchesInput(item) && fits(item, expected, doc));
 	const missing = value === undefined;
 	const actualLiteral = typeof value === "boolean" ? "Bool" : typeof value === "number" ? "Int" : "Text";
 	let error = "";
 	if (!type) error = "Undeclared input. Remove it or update the agent.";
 	else if (missing && !optional) error = matching.length ? "Choose a source." : "No compatible source at this point.";
 	else if (ref && !source) error = "Source unavailable. Check its name and scope.";
-	else if (fixed && value !== fixed) error = "Use the matching workflow input for this assignment.";
+	else if (!matchesInput(source)) error = "Use the matching workflow input for this assignment.";
 	else if (source && !matching.includes(source)) error = mismatch(source.type, expected, source.title);
 	else if (literal && actualLiteral !== base) error = "Choose a " + expected + " source.";
 	const description = source?.title ?? (ref ? "Unavailable source" : literal ? "Literal" : missing ? "Get from…" : "Expression");
@@ -98,19 +100,20 @@ export function WorkflowBindings({ doc, node, catalogue, inputs, change, readOnl
 	const sources = availableSources(node, doc, catalogue);
 	const bindings = record(node.value.with);
 	const keys = [...new Set([...Object.keys(inputs), ...Object.keys(bindings)])];
+	const lead = node.value.agent === "task.lead";
 	const direct = new Map<string, string>();
-	if (node.value.agent === "task.lead" || (node.scope.lane === "parallel" && node.value.returns === "ReviewResult" &&
+	if (lead || (node.scope.lane === "parallel" && node.value.returns === "ReviewResult" &&
 		record(doc.outputs).report === "PanelReport" && record(doc.inputs).pr === "PullRequest")) {
 		direct.set("brief", "$in.prompt");
 		direct.set("files", "$in.files");
-		if (node.value.agent !== "task.lead") {
+		if (!lead) {
 			direct.set("pr", "$in.pr");
 			direct.set("spec", "$in.spec");
 		}
 	}
 	return <>
 		{!keys.length && <p>No inputs declared.</p>}
-		{keys.map(name => <Binding key={name} fixed={direct.get(name)} extra={extra?.key === name && extra.content} name={name} type={inputs[name]} value={bindings[name]} doc={target}
+		{keys.map(name => <Binding key={name} lead={lead} fixed={direct.get(name)} extra={extra?.key === name && extra.content} name={name} type={inputs[name]} value={bindings[name]} doc={target}
 			sources={sources} readOnly={readOnly} change={value => {
 				const next = { ...bindings };
 				if (value === undefined) delete next[name];

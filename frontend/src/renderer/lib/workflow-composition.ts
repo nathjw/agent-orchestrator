@@ -89,20 +89,20 @@ function parallelResults(scope: Scope, step: Fields, doc: Fields, catalogue: Cat
 		if (value === step) return [];
 		if (value.call) {
 			const child = callDocument(published(catalogue, value.call));
-			return child ? [{ owner: child, fields: record(child.outputs) }] : [];
+			return child ? [{ owner: child, fields: record(child.outputs), members: undefined }] : [];
 		}
 		const result = availableSources({ available: [...available, value] }, doc, catalogue).get("$" + value.id);
 		if (!result || inconclusive(result.type)) return [];
 		// Calls always return a record, never a scalar, optional or list.
 		const fields = result.type === baseName(result.type) ? result.fields : undefined;
-		return [{ owner: doc, fields }];
+		return [{ owner: result.owner ?? doc, fields, members: result.members }];
 	});
 }
 
-function matchingOutputs(child: Fields, offered: Fields, owner: Fields, fields: Fields) {
+function matchingOutputs(child: Fields, offered: Fields, owner: Fields, fields: Fields, members?: Source["members"]) {
 	return Object.keys(offered).length === Object.keys(fields).length &&
 		Object.entries(fields).every(([key, type]) => Object.hasOwn(offered, key) &&
-			(inconclusive(type) || matchingTypes(child, offered[key], owner, type)));
+			(inconclusive(type) || matchingTypes(child, offered[key], owner, type, undefined, members?.get(key))));
 }
 
 export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, step: Fields, sources: Map<string, Source>, graph = step.call ? workflowGraph(doc) : undefined) {
@@ -124,7 +124,7 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 		if (blocked) return { blocked };
 		const child = callDocument(def)!;
 		const offered = record(child.outputs);
-		if (siblings.some(({ owner, fields }) => !fields || !matchingOutputs(child, offered, owner, fields)))
+		if (siblings.some(({ owner, fields, members }) => !fields || !matchingOutputs(child, offered, owner, fields, members)))
 			return { manual: "Match the complete result of the other parallel branches before joining." };
 		const inputs = record(child.inputs);
 		const missing = Object.entries(inputs).filter(([key, type]) => {

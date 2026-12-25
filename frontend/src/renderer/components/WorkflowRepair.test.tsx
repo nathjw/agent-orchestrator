@@ -224,3 +224,17 @@ it.each(["$$Keep this exactly.\n  Even spacing.", { eq: ["$in.prompt", "review"]
 		await user.click(button("YAML"));
 		expect(load((field("Workflow YAML") as HTMLTextAreaElement).value)).toEqual(prior);
 	});
+
+it("does not infer a split restore from matching indices after unrelated YAML changes", async () => {
+	const old = fixtureTemplates.find(t => t.ref === "ao.impact-reader@1")!;
+	const next = { ...old, ref: "ao.impact-reader@4", source: JSON.stringify({
+		...JSON.parse(old.source), inputs: { brief: "Text", files: "Artifact[]", design: "Artifact" },
+	}) };
+	const before = definition({ ...doc, steps: [{ if: "$ctx.assign", then: [step], else: [step] }] });
+	const after = definition({ ...doc, agents: { ...doc.agents as Fields, other: { template: next.ref } },
+		steps: [{ if: false, then: [step], else: [{ ...step, agent: "other" }] }] });
+	const user = open(after, { ...catalogue, definitions: [before], templates: [...fixtureTemplates, next] });
+	await user.click(button("Fix here"));
+	expect(field("Bind design")).toHaveFocus();
+	expect(screen.queryByRole("button", { name: "Use v1 again" })).toBeNull();
+});

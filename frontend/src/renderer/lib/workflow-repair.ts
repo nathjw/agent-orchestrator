@@ -1,3 +1,4 @@
+import { replaceNode } from "./workflow-edits";
 import { assignAgent } from "./agent-templates";
 import { familyOf, versionOf, type Catalogue, type Definition } from "./workflow-definitions";
 import { record, workflowGraph, type FlowNode, type Graph } from "./workflow-graph";
@@ -9,10 +10,21 @@ import { identityOf, isRecord, projection, recoverSelection, type Fields } from 
 export function previousLink(node: FlowNode, doc: Fields, graph: Graph, previous: Definition | undefined, catalogue: Catalogue) {
 	const before = projection(previous?.document);
 	if (!before || node.kind !== "agent" || !node.value.id) return;
-	const path = recoverSelection(node.path, doc, before);
-	const prior = workflowGraph(before)?.nodes.get(path);
-	if (!prior || prior.kind !== "agent" || prior.value.id !== node.value.id) return;
 	const alias = String(node.value.agent);
+	const earlier = workflowGraph(before);
+	if (!earlier) return;
+	let prior = earlier.nodes.get(recoverSelection(node.path, doc, before));
+	// Splitting a shared link changes the fingerprint of every anonymous
+	// ancestor. Accept a positional candidate only if reverting this one
+	// alias reproduces both earlier step trees exactly.
+	if (!prior && !Object.hasOwn(record(before.agents), alias)) {
+		const candidate = earlier.nodes.get(node.path);
+		if (candidate?.kind !== "agent" || typeof candidate.value.agent !== "string") return;
+		const reverted = replaceNode(doc, node, { ...node.value, agent: candidate.value.agent });
+		if (identityOf(reverted.steps) !== identityOf(before.steps) || identityOf(reverted.watch) !== identityOf(before.watch)) return;
+		prior = candidate;
+	}
+	if (!prior || prior.kind !== "agent" || prior.value.id !== node.value.id) return;
 	const oldAlias = String(prior.value.agent);
 	const current = agentFor(alias, doc, catalogue);
 	const ref = record(record(before.agents)[oldAlias]).template;
