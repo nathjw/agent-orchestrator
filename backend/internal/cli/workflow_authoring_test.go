@@ -239,3 +239,11 @@ func testScopedRun(t *testing.T, c *svc.Coordinator, run func(bool, string, ...s
 		}
 	}
 }
+
+func TestWorkflowPresetHelp(t *testing.T) {
+	out, _, err := executeCLI(t, Deps{}, "workflows", "--help")
+	require.NoError(t, err)
+	help := strings.Join(strings.Fields(out), " ")
+	require.Contains(t, help, "Scoped agents can omit --presets to retain draft overrides")
+	require.Contains(t, help, "Operators must supply --presets on draft and publish to retain overrides")
+}

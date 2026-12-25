@@ -26,6 +26,8 @@ func (workflowPolicyStore) GetSession(_ context.Context, id domain.SessionID) (d
 		s.TaskAgentLocked = true
 	case "archived":
 		s.TaskAgentArchived = true
+	case "exited":
+		s.Activity.State = domain.ActivityExited
 	case "stopped":
 		s.IsTerminated = true
 	case "standalone", "other-standalone":
@@ -116,7 +118,7 @@ func TestWorkflowAuthoringPolicy(t *testing.T) {
 	const path = "/api/v1/projects/p/workflows"
 	const draft = `{"operation":"draft","definition":{"ref":"team.new@1","source":"id: team.new@1"}}`
 	const run = "/api/v1/sessions/unrelated/workflow/run"
-	for _, actor := range []string{"lead", "orchestrator", "child", "reviewer", "locked", "stopped", "archived", "standalone", "foreign", "missing"} {
+	for _, actor := range []string{"lead", "orchestrator", "child", "reviewer", "locked", "stopped", "exited", "archived", "standalone", "foreign", "missing"} {
 		p := Principal{SessionID: actor, ProjectID: "p"}
 		if actor == "reviewer" {
 			p.SessionID, p.ReviewID = "lead", "review"

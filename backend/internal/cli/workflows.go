@@ -29,6 +29,8 @@ func newWorkflowsCommand(c *commandContext) *cobra.Command {
 Project leads and orchestrators can list, get, copy, draft, validate and preview.
 Use get --ref ID@VERSION (--example for templates) to read source and revision.
 Omit --file for structural checks of a saved ref on a scoped agent connection.
+Scoped agents can omit --presets to retain draft overrides.
+Operators must supply --presets on draft and publish to retain overrides.
 run SESSION reads an existing run. Publication, decisions, rechecks and launch
 consent require an operator. See ao guide workflows.`,
 		Example: `  ao workflows list --project demo
@@ -198,7 +200,7 @@ consent require an operator. See ao guide workflows.`,
 	f.StringVar(&output, "output", "", "New local file for save (never overwritten)")
 	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
 	f.StringVar(&file, "file", "", "Workflow YAML or decision/recheck JSON, - for standard input")
-	f.StringVar(&presets, "presets", "", "Role preset JSON array, omit to retain draft presets or use [] to clear")
+	f.StringVar(&presets, "presets", "", "File containing a JSON array of role presets. Use [] to clear overrides")
 	f.Int64Var(&revision, "revision", 0, "Expected storage revision from get, omit for create only (distinct from @version)")
 	return cmd
 }

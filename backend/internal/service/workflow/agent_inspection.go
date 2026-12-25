@@ -101,6 +101,16 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 			step := stepAt(e.Path)
 			step.Status, step.Attempt = cmd.Status, e.Attempt
 			switch {
+			// A superseded request may already have been accepted. The
+			// receipt still blocks progress until its status is known.
+			case cmd.Status == "inspection":
+				if out.CurrentEpoch {
+					out.Blockers = append(out.Blockers, "A person must inspect an uncertain receipt")
+				} else {
+					step.Status = "unknown"
+				}
+			case cmd.Status == "checking":
+				out.Blockers = append(out.Blockers, "Checking an uncertain receipt")
 			case cmd.Superseded:
 				step.Status = "superseded"
 			case cmd.Status == "gate":
@@ -112,8 +122,6 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 					step.Status = "awaiting human decision"
 					out.Blockers = append(out.Blockers, "A person must decide in Run")
 				}
-			case cmd.Status == "inspection":
-				out.Blockers = append(out.Blockers, "A person must inspect an uncertain receipt")
 			case state.Replies[e.Key].Failure != "":
 				step.Status = "failed"
 			}
@@ -127,10 +135,27 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 			if w.Reason == flow.MergeIntervention {
 				out.Blockers = append(out.Blockers, "Merge needs human intervention")
 			}
-			if step := stepAt(w.Path); step.Kind == "wait" {
+			step := stepAt(w.Path)
+			switch step.Kind {
+			case "wait":
 				step.Status = "waiting"
-				out.Steps = append(out.Steps, step)
+			case "watch":
+				// A failed or unknown observation can block settlement
+				// before the handler issues any command.
+				fact, ok := state.Facts[w.Key]
+				if !ok || fact.Name != step.Name {
+					out.Partial = true
+					continue
+				}
+				if fact.Check.State != flow.Failed && fact.Check.State != flow.Unknown {
+					continue
+				}
+				step.Status = string(fact.Check.State)
+				out.Blockers = append(out.Blockers, step.Name+" check "+step.Status)
+			default:
+				continue
 			}
+			out.Steps = append(out.Steps, step)
 		}
 		return nil
 	})

@@ -29,7 +29,7 @@ type AgentDocument struct {
 func AuthorAllowed(s domain.SessionRecord) bool {
 	return s.ProjectID != "" && s.TaskParentID == "" && (s.Kind == domain.KindWorker || s.Kind == domain.KindOrchestrator) &&
 		(s.TaskType.WithDefault() == domain.TaskImplementation || s.TaskType == domain.TaskPlanning) &&
-		!s.IsTerminated && !s.ExecutionBlocked() && !s.WorkQueueCancelled
+		!s.IsTerminated && s.Activity.State != domain.ActivityExited && !s.ExecutionBlocked() && !s.WorkQueueCancelled
 }
 
 func AuthorQuery(raw string) (ref string, example bool, ok bool) {

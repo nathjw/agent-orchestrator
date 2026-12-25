@@ -414,3 +414,46 @@ func inspectAsAgent(t *testing.T, h *harness) AgentRun {
 	require.Equal(t, before, h.view())
 	return out
 }
+
+func TestRunEvidenceAgentSupersededReceipt(t *testing.T) {
+	h, _, _ := livePRGate(t, "opened")
+	h.observe(fact("ciFailure", "CIFailure", 1))
+	c := h.claim("ao.sendCI")
+	must(t, h.finish(h.ctx, c, Result{Unknown: true}))
+	h.now = h.now.Add(lease + time.Second)
+	must(t, h.Reconcile(h.ctx, h.id, c.Effect.Key, fake{inspect: func(Claim) Result { return Result{Unknown: true} }}))
+	h.observe(Observation{Source: "replacement", Subjects: fact("ciFailure", "CIFailure", 2).Subjects})
+	operator := inspectStable(h)
+	step := operator.Steps[0]
+	require.True(t, step.Superseded)
+	require.Equal(t, "inspection", step.Status)
+	agent := inspectAsAgent(t, h)
+	require.Equal(t, step.Status, agent.Steps[0].Status)
+	require.Contains(t, agent.Blockers, "A person must inspect an uncertain receipt")
+	must(t, h.recheck(h.ctx, h.id, GateInput{Key: step.Key, Revision: step.Revision, Evidence: step.Evidence, RequestID: "look-up"}))
+	agent = inspectAsAgent(t, h)
+	require.Equal(t, "checking", agent.Steps[0].Status)
+	require.NotEmpty(t, agent.Blockers)
+}
+
+func TestRunEvidenceAgentWatchWithoutCommand(t *testing.T) {
+	for _, state := range []flow.State{flow.Unknown, flow.Failed} {
+		t.Run(string(state), func(t *testing.T) {
+			h, _, _ := livePRGate(t, "opened")
+			o := fact("mergeEligible", "MergeTarget", 1)
+			o.Subjects[0].Identity = "private-subject"
+			o.Facts[0].Check = flow.Check{State: state, Reason: "private-reason", Evidence: "private-evidence"}
+			h.observe(o)
+			require.Empty(t, h.view().Commands)
+			require.Empty(t, h.view().State.Failures)
+			agent := inspectAsAgent(t, h)
+			require.True(t, slices.ContainsFunc(agent.Steps, func(step AgentStep) bool {
+				return step.Kind == "watch" && step.Name == "ao.mergeEligible" && step.Status == string(state)
+			}), "%+v", agent)
+			require.Contains(t, agent.Blockers, "ao.mergeEligible check "+string(state))
+			raw, err := json.Marshal(agent)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "private-")
+		})
+	}
+}
