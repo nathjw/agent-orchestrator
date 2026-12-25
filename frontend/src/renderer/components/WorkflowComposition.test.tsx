@@ -503,3 +503,32 @@ it.each([
 	const args = handler.steps[2].with;
 	expect(source()).toHaveProperty("watch.0.steps.2.with", expected ? { ...args, spec: expected } : args);
 });
+
+it.each(["$state.items", "$in.local"])("checks Next iteration against the child schema inferred from Initial state · %s", async items => {
+	const child = { id: "team.source@1", outputs: { items: "Payload[][]" }, types: { Payload: { file: "Artifact" } } };
+	const doc = { id: "team.parent@1", inputs: { local: "Payload[]" }, types: { Payload: { file: "Text" } },
+		steps: [{ id: "child", call: child.id }, { repeat: 2, initial: { items: { flatten: "$child.items" } },
+			steps: [{ id: "copy", transform: { items: "$state.items" } }], next: { items } }, { end: {} }] };
+	const draft = (record: typeof child | typeof doc) => ({
+		ref: record.id, source: JSON.stringify(record), document: JSON.stringify(record), revision: 1, published: false,
+	});
+	const user = open(draft(doc), { definitions: [{ ...draft(child), published: true }], calls: { [child.id]: {} } });
+	await user.click(button("Repeat up to 2 times"));
+	const next = within(screen.getByText("Next iteration").parentElement!).getByLabelText("Bind items");
+	expect(next).toHaveAttribute("aria-invalid", String(items === "$in.local"));
+	expect(next.querySelector('option[value="$state.items"]')).toBeEnabled();
+	expect(next.querySelector('option[value="$copy.items"]')).toBeEnabled();
+	if (items === "$in.local") expect(next.querySelector('option[value="$in.local"]')).toBeDisabled();
+	else expect(next.querySelector('option[value="$in.local"]')).toBeNull();
+	if (items === "$state.items") {
+		await user.selectOptions(next, "#concat");
+		const operand = screen.getByLabelText("Bind items 2");
+		expect(operand.querySelector('option[value="$state.items"]')).toBeEnabled();
+		expect(operand.querySelector('option[value="$in.local"]')).toBeNull();
+	}
+	await user.selectOptions(next, "$state.items");
+	expect(next).toHaveAttribute("aria-invalid", "false");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("steps.1.next.items", "$state.items");
+	expect(source()).toHaveProperty("steps.1.initial.items", { flatten: "$child.items" });
+});

@@ -28,7 +28,7 @@ function Binding({ name, type, value, doc, sources, change, readOnly, extra, fix
 	const picker = useRef<HTMLSelectElement>(null);
 	const [inspect, setInspect] = useState(false);
 	const expected = typeName(type);
-	const optional = expected.endsWith("?");
+	const required = !expected.endsWith("?") || fixed === "$in.pr" || (lead && !!fixed);
 	const base = expected.replace(/\?$/, "");
 	const ref = typeof value === "string" && value.startsWith("$") && !value.startsWith("$$");
 	const source = ref ? sources.get(value) : undefined;
@@ -40,9 +40,9 @@ function Binding({ name, type, value, doc, sources, change, readOnly, extra, fix
 	const actualLiteral = typeof value === "boolean" ? "Bool" : typeof value === "number" ? "Int" : "Text";
 	let error = "";
 	if (!type) error = "Undeclared input. Remove it or update the agent.";
-	else if (missing && !optional) error = matching.length ? "Choose a source." : "No compatible source at this point.";
+	else if (missing && required) error = matching.length ? "Choose a source." : "No compatible source at this point.";
 	else if (ref && !source) error = "Source unavailable. Check its name and scope.";
-	else if (!matchesInput(source)) error = "Use the matching workflow input for this assignment.";
+	else if (!missing && !matchesInput(source)) error = "Use the matching workflow input for this assignment.";
 	else if (source && !matching.includes(source)) error = mismatch(source.type, expected, source.title);
 	else if (literal && actualLiteral !== base) error = "Choose a " + expected + " source.";
 	const description = source?.title ?? (ref ? "Unavailable source" : literal ? "Literal" : missing ? "Get from…" : "Expression");

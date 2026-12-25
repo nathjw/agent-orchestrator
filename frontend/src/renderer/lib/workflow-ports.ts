@@ -128,11 +128,13 @@ export function sameList(a: Inferred, b: Inferred, doc: Fields) {
 	return a.type.endsWith("[]") && matchingTypes(doc, a.type, doc, b.type, a, b);
 }
 
-export function fits(source: Source, expected: string, doc: Fields, target = doc) {
-	if (source.type.endsWith("?") && !expected.endsWith("?")) return false;
+export function fits(source: Source, expected: string | Inferred, doc: Fields, target = doc) {
+	const type = typeof expected === "string" ? expected : expected.type;
+	if (source.type.endsWith("?") && !type.endsWith("?")) return false;
 	if (source.type === "Unknown" || source.type === "Expression") return false;
 	const actual = source.type.replace(/\?$/, "");
-	const wanted = expected.replace(/\?$/, "");
+	const wanted = type.replace(/\?$/, "");
+	if (typeof expected !== "string") return matchingTypes(doc, actual, target, wanted, source, expected);
 	if (!isRecord(record(target.types)[baseName(wanted)])) return actual === wanted;
 	return matchingTypes(doc, actual, target, wanted, source);
 }

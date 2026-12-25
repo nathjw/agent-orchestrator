@@ -46,7 +46,9 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 	const compared = new Set(node.kind === "human" ? dependents.flatMap(n =>
 		["with", "transform", "end", "initial", "next", "if", "value"].flatMap(key =>
 			comparedChoices("$" + v.id + ".choice", n.value[key]))) : []);
-	const nextSources = node.kind === "repeat" ? availableSources({ available: [...node.available, v, ...node.children[0].nodes.map(n => n.value)] }, doc, catalogue) : sources;
+	const nextSources = node.kind === "repeat" ? availableSources({
+		available: [...node.available, v, ...node.children[0].nodes.filter(n => n.value.id).map(n => n.value)],
+	}, doc, catalogue) : sources;
 	function change(value: Fields) {
 		if (!readOnly) edit(replaceNode(doc, node, value), { selection, inPlace: true });
 	}
@@ -148,7 +150,7 @@ export function WorkflowStepInspector({ graph, node, doc, catalogue, readOnly, e
 			<p>An end inside the loop exits the workflow. At the limit, continue to the next step.</p>
 			<Mappings {...context} title="Initial state" section="initial" fields={initial} add="state" change={fields => patch({ initial: fields })} />
 			<Mappings {...context} title="Next iteration" section="next" fields={record(v.next)} sources={nextSources}
-				expected={Object.fromEntries(Object.keys(initial).map(key => [key, nextSources.get("$state." + key)?.type ?? "Unknown"]))}
+				state={new Map(Object.keys(initial).map(key => [key, nextSources.get("$state." + key)]))}
 				change={next => patch({ next })} />
 		</>}
 		{node.kind === "end" && <>

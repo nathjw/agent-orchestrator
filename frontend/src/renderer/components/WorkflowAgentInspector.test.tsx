@@ -431,3 +431,25 @@ it("keeps the exact task lead path even for an identity transform", async () => 
 	expect(picker).toHaveAttribute("aria-invalid", "true");
 	expect(picker.querySelector('option[value="$prep.brief"]')).toBeDisabled();
 });
+
+it("allows disconnecting optional panel evidence but still requires the PR and checks supplied evidence", async () => {
+	const definition = fixtureDefinition("testdata/panel");
+	const doc = JSON.parse(definition.document!);
+	doc.inputs.other = "Artifact";
+	doc.agents.compliance = { harness: "codex", model: "default", effort: "default", instructions: "Check the change.",
+		inputs: { pr: "PullRequest?", spec: "Artifact?" }, returns: "ReviewResult" };
+	doc.steps[0].parallel[2].with.spec = "$in.other";
+	const source = JSON.stringify(doc);
+	const user = open({ ...definition, source, document: source });
+	await user.click(button("Compliance"));
+	expect(field("Bind spec")).toHaveAttribute("aria-invalid", "true");
+	expect(field("Bind spec").querySelector('option[value="$in.other"]')).toBeDisabled();
+	await user.selectOptions(field("Bind spec"), "$in.spec");
+	expect(field("Bind spec")).toHaveAttribute("aria-invalid", "false");
+	await user.click(button("Disconnect spec"));
+	expect(field("Bind spec")).toHaveAttribute("aria-invalid", "false");
+	expect(screen.queryByText("Use the matching workflow input for this assignment.")).toBeNull();
+	expect(load((await save()).source)).toHaveProperty("steps.0.parallel.2.with", { pr: "$in.pr" });
+	await user.click(button("Disconnect pr"));
+	expect(field("Bind pr")).toHaveAttribute("aria-invalid", "true");
+});
