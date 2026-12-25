@@ -169,7 +169,8 @@ export type LaunchReplay = WorkflowDraft & {
  * with, and the create call for remote and standalone targets.
  * The new chat page and TaskComposer render it.
  */
-export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, related }: {
+export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, related, initialWorkflow }: {
+	initialWorkflow?: WorkflowDraft;
 	related?: RelatedTask;
 	taskParentId?: string;
 	taskAgentName?: string;
@@ -181,7 +182,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
 	const [panelValid, setPanelValid] = useState(true);
 	const validatePanel = useCallback((valid: boolean) => setPanelValid(valid), []);
-	const [workflow, setWorkflow] = useState<WorkflowDraft>({});
+	const [workflow, setWorkflow] = useState<WorkflowDraft>(initialWorkflow ?? {});
  const types = useTaskTypes(hostId, hostConnected && !taskParentId, projectId===STANDALONE_WORKSPACE_ID?undefined:projectId);
  const type = workflow.taskType ?? "implementation";
  const eligibility = types.data?.find(option=>option.type===type)?.eligibility;
@@ -213,7 +214,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		setMaxCostUsd(null);
  setUseMemories(true);
 		setAutoMerge(false);
- setWorkflow({});
+ setWorkflow(initialWorkflow ?? {});
 		setCostValid(true);
 	}, [projectId, hostId, taskParentId]);
 	const [model, setModel] = useState("");

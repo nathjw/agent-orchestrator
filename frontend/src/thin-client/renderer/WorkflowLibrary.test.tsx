@@ -104,8 +104,10 @@ it("groups numeric revisions, opens immutable sources and keeps a renamed copy",
 	expect(button(/Callable only/)).toHaveTextContent("team.panel@10");
 	await user.click(screen.getByText(/Older revisions/));
 	await user.click(button("team.panel@2"));
+	await user.click(button("Open full map"));
 	expect(screen.getByLabelText("Revision")).toBeDisabled();
 	expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+	await user.click(button("Back to workflow"));
 	await user.click(button("Back to workflows"));
 	await user.click(button("Examples"));
 	await user.click(button(/View template/));
@@ -216,7 +218,7 @@ it("restores independent histories for two copies of one base after disconnect a
 	api.get.mockResolvedValue({ data: catalogue });
 	const { user, show } = setup();
 	for (const [index, name] of ["first", "second"].entries()) {
-		await user.click(await screen.findByRole("button", { name: /ao.planning@1/ }));
+		await user.click(await screen.findByRole("button", { name: "Open editor · ao.planning@1" }));
 		await duplicateWorkflow(user);
 		const field = screen.getByLabelText("Revision");
 		expect(field).toHaveValue(index ? "team.planning-2@1" : "team.planning@1");
@@ -335,7 +337,7 @@ it("publishes from the library into both mounted pickers with one catalogue refr
 		</QueryClientProvider>;
 	};
 	const page = render(view(1));
-	await user.click(await screen.findByRole("button", { name: /Built-in/ }));
+	await user.click(await screen.findByRole("button", { name: "Open editor · ao.planning@1" }));
 	await duplicateWorkflow(user);
 	const ref = "team.planning@1";
 	expect(screen.getByLabelText("Revision")).toHaveValue(ref);
@@ -656,10 +658,12 @@ it("edits the latest project version, resumes the unsaved buffer and restores ol
 	const raw = screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement;
 	expect(raw.value).toContain("step12");
 	fireEvent.change(raw, { target: { value: raw.value + "# keep local" } });
+	await user.click(button("Back to workflow"));
 	await user.click(button("Back to workflows"));
 	await user.click(button(/Design first.*Published/));
 	await user.click(button(/Resume v13/));
 	expect((screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value).toContain("# keep local");
+	await user.click(button("Back to workflow"));
 	await user.click(button("Back to workflows"));
 	await user.click(screen.getByText(/Older revisions/));
 	await user.click(button("team.design@9"));
@@ -680,6 +684,7 @@ it("edits the latest project version, resumes the unsaved buffer and restores ol
 	expect(screen.getByLabelText("Revision")).toHaveValue("team.design@14");
 	await user.click(button("Redo"));
 	expect(screen.getByLabelText("Revision")).toHaveValue("team.design@15");
+	await user.click(button("Back to workflow"));
 	await user.click(button("Back to workflows"));
 	expect(screen.getAllByRole("button", { name: /Unsaved/ })).toHaveLength(2);
 	expect(screen.getAllByRole("button", { name: /Design first.*Published/ })).toHaveLength(1);
@@ -694,8 +699,9 @@ it("skips exact versions reserved by the workflow agent cutover", async () => {
 	await user.click(await screen.findByRole("button", { name: /Build.*Published/ }));
 	await user.click(button("Edit workflow"));
 	expect(screen.getByText(/From team.build@1/)).toHaveTextContent("Publish as team.build@3");
+	await user.click(button("Back to workflow"));
 	await user.click(button("Back to workflows"));
-	await user.click(button(/Build.*Published/));
+	await user.click(button("Open editor · team.build@1"));
 	await user.click(button("Duplicate as new"));
 	const field = screen.getByLabelText("New workflow name");
 	await user.clear(field);
@@ -708,7 +714,7 @@ it("duplicates an exhausted family independently of archived and retired names a
 	const archived = { ...definition("team.release@8"), family: { archived: true } };
 	api.get.mockResolvedValue({ data: { ...catalogue, management: true, definitions: [source, archived], retired: ["team.release-2"] } });
 	const { user } = setup();
-	await user.click(await screen.findByRole("button", { name: /Design.*Published/ }));
+	await user.click(await screen.findByRole("button", { name: "Open editor · team.design@999999999" }));
 	expect(screen.getByText("No higher version available.")).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Edit workflow" })).toBeNull();
 	await user.click(button("Duplicate as new"));

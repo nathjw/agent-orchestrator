@@ -2322,6 +2322,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/workflows/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read project workflow selections or recorded runs */
+        post: operations["workflowActivity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/workflows/manage": {
         parameters: {
             query?: never;
@@ -10302,6 +10319,29 @@ export interface components {
             sessionId: string;
             /** @enum {string} */
             state: "stopped" | "already_stopped" | "failed";
+        };
+        StoreWorkflowActivityItem: {
+            calls?: string[];
+            historical?: boolean;
+            id: string;
+            kind: string;
+            root: string;
+            run?: string;
+            /** Format: int64 */
+            started?: number;
+            status?: string;
+            title?: string;
+        };
+        StoreWorkflowActivityPage: {
+            incomplete?: boolean;
+            items: components["schemas"]["StoreWorkflowActivityItem"][];
+            next?: string;
+        };
+        StoreWorkflowActivityRequest: {
+            allVersions?: boolean;
+            cursor?: string;
+            ref: string;
+            runs: boolean;
         };
         SubmitAgentUILoginCodeRequest: {
             code: string;
@@ -20599,6 +20639,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowPreview"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    workflowActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreWorkflowActivityRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreWorkflowActivityPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */

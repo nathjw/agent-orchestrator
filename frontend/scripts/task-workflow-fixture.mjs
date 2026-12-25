@@ -135,7 +135,7 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 			await back();
 			await expect(card(example.ref, "Published")).toHaveCount(1);
 		}
-		await card(ref, "Built-in").click();
+		await workflows.getByRole("button", { name: "Open editor · " + ref }).click();
 		await copy();
 		await expect(workflows.getByLabel("Revision")).toHaveValue("team.implementation@1");
 		await workflows.getByText("While running", { exact: true }).click();
@@ -148,11 +148,12 @@ export async function verifyTaskWorkflows({ page, expect, evidence, launches, ba
 		await card("team.design-first@1", "Published").click();
 		await workflows.getByRole("button", { name: "Edit workflow" }).click();
 		await workflows.getByRole("button", { name: "Build", exact: true }).click();
-		await pick(workflows.getByLabel("Workflow version"), "team.implementation@1");
+		await pick(workflows.getByRole("button", { name: "Workflow version" }), "team.implementation@1");
 		await workflows.getByRole("button", { name: "Replace with team.implementation@1" }).click();
 		await expect(workflows.getByLabel("Bind plan")).toHaveValue("$design.spec");
 		await publish();
 		assert.equal(catalogue.definitions.length, 8);
+		await workflows.getByRole("button", { name: "Back to workflow", exact: true }).click();
 		await back();
 		await workflows.getByRole("button", { name: "Back to workspace" }).click();
 		await expect(workflows).toHaveCount(0);

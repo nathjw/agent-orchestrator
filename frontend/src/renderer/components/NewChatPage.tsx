@@ -43,7 +43,8 @@ import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterf
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
+export function NewChatPage({ projectId, hostId, report, taskAgent, related, workflow }: {
+	workflow?: { ref: string; type: "planning" | "implementation"; onCreated: (id: string) => void };
 	related?: RelatedTask;
 	projectId: string;
 	hostId?: string;
@@ -54,9 +55,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const hostKey = related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
+	const hostKey = workflow ? JSON.stringify([hostId, projectId, "workflow", workflow.ref]) : related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
 	const draftId = `new-chat:${hostKey}`;
-	const draftScope = useMemo(() => newChatDraftScope(taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
+	const draftScope = useMemo(() => newChatDraftScope(workflow || taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
 	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
 	const [nameInvalid, setNameInvalid] = useState(false);
 	const nameInput = useRef<HTMLInputElement>(null);
@@ -67,7 +68,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 		if (!valid) nameInput.current?.focus();
 		return valid;
 	};
-	const task = useTaskLaunch({ projectId, hostId, related, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
+	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -208,6 +209,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	// Settings (which closes on the same key) or an input method owns it.
 	const pendingRef = useRef(false);
 	useEffect(() => {
+		if (workflow) return;
 		let settingsOwnsEscape = false;
 		const noteSettings = (event: KeyboardEvent) => {
 			if (event.key === "Escape") settingsOwnsEscape = useUiStore.getState().settingsModal !== null;
@@ -257,7 +259,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			if (!mounted.current) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				if (taskAgent) taskAgent.onCreated(sessionId);
+				if (workflow) workflow.onCreated(sessionId);
+				else if (taskAgent) taskAgent.onCreated(sessionId);
 				else void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
 				return;
 			}
@@ -417,11 +420,11 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}
-			{taskAgent ? null : <div aria-hidden="true" className="new-chat-topbar flex h-toolbar w-full shrink-0 overflow-hidden">
+			{taskAgent || workflow ? null : <div aria-hidden="true" className="new-chat-topbar flex h-toolbar w-full shrink-0 overflow-hidden">
 				<SessionTabsTopbar hideActions tabs={null} />
 			</div>}
 			{/* The placeholder bar above is its drag region; without it (bar-less panel) this keeps the top edge draggable. */}
-			{taskAgent ? null : <BareTopbarDragStrip />}
+			{taskAgent || workflow ? null : <BareTopbarDragStrip />}
 			<ChatWorkspace
 				// A different project is a different worktree: the composer reloads its
 				// draft (text kept, staged files dropped above). So does a draft written
@@ -482,7 +485,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 					</div>
 				) : (
 					<NewChatTray key={hostKey} task={task} frozen={frozen} replay={pendingLaunch?.replay}>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 					</NewChatTray>
 				)}
 				validateSend={taskAgent ? validateAgentName : undefined}

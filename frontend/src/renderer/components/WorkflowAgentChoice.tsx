@@ -15,7 +15,7 @@ import type { InspectorProps } from "./WorkflowSettings";
 type Props = InspectorProps & { name: string; node?: FlowNode; fresh?: boolean; picker?: object; detached?: () => void };
 type Choice = { ref: string } | { reuse: string } | "copy" | "new" | "choose";
 
-function Comparison({ current, next }: { current?: Fields; next: Fields }) {
+export function AgentComparison({ current, next }: { current?: Fields; next: Fields }) {
 	const rows = [
 		["Instructions", (d: Fields) => String(d.instructions ?? "")],
 		["Settings", settingsOf],
@@ -169,7 +169,7 @@ export function WorkflowAgentChoice(props: Props) {
 				</> : unavailable || !copy || !portable ? <p className="text-error">Agent unavailable for new links. Choose another or restore the template.</p> : <>
 					{!independent && <>
 						<strong>{ref || name} → {proposed || reuse}</strong>
-						<Comparison current={current.settings && portableAgent(current.settings, current.local ? doc : current.settings)} next={portable} />
+						<AgentComparison current={current.settings && portableAgent(current.settings, current.local ? doc : current.settings)} next={portable} />
 					</>}
 					{independent && <p>Copy settings, instructions and the data contract. Future releases cannot change this copy.</p>}
 					{!!copy.conflicts.length && <p className="text-error">Type conflicts. Keep existing records and add renamed copies · {copy.conflicts.join(", ")}</p>}

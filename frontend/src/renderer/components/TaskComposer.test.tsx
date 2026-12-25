@@ -2838,6 +2838,15 @@ describe("saved workflow creation", () => {
   h.get.mockImplementation(async(path:string,...args:unknown[])=>path==="/api/v1/task-types"?{data:{types:catalogue}}:previous?.(path,...args));
   h.post.mockResolvedValue({data:{workerId:"created"}});
  }
+ it("initialises the exact workflow from the library without dispatch or automatic reselection", async () => {
+  setupTypes([{ ...types[0],workflowRefs:["team.design@9","team.design@12"] }]);
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1",initialWorkflow:{taskType:"implementation",workflowRef:"team.design@9"}});return null;}
+  render(<Wrap><Launcher/></Wrap>);
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  expect(task.launchSnapshot().workflowRef).toBe("team.design@9");
+  expect(delegated()).toHaveLength(0);
+ });
  it("pins the opted-in revision on project launch and replay without changing merge consent",async()=>{
   setupTypes();
   let task!:ReturnType<typeof useTaskLaunch>;

@@ -178,7 +178,7 @@ export function AgentTemplateLibrary({ scope, active, open, close, intent, regis
 				</div>}
 			</div>
 		</div>
-		{deeper && <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2">
+		{deeper && !(intent && open) && <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-2">
 			<Button ref={backButton} variant="quiet" size="sm" onClick={back}><ArrowLeft />{intent ? "Back to workflow" : key && ref ? "Back to version" : "Back to templates"}</Button>
 			{intent && <span className={subtle}>{scope.projectId} · {scope.hostId}</span>}
 		</div>}
@@ -219,7 +219,7 @@ export function AgentTemplateLibrary({ scope, active, open, close, intent, regis
 					</div>}
 					<div className="grid items-start gap-4 @3xl:grid-cols-[3fr_2fr]">
 						<div className={panel}><TemplateSummary doc={exact} /></div>
-						<div className={panel}><TemplateUses scope={scope} target={ref} open={intent ? undefined : open} /></div>
+						<div className={panel}><TemplateUses scope={scope} target={ref} open={open} /></div>
 					</div>
 				</>}
 			</div>
