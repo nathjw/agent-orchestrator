@@ -238,7 +238,7 @@ export function ArtifactVersionPreview({
 							<div className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">Showing the start of this version. Restoring it writes the whole file.</div>
 						) : null}
 						{markdown ? (
-							<MarkdownFileView artifactOrigin={artifactOrigin} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />
+							<MarkdownFileView artifact={{ origin: artifactOrigin }} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />
 						) : (
 							<pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm text-foreground">{query.data.content}</pre>
 						)}

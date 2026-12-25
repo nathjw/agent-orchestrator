@@ -38,7 +38,8 @@ The [included templates](../backend/internal/workflow/templates) use ordinary ve
 | Workflow | Included versions |
 | --- | --- |
 | Specification | `ao.impact-reader@1`, `ao.test-reader@1`, `ao.specification-writer@1` |
-| Research | `ao.evidence-reader@1`, `ao.critical-reader@1`, `ao.research-writer@1` |
+| [Open research](../backend/internal/workflow/testdata/open-research.yaml) | Three assignments link [`ao.source-researcher@1`](../backend/internal/workflow/templates/source-researcher.yaml). The briefing writer is independent. |
+| [Document research](../backend/internal/workflow/testdata/research.yaml) | `ao.evidence-reader@1`, `ao.critical-reader@1`, `ao.research-writer@1` |
 | Review panel | `ao.general-reviewer@1`, `ao.context-reviewer@1`, `ao.spec-reviewer@1`, `ao.security-reviewer@1` |
 
 To create a contract from scratch, open **Workflow settings**. Define records under **Record types**, then add an agent under **Workflow agents**. Pick a harness, enter instructions and set the input and result types. Choose that agent on an Agent step. **Validate and preview** checks the definition and host availability. **Publish** saves an immutable revision without running it.

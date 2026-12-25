@@ -143,3 +143,20 @@ it("lets an author clear obsolete sample inputs after removing the last custom p
 	expect(host.POST.mock.calls[2][1].body.inputs).toBe("");
 	expect(sample()).toHaveTextContent("Complete");
 });
+
+it.skipIf(!dir)("engine inspections · tries a question without files and explains unavailable sources", async () => {
+	const user = userEvent.setup();
+	host.POST.mockResolvedValueOnce(fixture("investigation")).mockResolvedValueOnce(fixture("no-sources"));
+	render(<WorkflowTry scope={scope} definition={fixtureDefinition("testdata/open-research")} repair={vi.fn()} />);
+	await user.click(trigger());
+	await screen.findByLabelText("Example");
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ files: [], prompt: expect.stringContaining("foldable Android phones") });
+	await user.click(button("Play"));
+	expect(sample()).toHaveTextContent("challenges");
+	expect(screen.queryByRole("link")).toBeNull();
+	await user.selectOptions(example(), "No usable sources");
+	await user.click(button("Play"));
+	expect(sample()).toHaveTextContent("No briefing was written");
+	expect(sample()).not.toHaveTextContent("source file");
+	expect(host.POST.mock.calls.map(([path]) => path)).toEqual(Array(2).fill("/api/v1/projects/{projectId}/workflows/simulate"));
+});

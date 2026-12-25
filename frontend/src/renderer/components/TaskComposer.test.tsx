@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fixtureTemplates } from "../lib/workflow-fixtures.test-support";
+import { pickWorkflow } from "./workflow-picker.test-support";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -77,7 +81,7 @@ vi.mock("../lib/api-client", () => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get }),
+	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
 	clientForHost: (host: string) => host === "settings-fixture" ? { GET: h.get } : { GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete },
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
@@ -3197,4 +3201,53 @@ describe("related launch recovery", () => {
 		});
 		expect(snapshot.taskGroup?.includeTaskRevision).toBe(2);
 	});
+});
+
+it.skipIf(!process.env.AO_WORKFLOW_TEST_INSPECTIONS).each([false, true])("launches the exact published Planning copy from engine inspections with the original question, documents %s", async documents => {
+	const data = JSON.parse(readFileSync(join(process.env.AO_WORKFLOW_TEST_INSPECTIONS!, "research-catalogue.json"), "utf8"));
+	const [files, open] = data.definitions;
+	const question = "How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.";
+	h.remoteGet.mockImplementation(async (path: string) => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }, { type: "implementation" }] } };
+		if (path.endsWith("/workflows")) return { data: { ...data, templates: fixtureTemplates, launchChecks: true } };
+		if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
+		if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"] } };
+		return { data: { status: "ok", project: { id: "project", config: { worker: { agent: "codex" } } } } };
+	});
+	h.remotePost.mockImplementation(async (path, { body }) => path.endsWith("/workflows") ?
+		{ data: data.previews[body.definition.ref] } : { data: { workerId: "study" } });
+	const user = userEvent.setup();
+	const created = vi.fn();
+	render(<Wrap><TaskComposer hostId="box-a" projectId="project" onCreated={created} /></Wrap>);
+	await waitFor(() => expect(screen.getByRole("option", { name: "Planning" })).toBeEnabled());
+	await user.selectOptions(screen.getByLabelText("Task type"), "planning");
+	fireEvent.change(task(), { target: { value: question } });
+	const picker = await screen.findByRole("button", { name: "Workflow" });
+	await pickWorkflow(user, picker, files.ref);
+	await screen.findByText("Add at least one source file");
+	expect(picker).toHaveTextContent("Research");
+	expect(startTask()).toBeDisabled();
+	await user.click(picker);
+	expect(screen.queryByRole("button", { name: /Open research/ })).toBeNull();
+	expect(screen.getByRole("button", { name: /^Device study/ })).toHaveTextContent("Files optional");
+	expect(screen.getByRole("button", { name: /Research.*Project/ })).toHaveTextContent("At least one file required");
+	await user.click(screen.getAllByText(/Briefing for acceptance · Agent settings/)[0]);
+	expect(screen.getByText("Technical researcher")).toBeVisible();
+	expect(screen.getByText("codex · default · high")).toBeVisible();
+	await user.keyboard("{Escape}");
+	if (documents) {
+		const upload = document.querySelector('input[type="file"]') as HTMLInputElement;
+		fireEvent.change(upload, { target: { files: ["first", "second"].map(name => new File([name], name + ".txt", { type: "text/plain" })) } });
+	} else {
+		await user.click(screen.getByRole("button", { name: /Use Device study/ }));
+	}
+	await waitFor(() => expect(startTask()).toBeEnabled());
+	expect(task()).toHaveValue(question);
+	await user.click(startTask());
+	await waitFor(() => expect(created).toHaveBeenCalledWith("study"));
+	const launches = h.remotePost.mock.calls.filter(([path]) => path.endsWith("/delegate"));
+	expect(launches).toHaveLength(1);
+	expect(launches[0][1].body).toMatchObject({ taskType: "planning", workflowRef: documents ? files.ref : open.ref, brief: question, autoMerge: false });
+	if (documents) expect(launches[0][1].body.attachments).toHaveLength(2);
+	else expect(launches[0][1].body).not.toHaveProperty("attachments");
 });

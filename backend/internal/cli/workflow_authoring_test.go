@@ -201,7 +201,7 @@ func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
 		t.Logf("operator reopened %s draft r%d and published", d.Ref, d.Revision)
 	}
 	require.Equal(t, 2, count)
-	require.Len(t, library.Templates, 11)
+	require.Len(t, library.Templates, len(flow.IncludedTemplates())+1)
 	t.Run("operator", func(t *testing.T) {
 		srv := httptest.NewServer(router)
 		defer srv.Close()
@@ -213,7 +213,7 @@ func TestWorkflowAuthoringThroughScopedCLI(t *testing.T) {
 			return out
 		}
 		require.Contains(t, run("", "template", "--ref", "ao.security-reviewer@1"), "Trace inputs")
-		for _, example := range []struct{ file, token string }{{"architecture", "architect"}, {"research", "ao.evidence-reader@1"}} {
+		for _, example := range []struct{ file, token string }{{"architecture", "architect"}, {"research", "ao.evidence-reader@1"}, {"open-research", "ao.source-researcher@1"}} {
 			source, err := os.ReadFile("../workflow/testdata/" + example.file + ".yaml")
 			require.NoError(t, err)
 			edited := strings.Replace(string(source), "id: team.", "id: team.operator-", 1)

@@ -10,6 +10,13 @@ export function isWebLink(url: string): boolean {
 	}
 }
 
+/** Untrusted citations may open ordinary public web addresses on request. */
+export function citationUrl(text: string) {
+	if (!/^https?:\/\//i.test(text) || !isWebLink(text) || /[\s\\]/.test(text)) return undefined;
+	const url = new URL(text);
+	return url.username || url.password ? undefined : url.href;
+}
+
 /** Schemes the renderer hands to the OS: web pages and mail, never file:, javascript: or app routes. */
 export function isSystemBrowserLink(url: string): boolean {
 	try {

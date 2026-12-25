@@ -14,6 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { Check, FlaskConical, Play, RotateCcw } from "./app-icons";
 import { workflowIcon } from "./WorkflowThumbnail";
 import { codeBlock, subtle } from "./AgentTemplateSummary";
+import { record } from "../lib/workflow-graph";
+import { briefingDocument } from "./WorkflowBriefing";
 import { SampleReply } from "./WorkflowTryReply";
 
 type Schema = components["schemas"];
@@ -34,7 +36,16 @@ const initial = { prompt: "Check the upload size limit and explain the boundary.
 // local document. Closing the dialog never writes to the editor's history.
 export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 	const [open, show] = useState(false);
-	const [form, edit] = useState(initial);
+	const [form, edit] = useState(() => {
+		const doc = briefingDocument(definition);
+		if (!doc) return initial;
+		const notes = record(record(doc.types)[String(record(doc.outputs).evidence)]);
+		return {
+			...initial,
+			prompt: "How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.",
+			files: notes.findings && !definition.requiresSourceFiles ? "" : initial.files,
+		};
+	});
 	const [result, setResult] = useState<{ source: string; form: typeof initial; trace: Trace; submitted: Answer[] }>();
 	const [error, fail] = useState<Error>();
 	const [busy, loading] = useState(false);
@@ -104,7 +115,7 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 					<strong className="flex items-center gap-1 rounded-md bg-status-working/10 px-2 py-1 text-xs text-status-working"><FlaskConical className="size-4" />Simulation only</strong>
 					<span className={subtle}>{published ? "Published" : "Working copy"} · {ref}</span>
 				</div>
-				<DialogDescription className={subtle}>This example uses no tokens, starts no agents, changes no files and sends nothing to GitHub. It grants no approvals.</DialogDescription>
+				<DialogDescription className={subtle}>This example uses no tokens, starts no agents, changes no files and sends nothing to GitHub. Sources are fictional. No web requests are made. It grants no approvals.</DialogDescription>
 			</header>
 			<div className="max-h-[36%] shrink-0 space-y-2 overflow-auto border-b border-border bg-muted/30 px-4 py-2">
 				{trace && <div className="flex flex-wrap items-center gap-2">

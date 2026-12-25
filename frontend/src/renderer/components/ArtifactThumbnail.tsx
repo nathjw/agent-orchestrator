@@ -157,7 +157,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 					style={{ width: MARKDOWN_PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / MARKDOWN_PAGE_WIDTH})` }}
 				>
 					<MarkdownFileView
-						artifactOrigin={artifactContentRoot(rawUrl ?? contentUrl, row.path)}
+						artifact={{ origin: artifactContentRoot(rawUrl ?? contentUrl, row.path) }}
 						content={content}
 						filePath={row.path}
 						presentation="thumbnail"

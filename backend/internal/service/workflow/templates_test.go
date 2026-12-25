@@ -62,7 +62,7 @@ func TestWorkflowTemplatePinnedDelivery(t *testing.T) {
 	must(t, err)
 	v3 := edit(flow.TemplateRequest{Operation: "publish", Ref: "team.impact@3", Source: strings.NewReplacer(ref, "team.impact@3", "integration risks", "migration risks").Replace(source)}).Template
 	archived := edit(flow.TemplateRequest{Operation: "archive", Ref: v3.Ref, Revision: v3.Revision, Generation: v3.Generation}).Template
-	require.Len(t, edit(flow.TemplateRequest{Operation: "list"}).Templates, 10)
+	require.Len(t, edit(flow.TemplateRequest{Operation: "list"}).Templates, len(flow.IncludedTemplates()))
 	_, err = h.Store.AgentTemplates(h.ctx, "project", flow.TemplateRequest{Operation: "deletePermanently", Ref: v3.Ref, Revision: v3.Revision, Generation: archived.Generation})
 	require.ErrorContains(t, err, "saved uses")
 	_, err = h.Store.EditWorkflow(h.ctx, "project", "validate", "", flow.Definition{Ref: "team.new@1", Source: strings.Replace(d.Source, root, "team.new@1", 1)})

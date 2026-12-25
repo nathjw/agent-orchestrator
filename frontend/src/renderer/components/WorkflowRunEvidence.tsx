@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { recovery } from "../lib/workflow-status";
 import { targets } from "../lib/workflow-activity";
+import { AppLink } from "./AppLink";
+import { citationUrl } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
 import { prRepositoryFromUrl } from "../lib/pr-display";
 import { plain, type Review, type Step } from "../lib/workflow-run";
@@ -240,10 +242,29 @@ function Value({ value, context }: { value: unknown; context?: "inputs" | "pin" 
 		<div key={key}><dt className="font-medium">{key}</dt>
 			<dd className="pl-2"><Value value={item} context={context === "inputs" ? "pin" : undefined} /></dd></div>)}</dl>;
 }
+function citation(text: string) {
+	const href = citationUrl(text);
+	return href ? <AppLink href={href} systemBrowser noHoverPreview className="underline">{href}</AppLink> : text;
+}
+
 export function Evidence({ step }: { step: Step }) {
 	if (!step.detail || step.failed || step.decision) return null;
 	try {
 		const data = JSON.parse(step.detail);
+		if (step.kind === "agent" && Array.isArray(data?.findings) && Array.isArray(data.gaps) &&
+			Object.keys(data).length === 2 && data.gaps.every((g: unknown) => typeof g === "string") &&
+			data.findings.every((f: Record<string, unknown>) => f && Object.keys(f).length === 6 &&
+				["statement", "stance", "kind", "title", "reference", "locator"].every(k => typeof f[k] === "string"))) {
+			return <div className="space-y-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+				{data.findings.length ? <p>Agent citations · Check the sources before accepting.</p> : <p>No supported findings</p>}
+				{data.findings.map((f: Record<string, string>, i: number) => <div key={i}>
+					<p><strong>{f.stance}</strong> · {f.statement}</p>
+					<p>{f.title} · {f.locator}</p>
+					<p>{f.kind} · {f.kind === "web" ? citation(f.reference) : f.reference}</p>
+				</div>)}
+				{data.gaps.map((gap: string, i: number) => <p key={i}>Gap · {gap}</p>)}
+			</div>;
+		}
 		if (step.status !== "gate" && typeof data?.summary === "string" && Array.isArray(data.requiredChanges) && Array.isArray(data.suggestions)) {
 			return <div className="space-y-1">
 				<p className="whitespace-pre-wrap">{data.summary}</p>

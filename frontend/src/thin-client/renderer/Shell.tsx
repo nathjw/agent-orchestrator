@@ -81,6 +81,7 @@ export function ThinShell() {
 	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
 	const searchProject = useRouterState({ select: (state) => (state.location.search as { project?: string }).project });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
+	const [examplesProject, setExamplesProject] = useState<string>();
 	const [panelHostId, setPanelHostId] = useState<string>();
 	const [selectedHost, setSelectedHost] = useState(restartHost);
 	const [projectCreation, setProjectCreation] = useState<{ hostId: string; signal: number }>();
@@ -296,6 +297,12 @@ export function ThinShell() {
 		workspaceStartupState: "ready",
 		remoteHosts: hosts,
 		retryRemoteHosts: () => void refresh(),
+		openWorkflowExamples: panel === "workflows" ? undefined : (target, projectId) => afterDefaultsSaved(() => {
+			setPanelHostId(target);
+			setExamplesProject(projectId);
+			setPanel("workflows");
+			closeSettings();
+		}),
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
 	const homeHost = (panel === "workflows"
@@ -354,6 +361,7 @@ export function ThinShell() {
 					revealHost={revealHost}
 					onPanel={(target, targetHostId) =>
 						afterDefaultsSaved(() => {
+							setExamplesProject(undefined);
 							setPanelHostId(targetHostId);
 							if (targetHostId && target !== "workflows") setSelectedHost(targetHostId);
 							setPanel(target);
@@ -377,7 +385,7 @@ export function ThinShell() {
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
  <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />
 					{workflowsOpen && panelHostId && (
-						<WorkflowLibrary
+						<WorkflowLibrary examplesProject={examplesProject}
 							key={panelHostId}
 							onOpenSession={openSession}
 							hostId={panelHostId}

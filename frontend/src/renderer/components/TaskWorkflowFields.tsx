@@ -8,6 +8,8 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { modelIdLabel } from "../lib/model-labels";
 import { apiErrorException } from "../lib/api-error-exception";
 import { workflowChoices } from "../lib/workflow-choices";
+import { useShellMaybe } from "../lib/shell-context";
+import { briefingDocument, questionFirstExample } from "./WorkflowBriefing";
 import { WorkflowPicker } from "./WorkflowPicker";
 import {
 	useCatalogue,
@@ -140,6 +142,7 @@ export function TaskWorkflowFields({
 	defaultsOnly?: boolean;
 	compact?: boolean;
 }) {
+	const openExamples = useShellMaybe()?.openWorkflowExamples;
 	const connection = useWorkflowConnection(hostId);
 	const types = useTaskTypes(hostId, true, projectId);
 	const catalogue = useCatalogue(hostId, projectId);
@@ -164,6 +167,7 @@ export function TaskWorkflowFields({
 	const hasFiles = !!files?.ids.length;
 	// API v1 hosts without this capability strictly reject unknown edit fields.
 	const launchChecks = catalogue.data?.launchChecks === true;
+	const questionExample = questionFirstExample(catalogue.data);
 	const launch = { taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft, hasFiles };
 	const scope = JSON.stringify([
 		formId,
@@ -350,17 +354,30 @@ export function TaskWorkflowFields({
 				<>
 					<div ref={picker} className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
 						<span>Workflow</span>
-						<WorkflowPicker key={JSON.stringify([hostId, projectId, connection, selected])}
+						<WorkflowPicker catalogue={catalogue.data} key={JSON.stringify([hostId, projectId, connection, selected])}
 							label="Workflow" compact={compact} disabled={disabled}
 							status={catalogue.isError || types.isError ? "Temporarily unavailable" :
 								projectId && catalogue.isPending ? "Loading workflows…" : undefined}
 							value={value.workflowRef ?? ""} choices={choices}
 							onChange={ref => reset({ ...value, workflowRef: ref || undefined })} />
 					</div>
+					{selected === "planning" && !defaultsOnly && !readOnly && !catalogue.isError && hostId && projectId &&
+						catalogue.data?.examples?.some(briefingDocument) && (!definition || missing) &&
+						<div className="w-full text-xs text-muted-foreground">
+							{openExamples ? <button type="button" disabled={disabled} className="text-foreground underline" onClick={() => openExamples(hostId, projectId)}>Browse workflow examples</button> : "Workflows → Examples"}
+							{questionExample?.initialDetails?.name && " · For a question alone, try " + questionExample.initialDetails.name + "."}
+							{" Create and publish a project copy, then return to this draft to select it."}
+						</div>}
+					{launchChecks && definition && !needsFiles && briefingDocument(definition) && <p className="w-full">Files optional · Briefing for acceptance. Web access depends on the host and agents.</p>}
 					{needsFiles && <p className="w-full text-foreground">{sourceFileRequirement}</p>}
 					{missing && <div className="flex w-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-2 text-foreground">
 						<strong>{files?.pending ? "Preparing files…" : "Add at least one source file"}</strong>
 						{draft && <span>You can save a draft. Attach a file before approval.</span>}
+						{launchChecks && selected === "planning" && !readOnly && !catalogue.isError && choices.families.map(({ best }) =>
+							!best.blocked && !best.definition.requiresSourceFiles && briefingDocument(best.definition) &&
+							<button key={best.ref} type="button" disabled={disabled} className="underline" onClick={() => reset({ ...value, workflowRef: best.ref })}>
+								Use {best.name} · {best.ref} · Files optional
+							</button>)}
 						{files && <button ref={fix} data-workflow-fix type="button" disabled={files.pending} className="underline" onClick={files.attach}>Attach a file</button>}
 						<button type="button" className="underline" onClick={() => picker.current?.querySelector<HTMLButtonElement>("[data-workflow-picker]")?.click()}>Choose another workflow</button>
 					</div>}

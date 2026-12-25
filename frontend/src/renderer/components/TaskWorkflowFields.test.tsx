@@ -596,3 +596,26 @@ it.each([undefined, false])("keeps strict API v1 previews compatible without lau
 	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("launch");
 	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
 });
+
+it.skipIf(!inspections)("engine inspections · keeps a missing research pin and separates examples from archived versions", async () => {
+	const data = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
+	const [files, open] = data.definitions;
+	api.get.mockResolvedValue({ data: {
+		...data, types: [{ type: "planning" }], definitions: [files],
+		archived: [{ ...open, family: { ...open.family, archived: true } }],
+	} });
+	const onChange = vi.fn();
+	const value = { taskType: "planning" as const, workflowRef: "lab.handsets@8" };
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="h" projectId="p" value={value} onChange={onChange} />
+	</QueryClientProvider>);
+	expect(await screen.findByRole("alert")).toHaveTextContent(value.workflowRef);
+	const picker = screen.getByRole("button", { name: "Workflow" });
+	expect(picker).toHaveValue(value.workflowRef);
+	expect(screen.getByText(/For a question alone/)).toHaveTextContent("Create and publish a project copy");
+	await userEvent.setup().click(picker);
+	expect(screen.getByRole("button", { name: /Research.*Project/ })).toHaveTextContent(files.ref);
+	expect(screen.queryByRole("button", { name: /Device study|Open research/ })).toBeNull();
+	expect(onChange).not.toHaveBeenCalled();
+	expect(api.post).not.toHaveBeenCalled();
+});
