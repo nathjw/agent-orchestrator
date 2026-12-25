@@ -268,7 +268,7 @@ func (q *Queries) GetCoordinationJoinMember(ctx context.Context, requestID strin
 }
 
 const getCoordinationWork = `-- name: GetCoordinationWork :one
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests WHERE id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json, blocked_reason FROM coordination_work_requests WHERE id = ?
 `
 
 func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (CoordinationWorkRequest, error) {
@@ -301,6 +301,7 @@ func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (Coordinat
 		&i.DispatchMessage,
 		&i.WakeSuppressed,
 		&i.MessageMetadataJson,
+		&i.BlockedReason,
 	)
 	return i, err
 }
@@ -355,7 +356,7 @@ func (q *Queries) InsertCoordinationWork(ctx context.Context, arg InsertCoordina
 }
 
 const listCoordinationWorkByCaller = `-- name: ListCoordinationWorkByCaller :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests WHERE caller_session_id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json, blocked_reason FROM coordination_work_requests WHERE caller_session_id = ?
 ORDER BY created_at DESC, id DESC LIMIT ?
 `
 
@@ -400,6 +401,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 			&i.DispatchMessage,
 			&i.WakeSuppressed,
 			&i.MessageMetadataJson,
+			&i.BlockedReason,
 		); err != nil {
 			return nil, err
 		}
@@ -415,8 +417,15 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 }
 
 const listOutstandingCoordinationWork = `-- name: ListOutstandingCoordinationWork :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests
-WHERE phase <> 'finished' OR wake_state IN ('pending', 'dispatching')
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json, blocked_reason FROM coordination_work_requests
+WHERE (phase <> 'finished' OR wake_state IN ('pending', 'dispatching'))
+AND (blocked_reason=''
+ OR (phase IN ('dispatching','running') AND target_mode='chat' AND target_session_id<>'')
+ OR (phase='running' AND EXISTS (
+    SELECT 1 FROM work_queue_continuations c
+    JOIN coordination_work_requests replacement ON replacement.id=c.replacement_request_id
+    WHERE c.original_request_id=coordination_work_requests.id AND replacement.phase='finished'
+ )))
 ORDER BY updated_at, created_at, id LIMIT ?
 `
 
@@ -456,6 +465,7 @@ func (q *Queries) ListOutstandingCoordinationWork(ctx context.Context, limit int
 			&i.DispatchMessage,
 			&i.WakeSuppressed,
 			&i.MessageMetadataJson,
+			&i.BlockedReason,
 		); err != nil {
 			return nil, err
 		}

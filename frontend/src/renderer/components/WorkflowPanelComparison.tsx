@@ -11,9 +11,7 @@ type Agent = components["schemas"]["WorkflowPanelAgent"];
 
 function roleName(role?: string) {
 	if (!role) return "Extra reviewer";
-	if (role === "context-reviewer") return "Intent";
-	if (role === "spec-reviewer") return "Specification";
-	return workflowName(role.replace(/-reviewer$/, ""));
+	return workflowName(role);
 }
 function position(index: number) {
 	return index ? "Supporting " + index : "Primary";

@@ -208,7 +208,7 @@ provider responses were controlled even in tests named `Live`.
 
 | Case and settings | Expected | Observed and evidence |
 | --- | --- | --- |
-| Engine `team.design-first@2` → `team.implementation@1` → `team.review-panel@1`, Auto Review on | Four ordinary PR assignments after approval, no competing native route | Seven distinct roles in the shared workspace. General Claude Code, intent Codex, compliance DeepSeek Harness and security OpenCode with fixture defaults. Same four PR fields, extra brief and file for intent, approved spec for compliance. One clean COMMENT to the fixture, zero native launches or corrective inputs. `TestWorkflowDesignPanel` |
+| Engine `team.design-first@2` → `team.implementation@1` → `team.review-panel@1`, Auto Review on | Four ordinary PR assignments after approval, no competing native route | Seven distinct agents in the shared workspace. General Claude Code, intent Codex, compliance DeepSeek Harness and security OpenCode with fixture defaults. Same four PR fields, extra brief and file for intent, approved spec for compliance. One clean COMMENT to the fixture, zero native launches or corrective inputs. `TestWorkflowDesignPanel` |
 | Panel permutations and interrupted effects | Ordered valid reports only, one publication and complete feedback | 384 combinations passed. Separate Git and adapter tests checked a dirty multi-repo checkout, binary deletion, large files, exact commits, new base/head, wrong reservation or pass, inline and file findings, interrupted publication and feedback barriers. `TestPanelPermutations`, `TestSharedWorkspaceReview`, `TestSharedWorkspacePublication`, `TestImplementationPanel`, `TestDesignFirst`. Provider approval remains separate. |
 | Engine `team.design-first@1` and `team.specification@1` | Revise with notes, approve exact version once, no fourth draft | Two analyses, previous file and notes reached the second writer. Restart at the decision and after approval gave the lead only approved bytes once. Separate replay covered rename and retention pressure, duplicate and stale replies, rejection, exhaustion, forwarded readiness before settlement. `TestWorkflowNestedDesign`, `TestRecoveryDesign`, `TestWorkflowGateHistoryAndVersion`, `TestRefinement` |
 | Planning engine `team.research@1` and mixed copy `team.mixed@1`, scratch project | No synthesis without evidence, keep conflicting citations | Eight reducer cases passed. Controlled DeepSeek reader retried an invented ID, Codex challenge retained, OpenCode writer received both sources in order and ran once. Explicit human acceptance completed the task. `TestResearch`, `TestWorkflowResearchReaders` |
@@ -218,7 +218,7 @@ provider responses were controlled even in tests named `Live`.
 Source inspection found no workflow-only inference clients, profile package,
 credential or endpoint settings, source packager or editor source selector.
 That build still required a configured publication login. Historical migrations and the removal
-classifier still recognise retired state. `TestFreshRoleContracts` and
+classifier still recognise retired state. `TestFreshAgentContracts` and
 `TestPanelComparisonRecord` reject old fields and bindings.
 
 No product discrepancy reproduced. The verifier now distinguishes gate

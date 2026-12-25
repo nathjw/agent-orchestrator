@@ -7215,14 +7215,15 @@ export interface components {
             management?: boolean;
             maxDepth?: number;
             maxExpanded?: number;
-            presets: components["schemas"]["WorkflowPreset"][];
             records?: {
                 [key: string]: {
                     [key: string]: string;
                 };
             };
             replacement: string;
+            reserved?: string[];
             retired?: string[];
+            templates?: components["schemas"]["WorkflowTemplate"][];
         };
         ControllersWorkflowEdit: {
             base?: string;
@@ -7656,6 +7657,7 @@ export interface components {
             turnId?: string;
         };
         CoordinationDependency: {
+            blockedReason?: string;
             outcome?: string;
             phase: string;
             requestId: string;
@@ -7720,6 +7722,7 @@ export interface components {
             acceptedAt?: null | string;
             afterRequests?: string[];
             artifacts?: components["schemas"]["CoordinationArtifact"][];
+            blockedReason?: string;
             callback?: components["schemas"]["CoordinationCallback"];
             callerSessionId: string;
             /** Format: date-time */
@@ -7727,6 +7730,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             dependencies?: components["schemas"]["CoordinationDependency"][];
+            /** Format: date-time */
+            dispatchStartedAt?: null | string;
             errorMessage?: string;
             id: string;
             joinedBy?: string;
@@ -11111,7 +11116,6 @@ export interface components {
             document?: string;
             family?: components["schemas"]["WorkflowFamily"];
             initialDetails?: components["schemas"]["WorkflowDetails"];
-            presets?: components["schemas"]["WorkflowPreset"][];
             published: boolean;
             ref: string;
             /** Format: int64 */
@@ -11247,13 +11251,6 @@ export interface components {
             from?: number;
             required?: components["schemas"]["WorkflowPanelAgent"];
             role?: string;
-        };
-        WorkflowPreset: {
-            effort: string;
-            harness: string;
-            instructions: string;
-            model: string;
-            role: string;
         };
         WorkflowPreview: {
             actions?: string[];

@@ -41,7 +41,7 @@ func TestArchitectureJoinRecovery(t *testing.T) {
 		complete := func(c Claim) {
 			out := Result{NotAccepted: true, Failure: "launch refused"}
 			if c.Effect.Path != second.Effect.Path {
-				out = submission(h.id, c.Effect, plan.Role(c.Effect.Name), `{"verdict":"clear","risks":[]}`)
+				out = submission(h.id, c.Effect, plan.EffectRole(c.Effect), `{"verdict":"clear","risks":[]}`)
 			}
 			must(t, h.finish(h.ctx, c, out))
 		}
@@ -78,7 +78,7 @@ func TestArchitectureJoinRecovery(t *testing.T) {
 			if c.Effect.Inputs["brief"] == "test" {
 				payload = `{"verdict":"revise","risks":[{"detail":"risk","source":"` + pin.Ref().ID + `"}]}`
 			}
-			out := submission(h.id, c.Effect, plan.Role("architect"), payload)
+			out := submission(h.id, c.Effect, plan.EffectRole(c.Effect), payload)
 			must(t, h.finish(h.ctx, c, out))
 		}
 		writer := h.claim("reporter")
@@ -159,7 +159,7 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	must(t, err)
 	pinned, err := flow.PinnedImplementation(queued.Graph, queued.Snapshot, ref, true, false)
 	must(t, err)
-	if !strings.HasPrefix(pinned.Role("architect").Instructions, "Assess architecture") || pinned.Role("architect").Agent == nil {
+	if !strings.HasPrefix(pinned.Role(flow.AgentKey("team.architecture@1", "architect")).Instructions, "Assess architecture") || pinned.Role(flow.AgentKey("team.architecture@1", "architect")).Agent == nil {
 		t.Fatal("lost queued profile")
 	}
 	for range 6 {
@@ -176,16 +176,15 @@ func performancePanel(t *testing.T) map[string]string {
 	sources := panelSources(t)
 	const caller = "team.implementation@1"
 	const panel = "team.review-panel@1"
-	sources[caller] = strings.Replace(sources[caller], "call: "+panel, "call: "+panel+"\n        roster: [general-reviewer, context-reviewer, spec-reviewer, security-reviewer, performance-reviewer]", 1)
-	sources[panel] = strings.NewReplacer("steps:", `roles:
+	sources[caller] = strings.Replace(sources[caller], "[general, intent, compliance, security]", "[general, intent, compliance, security, performance-reviewer]", 1)
+	sources[panel] = strings.NewReplacer("agents:", `agents:
   performance-reviewer:
     harness: claude-code
     model: performance-model
     effort: default
     instructions: Check the diff for performance regressions.
     inputs: {pr: PullRequest}
-    returns: ReviewResult
-steps:
+    returns: ReviewResult`, "steps:", `steps:
   - id: prepared
     transform: {target: $in.pr}`,
 		"    join: all", `      - id: performance
@@ -207,7 +206,7 @@ func TestPerformancePanelAuthority(t *testing.T) {
 		{caller, "performance-reviewer", "rogue"},
 		{panel, "target: $in.pr", "target: $in.spec"},
 		{panel, "pr: $prepared.target", "pr: $in.spec"},
-		{panel, "agent: performance-reviewer", "agent: general-reviewer"},
+		{panel, "agent: performance-reviewer", "agent: general"},
 	} {
 		src := performancePanel(t)
 		src[tc.id] = strings.Replace(src[tc.id], tc.from, tc.to, 1)
@@ -251,7 +250,7 @@ func TestArchitectureMalformedReplies(t *testing.T) {
 	p, err := flow.Compile("team.architecture@1", architectureDocs(t), flow.SimulationRegistry())
 	must(t, err)
 	for _, payload := range []string{`{"verdict":"clear","risks":[],"risks":[]}`, `{} {}`, `{"verdict":"clear","risks":[]}` + strings.Repeat(" ", 256<<10), `{"verdict":"clear","risks":[],"Decision":{"choice":"approve"}}`} {
-		if r := submission(Run{}, flow.Effect{}, p.Role("architect"), payload); r.NotAccepted || r.Failure == "" || r.Value != nil {
+		if r := submission(Run{}, flow.Effect{}, p.Role(flow.AgentKey("team.architecture@1", "architect")), payload); r.NotAccepted || r.Failure == "" || r.Value != nil {
 			t.Fatal(r)
 		}
 	}
@@ -259,7 +258,7 @@ func TestArchitectureMalformedReplies(t *testing.T) {
 
 func TestWorkflowReviewPromptBinding(t *testing.T) {
 	const ref = "team.review-panel@1"
-	types, _, _ := strings.Cut(panelSources(t)[ref], "\ninputs:")
+	types, _, _ := strings.Cut(panelSources(t)[ref], "\nagents:")
 	for _, tc := range []struct {
 		name, port, binding string
 		comparison          bool
@@ -272,7 +271,7 @@ func TestWorkflowReviewPromptBinding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := types + `
-roles:
+agents:
   assessor:
     harness: codex
     model: default
@@ -302,7 +301,7 @@ steps:
 				t.Fatal(d)
 			}
 			e := d.Effects[0]
-			prompt := systemPrompt(plan.Role(e.Name), e)
+			prompt := systemPrompt(plan.EffectRole(e), e)
 			if strings.Contains(prompt, "Ignore local edits") != tc.comparison ||
 				strings.Contains(prompt, "assigned base and head commits") != tc.comparison ||
 				!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") {

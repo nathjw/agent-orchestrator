@@ -75,7 +75,7 @@ it("previews inherited direct settings and the saved queue roster independently 
 	api.get.mockResolvedValue({ data: {
 		types: [{ type: "implementation", workflowRefs: [ref] }],
 		definitions: [{ ref, taskType: "implementation", source: "{}", published: true, revision: 1 }],
-		contracts: [], examples: [], presets: [], replacement: "{}",
+		contracts: [], examples: [], replacement: "{}",
 	} });
 	api.post.mockResolvedValue({ data: { panelRoles: ["primary", "support"], maxTurns: 2, width: 2 } });
 	const direct = { worker: "codex", autoReview: false };
@@ -104,7 +104,7 @@ it.each(["direct", "queued"])("keeps the %s publisher stable across a changed pr
  api.get.mockResolvedValue({data:{
   types:[{type:"implementation",workflowRefs:[ref]}],
   definitions:[{ref,taskType:"implementation",published:true,source:"{}",revision:1}],
-  contracts:[],examples:[],presets:[],replacement:"{}",
+  contracts:[],examples:[],replacement:"{}",
  }});
  const first = {id:1,login:"first"};
  const second = {id:2,login:"second"};
@@ -218,7 +218,7 @@ function panelCatalogue() {
 	});
 }
 const example = {
-	panelRoles: ["general-reviewer", "performance-reviewer"],
+	panelRoles: ["general", "performance-reviewer"],
 	width: 2,
 	maxTurns: 4,
 	panel: {
@@ -227,7 +227,7 @@ const example = {
 		key: "checked",
 		source: "Project reviewers",
 		reviewers: [{ harness: "codex" }, { harness: "codex" }],
-		rows: ["general-reviewer", "performance-reviewer"].map((role, index) => ({
+		rows: ["general", "performance-reviewer"].map((role, index) => ({
 			role,
 			required: { harness: "codex", model: "model", effort: "high", account: "work" },
 			action: index ? "Add" : "Keep",
@@ -312,7 +312,7 @@ it.each([false, true])("keeps panel adoption local and GitHub consent independen
 	apply.focus();
 	await user.keyboard("{Enter}");
 	await user.click(await screen.findByRole("button", { name: "Compare settings" }));
-	expect(screen.getByText("Performance")).toBeVisible();
+	expect(screen.getByText("Performance reviewer")).toBeVisible();
 	expect(request()).toEqual({ workflowRef: panelRef, workflowPanelKey: "checked" });
 	await user.click(screen.getByRole("button", { name: "Undo" }));
 	expect(request()).toEqual({ workflowRef: panelRef });
@@ -405,7 +405,7 @@ it.skipIf(!inspections)("uses engine inspections for the five-member direct and 
 			<PanelForm />
 		</QueryClientProvider>,
 	);
-	await screen.findByText("Performance");
+	await screen.findByText("Performance reviewer");
 	expect(screen.getAllByRole("listitem")).toHaveLength(5);
 	expect(screen.getAllByText("Change")).toHaveLength(2);
 	expect(screen.getByText("Add")).toBeVisible();

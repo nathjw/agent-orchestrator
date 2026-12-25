@@ -191,6 +191,7 @@ type WorkQueueDependency struct {
 
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
+	ObsoleteAgents   bool                  `json:"-"`
 	TaskGroupID      string                `json:"taskGroupId,omitempty"`
 	TaskGroupChange  *TaskGroupRef         `json:"-"`
 	DependencyIDs    []string              `json:"dependencyIds,omitempty"`

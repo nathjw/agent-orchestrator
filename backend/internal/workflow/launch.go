@@ -9,8 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// ResolveImplementation uses the ordinary compiler and an authorised role,
-// without granting the caller any of the simulation registry's extra roles.
+// ResolveImplementation binds only the host-authorised lead.
 func ResolveImplementation(ref, harness, model, effort, permissions string, queued, merge bool) (domain.WorkflowLaunch, error) {
 	return (Selection{Ref: ref, Task: domain.TaskImplementation, Harness: harness, Model: model,
 		Effort: effort, Permissions: permissions, Queued: queued, Merge: merge}).Resolve(Builtins())
@@ -18,15 +17,9 @@ func ResolveImplementation(ref, harness, model, effort, permissions string, queu
 
 // Recompile validates the stored graph independently of the current catalogue.
 func Recompile(raw, approved string) (Plan, error) {
-	var snap Snapshot
-	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+	snap, err := verifiedSnapshot(raw, approved)
+	if err != nil {
 		return Plan{}, err
-	}
-	if snap.Version != ReducerVersion {
-		return Plan{}, fmt.Errorf("unsupported workflow reducer %d", snap.Version)
-	}
-	if strings.TrimSpace(raw) != canonical(snap) || digest(snap) != approved {
-		return Plan{}, errors.New("workflow digest mismatch")
 	}
 	p, err := compile(snap.Root, snap.Sources, snap.Registry, true)
 	if err != nil {
@@ -63,4 +56,18 @@ func PinnedImplementation(raw, digest, ref string, queued, merge bool) (Plan, er
 		}
 	}
 	return p, nil
+}
+
+func verifiedSnapshot(raw, approved string) (Snapshot, error) {
+	var snap Snapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return Snapshot{}, err
+	}
+	if snap.Version != ReducerVersion {
+		return Snapshot{}, fmt.Errorf("unsupported workflow reducer %d", snap.Version)
+	}
+	if strings.TrimSpace(raw) != canonical(snap) || digest(snap) != approved {
+		return Snapshot{}, errors.New("workflow digest mismatch")
+	}
+	return snap, nil
 }

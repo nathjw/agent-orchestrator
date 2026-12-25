@@ -19,6 +19,20 @@ func TestPreAgentsQueuedImplementation(t *testing.T) {
 	if e != nil || p.Digest() != approved || p.Role("impact-reader").Version != 1 {
 		t.Fatal(e)
 	}
+	if len(p.Readers()) != 0 || p.PanelRole("impact-reader").Version != 0 || p.EffectRole(Effect{Name: "impact-reader"}).Version != 0 {
+		t.Fatal("unused registry entry became executable")
+	}
+	if _, err := p.WithAgents(map[string]TaskAgentSettings{"impact-reader": {}}, domain.WorkflowPublisher{}); err == nil {
+		t.Fatal("accepted a binding for an unused agent")
+	}
+	fresh, err := ResolveImplementation(domain.ImplementationWorkflow, "codex", "default", "default", "", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := PinnedImplementation(fresh.Graph, fresh.Snapshot, domain.ImplementationWorkflow, true, false)
+	if err != nil || len(current.snapshot.Registry.Roles) != 1 || current.Role("task.lead").Version != 1 || len(current.snapshot.Registry.Templates) > 0 {
+		t.Fatal("unexpected native bindings", err)
+	}
 	x := start(t, p, brief(), true)
 	x.expect(x.send(), "task.lead")
 }

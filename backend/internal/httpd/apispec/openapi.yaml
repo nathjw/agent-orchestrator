@@ -21658,10 +21658,6 @@ components:
           type: integer
         maxExpanded:
           type: integer
-        presets:
-          items:
-            $ref: '#/components/schemas/WorkflowPreset'
-          type: array
         records:
           additionalProperties:
             additionalProperties:
@@ -21670,16 +21666,23 @@ components:
           type: object
         replacement:
           type: string
+        reserved:
+          items:
+            type: string
+          type: array
         retired:
           items:
             type: string
+          type: array
+        templates:
+          items:
+            $ref: '#/components/schemas/WorkflowTemplate'
           type: array
       required:
       - contracts
       - definitions
       - examples
       - replacement
-      - presets
       type: object
     ControllersWorkflowEdit:
       properties:
@@ -22807,6 +22810,8 @@ components:
       type: object
     CoordinationDependency:
       properties:
+        blockedReason:
+          type: string
         outcome:
           type: string
         phase:
@@ -22970,6 +22975,8 @@ components:
           items:
             $ref: '#/components/schemas/CoordinationArtifact'
           type: array
+        blockedReason:
+          type: string
         callback:
           $ref: '#/components/schemas/CoordinationCallback'
         callerSessionId:
@@ -22986,6 +22993,11 @@ components:
           items:
             $ref: '#/components/schemas/CoordinationDependency'
           type: array
+        dispatchStartedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         errorMessage:
           type: string
         id:
@@ -31738,10 +31750,6 @@ components:
           $ref: '#/components/schemas/WorkflowFamily'
         initialDetails:
           $ref: '#/components/schemas/WorkflowDetails'
-        presets:
-          items:
-            $ref: '#/components/schemas/WorkflowPreset'
-          type: array
         published:
           type: boolean
         ref:
@@ -32090,25 +32098,6 @@ components:
           type: string
       required:
       - action
-      type: object
-    WorkflowPreset:
-      properties:
-        effort:
-          type: string
-        harness:
-          type: string
-        instructions:
-          type: string
-        model:
-          type: string
-        role:
-          type: string
-      required:
-      - role
-      - harness
-      - model
-      - effort
-      - instructions
       type: object
     WorkflowPreview:
       properties:

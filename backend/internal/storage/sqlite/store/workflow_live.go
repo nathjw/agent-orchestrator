@@ -219,7 +219,9 @@ func workflowStatus(ctx context.Context, q *gen.Queries, t *domain.TaskWorkflow)
 	}
 	if owner.Problem != "" {
 		t.WaitReason, t.NextAction = owner.Problem, "Check the pinned snapshot and daemon version"
-		if strings.Contains(owner.Problem, "GitHub publisher") {
+		if owner.ObsoleteAgents {
+			t.NextAction = "Inspect outstanding deliveries and the shared checkout"
+		} else if strings.Contains(owner.Problem, "GitHub publisher") {
 			t.NextAction = "Check GitHub sign-in and the approved workflow selection"
 		}
 		return nil

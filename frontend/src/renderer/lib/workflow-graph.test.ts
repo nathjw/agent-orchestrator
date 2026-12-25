@@ -115,7 +115,7 @@ it("surfaces missing inputs without confusing literal strings, prompts and scope
 
 it("adds a compatible local reviewer with declared inputs and never rewrites the existing roster", () => {
 	const doc = fixture("testdata/panel");
-	doc.roles = {
+	doc.agents = {
 		reviewer: { inputs: { pr: "PullRequest" }, returns: "ReviewResult" },
 		other: { inputs: { missing: "Artifact" }, returns: "ReviewResult" },
 		reader: { inputs: {}, returns: "Artifact" },
@@ -135,9 +135,10 @@ it("adds a compatible local reviewer with declared inputs and never rewrites the
 
 it("opens nested parallel groups and checks missing contract inputs", () => {
 	const doc: Fields = {
+		agents: { reader: { inputs: { file: "Artifact", hint: "Text?" }, returns: "Text", harness: "codex", model: "default", effort: "default", instructions: "Read the file." } },
 		steps: [{ id: "a", parallel: [{ id: "b", parallel: [{ id: "r", agent: "reader", with: {} }], join: "all" }], join: "all" }],
 	};
-	const graph = graphFor(doc, [{ kind: "agent", name: "reader", inputs: { file: "Artifact", hint: "Text?" }, result: "Text" }]);
+	const graph = graphFor(doc);
 	const inner = graph.main.nodes[0].children[0].nodes[0].children[0];
 	expect(visibleScope(graph, inner.path)).toBe(inner);
 	expect(visibleScope(graph, inner.nodes[0].path)).toBe(inner);

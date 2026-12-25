@@ -269,12 +269,19 @@ func (s *Store) assessWorkflow(ctx context.Context, facts libraryFacts, family s
 			g, ok := graphs[r.Snapshot]
 			if !ok {
 				raw, err := s.qr.WorkflowGraph(ctx, r.Snapshot)
-				plan, e := flow.Recompile(raw, r.Snapshot)
-				references := plan.ReferencesFamily(family)
-				if ref, ok := strings.CutPrefix(family, templatePrefix); ok {
-					references = plan.ReferencesTemplate(ref)
+				ref, template := strings.CutPrefix(family, templatePrefix)
+				if err == nil && r.Obsolete != 0 {
+					g.used, err = flow.RetiredDependency(raw, r.Snapshot, ref, template)
+				} else if err == nil {
+					var plan flow.Plan
+					plan, err = flow.Recompile(raw, r.Snapshot)
+					if template {
+						g.used = plan.ReferencesTemplate(ref)
+					} else {
+						g.used = plan.ReferencesFamily(ref)
+					}
 				}
-				g = check{references, err != nil || e != nil}
+				g.unknown = err != nil
 				graphs[r.Snapshot] = g
 			}
 			used = used || g.used

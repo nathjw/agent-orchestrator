@@ -151,9 +151,7 @@
 }
 .wf-workspace .wf-icon svg { width: 20px; height: 20px; }
 [data-kind=transform] .wf-icon, [data-kind=call] .wf-icon, [data-kind=repeat] .wf-icon { --tint: var(--violet); }
-[data-agent=general-reviewer] .wf-icon { --tint: var(--violet); }
-[data-agent=spec-reviewer] .wf-icon { --tint: var(--color-status-in-review); }
-[data-agent=security-reviewer] .wf-icon, [data-kind=end] .wf-icon, [data-selected=true] .wf-icon { --tint: var(--route); }
+[data-kind=end] .wf-icon, [data-selected=true] .wf-icon { --tint: var(--route); }
 [data-kind=human] .wf-icon, [data-kind=if] .wf-icon { --tint: var(--color-status-in-review); }
 .wf-copy { display: grid; gap: 3px; text-align: left; min-width: 0; flex: 1; }
 .wf-copy strong, .wf-copy span, .wf-exits span, .wf-group header strong {

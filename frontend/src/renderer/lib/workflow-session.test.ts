@@ -18,7 +18,7 @@ it.each(workflowFixtures)("round-trips the full %s document through repeated sou
 		expect(s.definition.source).toBe(withComment);
 		s = editFields(s, { ...projection(s.definition.document)!, id: "team.check@" + (pass + 1) });
 		expect(load(s.definition.source)).toEqual({ ...doc, id: s.definition.ref });
-		expect(s.definition.presets).toEqual(initial.presets);
+		expect(projection(s.definition.document)?.agents).toEqual(projection(initial.document)?.agents);
 		expect(travel(s).definition.source).toBe(withComment);
 	}
 });

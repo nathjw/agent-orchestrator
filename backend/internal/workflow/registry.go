@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -65,8 +64,6 @@ func ImplementationRegistry() Registry {
 			"Finding":      Record{"file": "Text", "line": "Int?", "severity": Record{"enum": []any{"low", "medium", "high", "critical"}}, "description": "Text", "recommendation": "Text"},
 			"ReviewResult": Record{"approved": "Bool", "summary": "Text", "requiredChanges": "Finding[]", "suggestions": "Finding[]"},
 			"PanelReport":  Record{"approved": "Bool", "requiredChanges": "Finding[]", "suggestions": "Finding[]", "reports": "ReviewResult[]"},
-			"Claim":        Record{"statement": "Text", "source": "Artifact", "locator": "Text", "stance": Record{"enum": []any{"supports", "challenges", "uncertain"}}},
-			"Evidence":     Record{"claims": "Claim[]", "gaps": "Text[]"},
 		},
 		Validate: Record{"ReviewResult": Record{"eq": []any{"$value.approved", Record{"empty": "$value.requiredChanges"}}}},
 	}
@@ -125,51 +122,6 @@ func (r Role) ReviewsPR(inputs Record) bool {
 	return r.reviewPR && pr != nil
 }
 
-// InspectionPreset identifies the built-in roles that only inspect or
-// return documents, even when the author overrides the preset text.
-func InspectionPreset(name string) bool {
-	switch name {
-	case "impact-reader", "test-reader", "evidence-reader", "critical-reader",
-		"specification-writer", "research-writer",
-		"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer":
-		return true
-	}
-	return false
-}
-
-func roleContracts(harness, model string) Registry {
-	r := ImplementationRegistry()
-	role := func(names, result string, ports Record) {
-		for _, name := range strings.Fields(names) {
-			v := Role{Version: 1, Harness: harness, Model: model, Effort: "default", Instructions: name, Session: "fresh", Inputs: ports, Result: result}
-			if strings.HasSuffix(name, "-reviewer") {
-				v.Bindings = map[string]string{}
-				for k := range ports {
-					v.Bindings[k] = "in." + k
-				}
-				if ports["brief"] != nil {
-					v.Bindings["brief"] = "in.prompt"
-				}
-			}
-			if name == "task.lead" {
-				r.BindLead(v)
-				continue
-			}
-			r.Roles[name] = v
-		}
-	}
-	role("task.lead", "Receipt", nil)
-	role("impact-reader test-reader", "Artifact", Record{"brief": "Text", "files": "Artifact[]"})
-	role("specification-writer", "Artifact", Record{"brief": "Text", "files": "Artifact[]", "previous": "Artifact?", "changes": "Text"})
-	role("evidence-reader critical-reader", "Evidence", Record{"question": "Text", "sources": "Artifact[]"})
-	role("research-writer", "Artifact", Record{"question": "Text", "sources": "Artifact[]", "evidence": "Evidence"})
-	role("general-reviewer", "ReviewResult", Record{"pr": "PullRequest"})
-	role("context-reviewer", "ReviewResult", Record{"pr": "PullRequest", "brief": "Text", "files": "Artifact[]"})
-	role("spec-reviewer", "ReviewResult", Record{"pr": "PullRequest", "spec": "Artifact"})
-	role("security-reviewer", "ReviewResult", Record{"pr": "PullRequest"})
-	return r
-}
-
 func (r Registry) schemas() (scope, *schemas) {
 	base := scope{"Bool": boolType, "Text": textType, "Int": intType}
 	for k := range r.Opaque {
@@ -199,4 +151,8 @@ func modelSafe(t *schema) bool {
 	return true
 }
 
-func SimulationRegistry() Registry { return roleContracts("fake", "fake") }
+func SimulationRegistry() Registry {
+	r := ImplementationRegistry()
+	r.BindLead(Role{Harness: "fake", Model: "fake", Effort: "default", Instructions: "task.lead"})
+	return r
+}

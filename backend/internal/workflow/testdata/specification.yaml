@@ -1,5 +1,7 @@
 apiVersion: ao/v1
 id: team.specification@1
+agents:
+  specification-writer: {template: ao.specification-writer@1}
 inputs:
   prompt: Text
   files: "Artifact[]"

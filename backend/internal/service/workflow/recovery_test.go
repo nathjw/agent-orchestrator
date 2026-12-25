@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -332,8 +333,8 @@ func TestRecoveryReviewPanel(t *testing.T) {
 	pass := flow.Record{"url": "url", "head": "A", "base": "base", "repository": "org/repo"}
 	must(t, h.finish(h.ctx, reserve, Result{Value: pass}))
 	var calls []Claim
-	for _, role := range []string{"general", "context", "spec", "security"} {
-		calls = append(calls, h.claim(role+"-reviewer"))
+	for _, role := range []string{"general", "intent", "compliance", "security"} {
+		calls = append(calls, h.claim(role))
 	}
 	for i, index := range []int{3, 1, 0, 2} {
 		call := calls[index]
@@ -954,7 +955,9 @@ func TestRecoveryInspectionCannotAdmitCompletion(t *testing.T) {
 
 func panelPlan(t *testing.T, reg flow.Registry) flow.Plan {
 	t.Helper()
-	plan, err := flow.Compile("team.implementation@1", panelSources(t), reg)
+	src := panelSources(t)
+	inlinePanel(t, src)
+	plan, err := flow.Compile("team.implementation@1", src, reg)
 	must(t, err)
 	return plan
 }
@@ -972,4 +975,33 @@ func panelSources(t *testing.T) map[string]string {
 	handler := strings.ReplaceAll(strings.TrimSpace(read("replacement")), "\n", "\n    ")
 	source := strings.NewReplacer(implementation, custom, "Artifact?", "Artifact").Replace(prefix) + "  - " + handler + "\n  - id: ci" + suffix
 	return map[string]string{custom: source, "team.review-panel@1": read("panel")}
+}
+
+func inlinePanel(t *testing.T, src map[string]string) {
+	const id = "team.review-panel@1"
+	for _, name := range []string{"general", "intent", "compliance", "security"} {
+		src[id] = inlineAgent(t, src[id], name, "claude-code", "default", "default")
+	}
+}
+
+// Keep the shipped contract when a controlled harness needs different settings.
+func inlineAgent(t *testing.T, source, name, harness, model, effort string) string {
+	t.Helper()
+	catalogue := flow.TemplateCatalogue{}
+	for _, v := range flow.IncludedTemplates() {
+		catalogue[v.Ref] = v
+	}
+	copy, err := flow.Independent(source, name, "", catalogue)
+	must(t, err)
+	a := copy.Definition
+	a.Harness, a.Model, a.Effort, a.Instructions = harness, model, effort, name
+	b, err := json.Marshal(a)
+	must(t, err)
+	prefix := name + ": {template: "
+	before, rest, found := strings.Cut(source, prefix)
+	if !found {
+		t.Fatal(name)
+	}
+	_, after, _ := strings.Cut(rest, "}")
+	return before + name + ": " + string(b) + after
 }

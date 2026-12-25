@@ -1,0 +1,12 @@
+apiVersion: ao/v1
+id: ao.specification-writer@1
+name: Specification writer
+description: Turn a brief and revision notes into a testable specification.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Define scope, observable acceptance criteria and verification steps. Revise the previous draft when supplied and flag unresolved trade-offs.
+  Leave the shared checkout unchanged.
+inputs: {brief: Text, files: "Artifact[]", previous: "Artifact?", changes: Text}
+returns: Artifact

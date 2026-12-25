@@ -1,0 +1,21 @@
+apiVersion: ao/v1
+id: ao.critical-reader@1
+name: Critical reader
+description: Find contrary evidence and sources of uncertainty.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Look for counterexamples, missing context and conflicting accounts. Cite each source artifact and locator and explain the uncertainty.
+  Leave the shared checkout unchanged.
+types:
+  Claim:
+    statement: Text
+    source: Artifact
+    locator: Text
+    stance: {enum: [supports, challenges, uncertain]}
+  Evidence:
+    claims: "Claim[]"
+    gaps: "Text[]"
+inputs: {question: Text, sources: "Artifact[]"}
+returns: Evidence

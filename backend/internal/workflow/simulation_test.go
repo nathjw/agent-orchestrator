@@ -100,7 +100,7 @@ func TestMalformed(t *testing.T) {
 		func(r *Registry) { r.RequiredSignal = "missing" },
 		func(r *Registry) { r.RequiredAction = "other" },
 		func(r *Registry) { a := r.Actions["ao.merge"]; a.Version++; r.Actions["ao.merge"] = a },
-		func(r *Registry) { a := r.Roles["impact-reader"]; a.Session = "lead"; r.Roles["impact-reader"] = a },
+		func(r *Registry) { delete(r.Roles, "task.lead") },
 	} {
 		r := SimulationRegistry()
 		mutate(&r)
@@ -185,7 +185,7 @@ func review(i int, approved bool) Record {
 	return Record{"summary": fmt.Sprint(i), "approved": approved, "requiredChanges": changes, "suggestions": []any{}}
 }
 
-var readers = []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"}
+var readers = []string{"general", "intent", "compliance", "security"}
 
 func TestPanelPermutations(t *testing.T) {
 	p := compileFixture(t, panel, catalogue(t))

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { load } from "js-yaml";
 import { afterEach, expect, it, vi } from "vitest";
-import { fixtureDefinition } from "../lib/workflow-fixtures.test-support";
+import { fixtureDefinition, fixtureTemplates } from "../lib/workflow-fixtures.test-support";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { WorkflowEditor } from "./WorkflowEditor";
 
@@ -22,12 +22,12 @@ const spec = fixture("testdata/specification");
 const panel = fixture("testdata/panel");
 const copy = { ...implementation, ref: "team.copy@5",
 	document: implementation.document!.replace(implementation.ref, "team.copy@5").replace("Artifact?", "Artifact") };
-const roster = ["general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"];
+const roster = ["general", "intent", "compliance", "security"];
 
 function open(definition: Definition, overrides: Partial<Catalogue> = {}) {
 	const catalogue: Catalogue = {
 		definitions: [implementation, copy, panel, spec, { ...spec, ref: "team.specification@2", published: false }],
-		examples: [], presets: [], replacement: fixtureDefinition("testdata/replacement").document!,
+		examples: [], templates: fixtureTemplates, replacement: fixtureDefinition("testdata/replacement").document!,
 		calls: {
 			[implementation.ref]: { reactive: true, lead: true, signals: ["opened", "ready", "merged"] },
 			[copy.ref]: { reactive: true, lead: true, signals: ["opened", "ready", "merged"] },
@@ -325,9 +325,9 @@ it.each([
 });
 
 it.each(["Then", "Else"])("excludes later parent results when suggesting a call inside %s", async lane => {
-	const doc = { id: "team.branch@1", inputs: {}, outputs: {}, steps: [
+	const doc = { id: "team.branch@1", agents: { writer: { template: "ao.specification-writer@1" } }, inputs: {}, outputs: {}, steps: [
 		{ if: "$ctx.assign", then: [] },
-		{ id: "writer", agent: "specification-writer", returns: "Artifact" },
+		{ id: "writer", agent: "writer", returns: "Artifact" },
 		{ end: {} },
 	] };
 	const child = { ...spec, document: JSON.stringify({ id: spec.ref, inputs: { plan: "Artifact" }, outputs: {}, steps: [{ end: {} }] }) };

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +14,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
+
+func (s *Store) ReservedWorkflowVersions(ctx context.Context, id domain.ProjectID) ([]string, error) {
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		return nil, ErrWorkflowScope
+	}
+	return s.qr.ReservedWorkflowVersions(ctx, string(id))
+}
 
 func (s *Store) RetiredWorkflowFamilies(ctx context.Context, id domain.ProjectID) ([]string, error) {
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
@@ -52,9 +58,7 @@ func catalogueRows(rows []gen.WorkflowCatalogueRow) ([]flow.Definition, error) {
 			Family: &flow.Family{Generation: row.Generation, Name: row.Name, Description: row.Description, Archived: row.Archived},
 			Ref:    row.Ref, Source: row.Source, Published: row.Published, Revision: row.Revision,
 		}
-		if err = json.Unmarshal([]byte(row.Presets), &d.Presets); err != nil {
-			return nil, err
-		}
+
 		docs = append(docs, d)
 	}
 	flow.AttachTemplates(docs, templates)
@@ -79,7 +83,7 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 	if review != nil && len(review.Reviewers) > 9 {
 		return flow.Preview{}, errors.New("at most 8 additional reviewers are supported")
 	}
-	if len(d.Source) > 256<<10 || len(d.Presets) > 32 || d.Revision < 0 {
+	if len(d.Source) > 256<<10 || d.Revision < 0 {
 		return flow.Preview{}, errors.New("invalid workflow size or revision")
 	}
 	docs, err := s.WorkflowDefinitions(ctx, id)
@@ -91,7 +95,7 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 		if err != nil {
 			return flow.Preview{}, err
 		}
-		d.Source, d.Presets, d.Revision = copied.Source, copied.Presets, 0
+		d.Source, d.Revision = copied.Source, 0
 	}
 	if op == "preview" || op == "validate" || op == "draft" || op == "parse" {
 		// Importing new YAML proposes a new revision, never an overwrite.
@@ -244,6 +248,15 @@ var errWorkflowDetailsExist = errors.New("this workflow already exists. Review i
 func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.Definition, v flow.Preview, move *flow.DraftOrigin, authorize func(context.Context, *gen.Queries, domain.ProjectID) error) (flow.Preview, error) {
 	// Compile and parse outside the writer. Published sources are immutable.
 	// At commit only retirement can invalidate a previously valid dependency.
+	if !d.Published && !strings.HasPrefix(d.Ref, templatePrefix) {
+		if doc, err := flow.Import(d.Source); err == nil {
+			for _, field := range []string{"roles", "presets"} {
+				if _, old := doc.Fields[field]; old {
+					return flow.Preview{}, fmt.Errorf("obsolete workflow field %q: declare local agents under agents", field)
+				}
+			}
+		}
+	}
 	var links []flow.TemplateUse
 	if d.Published && !strings.HasPrefix(d.Ref, templatePrefix) {
 		var err error
@@ -331,9 +344,9 @@ func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.De
 		var n int64
 		if d.Revision == 0 {
 			revision = f.DraftFloor + 1
-			n, err = q.CreateWorkflowDefinition(ctx, gen.CreateWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Revision: revision, Source: d.Source, Presets: d.EncodePresets(), Published: d.Published})
+			n, err = q.CreateWorkflowDefinition(ctx, gen.CreateWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Revision: revision, Source: d.Source, Published: d.Published})
 		} else {
-			n, err = q.SaveWorkflowDefinition(ctx, gen.SaveWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Revision: d.Revision, Source: d.Source, Presets: d.EncodePresets(), Published: d.Published})
+			n, err = q.SaveWorkflowDefinition(ctx, gen.SaveWorkflowDefinitionParams{ProjectID: string(id), Ref: d.Ref, Revision: d.Revision, Source: d.Source, Published: d.Published})
 		}
 		if err != nil {
 			return err
@@ -395,7 +408,7 @@ func (s *Store) AgentWorkflowDefinitions(ctx context.Context, id domain.ProjectI
 }
 
 func (s *Store) SaveAgentWorkflowDraft(ctx context.Context, id domain.ProjectID, d flow.Definition) (flow.Definition, error) {
-	if d.InitialDetails != nil || d.Family != nil || d.Published || !domain.ValidWorkflowRevision(d.Ref) || strings.HasPrefix(d.Ref, "ao.") || d.Revision < 0 || len(d.Presets) > 32 || len(d.Source) > 256<<10 {
+	if d.InitialDetails != nil || d.Family != nil || d.Published || !domain.ValidWorkflowRevision(d.Ref) || strings.HasPrefix(d.Ref, "ao.") || d.Revision < 0 || len(d.Source) > 256<<10 {
 		return flow.Definition{}, errors.New("choose an unpublished project revision such as team.build@1")
 	}
 	doc, err := flow.Import(d.Source)
@@ -473,15 +486,15 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 			return domain.WorkflowLaunch{}, err
 		}
 	}
-	for _, preset := range plan.Readers() {
-		if _, bound := agents[preset.Key()]; bound {
+	for _, reader := range plan.Readers() {
+		if _, bound := agents[reader.Key()]; bound {
 			continue
 		}
-		cfg, err := s.resolveAgent(ctx, id, plan.Role(preset.Key()))
+		cfg, err := s.resolveAgent(ctx, id, plan.Role(reader.Key()))
 		if err != nil {
-			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", preset.Role, err)
+			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", reader.Role, err)
 		}
-		agents[preset.Key()] = cfg
+		agents[reader.Key()] = cfg
 	}
 	if selection.PanelKey != "" && selection.PanelKey != plan.PanelKey(id, selection.Harness, before, after, agents) {
 		return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}

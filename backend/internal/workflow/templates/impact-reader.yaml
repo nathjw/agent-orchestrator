@@ -1,0 +1,12 @@
+apiVersion: ao/v1
+id: ao.impact-reader@1
+name: Impact analyst
+description: Map affected components and integration risks.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Trace the request through the affected code and dependencies. Report likely regressions, constraints and unresolved risks.
+  Leave the shared checkout unchanged.
+inputs: {brief: Text, files: "Artifact[]"}
+returns: Artifact

@@ -95,7 +95,7 @@ func (h *Host) Start(ctx context.Context, log *slog.Logger) <-chan struct{} {
 }
 
 func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementation, error) {
-	if o.Executor != "engine" || !o.Provisioned || o.WorkflowRef == "" {
+	if o.ObsoleteAgents || o.Executor != "engine" || !o.Provisioned || o.WorkflowRef == "" {
 		return nil, ErrStale
 	}
 	raw, err := h.Store.WorkflowGraph(ctx, o.Snapshot)
@@ -304,11 +304,40 @@ func (h *Host) settledView(ctx context.Context, id Run) (View, error) {
 	return View{}, ErrStale
 }
 
+func (h *Host) drainOpening(ctx context.Context, id domain.SessionID) (bool, error) {
+	drain, err := h.Store.WorkflowChatDrainPending(ctx, id)
+	if err != nil || !drain {
+		return false, err
+	}
+	if stopped, err := h.interrupted(ctx, id); err != nil || stopped {
+		return true, err
+	}
+	return true, h.DrainChatQueue(ctx, id)
+}
+
 func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	if !h.Merge.DispatchGate.Enter() {
 		return nil
 	}
 	defer h.Merge.DispatchGate.Leave()
+	if o.ObsoleteAgents {
+		// The migration withdrew proven-unsent direct openings. Only
+		// drain held human messages, never instantiate a receiver.
+		if o.RequestID != "" || o.Item != "" || h.DrainChatQueue == nil {
+			return nil
+		}
+		id := domain.SessionID(o.Root)
+		rec, found, err := h.Store.GetSession(ctx, id)
+		if err != nil || !found || rec.ExecutionBlocked() || rec.IsTerminated || rec.Mode != domain.SessionModeChat || rec.Activity.State != domain.ActivityIdle || rec.HibernatedAt != nil || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
+			return err
+		}
+		task, found, err := h.Store.GetTaskWorkflow(ctx, id)
+		if err != nil || !found || task.WorkflowRun != o.RunID || task.Operation != nil || task.CompletedAt != nil || task.Lifecycle != domain.TaskOpen {
+			return err
+		}
+		_, err = h.drainOpening(ctx, id)
+		return err
+	}
 	a, err := h.receiver(ctx, o)
 	if err != nil {
 		return err
@@ -463,15 +492,8 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 	terminal := !r.Active && v.State.Outcome != "" && v.State.Outcome != "success" && v.State.Outcome != "stopped"
 	presented := a.Plan.Planning() && task.OutputReady
 	if (terminal || r.Active && (o.RequestID != "" || presented)) && task.CompletedAt == nil && !rec.IsTerminated && rec.Mode == domain.SessionModeChat && rec.Activity.State == domain.ActivityIdle && rec.HibernatedAt == nil && h.DrainChatQueue != nil {
-		drain, err := h.Store.WorkflowChatDrainPending(ctx, id)
-		if err != nil {
+		if drain, err := h.drainOpening(ctx, id); drain || err != nil {
 			return err
-		}
-		if drain {
-			if stopped, err := h.interrupted(ctx, id); err != nil || stopped {
-				return err
-			}
-			return h.DrainChatQueue(ctx, id)
 		}
 	}
 	if a.Plan.Planning() {

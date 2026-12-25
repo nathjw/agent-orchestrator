@@ -96,3 +96,74 @@ func init() {
 			return string(raw), err
 		})
 }
+
+// Only declarations and executable positions can depend on the removed
+// language. Unreadable WIP stays available for repair.
+func agentDependencies(source string) (obsolete bool, calls []string) {
+	d, err := workflow.Import(source)
+	if err != nil {
+		return false, nil
+	}
+	_, old := d.Fields["roles"]
+	_, sidecar := d.Fields["presets"]
+	obsolete = old || sidecar
+	agents, _ := d.Fields["agents"].(workflow.Record)
+	var walk func(workflow.Record)
+	walk = func(m workflow.Record) {
+		if ref, ok := m["call"].(string); ok {
+			calls = append(calls, ref)
+		}
+		if name, ok := m["agent"].(string); ok && name != "" && name != "task.lead" {
+			if _, declared := agents[name]; !declared {
+				obsolete = true
+			}
+		}
+		for _, k := range []string{"steps", "watch", "parallel", "then", "else"} {
+			children, _ := m[k].([]any)
+			for _, child := range children {
+				if step, ok := child.(workflow.Record); ok {
+					walk(step)
+				}
+			}
+		}
+	}
+	walk(d.Fields)
+	return
+}
+
+func init() {
+	sqlitedriver.MustRegisterDeterministicScalarFunction("ao_agent_dependencies", 1, func(_ *sqlitedriver.FunctionContext, args []driver.Value) (driver.Value, error) {
+		source, _ := args[0].(string)
+		obsolete, calls := agentDependencies(source)
+		b, err := json.Marshal(map[string]any{"obsolete": obsolete, "calls": calls})
+		return string(b), err
+	})
+	// Walk from the pinned entry point, never the current catalogue or
+	// unused registry entries in older native Implementation snapshots.
+	sqlitedriver.MustRegisterDeterministicScalarFunction("ao_removed_agents", 1, func(_ *sqlitedriver.FunctionContext, args []driver.Value) (driver.Value, error) {
+		graph, _ := args[0].(string)
+		var plan struct {
+			Root    string
+			Sources map[string]string
+		}
+		if json.Unmarshal([]byte(graph), &plan) != nil {
+			return int64(0), nil
+		}
+		pending := []string{plan.Root}
+		for len(pending) > 0 {
+			ref := pending[0]
+			pending = pending[1:]
+			source, ok := plan.Sources[ref]
+			if !ok {
+				continue
+			}
+			delete(plan.Sources, ref)
+			obsolete, calls := agentDependencies(source)
+			if obsolete {
+				return int64(1), nil
+			}
+			pending = append(pending, calls...)
+		}
+		return int64(0), nil
+	})
+}

@@ -10,7 +10,7 @@ import (
 const architect = "team.architecture@1"
 const assessments = "team.assessments@1"
 
-func TestFreshRoleContracts(t *testing.T) {
+func TestFreshAgentContracts(t *testing.T) {
 	docs := []Definition{{Ref: architect, Source: fixture(t, "architecture"), Published: true}, {Ref: assessments, Source: fixture(t, "assessments"), Published: true}}
 	v, err := InspectDefinition(docs[1], docs, "")
 	if err != nil || v.Definition.TaskType != "planning" || len(v.ReaderContracts) != 2 || v.ReaderContracts[0].Inputs["documents"] != "Artifact[]" || !strings.Contains(v.ReaderContracts[0].Output, "$value.verdict") {
@@ -25,28 +25,28 @@ func TestFreshRoleContracts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err = p.WithAgents(map[string]TaskAgentSettings{"architect": {Model: "pinned"}}, domain.WorkflowPublisher{})
+		p, err = p.WithAgents(map[string]TaskAgentSettings{AgentKey(architect, "architect"): {Model: "pinned"}}, domain.WorkflowPublisher{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		after, err := Recompile(p.Snapshot(), p.Digest())
-		if err != nil || after.Role("architect").Agent.Model != "pinned" || after.Role("architect").Owner != architect || after.Role("architect").OutputContract() != v.ReaderContracts[0].Output {
+		if err != nil || after.Role(AgentKey(architect, "architect")).Agent.Model != "pinned" || after.Role(AgentKey(architect, "architect")).Owner != architect || after.Role(AgentKey(architect, "architect")).OutputContract() != v.ReaderContracts[0].Output {
 			t.Fatal(err)
 		}
 	}
 	for _, tc := range []struct{ from, to, path string }{
-		{"harness: deepseek-harness", "harness: unknown", "roles.architect.harness"},
-		{"effort: default", "effort: default\n    endpoint: https://invalid.example", "roles.architect"},
-		{"effort: default", "effort: default\n    apiKey: forbidden", "roles.architect"},
-		{"effort: default", "effort: default\n    profile: retired", "roles.architect"},
-		{"model: default", "model: ''", "roles.architect.model"},
-		{"effort: default", "effort: default\n    tools: all", "roles.architect"},
-		{"source: Artifact", "source: Decision", "roles.architect.returns"},
-		{"source: Artifact", "source: Receipt", "roles.architect.returns"},
+		{"harness: deepseek-harness", "harness: unknown", "agents.architect.harness"},
+		{"effort: default", "effort: default\n    endpoint: https://invalid.example", "agents.architect"},
+		{"effort: default", "effort: default\n    apiKey: forbidden", "agents.architect"},
+		{"effort: default", "effort: default\n    profile: retired", "agents.architect"},
+		{"model: default", "model: ''", "agents.architect.model"},
+		{"effort: default", "effort: default\n    tools: all", "agents.architect"},
+		{"source: Artifact", "source: Decision", "agents.architect.returns"},
+		{"source: Artifact", "source: Receipt", "agents.architect.returns"},
 		{"documents: $in.files", "documents: $in.prompt", "with.documents"},
 		{"returns: Assessment", "returns: Risk", "steps.0.returns"},
 		{"session: fresh", "session: lead", "steps.0.agent"},
-		{"architect:", "security-reviewer:", "roles.security-reviewer"},
+		{"architect:", "security-reviewer:", "steps.0.agent"},
 	} {
 		src := strings.Replace(docs[0].Source, tc.from, tc.to, 1)
 		if _, err := Compile(architect, map[string]string{architect: src}, SimulationRegistry()); err == nil || !strings.Contains(err.Error(), tc.path) {
@@ -73,7 +73,7 @@ func TestAssignedArtifacts(t *testing.T) {
 }
 
 func TestFreshRoleSubmission(t *testing.T) {
-	r := compileFixture(t, architect, map[string]string{architect: fixture(t, "architecture")}).Role("architect")
+	r := compileFixture(t, architect, map[string]string{architect: fixture(t, "architecture")}).Role(AgentKey(architect, "architect"))
 	e := Effect{Inputs: Record{"nested": []any{Record{"file": file}}}}
 	for _, bad := range []string{
 		`{"verdict":"unknown","risks":[]}`,
@@ -93,24 +93,6 @@ func TestFreshRoleSubmission(t *testing.T) {
 	}
 }
 
-func TestLocalRoleCannotBeOverridden(t *testing.T) {
-	child := Definition{Ref: architect, Source: fixture(t, "architecture"), Published: true}
-	parent := Definition{Ref: assessments, Source: fixture(t, "assessments")}
-	parent.Presets = []Preset{{Role: "architect", Harness: "codex", Model: "other", Effort: "high", Instructions: "other"}}
-	if _, err := InspectDefinition(parent, []Definition{child}, ""); err == nil {
-		t.Fatal("caller changed callee profile")
-	}
-	parent.Presets = nil
-	parent.Source = strings.Replace(parent.Source, "reporter:", "architect:", 1)
-	if _, err := InspectDefinition(parent, []Definition{child}, ""); err == nil || !strings.Contains(err.Error(), "roles.architect") {
-		t.Fatal(err)
-	}
-	child.Presets = []Preset{{Role: "architect", Harness: "codex", Model: "other", Effort: "high", Instructions: "other"}}
-	if _, err := InspectDefinition(child, nil, ""); err == nil || !strings.Contains(err.Error(), "roles.architect") {
-		t.Fatal(err)
-	}
-}
-
 func TestReviewConstraintUsesResolvedContract(t *testing.T) {
 	for _, pair := range [][2]string{{"Metrics", "ReviewResult"}, {"ReviewResult", "Metrics"}, {"ReviewResult", "ReviewResult"}} {
 		src := `apiVersion: ao/v1
@@ -118,7 +100,7 @@ id: team.metrics@1
 types:
   ReviewResult: {line: Int}
   Metrics: {line: Int}
-roles:
+agents:
   measure:
     harness: deepseek-harness
     model: default
@@ -140,10 +122,10 @@ steps:
 		p := compileFixture(t, "team.metrics@1", map[string]string{"team.metrics@1": src})
 		x := start(t, p, Record{}, true)
 		e := x.expect(x.send(), "measure")[0]
-		if p.Role(e.Name).ReviewsPR(e.Inputs) || strings.Contains(p.Role(e.Name).OutputContract(), "must be positive") {
+		if p.EffectRole(e).ReviewsPR(e.Inputs) || strings.Contains(p.EffectRole(e).OutputContract(), "must be positive") {
 			t.Fatal("review guidance on unrelated metrics", pair)
 		}
-		v, err := p.Role(e.Name).BindSubmission(e, Record{"line": 0})
+		v, err := p.EffectRole(e).BindSubmission(e, Record{"line": 0})
 		if err != nil {
 			t.Errorf("%v submission: %v", pair, err)
 			continue
@@ -157,11 +139,11 @@ steps:
 	// An alias of the genuine host contract must keep its positive-line rule.
 	src[panel] = strings.ReplaceAll(src[panel], "ReviewResult", "Vote")
 	p := compileFixture(t, panel, src)
-	if !p.Role(readers[0]).ReviewsPR(panelInputs()) || !strings.Contains(p.Role(readers[0]).OutputContract(), "must be positive") {
+	if !p.Role(AgentKey(panel, readers[0])).ReviewsPR(panelInputs()) || !strings.Contains(p.Role(AgentKey(panel, readers[0])).OutputContract(), "must be positive") {
 		t.Fatal("missing finding line guidance")
 	}
 	r := review(-1, false)
-	if _, err := p.Role(readers[0]).BindSubmission(Effect{}, r); err == nil {
+	if _, err := p.Role(AgentKey(panel, readers[0])).BindSubmission(Effect{}, r); err == nil {
 		t.Fatal("accepted nonpositive finding line")
 	}
 	x := start(t, p, panelInputs(), true)

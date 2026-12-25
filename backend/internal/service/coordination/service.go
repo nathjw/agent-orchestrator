@@ -625,6 +625,17 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	if err != nil {
 		return err
 	}
+	// A saved continuation owns the receipt in either session mode.
+	// Only Chat can also recover a committed turn by its delivery ID.
+	if w.BlockedReason != "" {
+		if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
+			return err
+		}
+		if w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" && (w.Phase == "dispatching" || w.Phase == "running") {
+			_, err = s.observeChat(ctx, w)
+		}
+		return err
+	}
 	if assignment != nil && (w.Phase != "pending" || w.RequestHash != assignment.RequestHash || w.TargetSessionID != assignment.TargetSessionID) {
 		return domain.ErrCoordinationRequestConflict
 	}
@@ -663,12 +674,8 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return err
 		}
 	}
-	if st, ok := s.d.Store.(queueContinuationStore); ok && w.Phase != "finished" {
-		if _, linked, err := st.WorkQueueContinuation(ctx, w.ID); err != nil {
-			return err
-		} else if linked {
-			return st.ForwardWorkQueueContinuation(ctx, w.ID)
-		}
+	if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
+		return err
 	}
 	if w.Operation == "spawn" && (w.Phase == "pending" || w.Phase == "dispatching") {
 		var envelope launchEnvelope
@@ -829,6 +836,9 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 }
 
 func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input Input) error {
+	if w.BlockedReason != "" {
+		return domain.ErrCoordinationRequestConflict
+	}
 	sender := w.CallerSessionID
 	if input.PauseID != "" && w.Phase == "pending" {
 		p, err := s.GetPause(ctx, input.PauseID)

@@ -207,7 +207,7 @@ it.each(["mouse", "keyboard"])("backs out of a compact pinned workflow inspector
 	try {
 		const catalogue = {
 			definitions: [{ ...fixtureDefinition("testdata/specification"), published: true }],
-			contracts: [], presets: [], examples: [], replacement: "{}",
+			contracts: [], templates: [], examples: [], replacement: "{}",
 		};
 		mount(<QueryClientProvider client={new QueryClient()}>
 			<WorkflowEditor hostId="h" projectId="p" catalogue={catalogue}

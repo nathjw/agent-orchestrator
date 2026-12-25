@@ -421,9 +421,20 @@ func TestWorkflowRootForkReviewConsent(t *testing.T) {
 			publish(d)
 		case "team.review-panel@1":
 			roster := append(project.Config.Reviewers, project.Config.AdditionalReviewers...)
-			for i, role := range []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"} {
-				d.Presets = append(d.Presets, flow.Preset{Role: role, Harness: string(roster[i].Harness), Model: "default", Effort: "default", Instructions: role})
+			docPanel, err := flow.Import(d.Source)
+			require.NoError(t, err)
+			templates := flow.TemplateCatalogue{}
+			for _, v := range flow.IncludedTemplates() {
+				templates[v.Ref] = v
 			}
+			for i, role := range []string{"general", "intent", "compliance", "security"} {
+				copy, err := flow.Independent(d.Source, role, "", templates)
+				require.NoError(t, err)
+				a := copy.Definition
+				a.Harness = string(roster[i].Harness)
+				docPanel.Fields["agents"].(flow.Record)[role] = a
+			}
+			d.Source = docPanel.Canonical()
 			publish(d)
 			doc, err := flow.Import(flow.Implementation)
 			require.NoError(t, err)

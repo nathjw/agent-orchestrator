@@ -2,21 +2,32 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // AgentKey is internal to the registry and host settings maps. The separator
-// is illegal in both ID grammars. Legacy presets have no local scope.
+// is illegal in both ID grammars.
 func AgentKey(owner, name string) string {
 	if owner == "" {
 		return name
 	}
 	return owner + "/" + name
 }
-func (v Reader) Key() string                    { return AgentKey(v.Workflow, v.Role) }
-func (p Plan) EffectRole(e Effect) Role         { return p.Role(AgentKey(e.Workflow, e.Name)) }
+func (v Reader) Key() string { return AgentKey(v.Workflow, v.Role) }
+func (p Plan) EffectRole(e Effect) Role {
+	if e.Workflow == "" && e.Name != "task.lead" {
+		return Role{}
+	}
+	return p.Role(AgentKey(e.Workflow, e.Name))
+}
 func (p Plan) PanelAgentKey(name string) string { return AgentKey(p.panelOwner, name) }
-func (p Plan) PanelRole(name string) Role       { return p.Role(p.PanelAgentKey(name)) }
+func (p Plan) PanelRole(name string) Role {
+	if p.panelOwner == "" || !slices.Contains(p.panel, name) {
+		return Role{}
+	}
+	return p.Role(p.PanelAgentKey(name))
+}
 
 const agentFields = "harness model effort instructions inputs returns"
 
@@ -86,9 +97,6 @@ func parseTemplate(source, ref string, base scope) (s *schemas, r Role, err erro
 }
 
 func (c *compiler) declareAgents(s *schemas, id string) {
-	if s.Fields["roles"] != nil {
-		s.fail("$.agents", "choose agents or roles, never both")
-	}
 	if c.Registry.Roles == nil {
 		c.Registry.Roles = map[string]Role{}
 	}
@@ -252,11 +260,12 @@ func agentCopy(s *schemas, r Role, local scope) (copy AgentCopy) {
 }
 
 func (p Plan) PanelMember(e Effect) bool {
-	if e.Workflow != p.panelOwner || e.Session != "fresh" || p.Location(e.Path).Event != "ao.reviewTarget" {
+	loc := p.Location(e.Path)
+	if e.Workflow != p.panelOwner || e.Session != "fresh" || loc.Event != "ao.reviewTarget" || loc.Branch == "" || loc.Occurrence == "" {
 		return false
 	}
-	for _, name := range p.panel {
-		if name == e.Name {
+	for i, name := range p.panel {
+		if name == e.Name && i < len(loc.Members) && loc.Members[i] == loc.Branch {
 			return true
 		}
 	}
@@ -292,9 +301,7 @@ func checkTemplateLinks(def Definition, docs []Definition) error {
 	if doc.Fields["agents"] == nil {
 		return nil
 	}
-	if len(def.Presets) > 0 {
-		return Diagnostic{Document: def.Ref, Path: "$.agents", Problem: "remove legacy preset overrides"}
-	}
+
 	var original Record
 	for _, saved := range docs {
 		if saved.Ref == def.Ref && saved.Published {

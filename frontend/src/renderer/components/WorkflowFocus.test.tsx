@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { load } from "js-yaml";
 import { afterEach, expect, it, vi } from "vitest";
 import { draftKey, type Definition } from "../lib/workflow-definitions";
-import { fixtureDefinition, workflowFixtures } from "../lib/workflow-fixtures.test-support";
+import { fixtureTemplates, fixtureDefinition, workflowFixtures } from "../lib/workflow-fixtures.test-support";
 import { formatSource, type Session } from "../lib/workflow-session";
 import { WorkflowEditor } from "./WorkflowEditor";
 
@@ -20,8 +20,8 @@ const inspector = () => screen.getByRole("complementary", { name: "Step inspecto
 
 function open(definition: Definition, hostId = "one", projectId = "p") {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const catalogue = { definitions: definitions.filter(d => d.ref !== definition.ref), presets: [], examples: [], replacement: "{}",
-		contracts: [{ kind: "agent", name: "security-reviewer", result: "ReviewResult", inputs: { pr: "PullRequest" } }] };
+	const catalogue = { definitions: definitions.filter(d => d.ref !== definition.ref), examples: [], replacement: "{}",
+		templates:fixtureTemplates,contracts: [] };
 	const show = (document: { definition: Definition }) => render(<QueryClientProvider client={client}>
 		<WorkflowEditor hostId={hostId} projectId={projectId} document={document} catalogue={catalogue} />
 	</QueryClientProvider>);
@@ -42,7 +42,7 @@ it("preserves one reviewer, history, viewport and draft through all three views 
 	await user.click(button("Focus"));
 	expect(stage(2)).toHaveAttribute("aria-current", "step");
 	expect(button("Security")).toHaveAttribute("aria-pressed", "true");
-	expect(button("Security")).toHaveAccessibleDescription(/security-reviewer.*pr.*\$in.pr/);
+	expect(button("Security")).toHaveAccessibleDescription(/security.*pr.*\$in.pr/);
 	expect(screen.getByText(/Wait for all 4/)).toBeVisible();
 	await user.click(button("Move Security earlier"));
 	expect(button("Security")).toHaveFocus();

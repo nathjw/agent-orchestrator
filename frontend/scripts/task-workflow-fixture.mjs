@@ -13,7 +13,7 @@ export const taskWorkflowTypes = ["implementation", "planning", "pr_review"].map
 	},
 }));
 const ref = "ao.implementation@1";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { load, dump } from "js-yaml";
 function source(name) {
 	return readFileSync(new URL(`../../backend/internal/workflow/${name}.yaml`, import.meta.url), "utf8");
@@ -35,7 +35,10 @@ const catalogue = {
 		{ ...definition("planning", true), taskType: "planning" },
 	],
 	examples,
-	presets: [],
+	templates: readdirSync(new URL("../../backend/internal/workflow/templates/", import.meta.url)).map(file => {
+		const doc = load(source("templates/" + file.replace(/\.yaml$/, "")));
+		return { ref: doc.id, name: doc.name, description: doc.description, published: true, source: JSON.stringify(doc) };
+	}),
 	replacement: JSON.stringify(replacement),
 };
 // Exercise the real renderer and generated request shape. Compiler and

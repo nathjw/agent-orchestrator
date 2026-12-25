@@ -105,7 +105,7 @@ func TestWorkflowCatalogueUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkCount(t, db, "SELECT COUNT(*) FROM workflow_catalogue", 0)
-	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.first@1',1,1,'source','[]')`)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.first@1',1,1,'source')`)
 	if _, err := db.Exec("UPDATE workflow_catalogue SET source='changed'"); err == nil {
 		t.Fatal("mutable publication")
 	}
@@ -153,7 +153,7 @@ func TestWorkflowAgentCutover(t *testing.T) {
 	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES('p','team.doc@1',1,1,'session: fresh','[]'),('p','team.caller@1',1,0,'call: team.doc@1','[]'),('p','team.keep@1',1,1,'{"session":"lead"}','[]')`)
 	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES
 	('p','team.doc@10',1,1,'session: lead','[]'),
-	('p','team.data@1',1,0,'roles: {}
+	('p','team.data@1',1,0,'agents: {}
 steps: [{transform: {call: team.doc@1, session: fresh}}]','[]'),
 	('p','team.other@1',1,0,'steps: [{call: team.doc@10}]','[]'),
 	('p','team.prompt@1',1,0,'prompt: "session: fresh" # call: team.doc@1','[]'),
@@ -489,5 +489,76 @@ func TestWorkflowLibraryUpgrade(t *testing.T) {
 	forkCount(t, db, `SELECT COUNT(*) FROM workflow_catalogue WHERE revision=3 AND source='original' AND published`, 1)
 	if _, err := db.Exec("UPDATE workflow_catalogue SET source='changed'"); err == nil {
 		t.Fatal("mutable publication")
+	}
+}
+
+func TestWorkflowLocalAgentCutover(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261225072507514); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/one',CURRENT_TIMESTAMP),('q','/two',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "lead", "codex", 1)
+	forkSession(t, db, "native", "codex", 2)
+	forkExec(t, db, `INSERT INTO workflow_catalogue VALUES
+ ('p','team.old@1',5,1,'steps: [{agent: unknown, session: fresh}]','[]'),
+ ('p','team.old@2',3,0,'agents: {unknown: {template: ao.test-reader@1}}
+steps: [{agent: unknown, session: fresh}]','null'),
+ ('p','team.middle@1',2,1,'steps: [{parallel: [{call: team.old@1}]}]','[]'),
+ ('p','team.outer@1',4,0,'watch: [{steps: [{then: [{call: team.middle@1}]}]}]','[]'),
+ ('p','team.custom@1',1,0,'roles: {}','[]'),
+ ('p','team.overrides@1',1,0,'steps: [','[{"role":"old"}]'),
+ ('p','team.notes@1',1,0,'steps: [{transform: {agent: unknown, call: team.old@1}}] # roles:','[]'),
+ ('p','template:team.old@3',1,1,'inputs: {roles: Text}','[]'),
+ ('q','team.old@1',1,0,'steps: [','[]'),
+ ('q','team.outer@1',1,1,'steps: [{call: team.old@1}]','[]')`)
+	forkExec(t, db, `INSERT INTO workflow_families(project_id,family) SELECT DISTINCT project_id,substr(ref,1,instr(ref,'@')-1) FROM workflow_catalogue`)
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES
+ ('obsolete','{"Root":"team.outer@1","Sources":{"team.outer@1":"steps: [{call: team.old@1}]","team.old@1":"steps: [{agent: writer, session: fresh}]"}}'),
+ ('compatible','{"Root":"team.outer@1","Sources":{"team.outer@1":"steps: [{agent: task.lead, session: lead}]","team.old@1":"roles: {}"},"Registry":{"Roles":{"writer":{}}}}')`)
+	forkExec(t, db, `UPDATE workflow_owners SET executor='engine',run_id=root,workflow_ref='team.outer@1',snapshot=CASE root WHEN 'lead' THEN 'obsolete' ELSE 'compatible' END`)
+	forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
+ SELECT root,root,1,'engine',snapshot,1,'',0,0,0,'','',X'01' FROM workflow_owners`)
+	forkExec(t, db, `INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status,agent_request) VALUES
+ ('effect','lead',1,'a',X'01','hash','shared',0,'claimed','delivery'),
+ ('pending','lead',1,'b',X'01','hash','',0,'pending',''),
+ ('done','lead',1,'c',X'01','hash','',0,'settled',''),
+ ('safe','native',1,'a',X'01','hash','',0,'pending','')`)
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,phase,created_at,updated_at) VALUES
+ ('delivery','hash','lead','spawn','{}','dispatching',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('queue','hash','lead','spawn','{"spawn":{"workflowSnapshot":"obsolete"}}','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('unrelated','hash','lead','spawn','{"spawn":{"workflowSnapshot":"compatible"}}','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
+	for i, digest := range []string{"obsolete", "compatible"} {
+		forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,created_at,updated_at) VALUES(?,'p','lane',?,'saved brief',json_object('workflowRef','team.outer@1','workflowSnapshot',?),'hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, digest, i, digest)
+	}
+	for range 2 {
+		if err := goose.Up(db, "migrations"); err != nil {
+			t.Fatal(err)
+		}
+		forkCount(t, db, "SELECT count(*) FROM workflow_catalogue", 5)
+		forkCount(t, db, "SELECT count(*) FROM removed_workflow_versions WHERE project_id='p'", 5)
+		forkCount(t, db, "SELECT count(*) FROM workflow_families WHERE project_id='p' AND family='team.outer' AND generation=2 AND draft_floor=4", 1)
+		forkCount(t, db, "SELECT count(*) FROM workflow_runs WHERE id='lead' AND NOT active AND blocked AND revision=1", 1)
+		forkCount(t, db, "SELECT count(*) FROM workflow_runs WHERE id='native' AND active AND revision=0", 1)
+		forkCount(t, db, "SELECT count(*) FROM workflow_commands WHERE status='inspection' AND superseded AND generation=1 AND agent_request='delivery'", 1)
+		forkCount(t, db, "SELECT count(*) FROM workflow_commands WHERE status='retired' OR status='settled' OR (run_id='native' AND status='pending')", 3)
+		forkCount(t, db, "SELECT count(*) FROM coordination_work_requests WHERE blocked_reason<>''", 2)
+		if _, err := db.Exec("UPDATE coordination_work_requests SET phase='dispatching' WHERE id='queue'"); err == nil || !strings.Contains(err.Error(), "Inspect") {
+			t.Fatal("queued dispatch not fenced", err)
+		}
+		forkCount(t, db, "SELECT count(*) FROM work_queue_items WHERE prompt='saved brief' AND json_extract(settings_json,'$.workflowSnapshot')=id AND (error='' AND id='compatible' OR error LIKE 'Obsolete%' AND id='obsolete')", 2)
+		s := store.NewStore(db, db)
+		if work, found, err := s.GetCoordinationWork(t.Context(), "delivery"); err != nil || !found || !strings.Contains(work.BlockedReason, "Inspect") {
+			t.Fatal(err)
+		}
+		outstanding, err := s.ListOutstandingCoordinationWork(t.Context(), 10)
+		if err != nil || len(outstanding) != 1 || outstanding[0].ID != "unrelated" {
+			t.Fatal(outstanding, err)
+		}
+		if _, err = db.Exec("INSERT INTO workflow_catalogue VALUES('p','team.old@1',6,1,'new')"); err == nil {
+			t.Fatal("reused obsolete version")
+		}
 	}
 }

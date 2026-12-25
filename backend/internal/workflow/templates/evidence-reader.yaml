@@ -1,0 +1,21 @@
+apiVersion: ao/v1
+id: ao.evidence-reader@1
+name: Evidence reader
+description: Collect claims grounded in the supplied sources.
+harness: deepseek-harness
+model: default
+effort: default
+instructions: |
+  Give the exact source artifact and a page or section locator for every claim. Distinguish direct support from inference and record gaps.
+  Leave the shared checkout unchanged.
+types:
+  Claim:
+    statement: Text
+    source: Artifact
+    locator: Text
+    stance: {enum: [supports, challenges, uncertain]}
+  Evidence:
+    claims: "Claim[]"
+    gaps: "Text[]"
+inputs: {question: Text, sources: "Artifact[]"}
+returns: Evidence

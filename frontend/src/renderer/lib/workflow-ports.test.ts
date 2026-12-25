@@ -4,11 +4,11 @@ import type { Catalogue } from "./workflow-definitions";
 import { projection, type Fields } from "./workflow-session";
 import { signalProblem } from "./workflow-composition";
 import { workflowGraph } from "./workflow-graph";
-import { availableSources, consumers, fits, roleFor, safeTypes } from "./workflow-ports";
+import { availableSources, consumers, fits, agentFor, safeTypes } from "./workflow-ports";
 
 const catalogue: Catalogue = {
 	definitions: [{ ...fixtureDefinition("testdata/architecture"), published: true }],
-	presets: [], examples: [], replacement: "{}",
+	examples: [], replacement: "{}",
 	contracts: [{ kind: "event", name: "ao.prOpened", result: "PullRequest", inputs: {} }],
 };
 
@@ -87,15 +87,15 @@ it("uses the producing call's nested record schemas and validation when binding 
 it("prefers the current compatible result and compares every nested list and optional marker", () => {
 	const host: Catalogue = {
 		...catalogue,
-		records: { Record: { items: "Entry[]?" }, Entry: { notes: "Text?" } },
-		contracts: [{ kind: "agent", name: "reader", result: "Record", inputs: { extra: "Record[]?" } }],
+		templates: [{ref:"team.reader@1",revision:1,generation:1,published:true,archived:false,
+ source:JSON.stringify({types:{ Record: { items: "Entry[]?" }, Entry: { notes: "Text?" } }, returns:"Record",inputs:{extra:"Record[]?"}})}],
 	};
-	const doc = { types: {
+	const doc = { agents: { reader: {template:"team.reader@1"} }, types: {
 		WrongList: { items: "Item?" }, WrongOptional: { items: "Item[]" }, WrongField: { items: "Required[]?" },
 		Record: { items: "Item[]?" }, Alias: { items: "Item[]?" },
 		Item: { notes: "Text?" }, Required: { notes: "Text" },
 	}, inputs: { extra: "Alias[]?" } };
-	const resolve = (result: string) => roleFor("reader", doc, fixtureDefinition("testdata/research"), host, result);
+	const resolve = (result: string) => agentFor("reader", doc, host, result);
 	expect(resolve("Alias")).toMatchObject({ result: "Alias", inputs: { extra: "Alias[]?" } });
 	for (const wrong of ["WrongList", "WrongOptional", "WrongField"]) expect(resolve(wrong).result).toBe("Record");
 });

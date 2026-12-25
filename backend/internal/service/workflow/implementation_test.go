@@ -128,7 +128,7 @@ func TestImplementationPanel(t *testing.T) {
 
 			var rejected int
 			var a *Implementation
-			panel := &Panel{Publish: pub.Publish, Lookup: pub.Lookup, Roles: []string{"general-reviewer", "context-reviewer", "spec-reviewer", "security-reviewer"},
+			panel := &Panel{Publish: pub.Publish, Lookup: pub.Lookup, Roles: []string{"general", "intent", "compliance", "security"},
 				Comparison: func(_ context.Context, t flow.Check) (flow.Record, error) {
 					return flow.Record{"url": t.PRURL, "head": t.HeadSHA, "repository": "org/repo", "base": "base"}, nil
 				},
@@ -145,7 +145,7 @@ func TestImplementationPanel(t *testing.T) {
 					t.Error("unexpected review assignment", prompt)
 				}
 				e := flow.Effect{Name: name}
-				if scenario == "reader exhausted" && e.Name == "security-reviewer" && rejected < 2 {
+				if scenario == "reader exhausted" && e.Name == "security" && rejected < 2 {
 					rejected++
 					return "{}"
 				}
@@ -153,7 +153,7 @@ func TestImplementationPanel(t *testing.T) {
 				finding := func(line int) flow.Record {
 					return flow.Record{"line": line, "severity": "high", "file": "main.go", "description": e.Name, "recommendation": "fix"}
 				}
-				if e.Name == "spec-reviewer" {
+				if e.Name == "compliance" {
 					inline, outside := finding(1), finding(8)
 					inline["file"], outside["file"] = "file", "file"
 					switch scenario {
@@ -165,15 +165,15 @@ func TestImplementationPanel(t *testing.T) {
 				}
 				if scenario == "objections" {
 					switch e.Name {
-					case "general-reviewer":
+					case "general":
 						suggestions = append(suggestions, finding(1))
-					case "spec-reviewer":
+					case "compliance":
 						changes = append(changes, finding(2), finding(3))
-					case "security-reviewer":
+					case "security":
 						changes = append(changes, finding(4))
 					}
 				}
-				if scenario == "slow reader" && e.Name == "spec-reviewer" {
+				if scenario == "slow reader" && e.Name == "compliance" {
 					h.now = h.now.Add(45 * time.Second)
 					must(t, h.Sweep(h.ctx, a))
 				}
@@ -197,14 +197,11 @@ func TestImplementationPanel(t *testing.T) {
 			if queued {
 				reg.RequiredSignal, reg.RequiredType = "ready", "ReadyProof"
 			}
-			for _, role := range panel.Roles {
-				v := reg.Roles[role]
-				v.Harness = string(domain.ReviewerClaudeCode)
-				reg.Roles[role] = v
-			}
+
 			h.launch.Plan = panelPlan(t, reg)
 			if performance {
 				src := performancePanel(t)
+				inlinePanel(t, src)
 				if terminal {
 					const id = "team.review-panel@1"
 					src[id] = strings.Replace(src[id], "end: {report: $combined}", "end: "+outcome, 1)
@@ -229,7 +226,7 @@ func TestImplementationPanel(t *testing.T) {
 				if role == "performance-reviewer" {
 					cfg.Model = "performance-model"
 				}
-				settings[role] = cfg
+				settings[h.launch.Plan.PanelAgentKey(role)] = cfg
 			}
 			h.launch.Plan, err = h.launch.Plan.WithAgents(settings, testPublisher)
 			must(t, err)
@@ -642,7 +639,7 @@ func TestImplementationPanel(t *testing.T) {
 						h.dispatch(a)
 					}
 				}
-				if len(sink.inputs) != 1 || strings.Count(sink.inputs[0], "spec-reviewer") != 2 || !strings.Contains(sink.inputs[0], "security-reviewer") || len(h.view().Commands) != 0 {
+				if len(sink.inputs) != 1 || strings.Count(sink.inputs[0], "compliance") != 2 || !strings.Contains(sink.inputs[0], "security") || len(h.view().Commands) != 0 {
 					t.Fatal(sink.inputs)
 				}
 			}

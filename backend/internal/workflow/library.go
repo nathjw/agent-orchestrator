@@ -110,3 +110,51 @@ func (p Plan) ReferencesFamily(family string) bool {
 	}
 	return false
 }
+
+// RetiredDependency checks only the sealed dependency inventory of a
+// migration-marked graph. It cannot create a plan or grant any bindings.
+func RetiredDependency(raw, approved, family string, template bool) (bool, error) {
+	snap, err := verifiedSnapshot(raw, approved)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := snap.Sources[snap.Root]; !ok {
+		return false, errors.New("missing workflow root")
+	}
+	validSource := func(ref, source string) bool {
+		d, e := Import(source)
+		return e == nil && revisionPattern.MatchString(ref) && d.Fields["id"] == ref && d.Fields["apiVersion"] == "ao/v1" && d.Canonical() == source
+	}
+	used := false
+	for ref, source := range snap.Sources {
+		if !validSource(ref, source) {
+			return false, errors.New("invalid workflow source")
+		}
+		calls, e := DirectCalls(source)
+		if e != nil {
+			return false, e
+		}
+		for _, call := range calls {
+			if _, ok := snap.Sources[call]; !ok {
+				return false, errors.New("missing workflow source")
+			}
+		}
+		links, e := DirectTemplates(Definition{Ref: ref, Source: source})
+		if e != nil {
+			return false, e
+		}
+		for _, link := range links {
+			if _, ok := snap.Registry.Templates[link.Template]; !ok {
+				return false, errors.New("missing agent template")
+			}
+		}
+		used = used || !template && FamilyID(ref) == family
+	}
+	for ref, source := range snap.Registry.Templates {
+		if !validSource(ref, source) {
+			return false, errors.New("invalid template source")
+		}
+		used = used || template && FamilyID(ref) == family
+	}
+	return used, nil
+}

@@ -28,7 +28,7 @@ const catalogue = {
 		definition("team.panel@2"), definition("team.panel@10"),
 		{ ...definition("team.broken@1", false), document: undefined, source: "steps: [" },
 	],
-	examples: [definition("team.panel@1", false)], presets: [], contracts: [], replacement: "{}",
+	examples: [definition("team.panel@1", false)], contracts: [], replacement: "{}",
 };
 
 function setup() {
@@ -372,6 +372,27 @@ it("publishes from the library into both mounted pickers with one catalogue refr
 const family = { generation: 1, archived: false, name: "", description: "" };
 const unused = { uses: [], uncertain: [], versions: 2 };
 
+it("keeps keyboard focus on Manage when the library opens before the sidebar returns focus", async () => {
+	api.get.mockResolvedValue({ data: { ...catalogue, management: true } });
+	let focusOnOpen: FrameRequestCallback | undefined;
+	const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementationOnce(callback => {
+		focusOnOpen = callback;
+		return 1;
+	});
+	try {
+		const { user } = setup();
+		const manage = await screen.findByRole("button", { name: "Manage Published team.panel@10" });
+		manage.focus();
+		expect(focusOnOpen).toBeDefined();
+		act(() => focusOnOpen!(performance.now()));
+		expect(manage).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByLabelText("Manage workflow")).toBeVisible();
+	} finally {
+		frame.mockRestore();
+	}
+});
+
 it("manages an entire family by keyboard, restores it, and rechecks deletion after a new use", async () => {
 	const ref = "team.build@12";
 	const rows = [definition("team.build@2"), definition(ref)];
@@ -623,9 +644,8 @@ it("requires a choice when a local sibling saves its own family details first", 
 it("edits the latest project version, resumes the unsaved buffer and restores older content above it", async () => {
 	const versions = [9, 10, 12].map(n => {
 		const ref = "team.design@" + n;
-		const source = JSON.stringify({ id: ref, steps: [{ id: "step" + n, call: "team.prepare@2" }] });
-		return { ...definition(ref), source, document: source, revision: 43, family: { name: "Design first", generation: 1 },
-			presets: [{ role: "reader", harness: "codex", effort: "high", model: "default", instructions: "v" + n }] };
+		const source = JSON.stringify({ id: ref, agents:{reader:{template:"team.read@"+n}}, steps: [{ id: "step" + n, call: "team.prepare@2" }] });
+		return { ...definition(ref), source, document: source, revision: 43, family: { name: "Design first", generation: 1 } };
 	});
 	api.get.mockResolvedValue({ data: { ...catalogue, management: true, definitions: versions, examples: [] } });
 	const { user } = setup();
@@ -650,8 +670,9 @@ it("edits the latest project version, resumes the unsaved buffer and restores ol
 	await user.click(button("Save draft"));
 	await screen.findByText("Conflicted");
 	const restored = api.post.mock.calls[0][1].body.definition;
-	expect(restored).toMatchObject({ ref: "team.design@14", revision: 0, presets: versions[0].presets });
+	expect(restored).toMatchObject({ ref: "team.design@14", revision: 0 });
 	expect(restored.source).toContain("step9");
+	expect(restored.source).toContain("team.read@9");
 	expect(restored.source).toContain("team.prepare@2");
 	await user.click(button("Use team.design@15"));
 	expect(button("Publish")).toBeDisabled();
@@ -662,6 +683,24 @@ it("edits the latest project version, resumes the unsaved buffer and restores ol
 	await user.click(button("Back to workflows"));
 	expect(screen.getAllByRole("button", { name: /Unsaved/ })).toHaveLength(2);
 	expect(screen.getAllByRole("button", { name: /Design first.*Published/ })).toHaveLength(1);
+});
+
+it("skips exact versions reserved by the workflow agent cutover", async () => {
+	api.get.mockResolvedValue({ data: {
+		...catalogue, management: true, definitions: [definition("team.build@1")],
+		reserved: ["team.build@2", "team.report@1"],
+	} });
+	const { user } = setup();
+	await user.click(await screen.findByRole("button", { name: /Build.*Published/ }));
+	await user.click(button("Edit workflow"));
+	expect(screen.getByText(/From team.build@1/)).toHaveTextContent("Publish as team.build@3");
+	await user.click(button("Back to workflows"));
+	await user.click(button(/Build.*Published/));
+	await user.click(button("Duplicate as new"));
+	const field = screen.getByLabelText("New workflow name");
+	await user.clear(field);
+	await user.type(field, "Report");
+	expect(screen.getByText(/New draft · team.report-2@1/)).toBeVisible();
 });
 
 it("duplicates an exhausted family independently of archived and retired names and saves new details", async () => {

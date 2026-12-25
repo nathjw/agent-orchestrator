@@ -45,7 +45,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 	const id = familyOf(ref);
 	const siblings = catalogue.definitions.filter(d => familyOf(d.ref) === id);
 	const taken = [...catalogue.definitions.map(d => d.ref), ...local.map(d => d.definition.ref),
-		...pending.map(d => d.definition.ref), ...catalogue.retired ?? []];
+		...pending.map(d => d.definition.ref), ...catalogue.retired ?? [], ...catalogue.reserved ?? []];
 	const next = nextVersion(ref, taken);
 	const historic = siblings.some(d => d.published && versionOf(d.ref) > versionOf(ref));
 	const drafts: WorkflowDocument[] = local.filter(d => familyOf(d.definition.ref) === id &&
@@ -62,7 +62,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		!(session.saved?.ref === ref && session.saved.revision > d.definition.revision));
 	const conflict = session.conflict || (!readOnly && remote &&
 		(remote.published || remote.revision > session.definition.revision) ? remote.ref : undefined);
-	const retired = catalogue.retired?.includes(id);
+	const retired = catalogue.retired?.includes(id) || catalogue.reserved?.includes(ref);
 	const moving = !readOnly && session.saved && session.saved.ref !== ref ? session.saved : undefined;
 
 	useLayoutEffect(() => {
@@ -233,7 +233,7 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		select: (selection: string) => store({ ...latest.current, selection }),
 		edit: (doc: Fields, target?: EditTarget) => {
 			const merge = (!target || target.inPlace) && mergeTyping();
-			change(editFields(latest.current, doc, merge, target?.selection, target?.presets));
+			change(editFields(latest.current, doc, merge, target?.selection));
 		},
 		update: (definition: Definition) => change(transact(latest.current, definition, mergeTyping())),
 		history: (redo: boolean) => { invalidate(); store(travel(latest.current, redo)); },

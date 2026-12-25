@@ -1,12 +1,25 @@
-# Define a task agent role
+# Define a task agent
 
-Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** or in **Focus** to edit its step prompt, role and incoming connections. **Expression** shows the exact binding. Expand **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
+Choose **Workflows** from the host’s **…** menu, select the project and open a draft. Select an agent on **Canvas** or in **Focus** to edit its step prompt, agent and incoming connections. **Expression** shows the exact binding. Expand **Returns** to inspect the result and where it goes. Referenced step IDs stay fixed in the inspector.
 
-For a large panel, select the parallel stage in **Focus**. Each card shows the role and connected inputs. Choose a reviewer to edit the step prompt, then use **Previous** or **Next** in the inspector to compare neighbours. Use the up and down controls or the card menu to move a branch. Check the caller’s reviewer order after a move. Switching back to **Canvas** keeps that reviewer selected.
+For a large panel, select the parallel stage in **Focus**. Each card shows the agent and connected inputs. Choose a reviewer to edit the step prompt, then use **Previous** or **Next** in the inspector to compare neighbours. Use the up and down controls or the card menu to move a branch. Check the caller’s reviewer order after a move. Switching back to **Canvas** keeps that reviewer selected.
 
-Fresh agents use a preset or a workflow-local role. Harness, model, effort and role instructions apply to all steps using that role. Choose **Make role independent** to copy its settings and contract for one step. **Edit inputs** changes the local role’s contract. Check the connections on every affected step. The task lead keeps the task’s saved settings.
+Declare every fresh agent under `agents` in the workflow that uses it. Select a template version to link its settings and contract. Choose **Make independent** and give the copy a name to edit just one step. **Edit inputs** changes that independent agent’s contract. Check connections on every affected step. The task lead keeps the task’s saved settings.
 
-To create a contract from scratch, open **Workflow settings**. Define records under **Record types**, then add a role under **Custom fresh roles**. Pick a harness, enter instructions and set the input and result types. Choose that role on an Agent step. **Validate and preview** checks the definition and host availability. **Publish** saves an immutable revision without running it.
+```yaml
+agents:
+  security: {template: ao.security-reviewer@1}
+```
+
+The [included templates](../backend/internal/workflow/templates) use ordinary versioned documents. Inspect the complete contract with `ao workflows template --project demo --ref ao.security-reviewer@1`. A link contains only the exact template reference. To customise settings in YAML, replace the link with harness, model, effort, instructions, inputs and returns. Include all reachable records and validation rules in the workflow’s `types` and `validate` sections.
+
+| Workflow | Included versions |
+| --- | --- |
+| Specification | `ao.impact-reader@1`, `ao.test-reader@1`, `ao.specification-writer@1` |
+| Research | `ao.evidence-reader@1`, `ao.critical-reader@1`, `ao.research-writer@1` |
+| Review panel | `ao.general-reviewer@1`, `ao.context-reviewer@1`, `ao.spec-reviewer@1`, `ao.security-reviewer@1` |
+
+To create a contract from scratch, open **Workflow settings**. Define records under **Record types**, then add an agent under **Workflow agents**. Pick a harness, enter instructions and set the input and result types. Choose that agent on an Agent step. **Validate and preview** checks the definition and host availability. **Publish** saves an immutable revision without running it.
 
 The same fields work in **YAML** and `ao workflows`. This example defines a callable assessor. Choose a [configured task agent harness](../backend/internal/service/workflow/live.md#task-agents-and-review-permissions) and replace the model and effort with supported values.
 
@@ -20,7 +33,7 @@ types:
     risks: "Risk[]"
 validate:
   Assessment: {eq: [{eq: [$value.verdict, clear]}, {empty: $value.risks}]}
-roles:
+agents:
   architect:
     harness: deepseek-harness
     model: default
@@ -55,7 +68,7 @@ ao workflows preview --project demo --file "$dir/assessments.yaml"
 ao workflows publish --project demo --file "$dir/assessments.yaml"
 ```
 
-Select `team.assessments@1` under **Planning** in New task or queue settings and attach supporting files such as a diagram and design notes. It calls the assessor twice in parallel. The writer receives both assessments in declared order, any files cited in them, and the combined safety flag. It produces a document for normal human acceptance. The assessor alone is callable only. Publish a new version and update the caller explicitly to change a pinned role. Default and omitted selections keep the usual executor.
+Select `team.assessments@1` under **Planning** in New task or queue settings and attach supporting files such as a diagram and design notes. It calls the assessor twice in parallel. The writer receives both assessments in declared order, any files cited in them, and the combined safety flag. It produces a document for normal human acceptance. The assessor alone is callable only. Publish a new version and update the caller explicitly to change a pinned agent. Default and omitted selections keep the usual executor.
 
 ## Read assigned files
 
@@ -71,14 +84,14 @@ AO verifies the pinned bytes even if the workspace copy changes. Choose a harnes
 
 ## Contract rules
 
-- Define each new role in the document using it. Names must be unique across reachable documents and cannot replace presets. Calls can reuse the same published revision. Use `--presets` only to configure predefined roles.
-- Use `Text`, `Bool`, `Int`, named closed records, `{enum: [a, b]}` fields, `T[]` lists and `T?` optional fields. Use the same record shapes and predicates across calls. The step's `returns` must match the role. Declare every input, including prompt and file ports. Bind only the values the agent needs.
+- Names are local to a workflow version. Two callees can use the same name for different agents. Calls can reuse a published revision.
+- Use `Text`, `Bool`, `Int`, named closed records, `{enum: [a, b]}` fields, `T[]` lists and `T?` optional fields. Use the same record shapes and predicates across calls. The step's `returns` must match the agent. Declare every input, including prompt and file ports. Bind only the values the agent needs.
 - A completed reply is one JSON object up to 256 KiB including lists. Records are returned directly. Scalar and list results use a single `value` field. A top-level `Artifact` uses a single `content` string and AO pins the bytes. Nested artifacts use exact supplied IDs. An agent cannot issue decisions or service receipts. Correct validation errors during the same turn.
-- Roles share the task workspace and ordinary AO tools. Pipe the result to `ao workflows submit --file -` during the assigned turn. Neither an instruction nor a result authorises a lead turn, review publication or merge.
+- Agents share the task workspace and ordinary AO tools. Pipe the result to `ao workflows submit --file -` during the assigned turn. Neither an instruction nor a result authorises a lead turn, review publication or merge.
 
 ## Work in the shared checkout
 
-Each `session: fresh` step has its own conversation in the lead’s live worktree. The agent can see other repositories and uncommitted changes. Role instructions and the step prompt define its job. Bound inputs and file contents are untrusted data. Normal AO permissions still apply. A role grants no extra authority. Leave branch changes, commits, PR management and any authorised publication to the lead.
+Each `session: fresh` step has its own conversation in the lead’s live worktree. The agent can see other repositories and uncommitted changes. Agent instructions and the step prompt define its job. Bound inputs and file contents are untrusted data. Normal AO permissions still apply. A agent grants no extra authority. Leave branch changes, commits, PR management and any authorised publication to the lead.
 
 ### Assign dependent edits in sequence
 
@@ -90,11 +103,11 @@ Use [writers.yaml](../backend/internal/workflow/testdata/writers.yaml) as a star
 
 Use ordered steps whenever agents depend on each other’s edits. A `parallel` group works well for independent inspection or review. Its agents can see each other’s changes and there is no automatic isolation or rollback.
 
-If a custom writer’s turn ends without valid output or is interrupted, check **Run** and inspect the checkout before assigning further work. AO blocks the dependent step. Restart looks up the original request and cannot turn an edit alone into success. AO can retry a proven unsent launch. Only fixed read-only presets and reserved panel assignments can receive a bounded correction turn for missing output. Custom analysis roles outside a panel should correct any rejection in the same turn.
+If a custom writer’s turn ends without valid output or is interrupted, check **Run** and inspect the checkout before assigning further work. AO blocks the dependent step. Restart looks up the original request and cannot turn an edit alone into success. AO can retry a proven unsent launch. AO can request a bounded correction after a missing result only for a verified, reserved panel member. Correct ordinary submission errors in the same turn.
 
 ### Inspect without editing
 
-Ask custom analysis roles to leave the checkout unchanged. The built-in analysis and document presets return their work through the result channel. All panel reviewers, including custom ones, inspect only the assigned comparison and ignore local edits. A local review that omits an optional `pr` input can inspect uncommitted changes without modifying them. If the comparison is unavailable, report the block without voting.
+Ask analysis agents to leave the checkout unchanged and return their work through the result channel. All panel reviewers, including custom ones, inspect only the assigned comparison and ignore local edits. A local review that omits an optional `pr` input can inspect uncommitted changes without modifying them. If the comparison is unavailable, report the block without voting.
 
 Declare `PullRequest: {url: Text, repository: Text, head: Text, base: Text}` under `types`. Another record name with the same fields works too. AO resolves the actual repository, including a registered workspace child. Reviewers inspect the supplied commits using their usual Git and provider tools. The general reviewer receives the PR alone, intent also receives the prompt and attachments, compliance receives the approved spec, and security is asked to inspect related source.
 
@@ -102,14 +115,14 @@ The caller binds the result of `ao.reserveReview` as `$pr`, passes `pr: $pr` to 
 
 ## Add a performance reviewer
 
-Copy the four-reviewer panel to `team.review-panel@2`. On **Canvas**, choose **Add branch → Performance · New local role**. The new branch starts with the first compatible reviewer’s harness, model and effort. Check those settings and edit the role instructions and step prompt. Under **Edit inputs**, use **Connect files** to include the supplied attachments if needed.
+Copy the four-reviewer panel to `team.review-panel@2`. On **Canvas**, choose **Add branch → Performance · New independent agent**. The new branch starts with the first compatible reviewer’s harness, model and effort. Check those settings and edit the agent instructions and step prompt. Under **Edit inputs**, use **Connect files** to include the supplied attachments if needed.
 
 Keep the **PR** binding to the workflow’s pull request. A missing connection can be saved as a draft. After validation, choose **Check Performance** to return to the step, reconnect the input under **Receives** and validate again. Use **Move earlier** or **Move later** to change the order. Choose **Undo** to keep Performance last for the example below.
 
 For the equivalent YAML with just the PR, keep the panel’s record types and validation. Add this declaration at the top level.
 
 ```yaml
-roles:
+agents:
   performance-reviewer:
     harness: claude-code
     model: performance-model
@@ -136,11 +149,11 @@ Publish the panel copy. In a fresh [Implementation copy](workflows.md#build-desi
 
 ```yaml
 call: team.review-panel@2
-roster: [general-reviewer, context-reviewer, spec-reviewer, security-reviewer, performance-reviewer]
+roster: [general, intent, compliance, security, performance-reviewer]
 ```
 
 Publish the new Implementation revision, then update **Build** in a new Design first revision and publish that caller. Existing tasks and approved items keep their original versions.
 
-Select the published Design first caller with Auto Review enabled. Check that **Performance** is supporting reviewer 4. Compare the five agents, their models, effort and accounts. A default role setting can keep a compatible selection. If you started with the original four reviewers, expect an addition. Choose **Use these reviewers**, inspect **Compare settings**, then try **Undo** and apply again. Project and queue defaults stay unchanged. Confirm the GitHub publisher separately before starting or marking a draft pending.
+Select the published Design first caller with Auto Review enabled. Check that **Performance** is supporting reviewer 4. Compare the five agents, their models, effort and accounts. A default agent setting can keep a compatible selection. If you started with the original four reviewers, expect an addition. Choose **Use these reviewers**, inspect **Compare settings**, then try **Undo** and apply again. Project and queue defaults stay unchanged. Confirm the GitHub publisher separately before starting or marking a draft pending.
 
 The caller checks every current-pass receipt and reconstructs the verdict, changes and suggestions before one guarded publication. An incomplete panel, changed head or altered aggregate cannot approve the change.

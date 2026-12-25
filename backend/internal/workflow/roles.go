@@ -6,31 +6,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// A declaration supplies data contracts and agent settings only. The
-// daemon owns the session, access policy and account binding.
-func (c *compiler) declareReaders(s *schemas, id string) {
-	raw, ok := s.Fields["roles"]
-	if !ok {
-		return
-	}
-	roles := s.object("$.roles", raw)
-	if c.Registry.Roles == nil {
-		c.Registry.Roles = map[string]Role{}
-	}
-	for _, name := range keys(roles) {
-		path := "$.roles." + name
-		old, exists := c.Registry.Roles[name]
-		if exists && old.Owner != id {
-			s.fail(path, "choose a unique role name across presets and called workflows")
-		}
-		m := s.object(path, roles[name])
-		s.closed(path, m, "harness model effort instructions inputs returns")
-		r := readAgent(s, path, m)
-		r.Owner, r.Agent = id, old.Agent
-		c.Registry.Roles[name] = r
-	}
-}
-
 func readAgent(s *schemas, path string, m Record) Role {
 	field := func(key string, limit int) string {
 		v, _ := m[key].(string)

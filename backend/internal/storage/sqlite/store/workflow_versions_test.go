@@ -126,7 +126,7 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 	design.Source = strings.Replace(design.Source, design.Ref, "team.design-first@9", 1)
 	design.Ref = "team.design-first@9"
 	design.InitialDetails = &flow.Details{Name: "Design first"}
-	design.Presets = []flow.Preset{{Role: "impact-reader", Harness: "codex", Model: "default", Effort: "high", Instructions: "Inspect the original design."}}
+	design.Source = strings.Replace(design.Source, "{template: ao.impact-reader@1}", `{harness: codex, model: default, effort: high, instructions: Inspect the original design., inputs: {brief: Text, files: "Artifact[]"}, returns: Artifact}`, 1)
 	v9 := publish(design)
 	copyVersion := func(base flow.Definition, ref string, details *flow.Details) flow.Definition {
 		d, e := s.EditWorkflow(ctx, id, "copy", base.Ref, flow.Definition{Ref: ref, InitialDetails: details})
@@ -134,7 +134,7 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 		return d.Definition
 	}
 	edit := copyVersion(v9, "team.design-first@10", nil)
-	edit.Presets[0].Instructions = "Inspect the updated design."
+	edit.Source = strings.Replace(edit.Source, "Inspect the original design.", "Inspect the updated design.", 1)
 	v10 := publish(edit)
 	before := queueItem(t, s, id, "before", "lane")
 	item := queueItem(t, s, id, "item", "lane")
@@ -167,7 +167,7 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 	for _, v := range []flow.Definition{v9, v10, v12, restore, duplicate} {
 		d := projectWorkflow(t, s, id, v.Ref)
 		require.True(t, d.Published)
-		require.Equal(t, v.Presets, d.Presets)
+
 		require.Equal(t, v.Document, d.Source)
 		def, contract, e := flow.CatalogueEntry(d, docs)
 		require.NoError(t, e)
@@ -183,7 +183,8 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 			require.Equal(t, "Design first", d.Family.Name)
 		}
 	}
-	require.Equal(t, v9.Presets, restore.Presets)
-	require.Equal(t, v9.Presets, duplicate.Presets)
-	require.NotEqual(t, v9.Presets, v12.Presets)
+	for _, v := range []flow.Definition{restore, duplicate} {
+		require.Contains(t, v.Source, "Inspect the original design.")
+	}
+	require.Contains(t, v12.Source, "Inspect the updated design.")
 }

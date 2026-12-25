@@ -42,7 +42,7 @@ export function Expression(props: Props) {
 		expected && value === undefined && !expected.endsWith("?") ? "Required · Choose a source." :
 		expected && !["Unknown", "Expression"].includes(expected) && actual && !["Unknown", "Expression"].includes(actual.type) && !fits(actual, expected, doc)
 			? "Check type · " + actual.type + " → " + expected : "";
-	const presets = op === "eq" && typeof parts[1] === "string" && !parts[1].startsWith("$") ? choices?.get(String(parts[0])) : undefined;
+	const outcomes = op === "eq" && typeof parts[1] === "string" && !parts[1].startsWith("$") ? choices?.get(String(parts[0])) : undefined;
 	return <div className="wf-port">
 		<select className={input + " w-full"} aria-label={"Bind " + name} value={mode} disabled={readOnly}
 			aria-invalid={!!problem} title={source ? source.ref : undefined}
@@ -82,10 +82,10 @@ export function Expression(props: Props) {
 			{parts.map((part, i) => {
 				const update = (v: Value) => change({ [op]: Array.isArray(args) ? parts.map((a, j) => i === j ? v : a) : v });
 				return <div className="grid min-w-0 gap-1" key={i}>
-					{presets && i === 1 ? <select className={input} aria-label="Decision choice" disabled={readOnly} value={String(part)}
+					{outcomes && i === 1 ? <select className={input} aria-label="Decision choice" disabled={readOnly} value={String(part)}
 						onChange={e => update(e.target.value)}>
-						{!presets.includes(part) && <option disabled value={String(part)}>{String(part) || "Choose outcome"}</option>}
-						{presets.map(v => <option key={String(v)}>{String(v)}</option>)}
+						{!outcomes.includes(part) && <option disabled value={String(part)}>{String(part) || "Choose outcome"}</option>}
+						{outcomes.map(v => <option key={String(v)}>{String(v)}</option>)}
 					</select> :
 						<Expression {...props} name={name + " " + (i + 1)} value={part} change={update}
 							expected={op === "all" ? "Bool[]" : op === "eq" && i === 1 ? first : undefined} />}

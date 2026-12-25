@@ -373,7 +373,7 @@ func TestSwitchWorkflowProviderProbeReleasesWriter(t *testing.T) {
         with: {brief: $in.prompt, files: $in.files, changes: ""}
         returns: Artifact
       - {emit: opened`, 1)
-	_, err = s.EditWorkflow(ctx, "p", "publish", "", workflow.Definition{Ref: ref, Source: source, Presets: []workflow.Preset{{Role: "specification-writer", Harness: "claude-code", Model: "default", Effort: "default", Instructions: "write"}}})
+	_, err = s.EditWorkflow(ctx, "p", "publish", "", workflow.Definition{Ref: ref, Source: source + "\nagents: {specification-writer: {template: ao.specification-writer@1}}\n"})
 	mustNoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- s.SwitchWorkflow(ctx, root.ID, before.Revision, ref) }()

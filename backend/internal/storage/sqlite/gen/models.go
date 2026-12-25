@@ -464,6 +464,7 @@ type CoordinationWorkRequest struct {
 	DispatchMessage      string
 	WakeSuppressed       bool
 	MessageMetadataJson  string
+	BlockedReason        string
 }
 
 type Cue struct {
@@ -721,6 +722,15 @@ type ProjectWorkQueue struct {
 	Error          string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+type RemovedWorkflowGraph struct {
+	Digest string
+}
+
+type RemovedWorkflowVersion struct {
+	ProjectID string
+	Ref       string
 }
 
 type Report struct {
@@ -1338,6 +1348,7 @@ type WorkQueueItem struct {
 	LastTaskHoldAt          sql.NullTime
 	TaskGroupID             sql.NullString
 	Parallelisable          bool
+	ObsoleteAgents          bool
 }
 
 type WorkQueueLane struct {
@@ -1393,7 +1404,6 @@ type WorkflowCatalogue struct {
 	Revision  int64
 	Published bool
 	Source    string
-	Presets   string
 }
 
 type WorkflowChatOpening struct {
@@ -1456,17 +1466,18 @@ type WorkflowInput struct {
 }
 
 type WorkflowOwner struct {
-	Root        string
-	Executor    string
-	RunID       string
-	WorkflowRef string
-	Snapshot    string
-	Item        string
-	RequestID   string
-	Problem     string
-	Brief       string
-	Provisioned bool
-	Assign      bool
+	Root           string
+	Executor       string
+	RunID          string
+	WorkflowRef    string
+	Snapshot       string
+	Item           string
+	RequestID      string
+	Problem        string
+	Brief          string
+	Provisioned    bool
+	Assign         bool
+	ObsoleteAgents bool
 }
 
 type WorkflowPin struct {

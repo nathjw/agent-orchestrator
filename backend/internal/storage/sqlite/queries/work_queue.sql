@@ -153,7 +153,7 @@ WHERE lead_session_id=sqlc.arg(task_id) AND state='completed' AND phase='complet
 UPDATE work_queue_items SET lane_id=sqlc.arg(lane_id),state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
  pr_cycle=pr_cycle+1,runtime_failures=0,followup_failure_revision=0,revision=revision+1,updated_at=sqlc.arg(now)
 WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
- AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
+ AND state='completed' AND outcome='completed' AND cancel_requested=FALSE AND NOT obsolete_agents
  AND error NOT LIKE 'Manual intervention required:%'
  AND NOT EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=work_queue_items.lead_session_id)
  AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
@@ -231,6 +231,10 @@ WHERE (
 )
  AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
 LIMIT 1;
+
+-- name: ObsoleteQueueSelection :one
+-- Informational notices can have queue metadata without an admitted item.
+SELECT EXISTS(SELECT 1 FROM work_queue_items WHERE id=? AND obsolete_agents);
 
 -- name: GetWorkQueueContinuation :one
 SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?;

@@ -50,6 +50,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 	// The current edits remain available on the appropriate draft card.
 	if (opened && (opened.project !== project?.id || !available || !query.data || query.isError)) setOpened(undefined);
 	const editor = opened?.doc;
+	const library = useRef<HTMLElement>(null);
 	const back = useRef<HTMLButtonElement>(null);
 	const origin = useRef<HTMLElement>(null);
 	const navigation = useBackNavigationAction();
@@ -64,7 +65,10 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 			return;
 		}
 		// Wait for the sidebar menu to return focus to its trigger.
-		const frame = requestAnimationFrame(() => back.current?.focus());
+		const frame = requestAnimationFrame(() => {
+			// A fast catalogue may already have received keyboard focus.
+			if (!library.current?.contains(document.activeElement)) back.current?.focus();
+		});
 		return () => cancelAnimationFrame(frame);
 	}, [editor]);
 
@@ -108,7 +112,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, lo
 		</div>
 	);
 	return (
-		<section aria-label="Workflows" className="workflow-page absolute inset-0 z-40 flex min-w-0 flex-col bg-background text-sm"
+		<section ref={library} aria-label="Workflows" className="workflow-page absolute inset-0 z-40 flex min-w-0 flex-col bg-background text-sm"
 			onKeyDown={(event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
 				event.stopPropagation();
@@ -221,7 +225,7 @@ function Gallery({ hostId, projectId, connection, catalogue, open, register }: {
 	const start = (template?: Definition) => {
 		setManaged(undefined);
 		const taken = [...catalogue.definitions.map((d) => d.ref), ...local.map((d) => d.definition.ref)];
-		const next = newWorkflow(projectRef(template ? workflowName(template.ref) : "new", [...taken, ...catalogue.retired ?? []]), template);
+		const next = newWorkflow(projectRef(template ? workflowName(template.ref) : "new", [...taken, ...catalogue.retired ?? [], ...catalogue.reserved ?? []]), template);
 		rememberDraft(cache, key, next);
 		open(next, create.current!);
 	};

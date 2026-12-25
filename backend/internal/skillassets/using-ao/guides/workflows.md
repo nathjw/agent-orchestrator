@@ -29,11 +29,26 @@ a fresh project ref. To create directly, use
 Omitting the revision creates only. A draft can be incomplete. Correct malformed
 YAML before saving. Built-ins and published versions are immutable.
 
-List includes available role presets. Get returns source and any overrides.
-Omit `--presets` to retain overrides or supply a JSON array file to replace
-them. An empty array clears them. Each entry has role, harness, model, effort
-and instructions. Validate or preview a local document with `--file` or use
-the saved ref and revision for the exact draft with its presets. The compiler
+Inspect a published contract with
+`ao workflows template --project "$p" --ref ao.security-reviewer@1`.
+Use a local name on each fresh step. Link an exact version or supply an
+independent definition. Keep the assignment on the step.
+
+```yaml
+agents:
+  security: {template: ao.security-reviewer@1}
+  writer:
+    harness: deepseek-harness
+    model: default
+    effort: default
+    instructions: Return clear prose and leave the checkout unchanged.
+    inputs: {brief: Text}
+    returns: Artifact
+```
+
+When copying, include reachable records and predicates under `types` and
+`validate`. Validate or preview with `--file` or use the saved ref and revision.
+The compiler
 uses published dependencies. Check diagnostic paths, task type (empty means
 callable only), agent requirements, changes and delivery rules. A structural
 preview leaves roster, agent availability and publisher checks for launch.

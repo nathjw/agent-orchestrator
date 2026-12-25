@@ -3,7 +3,6 @@ package workflow
 import (
 	"cmp"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -27,13 +26,6 @@ type Reader struct {
 	Effort       string `json:"effort"`
 	Instructions string `json:"instructions"`
 }
-type Preset struct {
-	Role         string `json:"role"`
-	Harness      string `json:"harness"`
-	Model        string `json:"model"`
-	Effort       string `json:"effort"`
-	Instructions string `json:"instructions"`
-}
 type Definition struct {
 	templates      TemplateCatalogue
 	Family         *Family  `json:"family,omitempty"`
@@ -44,7 +36,6 @@ type Definition struct {
 	Revision       int64    `json:"revision"`
 	Published      bool     `json:"published"`
 	TaskType       string   `json:"taskType,omitempty"`
-	Presets        []Preset `json:"presets,omitempty"`
 }
 type ReaderContract struct {
 	Workflow string            `json:"workflow,omitempty"`
@@ -102,24 +93,14 @@ func Builtins() []Definition {
 }
 
 func projectRegistry() Registry {
-	r := roleContracts("deepseek-harness", "default")
+	r := ImplementationRegistry()
+	r.BindLead(Role{Harness: "task", Model: "saved"})
 	r.Opaque["Acceptance"] = nil
 	r.Facts["ao.planAccepted"] = FactSpec{Version: 1, Result: "Acceptance", Subject: "task", Occurrence: "epoch", Admission: "accepted", Barrier: true}
 	r.Actions["ao.present"] = Action{Version: 1, Inputs: Record{"file": "Artifact"}, Result: "Receipt", Authority: "planning", Admission: "task", Resource: "presentation", Cancel: "fence", RetryOwner: "service", Reconcile: "presentation"}
 	return r
 }
 
-func Presets() []Preset {
-	r := projectRegistry()
-	var out []Preset
-	for _, name := range keys(r.Roles) {
-		v := r.Roles[name]
-		if v.Session == "fresh" {
-			out = append(out, Preset{Role: name, Harness: v.Harness, Model: v.Model, Effort: v.Effort, Instructions: v.Instructions})
-		}
-	}
-	return out
-}
 func (p Plan) Role(name string) Role { return p.snapshot.Registry.Roles[name] }
 func (p Plan) Planning() bool {
 	return p.root != nil && p.root.signals["planAccepted"] != nil && p.root.signals["planAccepted"].kind == "Acceptance"
@@ -211,8 +192,7 @@ func (r *Registry) requireQueueDelivery(task domain.TaskType, merge bool) {
 	}
 }
 
-// Only immutable callees participate. Bind presets at their declaring
-// document and reject incompatible settings for the same role.
+// Only immutable callees participate.
 func build(def Definition, catalogue []Definition, lead Role, queued, merge bool, task domain.TaskType) (Plan, error) {
 	r := projectRegistry()
 	lead.Bindings = map[string]string{"brief": "in.prompt", "files": "in.files"}
@@ -224,10 +204,8 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 		}
 	}
 	sources := map[string]string{}
-	docs := map[string]Definition{}
 	for _, d := range catalogue {
 		if d.Published {
-			docs[d.Ref] = d
 			sources[d.Ref] = d.Source
 		}
 	}
@@ -235,71 +213,9 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 		return Plan{}, err
 	}
 	sources[def.Ref] = def.Source
-	docs[def.Ref] = def
 	first, err := Compile(def.Ref, sources, r)
 	if err != nil {
 		return Plan{}, err
-	}
-	// A caller cannot change an already published callee's role by
-	// overriding the same name locally. Account for implicit defaults too.
-	declarations := map[string]map[string]bool{}
-	var visit func(string, *program)
-	visit = func(id string, fn *program) {
-		if declarations[id] != nil {
-			return
-		}
-		declarations[id] = map[string]bool{}
-		var walk func([]*node)
-		walk = func(nodes []*node) {
-			for _, n := range nodes {
-				if n.child != nil {
-					visit(n.name, n.child)
-				}
-				if n.session == "fresh" && n.workflow == "" {
-					declarations[id][n.name] = true
-				}
-				walk(n.body)
-				walk(n.other)
-			}
-		}
-		walk(fn.steps)
-		for _, h := range fn.handlers {
-			walk(h.steps)
-		}
-	}
-	visit(def.Ref, first.root)
-	used := map[string]Preset{}
-	for _, id := range keys(first.snapshot.Sources) {
-		overrides := map[string]Preset{}
-		for _, p := range docs[id].Presets {
-			if !declarations[id][p.Role] || overrides[p.Role].Role != "" {
-				return Plan{}, fmt.Errorf("%s: choose one preset per local reader, got %s", id, p.Role)
-			}
-			overrides[p.Role] = p
-		}
-		for _, name := range keys(declarations[id]) {
-			v := first.Role(name)
-			if v.Owner != "" {
-				if _, ok := overrides[name]; ok {
-					return Plan{}, fmt.Errorf("%s: edit roles.%s directly, remove preset override", id, name)
-				}
-				continue
-			}
-			p, ok := overrides[name]
-			if !ok {
-				p = Preset{Role: name, Harness: v.Harness, Model: v.Model, Effort: v.Effort, Instructions: v.Instructions}
-			}
-			role := r.Roles[p.Role]
-			if role.Session != "fresh" || !domain.AgentHarness(p.Harness).IsKnown() || strings.TrimSpace(p.Model) == "" || strings.TrimSpace(p.Effort) == "" || strings.TrimSpace(p.Instructions) == "" || len(p.Instructions) > 8192 {
-				return Plan{}, fmt.Errorf("unsupported task agent %q", p.Role)
-			}
-			if old, ok := used[p.Role]; ok && old != p {
-				return Plan{}, fmt.Errorf("conflicting settings for %s", p.Role)
-			}
-			used[p.Role] = p
-			role.Harness, role.Model, role.Effort, role.Instructions = p.Harness, p.Model, p.Effort, p.Instructions
-			r.Roles[p.Role] = role
-		}
 	}
 	if task != "" {
 		if string(task) != first.binding() {
@@ -398,9 +314,6 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 						v.Changes = append(v.Changes, k)
 					}
 				}
-				if canonical(old.Presets) != canonical(def.Presets) {
-					v.Changes = append(v.Changes, "presets")
-				}
 				return v, nil
 			}
 		}
@@ -442,7 +355,6 @@ func (s Selection) Resolve(docs []Definition) (domain.WorkflowLaunch, error) {
 	}
 	return domain.WorkflowLaunch{}, fmt.Errorf("publish %s in this project first", s.Ref)
 }
-func (d Definition) EncodePresets() string { b, _ := json.Marshal(d.Presets); return string(b) }
 
 func (p Plan) WithAgents(agents map[string]TaskAgentSettings, publisher domain.WorkflowPublisher) (Plan, error) {
 	r := p.snapshot.Registry
@@ -450,13 +362,13 @@ func (p Plan) WithAgents(agents map[string]TaskAgentSettings, publisher domain.W
 	r.Roles = maps.Clone(r.Roles)
 	for name, id := range agents {
 		role := r.Roles[name]
-		if role.Session != "fresh" {
+		if role.Session != "fresh" || role.Owner == "" {
 			return Plan{}, fmt.Errorf("unknown workflow agent binding")
 		}
 		role.Agent = &id
 		r.Roles[name] = role
 	}
-	return Compile(p.snapshot.Root, p.snapshot.Sources, r)
+	return compile(p.snapshot.Root, p.snapshot.Sources, r, true)
 }
 func (p Plan) Publisher() domain.WorkflowPublisher { return p.snapshot.Registry.Publisher }
 
@@ -555,7 +467,7 @@ func CopyDefinition(docs []Definition, base, ref string) (Definition, error) {
 			return Definition{}, err
 		}
 		doc.Fields["id"] = ref
-		return Definition{Ref: ref, Source: doc.Canonical(), Presets: slices.Clone(src.Presets)}, nil
+		return Definition{Ref: ref, Source: doc.Canonical()}, nil
 	}
 	return Definition{}, errors.New("unknown published source")
 }

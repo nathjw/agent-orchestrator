@@ -80,7 +80,7 @@ func (p Plan) manualRoster() ([]string, error) {
 		!schemas.resolve("report", "PanelReport", 0).accepts(p.root.outputs["report"]) {
 		return nil, fmt.Errorf("a panel must accept the reserved PR and return a validated panel report")
 	}
-	readers, _, err := r.panelReviewers(p.root.steps, schemas.resolve("review", "ReviewResult", 0))
+	readers, err := r.panelReviewers(p.root.steps, schemas.resolve("review", "ReviewResult", 0))
 	return readers, err
 }
 
