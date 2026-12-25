@@ -1,8 +1,8 @@
 import { workflowChoices } from "./workflow-choices";
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, references, workflowGraph, type Graph, type Scope } from "./workflow-graph";
-import { availableSources, baseName, consumers, fits, sameRecord, typeName, validName, type Source } from "./workflow-ports";
-import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
+import { availableSources, baseName, consumers, fits, matchingTypes, typeName, validName, type Source } from "./workflow-ports";
+import { isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export function published(catalogue: Catalogue, ref: Value) {
 	return catalogue.definitions.find(d => d.published && d.ref === ref);
@@ -121,13 +121,8 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 	let weight = 1;
 	for (let node = scope.parent; node; node = node.scope.parent)
 		if (node.kind === "repeat") weight *= Number(node.value.repeat);
-	const available = [...sources.values()];
 	const assigned = otherLead(doc, catalogue, step);
-	const ports = new Map<string, boolean>();
-	function canConnect(type: string) {
-		if (!ports.has(type)) ports.set(type, available.some(source => fits(source, type, doc)));
-		return ports.get(type);
-	}
+	const binding = suggestedBinding(sources, doc);
 	return workflowChoices(catalogue.definitions, def => {
 		const blocked = callProblem(def, catalogue, doc, scope, step, assigned) || expansionIssue(catalogue, def.ref, parent, weight);
 		if (blocked) return { blocked };
@@ -140,12 +135,12 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 			const name = typeName(type);
 			const arg = args[key];
 			const bound = typeof arg === "string" && sources.get(arg);
-			if (bound) return !inconclusive(bound.type) && !fits(bound, name, doc);
+			if (bound) return !inconclusive(bound.type) && !fits(bound, name, doc, child);
 			if (Object.hasOwn(args, key)) {
 				const literal = literalType(arg);
 				return literal !== undefined && literal !== name.replace(/\?$/, "");
 			}
-			return !name.endsWith("?") && !canConnect(name);
+			return !name.endsWith("?") && !binding(key, name, child);
 		}).map(([key]) => key);
 		if (missing.length) return { manual: "Connect inputs manually · " + missing.join(", ") };
 		if (Object.keys(args).some(key => !Object.hasOwn(inputs, key)))
@@ -198,40 +193,42 @@ export function signalProblem(doc: Fields, child: Fields, key: string, emitted?:
 	return !matchingTypes(child, signal, doc, declared);
 }
 
-function matchingTypes(child: Fields, from: Value, doc: Fields, to: Value) {
-	// Ports require the same wrappers in both directions. Record names are
-	// local to each document, including those used by nested fields.
-	const checked = new Set<string>();
-	function matches(from: Value, to: Value): boolean {
-		if (typeof from !== "string" || typeof to !== "string") return sameRecord(from, to);
-		const source = baseName(from), target = baseName(to);
-		if (from.slice(source.length) !== to.slice(target.length)) return false;
-		const fields = record(child.types)[source], expected = record(doc.types)[target];
-		if (!isRecord(fields) || !isRecord(expected)) return from === to;
-		const pair = source + ":" + target;
-		if (checked.has(pair)) return true;
-		checked.add(pair);
-		return identityOf(record(child.validate)[source]) === identityOf(record(doc.validate)[target]) &&
-			Object.keys(fields).length === Object.keys(expected).length &&
-			Object.entries(fields).every(([k, type]) => Object.hasOwn(expected, k) && matches(type, expected[k]));
-	}
-	return matches(from, to);
-}
-
 export function actionOptions(catalogue: Catalogue, scope: Scope) {
 	return catalogue.contracts.filter(c => c.kind === "action" &&
 		(!c.event || (scope.event === c.event && !repeated(scope))));
 }
 
-// Suggest direct, unambiguous wires. Never substitute an optional input for
-// required evidence or pick among competing results.
-export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Fields) {
+// Ranking and pinning must agree on the exact wire that will be written.
+// Prefer the matching input, otherwise require a single compatible source.
+function suggestedBinding(sources: Map<string, Source>, doc: Fields) {
+	const unique = new Map<string, string | undefined>();
+	return (key: string, type: string, target: Fields) => {
+		const named = sources.get("$in." + key);
+		if (named && fits(named, type, doc, target)) return named.ref;
+		if (type.endsWith("?")) return undefined;
+		// Only built-in types have the same meaning across every version.
+		const shared = !Object.hasOwn(record(target.types), baseName(type));
+		if (shared && unique.has(type)) return unique.get(type);
+		let ref: string | undefined;
+		for (const source of sources.values()) {
+			if (!fits(source, type, doc, target)) continue;
+			if (ref !== undefined) {
+				ref = undefined;
+				break;
+			}
+			ref = source.ref;
+		}
+		if (shared) unique.set(type, ref);
+		return ref;
+	};
+}
+
+export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Fields, target = doc) {
 	const result: Fields = {};
+	const binding = suggestedBinding(sources, doc);
 	for (const [key, type] of Object.entries(inputs)) {
-		const matches = [...sources.values()].filter(s => fits(s, typeName(type), doc));
-		const same = matches.find(s => s.ref === "$in." + key);
-		if (same) result[key] = same.ref;
-		else if (matches.length === 1 && !String(type).endsWith("?")) result[key] = matches[0].ref;
+		const ref = binding(key, typeName(type), target);
+		if (ref) result[key] = ref;
 	}
 	return result;
 }
@@ -239,7 +236,7 @@ export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Field
 export function pinCall(step: Fields, def: Definition, scope: Scope, catalogue: Catalogue, doc: Fields, sources: Map<string, Source>) {
 	const target = callDocument(def)!;
 	const inputs = record(target.inputs);
-	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc), ...record(step.with) } };
+	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc, target), ...record(step.with) } };
 	const reviewers = catalogue.calls?.[def.ref]?.reviewers;
 	if (scope.event === "ao.reviewTarget" && reviewers) next.roster = reviewers;
 	else delete next.roster;
@@ -277,6 +274,7 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 	for (const n of graph.nodes.values()) {
 		const v = n.value;
 		let inputs: Fields | undefined;
+		let inputOwner = doc;
 		if (n.kind === "call") {
 			const def = published(catalogue, v.call);
 			const problem = def ? callProblem(def, catalogue, doc, n.scope, v) :
@@ -285,6 +283,7 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 			const child = callDocument(def);
 			if (!child) continue;
 			inputs = record(child.inputs);
+			inputOwner = child;
 			const meta = catalogue.calls?.[String(v.call)];
 			if (Array.isArray(v.forward)) for (const key of v.forward.map(String)) {
 				if (signalProblem(doc, child, key, meta?.signals)) n.problems.push("Check forwarded signal " + key);
@@ -339,7 +338,7 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 			for (const [name, type] of Object.entries(inputs)) {
 				const source = sources.get(String(values[name]));
 				if (!Object.hasOwn(values, name) && !String(type).endsWith("?")) n.problems.push("Missing " + name + " · " + type);
-				if (source && !inconclusive(source.type) && !fits(source, typeName(type), doc))
+				if (source && !inconclusive(source.type) && !fits(source, typeName(type), doc, inputOwner))
 					n.problems.push("Check " + name + " · " + source.type + " → " + type);
 			}
 		}

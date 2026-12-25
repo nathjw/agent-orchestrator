@@ -1,6 +1,6 @@
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { label, record, references, type FlowNode, type Graph } from "./workflow-graph";
-import { isRecord, projection, type Fields, type Value } from "./workflow-session";
+import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export const primitives = ["Text", "Bool", "Int", "Artifact"];
 export const validName = (name: string) => /^[a-zA-Z][\w-]{0,79}$/.test(name);
@@ -104,36 +104,50 @@ export function consumers(graph: Graph, step: Fields) {
 	});
 }
 
-export type Source = { ref: string; title: string; type: string; fields?: Fields };
-export function fits(source: Source, expected: string, doc: Fields) {
-	const wanted = expected.replace(/\?$/, "");
-	if (source.type === expected || source.type === wanted) return true;
-	if (source.type.endsWith("?") && !expected.endsWith("?")) return false;
-	const actual = source.type.replace(/\?$/, "");
-	if (actual.slice(baseName(actual).length) !== wanted.slice(baseName(wanted).length)) return false;
-	const target = record(doc.types)[baseName(wanted)];
-	const fields = source.fields;
-	if (!isRecord(target) || !fields || Object.keys(target).length !== Object.keys(fields).length) return false;
-	// Transform field hints can be incomplete. Keep the whole record
-	// selectable when every known field matches and let the compiler decide.
-	return Object.keys(target).every(k => Object.hasOwn(fields, k) && (
-		fields[k] === "Expression" || fields[k] === "Unknown" ||
-		JSON.stringify(target[k]) === JSON.stringify(fields[k])
-	));
+export function matchingTypes(child: Fields, from: Value, doc: Fields, to: Value, hints?: Fields) {
+	// Ports require the same wrappers in both directions. Record names are
+	// local to each document, including those used by nested fields.
+	const checked = new Set<string>();
+	function matches(from: Value, to: Value, shape?: Fields): boolean {
+		if (typeof from !== "string" || typeof to !== "string") return sameRecord(from, to);
+		const source = baseName(from), target = baseName(to);
+		if (from.slice(source.length) !== to.slice(target.length)) return false;
+		const fields = shape ?? record(child.types)[source], expected = record(doc.types)[target];
+		if (!isRecord(fields) || !isRecord(expected)) return from === to;
+		const pair = source + ":" + target;
+		if (checked.has(pair)) return true;
+		checked.add(pair);
+		return identityOf(record(child.validate)[source]) === identityOf(record(doc.validate)[target]) &&
+			Object.keys(fields).length === Object.keys(expected).length &&
+			Object.entries(fields).every(([k, type]) => Object.hasOwn(expected, k) &&
+				((shape && (type === "Expression" || type === "Unknown")) || matches(type, expected[k])));
+	}
+	return matches(from, to, hints);
 }
 
-function sourceTree(schemas: Fields, validation = false) {
+// Named records belong to the document that produced the value, including
+// outputs projected from earlier calls in the same scope.
+export type Source = { ref: string; title: string; type: string; fields?: Fields; owner?: Fields };
+export function fits(source: Source, expected: string, doc: Fields, target = doc) {
+	if (source.type.endsWith("?") && !expected.endsWith("?")) return false;
+	const actual = source.type.replace(/\?$/, "");
+	const wanted = expected.replace(/\?$/, "");
+	if (!isRecord(record(target.types)[baseName(wanted)])) return actual === wanted;
+	return matchingTypes(source.owner ?? doc, actual, target, wanted, source.fields);
+}
+
+function sourceTree(document: Fields, validation = false) {
 	const items = new Map<string, Source>();
-	function add(ref: string, title: string, value: Value, types: Fields = schemas,
+	function add(ref: string, title: string, value: Value, owner: Fields = document,
 		fields?: Value, projected = false, depth = 0) {
 		if (depth > 16 || items.size >= 4096) return;
 		// In a validation expression enum operands compare as Text. Keep
 		// the choices visible without treating their label as a type.
 		const enumeration = validation && Array.isArray(record(value).enum);
 		const type = enumeration ? "Text" : typeName(value);
-		const shape = fields ?? types[baseName(type)];
+		const shape = fields ?? record(owner.types)[baseName(type)];
 		const entry = {
-			ref, title: enumeration ? title + " · " + typeName(value) : title,
+			ref, owner, title: enumeration ? title + " · " + typeName(value) : title,
 			type: type + (projected ? "[]" : ""), fields: isRecord(shape) ? shape : undefined,
 		};
 		items.set(ref, entry);
@@ -143,7 +157,7 @@ function sourceTree(schemas: Fields, validation = false) {
 			if (items.size >= 4096) break;
 			const path = ref + (list ? "[]." : ".") + key;
 			add(path, validation ? path : title + (list ? " · Each " : " · ") + label(key),
-				child, types, undefined, projected || list, depth + 1);
+				child, owner, undefined, projected || list, depth + 1);
 		}
 	}
 	return { items, add };
@@ -151,7 +165,7 @@ function sourceTree(schemas: Fields, validation = false) {
 
 export function validationSources(name: string, doc: Fields, catalogue: Catalogue) {
 	const types = { ...catalogue.records, ...record(doc.types) };
-	const { items, add } = sourceTree(types, true);
+	const { items, add } = sourceTree({ types, validate: doc.validate }, true);
 	add("$value", "$value", name);
 	items.delete("$value");
 	return items;
@@ -160,8 +174,8 @@ export function validationSources(name: string, doc: Fields, catalogue: Catalogu
 // Suggestions only. Leave operator expressions, validator equivalence and
 // final compatibility to the host compiler.
 export function availableSources(node: Pick<FlowNode, "available">, doc: Fields, catalogue: Catalogue) {
-	const schemas = { ...catalogue.records, ...record(doc.types) };
-	const { items, add } = sourceTree(schemas);
+	const owner = { types: { ...catalogue.records, ...record(doc.types) }, validate: doc.validate };
+	const { items, add } = sourceTree(owner);
 	function hint(v: Value) {
 		if (typeof v === "boolean") return "Bool";
 		if (typeof v === "number") return "Int";
@@ -186,9 +200,9 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 			if (origin.call) {
 				const definition = catalogue.definitions.find(d => d.published && d.ref === origin.call);
 				const call = projection(definition?.document ?? definition?.source);
-				if (call) add(ref, title, "Record" + suffix, record(call.types), call.outputs);
-			} else if (isRecord(origin.transform)) add(ref, title, "Record" + suffix, schemas, hints(origin.transform));
-			else if (origin.human) add(ref, title, "Decision" + suffix, schemas,
+				if (call) add(ref, title, "Record" + suffix, call, call.outputs);
+			} else if (isRecord(origin.transform)) add(ref, title, "Record" + suffix, owner, hints(origin.transform));
+			else if (origin.human) add(ref, title, "Decision" + suffix, owner,
 				{ choice: "Text", notes: "Text", actor: "Text", evidence: "Text" });
 			else {
 				const result = origin.returns ?? catalogue.contracts.find(c => c.name === (origin.action ?? origin.wait))?.result;

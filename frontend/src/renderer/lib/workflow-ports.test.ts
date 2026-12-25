@@ -66,6 +66,24 @@ it("keeps uncertain fields selectable without accepting a missing field or known
 	expect(fits({ ...source, fields: { items: "Expression", renamed: "Unknown" } }, "Output", doc)).toBe(false);
 });
 
+it("uses the producing call's nested record schemas and validation when binding its result", () => {
+	const ref = "team.source@1";
+	const rule = { eq: ["$value.count", 1] };
+	const source = JSON.stringify({
+		outputs: { payload: "Payload" }, types: { Payload: { rows: "Row[]" }, Row: { count: "Int" } },
+		validate: { Row: rule },
+	});
+	const caller = { types: { Payload: { rows: "Row[]" }, Row: { count: "Text" } } };
+	const sources = availableSources({ available: [{ id: "load", call: ref }] }, caller, {
+		...catalogue, definitions: [{ ref, source, revision: 1, published: true }],
+	});
+	const result = sources.get("$load.payload")!;
+	const compatible = { types: { Batch: { rows: "Item[]" }, Item: { count: "Int" } }, validate: { Item: rule } };
+	expect(fits(result, "Batch?", caller, compatible)).toBe(true);
+	expect(fits(result, "Batch", caller, { ...compatible, validate: {} })).toBe(false);
+	expect(fits(result, "Payload", caller)).toBe(false);
+});
+
 it("prefers the current compatible result and compares every nested list and optional marker", () => {
 	const host: Catalogue = {
 		...catalogue,

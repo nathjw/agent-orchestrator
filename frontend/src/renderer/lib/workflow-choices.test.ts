@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { workflowSupported } from "../hooks/useTaskTypes";
 import { workflowChoices } from "./workflow-choices";
-import { callChoices, panelChoices } from "./workflow-composition";
+import { callChoices, panelChoices, pinCall, wireIssues } from "./workflow-composition";
 import { nextVersion, projectRef, type Catalogue, type Definition } from "./workflow-definitions";
 import { fixtureDefinition } from "./workflow-fixtures.test-support";
 import { workflowGraph } from "./workflow-graph";
@@ -66,6 +66,43 @@ it("reserves identities across gaps and never wraps an exhausted family", () => 
 	expect(nextVersion("a@9", ["a@999999999"])).toBeUndefined();
 	expect(projectRef("Release", ["team.release", "team.release-2@3"])).toBe("team.release-3@1");
 	expect(projectRef("設計", [])).toBe("team.workflow@1");
+});
+
+it.each([false, true])("ranks an added required input using the pin's suggested binding (exact match %s)", exact => {
+	const step = { id: "design", call: version(9).ref };
+	const inputs: Fields = { prompt: "Text", notes: "Text" };
+	if (exact) inputs.title = "Text";
+	const doc = { id: "team.parent@1", inputs, steps: [step] };
+	const latest = { ...version(12), source: JSON.stringify({ inputs: { title: "Text" } }) };
+	const catalogue: Catalogue = { definitions: [version(9), latest], contracts: [], examples: [], presets: [], replacement: "" };
+	const graph = workflowGraph(doc)!;
+	const sources = availableSources(graph.main.nodes[0], doc, catalogue);
+	const choices = callChoices(catalogue, doc, graph.main, step, sources, graph);
+	expect(choices.families[0].best.version).toBe(exact ? 12 : 9);
+	expect(choices.byRef.get(latest.ref)?.manual).toBe(exact ? undefined : "Connect inputs manually · title");
+	expect(pinCall(step, latest, graph.main, catalogue, doc, sources).with).toEqual(exact ? { title: "$in.title" } : {});
+});
+
+it.each([true, false])("resolves same-named records independently for each candidate (bound %s)", bound => {
+	const step: Fields = { id: "design", call: version(9).ref, with: bound ? { payload: "$in.payload" } : {} };
+	const doc = { id: "team.parent@1", inputs: { payload: "Payload" }, types: { Payload: { count: "Int" } }, steps: [step] };
+	const catalogue: Catalogue = {
+		definitions: [9, 12].map(n => ({ ...version(n), source: JSON.stringify({
+			inputs: { payload: "Payload" }, types: { Payload: { count: n === 9 ? "Int" : "Text" } },
+		}) })),
+		contracts: [], examples: [], presets: [], replacement: "",
+	};
+	const graph = workflowGraph(doc)!;
+	const sources = availableSources(graph.main.nodes[0], doc, catalogue);
+	const choices = callChoices(catalogue, doc, graph.main, step, sources, graph);
+	expect(choices.families[0].best.version).toBe(9);
+	expect(choices.byRef.get(version(12).ref)?.manual).toContain("payload");
+	const pin = (index: number) => pinCall(step, catalogue.definitions[index], graph.main, catalogue, doc, sources);
+	expect(pin(0).with).toEqual({ payload: "$in.payload" });
+	expect(pin(1).with).toEqual(bound ? { payload: "$in.payload" } : {});
+	const changed = { ...doc, steps: [pin(1)] };
+	expect(wireIssues(workflowGraph(changed)!, catalogue, changed, "").main.nodes[0].problems)
+		.toContainEqual(expect.stringMatching(bound ? /Check payload/ : /Missing payload/));
 });
 
 it.each([
