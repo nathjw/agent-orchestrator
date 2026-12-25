@@ -45,7 +45,15 @@ type ReaderContract struct {
 	Returns  string            `json:"returns"`
 	Output   string            `json:"output"`
 }
+
+// IssueOwner links a host setup issue to an agent without deriving identity from its message.
+type IssueOwner struct {
+	Index    int    `json:"index"`
+	Workflow string `json:"workflow"`
+	Agent    string `json:"agent"`
+}
 type Preview struct {
+	IssueOwners       []IssueOwner              `json:"issueOwners,omitempty"`
 	PanelWorkflow     string                    `json:"panelWorkflow,omitempty"`
 	Assignments       []Assignment              `json:"assignments,omitempty"`
 	Panel             *PanelSetup               `json:"panel,omitempty"`
@@ -403,12 +411,13 @@ func (p Plan) Preparation(previous RunState) (Record, error) {
 // NodeContract supplies the editor's input picker from the same trusted
 // registry that checks the saved expression at compile time.
 type NodeContract struct {
-	Event   string            `json:"event,omitempty"`
-	Barrier bool              `json:"barrier,omitempty"`
-	Name    string            `json:"name"`
-	Kind    string            `json:"kind"`
-	Inputs  map[string]string `json:"inputs,omitempty"`
-	Result  string            `json:"result"`
+	Producers map[string]string `json:"producers,omitempty"`
+	Event     string            `json:"event,omitempty"`
+	Barrier   bool              `json:"barrier,omitempty"`
+	Name      string            `json:"name"`
+	Kind      string            `json:"kind"`
+	Inputs    map[string]string `json:"inputs,omitempty"`
+	Result    string            `json:"result"`
 }
 
 // RecordContracts exposes ordinary field types for editor projections.
@@ -440,7 +449,7 @@ func Contracts() []NodeContract {
 		for k, t := range ports {
 			inputs[k] = fmt.Sprint(t)
 		}
-		out = append(out, NodeContract{Name: name, Kind: kind, Inputs: inputs, Result: result, Event: r.Actions[name].Event, Barrier: r.Facts[name].Barrier})
+		out = append(out, NodeContract{Producers: r.Actions[name].Producers, Name: name, Kind: kind, Inputs: inputs, Result: result, Event: r.Actions[name].Event, Barrier: r.Facts[name].Barrier})
 	}
 	for _, name := range keys(r.Roles) {
 		role := r.Roles[name]

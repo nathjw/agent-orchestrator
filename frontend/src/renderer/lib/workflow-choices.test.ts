@@ -101,8 +101,8 @@ it.each([true, false])("resolves same-named records independently for each candi
 	expect(pin(0).with).toEqual({ payload: "$in.payload" });
 	expect(pin(1).with).toEqual(bound ? { payload: "$in.payload" } : {});
 	const changed = { ...doc, steps: [pin(1)] };
-	expect(wireIssues(workflowGraph(changed)!, catalogue, changed, "").main.nodes[0].problems)
-		.toContainEqual(expect.stringMatching(bound ? /Check payload/ : /Missing payload/));
+	expect(wireIssues(workflowGraph(changed)!, catalogue, changed).main.nodes[0].problems)
+		.toContainEqual(expect.stringMatching(bound ? /validation rules|needs/ : /needs payload/));
 });
 
 it.each([
@@ -142,7 +142,7 @@ it("only checks outputs used in the replaced call's own scope", () => {
 	expect(callChoices(catalogue, doc, no, right, new Map(), graph).families[0].best.version).toBe(12);
 });
 
-it("checks Design first outputs even when concat produces an inconclusive input hint", () => {
+it("checks Design first outputs with the inferred type of concatenated lists", () => {
 	const doc = projection(fixtureDefinition("testdata/design").document)!;
 	const spec = { ...fixtureDefinition("testdata/specification"), published: true };
 	const ref = "team.specification@12";
@@ -154,7 +154,7 @@ it("checks Design first outputs even when concat produces an inconclusive input 
 	const graph = workflowGraph(doc)!;
 	const design = graph.main.nodes.find(n => n.value.id === "design")!;
 	const sources = availableSources(design, doc, catalogue);
-	expect(sources.get("$context.files")?.type).toBe("Expression");
+	expect(sources.get("$context.files")?.type).toBe("Artifact[]");
 	const choices = callChoices(catalogue, doc, design.scope, design.value, sources, graph);
 	expect(choices.families[0].best.ref).toBe(spec.ref);
 	expect(choices.byRef.get(spec.ref)?.manual).toBeUndefined();
@@ -183,4 +183,42 @@ it("checks complete parallel join results even when only one output is projected
 	const repaired = callChoices(catalogue, doc, scope, left, new Map(), graph);
 	expect(repaired.families[0].best.version).toBe(9);
 	expect(repaired.byRef.get(version(9).ref)?.manual).toBeUndefined();
+});
+
+it("only suggests reserved review evidence and the same plan the lead received", () => {
+	const doc = { inputs: { approved: "Artifact" }, steps: [{ agent: "task.lead", with: { plan: "$in.approved" } }] };
+	const panel = { ...version(1), source: JSON.stringify({ inputs: { pr: "PullRequest", spec: "Artifact" } }) };
+	const scope = { ...workflowGraph(doc)!.main, event: "ao.reviewTarget" };
+	const catalogue: Catalogue = { definitions: [panel], contracts: [], examples: [], replacement: "" };
+	const sources = new Map([
+		["$in.spec", { title: "Draft", ref: "$in.spec", type: "Artifact" }],
+		["$in.pr", { title: "PR", ref: "$in.pr", type: "PullRequest" }],
+		["$in.approved", { title: "Approved", ref: "$in.approved", type: "Artifact" }],
+		["$reserve", { title: "Review", ref: "$reserve", type: "PullRequest", producer: { id: "reserve", action: "ao.reserveReview" } }],
+	]);
+	expect(pinCall({}, panel, scope, catalogue, doc, sources).with).toEqual({ pr: "$reserve", spec: "$in.approved" });
+	sources.delete("$reserve");
+	sources.delete("$in.approved");
+	expect(pinCall({}, panel, scope, catalogue, doc, sources).with).toEqual({});
+});
+
+it("ranks a parallel call against the child schema preserved by its sibling's flatten", () => {
+	const source = version(1, "team.source");
+	source.source = JSON.stringify({ outputs: { items: "Payload[][]" }, types: { Payload: { file: "Artifact" } } });
+	const call = { id: "check", call: version(9).ref };
+	const doc: Fields = { id: "team.parent@1", types: { Payload: { file: "Text" } }, steps: [
+		{ id: "child", call: source.ref },
+		{ id: "group", parallel: [call, { id: "batch", transform: { items: { flatten: "$child.items" } } }], join: "all" },
+	] };
+	const catalogue: Catalogue = {
+		definitions: [source, ...[9, 12].map(n => ({ ...version(n), source: JSON.stringify({
+			outputs: { items: "Payload[]" }, types: { Payload: { file: n === 9 ? "Artifact" : "Text" } },
+		}) }))],
+		contracts: [], examples: [], replacement: "",
+	};
+	const graph = workflowGraph(doc)!;
+	const scope = graph.main.nodes[1].children[0];
+	const choices = callChoices(catalogue, doc, scope, call, new Map(), graph);
+	expect(choices.byRef.get(version(9).ref)?.manual).toBeUndefined();
+	expect(choices.byRef.get(version(12).ref)?.manual).toMatch(/parallel/i);
 });

@@ -497,3 +497,23 @@
 @media (prefers-reduced-motion: reduce) {
 	.wf-canvas *, .wf-popup { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.wf-inspector header strong {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.wf-port details { font-size: 12px; color: var(--muted-foreground); }
+.wf-port:has(> select[aria-invalid=true]), .wf-port:has(> div > select[aria-invalid=true]) {
+	border-left: 2px solid var(--color-status-working);
+	padding-left: 8px;
+}
+.wf-port select:focus-visible { outline: 2px solid var(--route); outline-offset: 2px; }
+.wf-copy:has(em) > span:has(em), .wf-copy .wf-bindings {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+@container (width < 480px) {
+	.wf-inspector { width: 100%; }
+}

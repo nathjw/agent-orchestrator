@@ -49,13 +49,17 @@ var namePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,79}$`)
 var revisionPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@[1-9][0-9]{0,8}$`)
 
 type Diagnostic struct {
-	Agent, Step    string
-	Document, Path string
-	Line           int
-	Problem        string
+	Reason, Expected, Actual string
+	Agent, Step              string
+	Document, Path           string
+	Line                     int
+	Problem                  string
 }
 
 func (d Diagnostic) Error() string {
+	if d.Reason == "yaml" {
+		return d.Problem
+	}
 	return fmt.Sprintf("%s:%d %s: %s", d.Document, d.Line, d.Path, d.Problem)
 }
 
@@ -70,12 +74,15 @@ func diagnose(err *error) {
 	}
 }
 func (d Document) fail(path, msg string) {
+	d.reject(path, msg, "", "", "")
+}
+func (d Document) reject(path, msg, reason, expected, actual string) {
 	id, _ := d.Fields["id"].(string)
 	loc := path
 	for d.locations[loc] == 0 && strings.Contains(loc, ".") {
 		loc = loc[:strings.LastIndexByte(loc, '.')]
 	}
-	panic(Diagnostic{Document: id, Path: path, Line: d.locations[loc], Problem: msg})
+	panic(Diagnostic{Document: id, Path: path, Line: d.locations[loc], Problem: msg, Reason: reason, Expected: expected, Actual: actual})
 }
 
 func Import(source string) (doc Document, err error) {
@@ -86,10 +93,10 @@ func Import(source string) (doc Document, err error) {
 	dec := yaml.NewDecoder(bytes.NewBufferString(source))
 	var root yaml.Node
 	if err = dec.Decode(&root); err != nil {
-		return
+		return doc, Diagnostic{Path: "$", Reason: "yaml", Problem: err.Error()}
 	}
 	if dec.Decode(new(yaml.Node)) != io.EOF {
-		return doc, fmt.Errorf("expected one YAML document")
+		return doc, Diagnostic{Path: "$", Reason: "yaml", Problem: "expected one YAML document"}
 	}
 	doc.locations = map[string]int{}
 	doc.Fields = doc.object("$", doc.read("$", root.Content[0], 0))
@@ -111,7 +118,8 @@ func (d Document) read(path string, n *yaml.Node, depth int) any {
 				d.fail(path, "invalid field "+key.Value)
 			}
 			if _, ok := out[key.Value]; ok {
-				d.fail(field, "duplicate field")
+				d.locations[field] = key.Line
+				d.reject(field, "duplicate field", "duplicate", "", "")
 			}
 			out[key.Value] = d.read(field, n.Content[i+1], depth+1)
 		}
@@ -164,7 +172,7 @@ func (d Document) names(p string, v any) []string {
 func (d Document) closed(p string, m Record, fields string) {
 	for _, k := range keys(m) {
 		if !slices.Contains(strings.Fields(fields), k) {
-			d.fail(p+"."+k, "unexpected field")
+			d.reject(p+"."+k, "unexpected field", "unsupported", "", "")
 		}
 	}
 }
@@ -182,6 +190,15 @@ func (d Diagnostic) Details() Record {
 		if strings.HasSuffix(d.Path, ".template") {
 			out["code"] = "agent_template"
 		}
+	}
+	if d.Reason != "" {
+		out["reason"] = d.Reason
+	}
+	if d.Expected != "" {
+		out["expected"] = d.Expected
+	}
+	if d.Actual != "" {
+		out["actual"] = d.Actual
 	}
 	return out
 }

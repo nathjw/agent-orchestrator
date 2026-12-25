@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { fixtureDefinition } from "./workflow-fixtures.test-support";
 import type { Catalogue } from "./workflow-definitions";
 import { projection, type Fields } from "./workflow-session";
-import { signalProblem } from "./workflow-composition";
+import { signalProblem, suggest } from "./workflow-composition";
 import { workflowGraph } from "./workflow-graph";
 import { availableSources, consumers, fits, agentFor, safeTypes } from "./workflow-ports";
 
@@ -58,10 +58,12 @@ it("excludes service receipts, decisions, cycles and unsafe nested records from 
 	} })).toEqual(["Text", "Bool", "Int", "Artifact", "Good"]);
 });
 
-it("keeps uncertain fields selectable without accepting a missing field or known type mismatch", () => {
+it("only offers complete compatible fields and excludes circular records", () => {
 	const doc = { types: { Output: { items: "Text[]", approved: "Bool" } } };
 	const source = { ref: "$report", title: "Report", type: "Record" };
-	expect(fits({ ...source, fields: { items: "Expression", approved: "Bool" } }, "Output", doc)).toBe(true);
+	expect(fits({ ...source, fields: { items: "Text[]", approved: "Bool" } }, "Output", doc)).toBe(true);
+	expect(fits({ ...source, fields: { items: "Expression", approved: "Bool" } }, "Output", doc)).toBe(false);
+	expect(fits({ ...source, type: "Loop" }, "Loop", { types: { Loop: { item: "Loop" } } })).toBe(false);
 	expect(fits({ ...source, fields: { items: "Expression", approved: "Text" } }, "Output", doc)).toBe(false);
 	expect(fits({ ...source, fields: { items: "Expression", renamed: "Unknown" } }, "Output", doc)).toBe(false);
 });
@@ -110,4 +112,35 @@ it("preserves nested signal record fields and validation across aliases", () => 
 	expect(signalProblem({ ...caller, validate: {} }, child, "items")).toBe(true);
 	expect(signalProblem({ ...caller, types: { ...caller.types, Entry: { ready: "Text" } } }, child, "items")).toBe(true);
 	expect(signalProblem({ ...caller, signals: { items: "Batch?[]" } }, child, "items")).toBe(true);
+});
+
+it("retains child schemas through flatten, concat, forwarding and projections", () => {
+	const ref = "team.source@1";
+	const rule = { eq: ["$value.ready", true] };
+	const payload = { item: "Artifact", ready: "Bool" };
+	const child = { outputs: { items: "Payload[][]", more: "Payload[]" },
+		types: { Payload: payload }, validate: { Payload: rule } };
+	const caller = { inputs: { local: "Payload[]" }, types: {
+		Payload: { ...payload, item: "Text" }, Bundle: { items: "Payload[]" },
+	} };
+	const compatible = { types: { Report: payload, Batch: { items: "Report[]" } }, validate: { Report: rule } };
+	const sources = availableSources({ available: [
+		{ id: "child", call: ref },
+		{ id: "flat", transform: { items: { flatten: "$child.items" } } },
+		{ id: "combined", transform: { items: { concat: ["$flat.items", "$child.more"] } } },
+		{ id: "forward", transform: { items: "$combined.items" } },
+		{ id: "bad", transform: { items: { concat: ["$child.more", "$in.local"] } } },
+	] }, caller, { ...catalogue, definitions: [{ ref, source: JSON.stringify(child), revision: 1, published: true }] });
+	for (const step of ["$flat", "$combined", "$forward"]) {
+		const source = sources.get(step + ".items")!;
+		expect(fits(source, "Payload[]", caller)).toBe(false);
+		expect(fits(source, "Report[]", caller, compatible)).toBe(true);
+		expect(fits(source, "Report[]", caller, { ...compatible, validate: {} })).toBe(false);
+		expect(sources.get(step + ".items[].item")?.type).toBe("Artifact[]");
+		expect(fits(sources.get(step)!, "Bundle", caller)).toBe(false);
+		expect(fits(sources.get(step)!, "Batch", caller, compatible)).toBe(true);
+		expect(suggest({ items: "Payload[]" }, new Map([[source.ref, source]]), caller)).toEqual({});
+	}
+	expect(fits(sources.get("$bad.items")!, "Payload[]", caller)).toBe(false);
+	expect(fits(sources.get("$bad.items")!, "Report[]", caller, compatible)).toBe(false);
 });

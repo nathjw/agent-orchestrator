@@ -20,14 +20,15 @@ case "${1:-controlled}" in
     ;;
   journeys)
     export AO_WORKFLOW_TEST_INSPECTIONS="$scratch"
+    (cd backend && go test -count=1 ./internal/workflow -run '^TestEditorRepairs$')
     (cd backend && go test -count=1 ./internal/service/workflow \
       -run '^Test(WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
-    npm --prefix frontend test -- src/renderer/components/{WorkflowRun,TaskWorkflowFields}.test.tsx -t 'engine inspections'
+    npm --prefix frontend test -- src/renderer/components/{WorkflowRun,WorkflowRepair,TaskWorkflowFields}.test.tsx -t 'engine inspections'
     ;;
   renderer)
     npm --prefix frontend test -- \
       src/renderer/lib/{agent-templates,workflow-choices,workflow-session,workflow-ports,workflow-graph}.test.ts \
-      src/renderer/components/{AgentTemplateLibrary,TaskComposer,NewChatPage,TaskWorkflowFields,WorkflowEditor,WorkflowCanvas,WorkflowComposition,WorkflowFocus,WorkflowAgentInspector,WorkflowRun}.test.tsx \
+      src/renderer/components/{AgentTemplateLibrary,TaskComposer,NewChatPage,TaskWorkflowFields,WorkflowEditor,WorkflowRepair,WorkflowCanvas,WorkflowComposition,WorkflowFocus,WorkflowAgentInspector,WorkflowRun}.test.tsx \
       src/thin-client/renderer/{WorkflowLibrary.test.tsx,WorkflowDetail.test.tsx,BackNavigation.test.tsx,ShellBackNavigation.test.tsx,WorkItemSettingsFields.test.tsx,WorkQueue.test.tsx,WorkQueue.model-selection.test.tsx,work-item-workflows.test.ts}
     ;;
   desktop)

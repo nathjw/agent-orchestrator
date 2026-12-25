@@ -1,7 +1,9 @@
+import { fieldFor } from "./workflow-diagnostics";
+import { missingInput, dataType, mismatch, versionName, operation } from "./workflow-language";
 import { workflowChoices } from "./workflow-choices";
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, references, workflowGraph, type Graph, type Scope } from "./workflow-graph";
-import { availableSources, baseName, consumers, fits, matchingTypes, typeName, validName, type Source } from "./workflow-ports";
+import { agentFor, availableSources, baseName, consumers, fits, literalType, matchingTypes, typeName, validName, type Source } from "./workflow-ports";
 import { isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export function published(catalogue: Catalogue, ref: Value) {
@@ -75,13 +77,6 @@ function usedOutputs(graph: Graph, producer: Fields) {
 	return [...ports];
 }
 
-function literalType(value: Value) {
-	if (typeof value === "boolean") return "Bool";
-	if (typeof value === "number") return "Int";
-	if (typeof value === "string" && (!value.startsWith("$") || value.startsWith("$$"))) return "Text";
-	return undefined;
-}
-
 function inconclusive(type: Value) {
 	return type === "Unknown" || type === "Expression";
 }
@@ -94,20 +89,20 @@ function parallelResults(scope: Scope, step: Fields, doc: Fields, catalogue: Cat
 		if (value === step) return [];
 		if (value.call) {
 			const child = callDocument(published(catalogue, value.call));
-			return child ? [{ owner: child, fields: record(child.outputs) }] : [];
+			return child ? [{ owner: child, fields: record(child.outputs), members: undefined }] : [];
 		}
 		const result = availableSources({ available: [...available, value] }, doc, catalogue).get("$" + value.id);
 		if (!result || inconclusive(result.type)) return [];
 		// Calls always return a record, never a scalar, optional or list.
 		const fields = result.type === baseName(result.type) ? result.fields : undefined;
-		return [{ owner: doc, fields }];
+		return [{ owner: result.owner ?? doc, fields, members: result.members }];
 	});
 }
 
-function matchingOutputs(child: Fields, offered: Fields, owner: Fields, fields: Fields) {
+function matchingOutputs(child: Fields, offered: Fields, owner: Fields, fields: Fields, members?: Source["members"]) {
 	return Object.keys(offered).length === Object.keys(fields).length &&
 		Object.entries(fields).every(([key, type]) => Object.hasOwn(offered, key) &&
-			(inconclusive(type) || matchingTypes(child, offered[key], owner, type)));
+			(inconclusive(type) || matchingTypes(child, offered[key], owner, type, undefined, members?.get(key))));
 }
 
 export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, step: Fields, sources: Map<string, Source>, graph = step.call ? workflowGraph(doc) : undefined) {
@@ -122,19 +117,22 @@ export function callChoices(catalogue: Catalogue, doc: Fields, scope: Scope, ste
 	for (let node = scope.parent; node; node = node.scope.parent)
 		if (node.kind === "repeat") weight *= Number(node.value.repeat);
 	const assigned = otherLead(doc, catalogue, step);
-	const binding = suggestedBinding(sources, doc);
+	const required = reviewSources(doc, scope, catalogue, graph);
+	const binding = suggestedBinding(sources, doc, required);
 	return workflowChoices(catalogue.definitions, def => {
 		const blocked = callProblem(def, catalogue, doc, scope, step, assigned) || expansionIssue(catalogue, def.ref, parent, weight);
 		if (blocked) return { blocked };
 		const child = callDocument(def)!;
 		const offered = record(child.outputs);
-		if (siblings.some(({ owner, fields }) => !fields || !matchingOutputs(child, offered, owner, fields)))
+		if (siblings.some(({ owner, fields, members }) => !fields || !matchingOutputs(child, offered, owner, fields, members)))
 			return { manual: "Match the complete result of the other parallel branches before joining." };
 		const inputs = record(child.inputs);
 		const missing = Object.entries(inputs).filter(([key, type]) => {
 			const name = typeName(type);
 			const arg = args[key];
 			const bound = typeof arg === "string" && sources.get(arg);
+			if (required && Object.hasOwn(required, key) && Object.hasOwn(args, key) &&
+				(!bound || !producerMatches(bound, required[key]))) return true;
 			if (bound) return !inconclusive(bound.type) && !fits(bound, name, doc, child);
 			if (Object.hasOwn(args, key)) {
 				const literal = literalType(arg);
@@ -198,11 +196,48 @@ export function actionOptions(catalogue: Catalogue, scope: Scope) {
 		(!c.event || (scope.event === c.event && !repeated(scope))));
 }
 
-// Ranking and pinning must agree on the exact wire that will be written.
-// Prefer the matching input, otherwise require a single compatible source.
-function suggestedBinding(sources: Map<string, Source>, doc: Fields) {
+export function reviewSources(doc: Fields, scope: Scope, catalogue: Catalogue, graph?: Graph): Record<string, string> | undefined {
+	if (scope.event !== "ao.reviewTarget") return;
+	// The lead and the handler have separate lexical scopes, even for identical step IDs.
+	const workflow = graph ?? workflowGraph(doc);
+	const leads = workflow && [...workflow.nodes.values()].filter(n => n.value.agent === "task.lead" && !n.scope.event);
+	const lead = leads?.[0];
+	const sources = lead && availableSources(lead, doc, catalogue);
+	const ports = record(lead?.value.with);
+	const input = (key: string, fallback: string) => {
+		if (!leads || leads.length > 1) return "unverified";
+		if (!Object.hasOwn(ports, key)) return "$in." + fallback;
+		const value = ports[key];
+		return (typeof value === "string" && sources?.get(value)?.inputRef) || "unverified";
+	};
+	return { pr: "ao.reserveReview", spec: input("plan", "plan"), prompt: input("brief", "prompt"), files: input("files", "files") };
+}
+
+export function actionSources(action?: Catalogue["contracts"][number], event?: Catalogue["contracts"][number]) {
+	const required = { ...action?.producers };
+	for (const [key, type] of Object.entries(action?.inputs ?? {})) {
+		if (event && type === event.result) required[key] = "event";
+	}
+	return required;
+}
+
+export function producerMatches(item: Source, required: string) {
+	if (required.startsWith("$")) return item.ref === required || item.inputRef === required;
+	if (required === "call") return !!item.producer?.call && item.ref === "$" + item.producer.id + ".report";
+	if (required === "event") return item.ref === "$event";
+	return item.producer?.action === required && item.ref === "$" + item.producer.id;
+}
+
+function suggestedBinding(sources: Map<string, Source>, doc: Fields, required?: Record<string, string>) {
 	const unique = new Map<string, string | undefined>();
 	return (key: string, type: string, target: Fields) => {
+		if (required && Object.hasOwn(required, key)) {
+			// Prefer the original input when several references forward that same value.
+			const direct = sources.get(required[key]);
+			if (direct && fits(direct, type, doc, target)) return direct.ref;
+			const matches = [...sources.values()].filter(s => producerMatches(s, required[key]) && fits(s, type, doc, target));
+			return matches.length === 1 ? matches[0].ref : undefined;
+		}
 		const named = sources.get("$in." + key);
 		if (named && fits(named, type, doc, target)) return named.ref;
 		if (type.endsWith("?")) return undefined;
@@ -223,9 +258,9 @@ function suggestedBinding(sources: Map<string, Source>, doc: Fields) {
 	};
 }
 
-export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Fields, target = doc) {
+export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Fields, target = doc, required?: Record<string, string>) {
 	const result: Fields = {};
-	const binding = suggestedBinding(sources, doc);
+	const binding = suggestedBinding(sources, doc, required);
 	for (const [key, type] of Object.entries(inputs)) {
 		const ref = binding(key, typeName(type), target);
 		if (ref) result[key] = ref;
@@ -236,57 +271,55 @@ export function suggest(inputs: Fields, sources: Map<string, Source>, doc: Field
 export function pinCall(step: Fields, def: Definition, scope: Scope, catalogue: Catalogue, doc: Fields, sources: Map<string, Source>) {
 	const target = callDocument(def)!;
 	const inputs = record(target.inputs);
-	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc, target), ...record(step.with) } };
+	const next: Fields = { ...step, call: def.ref, with: { ...suggest(inputs, sources, doc, target, reviewSources(doc, scope, catalogue)), ...record(step.with) } };
 	const reviewers = catalogue.calls?.[def.ref]?.reviewers;
 	if (scope.event === "ao.reviewTarget" && reviewers) next.roster = reviewers;
 	else delete next.roster;
 	return next;
 }
 
-export function messageNode(graph: Graph, message: string, catalogue: Catalogue) {
-	if (!message) return;
-	const nodes = [...graph.nodes.values()];
-	const calls = nodes.filter(n => n.kind === "call");
-	const dependencies = (ref: string) => catalogue.calls?.[ref]?.dependencies ?? [];
-	// Compiler paths are local to the named revision. A nested error can
-	// otherwise point to an unrelated step at the same index in the caller.
-	const ref = message.match(/([\w.-]+@\d+):/)?.[1];
-	if (ref) {
-		const call = calls.find(n => n.value.call === ref) ?? calls.find(n => dependencies(String(n.value.call)).includes(ref));
-		if (call) return call;
-	}
-	const path = message.match(/\$[.\w-]+/)?.[0];
-	if (path) return nodes.reverse().find(n => path === n.path || path.startsWith(n.path + "."));
-	const role = message.match(/^([\w-]+):/)?.[1];
-	if (!role) return;
-	const local = nodes.find(n => n.kind === "agent" && n.value.agent === role);
-	return local ?? calls.find(n => {
-		const target = String(n.value.call);
-		return [...new Set([target, ...dependencies(target)])].some(id => {
-			const doc = callDocument(published(catalogue, id));
-			const child = doc && workflowGraph(doc);
-			return child && [...child.nodes.values()].some(step => step.value.agent === role);
-		});
-	});
-}
-
-export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, message: string) {
+export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields) {
 	for (const n of graph.nodes.values()) {
 		const v = n.value;
+		const problemAt = (message: string, field?: string) => {
+			n.problems.push(message);
+			n.repairs.push({ message, field });
+		};
 		let inputs: Fields | undefined;
 		let inputOwner = doc;
+		if (n.kind === "unknown" || !n.scope.editable || n.children.some(c => !c.editable)) {
+			n.repairs.push({ message: "Check this unsupported step in YAML.", yaml: true });
+		}
+		if (n.kind === "agent" && v.agent === "task.lead") {
+			n.detail = "Use the task lead";
+			inputs = catalogue.contracts.find(c => c.kind === "agent" && c.name === "task.lead")?.inputs;
+		}
+		if (n.kind === "agent" && v.agent !== "task.lead") {
+			const name = String(v.agent);
+			const role = agentFor(name, doc, catalogue, v.returns);
+			const link = record(record(doc.agents)[name]).template;
+			if (!role.settings) problemAt(link ? n.title + " needs an available template version." : "Choose an agent for " + n.title + ".", "Agent");
+			else {
+				if (link) inputOwner = role.settings;
+				inputs = link ? record(role.settings.inputs) : role.inputs;
+				n.detail = link ? versionName(String(link), catalogue, true) : name + " · Independent agent";
+				if (role.result && role.result !== v.returns) problemAt(n.title + " should return " + dataType(role.result) + ".", "Match agent result");
+				if (role.missing.length) problemAt("Check the fields and validation rules for " + role.missing.join(", ") + ".", "Agent");
+			}
+		}
 		if (n.kind === "call") {
 			const def = published(catalogue, v.call);
 			const problem = def ? callProblem(def, catalogue, doc, n.scope, v) :
 				(v.call === doc.id ? "Recursive call. Choose a different revision." : "Missing " + v.call + ". Publish it here or replace the call.");
-			if (problem) n.problems.push(problem);
+			if (problem) problemAt(problem, "Workflow version");
+			if (def) n.detail = versionName(def.ref, catalogue);
 			const child = callDocument(def);
 			if (!child) continue;
 			inputs = record(child.inputs);
 			inputOwner = child;
 			const meta = catalogue.calls?.[String(v.call)];
 			if (Array.isArray(v.forward)) for (const key of v.forward.map(String)) {
-				if (signalProblem(doc, child, key, meta?.signals)) n.problems.push("Check forwarded signal " + key);
+				if (signalProblem(doc, child, key, meta?.signals)) n.problems.push("Check the update passed on for " + key);
 			}
 			const roster = catalogue.calls?.[String(v.call)]?.reviewers;
 			if (v.roster && (n.scope.event !== "ao.reviewTarget" || JSON.stringify(v.roster) !== JSON.stringify(roster)))
@@ -297,7 +330,7 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 			if (Array.isArray(eq)) {
 				const decision = n.available.find(step => step.human && "$" + step.id + ".choice" === eq[0]);
 				if (Array.isArray(decision?.choices) && typeof eq[1] === "string" && !eq[1].startsWith("$") && !decision.choices.includes(eq[1]))
-					n.problems.push("Choose an existing decision outcome.");
+					problemAt("Choose an existing decision outcome.", "Decision choice");
 			}
 			if (!n.children[0].nodes.length) n.problems.push("Add a step under Then.");
 		}
@@ -307,10 +340,11 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 			const guarded = catalogue.contracts.find(c => c.kind === "event" && c.barrier && c.result === type);
 			if (!type) n.problems.push("Declare this signal in Workflow settings.");
 			else if (guarded && (guarded.name !== n.scope.event || v.value !== "$event"))
-				n.problems.push("Use the current event inside " + guarded.name + ".");
+				n.problems.push("Use the verified event · " + operation(guarded.name) + ".");
 		}
 		if (n.kind === "action") {
 			const action = actionOptions(catalogue, n.scope).find(c => c.name === v.action);
+			inputs = action?.inputs;
 			if (!action) n.problems.push("Choose an action for this trigger.");
 			else if (action.event) {
 				if ([...graph.nodes.values()].some(other => other !== n && other.value.action === v.action))
@@ -318,13 +352,14 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 				const trigger = catalogue.contracts.find(c => c.kind === "event" && c.name === action.event);
 				for (const [key, type] of Object.entries(action.inputs ?? {})) {
 					if (trigger?.result === type && record(v.with)[key] !== "$event")
-						n.problems.push("Connect " + key + " to the current event.");
+						problemAt("Connect " + key + " to the current event.", "Bind " + key);
 				}
 			}
 		}
 		if (n.kind === "human") {
 			const names = Array.isArray(v.choices) ? v.choices : [];
-			if (!names.length || names.some(k => !validName(String(k))) || new Set(names).size !== names.length) n.problems.push("Give each choice a distinct name.");
+			if (!names.length || names.some(k => !validName(String(k))) || new Set(names).size !== names.length) problemAt("Give each choice a distinct name.", "Choice " +
+				(1 + Math.max(0, names.findIndex((k, i) => !validName(String(k)) || names.indexOf(k) !== i))));
 			if (Array.isArray(v.requireNotes) && v.requireNotes.some(k => !names.includes(k))) n.problems.push("Required notes refer to a missing choice.");
 		}
 		if (n.kind === "repeat" && !(Number.isInteger(v.repeat) && Number(v.repeat) >= 1 && Number(v.repeat) <= 10)) n.problems.push("Use a limit from 1 to 10.");
@@ -337,12 +372,18 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields, mess
 			const sources = availableSources(n, doc, catalogue);
 			for (const [name, type] of Object.entries(inputs)) {
 				const source = sources.get(String(values[name]));
-				if (!Object.hasOwn(values, name) && !String(type).endsWith("?")) n.problems.push("Missing " + name + " · " + type);
+				if (!Object.hasOwn(values, name) && !String(type).endsWith("?")) {
+					const message = missingInput(n, name, typeName(type));
+					if (!n.problems.includes(message)) problemAt(message, "Bind " + name);
+					else n.repairs.push({ message, field: "Bind " + name });
+				}
 				if (source && !inconclusive(source.type) && !fits(source, typeName(type), doc, inputOwner))
-					n.problems.push("Check " + name + " · " + source.type + " → " + type);
+					problemAt(mismatch(source.type, typeName(type), source.ref === "$in.prompt" ? "The task description" : source.title), "Bind " + name);
 			}
 		}
+		for (const message of n.problems) {
+			if (!n.repairs.some(r => r.message === message)) n.repairs.push({ message, field: ["parallel", "unknown", "end", "transform"].includes(n.kind) ? undefined : fieldFor(n.kind) });
+		}
 	}
-	if (message) messageNode(graph, message, catalogue)?.problems.push(message);
 	return graph;
 }

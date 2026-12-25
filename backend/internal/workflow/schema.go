@@ -114,13 +114,13 @@ func (s *schemas) resolve(p string, v any, depth int) *schema {
 	}
 	if t, ok := s.known[name]; ok {
 		if t == nil {
-			s.fail(p, "recursive type "+name)
+			s.reject(p, "recursive type "+name, "recursive_type", "", name)
 		}
 		return t
 	}
 	def, ok := s.defs[name]
 	if !ok {
-		s.fail(p, "unknown type "+name)
+		s.reject(p, "unknown type "+name, "unknown_type", "", name)
 	}
 	s.known[name] = nil
 	t := record(s.fields("$.types."+name, def, depth))
@@ -130,7 +130,7 @@ func (s *schemas) resolve(p string, v any, depth int) *schema {
 		path := "$.validate." + name
 		t.check = s.expr(path, rule, scope{"value": t})
 		if !boolType.accepts(t.check.typ) {
-			s.fail(path, "expected Boolean validation")
+			s.reject(path, "expected Boolean validation", "validator", "Bool", t.check.typ.displayType())
 		}
 	}
 	remaining := 4096

@@ -59,14 +59,14 @@ it("adds, reorders and undoes a branch, focuses a decision, and saves exactly th
 it("navigates handler steps independently and never edits a published definition", async () => {
 	const user = open("implementation", true);
 	await user.click(button(/Event handlers/));
-	await user.click(await item("Review Batch"));
-	expect(button("Request Native Review")).toBeVisible();
-	expect(screen.queryByText("Wait for Task Completed")).toBeNull();
+	await user.click(await item("A review is due"));
+	expect(button("Ask your usual reviewers")).toBeVisible();
+	expect(screen.queryByText("Wait for Task completion")).toBeNull();
 	expect(screen.queryByRole("button", { name: /Insert/ })).toBeNull();
-	await user.click(button("Request Native Review"));
+	await user.click(button("Ask your usual reviewers"));
 	expect(screen.getByLabelText("action")).toBeDisabled();
 	await user.click(button("Main flow"));
-	expect(button("Wait for Task Completed")).toBeVisible();
+	expect(button("Wait for Task completion")).toBeVisible();
 	expect(host.POST).not.toHaveBeenCalled();
 });
 
@@ -75,7 +75,7 @@ it("opens a repeat and edits its condition without exposing sibling outcomes as 
 	await user.click(button(/Steps.*4 steps/));
 	await user.click(button(/Then.*rejected/));
 	await user.click(button("Insert before End · rejected"));
-	await user.click(await item("Transform"));
+	await user.click(await item("Prepare values"));
 	expect(button("Data")).toHaveAttribute("aria-pressed", "true");
 	await user.click(button("Undo"));
 	expect(button("End · rejected")).toBeVisible();
@@ -142,7 +142,7 @@ it("keeps the second identical anonymous action selected and groups typing into 
 	await user.keyboard("ao.present");
 	expect(action).toHaveFocus();
 	expect(action).toHaveValue("ao.present");
-	expect(button("Present")).toHaveAttribute("data-node", "$.steps.3");
+	expect(button("Present the file")).toHaveAttribute("data-node", "$.steps.3");
 	await user.click(button("Undo"));
 	expect(screen.getByLabelText("action")).toHaveValue("");
 	expect(screen.getAllByRole("button", { name: "Choose action" })[1]).toHaveAttribute("aria-pressed", "true");

@@ -218,7 +218,7 @@ it("copies Implementation and replaces only its review handler with the selected
 	await duplicateWorkflow(user);
 	await user.click(screen.getByText("While running"));
 	await pickWorkflow(user, screen.getByLabelText("Review workflow"), panel.id);
-	await user.click(screen.getByRole("button", { name: "Replace native review with panel" }));
+	await user.click(screen.getByRole("button", { name: "Use this panel" }));
 	await user.click(screen.getByRole("button", { name: "YAML" }));
 	const source = (screen.getByLabelText("Workflow YAML") as HTMLTextAreaElement).value;
 	expect(load(source)).toEqual({
@@ -234,7 +234,7 @@ it("copies Implementation and replaces only its review handler with the selected
 	await user.click(screen.getByRole("button", { name: "Validate and preview" }));
 	expect(host.POST.mock.calls[0][1].body.operation).toBe("validate");
 	expect(host.POST.mock.calls[0][1].body).not.toHaveProperty("review");
-	expect(await screen.findByText(/Required reviewers in order/)).toHaveTextContent(roster.join(" → "));
+	expect(await screen.findByText(/Reviewers in order/)).toHaveTextContent(roster.join(" → "));
 });
 
 it("binds a differently named record to an ordinary reviewer input by shape", () => {
@@ -283,7 +283,7 @@ it("saves the chosen model and its effort for an independent agent", async () =>
 		</QueryClientProvider>,
 	);
 	await user.click(screen.getByText("Workflow agents"));
-	await user.click(screen.getByText("writer · Artifact"));
+	await user.click(screen.getByText("writer · Independent agent · File"));
 	await user.click(screen.getByRole("button", { name: "Model" }));
 	await user.click(await screen.findByText("Replacement"));
 	await user.click(action("Undo"));
@@ -320,7 +320,7 @@ it("shows a missing pinned template without selecting another version", () => {
 		</QueryClientProvider>,
 	);
 	fireEvent.click(screen.getByText("Workflow agents"));
-	fireEvent.click(screen.getByText("writer · team.writer@1"));
+	fireEvent.click(screen.getByText("writer · Writer · v1"));
 	expect(screen.getByText(/Template unavailable/)).toHaveTextContent("team.writer@1");
 	expect(host.POST).not.toHaveBeenCalled();
 });
@@ -533,4 +533,26 @@ it("does not write when the host disconnects while resolving a direct save", asy
 	expect(raw()).toHaveValue(source);
 	expect(host.POST).toHaveBeenCalledTimes(1);
 	expect(host.POST.mock.calls[0][1].body.operation).toBe("parse");
+});
+
+it.each(["disconnect", "diagnostic"])("reports a failed save after more typing without applying an old field error · %s", async cause => {
+	const user = await openDraft();
+	const save = Promise.withResolvers<unknown>();
+	host.POST.mockReturnValueOnce(save.promise);
+	await user.click(action("YAML"));
+	await user.click(action("Save draft"));
+	await waitFor(() => expect(host.POST).toHaveBeenCalledOnce());
+	const current = "id: team.a@1\nsteps: []\n# keep writing";
+	typeSource(current);
+	await act(async () => {
+		if (cause === "disconnect") save.reject(new Error("Host disconnected"));
+		else save.resolve({ error: { code: "WORKFLOW_DIAGNOSTIC", message: "Obsolete field problem", details: {
+			document: "team.a@1", path: "$.inputs.prompt", line: 2, reason: "unknown_type",
+		} } });
+	});
+	expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save the draft");
+	expect(screen.queryByText("Obsolete field problem")).toBeNull();
+	expect(screen.queryByText("Go to line 2")).toBeNull();
+	expect(raw()).toHaveValue(current);
+	expect(action("Save draft")).toBeEnabled();
 });

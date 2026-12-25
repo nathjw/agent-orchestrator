@@ -3,19 +3,21 @@ import type { Viewports } from "./useWorkflowViewport";
 import { Button } from "./ui/button";
 import { Code2, RotateCcw } from "./app-icons";
 
-export function WorkflowSource({ views, source, name, readOnly, failure, reset, update }: {
+export function WorkflowSource({ views, source, name, readOnly, failure, detail, problem, reset, update }: {
 	views: Viewports;
 	source: string;
 	name: string;
 	readOnly: boolean;
 	failure: string;
+	detail: string;
+	problem: number;
 	reset?: () => void;
 	update: (text: string) => void;
 }) {
 	const gutter = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const lines = source.split("\n");
-	const problem = Number(failure.match(/(?:line |:)(\d+)(?:\s|:)/i)?.[1]);
+
 	function sync() {
 		if (gutter.current && field.current) gutter.current.scrollTop = field.current.scrollTop;
 	}
@@ -48,7 +50,7 @@ export function WorkflowSource({ views, source, name, readOnly, failure, reset, 
 			</div>
 			{failure && (
 				<div className="flex max-h-28 shrink-0 items-start gap-2 overflow-auto border-b border-border p-2 text-error">
-					<p role="alert">{failure}</p>
+					<div><p role="alert">{failure}</p>{detail && <details><summary>Technical details</summary>{detail}</details>}</div>
 					{problem > 0 && problem <= lines.length &&
 						<Button size="sm" variant="outline" onClick={locate}>Go to line {problem}</Button>}
 				</div>

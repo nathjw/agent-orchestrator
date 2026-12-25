@@ -34,8 +34,8 @@ it("keeps the ordered join and distinguishes bindings from sequence edges", () =
 	expect(graph.edges).toContainEqual({ from: fork.path + ".join", to: combine.path, meaning: "next" });
 	expect(moveNode(doc, branches[0], combine)).toBeUndefined();
 	expect(moveNode(doc, combine, end)).toBeUndefined();
-	expect(graphFor(moveNode(doc, combine, fork)!.doc).main.nodes[0].problems[0]).toContain("$reviews");
-	expect(graphFor(removeNode(doc, combine)!.doc).main.nodes[1].problems).toEqual(["Unavailable binding $combined"]);
+	expect(graphFor(moveNode(doc, combine, fork)!.doc).main.nodes[0].problems[0]).toContain("Reviews");
+	expect(graphFor(removeNode(doc, combine)!.doc).main.nodes[1].problems).toEqual(["Combined is unavailable. Choose an earlier value."]);
 	expect(insertKinds(graph.main, 2)).not.toContain("End");
 	expect(insertKinds(graph.main, 3)).toEqual([]);
 });
@@ -107,10 +107,10 @@ it("surfaces missing inputs without confusing literal strings, prompts and scope
 		{ id: "nested", parallel: [{ id: "left", transform: { title: "$read" } }, { id: "right", transform: { title: "$left" } }], join: "all" },
 	] };
 	const graph = graphFor(doc);
-	expect(graph.main.nodes[0].problems).toEqual(["Unavailable binding $in.prompt"]);
+	expect(graph.main.nodes[0].problems).toEqual(["Task description is unavailable. Choose an earlier value."]);
 	const [left, right] = graph.main.nodes[1].children[0].nodes;
 	expect(left.problems).toEqual([]);
-	expect(right.problems).toEqual(["Unavailable binding $left"]);
+	expect(right.problems).toEqual(["Left is unavailable. Choose an earlier value."]);
 });
 
 it("adds a compatible local reviewer with declared inputs and never rewrites the existing roster", () => {
@@ -142,7 +142,7 @@ it("opens nested parallel groups and checks missing contract inputs", () => {
 	const inner = graph.main.nodes[0].children[0].nodes[0].children[0];
 	expect(visibleScope(graph, inner.path)).toBe(inner);
 	expect(visibleScope(graph, inner.nodes[0].path)).toBe(inner);
-	expect(inner.nodes[0].problems).toEqual(["Missing file · Artifact"]);
+	expect(inner.nodes[0].problems).toEqual(["R needs a file."]);
 	expect(removeNode(doc, inner.nodes[0])).toBeUndefined();
 });
 

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
+import { dataType } from "../lib/workflow-language";
 import { label, record } from "../lib/workflow-graph";
-import { baseName, safeTypes, typeName, validName } from "../lib/workflow-ports";
+import { baseName, safeTypes, validName } from "../lib/workflow-ports";
 import { isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { button, input } from "./WorkflowField";
 
@@ -34,7 +35,7 @@ export function TypeChoice({ value, name, doc, result, change, workflowTypes }: 
 		<select className={input + " flex-1"} aria-label={name + " type"} value={base}
 			onChange={e => change(e.target.value === "#enum" ? { enum: ["option"] } : e.target.value + (result ? required : suffix))}>
 			{!types.includes(base) && !enumeration && <option disabled value={base}>{base || "Choose type"}</option>}
-			{types.map(t => <option key={t}>{t}</option>)}
+			{types.map(t => <option key={t} value={t}>{dataType(t)}</option>)}
 			{!result && <option value="#enum">Enum</option>}
 		</select>
 		{enumeration ? <div className="grid w-full gap-1">
@@ -60,7 +61,7 @@ export function ContractFields({ doc, fields, change, name, workflowTypes }: {
 	return <div className="space-y-3 py-2">
 		{Object.entries(fields).map(([key, value]) => <div key={key}>
 			<div className="flex items-center justify-between gap-2">
-				<span>{key} · {typeName(value)}</span>
+				<span>{key} · {dataType(value)}</span>
 				<button type="button" className="px-2" aria-label={"Remove " + name + " " + key}
 					onClick={() => { const next = { ...fields }; delete next[key]; change(next); }}>×</button>
 			</div>
@@ -94,12 +95,12 @@ export function ResultShape({ doc, type, depth = 0 }: { doc: Fields; type: strin
 	const key = baseName(type);
 	const fields = record(doc.types)[key];
 	const rule = record(doc.validate)[key];
-	if (depth > 8 || !isRecord(fields)) return type === "Artifact" ? <p>Return file content. AO pins the artifact.</p> : null;
+	if (depth > 8 || !isRecord(fields)) return type === "Artifact" ? <p>Return the file content. AO keeps the exact file.</p> : null;
 	return <div className="space-y-1 border-l border-border pl-2">
 		{Object.entries(fields).map(([name, t]) => {
 			const title = label(name);
 			const row = <span className="inline-flex max-w-full flex-wrap gap-x-2"><span>{title}</span>
-				<span className="text-muted-foreground">{typeName(t)}</span></span>;
+				<span className="text-muted-foreground">{dataType(t)}</span></span>;
 			return typeof t === "string" && isRecord(record(doc.types)[baseName(t)])
 				? <details key={name} open={expanded === name}>
 					<summary onClick={e => { e.preventDefault(); setExpanded(expanded === name ? undefined : name); }}>{row}</summary>

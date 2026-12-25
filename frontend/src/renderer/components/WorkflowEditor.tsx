@@ -1,7 +1,9 @@
 import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBackNavigation } from "../lib/back-navigation";
 import { useWorkflowEditor, type EditorProps } from "../hooks/useWorkflowEditor";
-import { messageNode, wireIssues } from "../lib/workflow-composition";
+import { definitionProblem, explain, lineOf, technical, type Repair } from "../lib/workflow-diagnostics";
+import { previousLink } from "../lib/workflow-repair";
+import { wireIssues } from "../lib/workflow-composition";
 import { visualNodeLimit, workflowGraph } from "../lib/workflow-graph";
 import { projection } from "../lib/workflow-session";
 import { Input } from "./ui/input";
@@ -22,16 +24,33 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const doc = useMemo(() => projection(draft.document), [draft.document]);
 	const graph = useMemo(() => {
 		const g = doc && workflowGraph(doc, props.catalogue.contracts, props.catalogue.templates);
-		return g && doc ? wireIssues(g, props.catalogue, doc, failure) : undefined;
-	}, [doc, props.catalogue, failure]);
-	const failedStep = graph && messageNode(graph, failure, props.catalogue);
-	const [jump, setJump] = useState<{ path: string } | undefined>(() =>
+		return g && doc ? wireIssues(g, props.catalogue, doc) : undefined;
+	}, [doc, props.catalogue]);
+	const hostIssue = editor.issue && graph && doc && explain(editor.issue, doc, graph, props.catalogue);
+	const repairs: Repair[] = graph ? [...graph.nodes.values()].flatMap(node =>
+		node.repairs.map(r => ({ ...r, path: node.path }))) : [];
+	if (hostIssue) {
+		const index = repairs.findIndex(r => r.path === hostIssue.path && r.field === hostIssue.field && r.section === hostIssue.section);
+		if (index >= 0) repairs.splice(index, 1);
+		repairs.unshift(hostIssue);
+	}
+	const [cursor, setCursor] = useState(0);
+	useLayoutEffect(() => setCursor(0), [graph, failure]);
+	const problem = repairs[cursor] ?? repairs[0];
+	const subject = problem?.path && graph?.nodes.get(problem.path)?.title;
+	const summary = problem && subject && !problem.message.includes(subject) ? subject + " · " + problem.message : problem?.message;
+	const selected = graph?.nodes.get(session.selection);
+	const prior = useMemo(() => doc && graph && selected && !readOnly ?
+		previousLink(selected, doc, graph, session.past.at(-1)?.definition, props.catalogue) ??
+		previousLink(selected, doc, graph, editor.original, props.catalogue) : undefined,
+		[doc, graph, selected, readOnly, session.past, props.catalogue, editor.original]);
+	const [jump, setJump] = useState<{ path: string; field?: string; agent?: string; section?: string; source?: string } | undefined>(() =>
 		!session.saved && session.selection !== "$" ? { path: session.selection } : undefined);
-	function locate(path: string) {
+	function locate(path: string, field?: string, agent?: string, section?: string) {
 		setHidden(preview);
 		editor.mode(false);
 		editor.select(path);
-		setJump({ path });
+		setJump({ path, field, agent, section, source: draft.source });
 	}
 	const oversized = !!doc && !graph;
 	const views = useMemo(newViewports, [session.localId]);
@@ -231,24 +250,38 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 							<Button size="sm" disabled={!!writing} onClick={() => editor.submit("parse")}>Check YAML ID</Button>}
 					</div>
 				)}
-				{failure && !(conflict && /revision changed|already published|workflow changed/i.test(failure)) && !view && (failedStep ? <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
-					<button className="underline" onClick={() => locate(failedStep.path)}>Check {failedStep.title}</button>
-					<span role="alert" className="text-error">{failure.split(": ").at(-1)}</span>
-					<details className="text-xs text-muted-foreground"><summary>Details</summary>{failure}</details>
-				</div> : <p role="alert" className="px-3 pb-2 text-error">{failure}</p>)}
+				{!view && (!conflict || hostIssue) && (failure || problem) && <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-muted/50 px-3 py-2 text-[13px]">
+					<div className="min-w-40 flex-1">
+						<p role="status">{failure && !hostIssue ? failure : summary}</p>
+						{editor.detail && !cursor && <details className="text-xs text-muted-foreground"><summary>Technical details</summary>
+							{editor.detail}
+							{editor.issue && <pre className="whitespace-pre-wrap">{technical(JSON.stringify(editor.issue, null, 2))}</pre>}
+						</details>}
+					</div>
+					{(!failure || hostIssue) && repairs.length > 1 && <button className="underline" onClick={() => setCursor((cursor + 1) % repairs.length)}>
+						{cursor + 1} of {repairs.length} · Next
+					</button>}
+					{problem && (!failure || hostIssue) && (problem.yaml ?
+						<Button size="sm" variant="outline" onClick={() => editor.mode(true)}>Show YAML</Button> :
+						problem.path && <Button size="sm" variant="outline" onClick={() => locate(problem.path!, problem.field, problem.agent, problem.section)}>
+							{readOnly || !problem.field ? "Show step" : "Fix here"}
+						</Button>)}
+				</div>}
 				{!readOnly && draft.ref.startsWith("ao.") && <p className="px-3 pb-2 text-error">Choose a project revision outside the reserved ao. namespace.</p>}
 			</header>
 			<div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
 				{view ? (
-					<WorkflowSource views={views} source={draft.source} name={draft.ref} readOnly={readOnly || publishing} failure={failure}
+					<WorkflowSource views={views} source={draft.source} name={draft.ref} readOnly={readOnly || publishing} failure={hostIssue?.message || (editor.issue ? definitionProblem(editor.issue) : failure)} detail={editor.detail} problem={lineOf(editor.issue, draft.ref)}
 						update={(source) => editor.update({ ...draft, source, document: undefined })}
 						reset={!readOnly && !writing && lastParsed && lastParsed.source !== draft.source ?
 							() => editor.update(lastParsed) : undefined} />
 				) : (
 					<WorkflowCanvas focusMode={focus} key={session.localId} hostId={props.hostId} catalogue={props.catalogue} doc={doc}
-						draft={draft} readOnly={readOnly || publishing} preview={preview} message={failure}
+						draft={draft} readOnly={readOnly || publishing}
+						previousLink={prior && { ...prior, pending: !!reading || !!writing || !!conflict,
+							restore: () => void editor.restoreLink(prior.proposed, session.selection) }}
 						edit={editor.edit} update={editor.update} select={editor.select} selection={session.selection}
-						views={views} graph={graph} jump={jump} />
+						views={views} graph={graph} jump={jump?.source && jump.source !== draft.source ? undefined : jump} />
 				)}
 				{preview && previewOpen && (
 					<aside aria-label="Validation preview" className="max-h-[48%] shrink-0 overflow-auto border-t border-border bg-surface p-3 @3xl:max-h-none @3xl:w-88 @3xl:border-t-0 @3xl:border-l">

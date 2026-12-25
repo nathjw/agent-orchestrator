@@ -11235,6 +11235,11 @@ export interface components {
             watches?: components["schemas"]["WorkflowRunWatch"][];
             workflowRef?: string;
         };
+        WorkflowIssueOwner: {
+            agent: string;
+            index: number;
+            workflow: string;
+        };
         WorkflowLibraryRequest: {
             /** @enum {string} */
             action: "assess" | "details" | "archive" | "restore" | "deleteDraft" | "deletePermanently";
@@ -11265,6 +11270,9 @@ export interface components {
             };
             kind: string;
             name: string;
+            producers?: {
+                [key: string]: string;
+            };
             result: string;
         };
         WorkflowPanelAgent: {
@@ -11301,6 +11309,7 @@ export interface components {
             definition: components["schemas"]["WorkflowDefinition"];
             delivery?: string[];
             digest?: string;
+            issueOwners?: components["schemas"]["WorkflowIssueOwner"][];
             issues?: string[];
             maxTurns: number;
             panel?: components["schemas"]["WorkflowPanelPreview"];

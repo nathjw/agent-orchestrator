@@ -32055,6 +32055,19 @@ components:
       - revision
       - steps
       type: object
+    WorkflowIssueOwner:
+      properties:
+        agent:
+          type: string
+        index:
+          type: integer
+        workflow:
+          type: string
+      required:
+      - index
+      - workflow
+      - agent
+      type: object
     WorkflowLibraryRequest:
       properties:
         action:
@@ -32125,6 +32138,10 @@ components:
           type: string
         name:
           type: string
+        producers:
+          additionalProperties:
+            type: string
+          type: object
         result:
           type: string
       required:
@@ -32227,6 +32244,10 @@ components:
           type: array
         digest:
           type: string
+        issueOwners:
+          items:
+            $ref: '#/components/schemas/WorkflowIssueOwner'
+          type: array
         issues:
           items:
             type: string

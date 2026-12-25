@@ -1,13 +1,14 @@
 import { skipToken, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
+import { diagnostic, technical, type Diagnostic } from "../lib/workflow-diagnostics";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import {
 	draftKey, familyOf, newWorkflow, nextVersion, projectRef, rememberDraft, versionOf, type Catalogue, type Definition, type WorkflowDocument,
 } from "../lib/workflow-definitions";
 import {
-	acknowledge, dirty, editFields, openSession, parsed, projection, transact, travel, type EditTarget, type Fields, type Session,
+	acknowledge, dirty, identityOf, editFields, openSession, parsed, projection, transact, travel, type EditTarget, type Fields, type Session,
 } from "../lib/workflow-session";
 
 type Operation = "validate" | "draft" | "publish" | "parse";
@@ -30,6 +31,13 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 	const mounted = useRef(false);
 	const typing = useRef<EventTarget | null>(null);
 	const [failure, setFailure] = useState("");
+	const [detail, setDetail] = useState("");
+	const [issue, setIssue] = useState<Diagnostic>();
+	function report(error: unknown) {
+		setFailure("Couldn’t complete the request. Check the details and try again.");
+		setDetail(technical((error as Error).message || "Could not reach the host."));
+		setIssue(diagnostic(error));
+	}
 	const [validated, setValidated] = useState<{ result: Preview; catalogue: Catalogue }>();
 	const [reading, setReading] = useState<Operation>();
 	const readOnly = session.definition.published || !!session.example;
@@ -81,8 +89,14 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 		setValidated(undefined);
 		setReading(undefined);
 		setFailure("");
+		setDetail("");
+		setIssue(undefined);
 		if (endTyping) typing.current = null;
 	}
+
+	useLayoutEffect(() => {
+		invalidate();
+	}, [hostId, projectId, connection, catalogue]);
 
 	function change(next: Session) {
 		if (readOnly) return;
@@ -188,7 +202,15 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 				await refresh();
 			} catch (error) {
 				const message = (error as Error).message;
-				if (mounted.current) setFailure(message);
+				if (mounted.current && latest.current.localId === snapshot.localId) {
+					if (latest.current.definition === snapshot.definition) report(error);
+					else if (operation === "draft") {
+						// The write still failed, but its field locations describe an older document.
+						setFailure("Couldn’t save the draft. Your latest edits are still here. Try saving again.");
+						setDetail(diagnostic(error) ? "" : technical(message));
+						setIssue(undefined);
+					}
+				}
 				if (/revision changed|already published|workflow changed/i.test(message)) {
 					const ref = /workflow changed/i.test(message) && target.saved ? target.saved.ref : target.definition.ref;
 					if (latest.current.definition.ref === snapshot.definition.ref)
@@ -219,14 +241,38 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 			store({ ...next, yaml: operation === "parse" ? false : next.yaml });
 			if (operation === "validate") setValidated({ result: data, catalogue });
 		} catch (error) {
-			if (ticket === generation.current && mounted.current) setFailure((error as Error).message);
+			if (ticket === generation.current && mounted.current) report(error);
 		} finally {
 			if (ticket === generation.current && mounted.current) setReading(undefined);
 		}
 	}
 
 	return {
-		session, readOnly, original, conflict, preview, failure, reading, submit,
+		session, readOnly, original, conflict, preview, failure, detail, issue, reading, submit,
+		restoreLink: async (doc: Fields, selection: string) => {
+			if (readOnly || write.isPending || session !== latest.current) return;
+			const ticket = ++generation.current;
+			const proposed = editFields(session, doc, false, selection);
+			setReading("validate");
+			try {
+				const data = await request("validate", proposed);
+				if (!mounted.current || ticket !== generation.current || latest.current !== session) return;
+				if (data.definition.ref !== proposed.definition.ref || !data.definition.document || data.issues?.length ||
+					identityOf(projection(data.definition.document) ?? {}) !== identityOf(doc)) {
+					throw new Error("The earlier version could not be confirmed. Your draft is unchanged.");
+				}
+				change(parsed(proposed, data.definition));
+				setValidated({ result: data, catalogue });
+			} catch (error) {
+				if (mounted.current && ticket === generation.current && latest.current === session) {
+					setIssue(undefined);
+					setDetail(error instanceof Error ? technical(error.message) : "");
+					setFailure("Could not confirm the earlier version. Check the library and validate again. Your draft is unchanged.");
+				}
+			} finally {
+				if (mounted.current && ticket === generation.current) setReading(undefined);
+			}
+		},
 		writing: write.isPending ? write.variables.operation : undefined,
 		unsaved: dirty(session),
 		endTyping: () => { typing.current = null; },

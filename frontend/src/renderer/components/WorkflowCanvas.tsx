@@ -1,3 +1,5 @@
+import { SourceNavigation } from "./WorkflowSourceLink";
+import { dataType, operation, port, versionName } from "../lib/workflow-language";
 import { Fragment, useContext, useMemo, useLayoutEffect, useRef, useState } from "react";
 import {
 	addBranch, addHandler, insertCall, addRoleBranch, performanceBranch, branchRoles, canDuplicate, canMove, insertKinds, insertStep, moveNode, removeNode, type GraphEdit, type StepKind,
@@ -27,17 +29,18 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "./ui/dial
 import { activeStage, FocusRoutes, FocusSummary, WorkflowStages } from "./WorkflowFocus";
 import "./workflow-canvas.css";
 
-type Props = InspectorProps & { select: (path: string) => void; views: Viewports; focusMode: boolean; inCallee?: boolean; jump?: { path: string } };
+type Props = InspectorProps & { select: (path: string) => void; views: Viewports; focusMode: boolean; inCallee?: boolean; jump?: { path: string; field?: string; agent?: string; section?: string } };
 const laneName = (scope: Scope) => scope.lane === "then" ? "Then" : scope.lane === "else" ? "Else" : "Steps";
 const name = (node: FlowNode) => node.kind === "if" ? "Condition" : node.kind === "human" ? "Decision" : label(node.kind);
 const insertLabels: Partial<Record<StepKind, string>> = {
-	Decision: "Human decision", Call: "Call a workflow…",
+	Decision: "Human decision", Call: "Use another workflow…", Parallel: "Run together",
+	Transform: "Prepare values", End: "Finish", Emit: "Send an update",
 };
 const insertHints: Record<StepKind, string> = {
 	Agent: "Give an agent an assignment", Action: "Use a host action", Call: "Pin a published version",
-	Parallel: "Start branches and join all results", Transform: "Map or combine values",
+	Parallel: "Wait for every result in the order shown", Transform: "Map or combine values",
 	Condition: "Choose between two paths", Wait: "Resume on an event", Decision: "Collect a choice and notes",
-	Repeat: "Carry state between iterations", Emit: "Send a declared signal", End: "Return results or exit early",
+	Repeat: "Carry state between iterations", Emit: "Pass an update to the parent workflow", End: "Return results or exit early",
 };
 function insertion(kind: StepKind) {
 	const Icon = stepIcon(kind === "Decision" ? "human" : kind === "Condition" ? "if" :
@@ -128,12 +131,14 @@ export function WorkflowCanvas(props: Props) {
 		}
 	}
 	const lastSelection = useRef(selection);
+	const [returnTo, setReturn] = useState<{ path: string; doc: typeof doc; top: number; field?: string; section?: string }>();
+	const pendingField = useRef<Props["jump"]>(undefined);
 	const handled = useRef<Props["jump"]>(undefined);
 	const focus = useRef<"inspector" | "node" | null>(null);
 	const stage = activeStage(scope, selected);
 	const viewKey = focusMode ? "focus:" + scope.path + ":" + (stage?.path ?? "") : scope.path;
 	const view = useWorkflowViewport(views, viewKey, graph, focusMode, (a, b) => apply(moveNode(doc, a, b), false));
-	const issues = Array.from(graph.nodes.values()).filter(n => n.problems.length);
+
 	const handler = graph.watch.nodes.find(n => scope.path.startsWith(n.path + "."));
 	const trigger = catalogue.contracts.find(c => c.name === scope.event);
 	useLayoutEffect(() => {
@@ -163,6 +168,7 @@ export function WorkflowCanvas(props: Props) {
 	useLayoutEffect(() => {
 		if (props.jump && handled.current !== props.jump && selection === props.jump.path) {
 			handled.current = props.jump;
+			pendingField.current = props.jump;
 			open(true);
 			focus.current = "inspector";
 			if (!showInspector) return;
@@ -178,16 +184,25 @@ export function WorkflowCanvas(props: Props) {
 			if (pane) {
 				const fields = Array.from(pane.querySelectorAll<HTMLElement>("textarea:enabled, input:enabled, select:enabled, button[data-workflow-picker]:enabled"))
 					.filter(el => !el.closest("details:not([open]), [hidden], [inert]") && (el.checkVisibility?.() ?? true));
-				const error = selected?.problems.includes(props.message) ? props.message : "";
-				const key = error.match(/\.(?:with|next|end|initial|transform)\.([\w-]+)/)?.[1];
-				const fieldName = error.match(/\.(action|call|event|emit|wait|if|repeat|human):/)?.[1];
-				const preferred = fieldName === "call" || (selected?.kind === "call" && error.includes(String(selected.value.call) + ":")) ? "Workflow version" : fieldName === "if" ? "Bind condition" :
-					fieldName === "repeat" ? "Maximum iterations" : fieldName;
-				const field = fields.find(el => preferred && el.getAttribute("aria-label") === preferred) ??
-					fields.find(el => key && el.getAttribute("aria-label") === "Bind " + key) ??
+				const destination = pendingField.current;
+				pendingField.current = undefined;
+				const owner = destination?.agent ? Array.from(pane.querySelectorAll<HTMLDetailsElement>("[data-agent-owner]"))
+					.find(el => el.dataset.agentOwner === destination.agent) :
+					destination?.section ? Array.from(pane.querySelectorAll<HTMLElement>("[data-section]"))
+						.find(el => el.dataset.section === destination.section) : pane;
+				if (owner instanceof HTMLDetailsElement) owner.open = true;
+				const preferred = destination?.field ?? (destination && selected?.repairs[0]?.field);
+				const specific = preferred && owner ? Array.from(owner.querySelectorAll<HTMLElement>("[aria-label], [data-repair]"))
+					.find(el => el.getAttribute("aria-label") === preferred || el.dataset.repair === preferred) : undefined;
+				if (specific) {
+					for (let el = specific.parentElement; el && el !== pane; el = el.parentElement)
+						if (el instanceof HTMLDetailsElement) el.open = true;
+				}
+				const field = specific ?? (destination?.field ? owner : undefined) ??
 					fields.find(el => el.getAttribute("aria-label") === "human") ??
 					fields.find(el => ["Step ID", "id"].includes(el.getAttribute("aria-label") ?? "")) ?? fields.find(el => el.matches("input, textarea")) ?? fields[0];
 				field?.focus();
+				if (specific) specific.scrollIntoView?.({ block: "center" });
 				if (document.activeElement !== field) pane.focus();
 			}
 		} else if (pending === "node") target()?.focus();
@@ -294,19 +309,19 @@ export function WorkflowCanvas(props: Props) {
 		const branch = node.scope.lane === "parallel";
 		const v = node.value;
 		const ports = node.bindings.map(({ name: key, source }) =>
-			label(typeof source === "string" && source.startsWith("$in.") ? source.slice(4) : key));
-		const output = v.returns ? String(v.returns) : "";
+			port(typeof source === "string" && source.startsWith("$in.") ? source.slice(4) : key));
+		const output = v.returns ? dataType(v.returns) : "";
 		const prior = node.scope.nodes[node.index - 1];
 		const combined = node.kind === "transform" && prior?.kind === "parallel" && prior.value.join === "all" &&
 			node.sources.some(ref => ref === "$" + prior.value.id || ref.startsWith("$" + prior.value.id + "[]."));
 		const settings = node.kind === "agent" && agentSettings(String(v.agent), doc, props.catalogue);
 		const detail = settings ? [
-			settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : modelIdLabel(String(settings.model ?? "")),
+			node.detail, settings.model === "default" ? agentLabel(String(settings.harness)) || "Choose harness" : modelIdLabel(String(settings.model ?? "")),
 			settings.effort === "default" ? "Default" : label(String(settings.effort)),
-		].join(" · ") : combined ? "Transform · All " + prior.children[0].nodes.length + " results" : node.detail;
-		const inputs = ports.join(" · ") || "No bindings";
+		].join(" · ") : combined ? "Combine all " + prior.children[0].nodes.length + " results" : node.detail;
+		const inputs = ports.join(" · ");
 		const moves = focusMode && branch && !readOnly && node.scope.nodes.length > 1;
-		const description = [node.title, detail, settings && node.detail, ...node.bindings.map(b => b.name + (b.type ? " · " + b.type : "")), output, ...node.sources].filter(Boolean).join(" · ");
+		const description = [node.title, detail, settings && v.agent, ...node.bindings.map(b => b.name + (b.type ? " · " + b.type : "")), output, ...node.sources].filter(Boolean).join(" · ");
 		return (
 			<div key={node.path} data-agent={typeof node.value.agent === "string" ? node.value.agent : undefined} className={branch ? "wf-card wf-branch" : "wf-card"} {...cardProps(node)}>
 				{grip(node)}
@@ -315,10 +330,10 @@ export function WorkflowCanvas(props: Props) {
 					<span className="wf-icon"><Icon /></span>
 					<span className="wf-copy">
 						<strong>{node.title}</strong>
-						<span>{node.problems.length ? <em>{node.problems[0]}</em> : focusMode && settings ? node.detail + " · " + detail : detail}</span>
+						<span>{node.problems.length ? <em>{node.problems[0]}</em> : detail}</span>
 						{node.kind === "agent" && !focusMode && <span className="wf-bindings">{inputs} <span>→ {output || "?"}</span></span>}
 					</span>
-					{focusMode && node.kind === "agent" && <span className="wf-ports">{inputs}</span>}
+					{focusMode && node.kind === "agent" && !!inputs && <span className="wf-ports">{inputs}</span>}
 				</button>
 				{moves && <div className="wf-moves">
 					{[-1, 1].map(delta => {
@@ -355,7 +370,7 @@ export function WorkflowCanvas(props: Props) {
 					{grip(node)}
 					<button data-node={node.path} aria-pressed={selected === node} title={node.title}
 						onClick={e => inspect(scope.lane === "parallel" ? scope.path : node.path, !e.detail)}>
-						<GitFork /><strong>{focusMode ? "Group settings" : node.title + " · Parallel"}</strong><span>{count}</span>
+						<GitFork /><strong>{focusMode ? "Group settings" : node.title + " · Run together"}</strong><span>{count}</span>
 					</button>
 					{!readOnly && branches.editable && (count ? <DropdownMenu>
 						<DropdownMenuTrigger disabled={!sources.length && !roles.length} title={count >= 8 ? "Maximum of eight branches" : "Start from a compatible branch"}>
@@ -377,15 +392,15 @@ export function WorkflowCanvas(props: Props) {
 					{branches.nodes.map(card)}
 				</div>
 				{!branches.editable && <p role="alert">Fix the parallel list in YAML to add branches.</p>}
-				<span className="wf-join">{focusMode && node.value.join === "all" && count > 0
-					? `Wait for all ${count} · Collect results in branch order` : node.detail}</span>
+				<span className="wf-join">{node.value.join === "all" && count > 0
+					? `Wait for all ${count} · Results stay in the order shown` : node.detail}</span>
 			</div>
 		);
 	}
 	const origin = overview ? "$.watch" : parent?.path ?? "$.inputs";
 	const title = overview ? "While running" : parent ? parent.kind === "event" ? "On " + parent.title : parent.title + " · " + laneName(scope) : "Workflow inputs";
 	const detail = overview ? "Independent triggers · Select a response to edit" : parent ? parent.kind === "event" ? [String(parent.value.event || "Choose a trigger"), trigger?.result].filter(Boolean).join(" · ") : branchSummary(scope)
-		: Object.keys(graph.inputs).map(label).join(" · ") || "No inputs declared";
+		: Object.keys(graph.inputs).map(port).join(" · ") || "No inputs declared";
 	const siblings = selected?.kind === "agent" && selected.scope.lane === "parallel" ? selected.scope.nodes : undefined;
 	const InspectorIcon = selected ? nodeIcon(selected) : Box;
 	return (
@@ -400,7 +415,7 @@ export function WorkflowCanvas(props: Props) {
 			e.stopPropagation();
 		}}>
 			<div className="wf-workspace" inert={compact && showInspector}>
-				{(parent || overview || !readOnly || Object.keys(record(doc.agents)).length > 0 || graph.watch.nodes.length > 0 || issues.length > 0) && <nav aria-label="Workflow scopes">
+				{(parent || overview || !readOnly || Object.keys(record(doc.agents)).length > 0 || graph.watch.nodes.length > 0) && <nav aria-label="Workflow scopes">
 					{parent && <button onClick={() => enter(parent.kind === "event" ? main : parent.path)}><ArrowLeft />{parent.kind === "event" ? "Main flow" : "Back"}</button>}
 					{overview ? <button onClick={() => enter(main)}><ArrowLeft />Main flow</button> :
 						(!readOnly || graph.watch.nodes.length > 0) && <button onClick={() => enter("$.watch")}><Zap />While running</button>}
@@ -409,7 +424,7 @@ export function WorkflowCanvas(props: Props) {
 						<DropdownMenuTrigger disabled={!catalogue.contracts.some(c => c.kind === "event")}><Plus />Add handler</DropdownMenuTrigger>
 						<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">
 							{catalogue.contracts.filter(c => c.kind === "event").map(c =>
-								<DropdownMenuItem key={c.name} onSelect={() => apply(addHandler(doc, graph, c.name))}>{label(c.name)} · {c.result}</DropdownMenuItem>)}
+								<DropdownMenuItem key={c.name} onSelect={() => apply(addHandler(doc, graph, c.name))}>{operation(c.name)} · {c.result}</DropdownMenuItem>)}
 						</DropdownMenuContent>
 					</DropdownMenu>}
 					{graph.watch.nodes.length > 0 && !overview && <DropdownMenu>
@@ -417,12 +432,6 @@ export function WorkflowCanvas(props: Props) {
 						<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">
 							{graph.watch.nodes.map(n => <DropdownMenuItem key={n.path} onSelect={() => enter(n.path)}>{n.title}</DropdownMenuItem>)}
 						</DropdownMenuContent>
-					</DropdownMenu>}
-					{issues.length > 0 && <DropdownMenu>
-						<DropdownMenuTrigger className="text-error">Check {issues.length} {issues.length === 1 ? "step" : "steps"}</DropdownMenuTrigger>
-						<DropdownMenuContent onCloseAutoFocus={menuClosed} className="wf-popup">{issues.map(n => <DropdownMenuItem key={n.path} onSelect={() => inspect(n.path, true)}>
-							{n.title} · {n.problems[0]}
-						</DropdownMenuItem>)}</DropdownMenuContent>
 					</DropdownMenu>}
 					{focusMode && parent && <span className="min-w-0 flex-1 truncate" title={title}>{title}</span>}
 					{focusMode && <button className="ml-auto" aria-label="Workflow settings" title="Inputs, outputs and agents"
@@ -489,15 +498,27 @@ export function WorkflowCanvas(props: Props) {
 			</div>
 			{showInspector && <aside ref={inspector} tabIndex={-1} aria-label="Step inspector" className="wf-inspector">
 				<header>
-					<InspectorIcon /><strong>{selected ? name(selected) : overview ? "While running" : selection === "$.agents" ? "Agents" : "Workflow settings"}</strong>
+					<InspectorIcon /><strong>{selected ? selected.title : overview ? "While running" : selection === "$.agents" ? "Agents" : "Workflow settings"}</strong>
 					<button aria-label="Close inspector" onClick={close}><X /></button>
 				</header>
+				<SourceNavigation.Provider value={{ graph, visit: path => {
+					const fields = inspector.current?.querySelector(".wf-fields");
+					const field = document.activeElement?.closest(".wf-port")?.querySelector("select")?.getAttribute("aria-label") ?? undefined;
+					const section = document.activeElement?.closest<HTMLElement>("[data-section]")?.dataset.section;
+					setReturn({ path: selection, doc, top: fields?.scrollTop ?? 0, field, section });
+					inspect(path, true);
+				} }}>
 				<div key={selection} className="wf-fields"
 					onScroll={e => { views.fields = { path: selection, top: e.currentTarget.scrollTop }; }}>
+					{returnTo?.doc === doc && returnTo.path !== selection && <button className="underline" onClick={() => {
+						pendingField.current = returnTo;
+						views.fields = returnTo;
+						inspect(returnTo.path, true);
+						setReturn(undefined);
+					}}>Back to {graph.nodes.get(returnTo.path)?.title ?? "workflow settings"}</button>}
 					{selected && <>
-						<h3>{selected.title}</h3>
 						<p>{inspectorSummary(selected)}</p>
-						{selected.problems.map(problem => <p className="text-error" key={problem}>{problem === props.message ? problem.split(": ").at(-1) : problem}</p>)}
+						{selected.repairs.filter(r => !r.field?.startsWith("Bind ")).map((r, i) => <p className="text-error" key={i}>{r.message}</p>)}
 						{selected.kind === "parallel" && <p>All branches must return the same type.</p>}
 					</>}
 					{selection === "$.agents" ? <fieldset disabled={readOnly} className="min-w-0"><WorkflowAgents {...props} /></fieldset> :
@@ -513,6 +534,7 @@ export function WorkflowCanvas(props: Props) {
 								if (edit) apply({ ...edit, selection: "$.watch" }, false);
 							}} /> : selected ? <p>Incomplete step. Open YAML to check its fields.</p> : <WorkflowSettings {...props} />}
 				</div>
+				</SourceNavigation.Provider>
 				{selected && siblings && <footer className="flex items-center justify-between border-t border-border px-3 py-2">
 					<button className="flex items-center gap-1 p-1 disabled:opacity-50" disabled={!selected.index}
 						onClick={() => inspect(siblings[selected.index - 1].path, true)}><ArrowLeft className="size-4" /> Previous</button>
@@ -551,7 +573,7 @@ function Callee({ definition, focusMode, catalogue, hostId, close, restore }: Pi
 	const graph = useMemo(() => {
 		if (!doc) return undefined;
 		const parsed = workflowGraph(doc, catalogue.contracts, catalogue.templates);
-		return parsed && wireIssues(parsed, catalogue, doc, "");
+		return parsed && wireIssues(parsed, catalogue, doc);
 	}, [doc, catalogue]);
 	const [selection, select] = useState("$");
 	const [views] = useState(newViewports);
@@ -569,8 +591,8 @@ function Callee({ definition, focusMode, catalogue, hostId, close, restore }: Pi
 			onCloseAutoFocus={e => { e.preventDefault(); restore(); }}
 			onEscapeKeyDown={e => { if (template) { e.preventDefault(); backToStep(); } }}
 			onKeyDown={e => { if (!isBackShortcut(e.nativeEvent)) e.stopPropagation(); }}>
-			<DialogTitle className="pr-10">{definition.ref} · Read-only</DialogTitle>
-			<DialogDescription>Close to return to the caller.</DialogDescription>
+			<DialogTitle className="pr-10">{versionName(definition.ref, catalogue)} · Read-only</DialogTitle>
+			<DialogDescription>Close to return to this workflow.</DialogDescription>
 			{template && navigation && <AgentTemplateLibrary scope={navigation.scope} active intent={template} close={backToStep} />}
 			<TemplateNavigation.Provider value={navigation && { scope: navigation.scope, open: intent => {
 				origin.current = document.activeElement as HTMLElement;
@@ -578,7 +600,7 @@ function Callee({ definition, focusMode, catalogue, hostId, close, restore }: Pi
 			} }}>
 				<div hidden={!!template} className="flex min-h-0 flex-1">
 					{graph && doc ? <WorkflowCanvas inCallee focusMode={focusMode} hostId={hostId} catalogue={catalogue} draft={definition} graph={graph} doc={doc}
-						selection={selection} select={select} views={views} message="" readOnly edit={() => {}} update={() => {}} /> :
+						selection={selection} select={select} views={views} readOnly edit={() => {}} update={() => {}} /> :
 						<pre className="overflow-auto">{definition.source}</pre>}
 				</div>
 			</TemplateNavigation.Provider>

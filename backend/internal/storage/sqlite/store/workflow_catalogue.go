@@ -190,6 +190,7 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 						cfg, e = s.resolveAgent(ctx, id, plan.Role(agent.Key()))
 					}
 					if e != nil {
+						v.IssueOwners = append(v.IssueOwners, flow.IssueOwner{Index: len(v.Issues), Workflow: agent.Workflow, Agent: agent.Role})
 						v.Issues = append(v.Issues, agent.Role+": "+e.Error())
 						continue
 					}

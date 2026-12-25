@@ -4,7 +4,7 @@ import { versionOf, workflowName, type Definition } from "../lib/workflow-defini
 import { indexWorkflows, routeName, routes } from "../lib/workflow-detail";
 import { agentLabel } from "../lib/agent-options";
 import { record } from "../lib/workflow-graph";
-import { typeName } from "../lib/workflow-ports";
+import { dataType } from "../lib/workflow-language";
 import { formatSource, type Fields } from "../lib/workflow-session";
 import { Bot, ArrowUpRight } from "./app-icons";
 import { Pressable } from "./ui/pressable";
@@ -51,11 +51,11 @@ export function TemplateSummary({ doc }: { doc: Fields }) {
 		<div><strong>Instructions</strong><p className="mt-1 whitespace-pre-wrap leading-relaxed">{String(doc.instructions ?? "")}</p></div>
 		<div><strong>What it receives</strong>
 			{Object.entries(record(doc.inputs)).map(([key, type]) => <div key={key}>
-				{key} · {typeName(type)}<ResultShape doc={doc} type={String(type)} />
+				{key} · {dataType(type)}<ResultShape doc={doc} type={String(type)} />
 			</div>)}
 			{!Object.keys(record(doc.inputs)).length && <p>No inputs</p>}
 		</div>
-		<div><strong>Returns · {typeName(doc.returns)}</strong><ResultShape doc={doc} type={String(doc.returns)} /></div>
+		<div><strong>Returns · {dataType(doc.returns)}</strong><ResultShape doc={doc} type={String(doc.returns)} /></div>
 		<details><summary>Complete YAML</summary><pre className={codeBlock}>{formatSource(doc)}</pre></details>
 	</div>;
 }

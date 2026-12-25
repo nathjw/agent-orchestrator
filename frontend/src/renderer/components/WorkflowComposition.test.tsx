@@ -76,11 +76,11 @@ it("shows event and response together, replaces only native review, and undoes t
 	const user = open(implementation);
 	await duplicateWorkflow(user);
 	await user.click(button("While running"));
-	expect(button("Request Native Review")).toBeVisible();
+	expect(button("Ask your usual reviewers")).toBeVisible();
 	await pickWorkflow(user, field("Review workflow"), panel.ref);
-	await user.click(button("Replace native review with panel"));
-	expect(button("Reserve Review")).toBeVisible();
-	expect(button("Submit Review")).toBeVisible();
+	await user.click(button("Use this panel"));
+	expect(button("Reserve the pull request for review")).toBeVisible();
+	expect(button("Post one combined GitHub comment")).toBeVisible();
 	await user.click(button("YAML"));
 	const original = JSON.parse(implementation.document!);
 	const replacement = JSON.parse(fixtureDefinition("testdata/replacement").document!);
@@ -100,7 +100,7 @@ it("repairs an imported reviewer order by explicitly reselecting the same panel"
 	doc.inputs.plan = "Artifact";
 	const user = open({ ...draft, document: JSON.stringify(doc) });
 	await user.click(button("While running"));
-	await user.click(button("Review Target"));
+	await user.click(button("A pull request is ready for review"));
 	await user.click(button("Panel"));
 	expect(field("Workflow version")).toHaveValue(panel.ref);
 	await pickWorkflow(user, field("Workflow version"), panel.ref);
@@ -114,9 +114,9 @@ it("inserts only on choosing a version and rules out nested watches and recursiv
 		[copy.ref]: { reactive: true }, [spec.ref]: { dependencies: [implementation.ref] }, [panel.ref]: {},
 	} });
 	await user.click(button("While running"));
-	await user.click(button("Feedback Ready"));
-	await user.click(button("Insert before Send Feedback"));
-	await user.click(await menu("Call a workflow…"));
+	await user.click(button("Feedback is ready"));
+	await user.click(button("Insert before Send feedback to the lead"));
+	await user.click(await menu("Use another workflow…"));
 	await user.click(field("Workflow version"));
 	await user.click(button("Why are some unavailable?"));
 	const picker = within(screen.getByRole("dialog", { name: "Workflow version choices" }));
@@ -125,24 +125,24 @@ it("inserts only on choosing a version and rules out nested watches and recursiv
 	await user.keyboard("{Escape}");
 	await pickWorkflow(user, field("Workflow version"), panel.ref);
 	await user.click(button("Insert " + panel.ref));
-	expect(inspector().getByText(panel.ref, { selector: "span" })).toBeVisible();
+	expect(inspector().getByText("Review panel · v1", { selector: "span" })).toBeVisible();
 	await user.click(button("Undo"));
-	expect(button("Send Feedback")).toBeVisible();
+	expect(button("Send feedback to the lead")).toBeVisible();
 });
 
 it("switches trigger and repairs the action and event binding using only compatible contracts", async () => {
 	const user = open(implementation);
 	await duplicateWorkflow(user);
 	await user.click(button("While running"));
-	await user.click(button("CI Failure"));
+	await user.click(button("A check fails"));
 	await user.selectOptions(field("event"), "ao.feedbackReady");
-	await user.click(button("Send CI"));
+	await user.click(button("Send failed checks to the lead"));
 	expect(inspector().getByText(/Choose an action for this trigger/)).toBeVisible();
 	await user.selectOptions(field("action"), "ao.sendFeedback");
 	expect(field("Bind batch")).toHaveValue("$event");
 	expect(inspector().getByText(/already used/)).toBeVisible();
 	await user.click(button("While running"));
-	await user.click(screen.getAllByRole("button", { name: "Feedback Ready" })[1]);
+	await user.click(screen.getAllByRole("button", { name: "Feedback is ready" })[1]);
 	await user.click(button("Remove handler"));
 	await user.click(button("YAML"));
 	expect(source()).toHaveProperty("watch.1.steps.0", { action: "ao.sendFeedback", with: { batch: "$event" } });
@@ -175,9 +175,10 @@ it("maps ordered projections and guides compiler errors back to the affected fie
 	expect(field("Bind suggestions")).toHaveValue("#flatten");
 	await user.selectOptions(field("Bind reports"), "$in.prompt");
 	await user.click(button("Close inspector"));
-	host.POST.mockRejectedValueOnce(new Error("team.review-panel@1:43 $.steps.1.transform.reports: incompatible result"));
+	host.POST.mockResolvedValueOnce({ error: { code: "WORKFLOW_DIAGNOSTIC", message: "Incompatible result",
+		details: { document: panel.ref, path: "$.steps.1.transform.reports", reason: "incompatible", expected: "ReviewResult[]", actual: "Text" } } });
 	await user.click(button("Validate and preview"));
-	await user.click(await screen.findByRole("button", { name: "Check Combined" }));
+	await user.click(await screen.findByRole("button", { name: "Fix here" }));
 	await waitFor(() => expect(field("Bind reports")).toHaveFocus());
 	await user.selectOptions(field("Bind reports"), "$reviews");
 	expect(button("Publish")).toBeDisabled();
@@ -226,15 +227,16 @@ it("blocks publication when a local revision collides with an existing host draf
 it("links a child compiler path and nested role issue to the caller, even when the path also exists locally", async () => {
 	const design = fixtureDefinition("testdata/design");
 	const user = open(design);
-	host.POST.mockRejectedValueOnce(new Error("ao.implementation@1:4 $.steps.0.if: conflicting writer"));
+	host.POST.mockResolvedValueOnce({ error: { code: "WORKFLOW_DIAGNOSTIC", message: "Conflicting writer",
+		details: { document: implementation.ref, path: "$.steps.0.if", reason: "session" } } });
 	await user.click(button("Validate and preview"));
-	await user.click(await screen.findByRole("button", { name: "Check Build" }));
+	await user.click(await screen.findByRole("button", { name: "Fix here" }));
 	expect(field("Workflow version")).toHaveFocus();
 	host.POST.mockResolvedValueOnce({ data: { definition: design, width: 2, maxTurns: 6,
-		issues: ["specification-writer: unavailable model"] } });
+		issues: ["unavailable model"], issueOwners: [{ index: 0, agent: "specification-writer", workflow: spec.ref }] } });
 	await user.click(button("Validate and preview"));
-	await user.click(await screen.findByRole("button", { name: "Check Design" }));
-	expect(inspector().getByText(spec.ref, { selector: "span" })).toBeVisible();
+	await user.click(await screen.findByRole("button", { name: "Fix here" }));
+	expect(inspector().getByText("Specification · v1", { selector: "span" })).toBeVisible();
 	expect(button("Publish")).toBeDisabled();
 });
 
@@ -285,8 +287,8 @@ it("allows a PR-only panel on a manually wired review target but excludes it fro
 	expect(button(/team.slim@1/)).toBeDisabled();
 	expect(button(/team.slim@1/)).toHaveTextContent("Wire this panel manually. Extra template bindings");
 	await user.click(button(new RegExp(panel.ref)));
-	await user.click(button("Replace native review with panel"));
-	await user.click(button("Review Target"));
+	await user.click(button("Use this panel"));
+	await user.click(button("A pull request is ready for review"));
 	await user.click(button("Panel"));
 	await pickWorkflow(user, field("Workflow version"), slim.ref);
 	await user.click(button("Replace with " + slim.ref));
@@ -310,7 +312,7 @@ it.each([
 	const user = open({ ...spec, published: false, ref: doc.id, document: JSON.stringify(doc) },
 		{ definitions: [child], calls: { [spec.ref]: { signals: ["status"] } } });
 	await user.click(button("Notify"));
-	const warning = inspector().queryByText(/Check forwarded signal/);
+	const warning = inspector().queryByText(/Check the update passed on/);
 	const toggle = screen.getByLabelText(/status · draft/);
 	await user.click(toggle);
 	if (compatible) {
@@ -334,7 +336,7 @@ it.each(["Then", "Else"])("excludes later parent results when suggesting a call 
 	const user = open({ ...spec, ref: doc.id, published: false, document: JSON.stringify(doc) }, { definitions: [child] });
 	await user.click(button(new RegExp("^" + lane + ".*Continue")));
 	await user.click(button("Add first step"));
-	await user.click(await menu("Call a workflow…"));
+	await user.click(await menu("Use another workflow…"));
 	await pickWorkflow(user, field("Workflow version"), child.ref);
 	await user.click(button("Insert " + child.ref));
 	await user.click(button("YAML"));
@@ -354,10 +356,10 @@ it("reports the deleted middle handler and its action without changing later han
 	const user = open(implementation);
 	await duplicateWorkflow(user);
 	await user.click(button("While running"));
-	await user.click(button("CI Failure"));
+	await user.click(button("A check fails"));
 	await user.click(button("Remove handler"));
 	const preview = await validateChanges(user, "watch");
-	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · CI Failure", "Removed · Send CI"]);
+	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · A check fails", "Removed · Send failed checks to the lead"]);
 	expect(preview.queryAllByRole("button", { name: /→|Completion Candidate|Request Completion/ })).toHaveLength(0);
 });
 
@@ -369,12 +371,12 @@ it("matches unchanged anonymous steps after a deletion within one handler", asyn
 	const user = open(original, { definitions: [original] });
 	await duplicateWorkflow(user);
 	await user.click(button("While running"));
-	await user.click(button("PR Opened"));
-	await user.click(button("Actions for Emit alsoOpened"));
+	await user.click(button("A pull request opens"));
+	await user.click(button("Actions for Send update · alsoOpened"));
 	await user.click(await menu("Remove step"));
 	const preview = await validateChanges(user, "watch");
-	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · Emit alsoOpened"]);
-	expect(preview.queryByRole("button", { name: /Emit opened/ })).toBeNull();
+	expect(preview.getAllByText(/^Removed ·/).map(el => el.textContent)).toEqual(["Removed · Send update · alsoOpened"]);
+	expect(preview.queryByRole("button", { name: /Send update · opened/ })).toBeNull();
 });
 
 it("keeps reordered parallel branches visible in the preview without claiming removal", async () => {
@@ -405,8 +407,8 @@ it.each([
 	const user = open({ ...spec, published: false, ref: doc.id, document: JSON.stringify(doc) },
 		{ definitions: [child], calls: { [spec.ref]: { signals: ["items"] } } });
 	await user.click(button("Notify"));
-	const toggle = screen.getByLabelText(/items · Item/);
-	expect(!!inspector().queryByText(/Check forwarded signal/)).toBe(!compatible);
+	const toggle = screen.getByLabelText(/items · List of Item/);
+	expect(!!inspector().queryByText(/Check the update passed on/)).toBe(!compatible);
 	await user.click(toggle);
 	if (compatible) {
 		expect(toggle).toBeEnabled();
@@ -419,7 +421,7 @@ it("keeps an archived exact call inspectable while excluding it from replacement
 	const family = { name: "Prepare specification", description: "", generation: 2, archived: true };
 	const user = open(fixtureDefinition("testdata/design"), { definitions: [implementation, { ...spec, family }] });
 	await user.click(button("Design"));
-	expect(inspector().getByText(spec.ref + " · Archived")).toBeVisible();
+	expect(inspector().getByText("Prepare specification · v1 · Archived")).toBeVisible();
 	await user.click(field("Workflow version"));
 	expect(screen.queryByRole("button", { name: /Prepare specification/ })).toBeNull();
 	await user.keyboard("{Escape}");
@@ -434,7 +436,7 @@ it("excludes archived panels from the review replacement picker", async () => {
 	await duplicateWorkflow(user);
 	await user.click(button("While running"));
 	expect(screen.queryByLabelText("Review workflow")).toBeNull();
-	expect(button("Request Native Review")).toBeVisible();
+	expect(button("Ask your usual reviewers")).toBeVisible();
 });
 
 it("uses the compatible panel once, allows an older pin, and replaces that exact call only on request", async () => {
@@ -455,16 +457,78 @@ it("uses the compatible panel once, allows an older pin, and replaces that exact
 	expect(button(/team.review-panel@12/)).toBeDisabled();
 	await user.click(button(/team.review-panel@9/));
 	expect(field("Review workflow")).toHaveValue(versions[0].ref);
-	await user.click(button("Replace native review with panel"));
-	await user.click(button("Review Target"));
+	await user.click(button("Use this panel"));
+	await user.click(button("A pull request is ready for review"));
 	await user.click(button("Panel"));
 	expect(field("Workflow version")).toHaveValue(versions[0].ref);
 	await user.click(field("Workflow version"));
 	await user.click(button(/team.review-panel@12/));
-	expect(inspector().getByText(versions[0].ref)).toBeVisible();
+	expect(inspector().getByText("Review panel · v9")).toBeVisible();
 	await user.click(button("Replace with " + versions[2].ref));
 	await user.click(button("YAML"));
 	expect(source()).toHaveProperty("watch.0.steps.1.call", versions[2].ref);
 	await user.click(button("Undo"));
 	expect(source()).toHaveProperty("watch.0.steps.1.call", versions[0].ref);
+});
+
+it.each([
+	["renamed plan", "$in.approvedSpec", "$in.approvedSpec", "$in.approvedSpec", false],
+	["same plan", "$in.plan", "$chosen.doc", "$in.plan", false],
+	["forwarded plan", "$in.other", "$forwarded.plan", "$in.other", true],
+	["unproven plan", "$draft", "$forwarded.plan", undefined, false],
+] as const)("matches panel evidence in the lead and handler scopes independently · %s", async (_, input, binding, expected, matchesLocal) => {
+	const draft = fixtureDefinition("implementation");
+	const doc = JSON.parse(draft.document!);
+	const branch = doc.steps[0].then;
+	branch[0].with.plan = binding;
+	branch.unshift({ id: "draft", agent: "writer", returns: "Artifact" },
+		{ id: "chosen", transform: { doc: input } }, { id: "forwarded", transform: { plan: "$chosen.doc" } });
+	doc.inputs = { ...doc.inputs, plan: "Artifact", other: "Artifact", approvedSpec: "Artifact" };
+	const handler = JSON.parse(fixtureDefinition("testdata/replacement").document!);
+	delete handler.steps[1].with.spec;
+	handler.steps.splice(1, 0, { id: "chosen", transform: { doc: "$in.other" } });
+	doc.watch[0] = handler;
+	const sourceText = JSON.stringify(doc);
+	const user = open({ ...draft, source: sourceText, document: sourceText });
+	await user.click(button("While running"));
+	await user.click(button("A pull request is ready for review"));
+	await user.click(button("Panel"));
+	const picker = field("Bind spec");
+	const offered = [...picker.querySelectorAll("option:enabled")].map(o => o.getAttribute("value"));
+	expect(offered).toEqual(matchesLocal ? [expected, "$chosen.doc"] : expected ? [expected] : []);
+	await pickWorkflow(user, field("Workflow version"), panel.ref);
+	await user.click(button("Replace with " + panel.ref));
+	expect(field("Bind spec")).toHaveValue(expected ?? "");
+	await user.click(button("YAML"));
+	const args = handler.steps[2].with;
+	expect(source()).toHaveProperty("watch.0.steps.2.with", expected ? { ...args, spec: expected } : args);
+});
+
+it.each(["$state.items", "$in.local"])("checks Next iteration against the child schema inferred from Initial state · %s", async items => {
+	const child = { id: "team.source@1", outputs: { items: "Payload[][]" }, types: { Payload: { file: "Artifact" } } };
+	const doc = { id: "team.parent@1", inputs: { local: "Payload[]" }, types: { Payload: { file: "Text" } },
+		steps: [{ id: "child", call: child.id }, { repeat: 2, initial: { items: { flatten: "$child.items" } },
+			steps: [{ id: "copy", transform: { items: "$state.items" } }], next: { items } }, { end: {} }] };
+	const draft = (record: typeof child | typeof doc) => ({
+		ref: record.id, source: JSON.stringify(record), document: JSON.stringify(record), revision: 1, published: false,
+	});
+	const user = open(draft(doc), { definitions: [{ ...draft(child), published: true }], calls: { [child.id]: {} } });
+	await user.click(button("Repeat up to 2 times"));
+	const next = within(screen.getByText("Next iteration").parentElement!).getByLabelText("Bind items");
+	expect(next).toHaveAttribute("aria-invalid", String(items === "$in.local"));
+	expect(next.querySelector('option[value="$state.items"]')).toBeEnabled();
+	expect(next.querySelector('option[value="$copy.items"]')).toBeEnabled();
+	if (items === "$in.local") expect(next.querySelector('option[value="$in.local"]')).toBeDisabled();
+	else expect(next.querySelector('option[value="$in.local"]')).toBeNull();
+	if (items === "$state.items") {
+		await user.selectOptions(next, "#concat");
+		const operand = screen.getByLabelText("Bind items 2");
+		expect(operand.querySelector('option[value="$state.items"]')).toBeEnabled();
+		expect(operand.querySelector('option[value="$in.local"]')).toBeNull();
+	}
+	await user.selectOptions(next, "$state.items");
+	expect(next).toHaveAttribute("aria-invalid", "false");
+	await user.click(button("YAML"));
+	expect(source()).toHaveProperty("steps.1.next.items", "$state.items");
+	expect(source()).toHaveProperty("steps.1.initial.items", { flatten: "$child.items" });
 });
