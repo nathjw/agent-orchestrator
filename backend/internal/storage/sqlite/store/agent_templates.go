@@ -90,14 +90,24 @@ func (s *Store) AgentTemplates(ctx context.Context, id domain.ProjectID, in flow
 		}
 		return
 	case "preview", "validate":
-		if in.Source == "" && exists {
+		saved := in.Source == "" && exists
+		if saved {
 			if in.Revision != 0 && current.Revision != in.Revision {
 				return out, errLibraryChanged
 			}
 			in.Source = current.Source
 		}
 		out, err = flow.PreviewTemplate(in.Ref, in.Source)
-		if err == nil && in.Operation == "preview" {
+		if err != nil {
+			return out, err
+		}
+		if saved {
+			current.Source = out.Template.Source
+			current.Name = out.Template.Name
+			current.Description = out.Template.Description
+			out.Template = &current
+		}
+		if in.Operation == "preview" {
 			def := out.Copy.Definition
 			r := flow.Role{Template: in.Ref, Harness: def.Harness, Model: def.Model, Effort: def.Effort}
 			cfg, e := s.resolveAgent(ctx, id, r)

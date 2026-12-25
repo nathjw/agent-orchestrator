@@ -123,3 +123,37 @@ func TestWorkflowAgentLibraryFences(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, docs, len(flow.Builtins()))
 }
+
+func TestWorkflowSavedTemplateMetadata(t *testing.T) {
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	ctx := t.Context()
+	require.NoError(t, s.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: dir, RegisteredAt: time.Now()}))
+	const ref = "team.summary@1"
+	const source = `{apiVersion: ao/v1, id: team.summary@1, name: Summary, harness: codex, model: default, effort: high, instructions: Summarise, inputs: {}, returns: Text}`
+	edit := func(in flow.TemplateRequest) flow.Template {
+		t.Helper()
+		v, err := s.AgentTemplates(ctx, "p", in)
+		require.NoError(t, err)
+		return *v.Template
+	}
+	doc, err := flow.Import(source)
+	require.NoError(t, err)
+	check := func(saved flow.Template) {
+		t.Helper()
+		for _, operation := range []string{"validate", "preview"} {
+			got := edit(flow.TemplateRequest{Operation: operation, Ref: ref})
+			require.Equal(t, doc.Canonical(), got.Source)
+			require.Equal(t, "Summary", got.Name)
+			require.Equal(t, saved.Revision, got.Revision, operation)
+			require.Equal(t, saved.Generation, got.Generation, operation)
+			require.Equal(t, saved.Published, got.Published, operation)
+			require.Equal(t, saved.Archived, got.Archived, operation)
+		}
+	}
+	draft := edit(flow.TemplateRequest{Operation: "draft", Ref: ref, Source: source})
+	check(draft)
+	published := edit(flow.TemplateRequest{Operation: "publish", Ref: ref, Revision: draft.Revision})
+	archived := edit(flow.TemplateRequest{Operation: "archive", Ref: ref, Revision: published.Revision, Generation: published.Generation})
+	check(archived)
+}

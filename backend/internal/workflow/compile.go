@@ -126,13 +126,17 @@ func compile(root string, catalogue map[string]string, r Registry, restore bool)
 	if err := r.checkDelivery(fn, func(name string) bool { return c.actions[name] }); err != nil {
 		return plan, err
 	}
-	// Approved envelopes may contain unused presets. Retain them byte for
-	// byte on recovery, but never add them to new plans.
+	// The live host can send facts without a subscription, including in
+	// batches with subject updates. Keep the full host fact contract.
 	if !restore {
 		maps.DeleteFunc(c.Registry.Actions, func(k string, _ Action) bool { return !c.actions[k] })
-		maps.DeleteFunc(c.Registry.Facts, func(k string, _ FactSpec) bool { return !c.observed[k] })
-		maps.DeleteFunc(c.Registry.Roles, func(k string, _ Role) bool { return !c.used[k] })
 	}
+	// Compiling the sources recreates every declaration. Only older approved
+	// envelopes that actually pinned unused roles should retain them.
+	maps.DeleteFunc(c.Registry.Roles, func(k string, _ Role) bool {
+		_, previouslyPinned := r.Roles[k]
+		return !c.used[k] && !(restore && previouslyPinned)
+	})
 	return Plan{panelOwner: c.panelOwner, expanded: c.cost, depth: c.depth, observed: c.observed, panel: c.panel, root: fn, facts: facts, snapshot: c.Snapshot, hash: digest(c.Snapshot)}, nil
 }
 

@@ -209,3 +209,25 @@ func panelInputsForTask() Record {
 	in["plan"] = file
 	return in
 }
+
+func TestWorkflowUnusedDeclarationsRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ fixture, field, owner string }{
+		{"guide-2", "agents", "team.check-change@1"},
+		{"architecture", "roles", ""},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			doc, err := Import(fixture(t, tc.fixture))
+			require.NoError(t, err)
+			id := doc.Fields["id"].(string)
+			doc.Fields[tc.field].(Record)["unused"] = Record{"harness": "codex", "model": "default", "effort": "high", "instructions": "Reserved for later", "inputs": Record{}, "returns": "Text"}
+			r := SimulationRegistry()
+			r.Templates = map[string]string{"team.impact@2": fixture(t, "guide-1")}
+			p, err := Compile(id, map[string]string{id: doc.Canonical()}, r)
+			require.NoError(t, err)
+			require.NotContains(t, p.snapshot.Registry.Roles, AgentKey(tc.owner, "unused"))
+			restored, err := Recompile(p.Snapshot(), p.Digest())
+			require.NoError(t, err)
+			require.Equal(t, p.Snapshot(), restored.Snapshot())
+		})
+	}
+}
