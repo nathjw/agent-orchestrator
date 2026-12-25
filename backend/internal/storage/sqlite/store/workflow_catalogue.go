@@ -224,6 +224,8 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 	return s.saveWorkflow(ctx, id, d, v, move, workflowProject)
 }
 
+var errWorkflowDetailsExist = errors.New("this workflow already exists. Review its details or choose a new ID")
+
 // Both entry points use the same family and revision fences. Check the
 // appropriate principal again inside the transaction before touching any row.
 func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.Definition, v flow.Preview, move *flow.DraftOrigin, authorize func(context.Context, *gen.Queries, domain.ProjectID) error) (flow.Preview, error) {
@@ -237,6 +239,11 @@ func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.De
 	}
 	var details flow.Details
 	if d.InitialDetails != nil {
+		// Moving the only draft temporarily empties its family. It still owns
+		// its details even when the destination is a new version.
+		if move != nil && flow.FamilyID(move.Ref) == flow.FamilyID(d.Ref) {
+			return flow.Preview{}, errWorkflowDetailsExist
+		}
 		details = *d.InitialDetails
 		if err := details.Validate(); err != nil {
 			return flow.Preview{}, err
@@ -286,7 +293,7 @@ func (s *Store) saveWorkflow(ctx context.Context, id domain.ProjectID, d flow.De
 		f, err := q.TouchWorkflowFamily(ctx, gen.TouchWorkflowFamilyParams{ProjectID: string(id), Family: flow.FamilyID(d.Ref), Name: strings.TrimSpace(details.Name), Description: details.Description})
 		if errors.Is(err, sql.ErrNoRows) {
 			if d.InitialDetails != nil && !slices.Contains(retired, flow.FamilyID(d.Ref)) {
-				return errors.New("this workflow already exists. Review its details or choose a new ID")
+				return errWorkflowDetailsExist
 			}
 			return errors.New("this workflow ID was permanently deleted. Choose another ID")
 		}

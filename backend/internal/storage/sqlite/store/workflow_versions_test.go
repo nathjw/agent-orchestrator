@@ -69,6 +69,10 @@ func TestWorkflowVersionMovePreservesConcurrentDetails(t *testing.T) {
 	update.Details = &flow.Details{Name: "Operator edit", Description: "Keep this description"}
 	_, err = s.ManageWorkflow(ctx, id, update)
 	require.NoError(t, err)
+	sibling := flow.Definition{Ref: "team.only@2", Source: "id: team.only@2\nsteps: []",
+		InitialDetails: &flow.Details{Name: "Stale creation details", Description: "Do not overwrite"}}
+	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", sibling, nil, &from)
+	require.ErrorContains(t, err, "already exists")
 	target := flow.Definition{Ref: "team.other@1", Source: "id: team.other@1\nsteps: []"}
 	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", target, nil, &from)
 	require.ErrorContains(t, err, "workflow changed")
@@ -89,6 +93,9 @@ func TestWorkflowVersionMovePreservesConcurrentDetails(t *testing.T) {
 	require.Equal(t, current, projectWorkflow(t, s, id, d.Ref))
 	// An explicit move after reloading the source can use the fresh generation.
 	from.Generation = current.Family.Generation
+	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", sibling, nil, &from)
+	require.ErrorContains(t, err, "already exists")
+	require.Equal(t, current, projectWorkflow(t, s, id, d.Ref))
 	_, err = s.EditWorkflowDocument(ctx, id, "draft", "", target, nil, &from)
 	require.NoError(t, err)
 }
