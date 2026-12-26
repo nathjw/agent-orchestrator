@@ -120,8 +120,13 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		save([...before, { ...route, reply }]);
 	}
 	function back() {
-		if (compactReply) { setReply(false); return true; }
-		if (preview) { preview(); return true; }
+		if (preview) {
+			// Removing a focused portal need not fire blur. Only the folded
+			// reply keeps the companion available for the next unfold.
+			setReply(false);
+			if (!compactReply) preview();
+			return true;
+		}
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
 		else if (before.length) save(before);
 		else return onExit?.() ?? false;

@@ -194,6 +194,20 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	assert.equal(await editor.isVisible(), false);
 	await unfold();
+	// Closing a focused companion may remove it without a blur target.
+	await editor.focus();
+	await page.keyboard.press("Escape");
+	await button("Beside chat").waitFor();
+	assert.equal(await editor.isVisible(), false);
+	await cover();
+	await page.waitForFunction(() => !document.querySelector(".dual"));
+	await back();
+	await editor.waitFor();
+	assert.equal(await diff.isVisible(), false);
+	assert.equal(await editor.inputValue(), "Please check the limit.");
+	await capture("chat-after-split-dismissal");
+	await button("Changes").click();
+	await unfold();
 	await diff.waitFor();
 	await button("Checks").press("Enter");
 	await page.getByText("in progress").waitFor();

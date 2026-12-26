@@ -9,12 +9,19 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	const confirm = (name, action) => dialog(name).getByRole("button", { name: action, exact: true }).tap();
 	const detail = page.getByLabel("Work item", { exact: true });
 	const status = pattern => detail.getByText(pattern).first().waitFor();
-	const enter = async (scroll = false) => {
+	const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+	const checkReturnedRow = async (moved, scenario) => {
+		assert.ok(await moved.evaluate(el => {
+			const row = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
+			return el === document.activeElement && row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
+		}), scenario);
+	};
+	const enter = async anchor => {
 		await tap(/River Atlas/);
 		await tap("Queue");
-		if (scroll) {
-			await row("crossings").evaluate(el => el.scrollIntoView({ block: "start" }));
-			await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("view"))?.entries.some(([, v]) => v?.item === "crossings" && v.top > 0));
+		if (anchor) {
+			await row(anchor).evaluate(el => el.scrollIntoView({ block: "start" }));
+			await page.waitForFunction(id => JSON.parse(sessionStorage.getItem("view"))?.entries.some(([, v]) => v?.item === id && v.top > 0), anchor);
 		}
 		await row("contrast").tap();
 		await status(/Draft · Revision/);
@@ -76,6 +83,30 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	// The previous page can checkpoint on unload. Reset in the new document
 	// before the app restores its workspace, after that last write.
 	await page.addInitScript(() => sessionStorage.clear());
+	// Move into the old anchor's position without changing the scroll offset.
+	await page.reload();
+	await page.evaluate(() => {
+		const lab = window.editorLab;
+		lab.delayMove = true;
+		lab.proposal.position = 2;
+		const template = lab.items.find(i => i.id === "tiles");
+		for (let i = 0; i < 12; i++) lab.items.push({ ...template, id: "tile-" + i, position: i + 3 });
+	});
+	await enter("tiles");
+	await tap("Move up");
+	await tap("Move item");
+	await page.waitForFunction(() => !!window.editorLab.release);
+	await back();
+	await row("tiles").waitFor();
+	await settle();
+	assert.match(await row("contrast").innerText(), /3 ·/);
+	await page.evaluate(() => window.editorLab.release());
+	await row("contrast").filter({ hasText: "Revision 4" }).waitFor();
+	await settle();
+	assert.match(await row("contrast").innerText(), /2 ·/);
+	await checkReturnedRow(row("contrast"), "same lane");
+	assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);
+	await capture("moved-up-after-refresh");
 	// Exercise Back both before the new lane arrives and after the new
 	// position is known but outside the first page.
 	for (const scenario of ["delayed", "moved on", "page two"]) {
@@ -87,7 +118,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 				for (let i = 0; i < 28; i++) lab.items.push({ ...template, id: "label-" + i, position: 2 + i });
 			} else lab.delayMove = true;
 		}, scenario);
-		await enter(scenario === "page two");
+		await enter(scenario === "page two" ? "crossings" : undefined);
 		await tap("Move");
 		await field("Destination lane").selectOption("lane-1");
 		await tap("Move item");
@@ -99,15 +130,12 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		const moved = page.locator(".queue-lane").filter({ hasText: "Research" }).locator('[data-anchor="contrast"]');
 		await moved.waitFor();
 		// Let the reading pane's mutation and resize observers restore any saved anchor.
-		await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+		await settle();
 		if (scenario === "moved on") {
 			assert.ok(await field("Search lanes").evaluate(el => el === document.activeElement));
 		} else {
 			if (scenario === "page two") assert.match(await moved.innerText(), /31 ·/);
-			assert.ok(await moved.evaluate(el => {
-				const row = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
-				return el === document.activeElement && row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
-			}), scenario);
+			await checkReturnedRow(moved, scenario);
 			await capture(scenario === "page two" ? "moved-page-two" : "moved-after-refresh");
 		}
 		assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);

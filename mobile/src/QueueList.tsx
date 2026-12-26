@@ -5,7 +5,7 @@ import { useQueueEdits } from "./FileScreens";
 import { LaneSheets, QueueFeedback, useLaneEditor } from "./LaneEditor";
 import { Confirmation } from "./Surface";
 import { QueryState } from "./TaskList";
-import { ReadingPane, useView } from "./Workspace";
+import { ReadingPane, useView, type Anchor } from "./Workspace";
 import { TextField } from "./WorkFields";
 import type { Detail, Navigation } from "./Shell";
 import { impact } from "./queueActions";
@@ -86,7 +86,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	const [tab, select] = useView({ project, form: "queue" }, "tab", "Lanes");
 	const scope = { project, form: "queue-" + tab };
 	const [search, find] = useView(scope, "search", "");
-	const [, reset] = useView(scope, "anchor", undefined);
+	const [, setAnchor] = useView<Anchor | undefined>(scope, "anchor", undefined);
 	const [pages, more] = useView<Record<string, number>>(scope, "pages", {});
 	const term = search.trim().toLowerCase();
 	const matches = (i: Summary) => !term || [i.title, i.id, i.promptPreview, i.leadSessionId, i.category, i.outcome, i.taskGroupId]
@@ -128,13 +128,14 @@ export function QueueList({ nav }: { nav: Navigation }) {
 			}
 		}
 		if (target.current) {
-			const pane = target.current.closest(".reading");
-			const top = pane?.scrollTop;
-			target.current.scrollIntoView?.({ block: "nearest" });
-			// The page mutation observer runs before the next scroll event.
-			// Retire the old anchor only if revealing the row moved the list.
-			if (pane?.scrollTop !== top) reset(undefined);
-			target.current.focus({ preventScroll: true });
+			const row = target.current;
+			row.scrollIntoView?.({ block: "nearest" });
+			// A reorder can put this row at the old anchor's offset without
+			// a scroll event. Pin it before the reading pane observes the move.
+			const pane = row.closest(".reading");
+			if (pane) setAnchor({ item: returnTo.item, top: pane.scrollTop,
+				offset: row.getBoundingClientRect().top - pane.getBoundingClientRect().top });
+			row.focus({ preventScroll: true });
 		}
 		setReturnTo(undefined);
 	});
@@ -175,7 +176,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 							{t}{t === "Needs you" && !!state.alerts.length && " (" + state.alerts.length + ")"}</button>)}
 					</div>
 					<TextField key={tab} scope={scope} label={tab === "Needs you" ? "Search alerts" : "Search " + tab.toLowerCase()} placeholder="Title, ID, category or brief"
-						maxLength={160} value={search} change={s => { reset(undefined); more(undefined); find(s); }} />
+						maxLength={160} value={search} change={s => { setAnchor(undefined); more(undefined); find(s); }} />
 					{missing.map(e => <button className="secondary" key={e.item} disabled={!client}
 						onClick={event => nav.select({ kind: "item", item: e.item, revision: e.revision, edit: true }, event.currentTarget)}>
 						Open phone copy · {e.item} · Revision {e.revision}</button>)}

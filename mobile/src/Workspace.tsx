@@ -288,7 +288,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	</label>;
 }
 
-interface Anchor { item?: string; sequence?: number; offset: number; top: number }
+export interface Anchor { item?: string; sequence?: number; offset: number; top: number }
 
 // Mark stable message/file/row identities with data-anchor. Restore relative
 // to that content after reflow or a prepend, even when rows changed height.
