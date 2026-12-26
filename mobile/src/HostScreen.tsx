@@ -79,7 +79,7 @@ export function HostScreen({ port, initial, view }: Props) {
 	const [draft, setDraft] = useState<Draft>(start);
 	const [busy, setBusy] = useState("");
 	const [notice, setNotice] = useState("");
-	const [failure, setFailure] = useState<{ message: string; handle?: string }>();
+	const [failure, setFailure] = useState<{ op: Command["op"]; message: string; handle?: string }>();
 	const [scopes] = useState(() => {
 		const value = new HostScopes();
 		value.sync(initial);
@@ -122,8 +122,11 @@ export function HostScreen({ port, initial, view }: Props) {
 			}
 			if (refresh) {
 				if (!showing) setNotice("");
-				if (!next || result.error === "STORAGE") setFailure({ handle, message: messages.STORAGE });
+				if (!next || result.error === "STORAGE") setFailure({ op: command.op, handle, message: messages.STORAGE });
 				else if (!showing) setFailure(undefined);
+				else if (!result.error) {
+					setFailure(previous => previous?.op === "reconnect" && previous.handle === handle ? undefined : previous);
+				}
 				return;
 			}
 			const paired = command.op === "pair" && next && next.hosts.length > hosts.length;
@@ -142,11 +145,11 @@ export function HostScreen({ port, initial, view }: Props) {
 			if (result.error && result.error !== "CANCELLED") {
 				// A failed selection write can leave the previous host active.
 				const target = command.op === "select" && next?.active !== handle ? undefined : handle;
-				setFailure({ handle: target, message: messages[result.error] });
+				setFailure({ op: command.op, handle: target, message: messages[result.error] });
 			}
 		} catch {
 			if (!controller.signal.aborted) {
-				setFailure({ message: "Connection interrupted. Reopen AO to check the saved pairing." });
+				setFailure({ op: command.op, handle, message: "Connection interrupted. Reopen AO to check the saved pairing." });
 			}
 		} finally {
 			if (pending.current === controller) { pending.current = null; setBusy(""); }

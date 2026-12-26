@@ -182,3 +182,22 @@ it("surfaces a storage failure on a refresh that also revoked the device", async
 	expect(screen.getByText(/Selected · Revoked/)).toBeVisible();
 	expect(screen.queryByText("Reconnect")).toBeNull();
 });
+
+it("clears an obsolete reconnect alert after refresh but preserves host form validation", async () => {
+	const { reply } = setup(one);
+	await reply(one);
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Lab" }));
+	fireEvent.click(screen.getByText("Reconnect to saved address"));
+	await reply({ ...one, hosts: [{ ...lab, status: "OFFLINE" }] }, "OFFLINE");
+	expect(screen.getByRole("alert")).toHaveTextContent("Host unreachable");
+	fireEvent(document, new Event("visibilitychange"));
+	await reply(one);
+	expect(screen.queryByRole("alert")).toBeNull();
+
+	fill("Host name", "My\tLab");
+	fireEvent.click(screen.getByText("Save changes"));
+	await reply(one, "LABEL");
+	fireEvent(document, new Event("visibilitychange"));
+	await reply(one);
+	expect(screen.getByRole("alert")).toHaveTextContent("host name");
+});
