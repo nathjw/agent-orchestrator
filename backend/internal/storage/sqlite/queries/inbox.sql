@@ -11,6 +11,28 @@ WITH interactions AS (
  AND (a.turn_id IS NULL OR EXISTS (SELECT 1 FROM conversation_turns turn WHERE turn.id=a.turn_id
  AND turn.state='running' AND turn.rolled_back_at IS NULL AND turn.handled_by_session_id=c.current_session_id))
  AND (a.branch_id='' OR a.branch_id=c.active_branch_id)
+), manual_reviews AS (
+ -- A native COMMENT can request changes without changing the provider decision.
+ -- Mirror GetNotificationReviewAutoInject even when there is no notification.
+ SELECT p.url FROM pr p JOIN review_run r ON r.session_id=p.session_id AND r.pr_url=p.url
+  AND p.head_sha<>'' AND r.target_sha=p.head_sha
+  AND (r.workflow_base_sha='' OR r.workflow_base_sha=p.base_sha)
+ WHERE p.pr_state='open' AND r.parent_run_id='' AND r.verdict='changes_requested'
+ AND r.status IN ('complete','delivered')
+ AND (r.auto_inject_review=FALSE OR (r.github_review_id<>'' AND (
+  EXISTS(SELECT 1 FROM pr_reviews v WHERE v.pr_url=p.url AND v.review_id=r.github_review_id AND v.auto_inject_review=FALSE)
+  OR EXISTS(SELECT 1 FROM pr_comment c WHERE c.pr_url=p.url AND c.review_id=r.github_review_id AND c.auto_inject_review=FALSE))))
+ AND NOT EXISTS(SELECT 1 FROM review_run newer WHERE newer.session_id=r.session_id AND newer.pr_url=r.pr_url
+  AND newer.parent_run_id='' AND newer.target_sha=r.target_sha AND newer.harness=r.harness
+  AND (newer.workflow_base_sha='' OR newer.workflow_base_sha=p.base_sha)
+  AND newer.status IN ('complete','delivered')
+  AND (newer.created_at>r.created_at OR (newer.created_at=r.created_at AND newer.id>r.id)))
+ UNION
+ SELECT p.url FROM pr p JOIN sessions s ON s.id=p.session_id
+ WHERE p.pr_state='open' AND p.review_decision='changes_requested'
+ AND COALESCE((SELECT v.auto_inject_review FROM pr_reviews v WHERE v.pr_url=p.url
+  AND v.state='changes_requested' AND (v.target_sha='' OR v.target_sha=p.head_sha)
+  ORDER BY v.submitted_at DESC,v.review_id DESC LIMIT 1),s.auto_inject_review)=FALSE
 ), candidates AS (
  SELECT r.root AS agent, c.status AS kind, c.effect_key AS ref, r.id AS run, c.revision AS revision
  FROM workflow_commands c JOIN workflow_runs r ON r.id=c.run_id
@@ -36,15 +58,18 @@ WITH interactions AS (
  UNION ALL
  SELECT task_id,'recovery',id,'',revision FROM task_operations WHERE phase='recovery_required'
  UNION ALL
- SELECT n.session_id,'merge',n.pr_url,'',p.number FROM notifications n
- JOIN pr p ON p.url=n.pr_url AND p.session_id=n.session_id
- LEFT JOIN task_auto_merge m ON m.task_id=n.session_id
- WHERE n.type='ready_to_merge' AND n.resolved_at IS NULL AND p.pr_state='open'
- AND COALESCE((SELECT json_extract(w.settings_json,'$.autoMerge') FROM work_queue_items w
- WHERE w.lead_session_id<>'' AND w.lead_session_id=n.session_id ORDER BY w.created_at DESC LIMIT 1),m.enabled,0)=0
+ SELECT p.session_id,'review',p.url,'',p.number FROM manual_reviews r JOIN pr p ON p.url=r.url
  UNION ALL
- SELECT s.id,'review',p.url,'',p.number FROM pr p JOIN sessions s ON s.id=p.session_id
- WHERE p.pr_state='open' AND p.review_decision='changes_requested' AND s.auto_inject_review=0
+ -- A resolved unread notice can suppress a second ready notification. Use
+ -- current PR facts and the owning queue or task policy in this snapshot.
+ SELECT p.session_id,'merge',p.url,'',p.number FROM pr p JOIN sessions s ON s.id=p.session_id
+ JOIN sessions lead ON lead.id=COALESCE(s.task_parent_id,s.id)
+ LEFT JOIN task_auto_merge m ON m.task_id=lead.id
+ WHERE p.pr_state='open' AND p.mergeability='mergeable' AND p.url NOT IN (SELECT url FROM manual_reviews)
+ AND COALESCE((SELECT COALESCE(json_extract(w.settings_json,'$.autoMerge'),0) FROM work_queue_items w
+  WHERE (w.lead_session_id<>'' AND w.lead_session_id=lead.id)
+    OR (lead.client_request_id GLOB 'work:queue-lead-*' AND w.id=substr(lead.client_request_id,length('work:queue-lead-')+1))
+  ORDER BY w.created_at DESC LIMIT 1),m.enabled,0)=0
 )
 SELECT CAST(COALESCE(s.project_id,'') AS TEXT) AS project,root.id AS task,root.created_at AS created,
  s.id AS agent_id,s.created_at AS agent_created,s.session_mode,
@@ -103,10 +128,10 @@ WITH recent AS (
  FROM sessions s WHERE s.project_id IS NULLIF(CAST(sqlc.arg(project) AS TEXT),'')
  ORDER BY s.updated_at DESC,s.id LIMIT sqlc.arg(window_size)
 ), checks AS (
- SELECT p.session_id AS agent,p.url AS ref,p.updated_at AS stamp,'ci_'||p.ci_state AS kind,p.url AS url,p.title AS label,'' AS seen
+ SELECT p.session_id AS agent,p.url AS ref,COALESCE(p.ci_observed_at,p.updated_at) AS stamp,'ci_'||p.ci_state AS kind,p.url AS url,p.title AS label,'' AS seen
  FROM pr p JOIN sessions s ON s.id=p.session_id
  WHERE s.project_id IS NULLIF(CAST(sqlc.arg(project) AS TEXT),'') AND p.ci_state<>'unknown'
- ORDER BY p.updated_at DESC,p.url LIMIT sqlc.arg(window_size)
+ ORDER BY COALESCE(p.ci_observed_at,p.updated_at) DESC,p.url LIMIT sqlc.arg(window_size)
 ), automation AS (
  SELECT s.id AS agent,m.id AS ref,m.created_at AS stamp,'automation' AS kind,'' AS url,'' AS label,'' AS seen
  FROM conversation_messages m JOIN conversations c ON c.id=m.conversation_id
@@ -135,4 +160,7 @@ FROM activity x LEFT JOIN sessions s ON s.id=x.agent AND s.project_id IS NULLIF(
  LEFT JOIN sessions root ON root.id=COALESCE(s.task_parent_id,s.id)
  LEFT JOIN pr p ON p.url=x.url AND p.session_id=s.id
  LEFT JOIN notifications n ON x.seen<>'' AND n.id=x.ref
-ORDER BY x.stamp DESC,x.kind,x.ref LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+ORDER BY x.stamp DESC,x.ref,x.kind LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: InboxOpenComments :many
+SELECT is_bot,file,line FROM pr_comment WHERE pr_url=? AND resolved=FALSE;

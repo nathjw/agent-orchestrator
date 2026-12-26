@@ -111,7 +111,16 @@ func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, 
 					continue
 				}
 				entry.Evidence = evidence
-			case "merge", "review":
+			case "merge":
+				ready, err := inboxMergeReady(ctx, q, a.Reference)
+				if err != nil {
+					return err
+				}
+				if !ready {
+					continue
+				}
+				fallthrough
+			case "review":
 				entry.PRURL, entry.Number, entry.Revision = a.Reference, a.Revision, 0
 			}
 			entries = append(entries, entry)
@@ -171,4 +180,29 @@ func (c *Coordinator) inboxEvidence(ctx context.Context, q *gen.Queries, a gen.I
 		return "", nil
 	}
 	return effect.Evidence, err
+}
+
+func inboxMergeReady(ctx context.Context, q *gen.Queries, url string) (bool, error) {
+	pr, err := q.GetPR(ctx, url)
+	if err != nil {
+		return false, err
+	}
+	ready := domain.MergeReadiness{
+		Draft: pr.IsDraft != 0, Merged: pr.IsMerged != 0, Closed: pr.IsClosed != 0,
+		CI: pr.CIState, Review: pr.ReviewDecision, Mergeability: pr.Mergeability,
+	}
+	if !ready.ReadyToMerge() {
+		return false, nil
+	}
+	comments, err := q.InboxOpenComments(ctx, url)
+	if err != nil {
+		return false, err
+	}
+	for _, comment := range comments {
+		if domain.IsActionableReviewComment(false, comment.IsBot != 0, comment.File, int(comment.Line)) {
+			ready.UnresolvedComments = true
+			break
+		}
+	}
+	return ready.ReadyToMerge(), nil
 }

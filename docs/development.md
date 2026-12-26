@@ -119,7 +119,7 @@ node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --management
 node mobile/discovery.mjs --results
 export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
-(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')

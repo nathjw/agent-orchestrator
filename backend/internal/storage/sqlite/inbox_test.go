@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -76,4 +77,40 @@ func TestInboxBlockersAndActivity(t *testing.T) {
 	held := read()
 	require.Len(t, held, 1)
 	require.Equal(t, "cost", held[0].Category)
+}
+
+func TestInboxActivityVersions(t *testing.T) {
+	db := openMigratedTestDBIn(t, t.TempDir())
+	forkExec(t, db, "INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)")
+	for i := 1; i <= 62; i++ {
+		forkSession(t, db, fmt.Sprintf("task%02d", i), "codex", i)
+	}
+	forkExec(t, db, "UPDATE sessions SET updated_at='2026-01-02 00:00:00', activity_state=CASE WHEN id='task62' THEN 'active' ELSE 'idle' END")
+	q := gen.New(db)
+	page := func(offset int64) []gen.InboxActivityRow {
+		rows, err := q.InboxActivity(t.Context(), gen.InboxActivityParams{Project: "p", WindowSize: offset + 61, PageOffset: offset, PageLimit: 61})
+		require.NoError(t, err)
+		return rows[:min(len(rows), 60)]
+	}
+	t.Run("tied rows cross page boundaries once", func(t *testing.T) {
+		seen := map[string]bool{}
+		for _, row := range append(page(0), page(60)...) {
+			require.False(t, seen[row.Reference], row.Reference)
+			seen[row.Reference] = true
+		}
+		require.Len(t, seen, 62)
+		require.True(t, seen["task62"])
+	})
+	t.Run("review refresh preserves CI order", func(t *testing.T) {
+		forkExec(t, db, "INSERT INTO pr(url,session_id,number,ci_state,updated_at,ci_observed_at) VALUES('link','task01',2,'passing','2026-01-01 00:00:00','2026-01-01 00:00:00')")
+		require.Equal(t, "ci_passing", page(60)[2].Category)
+		require.Equal(t, "2026-01-01", page(60)[2].Stamp.Format("2006-01-02"))
+		forkExec(t, db, "UPDATE pr SET updated_at='2026-01-03 00:00:00', review_decision='approved'")
+		require.Equal(t, "idle", page(0)[0].Category)
+		require.Equal(t, "ci_passing", page(60)[2].Category)
+		require.Equal(t, "2026-01-01", page(60)[2].Stamp.Format("2006-01-02"))
+		forkExec(t, db, "UPDATE pr SET ci_observed_at=NULL")
+		require.Equal(t, "ci_passing", page(0)[0].Category)
+		require.Equal(t, "2026-01-03", page(0)[0].Stamp.Format("2006-01-02"))
+	})
 }
