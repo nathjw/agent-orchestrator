@@ -21,7 +21,8 @@ import { ReviewComparison } from "./WorkflowRunReviews";
 import { CopyText, Control, Documents, Evidence, PinnedTargets } from "./WorkflowRunEvidence";
 import { WorkflowEnding } from "./WorkflowEnding";
 import { WorkflowRecovery } from "./WorkflowRecovery";
-import { expressionName, label } from "../lib/workflow-language";
+import { expressionName, label, port } from "../lib/workflow-language";
+import { outputName } from "../lib/workflow-outputs";
 import "./workflow-run.css";
 
 type Props = {
@@ -65,9 +66,31 @@ function AgentDetails({ card }: { card: Card }) {
 		<strong>{ref ? template : step?.agentSource === "independent" ? "Independent agent" : "Agent details weren’t recorded"}</strong>
 		{step?.requestedSettings && <p>Requested · {step.requestedSettings}</p>}
 		{step?.agentSource && step.agentSession && <p>Assigned · {step.agentSettings || "Settings unavailable"}</p>}
-		{node?.origins?.length ? <p>Inputs · {node.origins.map(path => expressionName("$" + path)).join(", ")}</p> : null}
-		{step?.fileVersions?.length ? <details><summary>Supplied files · {step.fileVersions.length}</summary>
-			{step.fileVersions.map(id => <p key={id}><code>{id}</code></p>)}</details> : null}
+		{!step && node?.origins?.length ? <p>Inputs · {node.origins.map(path => expressionName("$" + path)).join(", ")}</p> : null}
+	</div>;
+}
+
+function InputEvidence({ step }: { step: NonNullable<Card["step"]> }) {
+	const versions = step.inputVersions ?? [];
+	const origins = step.origins ?? {};
+	const names = new Set([...Object.keys(origins), ...versions.map(v => v.input)]);
+	if (!names.size && !step.presented) return null;
+	return <div className="wr-agent">
+		{[...names].map(name => {
+			const files = versions.filter(v => v.input === name);
+			const source = step.deliverable ? outputName(step.deliverable) : origins[name] && expressionName(origins[name]);
+			return <div key={name}>
+				<strong>{step.deliverable ? "Source file" : port(name)}</strong>{source && " ← " + source}
+				{files.length === 1 && files[0].version > 0 && " · v" + files[0].version}
+				{files.length > 1 && " · " + files.length + " files"}
+			</div>;
+		})}
+		{step.presented && <p>Presented for acceptance · {step.presented.reference} · v{step.presented.version}</p>}
+		<details><summary>{versions.length ? "Supplied files and connections" : "Exact connections"}</summary>
+			{Object.entries(origins).map(([key, ref]) => <p key={key}>{key} ← <code>{ref}</code></p>)}
+			{versions.map(v => <p key={v.input + ":" + v.id}>{v.input} · {v.version > 0 ? "v" + v.version : "Version unavailable"} · <code>{v.id}</code></p>)}
+			{step.presented && <p>Session artifact · <code>{step.presented.artifactId}</code> · v{step.presented.version}</p>}
+		</details>
 	</div>;
 }
 
@@ -118,6 +141,7 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{!view.ended && node?.kind === "parallel" && !group && <p>Waits for all {view.edges.filter(e => e.from === node.id && e.meaning === "split").length} branch results.</p>}
 		{card.exit?.location.handler && <WorkflowEnding {...card.exit} />}
 		<AgentDetails card={card} />
+		{step && <InputEvidence step={step} />}
 		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code></>}</details>}
 		{step?.agentSession && <button className="wr-link" type="button" onClick={() => {
 			jumpToTurn(step.agentTurn);

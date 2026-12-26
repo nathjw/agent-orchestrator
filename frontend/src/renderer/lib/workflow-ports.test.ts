@@ -1,3 +1,4 @@
+import { draftOutputs, presentationText } from "./workflow-outputs";
 import { expect, it } from "vitest";
 import { fixtureDefinition } from "./workflow-fixtures.test-support";
 import type { Catalogue } from "./workflow-definitions";
@@ -143,4 +144,34 @@ it("retains child schemas through flatten, concat, forwarding and projections", 
 	}
 	expect(fits(sources.get("$bad.items")!, "Payload[]", caller)).toBe(false);
 	expect(fits(sources.get("$bad.items")!, "Report[]", caller, compatible)).toBe(false);
+});
+
+it("disambiguates named outputs and retains nested constraints across an unchanged transform", () => {
+	const types = { Evaluation: { score: "Int", approved: "Bool" } };
+	const validate = { Evaluation: "$value.approved" };
+	const outputs = { "risk-file": "Artifact", risk_file: "Artifact", result: "Evaluation", possible: "Artifact?" };
+	const version = { ref: "team.files@2", revision: 1, published: true, source: JSON.stringify({ types, validate, outputs }) };
+	const available: Fields[] = [{ id: "review", call: version.ref }, { id: "map", transform: { assessment: "$review.result" } }];
+	const doc = { types, validate };
+	const sources = availableSources({ available }, doc, { ...catalogue, definitions: [version] });
+	for (const port of ["risk-file", "risk_file"]) {
+		const key = "$review." + port;
+		expect(sources.get(key)?.title).toContain(key);
+	}
+	expect(fits(sources.get("$review.possible")!, "Artifact", doc)).toBe(false);
+	expect(fits(sources.get("$map.assessment")!, "Evaluation", doc)).toBe(true);
+	expect(fits(sources.get("$map.assessment")!, "Evaluation", doc, { types })).toBe(false);
+	expect(sources.get("$map.assessment.score")?.type).toBe("Int");
+});
+
+it("distinguishes case-sensitive file keys in every presentation summary", () => {
+	const doc = { outputs: { report: "Artifact", Report: "Artifact" },
+		steps: [{ end: { report: "$first", Report: "$second" } }] };
+	const selections = Object.keys(doc.outputs).map(key => {
+		const choice = draftOutputs({ ...doc, deliverable: key });
+		const text = presentationText(choice);
+		expect(text).toContain(key);
+		return text;
+	});
+	expect(new Set(selections).size).toBe(2);
 });

@@ -2131,3 +2131,20 @@ it.skipIf(!inspections)("engine inspections · distinguishes matching outcomes o
 	expect(screen.getByText("Check delivery dates.")).toBeVisible();
 	expect(screen.queryByText(/reader|briefing|findings/i)).toBeNull();
 });
+
+it.skipIf(!inspections)("engine inspections · separates the assigned appendix, source pin and presented session file", async () => {
+	const run = inspection("named-outputs");
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await user.click(screen.getByRole("button", { name: "Activity" }));
+	const work = within(await screen.findByLabelText("Run activity"));
+	await user.click(work.getAllByRole("button", { name: /Check|Analyst/ }).at(-1)!);
+	const details = screen.getByLabelText("Step details");
+	expect(details).toHaveTextContent(/Evidence ← Research → Appendix · v1/);
+	expect(details).toHaveTextContent("$research.status.count");
+	await user.click(work.getAllByRole("button", { name: /Present/i }).at(-1)!);
+	expect(details).toHaveTextContent("Source file ← briefing · v1");
+	const ref = run.steps!.find(s => s.name === "ao.present")!.presented!;
+	expect(details).toHaveTextContent("Presented for acceptance · " + ref.reference + " · v1");
+	expect(details).toHaveTextContent("Session artifact · " + ref.artifactId);
+});

@@ -87,7 +87,7 @@ export function WorkflowStepInspector({ hostId, projectId, graph, node, doc, cat
 
 			{v.id && !validName(String(v.id)) && <p className="text-error">Use a letter first, then letters, numbers, underscores or hyphens.</p>}
 		</label>}
-		<Uses nodes={dependents} />
+		<Uses nodes={dependents} call={node.kind === "call" ? String(v.id) : undefined} />
 		{node.kind === "call" && <WorkflowCalls {...context} graph={graph} scope={node.scope} catalogue={catalogue} step={v} change={change} inspect={inspect} />}
 		{node.kind === "event" && <>
 			{selectField("event", "When this happens", events.map(c => c.name))}

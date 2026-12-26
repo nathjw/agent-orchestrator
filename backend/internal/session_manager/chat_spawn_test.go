@@ -2186,7 +2186,11 @@ func TestWorkflowPanelSeedPrecedesProvision(t *testing.T) {
 type fileWorkflowStore struct{ *workflowStore }
 
 func (s *fileWorkflowStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
-	docs := flow.ExampleDefinitions()
+	docs := append(flow.ExampleDefinitions(), flow.Definition{Ref: "team.ambiguous@1", TaskType: "planning", Source: `apiVersion: ao/v1
+id: team.ambiguous@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {appendix: Artifact, report: Artifact}
+steps: [{end: insufficient}]`})
 	for i := range docs {
 		docs[i].Published = true
 	}
@@ -2199,6 +2203,12 @@ func TestWorkflowInputsBeforeChatProvision(t *testing.T) {
 	store := &fileWorkflowStore{&workflowStore{fakeStore: st}}
 	m.store = store
 	cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, TaskType: domain.TaskPlanning, WorkflowRef: "team.research@1", Prompt: "How does this work? https://example.org", ClientRequestID: "files", ClientRequestHash: "original"}
+	stale := cfg
+	stale.WorkflowRef = "team.ambiguous@1"
+	_, _, _, launchErr := m.Spawn(t.Context(), stale)
+	if launchErr == nil || !strings.Contains(launchErr.Error(), "Choose the file to present") || len(st.sessions) != 0 || len(launcher.started) != 0 || store.id != "" {
+		t.Fatalf("ambiguous launch %v / %d sessions", launchErr, len(st.sessions))
+	}
 	for _, files := range [][]ports.SpawnAttachment{nil, {{Ext: ".txt"}}} {
 		cfg.Attachments = files
 		_, _, _, err := m.Spawn(t.Context(), cfg)

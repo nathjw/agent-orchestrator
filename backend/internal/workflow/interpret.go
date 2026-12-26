@@ -224,6 +224,13 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 		head, binding := f.watchHead(n), s.OpenedBindings[path]
 		stale := head != binding.WatchHead || s.openedBase(head) != binding.WatchBase
 		if !stale {
+			// A restored call can feed nested projections without entering
+			// the child again. Validate its complete record before projecting.
+			if n.kind == "call" || n.kind == "parallel" || n.kind == "transform" {
+				if err := checked(n.result, path, v); err != nil {
+					return f.block(path, err.Error())
+				}
+			}
 			return result{value: v, waits: waits}
 		}
 		// Rebuild the old wait and its cached projections, including calls

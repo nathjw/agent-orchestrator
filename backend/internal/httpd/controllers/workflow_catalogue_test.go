@@ -944,6 +944,7 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 		}
 	}
 	validate := edit(controllers.WorkflowEdit{Operation: "validate", Definition: d}, 200)
+	require.Equal(t, "briefing", validate.Definition.Deliverable)
 	require.Empty(t, validate.InputIssues)
 	require.Equal(t, 2, *validate.Definition.Requirements["notes"].MinItems)
 	published := edit(controllers.WorkflowEdit{Operation: "publish", Definition: d}, 200)
@@ -989,6 +990,21 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 		require.Empty(t, edit(req, 200).InputIssues)
 		_, err := db.ResolveWorkflow(ctx, "demo", flow.Selection{Ref: id, Task: domain.TaskPlanning, Harness: "codex", Assign: true, Prompt: "compare", Queued: queued})
 		require.ErrorContains(t, err, "Add 2 more files")
+	}
+	// An older launcher may still submit a stale single-file document
+	// and a claimed choice. Resolve the actual published contract.
+	const multi = "lab.analysis@3"
+	d.Source = strings.NewReplacer(id, multi, "outputs: {briefing:", "outputs: {appendix: Artifact, briefing:", "end: {briefing:", "end: {appendix: $report, briefing:").Replace(d.Source)
+	d.Ref = multi
+	d.Deliverable = "briefing"
+	v := edit(controllers.WorkflowEdit{Operation: "publish", Definition: d}, 200)
+	require.True(t, v.Definition.NeedsDeliverable)
+	require.Empty(t, v.Definition.Deliverable)
+	require.Empty(t, v.Definition.TaskType)
+	d.Source = "deliverable: briefing\n" + d.Source
+	for _, queued := range []bool{false, true} {
+		check := &controllers.WorkflowLaunchPreview{LaunchCheck: flow.LaunchCheck{Task: domain.TaskPlanning, Queued: queued, FileCount: new(int), PromptProvided: new(bool)}}
+		edit(controllers.WorkflowEdit{Operation: "preview", Definition: d, Launch: check}, 409)
 	}
 	owners, err := db.LiveWorkflows(ctx)
 	require.NoError(t, err)

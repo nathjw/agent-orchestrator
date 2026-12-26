@@ -34,13 +34,13 @@ export function requirementText(rule: NonNullable<Definition["requirements"]>[st
 	return dataType(rule.type) + (n == null ? "" : " · Minimum " + n);
 }
 
-export function briefingRequirement(def: Definition) {
+export function taskInputSummary(def: Definition) {
 	const contract = taskRequirements(def);
 	if (!contract) return;
 	return requirementText(contract.files) + (contract.question.nonBlank ? " · Question required" : "");
 }
 
-export function BriefingSettings({ definition, catalogue }: { definition: Definition; catalogue: Catalogue }) {
+export function PlanningAgentSettings({ definition, catalogue }: { definition: Definition; catalogue: Catalogue }) {
 	if (definition.taskType !== "planning") return null;
 	const owner = inspect(definition);
 	if (!owner) return null;

@@ -28,6 +28,9 @@ type Reader struct {
 	Instructions string `json:"instructions"`
 }
 type Definition struct {
+	Deliverable      string `json:"deliverable,omitempty"`
+	NeedsDeliverable bool   `json:"needsDeliverable,omitempty"`
+
 	templates       TemplateCatalogue
 	Requirements    map[string]InputRequirement `json:"requirements,omitempty"`
 	InspectionIssue string                      `json:"inspectionIssue,omitempty"`
@@ -115,6 +118,7 @@ var bundledExamples = sync.OnceValue(func() []Definition {
 		if err != nil {
 			panic(err)
 		}
+		out[i].Deliverable, out[i].NeedsDeliverable = v.Definition.Deliverable, v.Definition.NeedsDeliverable
 		out[i].TaskType, out[i].Requirements = v.Definition.TaskType, v.Definition.Requirements
 	}
 	return out
@@ -234,13 +238,8 @@ func (p Plan) binding() string {
 	if _, err := p.ImplementationRoute(); err == nil && !p.Planning() {
 		return "implementation"
 	}
-	if p.Planning() {
+	if p.Planning() || p.root.deliverable != "" {
 		return "planning"
-	}
-	for _, t := range p.root.outputs {
-		if t.kind == "Artifact" && !t.optional {
-			return "planning"
-		}
 	}
 	return ""
 }
@@ -281,6 +280,9 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 		return Plan{}, err
 	}
 	if task != "" {
+		if task == domain.TaskPlanning && first.root.needsDeliverable {
+			return Plan{}, errors.New("$.deliverable: Choose the file to present")
+		}
 		if string(task) != first.binding() {
 			return Plan{}, errors.New("workflow is callable only or incompatible with task type")
 		}
@@ -294,13 +296,7 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				r.OutputOwner = def.Ref
 				inner.Fields["id"] = child
 				sources[child] = inner.Canonical()
-				var port string
-				for _, k := range keys(first.root.outputs) {
-					if t := first.root.outputs[k]; t.kind == "Artifact" && !t.optional {
-						port = k
-						break
-					}
-				}
+				port := first.root.deliverable
 				prompt, files, _ := first.root.taskPorts()
 				fields := inner.Fields["inputs"].(Record)
 				wrapper.Fields["inputs"] = Record{prompt: fields[prompt], files: fields[files]}
@@ -363,6 +359,7 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 	}
 	def.Source = string(b)
 	def.TaskType = p.binding()
+	def.Deliverable, def.NeedsDeliverable = p.root.deliverable, p.root.needsDeliverable
 	def.Requirements = p.root.requirements
 	def.InspectionIssue = ""
 	v.Definition = def
@@ -534,6 +531,9 @@ func Contracts() []NodeContract {
 		add(name, "agent", role.Result, role.Inputs)
 	}
 	for _, name := range keys(r.Actions) {
+		if name == "ao.present" {
+			continue
+		}
 		a := r.Actions[name]
 		add(name, "action", a.Result, a.Inputs)
 	}
@@ -557,4 +557,27 @@ func CopyDefinition(docs []Definition, base, ref string) (Definition, error) {
 		return Definition{Ref: ref, Source: doc.Canonical()}, nil
 	}
 	return Definition{}, errors.New("unknown published source")
+}
+
+// PresentationPort is set only for the synthetic Planning task wrapper.
+// Compilation verifies its action against the child's output contract.
+func (p Plan) PresentationPort() string {
+	if p.snapshot.Registry.OutputOwner == "" {
+		return ""
+	}
+	return p.root.steps[0].body[0].child.deliverable
+}
+
+// PresentationEvidence pairs the exact successful call result with the
+// trusted action's receipt. A pending effect has no such receipt.
+func (p Plan) PresentationEvidence(s RunState) (source, receipt string) {
+	if port := p.PresentationPort(); port != "" && s.Plan == p.hash {
+		outputs, _ := s.Results["$/0/then/0"].(Record)
+		file, _ := outputs[port].(Ref)
+		result, _ := s.Results["$/0/then/1"].(Ref)
+		if file.Kind == "Artifact" && result.Kind == "Receipt" {
+			return file.ID, result.ID
+		}
+	}
+	return "", ""
 }

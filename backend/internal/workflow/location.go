@@ -141,3 +141,22 @@ func (p Plan) locate(path string, visit func(Invocation), resolved **node) (loc 
 }
 
 func (e Effect) MatchesEvidence() bool { return e.Evidence == digest(e.Inputs) }
+
+// InputOrigins describes references from this invocation's pinned graph.
+// Never return literal values or infer a source by matching file contents.
+func (p Plan) InputOrigins(path string) map[string]string {
+	var step *node
+	p.locate(path, nil, &step)
+	if step == nil {
+		return nil
+	}
+	origins := map[string]string{}
+	for k, expr := range step.inputs {
+		if expr.op == "ref" {
+			origins[k] = "$" + strings.Join(expr.path, ".")
+		} else if expr.op != "" {
+			origins[k] = expr.op
+		}
+	}
+	return origins
+}

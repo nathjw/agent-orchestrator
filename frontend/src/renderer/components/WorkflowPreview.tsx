@@ -1,3 +1,4 @@
+import { presentationText } from "../lib/workflow-outputs";
 import type { components } from "../../api/schema";
 import { requirementText } from "./WorkflowBriefing";
 import { type Catalogue, type Definition } from "../lib/workflow-definitions";
@@ -89,6 +90,7 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 		})}
 		<section>
 			<strong>{task ? label(task) + " task" : "Use inside another workflow"}</strong>
+			{presentationText(preview.definition) && <p>{presentationText(preview.definition)}</p>}
 			{Object.entries(preview.definition.requirements ?? {}).map(([key, r]) => <p key={key}>{label(key)} · {requirementText(r)}</p>)}
 			{!task && <p>This version cannot start a task directly.</p>}
 			{preview.maxTurns > 0 && <p>Up to {preview.maxTurns} initial agent assignments. This does not predict total turns, time or cost.</p>}

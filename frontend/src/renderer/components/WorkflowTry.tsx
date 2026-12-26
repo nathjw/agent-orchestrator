@@ -1,3 +1,4 @@
+import { presentationText } from "../lib/workflow-outputs";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
 import type { TemplateScope } from "../hooks/useAgentTemplates";
@@ -119,6 +120,7 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 				<DialogDescription className={subtle}>This example uses no tokens, starts no agents, changes no files and sends nothing to GitHub. Sources are fictional. No web requests are made. It grants no approvals.</DialogDescription>
 			</header>
 			<div className="max-h-[36%] shrink-0 space-y-2 overflow-auto border-b border-border bg-muted/30 px-4 py-2">
+				{current && presentationText(current) && <p className="font-medium">{presentationText(current)}{current.deliverable && " · On success in Planning only"}</p>}
 				{trace && <div className="flex flex-wrap items-center gap-2">
 					<label className="flex min-w-0 max-w-full items-center gap-2">Example
 						<select aria-label="Example" className="min-w-0 rounded-md border border-border bg-background p-1.5" value={form.scenario}

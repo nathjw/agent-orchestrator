@@ -1,3 +1,4 @@
+import { presentationText } from "../lib/workflow-outputs";
 import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -57,6 +58,8 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 			{selected && next && <>
 				<p>Receives {signature(next.inputs)}</p>
 				<p>Returns {signature(next.outputs)}</p>
+				{presentationText(selected) && <p>As a Planning task · {presentationText(selected)}. This call returns all outputs.</p>}
+				{choice?.manual && <p role="status">{choice.manual}</p>}
 				{!!missing?.length && <p>Connect after pinning · {missing.join(", ")}</p>}
 				{next.signals && <p>Signals · {signature(next.signals)}</p>}
 				<button className={button} onClick={() => inspect(selected)}>Inspect {candidate}</button>
@@ -70,7 +73,8 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 			<Mappings {...context} doc={current ?? doc} title="What this step receives"
 				producers={required} fields={record(step.with)} expected={current && record(current.inputs)}
 				change={fields => change({ ...step, with: fields })} />
-			{current && <section><strong>What comes back</strong><span>{signature(current.outputs)}</span></section>}
+			{current && <section><strong>What comes back</strong><span>{signature(current.outputs)}</span>
+				{target && presentationText(target) && <p>As a Planning task · {presentationText(target)}. This call returns all outputs.</p>}</section>}
 			{scope.event === "ao.reviewTarget" && meta?.reviewers && <section>
 				<strong>Reviewers in order</strong>
 				<span>{meta.reviewers.join(" → ")}</span>

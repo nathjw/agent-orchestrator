@@ -97,6 +97,9 @@ func (c *Coordinator) AgentTemplate(ctx context.Context, project domain.ProjectI
 }
 
 type StructuralPreview struct {
+	Deliverable      string `json:"deliverable,omitempty"`
+	NeedsDeliverable bool   `json:"needsDeliverable,omitempty"`
+
 	Assignments     []flow.Assignment     `json:"assignments,omitempty"`
 	PanelWorkflow   string                `json:"panelWorkflow,omitempty"`
 	Definition      AuthorDefinition      `json:"definition"`
@@ -189,7 +192,8 @@ func (c *Coordinator) AgentAuthor(ctx context.Context, project domain.ProjectID,
 	inputs, _ := doc.Fields["inputs"].(flow.Record)
 	outputs, _ := doc.Fields["outputs"].(flow.Record)
 	return StructuralPreview{
-		Definition:   description,
+		Definition:  description,
+		Deliverable: v.Definition.Deliverable, NeedsDeliverable: v.Definition.NeedsDeliverable,
 		LaunchChecks: "Structural checks only. At launch a person must check agent availability, review settings and any publisher consent.",
 		Inputs:       inputs, Outputs: outputs, TaskType: v.Definition.TaskType,
 		Assignments: v.Assignments, PanelWorkflow: v.PanelWorkflow, Calls: v.Calls, Actions: v.Actions, Readers: v.Readers, ReaderContracts: v.ReaderContracts, Bindings: v.Bindings, PanelRoles: v.PanelRoles,

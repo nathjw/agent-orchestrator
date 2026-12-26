@@ -1,3 +1,4 @@
+import { draftOutputs } from "../lib/workflow-outputs";
 import { identityOf, isRecord, type Fields, type Value } from "../lib/workflow-session";
 import type { Catalogue } from "../lib/workflow-definitions";
 import { agentSettings } from "../lib/workflow-ports";
@@ -8,7 +9,7 @@ import { codeBlock, subtle } from "./AgentTemplateSummary";
 
 const fieldNames: Record<string, string> = {
 	agents: "Workflow agents", template: "Template link", instructions: "Reusable instructions", prompt: "Step prompt",
-	with: "Bindings", inputs: "Inputs", outputs: "Outputs", returns: "Result", validate: "Validators", types: "Data types",
+	deliverable: "Present for acceptance", with: "Bindings", inputs: "Inputs", outputs: "Outputs", returns: "Result", validate: "Validators", types: "Data types",
 	repeat: "Repeat limit", forward: "Forwarded events", roster: "Review roster", call: "Workflow call", human: "Human decision",
 	requireNotes: "Required notes", watch: "Event handlers", signals: "Signals", if: "Condition", end: "Outcome", reason: "What happened?", guidance: "Suggested next step",
 };
@@ -30,7 +31,7 @@ export function WorkflowComparison({ before, after, catalogue }: { catalogue?: C
 	if (!before || !after) return <p>Exact document unavailable. Open the source to check this version.</p>;
 	const changes = differences(before, after);
 	const rows: Difference[] = [];
-	const root = (doc: Fields) => Object.fromEntries(Object.entries(doc).filter(([k]) => !["id", "steps", "watch"].includes(k)));
+	const root = (doc: Fields) => Object.fromEntries(Object.entries(doc).filter(([k]) => !["id", "steps", "watch", "deliverable"].includes(k)));
 	const summary = (a: Fields, b: Fields, prefix = "") => {
 		for (const change of differences(a, b)) {
 			const [field, ...keys] = change.path.slice(1).split("/");
@@ -38,6 +39,12 @@ export function WorkflowComparison({ before, after, catalogue }: { catalogue?: C
 		}
 	};
 	summary(root(before), root(after));
+	const selected = (doc: Fields) => {
+		const result = draftOutputs(doc, catalogue);
+		return result.invalid ? "Unavailable" : result.needsDeliverable ? "Choose the file to present" : result.deliverable && result.deliverable + (result.explicit ? "" : " · Automatic");
+	};
+	const fromPort = selected(before), toPort = selected(after);
+	if (fromPort || toPort) rows.unshift({ path: "Present for acceptance", before: fromPort, after: toPort });
 	for (const alias of Object.keys(record(before.agents))) {
 		const a = record(record(before.agents)[alias]), b = record(record(after.agents)[alias]);
 		if (!Object.hasOwn(record(after.agents), alias) || a.template === b.template) continue;

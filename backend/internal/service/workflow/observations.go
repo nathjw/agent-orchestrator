@@ -202,7 +202,10 @@ func (a *Implementation) Deliver(ctx context.Context, itemID, key string) error 
 		if ok, err := a.Merge.Runtime.Ready(ctx, item); err != nil || !ok {
 			return errors.Join(err, ErrStale)
 		}
-		proof = acceptance(task)
+		proof, err = a.acceptance(ctx, task, v.State)
+		if err != nil {
+			return err
+		}
 	} else {
 		delivery, err := a.Merge.Runtime.Delivery(ctx, item)
 		if err != nil {

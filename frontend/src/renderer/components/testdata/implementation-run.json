@@ -329,6 +329,11 @@
       "location": {
         "node": "$/0/then/0"
       },
+      "origins": {
+        "brief": "$in.prompt",
+        "files": "$in.files",
+        "plan": "$in.plan"
+      },
       "path": "$/0/then/0",
       "name": "task.lead",
       "status": "pending",

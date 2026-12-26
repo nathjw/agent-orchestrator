@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -41,11 +42,36 @@ func pinnedTurn(t *testing.T, dir string, brief string, files []domain.WorkflowI
 		return flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort}, nil
 	})
 	const ref = "team.specification@1"
-	for _, d := range flow.ExampleDefinitions() {
-		if d.Ref == ref {
-			_, err = db.EditWorkflow(ctx, "demo", "publish", "", d)
-			require.NoError(t, err)
-		}
+	for _, d := range []flow.Definition{
+		{Ref: "team.evidence@2", Source: `apiVersion: ao/v1
+id: team.evidence@2
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {appendix: Artifact, briefing: Artifact}
+deliverable: briefing
+agents: {writer: {template: ao.impact-reader@1}}
+steps:
+  - {id: a, agent: writer, session: fresh, prompt: Collect, with: {brief: $in.prompt, files: $in.files}, returns: Artifact}
+  - {id: b, agent: writer, session: fresh, prompt: Write, with: {brief: $in.prompt, files: $in.files}, returns: Artifact}
+  - end: {briefing: $b, appendix: $a}`},
+		{Ref: ref, Source: `apiVersion: ao/v1
+id: team.specification@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {spec: Artifact}
+agents:
+  writer:
+    harness: codex
+    model: default
+    effort: default
+    instructions: Draft a specification.
+    inputs: {brief: Text, files: "Artifact[]", evidence: Artifact}
+    returns: Artifact
+steps:
+  - {id: research, call: team.evidence@2, with: {prompt: $in.prompt, files: $in.files}}
+  - {id: draft, agent: writer, session: fresh, prompt: Write, with: {brief: $in.prompt, files: $in.files, evidence: $research.appendix}, returns: Artifact}
+  - end: {spec: $draft}`},
+	} {
+		_, err = db.EditWorkflow(ctx, "demo", "publish", "", d)
+		require.NoError(t, err)
 	}
 	launch, err := db.ResolveWorkflow(ctx, "demo", flow.Selection{Ref: ref, Task: domain.TaskPlanning, Harness: "codex"})
 	require.NoError(t, err)
@@ -62,38 +88,61 @@ func pinnedTurn(t *testing.T, dir string, brief string, files []domain.WorkflowI
 	coordinator := svc.Coordinator{Store: db}
 	run := svc.Run{Root: root.ID, ID: "run"}
 	require.NoError(t, coordinator.Start(ctx, svc.Launch{Run: run, Live: true, Timeout: time.Hour, Epoch: task.Epoch, Plan: plan, Policy: 1, Inputs: flow.Record{"prompt": brief, "files": refs}, Context: flow.Record{"assign": true}}))
-	view, err := coordinator.View(ctx, run)
-	require.NoError(t, err)
-	require.Len(t, view.Commands, 1)
-	const request = "wf-agent-fixture"
-	require.NoError(t, db.WorkflowWrite(ctx, root.ID, func(q *gen.Queries) error {
-		cmd, err := q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: view.Commands[0].EffectKey, Status: "pending", NextStatus: "claimed", Expires: now.Add(time.Minute).UnixMilli()})
-		if err != nil {
-			return err
+	bind := func(request string) (domain.SessionID, string, string, string) {
+		view, err := coordinator.View(ctx, run)
+		require.NoError(t, err)
+		var effect string
+		for _, cmd := range view.Commands {
+			if cmd.Status == "pending" {
+				require.Empty(t, effect)
+				effect = cmd.EffectKey
+			}
 		}
-		_, err = q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: cmd.EffectKey, Generation: cmd.Generation, AgentRequest: request})
-		return err
-	}))
-	key := domain.CoordinationWorkDeliveryID(request)
-	child, _, err := db.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: "demo", TaskParentID: root.ID, Metadata: root.Metadata, Kind: domain.KindTaskAgent, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, ClientRequestID: key, ClientRequestHash: "hash", CreatedAt: now, UpdatedAt: now})
-	require.NoError(t, err)
-	require.NoError(t, db.CommitClientRequestSession(ctx, child.ID))
-	_, _, err = db.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: request, CallerSessionID: root.ID, TargetSessionID: child.ID, RequestHash: "hash", PayloadJSON: "{}", Operation: "spawn", WakeState: "unavailable", CreatedAt: now})
-	require.NoError(t, err)
-	conv, err := db.CreateConversation(ctx, key, domain.ConversationScopeSession, "", child.ID, now)
-	require.NoError(t, err)
-	require.NoError(t, db.ClaimChatControllerGeneration(ctx, child.ID, key))
-	_, err = db.AppendUserMessage(ctx, conv.ID, child.ID, key, domain.ConversationMessage{ID: "msg", Origin: domain.MessageOriginAutomation, Text: "draft", ClientMessageID: key}, "turn", now)
-	require.NoError(t, err)
-	require.NoError(t, db.BindTurnToProvider(ctx, "turn", "turn", now))
-	require.NoError(t, db.AcceptCoordinationChatTurn(ctx, request, "turn", now))
+		require.NotEmpty(t, effect)
+		turn := request + "-turn"
+		require.NoError(t, db.WorkflowWrite(ctx, root.ID, func(q *gen.Queries) error {
+			cmd, err := q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: effect, Status: "pending", NextStatus: "claimed", Expires: now.Add(time.Minute).UnixMilli()})
+			if err != nil {
+				return err
+			}
+			_, err = q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: cmd.EffectKey, Generation: cmd.Generation, AgentRequest: request})
+			return err
+		}))
+		key := domain.CoordinationWorkDeliveryID(request)
+		child, _, err := db.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: "demo", TaskParentID: root.ID, Metadata: root.Metadata, Kind: domain.KindTaskAgent, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, ClientRequestID: key, ClientRequestHash: "hash", CreatedAt: now, UpdatedAt: now})
+		require.NoError(t, err)
+		require.NoError(t, db.CommitClientRequestSession(ctx, child.ID))
+		_, _, err = db.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: request, CallerSessionID: root.ID, TargetSessionID: child.ID, RequestHash: "hash", PayloadJSON: "{}", Operation: "spawn", WakeState: "unavailable", CreatedAt: now})
+		require.NoError(t, err)
+		require.NoError(t, db.WorkflowWrite(ctx, root.ID, func(q *gen.Queries) error { return q.SuppressWorkflowWake(ctx, request) }))
+		conv, err := db.CreateConversation(ctx, key, domain.ConversationScopeSession, "", child.ID, now)
+		require.NoError(t, err)
+		require.NoError(t, db.ClaimChatControllerGeneration(ctx, child.ID, key))
+		_, err = db.AppendUserMessage(ctx, conv.ID, child.ID, key, domain.ConversationMessage{ID: request + "-msg", Origin: domain.MessageOriginAutomation, Text: "draft", ClientMessageID: key}, turn, now)
+		require.NoError(t, err)
+		require.NoError(t, db.BindTurnToProvider(ctx, turn, turn, now))
+		require.NoError(t, db.AcceptCoordinationChatTurn(ctx, request, turn, now))
+		return child.ID, conv.ID, turn, effect
+	}
+	for i, content := range []string{"pinned appendix", "separate briefing"} {
+		id, conv, turn, effect := bind(fmt.Sprintf("wf-agent-%d", i))
+		raw := fmt.Sprintf(`{"content":%q}`, content)
+		_, err := coordinator.AgentIO(caller.WithAgentScope(ctx, string(id), "demo"), id, &raw)
+		require.NoError(t, err)
+		require.NoError(t, db.SettleTurn(ctx, conv, turn, domain.TurnStateCompleted, "", now))
+		require.NoError(t, db.FinishCoordinationWork(ctx, fmt.Sprintf("wf-agent-%d", i), "completed", "", "", now))
+		coordinator.Clock = func() time.Time { return now.Add(2 * time.Minute) }
+		require.NoError(t, coordinator.Reconcile(ctx, run, effect, &svc.Implementation{Coordinator: &coordinator, Run: run, Plan: plan}))
+		coordinator.Clock = nil
+	}
+	child, _, _, _ := bind("wf-agent-fixture")
 	ids := make([]string, len(refs))
 	for i, value := range refs {
 		r, ok := value.(flow.Ref)
 		require.True(t, ok)
 		ids[i] = r.ID
 	}
-	return child.ID, ids
+	return child, ids
 }
 
 func TestWorkflowSaveScoped(t *testing.T) {
@@ -177,8 +226,9 @@ func TestWorkflowSaveScoped(t *testing.T) {
 	require.NotContains(t, inputs, base64.StdEncoding.EncodeToString(files[1].Content))
 	var data struct {
 		Inputs struct {
-			Brief string
-			Files []flow.Ref
+			Brief    string
+			Files    []flow.Ref
+			Evidence flow.Ref
 		}
 		Files map[string]struct {
 			Name          string
@@ -188,7 +238,16 @@ func TestWorkflowSaveScoped(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(inputs), &data))
 	require.Equal(t, brief, data.Inputs.Brief)
 	require.Len(t, data.Inputs.Files, len(files))
-	require.Len(t, data.Files, len(files))
+	require.Len(t, data.Files, len(files)+1)
+	evidence := data.Inputs.Evidence.ID
+	require.NotEmpty(t, evidence)
+	require.Equal(t, 1, data.Files[evidence].Version)
+	dest := filepath.Join(output, "evidence.md")
+	require.NoError(t, save(evidence, dest))
+	evidenceBody, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, "pinned appendix", string(evidenceBody))
+	require.Error(t, save("appendix", filepath.Join(output, "by-label")))
 	for i, ref := range refs {
 		require.Equal(t, ref, data.Inputs.Files[i].ID)
 		require.Equal(t, files[i].Path, data.Files[ref].Name)
@@ -210,7 +269,7 @@ func TestWorkflowSaveScoped(t *testing.T) {
 	require.ErrorContains(t, save(refs[2], filepath.Join(output, "expired")), "expired")
 	entries, err := os.ReadDir(output)
 	require.NoError(t, err)
-	require.Len(t, entries, len(files))
+	require.Len(t, entries, len(files)+1)
 }
 
 func TestWorkflowSaveDamagedReply(t *testing.T) {

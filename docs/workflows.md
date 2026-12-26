@@ -94,6 +94,24 @@ Only ready attachments count. Choose **0** to explicitly allow a question alone.
 
 Validate and publish a new version to change future tasks. A caller passing an input unchanged to an unconditional call must declare at least the same guarantees. The engine checks the actual arguments at every call. You can save an incomplete workflow work item as a draft. Enter the brief and attach the required files before approval.
 
+#### Choose a file and connect other outputs
+
+Open **Workflow settings → Outputs → Present for acceptance**. A finite workflow with one required file selects it automatically. Select it explicitly before adding a second file to keep presenting the original. With several files and no selection you can publish and call the workflow, but starting a Planning task requires a choice. Optional files, lists and fields inside records cannot be selected.
+
+For example, a workflow that produces a report and sources can return both files.
+
+```yaml
+outputs: {briefing: Artifact, appendix: Artifact}
+deliverable: briefing
+steps:
+  # Earlier steps produce report and sources.
+  - end: {briefing: $report, appendix: $sources}
+```
+
+Each successful ending must supply the required outputs. Only the outer Planning task presents a file. A caller that names its call `research` can choose **Research → Appendix** for an agent input. The YAML binding `with: {evidence: $research.appendix}` stays on that output even if the presentation choice changes. For a typed record use the full path, such as `$research.status.count`. If an output disappears in a new version, use **Fix here** to reconnect the affected input.
+
+**Try** simulates the workflow without delivering anything. In **Run → Activity**, select the receiving step to see the source and pinned version. Select **Present the file** to compare the source with the session artifact version offered for human acceptance.
+
 #### Explain why a workflow ended
 
 Select an End step and choose **Insufficient**, **Rejected** or **End after the last attempt**. Enter **What happened?** (up to 500 characters) and optionally a **Suggested next step** (up to 1,000). The preview shows literal text. A suggestion requires a reason. Leave both blank to report just the outcome.

@@ -238,3 +238,53 @@ it("does not infer a split restore from matching indices after unrelated YAML ch
 	expect(field("Bind design")).toHaveFocus();
 	expect(screen.queryByRole("button", { name: "Use v1 again" })).toBeNull();
 });
+
+it("repairs an exact named output independently of the file chosen for Planning", async () => {
+	const inputs = { prompt: "Text", files: "Artifact[]" };
+	const outputs = { briefing: "Artifact", appendix: "Artifact", score: "Int" };
+	const child = { ...definition({ id: "team.evidence@2", inputs, outputs, steps: [] }), ref: "team.evidence@2", published: true };
+	const draft = definition({ id: ref, inputs, outputs, agents: { analyst: { inputs: { evidence: "Artifact" }, returns: "Text" } },
+		steps: [{ id: "research", call: child.ref, with: { prompt: "$in.prompt", files: "$in.files" } },
+			{ id: "check", agent: "analyst", session: "fresh", with: { evidence: "$research.sources" }, returns: "Text" },
+			{ end: { briefing: "$research.briefing", appendix: "$research.appendix", score: "$research.score" } }] });
+	const library = { ...catalogue, definitions: [child, draft] };
+	const user = open(draft, library);
+	await user.click(button("Focus"));
+	await user.click(button("Fix here"));
+	const picker = field("Bind evidence");
+	expect(picker).toHaveFocus();
+	expect(picker).toHaveValue("");
+	expect(within(picker).getByRole("option", { name: /Research → Score.*Needs One file/i })).toBeDisabled();
+	await user.selectOptions(picker, "$research.appendix");
+	await user.click(button("Show Research"));
+	await user.click(button("Back to Check"));
+	expect(field("Bind evidence")).toHaveValue("$research.appendix");
+	await user.click(button("Workflow settings"));
+	await user.click(screen.getByText("Outputs", { selector: "summary" }));
+	const choice = field("Present for acceptance");
+	expect(choice).toHaveDisplayValue("Choose the file to present");
+	await user.selectOptions(choice, "briefing");
+	await user.click(button("YAML"));
+	const yaml = field("Workflow YAML") as HTMLTextAreaElement;
+	expect(load(yaml.value)).toMatchObject({ deliverable: "briefing" });
+	expect(load(yaml.value)).toHaveProperty("steps.1.with.evidence", "$research.appendix");
+	await user.click(button("Undo"));
+	expect(load(yaml.value)).not.toHaveProperty("deliverable");
+	await user.click(button("Redo"));
+	const saved = { ...draft, source: yaml.value.replace('deliverable: "briefing"', 'deliverable: "removed"') };
+	cleanup();
+	open({ ...saved, document: JSON.stringify(load(saved.source)) }, library);
+	await user.click(button("YAML"));
+	host.POST.mockResolvedValueOnce({ error: { ...error, details: { document: ref, reason: "deliverable", path: "$.deliverable" } } });
+	await user.click(button("Validate and preview"));
+	await screen.findByText("Choose the exact name of a required file output.");
+	await user.click(button("Canvas"));
+	await user.click(await screen.findByRole("button", { name: "Fix here" }));
+	expect(field("Present for acceptance")).toHaveFocus();
+	expect(field("Present for acceptance")).toHaveAttribute("aria-invalid", "true");
+	await user.selectOptions(field("Present for acceptance"), "appendix");
+	await user.click(button("YAML"));
+	const fixed = load((field("Workflow YAML") as HTMLTextAreaElement).value);
+	expect(fixed).toHaveProperty("deliverable", "appendix");
+	expect(fixed).toHaveProperty("steps.1.with.evidence", "$research.appendix");
+});

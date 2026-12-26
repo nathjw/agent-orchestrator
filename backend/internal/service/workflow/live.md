@@ -163,11 +163,14 @@ A timeout, cancellation during submission, lost commit or legacy inspection with
    delivery signal against the expanded calls. The built-in and copies
    use the same compiler,
    reducer, journal, lifecycle and delivery services.
-6. A standalone document workflow runs inside a Planning caller that
-   presents the first required Artifact output in sorted port order.
-   A nested call returns its outputs to its caller. Only the task lifecycle
-   can provide the accepted fact. The queue also checks settled owned work.
-   The lead's saved Planning prompt controls the requested output choice.
+6. A finite Planning task wraps its root call and presents the exact
+   required Artifact named by `deliverable`. A single eligible output is
+   implicit. Other finite workflows can still be called without a selection.
+   A nested call returns the entire named record. Only the host wrapper
+   may invoke `ao.present`. Its receipt binds the sealed input pin to the
+   versioned session artifact. Only the task lifecycle can provide the
+   accepted fact. The queue also checks settled owned work. Interactive
+   Planning keeps the lead's saved instructions and completion mechanism.
 
 ## Catalogue and decisions
 

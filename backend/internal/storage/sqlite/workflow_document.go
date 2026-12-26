@@ -132,6 +132,13 @@ func agentDependencies(source string) (obsolete bool, calls []string) {
 }
 
 func init() {
+	sqlitedriver.MustRegisterDeterministicScalarFunction("ao_obsolete_presentation", 1, func(_ *sqlitedriver.FunctionContext, args []driver.Value) (driver.Value, error) {
+		graph, _ := args[0].(string)
+		if obsoletePresentation(graph) {
+			return int64(1), nil
+		}
+		return int64(0), nil
+	})
 	sqlitedriver.MustRegisterDeterministicScalarFunction("ao_agent_dependencies", 1, func(_ *sqlitedriver.FunctionContext, args []driver.Value) (driver.Value, error) {
 		source, _ := args[0].(string)
 		obsolete, calls := agentDependencies(source)
@@ -166,4 +173,78 @@ func init() {
 		}
 		return int64(0), nil
 	})
+}
+
+// Classify the old, canonical Planning graphs at upgrade time. Follow only
+// pinned calls and executable steps. The registry can contain unused actions,
+// and nested workflows may return any number of files to their caller.
+func obsoletePresentation(graph string) bool {
+	var plan struct {
+		Root     string
+		Registry struct{ OutputOwner string }
+		Sources  map[string]string
+	}
+	if json.Unmarshal([]byte(graph), &plan) != nil {
+		return false
+	}
+	// Decode only executable positions. A field named "action" inside a
+	// record or a literal containing "ao.present" has no effect.
+	type step struct {
+		Action, Session, Wait, Call        string
+		Steps, Watch, Parallel, Then, Else []step
+	}
+	entry := plan.Root
+	wrapped := plan.Registry.OutputOwner != ""
+	if wrapped {
+		// Exclude the host's own presentation and task-completion handler.
+		entry = "ao.output@1"
+	}
+	pending := []string{entry}
+	for len(pending) > 0 {
+		ref := pending[0]
+		pending = pending[1:]
+		source, ok := plan.Sources[ref]
+		if !ok {
+			continue
+		}
+		delete(plan.Sources, ref)
+		var doc struct {
+			step
+			Outputs, Signals workflow.Record
+			Deliverable      string
+		}
+		if json.Unmarshal([]byte(source), &doc) != nil {
+			continue
+		}
+		if wrapped && ref == entry && doc.Deliverable == "" {
+			files := 0
+			for _, typ := range doc.Outputs {
+				if typ == "Artifact" {
+					files++
+				}
+			}
+			if files > 1 {
+				return true
+			}
+		}
+		accepted, _ := doc.Signals["planAccepted"].(string)
+		if wrapped && strings.TrimRight(accepted, "?") == "Acceptance" {
+			return true
+		}
+		nodes := []step{doc.step}
+		for len(nodes) > 0 {
+			n := nodes[0]
+			nodes = nodes[1:]
+			if n.Action == "ao.present" || wrapped && (len(n.Watch) > 0 || n.Action != "" || n.Wait != "" || n.Session == "lead") {
+				return true
+			}
+			if n.Call != "" {
+				pending = append(pending, n.Call)
+			}
+			for _, children := range [][]step{n.Steps, n.Watch, n.Parallel, n.Then, n.Else} {
+				nodes = append(nodes, children...)
+			}
+		}
+	}
+	return false
 }

@@ -1,3 +1,4 @@
+import { presentationText } from "../../renderer/lib/workflow-outputs";
 import { skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Ellipsis, Folder, Lock, Plus, Search, Workflow } from "../../renderer/components/app-icons";
@@ -8,7 +9,7 @@ import {
 	DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "../../renderer/components/ui/dropdown-menu";
 import { AgentTemplateLibrary, TemplateNavigation, type TemplateIntent } from "../../renderer/components/AgentTemplateLibrary";
-import { BriefingSettings, briefingRequirement } from "../../renderer/components/WorkflowBriefing";
+import { PlanningAgentSettings, taskInputSummary } from "../../renderer/components/WorkflowBriefing";
 import { WorkflowManagement } from "./WorkflowManagement";
 import { WorkflowEditor } from "../../renderer/components/WorkflowEditor";
 import { dirty } from "../../renderer/lib/workflow-session";
@@ -404,7 +405,7 @@ function Gallery({ showExamples, hostId, projectId, connection, catalogue, open,
 							const family = doc.example ? undefined : families.get(familyOf(d.ref));
 							const name = workflowName(d.ref, { ...d, family });
 							const purpose = d.initialDetails?.description ?? family?.description;
-							const requirement = !d.inspectionIssue && briefingRequirement(d);
+							const requirement = !d.inspectionIssue && taskInputSummary(d);
 							const description = [purpose, doc.example && requirement].filter(Boolean).join(" · ");
 							const selected = managed && managed.doc.localId === doc.localId && managed.kind === kind && managed.doc.definition.ref === d.ref;
 							const draft = !doc.example && !d.published;
@@ -423,7 +424,7 @@ function Gallery({ showExamples, hostId, projectId, connection, catalogue, open,
 											</span>
 										</span>
 										{description && <span title={description} className="mt-1 line-clamp-3 px-4 text-sm [overflow-wrap:anywhere]">{description}</span>}
-										<span className="block px-4 py-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{d.published && requirement && requirement + " · "}{kind === "Published" || kind === "Archived" ? "Project · " : ""}{d.ref || "No revision yet"}</span>
+										<span className="block px-4 py-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{presentationText(d) && presentationText(d) + " · "}{d.published && requirement && requirement + " · "}{kind === "Published" || kind === "Archived" ? "Project · " : ""}{d.ref || "No revision yet"}</span>
 										{draft && family?.archived && <span className="block px-4 text-xs">Family archived</span>}
 										<span className="flex items-center gap-1.5 px-4 pb-3 pt-2 text-xs">
 											<Workflow className="size-4" />{usage}<ArrowUpRight className="ml-auto size-4" />
@@ -450,7 +451,7 @@ function Gallery({ showExamples, hostId, projectId, connection, catalogue, open,
 												setManaged({ doc, kind, index });
 											}}><Ellipsis />Manage</Button>}
 									</div>
-									{(doc.example || d.published) && <BriefingSettings definition={d} catalogue={catalogue} />}
+									{(doc.example || d.published) && <PlanningAgentSettings definition={d} catalogue={catalogue} />}
 								</article>
 							);
 						})}

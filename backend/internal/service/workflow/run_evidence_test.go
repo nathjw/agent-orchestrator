@@ -551,7 +551,7 @@ func TestRunEvidenceEndings(t *testing.T) {
 			for _, s := range view.Steps {
 				require.True(t, s.Received)
 				require.NotEmpty(t, s.AgentSession)
-				require.Len(t, s.FileVersions, 1)
+				require.Len(t, s.InputVersions, 1)
 			}
 			require.NotNil(t, view.Exit)
 			require.Equal(t, view.Outcome, view.Exit.Outcome)
