@@ -200,6 +200,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.getByText(/Pending item saved/).waitFor();
 	const saved = await page.evaluate(() => window.editorLab.writes.at(-1));
 	assert.equal(saved.body.settings.workflowPublisher.login, "second-review");
+	assert.equal(saved.body.workflowReaderKey, "b".repeat(64));
 	assert.equal(saved.body.draft, false);
 	assert.equal(saved.body.revision, 3);
 	await back();
@@ -247,5 +248,31 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.getByRole("dialog", { name: "Discard phone copy?" }).getByText("Discard", { exact: true }).click();
 	await button("Work item").click();
 	assert.equal(await field("Title").inputValue(), "");
+	// A definitive reader conflict permits fresh review of the same brief and files.
+	await field("Title").fill("Review evidence");
+	await brief.fill("Compare the reports.");
+	await field("Task type").selectOption("planning");
+	await field("Workflow").selectOption("field.documents@2");
+	await button("Attach files").click();
+	await button(/Preview Field report/).waitFor();
+	await button("Review & approve").click();
+	await page.evaluate(() => { window.editorLab.fail = "oldHost"; });
+	await button("Mark pending").click();
+	await page.getByText(/Update AO on the host to verify workflow readers/).waitFor();
+	assert.equal(await page.evaluate(() => window.editorLab.items.some(i => i.title === "Review evidence")), false);
+	await button("Review & approve").click();
+	await page.evaluate(() => { window.editorLab.fail = "readers"; });
+	await button("Mark pending").click();
+	await page.getByText(/Workflow readers changed/).waitFor();
+	assert.equal(await brief.inputValue(), "Compare the reports.");
+	await page.evaluate(() => { window.editorLab.fail = ""; });
+	await button("Review & approve").click();
+	await button("Mark pending").click();
+	await button("Return to draft").waitFor();
+	const [rejected, approved] = await page.evaluate(() => window.editorLab.writes.slice(-2));
+	assert.equal(rejected.body.workflowReaderKey, "b".repeat(64));
+	assert.equal(approved.body.workflowReaderKey, "c".repeat(64));
+	assert.notEqual(approved.body.clientRequestId, rejected.body.clientRequestId);
+	assert.deepEqual(approved.ids, ["one", "two"]);
 	console.log("Queue editor, conflict recovery, create receipt, launcher checks, folds and Back passed");
 }

@@ -146,6 +146,8 @@ func (s *Service) takeWakeProjects() []domain.ProjectID {
 
 // ItemInput is an immutable create intent or a revision-fenced pending edit.
 type ItemInput struct {
+	WorkflowReaderKey string `json:"workflowReaderKey,omitempty" description:"Require the workflow reader settings shown in the preview when saving executable work."`
+
 	TaskGroup       *domain.TaskGroupRef      `json:"taskGroup,omitempty"`
 	DependencyIDs   []string                  `json:"dependencyIds,omitempty" maxItems:"1000"`
 	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
@@ -368,7 +370,13 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err != nil {
 		return out, err
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{TaskGroupChange: in.TaskGroup, DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Parallelisable: in.Parallelisable != nil && *in.Parallelisable, Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
+		ID: id, ProjectID: project, LaneID: in.LaneID, TaskGroupChange: in.TaskGroup, DependencyIDs: in.DependencyIDs,
+		RaisedByAgent: raisedBy, Attachments: attachments, Title: strings.TrimSpace(in.Title), Category: category,
+		Parallelisable: in.Parallelisable != nil && *in.Parallelisable, Draft: in.Draft != nil && *in.Draft,
+		Prompt: in.Prompt, Settings: *settings, WorkflowReaderKey: in.WorkflowReaderKey,
+		CreationHash: fingerprint, CreatedAt: s.d.Now().UTC(),
+	})
 	s.WakeProject(project)
 	return out, changed(err)
 }
@@ -405,6 +413,7 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 		r.DependencyIDs = in.DependencyIDs
 	}
 	r.TaskGroupChange = in.TaskGroup
+	r.WorkflowReaderKey = in.WorkflowReaderKey
 	r.Title = strings.TrimSpace(in.Title)
 	if in.Draft != nil {
 		r.Draft = *in.Draft
@@ -542,6 +551,9 @@ func changed(err error) error {
 	var issues workflow.InputIssues
 	if errors.As(err, &issues) {
 		return apierr.Invalid("WORKFLOW_INPUTS", issues.Error(), map[string]any{"inputIssues": issues})
+	}
+	if errors.Is(err, domain.ErrWorkQueueWorkflow) && errors.Is(err, domain.ErrTaskChanged) {
+		return apierr.Conflict("WORKFLOW_READERS_CHANGED", "Workflow readers changed. Review the current settings before saving.", nil)
 	}
 	if errors.Is(err, domain.ErrWorkQueueDependency) || errors.Is(err, domain.ErrWorkQueueWorkflow) {
 		return invalid(err)

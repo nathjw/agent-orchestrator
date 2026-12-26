@@ -119,7 +119,7 @@ private fun queueSettings(settings: Map<*, *>, draft: Boolean): Map<*, *> {
 private fun queueFields(body: Map<*, *>, scope: FileScope, edit: Boolean): Map<*, *> {
     val expected = setOf("title", "prompt", "category", "laneId", "parallelisable", "dependencyIds", "settings",
         "draft", if (edit) "revision" else "clientRequestId")
-    require(body.keys - "taskGroup" == expected && scope.kind == "queue")
+    require(body.keys - "taskGroup" - "workflowReaderKey" == expected && scope.kind == "queue")
     val draft = body["draft"] as Boolean
     // A separate draft after conflict can retain the original local file handles.
     // It cannot retain any remote references or submit an executable create.
@@ -130,7 +130,10 @@ private fun queueFields(body: Map<*, *>, scope: FileScope, edit: Boolean): Map<*
     val ids = body["dependencyIds"] as List<*>
     require(ids.size <= 1000 && ids.distinct() == ids && ids.all { it is String && segment.matches(it) && (!edit || it != scope.owner) })
     val fields = body.toMutableMap()
-    fields["settings"] = queueSettings(body["settings"] as Map<*, *>, draft)
+    val settings = queueSettings(body["settings"] as Map<*, *>, draft)
+    require(("workflowReaderKey" in body) == (!draft && "workflowRef" in settings))
+    if ("workflowReaderKey" in body) require(body.text("workflowReaderKey").matches(Regex("[0-9a-f]{64}")))
+    fields["settings"] = settings
     if ("taskGroup" in body) {
         val group = body["taskGroup"] as Map<*, *>
         require(group.keys == setOf("id", "revision"))

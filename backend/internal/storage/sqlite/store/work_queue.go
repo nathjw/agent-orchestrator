@@ -206,7 +206,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		raisedBySession, raisedByName = string(item.RaisedByAgent.SessionID), item.RaisedByAgent.Name
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
-	launch, err := s.queueSnapshot(ctx, item.ProjectID, &item.Settings, item.Draft, item.Prompt, item.Attachments)
+	launch, err := s.queueSnapshot(ctx, &item)
 	if err != nil {
 		return item, err
 	}
@@ -387,7 +387,7 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		attachments = []byte("[]")
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
-	launch, err := s.queueSnapshot(ctx, item.ProjectID, &item.Settings, item.Draft, item.Prompt, item.Attachments)
+	launch, err := s.queueSnapshot(ctx, item)
 	if err != nil {
 		return err
 	}

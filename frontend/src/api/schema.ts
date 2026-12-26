@@ -2174,7 +2174,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save a pending work item */
+        /** Save a pending work item with optional workflow reader verification */
         post: operations["createWorkQueueItem"];
         delete?: never;
         options?: never;
@@ -2191,7 +2191,7 @@ export interface paths {
         };
         /** Read a full saved work item */
         get: operations["getWorkQueueItem"];
-        /** Edit a pending work item */
+        /** Edit a pending work item with optional workflow reader verification */
         put: operations["editWorkQueueItem"];
         post?: never;
         /** Delete a pending work item */
@@ -10973,6 +10973,8 @@ export interface components {
             settings?: components["schemas"]["WorkQueueSettings"];
             taskGroup?: components["schemas"]["TaskGroupRef"];
             title: string;
+            /** @description Require the workflow reader settings shown in the preview when saving executable work. */
+            workflowReaderKey?: string;
         };
         WorkQueueDependency: {
             draft?: boolean;
@@ -11069,6 +11071,8 @@ export interface components {
             settings?: components["schemas"]["WorkQueueSettings"];
             taskGroup?: components["schemas"]["TaskGroupRef"];
             title?: string;
+            /** @description Require the workflow reader settings shown in the preview when saving executable work. */
+            workflowReaderKey?: string;
         };
         WorkQueueItemResponse: {
             item: components["schemas"]["WorkQueueItem"];

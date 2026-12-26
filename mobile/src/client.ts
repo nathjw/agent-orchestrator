@@ -44,7 +44,7 @@ interface Upload {
 	retained: Pick<Schema["WorkQueueAttachment"], "bytes" | "path">[];
 }
 export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
-	"laneId" | "title" | "prompt" | "settings" | "dependencyIds">> & {
+	"laneId" | "title" | "prompt" | "settings" | "dependencyIds">> & Pick<Schema["WorkQueueItemRequest"], "workflowReaderKey"> & {
 		category: NonNullable<Schema["WorkQueueItemRequest"]["category"]>; parallelisable: boolean;
 		taskGroup?: Schema["TaskGroupRef"]; draft: boolean;
 	};

@@ -117,7 +117,7 @@ node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --management
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
 (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 

@@ -286,9 +286,15 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				remember({ ...intent, retired: true });
 				return;
 			}
+			// An older strict decoder rejects the reader key. Never retry without it.
+			const incompatible = sent && confirmed?.body.settings.workflowRef && cause instanceof HostError &&
+				cause.status === 400 && cause.body?.code === "INVALID_JSON";
+			const rejected = cause instanceof HostError && cause.status === 409 && cause.body?.code === "WORKFLOW_READERS_CHANGED";
+			// A rejection only settles this write, not an earlier attempt with a lost reply.
+			if (sent && intent && intent.id !== attempt?.id && (rejected || incompatible)) remember(undefined);
 			if (cause instanceof HostError && cause.unsupported) disable(queueProblem(cause));
 			if (!sent && cause instanceof HostError && (cause.status === 409 || cause.status === 404)) refresh();
-			report(queueProblem(cause));
+			report(incompatible ? "Update AO on the host to verify workflow readers before approval." : queueProblem(cause));
 			dismiss();
 		} finally {
 			active.current = null;

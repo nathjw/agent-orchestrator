@@ -184,11 +184,14 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 
 export function reviewedBody(review: QueueReview, consent: string) {
 	const { body, issues, preview, identity } = review;
-	if (issues.length || !identity || (!body.draft && preview?.panel?.active && consent !== identity))
+	const executableWorkflow = !body.draft && !!body.settings.workflowRef;
+	if (issues.length || !identity || executableWorkflow && !preview?.readerKey ||
+		!body.draft && preview?.panel?.active && consent !== identity)
 		throw new HostError("previewWorkflow", 409);
-	return { ...body, settings: { ...body.settings, ...(preview?.panel?.active && {
-		workflowPanelKey: preview.panel.key, workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
-	}) } };
+	return { ...body, ...(executableWorkflow && { workflowReaderKey: preview?.readerKey }),
+		settings: { ...body.settings, ...(preview?.panel?.active && {
+			workflowPanelKey: preview.panel.key, workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
+		}) } };
 }
 
 interface QueueSubmission {
@@ -229,6 +232,7 @@ export function queueProblem(error: unknown) {
 		if (error.unsupported) return "Update AO on the host to support " + error.operation + ".";
 		if (error.status === 403) return "Access denied. Check this device’s pairing.";
 		if (error.failure === "CANCELLED") return "Check the saved agent settings and attachments on Desktop. This phone couldn’t submit them.";
+		if (error.body?.code === "WORKFLOW_READERS_CHANGED") return "Workflow readers changed. Review the current settings before saving.";
 		if (error.body?.code === "TASK_GROUP_CHANGED") return "The task group changed. Check the group and try again.";
 		if (error.body?.code === "TASK_GROUP_BUDGET") return "Check the group cost limit and release any stop on Desktop.";
 		if (error.status === 400 && error.body?.message) return error.body.message;

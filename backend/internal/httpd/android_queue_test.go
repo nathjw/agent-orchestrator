@@ -17,6 +17,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 func androidQueue(t *testing.T) (*workqueue.Service, *sqlite.Store) {
@@ -337,4 +339,81 @@ func TestAndroidQueueManagement(t *testing.T) {
 	if v := view(); len(v.Lanes) != 1 || len(v.Items) != 2 {
 		t.Fatal("unexpected queue or duplicate creation")
 	}
+}
+
+func TestAndroidQueueReaderBindings(t *testing.T) {
+	ctx := t.Context()
+	s, st, phone, _ := queueClients(t)
+	reader := flow.TaskAgentSettings{Model: "survey", Effort: "low", AccountID: "reviewed"}
+	st.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		return reader, nil
+	})
+	const ref = "lab.research@1"
+	for _, example := range flow.ExampleDefinitions() {
+		if example.Ref == "team.research@1" {
+			_, err := st.EditWorkflow(ctx, "lab", "publish", "", flow.Definition{Ref: ref, Source: strings.ReplaceAll(example.Source, example.Ref, ref)})
+			require.NoError(t, err)
+		}
+	}
+	view, err := s.View(ctx, "lab")
+	require.NoError(t, err)
+	settings := view.Defaults
+	settings.TaskType, settings.WorkflowRef = domain.TaskPlanning, ref
+	body := map[string]any{"title": "Compare", "prompt": "Compare", "laneId": view.Lanes[0].ID, "settings": settings,
+		"attachments": []map[string]string{{"name": "notes.txt", "mimeType": "text/plain", "data": "YWJj"}},
+		"draft":       true, "clientRequestId": "proposal"}
+	payload := func() string {
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		return string(data)
+	}
+	phone("POST", "/items", payload(), 201)
+	draft, err := s.Item(ctx, "lab", "wq-proposal")
+	require.NoError(t, err)
+	require.True(t, draft.Draft)
+
+	count, provided := 1, true
+	preview, err := st.EditWorkflowFor(ctx, "lab", "preview", "", flow.Definition{Ref: ref},
+		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: true, FileCount: &count, PromptProvided: &provided}})
+	require.NoError(t, err)
+	require.NotEmpty(t, preview.Readers)
+	require.Nil(t, preview.Panel)
+	require.NotEmpty(t, preview.ReaderKey)
+	body["draft"], body["workflowReaderKey"], body["clientRequestId"] = false, preview.ReaderKey, "new"
+	create := payload()
+	delete(body, "clientRequestId")
+	body["revision"] = draft.Revision
+	promote := payload()
+	for _, field := range []*string{&reader.AccountID, &reader.Model, &reader.Effort} {
+		old := *field
+		*field = "changed during upload"
+		require.Contains(t, string(phone("POST", "/items", create, 409)), "WORKFLOW_READERS_CHANGED")
+		require.Contains(t, string(phone("PUT", "/items/wq-proposal", promote, 409)), "WORKFLOW_READERS_CHANGED")
+		phone("GET", "/items/wq-new", "", 404)
+		unchanged, err := s.Item(ctx, "lab", draft.ID)
+		require.NoError(t, err)
+		require.Equal(t, draft, unchanged)
+		*field = old
+	}
+	receipt := phone("POST", "/items", create, 201)
+	phone("PUT", "/items/wq-proposal", promote, 200)
+	for _, id := range []string{"wq-new", draft.ID} {
+		saved, err := s.Item(ctx, "lab", id)
+		require.NoError(t, err)
+		require.False(t, saved.Draft)
+		require.NotEmpty(t, saved.Settings.WorkflowSnapshot)
+		require.Len(t, saved.Attachments, 1)
+	}
+
+	// Replaying an accepted create returns the original receipt. A new edit
+	// must still match the reader bindings, even after promotion.
+	reader.Model = "changed again"
+	require.JSONEq(t, string(receipt), string(phone("POST", "/items", create, 201)))
+	pending, err := s.Item(ctx, "lab", draft.ID)
+	require.NoError(t, err)
+	body["revision"] = pending.Revision
+	require.Contains(t, string(phone("PUT", "/items/wq-proposal", payload(), 409)), "WORKFLOW_READERS_CHANGED")
+	unchanged, err := s.Item(ctx, "lab", draft.ID)
+	require.NoError(t, err)
+	require.Equal(t, pending, unchanged)
 }

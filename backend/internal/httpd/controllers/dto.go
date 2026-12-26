@@ -4533,6 +4533,7 @@ type WorkQueueResponse domain.WorkQueueView
 
 // WorkQueueItemRequest contains a pending brief, dependency IDs and frozen launch settings.
 // Omitted dependencyIds preserve links on edit; an empty array removes all links.
+// The optional workflowReaderKey binds executable writes to the reviewed reader settings.
 type WorkQueueItemRequest workqueuesvc.ItemInput
 
 // WorkQueueCreateItemRequest requires a title for new items, including drafts.

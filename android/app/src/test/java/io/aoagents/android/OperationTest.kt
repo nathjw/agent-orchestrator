@@ -35,6 +35,19 @@ class OperationTest {
         assertThrows(Exception::class.java) {
             operation("createFileDraft", args.replace("\"revision\":2", "\"clientRequestId\":\"one\""))
         }
+        val workflow = args.replace("\"mode\"", "\"workflowRef\":\"lab.research@1\",\"mode\"")
+        val key = "b".repeat(64)
+        val reviewed = workflow.replace("\"revision\":2", "\"workflowReaderKey\":\"$key\",\"revision\":2")
+        val newScope = """{"project":"lab","owner":"lab","instance":"lab","version":"1","kind":"queue","draft":"new"}"""
+        val create = reviewed.replace(scope, newScope).replace("\"revision\":2", "\"clientRequestId\":\"proposal\"")
+        for ((name, request) in listOf("editWorkQueueItem" to reviewed, "createPendingItem" to create)) {
+            operation(name, request).upload!!.writeTo(buffer)
+            assertEquals(key, (json.fromJson(buffer.readUtf8()) as Map<*, *>)["workflowReaderKey"])
+        }
+        for (bad in listOf(workflow, reviewed.replace(key, "invalid"), reviewed.replace("\"draft\":false", "\"draft\":true"),
+            reviewed.replace("\"workflowRef\":\"lab.research@1\",", ""))) {
+            assertThrows(Exception::class.java) { operation("editWorkQueueItem", bad) }
+        }
         val panel = """{"autoReview":true,"autoMerge":true,"draft":false,"reviewers":[$review]}"""
         val preview = """{"queue":$panel,"projectId":"lab","worker":"codex","workflowRef":"test@1","taskType":"implementation","fileCount":2,"promptProvided":true}"""
         assertTrue(operation("previewWorkflow", preview).post!!.contains("\"queued\":true"))

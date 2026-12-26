@@ -57,6 +57,12 @@ export function queueHost({ editor, management }) {
 		} else if (op === "createFileDraft" || op === "createPendingItem" || op === "editWorkQueueItem") {
 			lab.writes.push(args);
 			const b = args.body, id = b.clientRequestId ? "wq-" + b.clientRequestId : args.scope.owner;
+			if (lab.fail === "oldHost") { reply({ status: 400, body: { code: "INVALID_JSON" } }); return true; }
+			if (lab.fail === "readers") {
+				window.launchLab.readerKey = "c".repeat(64);
+				reply({ status: 409, body: { code: "WORKFLOW_READERS_CHANGED" } });
+				return true;
+			}
 			if (lab.retired === id) { reply({ status: 409, body: { code: "WORK_QUEUE_ITEM_RETIRED" } }); return true; }
 			const source = items.find(r => r.id === id);
 			if (source && b.revision !== source.revision) { reply({ status: 409, body: {} }); return true; }
