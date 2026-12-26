@@ -501,7 +501,8 @@ class FeedGenerationTests(unittest.TestCase):
         for group, targets in release.RELEASE_TARGETS.items():
             for tag in ("v1.2.3", "v1.2.4-rc.1"):
                 with self.subTest(group=group, tag=tag), tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                    # Match the publisher's expansion of Windows short paths such as RUNNER~1.
+                    root = Path(tmp).resolve()
                     info = dict(INFO, tag=tag, version=tag[1:])
                     self.source.return_value = info
                     release.remote_release.return_value = dict(id=1, draft=True, prerelease="-" in tag)
