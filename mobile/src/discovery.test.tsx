@@ -37,9 +37,9 @@ function paired(label = "Home", editor = false, saved = "") {
 		if (editor) {
 			const options: Record<string, object> = {
 				getTaskLaunch: { defaults: { key: "launch", projectId: "same", worker: "codex", config: {}, reviewers: [] },
-					chatHarnesses: ["codex"], outputs: [] },
-				getAgentReadiness: { agents: [{ id: "codex", installation: { state: "installed" } }] },
-				getAgentModels: { agentId: "codex", models: [] }, listAgentAccounts: { accounts: [] },
+					chatHarnesses: ["codex", "claude-code"], outputs: [] },
+				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" } })) },
+				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				getWorkflowCatalogue: { definitions: [], launchInputs: true, launchChecks: true },
 				listTaskGroups: { groups: [] }, listProjects: { projects: [project] },
@@ -258,15 +258,15 @@ const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", cre
 
 const queue = { queue: { projectId: project.id, running: false, revision: 1 }, lanes: [{ projectId: project.id, id: "lane", name: "Main lane", paused: false, maxConcurrency: 2 }], items: [] };
 
-async function editQueue() {
+async function editQueue(item = draft) {
 	const api = paired("Home", true);
 	api.client.reconciled(0);
 	const app = render(api.view());
 	fireEvent.click(button(/Atlas/));
 	fireEvent.click(button("Queue"));
-	await api.respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	await api.respond("getProjectWorkQueue", { ...queue, items: [item] });
 	fireEvent.click(button(/Plan.*Revision 7/));
-	await api.respond("getWorkQueueItem", { item: draft });
+	await api.respond("getWorkQueueItem", { item });
 	fireEvent.click(button("Edit work item"));
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
 	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Local edits" } });
@@ -287,15 +287,18 @@ function attach() {
 }
 afterEach(() => { delete window.aoDocuments; });
 
-it("keeps a FileComposer text edit and its pointer across Back after upgrade", async () => {
+function legacyEdit(files: object[] = []) {
 	const instance = JSON.stringify([draft.id, draft.createdAt]);
 	const field = (key: string) => JSON.stringify([project.id, instance, draft.id, "queue/edit", "7", key]);
-	const legacy = JSON.stringify({ v: 1, handle: "Home", entries: [
+	return JSON.stringify({ v: 1, handle: "Home", entries: [
 		[JSON.stringify([project.id, null, null, "queue-edit", null, "edits"]), [{ item: draft.id, instance, revision: "7" }]],
 		[field("draft"), { text: "Earlier phone notes", start: 0, end: 0, direction: "none", top: 0 }],
-		[field("title"), draft.title], [field("files"), []],
+		[field("title"), draft.title], [field("files"), files],
 	] });
-	const { view, respond, calls } = paired("Home", true, legacy);
+}
+
+it("keeps a FileComposer text edit and its pointer across Back after upgrade", async () => {
+	const { view, respond, calls } = paired("Home", true, legacyEdit());
 	render(view());
 	fireEvent.click(button(/Atlas/));
 	fireEvent.click(button("Queue"));
@@ -310,6 +313,72 @@ it("keeps a FileComposer text edit and its pointer across Back after upgrade", a
 		await respond("getWorkQueueItem", { item: draft });
 	}
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it("recovers a legacy edit read-only after a first-open 404 and discards only on confirmation", async () => {
+	const selected = { id: "one", name: "plan.md", mimeType: "text/markdown", bytes: 12 };
+	const remote = { path: "attachment-host", name: "host.md", mimeType: "text/markdown", bytes: 82 };
+	const { view, respond, calls, saved } = paired("Home", true, legacyEdit([selected, remote]));
+	const scope = { kind: "queue", project: project.id, owner: draft.id, instance: JSON.stringify([draft.id, draft.createdAt]),
+		version: "7", draft: "edit" };
+	const postMessage = vi.fn<(raw: string) => void>();
+	window.aoDocuments = { onmessage: null, postMessage };
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await respond("getProjectWorkQueue", queue);
+	async function reopen() {
+		fireEvent.click(button(/Open phone copy.*brief/));
+		expect(screen.queryByLabelText("Brief")).toBeNull();
+		await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+		expect(screen.getByLabelText("Brief")).toHaveValue("Earlier phone notes");
+		expect(screen.getByLabelText("Brief")).toHaveAttribute("readonly");
+		expect(screen.getByLabelText("Title")).toHaveValue(draft.title);
+		expect(screen.getByLabelText("Title")).toHaveAttribute("readonly");
+		expect(screen.getByText(/host.md/)).toBeVisible();
+		expect(screen.queryByRole("button", { name: /Save|Copy my edits|Attach files|Remove plan/ })).toBeNull();
+	}
+	await reopen();
+	fireEvent.click(button(/Preview plan.md/));
+	expect(calls.at(-1)).toMatchObject({ op: "previewLocal", args: { file: "one", scope } });
+	await respond("previewLocal", { kind: "text", text: "File contents" });
+	expect(screen.getByText("File contents")).toBeVisible();
+	back();
+	fireEvent.click(button("Discard"));
+	back();
+	back();
+	expect(postMessage).not.toHaveBeenCalled();
+	await reopen();
+	fireEvent.click(button("Discard"));
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Discard phone copy?" })).getByText("Discard"));
+	expect(postMessage).toHaveBeenCalledTimes(1);
+	expect(JSON.parse(postMessage.mock.calls[0][0])).toMatchObject({ handle: "Home", op: "remove", file: "one", scope });
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	expect(saved()).not.toContain("Earlier phone notes");
+	expect(saved()).not.toContain("attachment-host");
+	expect(calls.every(c => /^(get|list|previewLocal)/.test(c.op))).toBe(true);
+});
+
+it("preserves both reviewers’ permissions and memory flags when switching harnesses and back", async () => {
+	const primary = { permissions: "accept-edits", useMemories: false };
+	const support = { permissions: "auto", useMemories: true };
+	const item = { ...draft, settings: { ...draft.settings, autoReview: true,
+		reviewer: { harness: "codex", agentConfig: { ...primary, model: "original", effort: "high" } },
+		additionalReviewers: [{ harness: "claude-code", agentConfig: { ...support, model: "backup", effort: "low" } }] } };
+	const { calls, respond } = await editQueue(item);
+	fireEvent.click(button(/Agent, budget/));
+	for (const [label, away, back] of [["Primary reviewer", "claude-code", "codex"], ["Supporting reviewer 1", "codex", "claude-code"]]) {
+		fireEvent.change(screen.getByLabelText(label), { target: { value: away } });
+		expect(screen.getByLabelText(label)).toHaveValue(away);
+		fireEvent.change(screen.getByLabelText(label), { target: { value: back } });
+	}
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	await respond("getWorkQueueItem", { item });
+	await waitFor(() => expect(calls.some(c => c.op === "editWorkQueueItem")).toBe(true));
+	const body = calls.find(c => c.op === "editWorkQueueItem")!.args.body;
+	expect(body).toHaveProperty("settings.reviewer", { harness: "codex", agentConfig: primary });
+	expect(body).toHaveProperty("settings.additionalReviewers", [{ harness: "claude-code", agentConfig: support }]);
 });
 
 it.each(["disable", "planning"])("drops only blank supporting reviewers on %s", async mode => {

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AttachmentList, digest, dispose } from "./Attachments";
 import { HostError } from "./client";
 import { useLive } from "./discovery";
-import { useEvidence } from "./Evidence";
+import { sizeLabel, useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
 import { useQueueEdits } from "./FileScreens";
 import type { Host } from "./hosts";
@@ -15,7 +15,7 @@ import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { Choice, WorkFields, WorkReadiness } from "./WorkFields";
 import { validateWork, workOptions } from "./workSettings";
-import { ReadingPane, useCommitView, useDraft, useView, type Scope } from "./Workspace";
+import { DraftField, ReadingPane, useCommitView, useDraft, useView, type Scope } from "./Workspace";
 import "./queue-editor.css";
 
 interface Props {
@@ -37,6 +37,7 @@ export function QueueEditor(props: Props) {
 	const scope = { project, instance, agent, version, form: "queue/" + draft };
 	const { view, query, refresh } = useQueue(true)!;
 	const [stored, store] = useView<QueueForm | undefined>(scope, "form", undefined);
+	if (!stored && latest === null) return <LegacyPhoneCopy address={address} scope={scope} close={close} />;
 	const initial = stored ?? (view && latest !== null && formFor(view, lane ?? "", latest));
 	if (!view || !initial) return <Sheet title="Work item" close={close}>
 		<QueryState query={query} name="queue settings" />
@@ -44,6 +45,47 @@ export function QueueEditor(props: Props) {
 		<button className="secondary" onClick={refresh}>Refresh</button>
 	</Sheet>;
 	return <Editor {...props} scope={scope} form={initial} store={store} view={view} />;
+}
+
+// FileComposer saved text and file references without queue settings. After a
+// confirmed deletion we can recover those fields, but cannot reconstruct a save.
+function LegacyPhoneCopy({ address, scope, close }: Pick<Props, "address" | "close"> & { scope: Scope }) {
+	const { project, owner, version } = address.scope;
+	const { client } = useQueue()!;
+	const [, index, edits] = useQueueEdits(project);
+	const [, setDraft] = useDraft(scope);
+	const [title, rename] = useView(scope, "title", "");
+	const [files, select] = useView<FileEntry[]>(scope, "files", []);
+	const [, remember] = useView<Attempt | undefined>(scope, "intentId", undefined);
+	const { open, viewer } = useEvidence(scope, client);
+	const [confirm, ask] = useState(false);
+	function discard() {
+		dispose(address, files);
+		select(undefined);
+		rename(undefined);
+		setDraft(undefined);
+		remember(undefined);
+		const remaining = edits().filter(e => e.item !== owner);
+		index(remaining.length ? remaining : undefined);
+		close();
+	}
+	return <Sheet title="Phone copy" close={close} actions={
+		<button className="secondary" onClick={() => ask(true)}>Discard</button>}>
+		<section className="work-fields">
+			<small>{project} · {owner} · Revision {version}</small>
+			<p>The host item was deleted. This older phone copy has no saved settings. Select the text to copy it.</p>
+			<label>Title<input readOnly value={title} /></label>
+			<DraftField label="Brief" scope={scope} readOnly />
+			{files.map(file => local(file) ?
+				<button key={file.id} className="secondary" onClick={() => open({ ...address, file: file.id, name: file.name })}>
+					Preview {file.name} · {sizeLabel(file.bytes)}</button> :
+				<small key={file.path}>{file.name} · {sizeLabel(file.bytes)} · Original host file unavailable</small>)}
+		</section>
+		{viewer}
+		{confirm && <Confirmation title="Discard phone copy?" cancel={() => ask(false)} confirmLabel="Discard" confirm={discard}>
+			Unsaved text and file selections will be lost.
+		</Confirmation>}
+	</Sheet>;
 }
 
 function Editor({ host, address, latest, lane, stale, close, saved, reload, scope, form, store, view }: Props & {

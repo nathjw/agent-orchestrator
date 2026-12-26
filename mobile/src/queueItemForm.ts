@@ -51,13 +51,21 @@ export function workFields(form: QueueForm): WorkSettings {
 		output: q.requestedOutput ?? "", budget, group };
 }
 
+// A harness switch invalidates model choices, but keeps the role’s policy.
+export function rolePreferences(config: Settings["lead"]["agentConfig"]) {
+	if (!config) return;
+	const { model, effort, mode, ...preferences } = config;
+	return preferences;
+}
+
 export function updateFields(form: QueueForm, next: WorkSettings): QueueForm {
 	const q = form.settings;
 	const previous = workFields(form);
-	const same = previous.worker === next.worker;
-	const lead = same && previous.model === next.model && previous.effort === next.effort ? q.lead :
-		{ agent: next.worker, agentConfig: { ...(same && q.lead.agentConfig), model: next.model || undefined,
-			effort: next.effort || undefined } };
+	let lead = q.lead;
+	if (previous.worker !== next.worker)
+		lead = { agent: next.worker, agentConfig: rolePreferences(q.lead.agentConfig) };
+	else if (previous.model !== next.model || previous.effort !== next.effort)
+		lead = { ...q.lead, agentConfig: { ...q.lead.agentConfig, model: next.model || undefined, effort: next.effort || undefined } };
 	return { ...form, group: next.group, budget: next.budget, settings: {
 		...q, lead, taskType: next.taskType, workflowRef: next.workflowRef || undefined,
 		requestedOutput: next.output || undefined, maxCostUsd: next.budget ? Number(next.budget) : undefined,

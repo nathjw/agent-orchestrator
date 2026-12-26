@@ -4,9 +4,31 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button(/River Atlas/).click();
 	await button("Queue").click();
 	const proposal = page.locator('[data-anchor="contrast"]');
-	await proposal.click();
 	const field = name => page.getByLabel(name, { exact: true });
 	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	// Restore the previous FileComposer format after Desktop deleted its source.
+	await proposal.waitFor();
+	await page.evaluate(() => {
+		const workspace = JSON.parse(sessionStorage.view);
+		const project = "lab-0", item = "survey", revision = "7";
+		const instance = JSON.stringify([item, "2026-01-01T00:00:00Z"]);
+		const field = key => JSON.stringify([project, instance, item, "queue/edit", revision, key]);
+		workspace.entries.push(
+			[JSON.stringify([project, null, null, "queue-edit", null, "edits"]), [{ item, instance, revision }]],
+			[field("title"), "Verify creek crossings"],
+			[field("draft"), { text: "Check each crossing against the latest field report.", start: 0, end: 0, direction: "none", top: 0 }],
+			[field("files"), [{ id: "one", name: "Field report.md", mimeType: "text/markdown", bytes: 1842 }]],
+		);
+		sessionStorage.view = JSON.stringify(workspace);
+	});
+	await page.reload();
+	await button(/Open phone copy.*survey/).click();
+	await brief.waitFor();
+	assert.equal(await brief.inputValue(), "Check each crossing against the latest field report.");
+	assert(await brief.evaluate(el => el.readOnly));
+	await capture(before ? "editor-before-recovery" : "editor-recovery");
+	await back();
+	await proposal.click();
 	if (before) {
 		await brief.scrollIntoViewIfNeeded();
 		await capture("editor-before-cover");

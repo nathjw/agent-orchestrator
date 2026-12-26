@@ -53,6 +53,15 @@ it("round trips proposal settings, file references and group on a title-only edi
 	expect(write).toHaveBeenCalledTimes(1);
 });
 
+it("retains lead approval when switching away and back against a different project default", () => {
+	const away = updateFields(form, { ...brief.settings, worker: "claude-code", model: "", effort: "" });
+	const restored = updateFields(away, { ...workFields(away), worker: "codex" });
+	const defaults = { ...options.defaults, config: { permissions: "auto", model: "default" } };
+	const saved = bodyFor(restored, { ...brief, settings: workFields(restored) }, { ...options, defaults }, item);
+	expect(saved.settings.lead).toEqual({ agent: "codex", agentConfig: { permissions: "accept-edits", model: "default" } });
+	expect(away.settings.lead.agentConfig?.permissions).toBe("accept-edits");
+});
+
 it("uses explicit queue defaults, current group references and safe Planning automation", () => {
 	expect(formFor(view, "b")).toMatchObject({ laneId: "b", settings, draft: true });
 	expect(bodyFor({ ...form, group: "two" }, brief, options, item).taskGroup).toEqual({ id: "two", revision: 9 });

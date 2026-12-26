@@ -4,7 +4,7 @@ import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
 import { useLive } from "./discovery";
 import type { Item, Queue } from "./queue";
-import { cycleTargets, dependencyLabel, type QueueForm, type QueueReview } from "./queueItemForm";
+import { cycleTargets, dependencyLabel, rolePreferences, type QueueForm, type QueueReview } from "./queueItemForm";
 import { Sheet } from "./Surface";
 import { Choice, TextField, WorkSummary } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
@@ -70,7 +70,7 @@ function ReviewerFields({ value, label, options, client, change }: {
 	return <>
 		<Choice label={label} value={agent} rows={[["", "Choose reviewer", true], ...(options?.agents ?? []).map(a =>
 			[a.id, getAgentIdentity(a.id).label, a.installation.state === "not_installed"] as [string, string, boolean])]}
-			change={harness => change({ harness })} />
+			change={harness => change({ ...value, harness, agentConfig: rolePreferences(value.agentConfig) })} />
 		<Choice label={label + " model"} value={config.model ?? ""} rows={[["", "Default"],
 			...models.map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
 			change={model => change({ ...value, agentConfig: { ...config, model: model || undefined, effort: undefined } })} />
