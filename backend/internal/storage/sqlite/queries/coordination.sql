@@ -171,3 +171,15 @@ SELECT EXISTS (
     WHERE t.id=sqlc.arg(turn_id) AND t.conversation_id=sqlc.arg(conversation_id)
       AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND m.role='user'
 );
+
+-- name: WorkflowAgentDrainPending :one
+-- A new controller must retain a held workflow queue across restart.
+-- An in-flight reservation or provider write is not safe to replay.
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns t
+    JOIN coordination_work_requests w ON w.target_turn_id=t.id AND w.target_session_id=t.handled_by_session_id
+    JOIN workflow_commands c ON c.agent_request=w.id
+    WHERE t.conversation_id=sqlc.arg(conversation_id) AND t.state='queued'
+      AND t.promotion_started_at IS NULL AND t.provider_input_text='' AND t.provider_turn_id=''
+      AND w.phase='running' AND w.wake_suppressed AND w.target_mode='chat'
+);

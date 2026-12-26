@@ -203,6 +203,9 @@ func (c *Coordinator) AdmitAgentTurn(ctx context.Context, q *gen.Queries, reques
 	if errors.Is(err, coordination.ErrAssignmentRevoked) || errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
+	if errors.Is(err, ErrStale) {
+		return false, domain.ErrWorkflowTurnDeferred
+	}
 	return err == nil, err
 }
 
@@ -212,7 +215,7 @@ func (c *Coordinator) checkAgentTurn(ctx context.Context, q *gen.Queries, reques
 		return agentProofError(err)
 	}
 	state, err := agentTurn(ctx, q, w)
-	if err != nil || state != domain.TurnStateQueued && (settings == nil || state != domain.TurnStateRunning) {
+	if err != nil || state != domain.TurnStateQueued {
 		return agentProofError(err)
 	}
 	root := domain.SessionID(w.CallerSessionID)
@@ -237,6 +240,15 @@ func (c *Coordinator) checkAgentTurn(ctx context.Context, q *gen.Queries, reques
 	}
 	if settings != nil && (settings.Model != role.Agent.Model || settings.Effort != role.Agent.Effort) {
 		return errRevoked
+	}
+	// The lead can pause after Chat acknowledged the message. Gate only
+	// first provider input, never reads or settlement of a dispatched turn.
+	held, err := store.WorkflowLeadHeld(ctx, q, root)
+	if err != nil {
+		return err
+	}
+	if held {
+		return domain.ErrWorkflowTurnDeferred
 	}
 	return nil
 }

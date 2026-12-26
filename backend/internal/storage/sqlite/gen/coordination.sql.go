@@ -631,6 +631,26 @@ func (q *Queries) TouchCoordinationWork(ctx context.Context, arg TouchCoordinati
 	return err
 }
 
+const workflowAgentDrainPending = `-- name: WorkflowAgentDrainPending :one
+SELECT EXISTS (
+    SELECT 1 FROM conversation_turns t
+    JOIN coordination_work_requests w ON w.target_turn_id=t.id AND w.target_session_id=t.handled_by_session_id
+    JOIN workflow_commands c ON c.agent_request=w.id
+    WHERE t.conversation_id=?1 AND t.state='queued'
+      AND t.promotion_started_at IS NULL AND t.provider_input_text='' AND t.provider_turn_id=''
+      AND w.phase='running' AND w.wake_suppressed AND w.target_mode='chat'
+)
+`
+
+// A new controller must retain a held workflow queue across restart.
+// An in-flight reservation or provider write is not safe to replay.
+func (q *Queries) WorkflowAgentDrainPending(ctx context.Context, conversationID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowAgentDrainPending, conversationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const workflowChatTurn = `-- name: WorkflowChatTurn :one
 SELECT t.state FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
  JOIN conversation_messages m ON m.turn_id=t.id AND m.conversation_id=t.conversation_id

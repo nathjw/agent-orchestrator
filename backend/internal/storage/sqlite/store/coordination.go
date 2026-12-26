@@ -443,6 +443,11 @@ func (s *Store) CoordinationChatTurn(ctx context.Context, id domain.SessionID, m
 	return coordinationChatTurnResult(row, err)
 }
 
+// WorkflowAgentDrainPending identifies undispatched intake on controller restart.
+func (s *Store) WorkflowAgentDrainPending(ctx context.Context, conversationID string) (bool, error) {
+	return s.qr.WorkflowAgentDrainPending(ctx, conversationID)
+}
+
 // CoordinationChatTurnByID follows a steer's recorded target through batching.
 func (s *Store) CoordinationChatTurnByID(ctx context.Context, id domain.SessionID, turnID string) (domain.ConversationTurn, string, bool, error) {
 	row, err := s.qr.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: "", TurnID: turnID})

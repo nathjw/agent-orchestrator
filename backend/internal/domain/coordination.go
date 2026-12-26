@@ -105,6 +105,13 @@ func ValidCoordinationRequestID(id string) bool {
 	return true
 }
 
+// Workflow delivery decisions before provider input. A hold keeps the
+// original queue position. Revocation consumes only the named assignment.
+var (
+	ErrWorkflowTurnDeferred = errors.New("workflow assignment temporarily held")
+	ErrWorkflowTurnRevoked  = errors.New("workflow assignment revoked before provider dispatch")
+)
+
 // WorkflowAgentRequest identifies the reserved request namespace. The ID is
 // a selector, never a credential.
 func WorkflowAgentRequest(id string) bool {

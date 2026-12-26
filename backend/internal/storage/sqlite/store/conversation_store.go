@@ -1746,9 +1746,14 @@ func (s *Store) RecordProviderInput(ctx context.Context, turnID string, msg port
 				return err
 			}
 			if !admitted {
-				return errors.New("workflow assignment revoked before provider dispatch")
+				return domain.ErrWorkflowTurnRevoked
 			}
-			return record(q)
+			if err := record(q); err != nil {
+				return err
+			}
+			// A workflow queue reservation remains reversible until this
+			// transaction records the exact input for provider dispatch.
+			return q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: turnID})
 		})
 	}
 	q, unlock := s.conversationWriter(ctx)
@@ -2935,6 +2940,9 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			})
 		}
 		if dispatch && len(batch) > 0 {
+			if id, ok := domain.CoordinationWorkID(batch[0].ClientMessageID); ok && domain.WorkflowAgentRequest(id) {
+				return nil // RecordProviderInput commits the start after final admission.
+			}
 			if err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID}); err != nil {
 				return err
 			}

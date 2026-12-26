@@ -172,6 +172,7 @@ type InputGate interface {
 // Deps supplies existing session/controller boundaries and the recovery clock.
 type Deps struct {
 	AdmitWorkflowAgent  func(context.Context, domain.CoordinationWork) error
+	DrainWorkflowTurn   func(context.Context, domain.SessionID, string) error
 	PauseBoundary       func(context.Context, domain.SessionID, func() error) error
 	PauseNotice         func(context.Context, domain.CooperativePause) error
 	Store               Store
@@ -1017,6 +1018,12 @@ func (s *Service) observeChat(ctx context.Context, w domain.CoordinationWork) (b
 		if err := s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turn.ID, s.d.Now().UTC()); err != nil {
 			return true, err
 		}
+	}
+	// Chat can accept a workflow message while asleep, then defer the
+	// first send. Revisit the exact queued turn on normal receipt sweeps.
+	if workflowAgent(w) && w.Phase == "running" && w.BlockedReason == "" && turn.State == domain.TurnStateQueued &&
+		turn.ID == w.TargetTurnID && s.d.DrainWorkflowTurn != nil {
+		return true, s.d.DrainWorkflowTurn(ctx, w.TargetSessionID, turn.ID)
 	}
 	if outcome, message := domain.CoordinationChatOutcome(turn); outcome != "" {
 		return true, s.finish(ctx, w, outcome, excerpt, message)

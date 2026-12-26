@@ -763,6 +763,7 @@ func Run(version, commit string) (retErr error) {
 	workflowCoordinator.Reviewers = workflowReview.TaskReviewerSettings
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		AdmitWorkflowAgent: workflowCoordinator.AdmitAgent,
+		DrainWorkflowTurn:  chatSvc.DrainWorkflowTurn,
 		Store:              store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
 		PauseBoundary: chatSvc.WithPauseBoundary, PauseNotice: recordPauseNotice(store),
 		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
