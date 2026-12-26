@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { NewTask } from "./NewTask";
+import { checkTask, receipt } from "./taskLaunch";
 import { WorkFields } from "./WorkFields";
 import { Workspace } from "./Workspace";
 import { PairedClient } from "./client";
@@ -15,7 +16,8 @@ function fixture(initial?: string) {
 	const definition = { ref: "lab.design@2", revision: 9, taskType: "implementation", published: true };
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
-	const state = { agent, defaults, panel, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
+	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
+	const state = { agent, defaults, panel, catalog, session, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
 		publisher: { id: 12, login: "field" }, requests: [] as Array<{ op: string; args: Record<string, unknown> }> };
@@ -37,7 +39,7 @@ function fixture(initial?: string) {
 		], examples: [definition], templates: [definition] });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent] });
 		if (op === "listTaskGroups") return reply({ groups: [] });
-		if (op === "getAgentModels") return state.modelError ? reply({}, 502) : reply({ agentId: agent.id, models: [{ id: "survey", label: "Survey", efforts: ["low"] }] });
+		if (op === "getAgentModels") return state.modelError ? reply({}, 502) : reply(catalog);
 		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
 		if (op === "previewWorkflow") return reply({ panel, workflowPublisher: state.publisher, definition, readerKey: state.readerKey, digest: "pin" });
 		if (op === "spawnSession") {
@@ -47,8 +49,9 @@ function fixture(initial?: string) {
 			if (state.incomplete) return reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409);
 			return state.rejected ? reply({ code: "CHAT_AUTH_REQUIRED" }, 409) : reply({ session }, 201);
 		}
+		if (op === "getTaskReceipt" && state.receiptOffline) return reply({}, 503);
 		if (op === "getTaskReceipt") return state.incomplete ? reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409) :
-			reply({ ...req.args, sessionId: session.id });
+			reply({ ...req.args, sessionId: "lab-9" });
 		if (op === "getSession") return reply({ session });
 		throw new Error("Unexpected operation");
 	} };
@@ -253,3 +256,70 @@ it("allows setting aside a persistently incomplete receipt across reload only af
 	expect(brief().value).toBe("Separate work");
 	expect(second.state.saved).not.toContain("intentId");
 });
+
+it("reviews and launches the inherited project model ID with an empty direct-entry catalog", async () => {
+	const { view, state, replace, writes } = fixture();
+	state.defaults.config.model = "gateway/field";
+	state.catalog.customModelEntry = "direct";
+	state.catalog.models = [];
+	render(view);
+	await prepare();
+	expect(screen.getByText("gateway/field · Default effort")).toBeTruthy();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).not.toHaveProperty("model");
+});
+
+it("limits unlisted model IDs to direct-entry defaults and rejects known unavailable models", async () => {
+	const { state, client } = fixture();
+	state.defaults.config.model = "gateway/field";
+	state.catalog.customModelEntry = "direct";
+	const options = await workOptions(client, "lab", "", client.signal);
+	const brief = { settings: initialSettings, prompt: "Compare routes", title: "", files: [] };
+	expect(validateWork(brief, options, "direct")).toBeUndefined();
+	const explicit = { ...brief, settings: { ...initialSettings, model: "gateway/field" } };
+	expect(validateWork(explicit, options, "direct")).toMatch(/Model unavailable/);
+	state.catalog.customModelEntry = "configured";
+	expect(validateWork(brief, await workOptions(client, "lab", "", client.signal), "direct")).toMatch(/Model unavailable/);
+	options.models.push({ id: "gateway/field", label: "Field", unavailableReason: "Upgrade" });
+	expect(validateWork(brief, options, "direct")).toMatch(/Model unavailable/);
+	expect(validateWork(explicit, options, "direct")).toMatch(/Model unavailable/);
+});
+
+it.each([["chat", "Chat"], ["tui", "Summary"]])("recovers a committed %s task across reload without a second spawn", async (mode, tab) => {
+	const first = fixture();
+	first.state.incompatible = true;
+	first.state.receiptOffline = true;
+	const { unmount } = render(first.view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/Couldn’t confirm the host response/);
+	expect(first.writes()).toHaveLength(1);
+	expect(first.replace).not.toHaveBeenCalled();
+	unmount();
+	const second = fixture(first.state.saved);
+	second.state.session.mode = mode;
+	render(second.view);
+	await waitFor(() => expect(second.replace).toHaveBeenCalledOnce());
+	expect(second.replace.mock.calls[0][0]).toMatchObject({ sessionId: "lab-9", agent: "lab-9", tab });
+	expect(second.state.requests.find(r => r.op === "getTaskReceipt")?.args.clientRequestId)
+		.toBe((first.writes()[0].args.body as { clientRequestId: string }).clientRequestId);
+	expect(second.state.saved).not.toContain("intentId");
+	expect(second.writes()).toHaveLength(0);
+});
+
+it("keeps new launches Chat-only", async () => {
+	const { state, client } = fixture();
+	state.session.mode = "tui";
+	const { body: { session } } = await client.read("getSession", { sessionId: "lab-9" });
+	expect(() => checkTask(session, "lab")).toThrow();
+});
+
+it.each([{ id: "other" }, { projectId: "other" }, { kind: "orchestrator" }, { taskParentId: "parent" }])(
+	"refuses a receipt with a mismatched worker %o", async patch => {
+		const { state, client } = fixture();
+		Object.assign(state.session, { mode: "tui" }, patch);
+		await expect(receipt(client, "lab", "request", client.signal)).rejects.toMatchObject({ operation: "getTaskReceipt" });
+	}
+);

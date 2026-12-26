@@ -121,7 +121,7 @@ export function NewTask({ project, host, client, nav }: Props) {
 			rename(undefined);
 			change(undefined);
 		}
-		nav.replace(taskRoute(row, { tab: "Chat" }));
+		nav.replace(taskRoute(row, { tab: row.mode === "chat" ? "Chat" : "Summary" }));
 		client?.invalidate();
 	}
 

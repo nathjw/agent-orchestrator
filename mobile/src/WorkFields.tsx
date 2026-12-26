@@ -93,7 +93,7 @@ export function WorkFields({ mode, scope, settings: s, title, rename, change, op
 				change={account => patch({ account })} />
 			<Choice label="Model" value={s.model} rows={[["", "Default · " + (defaults?.config.model ||
 				options?.models.find(m => m.isDefault)?.label || "Provider")],
-				...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!m.unavailableReason] as [string, string, boolean])]}
+				...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
 				change={model => patch({ model, effort: "" })} />
 			<Choice label="Effort" value={s.effort} rows={[["", "Default"],
 				...(selected?.model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
@@ -109,7 +109,7 @@ export function WorkSummary({ brief, options, host, preview, groupCost, autoMerg
 	reviewers: WorkOptions["defaults"]["reviewers"];
 }) {
 	const { settings: s, files } = brief;
-	const { account, agent, model, effort, group, workflow } = selection(s, options);
+	const { account, agent, model, modelId, effort, group, workflow } = selection(s, options);
 	const { defaults } = options;
 	return <section className="summary launch-summary">
 		<h2>{brief.title.trim() || types[s.taskType] + " task"}</h2>
@@ -122,7 +122,7 @@ export function WorkSummary({ brief, options, host, preview, groupCost, autoMerg
 			{workflow ? <><dt>Workflow</dt><dd>{workflow.ref}</dd></> : <><dt>Workflow</dt><dd>Default</dd></>}
 			{s.output && <><dt>Output</dt><dd>{outputs[s.output]}</dd></>}
 			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
-			<dt>Model</dt><dd>{model?.label || model?.id || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
+			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
 			<dt>Permissions</dt><dd>{defaults.config.permissions || "Host default"}</dd>
 			<dt>Max cost</dt><dd>{s.budget ? "$" + s.budget + " USD" : "Unlimited"} · Whole task</dd>
 			{groupCost?.maxCostUsd != null && <><dt>Group limit</dt><dd>${groupCost.maxCostUsd} USD · Shared</dd></>}

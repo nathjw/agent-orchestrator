@@ -40,6 +40,7 @@ export interface WorkOptions {
 	agents: Schema["AgentReadinessSnapshot"][];
 	accounts: Schema["AgentAccountResponse"][];
 	models: Schema["AgentModelInfo"][];
+	customModelEntry: Schema["AgentModelsResponse"]["customModelEntry"];
 	agentError?: string;
 }
 
@@ -91,7 +92,7 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 		...library, project: projectId, defaults, agents,
 		outputs: body.outputs.filter((o): o is Output => Object.hasOwn(outputs, o)),
 		groups: groups.groups.filter(g => g.projectId === projectId),
-		accounts: [], models: [],
+		accounts: [], models: [], customModelEntry: "none",
 	};
 	if (!agents.some(a => a.id === agent && a.installation.state !== "not_installed")) return options;
 	try {
@@ -102,6 +103,7 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 		if (models.body.agentId !== agent) throw new HostError("getAgentModels");
 		options.accounts = accounts?.body.accounts.filter(a => a.provider === provider) ?? [];
 		options.models = models.body.models;
+		options.customModelEntry = models.body.customModelEntry ?? (models.body.allowCustom ? "direct" : "none");
 	} catch (error) {
 		if (!(error instanceof HostError) || error.unsupported) throw error;
 		// Keep the lead picker available when one provider cannot answer.
@@ -139,7 +141,10 @@ export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" 
 	if (options.agentError) return options.agentError;
 	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
 	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return "Select a signed-in account or sign in on Desktop under Host settings → Harnesses.";
-	if ((modelId && !model) || model?.unavailableReason)
+	// The harness can resolve a project alias. A saved picker selection must
+	// still be present in the current catalog.
+	const inheritedAlias = !s.model && options.customModelEntry === "direct";
+	if ((modelId && !model && !inheritedAlias) || model?.unavailableReason || model?.requiresVersion)
 		return "Model unavailable. Choose another model or update this harness on Desktop.";
 	if (effort && model && !model.efforts?.includes(effort)) return "Choose an available effort for this model.";
 	if (!prompt.trim()) return "Enter a brief.";

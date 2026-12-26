@@ -23,8 +23,8 @@ export function launchHost() {
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return finish({ agents });
 		if (op === "getTaskLaunch") return finish({ chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: "lab-0", key: lab.worker.repeat(8),
-				config: { permissions: "auto" }, reviewers, autoReview: true } });
-		if (op === "getAgentModels") return finish({ agentId: args.agent, models: [
+				config: { permissions: "auto", model: lab.alias }, reviewers, autoReview: true } });
+		if (op === "getAgentModels") return finish({ agentId: args.agent, customModelEntry: "direct", models: lab.alias ? [] : [
 			{ id: "atlas", label: "Atlas", isDefault: true, efforts: ["low", "high"] },
 			{ id: "stream", label: "Stream", efforts: ["low", "medium"] },
 		] });
@@ -45,7 +45,7 @@ export function launchHost() {
 				reply({ status: 409, body: { code: "CLIENT_REQUEST_INCOMPLETE" } });
 				return true;
 			}
-			const row = { ...tasks[0], id: "lab-task", displayName: args.body.displayName || "Plan survey",
+			const row = { ...tasks[0], id: lab.alias ? "lab-alias" : "lab-task", model: lab.alias || args.body.model, displayName: args.body.displayName || "Plan survey",
 				taskType: args.body.taskType, workflowRef: args.body.workflowRef, status: "working" };
 			if (lab.fail !== "upload") {
 				tasks.unshift(row);
@@ -77,6 +77,32 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	const writes = () => page.evaluate(() => window.launchLab.writes);
 	const question = "Compare the two creek crossings and recommend a route for the field team.";
 	await button(/River Atlas/).click();
+	if (!before) {
+		// Desktop changes the committed worker's interface while the phone is offline.
+		await page.evaluate(() => Object.assign(window.launchLab, { alias: "gateway/field", fail: "receipt" }));
+		await button("New task").click();
+		await brief.fill("Assess flood risks along the route.");
+		await submit.click();
+		await page.getByText("gateway/field · Default effort").waitFor();
+		await capture("gateway-review");
+		await start.click();
+		await button("Check original receipt").waitFor();
+		const sent = await writes();
+		assert.equal(sent.length, 1);
+		assert.ok(!("model" in sent[0].body));
+		await page.evaluate(() => {
+			const saved = JSON.parse(sessionStorage.getItem("created"));
+			saved.row.mode = "tui";
+			sessionStorage.setItem("created", JSON.stringify(saved));
+		});
+		await page.reload();
+		await page.getByText("Terminal", { exact: true }).waitFor();
+		await page.getByText(/lab-alias ·/).waitFor();
+		assert.deepEqual(await writes(), []);
+		assert.ok(!await page.evaluate(() => sessionStorage.getItem("view").includes("intentId")));
+		await capture("recovered-summary");
+		await back();
+	}
 	await button("New task").click();
 	await brief.fill(question);
 	if (!before) {
@@ -214,5 +240,5 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	assert.deepEqual(await writes(), []);
 	await back();
 	assert.equal(await brief.count(), 0);
-	console.log("Direct Chat launch, pinned research, defaults, review consent, lost receipt, upload retry, Back and recreation passed");
+	console.log("Direct Chat launch, inherited model, Terminal receipt recovery, pinned research, defaults, review consent, lost receipt, upload retry, Back and recreation passed");
 }

@@ -109,9 +109,12 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string):
 	};
 }
 
+function projectWorker(row: Session, project: string) {
+	return valid(row) && row.projectId === project && row.kind === "worker" && !row.taskParentId;
+}
+
 export function checkTask(row: Session, project: string) {
-	if (!valid(row) || row.projectId !== project || row.kind !== "worker" || row.taskParentId || row.mode !== "chat")
-		throw new HostError("spawnSession");
+	if (!projectWorker(row, project) || row.mode !== "chat") throw new HostError("spawnSession");
 	return row;
 }
 
@@ -121,6 +124,7 @@ export async function receipt(api: PairedClient, projectId: string, clientReques
 		throw new HostError("getTaskReceipt");
 	if (!body.sessionId) return undefined;
 	const { body: { session } } = await api.read("getSession", { sessionId: body.sessionId }, signal);
-	if (session?.id !== body.sessionId) throw new HostError("getTaskReceipt");
-	return checkTask(session, projectId);
+	// Desktop may have switched the committed worker to Terminal while offline.
+	if (session?.id !== body.sessionId || !projectWorker(session, projectId)) throw new HostError("getTaskReceipt");
+	return session;
 }
