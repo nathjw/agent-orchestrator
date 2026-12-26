@@ -235,12 +235,17 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage", version: target.group }} label="Usage & limits">
 		<Usage group={target.group} client={context.client} project={context.project} nav={nav} />
 	</ReadingPane>;
+	const version = document.querySelector<HTMLMetaElement>('meta[name="ao-version"]')?.content;
+	const commit = document.querySelector<HTMLMetaElement>('meta[name="ao-commit"]')?.content;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>
 			<h2>Settings</h2>
 			<button className="secondary" onClick={() => appearance(true)}>Appearance and spacing</button>
 			<p>{context.host.label} · {context.host.address}</p>
 			<button className="secondary" onClick={manage}>Manage hosts</button>
+			<h3>About</h3>
+			<p>Agent Orchestrator · Android {version ?? "development build"}</p>
+			{commit && <small>Source commit <code>{commit}</code></small>}
 		</section>
 	</ReadingPane>;
 }
