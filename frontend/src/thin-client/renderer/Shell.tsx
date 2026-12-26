@@ -290,6 +290,14 @@ export function ThinShell() {
 				setMessage(cause instanceof Error ? cause.message : "Project added; orchestrator startup failed."),
 			);
 	};
+	const openPanel = (target: ThinPanel, targetHostId?: string, examplesProjectId?: string) =>
+		afterDefaultsSaved(() => {
+			setExamplesProject(examplesProjectId);
+			setPanelHostId(targetHostId);
+			if (targetHostId && target !== "workflows") setSelectedHost(targetHostId);
+			setPanel(target);
+			closeSettings();
+		});
 	const shell: ShellContextValue = {
 		// SessionView's remote branch owns its host status. This only reports that
 		// the desktop shell has initialized; there is no local daemon port or PID.
@@ -297,12 +305,7 @@ export function ThinShell() {
 		workspaceStartupState: "ready",
 		remoteHosts: hosts,
 		retryRemoteHosts: () => void refresh(),
-		openWorkflowExamples: panel === "workflows" ? undefined : (target, projectId) => afterDefaultsSaved(() => {
-			setPanelHostId(target);
-			setExamplesProject(projectId);
-			setPanel("workflows");
-			closeSettings();
-		}),
+		openWorkflowExamples: panel === "workflows" ? undefined : (target, projectId) => openPanel("workflows", target, projectId),
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
 	const homeHost = (panel === "workflows"
@@ -359,15 +362,7 @@ export function ThinShell() {
 					}
 					onSelectHost={selectHost}
 					revealHost={revealHost}
-					onPanel={(target, targetHostId) =>
-						afterDefaultsSaved(() => {
-							setExamplesProject(undefined);
-							setPanelHostId(targetHostId);
-							if (targetHostId && target !== "workflows") setSelectedHost(targetHostId);
-							setPanel(target);
-							closeSettings();
-						})
-					}
+					onPanel={openPanel}
 					onProject={openProject}
 					onSession={openSession}
  activeQueue={!panel && queueRoute ? route.projectId : undefined}
@@ -492,6 +487,7 @@ export function ThinShell() {
 								failed: Boolean(homeHost && failedHostIds.includes(homeHost.hostId)),
 								onProject: openProject, onSession: openSession, onNewSession: newSession,
 								onCreateProject: startProject, onManage: manageHost,
+								onWorkflows: target => openPanel("workflows", target),
 								onRetry: () => {
 									if (homeHost?.status === "connected") {
 										void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(homeHost.hostId) });

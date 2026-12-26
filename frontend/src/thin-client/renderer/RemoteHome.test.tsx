@@ -18,7 +18,7 @@ function setup(workspaces: WorkspaceSummary[]) {
 	const state = {
 		host, workspaces, loaded: true, failed: false,
 		onProject: vi.fn(), onSession: vi.fn(), onNewSession: vi.fn(),
-		onCreateProject: vi.fn(), onRetry: vi.fn(), onManage: vi.fn(),
+		onCreateProject: vi.fn(), onWorkflows: vi.fn(), onRetry: vi.fn(), onManage: vi.fn(),
 	};
 	const page = (overrides: Partial<typeof state>) => (
 		<RemoteHomeContext.Provider value={{ ...state, ...overrides }}><RemoteHome /></RemoteHomeContext.Provider>
@@ -48,6 +48,24 @@ it("opens boards, tasks and standalone sessions only on the selected host", () =
 	home.update({ host: { ...host, hostId: "a" } });
 	expect(screen.getByText("Other task")).toBeVisible();
 	expect(screen.queryByText("Fix tests")).toBeNull();
+});
+
+it("offers one workflow library shortcut only when the selected host has projects", () => {
+	const home = setup([]);
+	const shortcut = () => screen.queryByRole("button", { name: /Explore workflows/ });
+	expect(shortcut()).toBeNull();
+	const other = { ...project, hostId: "a", sessions: [] };
+	const general = { ...project, id: STANDALONE_WORKSPACE_ID, sessions: [session("Notes")] };
+	home.update({ workspaces: [other, general] });
+	expect(screen.getByText("Notes")).toBeVisible();
+	expect(shortcut()).toBeNull();
+
+	const first = { ...project, sessions: [] };
+	home.update({ workspaces: [other, general, first] });
+	fireEvent.click(screen.getByRole("button", { name: /Explore workflows/ }));
+	expect(home.onWorkflows).toHaveBeenCalledWith("b");
+	home.update({ workspaces: [other, first, { ...first, id: "docs", name: "Docs" }] });
+	expect(shortcut()).toBeVisible();
 });
 
 it("separates actionable sessions once, orders the rest by activity and hides archived and child agents", () => {
