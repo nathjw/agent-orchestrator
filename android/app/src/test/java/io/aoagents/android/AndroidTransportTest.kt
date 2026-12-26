@@ -124,6 +124,36 @@ class AndroidTransportTest {
                     assertEquals(4.0, savedLane["maxConcurrency"])
                     assertEquals("Field", savedLane["name"])
                 }
+                val first = mapOf("itemId" to "wq-mobile")
+                fun current(target: Map<String, String>) = queue("getWorkQueueItem", target)["item"] as Map<*, *>
+                fun revision(target: Map<String, String>) = current(target)["revision"] as Double
+                queue("moveWorkQueueItem", first + ("body" to lane + ("revision" to revision(first))))
+                val proposal = current(first)
+                val approved = payload + lane + mapOf("title" to "Updated", "draft" to false, "revision" to proposal["revision"])
+                fun approve(status: Int) {
+                    val id = (++queueID).toString()
+                    val target = queueScope + mapOf("owner" to "wq-mobile", "version" to (proposal["revision"] as Double).toInt().toString())
+                    send(id, "editWorkQueueItem", mapOf("scope" to target, "ids" to emptyList<String>(),
+                        "retained" to queueFile, "body" to approved))
+                    assertEquals(status.toDouble(), next(id)["status"])
+                }
+                approve(200)
+                approve(409)
+                assertNotEquals(true, current(first)["draft"])
+                val second = mapOf("itemId" to "wq-second")
+                val pending = payload + mapOf("draft" to false, "clientRequestId" to "second", "dependencyIds" to listOf("wq-mobile"))
+                val createID = (++queueID).toString()
+                send(createID, "createPendingItem", mapOf("scope" to queueScope, "ids" to emptyList<String>(),
+                    "retained" to emptyList<String>(), "body" to pending))
+                assertEquals(201.0, next(createID)["status"])
+                queue("returnWorkQueueDraft", first + ("body" to lane + mapOf("revision" to revision(first),
+                    "draft" to true, "title" to "Updated", "prompt" to "Check")))
+                assertEquals(true, current(first)["draft"])
+                assertEquals(1, (current(first)["attachments"] as List<*>).size)
+                queue("deleteWorkQueueItem", first + ("revision" to revision(first)), 409)
+                queue("cancelWorkQueueItem", second + ("body" to mapOf("revision" to revision(second))), 409)
+                queue("deleteWorkQueueItem", second + ("revision" to revision(second)))
+                queue("deleteWorkQueueItem", first + ("revision" to revision(first)))
                 queue("setWorkQueueLanePaused", lane + ("body" to mapOf("paused" to false)))
                 queue("deleteWorkQueueLane", lane)
                 assertEquals(1, (view()["lanes"] as List<*>).size)

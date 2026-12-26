@@ -6157,7 +6157,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Save a pending work item
+      summary: Save a pending work item with optional workflow reader verification
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}:
@@ -6330,7 +6330,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Edit a pending work item
+      summary: Edit a pending work item with optional workflow reader verification
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel:
@@ -6450,7 +6450,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Move a pending item atomically
+      summary: Move pending work before an item or to the end, optionally checking
+        the preceding item
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/retry:
@@ -31373,6 +31374,10 @@ components:
           maxLength: 120
           minLength: 1
           type: string
+        workflowReaderKey:
+          description: Require the workflow reader settings shown in the preview when
+            saving executable work.
+          type: string
       required:
       - laneId
       - prompt
@@ -31658,6 +31663,10 @@ components:
         title:
           maxLength: 120
           type: string
+        workflowReaderKey:
+          description: Require the workflow reader settings shown in the preview when
+            saving executable work.
+          type: string
       required:
       - laneId
       - prompt
@@ -31915,6 +31924,8 @@ components:
       type: object
     WorkQueueMoveRequest:
       properties:
+        afterId:
+          type: string
         beforeId:
           type: string
         laneId:

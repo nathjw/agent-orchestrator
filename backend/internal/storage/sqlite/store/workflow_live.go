@@ -20,7 +20,13 @@ import (
 
 // The digest in a submitted settings object is never trusted. Resolve again
 // when a draft becomes executable or its inputs are edited.
-func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool, prompt string, files []domain.WorkQueueAttachment) (domain.WorkflowLaunch, error) {
+func (s *Store) queueSnapshot(ctx context.Context, item *domain.WorkQueueItem) (domain.WorkflowLaunch, error) {
+	settings := &item.Settings
+	readerKey := item.WorkflowReaderKey
+	item.WorkflowReaderKey = ""
+	if readerKey != "" && (item.Draft || settings.WorkflowRef == "") {
+		return domain.WorkflowLaunch{}, fmt.Errorf("%w: reader verification requires an executable workflow", domain.ErrWorkQueueWorkflow)
+	}
 	key := settings.WorkflowPanelKey
 	settings.WorkflowPanelKey = ""
 	if key != "" && (settings.WorkflowRef == "" || !settings.AutoReview || settings.TaskType.WithDefault() != domain.TaskImplementation) {
@@ -37,7 +43,14 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Assign: true, Prompt: prompt, FileCount: workflow.QueueFileCount(files), PanelKey: key, Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, item.ProjectID, workflow.Selection{
+		Assign: true, Prompt: item.Prompt, FileCount: workflow.QueueFileCount(item.Attachments),
+		ReaderKey: readerKey, PanelKey: key, Publisher: expected, Draft: item.Draft,
+		Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview,
+			Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)},
+		Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model,
+		Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge,
+	})
 	if err != nil {
 		var invalid workflowSelectionError
 		if !errors.As(err, &invalid) {

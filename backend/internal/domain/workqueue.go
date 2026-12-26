@@ -191,6 +191,8 @@ type WorkQueueDependency struct {
 
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
+	WorkflowReaderKey string `json:"-"` // Write precondition only, never part of the saved settings.
+
 	ObsoleteAgents   bool                  `json:"-"`
 	TaskGroupID      string                `json:"taskGroupId,omitempty"`
 	TaskGroupChange  *TaskGroupRef         `json:"-"`

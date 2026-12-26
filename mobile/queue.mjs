@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Isolated data port for the production bundle. No credentials or daemon.
-export function queueHost(editor) {
+export function queueHost({ editor, management }) {
 	const projectId = "lab-0";
 	const lanes = ["Build", "Research", "Design"].map((name, position) => ({
 		id: "lane-" + position, name, projectId, position, paused: position === 1, maxConcurrency: position ? 2 : 1,
@@ -17,7 +17,7 @@ export function queueHost(editor) {
 	const cancelled = make("export", "Publish route files", { state: "completed", phase: "completed", outcome: "cancelled", laneId: "archive" });
 	const items = [active, make("tiles", "Cache offline map tiles"), waiting, make("contrast", "Improve contour contrast", { draft: true }),
 		make("labels", "Localise map labels", { laneId: "lane-1", dependencies: [cancelled] }), cancelled,
-		...Array.from({ length: 960 }, (_, i) => make("old-" + i, "Review survey " + i, {
+		...Array.from({ length: management ? 0 : 960 }, (_, i) => make("old-" + i, "Review survey " + i, {
 			state: "completed", phase: "completed", outcome: "completed", laneId: "archive", promptPreview: "Trail notes ".repeat(32),
 			...(i === 959 ? { autoMerge: true, canCancelFollowup: true, leadSessionId: "river-199" } : {}),
 		}))];
@@ -35,24 +35,42 @@ export function queueHost(editor) {
 	proposal.raisedByAgent = { name: "Project orchestrator", sessionId: "lab-1" };
 	proposal.dependencies = [cancelled];
 	if (editor) waiting.dependencies.push(proposal);
-	const lab = window.editorLab = { defaults, proposal, items, writes: [], drafts };
+	const lab = window.editorLab = { defaults, proposal, items, writes: [], drafts, actions: [] };
+	const link = ({ id, title, state, laneId, draft, outcome }) => ({ id, title, state, laneId, draft, outcome });
+	function relations(row) {
+		const dependencies = row.dependencyIds?.map(id => link(items.find(i => i.id === id))) ?? row.dependencies?.map(link);
+		const dependents = items.filter(i => i.dependencyIds?.includes(row.id) || !i.dependencyIds && i.dependencies?.some(d => d.id === row.id)).map(link);
+		return { ...row, dependencies, dependents };
+	}
 	window.queueReply = (op, args, reply) => {
 		let body = { ok: true };
 		const lane = lanes.find(l => l.id === args.laneId);
-		if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000), lanes, hasMore: items.length > 1000 };
+		if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000).map(relations), lanes, hasMore: items.length > 1000 };
 		else if (op === "getWorkQueueItem") {
 			const row = items.find(i => i.id === args.itemId);
 			if (!row) { reply({ status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } }); return true; }
-			body = { item: drafts.get(row.id) ?? { ...row, settings: { ...defaults, taskType: row.taskType,
+			body = { item: drafts.has(row.id) ? relations(row) : { ...relations(row), settings: { ...defaults, taskType: row.taskType,
 				workflowRef: row === active ? "field.research@2" : row.id === "tiles" ? "field.design@2" : undefined },
 				prompt: "Check each crossing against the field notes. Flag seasonal closures and return a short report with the safest route.",
 				attachments: [{ name: "Crossings.csv", bytes: 4532, mimeType: "text/csv", path: "crossings" }],
-				dependents: row === active ? [waiting] : [], ...(row.prompt && { prompt: row.prompt }) } };
-		} else if (op === "createFileDraft" || op === "editWorkQueueItem") {
+				...(row.prompt && { prompt: row.prompt }) } };
+		} else if (op === "createFileDraft" || op === "createPendingItem" || op === "editWorkQueueItem") {
 			lab.writes.push(args);
 			const b = args.body, id = b.clientRequestId ? "wq-" + b.clientRequestId : args.scope.owner;
+			if (lab.fail === "oldHost") { reply({ status: 400, body: { code: "INVALID_JSON" } }); return true; }
+			if (lab.fail === "readers") {
+				window.launchLab.readerKey = "c".repeat(64);
+				reply({ status: 409, body: { code: "WORKFLOW_READERS_CHANGED" } });
+				return true;
+			}
 			if (lab.retired === id) { reply({ status: 409, body: { code: "WORK_QUEUE_ITEM_RETIRED" } }); return true; }
-			const item = make(id, b.title, { ...b, revision: (b.revision ?? 0) + 1 });
+			const source = items.find(r => r.id === id);
+			if (source && b.revision !== source.revision) { reply({ status: 409, body: {} }); return true; }
+			const attachments = [...args.retained.map(ref => source?.attachments?.find(f => f.path === ref.path) ??
+				{ ...ref, name: "Crossings.csv", mimeType: "text/csv" }),
+				...args.ids.map(path => ({ name: path === "one" ? "Field report.md" : "Crossings.csv", path, bytes: 42, mimeType: "text/plain" }))];
+			const item = make(id, b.title, { ...source, ...b, attachments, revision: (b.revision ?? 0) + 1,
+				position: source?.position ?? items.length + 1 });
 			if (lab.fail !== "upload") {
 				drafts.set(id, item);
 				const old = items.find(r => r.id === id);
@@ -66,6 +84,31 @@ export function queueHost(editor) {
 			}
 			if (lab.fail) { reply({ status: 504, body: {} }); return true; }
 			body = { item };
+		} else if (["returnWorkQueueDraft", "moveWorkQueueItem", "cancelWorkQueueItem", "deleteWorkQueueItem"].includes(op)) {
+			const item = items.find(i => i.id === args.itemId);
+			const b = args.body ?? args;
+			lab.actions.push({ op, ...args });
+			const reject = () => { reply({ status: 409, body: {} }); return true; };
+			if (!item || item.revision !== b.revision) return reject();
+			if (op === "cancelWorkQueueItem") {
+				if (item.state !== "in_progress") return reject();
+				Object.assign(item, { cancelRequested: true, phase: "stopping", revision: item.revision + 1 });
+			} else if (item.state !== "pending") return reject();
+			else if (op === "deleteWorkQueueItem") {
+				if (relations(item).dependents.length) return reject();
+				items.splice(items.indexOf(item), 1);
+			} else if (op === "returnWorkQueueDraft") {
+				Object.assign(item, { draft: true, revision: item.revision + 1 });
+			} else {
+				const rows = items.filter(i => i.laneId === b.laneId && i.state === "pending" && i !== item)
+					.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+				const index = b.beforeId ? rows.findIndex(i => i.id === b.beforeId) : rows.length;
+				if (index < 0 || b.afterId && rows[index - 1]?.id !== b.afterId) return reject();
+				rows.splice(index, 0, item);
+				rows.forEach((i, position) => Object.assign(i, { position, revision: i.revision + 1, laneId: b.laneId }));
+			}
+			if (op === "returnWorkQueueDraft") body = { item };
+			if (lab.fail === "action") { reply({ status: 504, body: {} }); return true; }
 		} else if (op === "createWorkQueueLane") {
 			const created = { id: "added", position: 4, paused: false, projectId, ...args.body };
 			lanes.push(created);

@@ -147,7 +147,7 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 	v12 := publish(copyVersion(v10, "team.design-first@12", nil))
 	restore := publish(copyVersion(v9, "team.design-first@13", nil))
 	duplicate := publish(copyVersion(v9, "team.separate@1", &flow.Details{Name: "Independent"}))
-	require.NoError(t, s.MoveWorkQueueItem(ctx, id, item.ID, "lane", before.ID, item.Revision, time.Now()))
+	require.NoError(t, s.MoveWorkQueueItem(ctx, id, item.ID, "lane", before.ID, "", item.Revision, time.Now()))
 	item = readQueueItem(t, s, item.ID)
 	item.Title = "Updated brief"
 	require.NoError(t, s.EditWorkQueueItem(ctx, item))

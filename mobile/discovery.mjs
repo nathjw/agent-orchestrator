@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { chatHost, checkChat } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch } from "./new-task.mjs";
+import { checkManagement } from "./management.mjs";
 import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
 import { checkFiles } from "./files.mjs";
@@ -21,9 +22,10 @@ try {
 	const team = process.argv.includes("--team");
 	if (team) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
-	const editor = process.argv.includes("--editor");
+	const management = process.argv.includes("--management");
+	const editor = management || process.argv.includes("--editor");
 	const queue = editor || process.argv.includes("--queue");
-	if (queue) await page.addInitScript(queueHost, editor);
+	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = queue || team || chat || launch || process.argv.includes("--files");
 	if (launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
@@ -144,7 +146,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

@@ -35,6 +35,9 @@ const signal = new AbortController().signal;
 const form = formFor(view, "b", item)!;
 const brief = { title: "Retitled", prompt: item.prompt, files: [file], settings: workFields(form) };
 const body = bodyFor(form, brief, options, item);
+const review: QueueReview = { body, identity: "checked", issues: [], options, brief, lane: "Field", dependencies: [], effect: "" };
+const readerKey = "b".repeat(64);
+const submission = { review, item, consent: "" };
 
 it("round trips proposal settings, file references and group on a title-only edit", async () => {
 	expect(body.settings).toEqual(settings);
@@ -43,13 +46,13 @@ it("round trips proposal settings, file references and group on a title-only edi
 		title: "Retitled", prompt: item.prompt, laneId: "a" });
 	const write = vi.fn(async () => ({ body: { item: { ...item, revision: 8 } } }));
 	const client = { scope: { handle: "phone" }, write } as unknown as PairedClient;
-	await writeQueueItem(client, address, [file], body, 1, signal, item);
+	await writeQueueItem(client, address, submission, 1, signal);
 	expect(write).toHaveBeenCalledWith("editWorkQueueItem", { body: { ...body, revision: 7 }, ids: [],
 		scope: address.scope, retained: [{ bytes: 12, path: file.path }] }, 1, signal);
 	for (const replacement of [{ revision: 8 }, { createdAt: "replacement" }, { draft: false }, { state: "in_progress" as const }]) {
-		await expect(writeQueueItem(client, address, [file], body, 1, signal, { ...item, ...replacement })).rejects.toMatchObject({ status: 409 });
+		await expect(writeQueueItem(client, address, { ...submission, item: { ...item, ...replacement } }, 1, signal)).rejects.toMatchObject({ status: 409 });
 	}
-	await expect(writeQueueItem(client, address, [file], body, 1, signal, undefined, "id")).rejects.toMatchObject({ status: 409 });
+	await expect(writeQueueItem(client, address, { review, consent: "", requestId: "id" }, 1, signal)).rejects.toMatchObject({ status: 409 });
 	expect(write).toHaveBeenCalledTimes(1);
 });
 
@@ -91,8 +94,31 @@ it("requires current publisher consent for pending, and never carries it into a 
 	const prior = { ...settings, workflowPanelKey: "old", workflowPublisher: publisher, workflowSnapshot: "graph" };
 	expect(formFor(view, "", { ...item, settings: prior })!.settings).toEqual(settings);
 	const review = { body: { ...body, draft: false }, identity: "new", issues: [], options, brief, lane: "Field", dependencies: [], effect: "",
-		preview: { panel: { active: true, key: "new-panel" }, workflowPublisher: publisher } } as unknown as QueueReview;
+		preview: { readerKey, panel: { active: true, key: "new-panel" }, workflowPublisher: publisher } } as unknown as QueueReview;
 	expect(() => reviewedBody(review, "old")).toThrow();
 	expect(reviewedBody(review, "new").settings.workflowPublisher).toEqual(publisher);
 	expect(reviewedBody({ ...review, body }, "").settings.workflowPublisher).toBeUndefined();
+});
+
+it("requires reviewed readers even without a panel and omits their key on drafts", () => {
+	const pending = { ...review, body: { ...body, draft: false } };
+	const preview = { readerKey } as QueueReview["preview"];
+	expect(() => reviewedBody(pending, "")).toThrow();
+	expect(reviewedBody({ ...pending, preview }, "").workflowReaderKey).toBe(readerKey);
+	expect(reviewedBody({ ...review, preview }, "")).not.toHaveProperty("workflowReaderKey");
+});
+
+it("only promotes an explicitly confirmed review through the human item endpoint", async () => {
+	const preview = { readerKey } as QueueReview["preview"];
+	const promotion = { ...submission, review: { ...review, preview, body: { ...body, draft: false } } };
+	const write = vi.fn(async () => ({ body: { item: { ...item, draft: false, revision: 8 } } }));
+	const client = { scope: { handle: "phone" }, write } as unknown as PairedClient;
+	for (const confirmedIdentity of [undefined, "previous"]) {
+		await expect(writeQueueItem(client, address, { ...promotion, confirmedIdentity }, 1, signal)).rejects.toMatchObject({ status: 409 });
+	}
+	expect(write).not.toHaveBeenCalled();
+	await writeQueueItem(client, address, { ...promotion, confirmedIdentity: review.identity }, 1, signal);
+	expect(write).toHaveBeenCalledWith("editWorkQueueItem", expect.objectContaining({
+		body: { ...body, revision: 7, draft: false, workflowReaderKey: readerKey }, retained: [{ path: file.path, bytes: file.bytes }],
+	}), 1, signal);
 });

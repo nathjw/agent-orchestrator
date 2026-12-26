@@ -140,7 +140,7 @@ func TestWorkQueuePendingEditsReplaysOrderingAndScope(t *testing.T) {
 	if _, err := s.CreateWorkQueueItem(t.Context(), a); !errors.Is(err, domain.ErrWorkQueueConflict) {
 		t.Fatal("conflicting create accepted", err)
 	}
-	if err := s.MoveWorkQueueItem(t.Context(), p, b.ID, "lane-a", a.ID, b.Revision, time.Now()); err != nil {
+	if err := s.MoveWorkQueueItem(t.Context(), p, b.ID, "lane-a", a.ID, "", b.Revision, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	b = readQueueItem(t, s, b.ID)
@@ -157,7 +157,7 @@ func TestWorkQueuePendingEditsReplaysOrderingAndScope(t *testing.T) {
 	if err != nil || !ok || next.ID != b.ID || next.Settings.Lead.AgentConfig.Model != "changed-model" {
 		t.Fatal("reorder/settings lost", next, err)
 	}
-	if err := s.MoveWorkQueueItem(t.Context(), p, b.ID, "lane-a", a.ID, next.Revision, time.Now()); !errors.Is(err, domain.ErrWorkQueueConflict) {
+	if err := s.MoveWorkQueueItem(t.Context(), p, b.ID, "lane-a", a.ID, "", next.Revision, time.Now()); !errors.Is(err, domain.ErrWorkQueueConflict) {
 		t.Fatal("moved active work", err)
 	}
 	if err := s.DeleteWorkQueueLane(t.Context(), p, "lane-a"); !errors.Is(err, domain.ErrWorkQueueConflict) {

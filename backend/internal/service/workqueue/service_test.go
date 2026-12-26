@@ -673,7 +673,7 @@ func TestTaskGroupQueueDraftMoveApprovalAndAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Move(ctx, "p", i.ID, lane.ID, "", i.Revision); err != nil {
+	if err = s.Move(ctx, "p", i.ID, lane.ID, "", "", i.Revision); err != nil {
 		t.Fatal(err)
 	}
 	start(t, s)
@@ -697,5 +697,80 @@ func TestTaskGroupQueueDraftMoveApprovalAndAdmission(t *testing.T) {
 	in.Revision = i.Revision
 	if _, err = s.Edit(ctx, "p", i.ID, in); err == nil {
 		t.Fatal("changed admitted assignment")
+	}
+}
+
+type delayedTeamStop struct {
+	*fakeRuntime
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *delayedTeamStop) Stop(ctx context.Context, item domain.WorkQueueItem, generation int64) error {
+	close(r.entered)
+	select {
+	case <-r.release:
+		return r.fakeRuntime.Stop(ctx, item, generation)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestAndroidQueueApprovalAndShutdown(t *testing.T) {
+	s, _, rt := fixture(t)
+	lane := view(t, s).Lanes[0].ID
+	ctx := t.Context()
+	draft := true
+	in := ItemInput{Title: "Review", ClientRequestID: "review", LaneID: lane, Prompt: "Check records", Draft: &draft}
+	first, err := s.Create(ctx, "p", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependent, err := s.Create(ctx, "p", ItemInput{Title: "Next", ClientRequestID: "next", LaneID: lane, Prompt: "Wait for records", DependencyIDs: []string{first.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	if rt.launches != 0 {
+		t.Fatal("draft started")
+	}
+	draft = false
+	in.Revision = first.Revision
+	if _, err = s.Edit(ctx, "p", first.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Edit(ctx, "p", first.ID, in); err == nil {
+		t.Fatal("duplicate approval")
+	}
+	sweepUntil(t, s, "approved work never ran", func() bool { return read(t, s, first.ID).Phase == "running" })
+	active := read(t, s, first.ID)
+	if err = s.Cancel(ctx, "p", first.ID, active.Revision); err != nil {
+		t.Fatal(err)
+	}
+	wait := &delayedTeamStop{rt, make(chan struct{}), make(chan struct{})}
+	s.d.Runtime = wait
+	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := s.Reconcile(stopCtx, "p"); done <- err }()
+	select {
+	case <-wait.entered:
+	case <-stopCtx.Done():
+		t.Fatal("team stop not requested")
+	}
+	if got := read(t, s, first.ID); got.State != "in_progress" || !got.CancelRequested || got.Phase != "stopping" {
+		t.Fatal("slot released before shutdown")
+	}
+	close(wait.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 5)
+	if got := read(t, s, first.ID); got.Outcome != "cancelled" || got.Prompt != in.Prompt || got.LeadSessionID != active.LeadSessionID {
+		t.Fatal("lost history")
+	}
+	if got := read(t, s, dependent.ID); got.State != "pending" || len(got.Dependencies) != 1 || got.Dependencies[0].Outcome != "cancelled" || rt.launches != 1 {
+		t.Fatal("unexpected execution or lost blocker")
 	}
 }

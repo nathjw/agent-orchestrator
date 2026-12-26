@@ -119,18 +119,21 @@ private fun queueSettings(settings: Map<*, *>, draft: Boolean): Map<*, *> {
 private fun queueFields(body: Map<*, *>, scope: FileScope, edit: Boolean): Map<*, *> {
     val expected = setOf("title", "prompt", "category", "laneId", "parallelisable", "dependencyIds", "settings",
         "draft", if (edit) "revision" else "clientRequestId")
-    require(body.keys - "taskGroup" == expected && scope.kind == "queue")
+    require(body.keys - "taskGroup" - "workflowReaderKey" == expected && scope.kind == "queue")
     val draft = body["draft"] as Boolean
     // A separate draft after conflict can retain the original local file handles.
     // It cannot retain any remote references or submit an executable create.
-    if (!edit) require(draft && (scope.owner == scope.project || scope.draft == "edit"))
+    if (!edit) require(scope.owner == scope.project || (draft && scope.draft == "edit"))
     body.identifier("laneId")
     require(body.text("title").length <= 120 && body["parallelisable"] is Boolean)
     require(body.text("category") in setOf("feature", "bug", "chore", "other"))
     val ids = body["dependencyIds"] as List<*>
     require(ids.size <= 1000 && ids.distinct() == ids && ids.all { it is String && segment.matches(it) && (!edit || it != scope.owner) })
     val fields = body.toMutableMap()
-    fields["settings"] = queueSettings(body["settings"] as Map<*, *>, draft)
+    val settings = queueSettings(body["settings"] as Map<*, *>, draft)
+    require(("workflowReaderKey" in body) == (!draft && "workflowRef" in settings))
+    if ("workflowReaderKey" in body) require(body.text("workflowReaderKey").matches(Regex("[0-9a-f]{64}")))
+    fields["settings"] = settings
     if ("taskGroup" in body) {
         val group = body["taskGroup"] as Map<*, *>
         require(group.keys == setOf("id", "revision"))
@@ -372,13 +375,31 @@ internal class Operation private constructor(
                     }
                     Operation(route(path + suffix), json.toJson(payload), put = !create)
                 }
-                "setProjectWorkQueueRunning", "retryWorkQueueItem" -> {
+                "deleteWorkQueueItem" -> {
+                    fields("projectId", "itemId", "revision")
+                    Operation(route(item()).newBuilder()
+                        .addQueryParameter("revision", args.positive("revision").toString()).build(), delete = true)
+                }
+                "returnWorkQueueDraft" -> {
+                    fields("projectId", "itemId", "body")
+                    val body = args["body"] as Map<*, *>
+                    require(body.keys == setOf("revision", "laneId", "title", "prompt", "draft") && body["draft"] == true)
+                    body.identifier("laneId")
+                    val title = body.text("title")
+                    require(title.codePointCount(0, title.length) <= 120 && body.text("prompt").toByteArray().size in 1..102400)
+                    Operation(route(item()), json.toJson(body + ("revision" to body.positive("revision"))), put = true)
+                }
+                "setProjectWorkQueueRunning", "retryWorkQueueItem", "cancelWorkQueueItem" -> {
                     val running = name == "setProjectWorkQueueRunning"
                     if (running) fields("projectId", "body") else fields("projectId", "itemId", "body")
                     val body = args["body"] as Map<*, *>
                     if (running) require(body.keys == setOf("running", "revision") && body["running"] is Boolean)
                     else require(body.keys == setOf("revision"))
-                    val path = if (running) queue() else "${item()}/retry"
+                    val path = when (name) {
+                        "setProjectWorkQueueRunning" -> queue()
+                        "cancelWorkQueueItem" -> "${item()}/cancel"
+                        else -> "${item()}/retry"
+                    }
                     Operation(route(path), json.toJson(body + ("revision" to body.positive("revision"))), put = running)
                 }
                 "getWorkQueueItem" -> {
@@ -405,13 +426,14 @@ internal class Operation private constructor(
                 "moveWorkQueueItem" -> {
                     fields("projectId", "itemId", "body")
                     val body = args["body"] as? Map<*, *> ?: fail(Status.CANCELLED)
-                    require(body.keys.all { it in setOf("laneId", "revision", "beforeId") })
+                    require(body.keys.all { it in setOf("laneId", "revision", "beforeId", "afterId") })
                     body.identifier("laneId")
                     if ("beforeId" in body) body.identifier("beforeId")
+                    if ("afterId" in body) body.identifier("afterId")
                     val payload = body + ("revision" to body.positive("revision"))
                     Operation(route("${item()}/move"), json.toJson(payload))
                 }
-                "stageSessionAttachments", "spawnSession", "createFileDraft", "editWorkQueueItem" -> {
+                "stageSessionAttachments", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem" -> {
                     fields("scope", "ids", "retained", "body")
                     val scope = FileScope.parse(host, args["scope"])
                     val body = args["body"] as Map<*, *>
@@ -444,6 +466,8 @@ internal class Operation private constructor(
                             "mode" to "chat", "kind" to "worker", "async" to true), selected, retained, false))
                     }
                     val edit = name == "editWorkQueueItem"
+                    if (!edit) require(body["draft"] == (name == "createFileDraft"))
+                    if (name == "createPendingItem") require(scope.instance == scope.project && scope.draft != "edit")
                     val payload = queueFields(body, scope, edit)
                     val suffix = if (edit) "/${scope.owner}" else ""
                     Operation(route("projects/${scope.project}/work-queue/items$suffix"),

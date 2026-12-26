@@ -34,7 +34,7 @@ export function launchHost() {
 		if (op === "previewWorkflow") {
 			lab.checks.push(args);
 			const definition = workflows.find(w => w.ref === args.workflowRef);
-			return finish({ definition, readerKey: "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
+			return finish({ definition, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
 				maxTurns: 4, ...(args.taskType === "implementation" && { panel: { active: true, matches: true, key: "panel", reviewers },
 					workflowPublisher: { id: 14, login: lab.login }, humanSteps: ["approve-design"] }) });
 		}

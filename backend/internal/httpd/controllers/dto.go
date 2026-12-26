@@ -4533,6 +4533,7 @@ type WorkQueueResponse domain.WorkQueueView
 
 // WorkQueueItemRequest contains a pending brief, dependency IDs and frozen launch settings.
 // Omitted dependencyIds preserve links on edit; an empty array removes all links.
+// The optional workflowReaderKey binds executable writes to the reviewed reader settings.
 type WorkQueueItemRequest workqueuesvc.ItemInput
 
 // WorkQueueCreateItemRequest requires a title for new items, including drafts.
@@ -4596,6 +4597,8 @@ type WorkQueueMoveRequest struct {
 	Revision int64  `json:"revision" minimum:"1"`
 	LaneID   string `json:"laneId"`
 	BeforeID string `json:"beforeId,omitempty"`
+	// If set, the insertion point must still immediately follow this pending item.
+	AfterID string `json:"afterId,omitempty"`
 }
 
 // WorkQueueLaunchRequest identifies the exact daemon-issued startup.

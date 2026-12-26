@@ -22,6 +22,7 @@ interface Props {
 	host: Host;
 	address: Address;
 	latest?: Item | null;
+	reviewOnOpen?: boolean;
 	stale?: boolean;
 	lane?: string;
 	close: () => void;
@@ -29,7 +30,7 @@ interface Props {
 	reload?: () => void;
 }
 
-interface Attempt { id: string; hash: string; retired?: boolean }
+interface Attempt { id: string; hash: string; pending?: boolean; retired?: boolean }
 
 export function QueueEditor(props: Props) {
 	const { address, latest, lane, close } = props;
@@ -118,7 +119,7 @@ function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "addres
 	</Sheet>;
 }
 
-function Editor({ host, address, latest, lane, stale, close, saved, reload, scope, form, store, view }: Props & {
+function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved, reload, scope, form, store, view }: Props & {
 	scope: Scope; form: QueueForm; store: (form?: QueueForm) => void; view: Queue;
 }) {
 	const { project, version, instance } = address.scope;
@@ -216,8 +217,17 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 		if (!dirty && !attempt && !conflict && !files.some(local) && unchanged) clear();
 		close();
 	}
-	async function submit(confirmed?: QueueReview) {
-		if (!client || blocked || active.current || !options) return;
+	// Review is transient. Opening a proposal, restoring a draft or resuming
+	// after a disconnect can never supply the second, confirming tap.
+	const opening = useRef(reviewOnOpen);
+	useEffect(() => {
+		if (!opening.current || blocked || !item?.draft || !form.draft) return;
+		opening.current = false;
+		void submit(false);
+	}, [blocked, item, form]);
+	async function submit(asDraft: boolean, confirmed?: QueueReview) {
+		opening.current = false;
+		if (!client || blocked || active.current || !options || !asDraft && form.copy || asDraft && !form.draft) return;
 		const controller = new AbortController();
 		const signal = controller.signal;
 		active.current = controller;
@@ -227,50 +237,64 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 		let sent = false;
 		let intent: Attempt | undefined;
 		try {
-			const result = await reviewQueue(client, address, form, brief, options, signal, item);
+			const result = await reviewQueue(client, address, { ...form, draft: asDraft }, brief, options, signal, item);
 			if (signal.aborted || key !== current.current) return;
 			if (client.version !== checked || !client.writable) {
 				report("The host refreshed during the check. Review and try again.");
 				return;
 			}
 			if (result.issues.length) {
-				if (form.draft) report(result.issues.join(" "));
+				if (asDraft) report(result.issues.join(" "));
 				else { approve(""); show(result); }
 				return;
 			}
-			if (!form.draft && confirmed?.identity !== result.identity) {
+			if (!asDraft && confirmed?.identity !== result.identity) {
 				approve("");
 				show(result);
 				if (confirmed) report("Settings changed. Review the updated values and confirm again.");
 				return;
 			}
-			const body = reviewedBody(result, consent);
 			if (creating) {
+				const body = reviewedBody(result, consent);
 				const hash = await digest(JSON.stringify([address.scope, body, files]));
 				if (signal.aborted) return;
 				if (attempt) {
 					const recorded = await readItem(client, project, "wq-" + attempt.id, signal);
-					if (recorded) { receipt.refresh(); return; }
+					if (recorded) { dismiss(); receipt.refresh(); return; }
 				}
-				intent = { hash, id: attempt?.hash === hash ? attempt.id : crypto.randomUUID() };
+				if (attempt?.pending && attempt.hash !== hash) {
+					dismiss();
+					report("An earlier approval is unconfirmed. Check the host before preparing a separate draft.");
+					return;
+				}
+				intent = { hash, pending: !asDraft, id: attempt?.hash === hash ? attempt.id : crypto.randomUUID() };
 				try { await checkpoint(intent, signal); }
 				catch { report("Couldn’t save recovery details on this phone. Nothing sent."); return; }
 			}
 			if (signal.aborted || key !== current.current) return;
 			sent = true;
-			const row = await writeQueueItem(client, address, files, body, checked, signal, item, intent?.id);
+			const row = await writeQueueItem(client, address, {
+				review: result, confirmedIdentity: confirmed?.identity, consent, item, requestId: intent?.id,
+			}, checked, signal);
 			if (signal.aborted) return;
 			clear();
 			saved(row);
 		} catch (cause) {
 			if (signal.aborted) return;
 			if (sent && intent && cause instanceof HostError && cause.status === 409 && cause.body?.code === "WORK_QUEUE_ITEM_RETIRED") {
+				dismiss();
 				remember({ ...intent, retired: true });
 				return;
 			}
+			// An older strict decoder rejects the reader key. Never retry without it.
+			const incompatible = sent && confirmed?.body.settings.workflowRef && cause instanceof HostError &&
+				cause.status === 400 && cause.body?.code === "INVALID_JSON";
+			const rejected = cause instanceof HostError && cause.status === 409 && cause.body?.code === "WORKFLOW_READERS_CHANGED";
+			// A rejection only settles this write, not an earlier attempt with a lost reply.
+			if (sent && intent && intent.id !== attempt?.id && (rejected || incompatible)) remember(undefined);
 			if (cause instanceof HostError && cause.unsupported) disable(queueProblem(cause));
 			if (!sent && cause instanceof HostError && (cause.status === 409 || cause.status === 404)) refresh();
-			report(queueProblem(cause));
+			report(incompatible ? "Update AO on the host to verify workflow readers before approval." : queueProblem(cause));
 			dismiss();
 		} finally {
 			active.current = null;
@@ -284,7 +308,9 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 	const comparison = found ?? (conflict ? latest : undefined);
 	const actions = <>
 		<button className="ghost" disabled={busy || picking} onClick={() => ask("discard")}>Discard</button>
-		<button disabled={blocked} onClick={() => void submit()}>{busy ? "Checking…" : pending ? "Review pending" : "Save draft"}</button>
+		<button className={pending || form.copy ? undefined : "secondary"} disabled={blocked || !!attempt?.pending}
+			onClick={() => void submit(!pending)}>{busy ? "Checking…" : pending ? "Review pending" : "Save draft"}</button>
+		{!pending && !form.copy && <button disabled={blocked} onClick={() => void submit(false)}>Review &amp; approve</button>}
 	</>;
 	return <Sheet title={creating ? "New work item" : "Edit work item"} close={leave} actions={actions}>
 		<ReadingPane scope={scope} label="Work item editor">
@@ -348,15 +374,18 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>
 		</>}
 		{attempt && creating && !retired && !busy && !found && <p role="status">{receipt.value === null && !receipt.error ?
+			attempt.pending ? "No receipt found. Review the unchanged item to retry the same approval." :
 			"No receipt found. Retry unchanged to reuse the request ID. Changes create a separate draft." :
 			receipt.error ? "Can’t check the previous save. Reconnect or refresh." : "Checking the previous save…"}</p>}
+		{attempt?.pending && !found && !retired && !busy && receipt.value === null &&
+			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>}
 		{(missing || error || expired || reason && (dirty || pending || !!item)) && <p role="alert">{missing || error ||
 			(expired ? "Remove unavailable files and select them again." : reason)}</p>}
 		{confirm && <Confirmation title={confirm === "copy" ? "Prepare a separate draft?" : "Discard phone copy?"}
 			confirmLabel={confirm === "copy" ? "Prepare draft" : "Discard"} cancel={() => ask(undefined)} confirm={() => {
 				ask(undefined);
 				if (confirm === "copy") {
-					if (!retired) change({ draft: true, copy: true });
+					if (!retired || attempt?.pending) change({ draft: true, copy: true });
 					remember(undefined);
 					dismiss();
 					return;
@@ -368,11 +397,13 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 			}}>{confirm === "copy" ? retired ? "Keep your edits and files. Save draft will create a new item with a fresh ID." :
 				"Keep your edits and clear approval. Reattach host files before saving." :
 				"Unsaved text, settings and file selections will be lost. Saved work stays on the host."}</Confirmation>}
-		{review && <Sheet title="Keep work pending?" close={() => { if (!busy) dismiss(); }} actions={
+		{review && <Sheet title={pending ? "Keep work pending?" : "Approve this work?"} close={() => { if (!busy) dismiss(); }} actions={
 			<button disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
-				onClick={() => void submit(review)}>Save pending</button>}>
+				onClick={() => void submit(false, review)}>{pending ? "Save pending" : "Mark pending"}</button>}>
 			<section className="review-layout">
-				<p>Revision {version} · Saving keeps this item eligible for execution.</p>
+				<p>{creating ? "New work item" : address.scope.owner + " · Revision " + version} · {pending ? "Saving keeps this item eligible for execution." :
+					"Mark pending authorizes the host to run this exact brief. It may start immediately when eligible."}</p>
+				{item?.raisedByAgent && <p>Proposed by {item.raisedByAgent.name} · {item.raisedByAgent.sessionId}</p>}
 				<QueueReviewSummary review={review} host={host.label} />
 				{error && <p role="alert">{error}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}

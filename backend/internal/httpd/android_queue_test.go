@@ -17,6 +17,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 func androidQueue(t *testing.T) (*workqueue.Service, *sqlite.Store) {
@@ -244,4 +246,174 @@ func TestAndroidQueueEditor(t *testing.T) {
 	if len(get(row.ID).DependencyIDs) != 0 {
 		t.Fatal("link retained")
 	}
+}
+
+func TestAndroidQueueManagement(t *testing.T) {
+	s, st, phone, desktop := queueClients(t)
+	ctx := t.Context()
+	get := func(id string) domain.WorkQueueItem {
+		t.Helper()
+		row, err := s.Item(ctx, "lab", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	view := func() domain.WorkQueueView {
+		t.Helper()
+		v, err := s.View(ctx, "lab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	main := view().Lanes[0].ID
+	phone("POST", "/lanes", `{"name":"Review","maxConcurrency":1}`, 201)
+	lane := view().Lanes[1].ID
+	phone("PUT", "/lanes/"+lane+"/paused", `{"paused":true}`, 200)
+	phone("POST", "/items", fmt.Sprintf(`{"clientRequestId":"base","laneId":%q,"draft":true,"title":"Base","prompt":"Check",
+		"attachments":[{"name":"sample.txt","mimeType":"text/plain","data":"YWJj"}]}`, main), 201)
+	dependent := fmt.Sprintf(`{"clientRequestId":"next","laneId":%q,"draft":false,"dependencyIds":["wq-base"],"title":"Next","prompt":"Follow"}`, main)
+	phone("POST", "/items", dependent, 201)
+	phone("POST", "/items", dependent, 201) // An identical retry after losing the reply.
+	phone("POST", "/items", fmt.Sprintf(`{"clientRequestId":"later","laneId":%q,"draft":true,"title":"Later","prompt":"Wait"}`, lane), 201)
+	move := func(device queueDevice, row domain.WorkQueueItem, dest, before, after string, status int) {
+		t.Helper()
+		device("POST", "/items/"+row.ID+"/move", fmt.Sprintf(`{"revision":%d,"laneId":%q,"beforeId":%q,"afterId":%q}`, row.Revision, dest, before, after), status)
+	}
+	base := get("wq-base")
+	move(phone, base, lane, "wq-later", "", 200)
+	base = get(base.ID)
+	if base.Position >= get("wq-later").Position || len(base.Attachments) != 1 || len(base.Dependents) != 1 {
+		t.Fatal("move lost order, file or dependency")
+	}
+	move(phone, base, lane, "", "wq-later", 200)
+	base = get(base.ID)
+	if base.Position <= get("wq-later").Position {
+		t.Fatal("did not move down")
+	}
+	edit := func(row domain.WorkQueueItem, draft bool, status int) {
+		t.Helper()
+		phone("PUT", "/items/"+row.ID, fmt.Sprintf(`{"laneId":%q,"revision":%d,"title":"Reviewed","draft":%t,"prompt":"Check"}`, row.LaneID, row.Revision, draft), status)
+	}
+	edit(base, false, 200)
+	edit(base, false, 409)
+	phone("PUT", "", fmt.Sprintf(`{"running":true,"revision":%d}`, view().Queue.Revision), 202)
+	if _, ok, err := st.ClaimWorkQueueItem(ctx, "lab", "early", "early", time.Now()); err != nil || ok {
+		t.Fatal("paused or blocked work started")
+	}
+	base = get(base.ID)
+	desktop("POST", "/items/wq-later/move", fmt.Sprintf(`{"revision":%d,"laneId":%q}`, get("wq-later").Revision, main), 200)
+	move(phone, base, lane, "", "wq-later", 409)
+	edit(base, true, 200)
+	base = get(base.ID)
+	if !base.Draft || len(base.Attachments) != 1 || len(base.Dependents) != 1 {
+		t.Fatal("return lost saved work")
+	}
+	remove := func(row domain.WorkQueueItem, status int) {
+		t.Helper()
+		phone("DELETE", fmt.Sprintf("/items/%s?revision=%d", row.ID, row.Revision), "", status)
+	}
+	remove(base, 409)
+	next := get("wq-next")
+	phone("PUT", "/items/wq-next", fmt.Sprintf(`{"laneId":%q,"revision":%d,"title":"Next","prompt":"Follow","dependencyIds":[]}`, main, next.Revision), 200)
+	remove(base, 200)
+	phone("DELETE", "/lanes/"+lane, "", 200)
+	next = get(next.ID)
+	later := get("wq-later")
+	active, ok, err := st.ClaimWorkQueueItem(ctx, "lab", "run", "run", time.Now())
+	if err != nil || !ok || active.ID != next.ID {
+		t.Fatal("eligible work not admitted")
+	}
+	remove(next, 409)
+	move(phone, later, main, "", next.ID, 409)
+	move(phone, later, main, next.ID, "", 409)
+	if got := get(later.ID); got.Revision != later.Revision || got.Position != later.Position {
+		t.Fatal("stale move changed queue")
+	}
+	phone("POST", "/items/wq-next/cancel", fmt.Sprintf(`{"revision":%d}`, next.Revision), 409)
+	phone("POST", "/items/wq-next/cancel", fmt.Sprintf(`{"revision":%d}`, active.Revision), 202)
+	if got := get(next.ID); !got.CancelRequested || got.Phase != "stopping" || got.State != "in_progress" {
+		t.Fatal("cancellation released work early")
+	}
+	if v := view(); len(v.Lanes) != 1 || len(v.Items) != 2 {
+		t.Fatal("unexpected queue or duplicate creation")
+	}
+}
+
+func TestAndroidQueueReaderBindings(t *testing.T) {
+	ctx := t.Context()
+	s, st, phone, _ := queueClients(t)
+	reader := flow.TaskAgentSettings{Model: "survey", Effort: "low", AccountID: "reviewed"}
+	st.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		return reader, nil
+	})
+	const ref = "lab.research@1"
+	for _, example := range flow.ExampleDefinitions() {
+		if example.Ref == "team.research@1" {
+			_, err := st.EditWorkflow(ctx, "lab", "publish", "", flow.Definition{Ref: ref, Source: strings.ReplaceAll(example.Source, example.Ref, ref)})
+			require.NoError(t, err)
+		}
+	}
+	view, err := s.View(ctx, "lab")
+	require.NoError(t, err)
+	settings := view.Defaults
+	settings.TaskType, settings.WorkflowRef = domain.TaskPlanning, ref
+	body := map[string]any{"title": "Compare", "prompt": "Compare", "laneId": view.Lanes[0].ID, "settings": settings,
+		"attachments": []map[string]string{{"name": "notes.txt", "mimeType": "text/plain", "data": "YWJj"}},
+		"draft":       true, "clientRequestId": "proposal"}
+	payload := func() string {
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		return string(data)
+	}
+	phone("POST", "/items", payload(), 201)
+	draft, err := s.Item(ctx, "lab", "wq-proposal")
+	require.NoError(t, err)
+	require.True(t, draft.Draft)
+
+	count, provided := 1, true
+	preview, err := st.EditWorkflowFor(ctx, "lab", "preview", "", flow.Definition{Ref: ref},
+		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: true, FileCount: &count, PromptProvided: &provided}})
+	require.NoError(t, err)
+	require.NotEmpty(t, preview.Readers)
+	require.Nil(t, preview.Panel)
+	require.NotEmpty(t, preview.ReaderKey)
+	body["draft"], body["workflowReaderKey"], body["clientRequestId"] = false, preview.ReaderKey, "new"
+	create := payload()
+	delete(body, "clientRequestId")
+	body["revision"] = draft.Revision
+	promote := payload()
+	for _, field := range []*string{&reader.AccountID, &reader.Model, &reader.Effort} {
+		old := *field
+		*field = "changed during upload"
+		require.Contains(t, string(phone("POST", "/items", create, 409)), "WORKFLOW_READERS_CHANGED")
+		require.Contains(t, string(phone("PUT", "/items/wq-proposal", promote, 409)), "WORKFLOW_READERS_CHANGED")
+		phone("GET", "/items/wq-new", "", 404)
+		unchanged, err := s.Item(ctx, "lab", draft.ID)
+		require.NoError(t, err)
+		require.Equal(t, draft, unchanged)
+		*field = old
+	}
+	receipt := phone("POST", "/items", create, 201)
+	phone("PUT", "/items/wq-proposal", promote, 200)
+	for _, id := range []string{"wq-new", draft.ID} {
+		saved, err := s.Item(ctx, "lab", id)
+		require.NoError(t, err)
+		require.False(t, saved.Draft)
+		require.NotEmpty(t, saved.Settings.WorkflowSnapshot)
+		require.Len(t, saved.Attachments, 1)
+	}
+
+	// Replaying an accepted create returns the original receipt. A new edit
+	// must still match the reader bindings, even after promotion.
+	reader.Model = "changed again"
+	require.JSONEq(t, string(receipt), string(phone("POST", "/items", create, 201)))
+	pending, err := s.Item(ctx, "lab", draft.ID)
+	require.NoError(t, err)
+	body["revision"] = pending.Revision
+	require.Contains(t, string(phone("PUT", "/items/wq-proposal", payload(), 409)), "WORKFLOW_READERS_CHANGED")
+	unchanged, err := s.Item(ctx, "lab", draft.ID)
+	require.NoError(t, err)
+	require.Equal(t, pending, unchanged)
 }

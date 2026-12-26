@@ -115,9 +115,10 @@ node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
+node mobile/discovery.mjs --management
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor)$')
-(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
+(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -241,6 +242,20 @@ Run `node mobile/discovery.mjs --editor` on the production build for the
 phone and unfolded layouts, dependencies, file preview, interruptions and
 publisher changes. The Android QueueEditor route test uses the authenticated
 secondary and temporary SQLite with separate phone and Desktop credentials.
+
+Choose **Review & approve** on a proposal or in the editor, then **Mark pending**
+to approve the reviewed version. **Return to draft** removes execution eligibility
+while the item is still pending. Approval is never restored from device storage.
+A missing receipt for a pending create allows an explicit identical retry or a
+separate unapproved draft.
+
+**Move down** sends the passed neighbour as `afterId` on the existing move route.
+The host checks that it still immediately precedes the insertion point in the
+same transaction. Older hosts reject that field. The phone never retries without
+the guard. Desktop requests that omit it keep their existing behaviour.
+**Cancel work** leaves the team in its slot until the daemon confirms shutdown.
+Run `node mobile/discovery.mjs --management` to exercise these actions with
+isolated data at both widths.
 
 #### Android New task
 

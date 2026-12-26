@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+
+// Production UI and isolated, in-memory document and paired-data ports.
+export async function checkManagement({ page, button, before, capture, back, cover, unfold, metrics }) {
+	const field = name => page.getByLabel(name, { exact: true });
+	const dialog = name => page.getByRole("dialog", { name, exact: true });
+	const row = id => page.locator('[data-anchor="' + id + '"]');
+	const tap = name => button(name).tap();
+	const confirm = (name, action) => dialog(name).getByRole("button", { name: action, exact: true }).tap();
+	const detail = page.getByLabel("Work item", { exact: true });
+	const status = pattern => detail.getByText(pattern).first().waitFor();
+	const enter = async () => { await tap(/River Atlas/); await tap("Queue"); await row("contrast").tap(); await status(/Draft · Revision/); };
+	await enter();
+	for (const [size, resize] of [["compact", cover], ["expanded", unfold]]) {
+		await resize();
+		await capture((before ? "before-" : "") + "proposal-" + size);
+	}
+	await cover();
+	if (before) {
+		await back();
+		await row("crossings").tap();
+		await button(/Open lead task/).waitFor();
+		await capture("before-running");
+		return;
+	}
+	await tap("Review & approve");
+	await dialog("Approve this work?").waitFor();
+	await capture("approval-compact");
+	await unfold();
+	await capture("approval-expanded");
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
+	await page.evaluate(() => {
+		window.editorLab.proposal.revision++;
+		window.editorLab.proposal.prompt = "Updated on Desktop";
+	});
+	await tap("Mark pending");
+	await button("Copy my edits").waitFor();
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
+	await back();
+	await cover();
+	await back();
+	await row("crossings").tap();
+	await button(/Open lead task/).waitFor();
+	await capture("running");
+	await tap("Cancel work");
+	await capture("cancel-team");
+	await page.keyboard.press("Tab");
+	assert(await button("Close Cancel running work?").evaluate(el => el === document.activeElement));
+	await page.keyboard.press("Tab");
+	assert(await button("Go back").evaluate(el => el === document.activeElement));
+	await confirm("Cancel running work?", "Cancel work");
+	await status(/Stopping the team/);
+	assert.equal(await button("Delete work item").count(), 0);
+	await page.evaluate(() => {
+		Object.assign(window.editorLab.items[0], { state: "completed", phase: "completed", outcome: "cancelled", revision: 5 });
+		window.change();
+	});
+	await status(/Cancelled · Revision 5/);
+	await back();
+	await row("licences").tap();
+	await status(/Prerequisite cancelled/);
+	await back();
+	await tap("History");
+	await row("crossings").waitFor();
+	await tap("Lanes");
+	// Repeat the same CRUD journey at each width, starting with a fresh project.
+	// The previous page can checkpoint on unload. Reset in the new document
+	// before the app restores its workspace, after that last write.
+	await page.addInitScript(() => sessionStorage.clear());
+	for (const [layout, resize] of [["compact", cover], ["expanded", unfold]]) {
+		await resize();
+		await page.reload();
+		await enter();
+		await tap("Review & approve");
+		await dialog("Approve this work?").waitFor();
+		await button("Mark pending").evaluate(el => { el.click(); el.click(); });
+		await status(/Pending item saved/);
+		assert.equal(await page.evaluate(() => window.editorLab.writes.length), 1);
+		await tap("Move");
+		await field("Destination lane").selectOption("lane-1");
+		await field("Place before").selectOption("labels");
+		await dialog("Move work item").getByText(/lane paused/).waitFor();
+		await capture("move-" + layout);
+		await page.keyboard.press("Escape");
+		assert(await button("Move").evaluate(el => el === document.activeElement));
+		await page.keyboard.press("Enter");
+		await field("Destination lane").selectOption("lane-1");
+		await field("Place before").selectOption("labels");
+		await tap("Move item");
+		await status(/Research · contrast/);
+		await tap("Move down");
+		await tap("Move item");
+		await status(/Revision 6/);
+		assert.equal(await page.evaluate(() => window.editorLab.actions.at(-1).body.afterId), "labels");
+		await tap("Move up");
+		await tap("Move item");
+		await status(/Revision 7/);
+		await back();
+		await tap("New lane");
+		await field("Lane name").fill("Checks");
+		await tap("Create lane");
+		await tap("Checks lane options");
+		await tap("Pause lane");
+		await page.locator(".queue-lane").filter({ hasText: "Checks" }).getByRole("button", { name: "New draft" }).tap();
+		await field("Title").fill("Check route");
+		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Check the river crossing.");
+		await tap("Attach files");
+		await button(/Preview Field report/).waitFor();
+		await tap("Save draft");
+		await status(/Draft · Revision 1/);
+		await tap("Edit work item");
+		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Verify seasonal river closures.");
+		await tap("Save draft");
+		await status(/Draft · Revision 2/);
+		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Check route").id);
+		await back();
+		await tap("Work item");
+		await field("Title").fill("Publish route");
+		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Share the verified route.");
+		await tap("Choose");
+		await page.getByRole("checkbox", { name: /Check route · Checks/ }).check();
+		await tap(/Done · 1 selected/);
+		await tap("Review & approve");
+		await dialog("Approve this work?").getByText(/Requires Check route/).waitFor();
+		if (layout === "expanded") await capture("create-pending");
+		await page.evaluate(() => { window.editorLab.fail = "reply"; });
+		await tap("Mark pending");
+		await button("Use recorded item").waitFor();
+		await page.evaluate(() => { window.editorLab.fail = ""; });
+		await tap("Use recorded item");
+		await confirm("Discard phone copy?", "Discard");
+		await status(/Waiting for dependencies/);
+		assert.equal(await page.evaluate(() => window.editorLab.items.filter(i => i.title === "Publish route").length), 1);
+		await back();
+		await row(id).tap();
+		await tap("Review & approve");
+		const approval = dialog("Approve this work?");
+		await approval.getByText(/lane paused/).waitFor();
+		await approval.getByText("Verify seasonal river closures.").waitFor();
+		await approval.getByText(/Field report.md/).waitFor();
+		await tap("Mark pending");
+		await status(/Pending item saved/);
+		await tap("Return to draft");
+		if (layout === "expanded") await capture("return-draft");
+		await confirm("Return to draft?", "Return to draft");
+		await status(/Draft · Revision 4/);
+		assert(await button("Delete work item").isDisabled());
+		await detail.getByRole("button", { name: /Publish route/ }).tap();
+		await tap("Edit work item");
+		await tap(/Remove prerequisite Check route/);
+		await tap("Review pending");
+		await tap("Save pending");
+		await status(/Pending item saved/);
+		await back();
+		await status(/Draft · Revision 4/);
+		await tap("Delete work item");
+		await dialog("Delete work item?").getByText("Check route").waitFor();
+		if (layout === "compact") await capture("delete-item");
+		await back();
+		await page.evaluate(() => {
+			window.aoWindow = { scale: 1.4, ime: false };
+			window.dispatchEvent(new Event("ao-window"));
+		});
+		assert(await button("Move down").evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.offsetHeight >= 48));
+		await metrics(false);
+		await tap("Delete work item");
+		await confirm("Delete work item?", "Delete item");
+		await status(/deleted on the host/);
+		await back();
+		await tap("Checks lane options");
+		await tap("Delete lane");
+		await confirm("Delete Checks?", "Delete lane");
+		await button("Checks lane options").waitFor({ state: "detached" });
+		assert.equal(await page.evaluate(() => window.editorLab.items.some(i => i.title === "Check route")), false);
+	}
+	console.log("Compact and expanded queue management, approval conflict, recovery, keyboard, Back and cancellation passed");
+}

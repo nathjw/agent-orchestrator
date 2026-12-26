@@ -8,9 +8,13 @@ declare global {
 type Schema = components["schemas"];
 type Path<K extends keyof operations> = operations[K]["parameters"]["path"];
 type QueueAction = "createWorkQueueLane" | "renameWorkQueueLane" | "setWorkQueueLaneConcurrency" |
-	"setWorkQueueLanePaused" | "setProjectWorkQueueRunning" | "retryWorkQueueItem";
+	"setWorkQueueLanePaused" | "setProjectWorkQueueRunning" | "retryWorkQueueItem" | "cancelWorkQueueItem";
 type QueueWrites = { [K in QueueAction]: Path<K> & { body: Input<K> } } &
-	{ deleteWorkQueueLane: Path<"deleteWorkQueueLane"> };
+	{
+		deleteWorkQueueLane: Path<"deleteWorkQueueLane">;
+		deleteWorkQueueItem: Path<"deleteWorkQueueItem"> & operations["deleteWorkQueueItem"]["parameters"]["query"];
+		returnWorkQueueDraft: Path<"editWorkQueueItem"> & { body: Pick<QueueBody, "laneId" | "title" | "prompt"> & { revision: number; draft: true } };
+	};
 type Input<K extends "createWorkQueueItem" | "moveWorkQueueItem" | QueueAction> =
 	operations[K]["requestBody"]["content"]["application/json"];
 type Output<K extends keyof operations> = operations[K]["responses"] extends
@@ -40,7 +44,7 @@ interface Upload {
 	retained: Pick<Schema["WorkQueueAttachment"], "bytes" | "path">[];
 }
 export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
-	"laneId" | "title" | "prompt" | "settings" | "dependencyIds">> & {
+	"laneId" | "title" | "prompt" | "settings" | "dependencyIds">> & Pick<Schema["WorkQueueItemRequest"], "workflowReaderKey"> & {
 		category: NonNullable<Schema["WorkQueueItemRequest"]["category"]>; parallelisable: boolean;
 		taskGroup?: Schema["TaskGroupRef"]; draft: boolean;
 	};
@@ -55,6 +59,7 @@ interface FileWrites {
 	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
 		Required<Pick<Schema["SteerConversationRequest"], "text" | "clientMessageId">> & { recoverOnly?: true };
 	interruptSessionConversationTurn: Path<"interruptSessionConversationTurn">;
+	createPendingItem: Upload & { body: QueueBody & { draft: false; clientRequestId: string } };
 	createFileDraft: Upload & { body: QueueBody & { draft: true; clientRequestId: string } };
 	editWorkQueueItem: Upload & { body: QueueBody & { revision: number } };
 }
@@ -117,7 +122,8 @@ type Reply<K extends keyof Args> = K extends "events" ? never :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
-	Output<K extends "createDraft" | "createFileDraft" ? "createWorkQueueItem" :
+	Output<K extends "createDraft" | "createFileDraft" | "createPendingItem" ? "createWorkQueueItem" :
+		K extends "returnWorkQueueDraft" ? "editWorkQueueItem" :
 		K & keyof operations>;
 type Frame = Change | { type: "cursor"; seq: string } | { type: "heartbeat" };
 interface Response<T> { status: number; requestId: string; body: T }
@@ -246,7 +252,7 @@ export class PairedClient {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
-					["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+					["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {

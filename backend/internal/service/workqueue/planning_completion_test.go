@@ -102,6 +102,11 @@ func testPlanningAcceptanceReleasesQueue(t *testing.T, deliver bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	draft := true
+	proposal, err := s.Create(t.Context(), "p", ItemInput{Title: "Proposal", ClientRequestID: "proposal", LaneID: lane, Prompt: "Needs approval", Draft: &draft})
+	if err != nil {
+		t.Fatal(err)
+	}
 	next := add(t, s, "next", lane)
 	start(t, s)
 	sweep(t, s, 6)
@@ -164,6 +169,9 @@ func testPlanningAcceptanceReleasesQueue(t *testing.T, deliver bool) {
 	}
 	if got := read(t, s, next.ID); got.State != "in_progress" {
 		t.Fatal("next assignment not admitted", got)
+	}
+	if got := read(t, s, proposal.ID); !got.Draft || got.Revision != proposal.Revision || got.State != "pending" {
+		t.Fatal("accepting a plan changed a separate draft")
 	}
 	// Completed planning items no longer control execution of a reopened task.
 	if _, err = s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {

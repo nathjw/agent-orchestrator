@@ -23,3 +23,7 @@
 .queue-alert { color: var(--amber); }
 .queue-brief { white-space: pre-wrap; color: inherit; line-height: 1.55; }
 .queue-agent { display: contents; }
+.item-actions { gap: .5rem; }
+.move-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.move-buttons button { width: auto; gap: .25rem; flex: 1 0 auto; max-width: 100%; font-size: .875rem; padding-inline: .5rem; }
+.item-actions .queue-alert { color: var(--amber); }

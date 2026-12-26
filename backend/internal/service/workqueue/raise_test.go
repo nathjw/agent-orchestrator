@@ -157,7 +157,7 @@ func TestRaiseRetryKeepsOriginalDefaultLaneAfterHumanMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Move(t.Context(), "p", item.ID, lane.ID, "", item.Revision); err != nil {
+	if err := s.Move(t.Context(), "p", item.ID, lane.ID, "", "", item.Revision); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteLane(t.Context(), "p", item.LaneID); err != nil {
