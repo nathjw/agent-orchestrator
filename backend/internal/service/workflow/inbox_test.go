@@ -55,9 +55,12 @@ func TestInboxPRs(t *testing.T) {
 		pr.Review, pr.Mergeability = domain.ReviewApproved, domain.MergeBlocked
 		write(comment)
 		check("review")
+		pr.Draft, pr.Mergeability = true, domain.MergeMergeable
+		write(comment)
+		check("review")
 		require.NoError(t, st.MarkPRReviewThreadResolved(ctx, pr.URL, comment.ThreadID))
 		check()
-		pr.Mergeability = domain.MergeMergeable
+		pr.Draft = false
 		write()
 		check("merge")
 		// Retain the original thread order even when its first comment is resolved.
@@ -84,6 +87,9 @@ func TestInboxPRs(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		a.AutoInjectReview = true
+		observe(a, b)
+		check("review")
+		pr.Draft = true
 		observe(a, b)
 		check("review")
 		a.ID, a.State, a.SubmittedAt = "c", domain.ReviewApproved, now.Add(2*time.Second)
@@ -142,6 +148,9 @@ func TestInboxPRs(t *testing.T) {
 		ok, err := st.SetSessionAutoInjectReview(ctx, pr.SessionID, true, now.Add(time.Second))
 		require.NoError(t, err)
 		require.True(t, ok)
+		check("review")
+		pr.Draft = true
+		write()
 		check("review")
 		// A matching provider decision must not double-count the same PR.
 		ok, err = st.SetSessionAutoInjectReview(ctx, pr.SessionID, false, now.Add(2*time.Second))

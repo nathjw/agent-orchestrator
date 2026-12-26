@@ -72,7 +72,14 @@ func TestInboxBlockersAndActivity(t *testing.T) {
 	}
 	require.Empty(t, read())
 	forkExec(t, db, `UPDATE sessions SET auto_inject_review=0 WHERE id='task'`)
-	require.Equal(t, "review", read()[0].Category)
+	for _, state := range []string{"open", "draft"} {
+		forkExec(t, db, "UPDATE pr SET pr_state=?", state)
+		rows := read()
+		require.Len(t, rows, 1)
+		require.Equal(t, "review", rows[0].Category)
+	}
+	forkExec(t, db, "UPDATE pr SET pr_state='closed'")
+	require.Empty(t, read())
 	forkExec(t, db, `INSERT OR REPLACE INTO task_cost_limits(task_id,reached) VALUES('task',1)`)
 	held := read()
 	require.Len(t, held, 1)

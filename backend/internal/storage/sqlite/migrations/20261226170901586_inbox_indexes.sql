@@ -12,7 +12,7 @@ CREATE INDEX inbox_recovery ON task_operations(task_id) WHERE phase='recovery_re
 
 CREATE INDEX inbox_automation ON conversation_messages(created_at DESC,id)
  WHERE origin='automation' AND authored_by_user=0;
-CREATE INDEX inbox_reviews ON pr(session_id) WHERE pr_state='open' AND review_decision='changes_requested';
+CREATE INDEX inbox_reviews ON pr(session_id) WHERE pr_state IN ('open','draft') AND review_decision='changes_requested';
 CREATE INDEX inbox_limits ON task_cost_limits(task_id) WHERE reached=1;
 CREATE INDEX inbox_merge ON pr(session_id) WHERE pr_state='open' AND mergeability='mergeable';
 CREATE INDEX inbox_manual_comments ON pr_comment(pr_url) WHERE resolved=FALSE AND auto_inject_review=FALSE;

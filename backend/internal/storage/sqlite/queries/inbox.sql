@@ -17,7 +17,7 @@ WITH interactions AS (
  SELECT v.pr_url,v.state,v.auto_inject_review,
   row_number() OVER (PARTITION BY v.pr_url,v.author ORDER BY v.submitted_at DESC,v.review_id DESC) AS position
  FROM pr_reviews v JOIN pr p ON p.url=v.pr_url
- WHERE p.pr_state='open' AND v.is_bot=0 AND v.state IN ('approved','changes_requested')
+ WHERE p.pr_state IN ('open','draft') AND v.is_bot=0 AND v.state IN ('approved','changes_requested')
  AND (v.target_sha='' OR v.target_sha=p.head_sha)
  AND NOT EXISTS(SELECT 1 FROM review_run r WHERE r.session_id=p.session_id
   AND r.github_review_id<>'' AND r.github_review_id=v.review_id)
@@ -27,7 +27,7 @@ WITH interactions AS (
  SELECT p.url FROM pr p JOIN review_run r ON r.session_id=p.session_id AND r.pr_url=p.url
   AND p.head_sha<>'' AND r.target_sha=p.head_sha
   AND (r.workflow_base_sha='' OR r.workflow_base_sha=p.base_sha)
- WHERE p.pr_state='open' AND r.parent_run_id='' AND r.verdict='changes_requested'
+ WHERE p.pr_state IN ('open','draft') AND r.parent_run_id='' AND r.verdict='changes_requested'
  AND r.status IN ('complete','delivered')
  AND (r.auto_inject_review=FALSE OR (r.github_review_id<>'' AND (
   EXISTS(SELECT 1 FROM pr_reviews v WHERE v.pr_url=p.url AND v.review_id=r.github_review_id AND v.auto_inject_review=FALSE)
@@ -42,7 +42,7 @@ WITH interactions AS (
  UNION
  -- Legacy observations may have only the aggregate decision.
  SELECT p.url FROM pr p JOIN sessions s ON s.id=p.session_id
- WHERE p.pr_state='open' AND p.review_decision='changes_requested' AND s.auto_inject_review=FALSE
+ WHERE p.pr_state IN ('open','draft') AND p.review_decision='changes_requested' AND s.auto_inject_review=FALSE
  AND NOT EXISTS(SELECT 1 FROM pr_reviews v WHERE v.pr_url=p.url AND v.state='changes_requested')
 ), manual_merges AS (
  -- A resolved unread notice can suppress a second ready notification. Use
@@ -86,7 +86,7 @@ WITH interactions AS (
  UNION ALL
  -- Merge candidates already check the same comments. Keep one candidate per PR.
  SELECT p.session_id,'comment',p.url,'',p.number FROM pr p
- WHERE p.pr_state='open' AND p.url IN (SELECT pr_url FROM pr_comment WHERE resolved=FALSE AND auto_inject_review=FALSE)
+ WHERE p.pr_state IN ('open','draft') AND p.url IN (SELECT pr_url FROM pr_comment WHERE resolved=FALSE AND auto_inject_review=FALSE)
  AND p.url NOT IN (SELECT url FROM manual_reviews) AND p.url NOT IN (SELECT url FROM manual_merges)
 )
 SELECT CAST(COALESCE(s.project_id,'') AS TEXT) AS project,root.id AS task,root.created_at AS created,
