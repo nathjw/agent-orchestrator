@@ -18,7 +18,13 @@ export function resultsHost() {
 			supporting: [file] }, { kind: "proposal", reference: proposal.id, projectId, sessionId: id }] };
 	const task = { taskId: id, epoch: 2, revision: 9, lifecycle: "open", outputReady: true, workflowRun: "run",
 		planningResults: [{ ...result, id: "report-1", epoch: 1, current: false, summary: "First survey", references: [file] }, result] };
-	const lab = window.resultLab = { task, proposal, origin, next, writes: [], previews: [] };
+	const lab = window.resultLab = { task, proposal, origin, next, writes: [], previews: [], syncs: 0 };
+	if (sessionStorage.getItem("cancelled")) {
+		task.planningResults[0].references.push(result.references[1]);
+		for (const item of [origin, proposal])
+			Object.assign(item, { state: "completed", phase: "completed", draft: false, outcome: "cancelled" });
+		lab.delayQueue = true;
+	}
 	window.resultsReply = (op, args, tasks, reply) => {
 		const lead = { ...tasks[0], displayName: title, queueOwned: true, taskLifecycle: task.lifecycle,
 			status: "idle", artifactFiles: [], workflowRef: "team.research@2" };
@@ -26,6 +32,7 @@ export function resultsHost() {
 			taskAgentArchived: true, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
 		let body;
 		switch (op) {
+			case "listProjects": lab.syncs++; return false;
 			case "listSessions": body = { sessions: [lead] }; break;
 			case "getSession":
 				if (args.sessionId === "reader" && lab.missing) { reply({ status: 404, body: { code: "MISSING" } }); return true; }
@@ -55,7 +62,11 @@ export function resultsHost() {
 				body = { task }; break;
 			default: return false;
 		}
-		reply({ status: 200, body });
+		if (op === "getProjectWorkQueue" && lab.delayQueue) {
+			window.releaseQueue = () => { lab.delayQueue = false; reply({ status: 200, body }); };
+		} else if (op === "previewVersion" && lab.delayPreview) {
+			window.releasePreview = () => reply({ status: 200, body });
+		} else reply({ status: 200, body });
 		return true;
 	};
 }
@@ -174,7 +185,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	assert.ok(lab.previews.every(p => p.version === 2 && p.sessionId === "reader" && p.fingerprint === "2".repeat(64)));
 	assert.ok(lab.proposal.draft);
 	assert.equal(lab.next.state, "pending");
-	await button(/View queue item.*in progress/).waitFor();
+	await button(/View queue item.*Working/).waitFor();
 	await page.evaluate(() => {
 		const lab = window.resultLab;
 		lab.empty = true;
@@ -212,5 +223,42 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await unfold();
 	await page.evaluate(() => { window.aoWindow = { scale: 1 }; window.dispatchEvent(new Event("ao-window")); });
 	await page.getByText("No matching tasks.").waitFor();
+	// Hold the byte download open while a different project invalidates
+	// the foreground connection. The second case changes reviewed work.
+	for (const changed of [false, true]) {
+		await page.reload();
+		await accept.click();
+		await page.evaluate(() => { window.resultLab.delayPreview = true; });
+		await confirm.click();
+		await page.waitForFunction(() => !!window.releasePreview);
+		if (changed) {
+			await page.evaluate(() => { window.resultLab.proposal.revision++; });
+		} else {
+			const syncs = await page.evaluate(() => { window.unrelated(); return window.resultLab.syncs; });
+			await page.waitForFunction(n => window.resultLab.syncs > n, syncs);
+		}
+		await page.evaluate(() => window.releasePreview());
+		await page.getByRole("dialog").waitFor({ state: "hidden" });
+		if (changed) {
+			await page.getByText(/evidence or queue changed/).waitFor();
+			assert.equal(await button("Review acceptance again").count(), 0);
+		} else await page.getByText("Accepted", { exact: true }).waitFor();
+		assert.equal(await page.evaluate(() => window.resultLab.writes.length), changed ? 0 : 1);
+	}
+	// Restore an expanded earlier card before the queue is available.
+	const previous = page.getByRole("region", { name: "Previous delivery" });
+	await previous.getByRole("button", { name: "Inspect evidence" }).click();
+	await page.evaluate(() => sessionStorage.setItem("cancelled", "true"));
+	await page.reload();
+	const oldFile = previous.getByRole("button", { name: /coverage.csv/ });
+	await oldFile.waitFor();
+	assert.equal(await previous.getByRole("alert").count(), 0);
+	await page.evaluate(() => window.releaseQueue());
+	const oldProposal = previous.getByRole("button", { name: /Tune map contrast/ });
+	await oldProposal.waitFor();
+	await oldFile.waitFor();
+	assert.match(await button(/View queue item/).innerText(), /Compare tile providers · Cancelled$/);
+	assert.match(await oldProposal.innerText(), /river-200 · Cancelled$/);
+	assert.equal(await previous.getByRole("alert").count(), 0);
 	console.log("Planning history, evidence, proposal, draft, resize, Back, conflict and lost receipts passed");
 }

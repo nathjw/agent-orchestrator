@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { PairedClient, Session, Workflow } from "./client";
-import { acceptanceBlock, current, fileTarget, impact, inspectResults, ready, reviewKey, runBlocked,
+import { acceptanceBlock, current, fileTarget, impact, inspectResults, ready, reviewKey, runBlocked, verifyFiles,
 	type Delivery, type Reference } from "./planning";
 import type { Queue } from "./queue";
 
@@ -59,13 +59,17 @@ it("never substitutes a live path, different fingerprint, archived owner or trun
 	const reader = { ...lead, taskParentId: lead.id, id: "reader", taskAgentArchived: true,
 		artifactFiles: [{ id: "saved", path: "renamed.md", size: 42 }] };
 	const read = vi.fn(async (op: string) => ({ body: op === "getSession" ? { session: reader } :
-		op === "listSessionArtifactVersions" ? { path: "renamed.md", versions: [{ version: 2, fileFingerprint: file.fingerprint }] } :
+		op === "listSessionArtifactVersions" ? { path: "renamed.md", versions: [{ version: 2, size: 42, fileFingerprint: file.fingerprint }] } :
 			{ kind: "text", truncated: true } }));
 	const api = { read, scope: { handle: "phone" } } as unknown as PairedClient;
-	const check = async (ref: Reference, verify = false) => (await inspectResults(api, lead,
-		[{ ...result, references: [ref] }], undefined, new AbortController().signal, verify))[0];
-	expect((await check(file)).file).toMatchObject({ handle: "phone", version: 2, artifactId: "saved", pinned: true });
-	expect((await check(file, true)).error).toMatch(/partial/);
+	const signal = new AbortController().signal;
+	const check = async (ref: Reference) => (await inspectResults(api, lead,
+		[{ ...result, references: [ref] }], undefined, signal))[0];
+	const reviewed = await check(file);
+	expect(reviewed.file).toMatchObject({ handle: "phone", version: 2, artifactId: "saved", pinned: true });
+	expect(await verifyFiles(api, [reviewed], signal)).toMatch(/partial/);
+	expect(read).toHaveBeenCalledWith("previewVersion", { sessionId: "reader", path: "renamed.md",
+		version: 2, size: 42, fingerprint: file.fingerprint, page: 1 }, signal);
 	expect((await check({ ...file, fingerprint: "b".repeat(64) })).error).toBeTruthy();
 	reader.taskParentId = "other";
 	expect((await check(file)).error).toBeTruthy();

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
 import { instance, title, useWriteState } from "./discovery";
-import { acceptanceBlock, current, impact, inspectResults, readRun, references, reviewKey, runBlocked, type EvidenceCheck } from "./planning";
+import { acceptanceBlock, current, impact, inspectResults, readRun, references, reviewKey, runBlocked, verifyFiles, type EvidenceCheck } from "./planning";
 import { readQueue } from "./queue";
 import { Sheet } from "./Surface";
 import { readState, stopped } from "./TaskControls";
@@ -37,11 +37,13 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 		const controller = new AbortController();
 		const { signal } = controller;
 		active.current = controller;
-		const version = client.version;
 		setPending(true);
 		report("");
 		let sent = false;
 		try {
+			const problem = await verifyFiles(client, checks, signal);
+			if (problem) { report(problem); return; }
+			const version = client.version;
 			const [fresh, state, roster, run] = await Promise.all([
 				project ? readQueue(client, project, signal) : undefined, readState(client, signal, lead),
 				client.read("listTaskAgents", { sessionId: lead.id }, signal),
@@ -50,10 +52,11 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 			if (run && runBlocked(run) || stopped(state.budget) || roster.body.agents.some(a => a.taskAgentLocked || a.taskAgentStopPending) ||
 				acceptanceBlock(state.lead, state.task, fresh) || state.task.revision !== task.revision ||
 				state.task.epoch !== task.epoch) throw new HostError("getTaskWorkflow", 409);
-			const verified = await inspectResults(client, state.lead, current(state.task), fresh, signal, true);
-			const problem = verified.find(c => c.error);
-			if (problem) { report(problem.error!); return; }
-			if (key !== reviewKey(state.lead, state.task, fresh, verified)) throw new HostError("getTaskWorkflow", 409);
+			const verified = await inspectResults(client, state.lead, current(state.task), fresh, signal);
+			const missing = verified.find(c => c.error);
+			if (missing) { report(missing.error!); return; }
+			if (key !== reviewKey(state.lead, state.task, fresh, verified) || !client.writable || version !== client.version)
+				throw new HostError("getTaskWorkflow", 409);
 			const attempt = retry ?? { epoch: task.epoch, revision: task.revision, requestId: crypto.randomUUID() };
 			if (!retry) await commit(attempt, signal);
 			sent = true;
@@ -65,6 +68,8 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 			save(undefined);
 		} catch (e) {
 			if (signal.aborted) return;
+			// The client can also reject a stale write before dispatch while saving its ID.
+			if (sent && !retry && e instanceof HostError && e.failure === "STALE") save(undefined);
 			if (e instanceof HostError && e.unsupported) {
 				disable(client);
 				report("Update the host or review on Desktop.");

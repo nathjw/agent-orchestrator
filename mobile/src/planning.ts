@@ -71,7 +71,7 @@ export function impact(task: Workflow, queue?: Queue) {
 
 export interface EvidenceCheck {
 	error?: string;
-	file?: Artifact;
+	file?: Artifact & { version: number; fingerprint: string; size: number };
 	owner?: Session;
 	response?: string;
 	proposal?: { id: string; revision: number; title: string; draft?: boolean };
@@ -89,13 +89,17 @@ function belongs(owner: Session, lead: Session) {
 		(owner.id === lead.id ? instance(owner) === instance(lead) : owner.taskParentId === lead.id);
 }
 
+export function linkedProposal(ref: Reference, queue?: Queue) {
+	return queue?.items.find(item => item.id === ref.reference && item.raisedByAgent?.sessionId === ref.sessionId);
+}
+
 async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: Queue | undefined,
-	signal: AbortSignal, verifyBytes: boolean): Promise<EvidenceCheck> {
+	signal: AbortSignal): Promise<EvidenceCheck> {
 	const sessionId = ref.sessionId;
 	if (!sessionId || !ref.reference || (ref.projectId ?? "") !== (lead.projectId ?? ""))
 		return { error: "Missing or mismatched source." };
 	if (ref.kind === "proposal") {
-		const proposal = queue?.items.find(i => i.id === ref.reference && i.raisedByAgent?.sessionId === sessionId);
+		const proposal = linkedProposal(ref, queue);
 		return proposal ? { proposal: { id: proposal.id, revision: proposal.revision, title: itemTitle(proposal), draft: proposal.draft } } :
 			{ error: "Proposal unavailable in this queue snapshot." };
 	}
@@ -106,15 +110,8 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 		const version = history.versions.find(v => v.version === ref.version && v.fileFingerprint === ref.fingerprint);
 		if (!version || !belongs(history.session, lead)) return { error: "Original file or saved version unavailable." };
 		if (version.size > 16 * 1048576) return { error: "File too large. Review on Desktop." };
-		if (verifyBytes) {
-			// Version metadata can outlive the archived bytes. Kotlin checks
-			// length and SHA-256 before returning the bounded preview.
-			const { body } = await api.read("previewVersion", { sessionId, path: history.path, page: 1,
-				version: version.version, fingerprint: version.fileFingerprint, size: version.size }, signal);
-			if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
-				return { error: "Only partial evidence is available. Review on Desktop." };
-		}
-		return { file: { ...target, instance: history.owner }, owner: history.session };
+		return { file: { ...target, instance: history.owner, path: history.path, version: version.version,
+			fingerprint: version.fileFingerprint, size: version.size }, owner: history.session };
 	}
 	if (ref.kind === "response" && ref.turnId && ref.conversationId) {
 		const { body: { session } } = await api.read("getSession", { sessionId }, signal);
@@ -134,17 +131,40 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 	return { error: "Unsupported evidence. Review on Desktop." };
 }
 
+function evidenceError(error: unknown) {
+	return error instanceof HostError && error.unsupported ? "Evidence unsupported. Update the host or review on Desktop." :
+		"Original evidence unavailable. Refresh or review on Desktop.";
+}
+
+// Version metadata can outlive the archived bytes. Kotlin checks length
+// and SHA-256. Keep these slow reads outside the final live state check.
+export async function verifyFiles(api: PairedClient, checks: EvidenceCheck[], signal: AbortSignal) {
+	for (const { file } of checks) {
+		if (!file) continue;
+		signal.throwIfAborted();
+		const { sessionId, path, version, fingerprint, size } = file;
+		try {
+			const { body } = await api.read("previewVersion", { sessionId, path, page: 1, version, fingerprint, size }, signal);
+			if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
+				return "Only partial evidence is available. Review on Desktop.";
+		} catch (error) {
+			signal.throwIfAborted();
+			return evidenceError(error);
+		}
+	}
+	return undefined;
+}
+
 export async function inspectResults(api: PairedClient, lead: Session, results: Delivery[], queue: Queue | undefined,
-	signal: AbortSignal, verifyBytes = false) {
+	signal: AbortSignal) {
 	const checks: EvidenceCheck[] = [];
 	for (const ref of results.flatMap(references)) {
 		signal.throwIfAborted();
 		try {
-			checks.push(await inspect(api, lead, ref, queue, signal, verifyBytes));
+			checks.push(await inspect(api, lead, ref, queue, signal));
 		} catch (error) {
 			signal.throwIfAborted();
-			checks.push({ error: error instanceof HostError && error.unsupported ? "Evidence unsupported. Update the host or review on Desktop." :
-				"Original evidence unavailable. Refresh or review on Desktop." });
+			checks.push({ error: evidenceError(error) });
 		}
 	}
 	return checks;

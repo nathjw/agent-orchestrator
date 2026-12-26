@@ -6,7 +6,8 @@ import type { PairedClient, Session } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, useLive } from "./discovery";
 import { useEvidence, type Artifact } from "./Evidence";
-import { current, inspectResults, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
+import { current, inspectResults, linkedProposal, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
+import { describe, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
 import type { Navigation } from "./Shell";
 import { QueryState } from "./TaskList";
@@ -70,6 +71,11 @@ function Feedback({ lead, client, nav, delivery }: Props & { delivery: Delivery 
 	</>;
 }
 
+function proposalRevisions(results: Delivery[], queue?: Queue) {
+	return results.flatMap(references).filter(r => r.kind === "proposal")
+		.map(ref => linkedProposal(ref, queue)?.revision);
+}
+
 function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
 	result: Delivery; open: (target: Artifact) => void; checks?: EvidenceCheck[];
 }) {
@@ -84,7 +90,8 @@ function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
 			remember(undefined);
 		}
 	});
-	const history = useLive(expanded && !checks ? client : undefined, scope.project, result.id,
+	const history = useLive(expanded && !checks ? client : undefined, scope.project,
+		JSON.stringify([result.id, proposalRevisions([result], queue?.view)]),
 		(api, signal) => inspectResults(api, lead, [result], queue?.view, signal), { epoch: queue?.epoch });
 	const values = checks ?? history.value;
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";
@@ -96,7 +103,8 @@ function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
 		<QueryState query={history} name="earlier evidence" />
 		{(checks || expanded) && references(result).map((ref, i) => {
 			const check = values?.[i];
-			const item = queue?.view?.items.find(r => r.id === ref.reference && r.raisedByAgent?.sessionId === ref.sessionId);
+			const item = ref.kind === "proposal" ? linkedProposal(ref, queue?.view) : undefined;
+			const loadingProposal = ref.kind === "proposal" && queue?.query.loading && !queue.view;
 			const file = check?.file;
 			const owner = check?.owner;
 			return <div className="result-ref" data-anchor={result.id + "/" + i} key={i}>
@@ -111,7 +119,8 @@ function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
 							nav.open(item ? itemRoute(item) : { kind: "item", item: ref.reference, revision: "" });
 						}}>
 							<span>Review proposal in Queue · {item?.title || ref.caption || ref.reference}
-								<small>{ref.sessionId} · {item?.draft ? "Draft · Separate approval required" : item?.state || ref.reference}</small></span>
+								<small>{ref.sessionId} · {item?.draft ? "Draft · Separate approval required" :
+									item ? describe(item, !!queue?.view?.queue.running).phase : ref.reference}</small></span>
 						</button> :
 						check?.response ? <small>{ref.caption || "Returned response"} · {ref.sessionId}</small> :
 							<small>{ref.sessionId} · {ref.caption || ref.kind} · {ref.reference}{ref.version && " · v" + ref.version}</small>}
@@ -123,7 +132,7 @@ function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
 							{ tab: "Summary" }, owner.id === lead.id ? undefined : owner));
 					}}>
 						<MessageSquareIcon />{ref.kind === "response" ? "Open returned response" : "Source agent"} · {owner.id}</button> : null}
-				{check?.error && <p role="alert">{check.error}</p>}
+				{check?.error && !loadingProposal && <p role="alert">{check.error}</p>}
 			</div>;
 		})}
 		{checks && lead.taskLifecycle === "open" && <Feedback lead={lead} nav={nav} client={client} delivery={result} />}
@@ -141,8 +150,7 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props
 	const earlier = task?.planningResults?.filter(r => !actual.includes(r)).reverse() ?? [];
 	const run = useLive(task?.workflowRun ? client : undefined, project, JSON.stringify([task?.workflowRun, task?.epoch]),
 		(api, signal) => readRun(api, task!, signal));
-	const proposals = actual.flatMap(references).filter(r => r.kind === "proposal")
-		.map(ref => queue?.view?.items.find(item => item.id === ref.reference)?.revision);
+	const proposals = proposalRevisions(actual, queue?.view);
 	const checks = useLive(actual.length ? client : undefined, project,
 		JSON.stringify([task?.epoch, task?.revision, actual.map(r => r.id), proposals]),
 		(api, signal) => inspectResults(api, lead, actual, queue?.view, signal), { epoch: queue?.epoch });

@@ -1,5 +1,5 @@
 import { useQueue } from "./useQueue";
-import { eligibility, readItem } from "./queue";
+import { describe, eligibility, readItem } from "./queue";
 import { itemRoute } from "./QueueRow";
 import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
@@ -177,7 +177,9 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				{["Details", "Summary", "Results"].includes(target.tab) && related?.filter(item =>
 					!planning || item.leadSessionId === target.sessionId).map(item =>
 					<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
-						{item.leadSessionId === target.sessionId ? "View queue item" : "Review proposal"} · {item.title || item.id}{target.tab === "Results" && " · " + item.state.replace("_", " ")}</button>)}
+						{item.leadSessionId === target.sessionId ? "View queue item" : "Review proposal"} · {item.title || item.id}
+						{target.tab === "Results" && " · " + describe(item, !!queue?.view?.queue.running).phase}
+					</button>)}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
 					target.tab === "Team" ? query.value?.unavailable ? <p role="alert">Task agents unavailable.</p> :
 						<Team lead={query.value!.lead} agents={query.value!.agents} nav={nav} client={client} /> :
