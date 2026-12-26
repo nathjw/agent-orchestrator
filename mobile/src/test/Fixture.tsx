@@ -26,7 +26,7 @@ function Tasks({ nav }: { nav: Navigation }) {
 		<input type="search" placeholder="Search tasks" aria-label="Search tasks" value={filter} onChange={e => set(e.target.value)} />
 		{tasks.map((title, i) => title.toLowerCase().includes(filter.toLowerCase()) &&
 			<button className="fixture-row" data-anchor={i} key={title} aria-pressed={nav.route.detail?.kind === "task" && nav.route.detail.instance === String(i)}
-				onClick={() => nav.open({ kind: "task", instance: String(i), tab: "Chat", agent: "lead", version: "2" })}>
+				onClick={() => nav.open({ kind: "task", sessionId: String(i), instance: String(i), tab: "Chat", agent: "lead", version: "2" })}>
 				<span>{title}<small className={i === 3 ? "merged" : undefined}>{["Needs you · Planning", "Working · Implementation", "In review", "Merged"][i]}</small></span>
 				<ChevronIcon direction="right" />
 			</button>)}

@@ -48,6 +48,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		}, error => {
 			pause();
 			setFailure(error);
+			if (error.status === 401 || error.status === 403 || error.status === 421 || error.failure === "IDENTITY") setData(undefined);
 			if (error.body?.code === "DEVICE_REVOKED" || error.failure === "STORAGE") {
 				setData(undefined);
 				callbacks.current.revoked(error.failure === "STORAGE");
@@ -76,7 +77,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	}, []);
 
 	return {
-		pause, client, writable, failure, data: data?.handle === handle && status !== "REVOKED" ? data : undefined,
+		pause, client, writable, failure, data: data?.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? data : undefined,
 		bind(value?: string) {
 			setFailure(undefined);
 			if (!document.hidden) bind(value);
@@ -84,11 +85,12 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	};
 }
 
-export function ProjectList({ feed }: { feed: ReturnType<typeof useProjects> }) {
+export function ProjectStatus({ feed }: { feed: ReturnType<typeof useProjects> }) {
 	const { data, client, writable, failure } = feed;
 	const reason = failure?.unsupported ? `This host doesn’t support ${failure.operation}. Update AO on the host.` :
 		failure?.failure === "LIMIT" ? "The host response is too large for this phone." :
 		failure?.failure === "IDENTITY" || failure?.status === 421 ? "Host identity changed. Verify the address." :
+		failure?.status === 401 || failure?.status === 403 ? "Access denied. Check this phone’s pairing." :
 		failure ? "Live updates unavailable." : "";
 	if (!data && !client && !reason) return null;
 	return <div className="projects" role="region" aria-label="Projects">
@@ -98,9 +100,5 @@ export function ProjectList({ feed }: { feed: ReturnType<typeof useProjects> }) 
 			{data ? <small>{!writable && "Last known data · Drafts only · "}
 				Last synced {new Date(data.synced).toLocaleString()}</small> : client && "Loading projects…"}
 		</div>
-		{data?.projects.length === 0 && <p>No projects on this host.</p>}
-		{data?.projects.map(project => <div className="hint" key={project.id}>
-			<span><strong>{project.name}</strong><small>{project.id}{project.archivedAt ? " · Archived" : ""}</small></span>
-		</div>)}
 	</div>;
 }

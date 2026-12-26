@@ -62,7 +62,7 @@ jobs:
       - run: scripts/workflow-acceptance.sh journeys
 
   android:
-    name: Android APK, pairing, live projects and adaptive navigation
+    name: Android APK, pairing, live tasks and adaptive navigation
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -90,6 +90,7 @@ jobs:
         run: |
           npx playwright install --with-deps --only-shell chromium
           node mobile/adaptive.mjs
+          node mobile/discovery.mjs
           if grep -Rq "Compare tile providers" mobile/dist; then exit 1; fi
       - name: Launch offline and test pairing, resize, recreation and Android Back
         run: |

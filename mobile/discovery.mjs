@@ -1,0 +1,202 @@
+// Production bundle and bridge envelopes. No network, device data or host writes.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright";
+
+const browser = await chromium.launch();
+try {
+	const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true });
+	page.setDefaultTimeout(4500);
+	const errors = [];
+	page.on("pageerror", () => errors.push("Script error"));
+	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
+	const origin = "https://appassets.androidplatform.net";
+	const before = process.argv.includes("--baseline");
+	const capture = async name => {
+		if (process.env.AO_CAPTURE) await page.screenshot({ path: process.env.AO_CAPTURE + "/" + name + ".png" });
+	};
+	await page.route("**/*", async route => {
+		const url = new URL(route.request().url());
+		if (url.origin !== origin || !/^\/(index\.html|assets\/[\w.-]+)$/.test(url.pathname)) return route.abort();
+		const file = new URL((before ? "./.cache/base" : "./dist") + url.pathname, import.meta.url);
+		await route.fulfill({
+			body: await readFile(file),
+			contentType: { html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[url.pathname.split(".").at(-1)],
+			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
+		});
+	});
+	await page.addInitScript(() => {
+		const handle = "a".repeat(36);
+		const host = { handle, label: "Linux lab", status: "ONLINE", address: "https://lab.invalid" };
+		window.aoBootstrap = { postMessage(raw) {
+			const { id, op, workspace } = JSON.parse(raw);
+			if (op === "checkpoint") { sessionStorage.setItem("view", workspace); return; }
+			if (op === "remember") return;
+			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
+				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
+			const data = JSON.stringify({ v: 1, id, result, generation: "b".repeat(36) });
+			queueMicrotask(() => this.onmessage({ data }));
+		} };
+		const projects = Array.from({ length: 60 }, (_, i) => ({ id: "lab-" + i, name: i === 0 ? "River Atlas" : "Project " + i }));
+		const titles = ["Survey creek crossings", "Add elevation profiles", "Review offline storage limits",
+			"Fix route export on older phones", "Check trail access rules", "Improve contour labels"];
+		const tasks = Array.from({ length: 163 }, (_, i) => ({
+			id: "river-" + (200 - i), projectId: "lab-0", kind: "worker", mode: "chat", taskGroupId: i % 2 ? "map" : "park",
+			taskType: i % 2 ? "implementation" : "planning", harness: i % 3 ? "claude-code" : "codex",
+			statusReadiness: "ready", status: i === 0 ? "needs_input" : i % 3 === 1 ? "working" : "idle",
+			activity: { state: i % 3 === 1 ? "active" : "idle" },
+			createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T10:30:00Z",
+			displayName: titles[i] ?? "Survey route " + i, prs: i === 1 ? [{ number: 34, state: "open", review: "none", ci: "passing" }] : [],
+			workflowRef: i === 0 ? "Field research v2" : undefined,
+		}));
+		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,
+			status: "terminated", prs: [{ number: 7, state: "merged", review: "approved", ci: "passing" }] };
+		window.aoData = { postMessage(raw) {
+			const request = JSON.parse(raw);
+			const { op, args } = request;
+			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
+			if (op === "cancel") return;
+			if (op === "events") {
+				window.disconnect = () => reply({ failure: "OFFLINE" });
+				window.change = () => {
+					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
+					tasks[0].updatedAt = "2099-01-01T00:00:00Z";
+					tasks.splice(0, 0, tasks.splice(15, 1)[0]);
+					reply({ event: { type: "session_updated", projectId: "lab-0", seq: "1" } });
+				};
+				return reply({ event: { type: "cursor", seq: "0" } });
+			}
+			let body;
+			if (op === "listProjects") body = { projects };
+			else if (op === "listTaskGroups") body = { groups: ["park", "map"].map((id, i) =>
+				({ id, name: i ? "Maps" : "Parks", projectId: "lab-0" })) };
+			else if (op === "listSessions") {
+				const start = Number(args.cursor), end = start + args.limit;
+				body = args.kind === "orchestrator" ? { sessions: [] } : !args.active ? { sessions: [past] } :
+					{ sessions: tasks.slice(start, end), nextCursor: end < tasks.length ? String(end) : "" };
+			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
+			else if (op === "listTaskAgents") body = { agents: [] };
+			else throw new Error("Unexpected operation");
+			reply({ status: 200, body });
+		} };
+	});
+	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
+	const metrics = (ime, hinge = null) => page.evaluate(async value => {
+		window.aoWindow = value;
+		window.dispatchEvent(new Event("ao-window"));
+		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+	}, { scale: 1, ime, hinge });
+	const cover = () => page.setViewportSize({ width: 390, height: 810 });
+	const unfold = () => page.setViewportSize({ width: 920, height: 780 });
+	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
+	await page.goto(origin + "/index.html");
+	await page.getByText("River Atlas", { exact: true }).waitFor();
+	if (before) {
+		await capture("before-cover");
+		await unfold();
+		await capture("before-expanded");
+	} else {
+		const projects = page.getByLabel("Search projects");
+		await projects.focus();
+		await page.setViewportSize({ width: 390, height: 360 });
+		await metrics(true);
+		await projects.fill("lab-59");
+		const catalog = await page.getByRole("region", { name: "Projects" }).boundingBox();
+		assert.equal(catalog.height, 360);
+		const result = await button(/Project 59/).boundingBox();
+		assert.ok(result.y >= 0 && result.y + result.height <= 360);
+		await metrics(false);
+		await cover();
+		assert.equal(await page.locator(".task-row").count(), 1);
+		await projects.fill("river");
+		await button(/River Atlas/).press("Enter");
+		const first = button(/Survey creek/);
+		await first.waitFor();
+		await capture("tasks-cover");
+		await first.tap();
+		await page.getByText("Interface").waitFor();
+		await capture("summary-cover");
+		await unfold();
+		await first.waitFor();
+		await capture("tasks-expanded");
+		await back();
+		assert.ok(await first.evaluate(el => el === document.activeElement));
+		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
+		await page.getByRole("dialog", { name: "Projects & hosts" }).waitFor();
+		await back();
+		const list = page.getByRole("region", { name: "Task list" });
+		await list.evaluate(el => { el.scrollTop = 920; });
+		const position = () => list.evaluate(el => {
+			const top = el.getBoundingClientRect().top;
+			const first = [...el.querySelectorAll("[data-anchor]")].find(node => node.getBoundingClientRect().bottom > top);
+			return [first.dataset.anchor, first.getBoundingClientRect().top - top];
+		});
+		const anchor = await position();
+		await page.evaluate(() => window.change());
+		await page.getByLabel("Unread").waitFor();
+		const after = await position();
+		assert.equal(after[0], anchor[0]);
+		assert.ok(Math.abs(after[1] - anchor[1]) < 1); // scrollTop rounds to device pixels.
+		await button("Load more").click();
+		await button(/Survey route 79/).waitFor();
+		const search = page.getByLabel("Search tasks");
+		await search.fill("river-38");
+		await button(/Survey route 162/).waitFor();
+		await search.press("Home");
+		await search.press("ArrowRight");
+		await search.press("ArrowRight");
+		for (let i = 0; i < 4; i++) await search.press("Shift+ArrowRight");
+		await page.waitForFunction(() => sessionStorage.getItem("view")?.includes("[2,6]"));
+		await cover();
+		await page.reload();
+		await button(/Survey route 162/).waitFor();
+		assert.deepEqual(await search.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]), [true, 2, 6]);
+		await unfold();
+		await button("Clear filters").click();
+		await button("Filters").click();
+		await page.getByRole("combobox", { name: "Group" }).selectOption("park");
+		await page.getByRole("combobox", { name: "Task type" }).selectOption("planning");
+		await button("Show tasks").click();
+		await button("Archived").click();
+		await button(/Retire paper maps/).click();
+		await button("Changes").click();
+		await page.getByText(/PR #7 · merged/).waitFor();
+		await cover();
+		await page.reload();
+		await page.getByText(/PR #7 · merged/).waitFor();
+		await back();
+		await button(/Retire paper maps/).waitFor();
+		assert.ok(await button("Clear filters").evaluate(el => el.textContent.includes("Parks")));
+		await page.evaluate(() => {
+			window.aoWindow = { scale: 1.6, ime: false };
+			window.dispatchEvent(new Event("ao-window"));
+		});
+		await button("Clear filters").click();
+		await page.evaluate(() => window.change());
+		await button(/A very long title/).click();
+		await page.getByText("Interface").waitFor();
+		assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+		await back();
+		await button("More").click();
+		await button("Settings").click();
+		await button("Appearance and spacing").click();
+		await page.getByLabel("Compact spacing").check();
+		await page.keyboard.press("Escape");
+		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+		await button("Tasks").click();
+		await unfold();
+		await metrics(false, { vertical: false, start: 370, end: 410 });
+		await button(/A very long title/).click();
+		await page.getByText("Interface").waitFor();
+		await page.evaluate(() => window.disconnect());
+		await page.getByText(/Last known data/).waitFor();
+		const detail = await page.getByRole("region", { name: "Detail", exact: true }).boundingBox();
+		const master = await page.getByRole("region", { name: "Tasks", exact: true }).boundingBox();
+		assert.ok(detail.y + detail.height <= 370);
+		assert.ok(master.y >= 410);
+		assert.deepEqual(errors, []);
+		console.log("Production discovery, paging, live anchors and fold recovery passed");
+	}
+} finally {
+	await browser.close();
+}

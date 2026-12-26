@@ -102,7 +102,11 @@ header { justify-content: space-between; padding-inline: var(--pad) .375rem; bor
 .context, .bar, .actions, .choice, .tabs { display: flex; align-items: center; gap: .5rem; }
 .context { font-size: 1rem; justify-content: start; text-align: left; color: inherit; background: none; padding: 0; }
 .context strong, .context small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.context small { font-size: .8125rem; font-weight: 400; }
+.context small { display: flex; gap: .25rem; font-size: .8125rem; font-weight: 400; }
+.context small b { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.frame.browsing.ime { --bar: max(48px, 3rem); }
+.browsing.ime > header { display: flex; }
+.browsing.ime .context strong { display: none; }
 nav, .tabs { overflow-x: auto; }
 nav { border-top: 1px solid var(--border); }
 nav button, .tabs button {
@@ -123,7 +127,7 @@ nav :focus-visible, .tabs :focus-visible, .pane:focus-visible, .reading:focus-vi
 .frame.ime { --bar: 0px; }
 .ime > header, .ime > nav { display: none; }
 .short > nav button { flex-direction: row; padding-block: 0; }
-.short > .panes, .short > .hosts { grid-row: 2; }
+.short > .workspace, .short > .hosts, .short > .catalog { grid-row: 2; }
 .short > nav { grid-row: 3; }
 .short .hosts { padding: .375rem var(--pad); }
 .panes { display: grid; grid-template-rows: minmax(0, 1fr); }
@@ -177,3 +181,61 @@ fieldset { border: 1px solid var(--border); border-radius: var(--radius); }
 .projects { display: grid; gap: .625rem; }
 .projects small { display: block; }
 .projects h2 { margin: .5rem 0 0; font-size: 1.25rem; }
+
+.workspace { display: flex; flex-direction: column; min-height: 0; }
+.workspace .panes { min-height: 0; flex: 1; }
+.catalog { display: flex; flex-direction: column; margin: 0 auto; width: min(100%, 42rem); }
+.projects .bar { padding: 0; }
+.projects { gap: .375rem; }
+.projects > small { margin-bottom: .5rem; }
+.projects .bar strong { overflow-wrap: anywhere; }
+.projects .bar button, .offline button { flex-shrink: 0; }
+.task-tools { display: flex; align-items: center; gap: .5rem; }
+.master .task-tools { padding: 0 var(--pad) .625rem; }
+.task-tools input { margin: 0; padding: .5rem .75rem; }
+.task-tools button { flex: none; width: auto; padding: .5rem .75rem; }
+.statuses button { padding-inline: .5rem; font-size: .8125rem; }
+.statuses { border-top: 0; }
+.clear { max-width: 100%; padding: .25rem var(--pad); font-size: .875rem; }
+.clear span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.master > .reading > div:has(.task-row) { padding: .25rem .5rem var(--pad); }
+.task-row {
+	justify-content: space-between;
+	text-align: left;
+	color: inherit;
+	background: transparent;
+	padding: calc(.8 * var(--pad)) .625rem;
+	border-radius: .625rem;
+	border-bottom: 1px solid var(--border);
+	font-weight: 500;
+	font-size: .9375rem;
+}
+.task-row[aria-pressed="true"] { background: var(--selected); }
+.task-row:active { background: var(--sidebar); }
+.task-row small { display: block; margin-top: .125rem; font-size: .8125rem; font-weight: 400; }
+.task-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.task-row svg { color: var(--muted-foreground); width: 1.125rem; }
+.unread { flex: none; width: .625rem; height: .625rem; border-radius: 100%; background: var(--blue); }
+.task-status { font-weight: 600; }
+.task-status.attention { color: var(--amber); }
+.task-status.working { color: var(--green); }
+.summary h2 { margin-block: .375rem; }
+.summary dl {
+	display: grid;
+	margin: 0;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+	gap: .625rem;
+	font-size: .9375rem;
+	padding: var(--pad);
+	background: var(--sidebar);
+	border-radius: var(--radius);
+}
+.summary dt { color: var(--muted-foreground); }
+.summary dd { margin: 0; }
+select {
+	display: block; font: inherit; width: 100%; min-height: 48px; color: inherit;
+	background: var(--card); border: 1px solid var(--muted-foreground); border-radius: var(--radius);
+	padding: .625rem; margin-top: .375rem;
+}
+.offline { display: flex; align-items: center; padding-inline: var(--pad); color: var(--amber); font-size: .8125rem; }
+.workspace .offline { max-height: 30%; overflow-y: auto; justify-content: space-between; }

@@ -14,6 +14,28 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun scopedSessionReadsRejectExtraFieldsAndInvalidArguments() {
+        val list = """{"project":"lab","kind":"worker","active":false,"limit":40,"cursor":"page_2"}"""
+        val url = operation("listSessions", list).url
+        assertEquals("/api/v1/sessions", url.encodedPath)
+        assertEquals("false", url.queryParameter("active"))
+        assertEquals("page_2", url.queryParameter("cursor"))
+        assertNull(operation("listSessions", list.replace("lab", "")).url.queryParameter("project"))
+        for (invalid in listOf(list.replace("40", "51"), list.replace("false", "1"),
+            list.replace("worker", "all"), list.replace("lab", "../"), list.replace("page_2", "&x=1"))) {
+            assertThrows(Exception::class.java) { operation("listSessions", invalid) }
+        }
+        for ((name, path) in mapOf("getSession" to "sessions/lab", "listTaskAgents" to "sessions/lab/task-agents",
+            "listTaskGroups" to "projects/lab/task-groups")) {
+            val key = if (name == "listTaskGroups") "projectId" else "sessionId"
+            val read = operation(name, """{"$key":"lab"}""")
+            assertEquals("/api/v1/$path", read.url.encodedPath)
+            assertNull(read.post)
+            assertThrows(Exception::class.java) { operation(name, """{"$key":".."}""") }
+            assertThrows(Exception::class.java) { operation(name, """{"$key":"lab","url":"override"}""") }
+        }
+    }
+
     @Test fun fixedRoutesBodiesAndBoundedFiles() {
         assertEquals("/api/v1/projects/lab/work-queue/items", operation("createDraft", draft).url.encodedPath)
         assertTrue(operation("createDraft", draft).post!!.contains(file))

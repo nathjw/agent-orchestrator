@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from "react";
+import { getAgentIdentity } from "../../packages/product-ui/src/agents";
+import { toSessionActivity, toSessionStatus } from "../../packages/product-ui/src/session-models";
+import { getAgentActivityView, getSessionStatusView } from "../../packages/product-ui/src/session-presentation";
+import { HostError, type PairedClient, type Session } from "./client";
+import type { Detail } from "./Shell";
+
+export const instance = (row: Session) => JSON.stringify([row.id, row.createdAt]);
+export const title = (row: Session) => row.kind === "orchestrator" ? "Project orchestrator" :
+	row.terminalTitle || row.displayName || row.issueId || row.id;
+export const agent = (row: Session) => getAgentIdentity(row.harness ?? "").label;
+export const types = { implementation: "Implementation", planning: "Planning", pr_review: "PR review" };
+export const archived = (row: Session) => row.isTerminated || row.kanbanColumn === "archive" ||
+	row.taskLifecycle === "archived" || row.status === "terminated" || !!row.taskAgentArchived;
+
+export function presentation(row: Session) {
+	const ready = row.statusReadiness === "ready";
+	const activity = getAgentActivityView(toSessionActivity(row.activity));
+	const status = getSessionStatusView(toSessionStatus(row.status, row.isTerminated));
+	const closed = archived(row) || row.taskLifecycle === "completed" || row.taskLifecycle === "on_hold";
+	const needs = !closed && ready && (row.taskCostLimitReached || row.status === "needs_input" ||
+		activity.state === "waiting_input" || activity.state === "blocked");
+	const label = archived(row) ? "Archived" : row.taskLifecycle === "completed" ? "Completed" :
+		row.taskLifecycle === "on_hold" ? "On hold" : !ready ?
+			(row.statusReadiness === "checking" ? "Checking…" : "Status unavailable") :
+		row.taskCostLimitReached ? "Cost limit reached" : row.provisionState === "failed" ? "Setup failed" :
+		row.provisionState === "provisioning" ? "Starting" : needs ? (row.status === "needs_input" ? status.label : activity.label) :
+		row.hasActiveTaskAgent ? "Agent working" : row.displayStatus || status.label;
+	const merged = row.prs.some(pr => pr.state === "merged");
+	const working = ready && !closed && (activity.state === "active" || row.hasActiveTaskAgent);
+	return { label, needs, closed, merged, tone: needs ? "attention" : merged ? "merged" : working ? "working" : "" };
+}
+
+export type Task = Extract<Detail, { kind: "task" }>;
+export function taskRoute(row: Session, target?: Partial<Pick<Task, "tab" | "messageId" | "runId" | "stepId" | "version">>, child?: Session): Task {
+	return { kind: "task", sessionId: row.id, instance: instance(row), agent: child?.id ?? row.id,
+		agentInstance: child && instance(child), tab: "Summary", ...target };
+}
+
+export interface Query<T> {
+	value?: T;
+	synced?: number;
+	loading?: boolean;
+	error?: HostError;
+}
+
+// Keep the last snapshot visible during recovery. Only a mounted reader on
+// the current connection can publish, even when the response raced cancel.
+export function useLive<T>(client: PairedClient | undefined, project: string, key: string,
+	read: (client: PairedClient, signal: AbortSignal, previous?: T) => Promise<T>) {
+	const [snapshot, set] = useState<Query<T> & { key: string }>({ key });
+	const [attempt, retry] = useState(0);
+	const latest = useRef(read);
+	latest.current = read;
+	useEffect(() => {
+		if (!client) return;
+		const controller = new AbortController();
+		const signal = controller.signal;
+		let running = false;
+		let pending = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let previous = snapshot.key === key ? snapshot.value : undefined;
+		async function update() {
+			if (!client || signal.aborted || client.signal.aborted) return;
+			running = true;
+			pending = false;
+			set(old => ({ ...(old.key === key && old), key, loading: true, error: undefined }));
+			try {
+				const value = await latest.current(client, signal, previous);
+				if (signal.aborted || client.signal.aborted) return;
+				previous = value;
+				set({ key, value, synced: Date.now() });
+			} catch (cause) {
+				if (signal.aborted || client.signal.aborted) return;
+				const error = cause instanceof HostError ? cause : new HostError("read");
+				if ([403, 404, 410].includes(error.status)) previous = undefined;
+				const retained = previous;
+				set(old => ({ key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
+			} finally {
+				running = false;
+				if (pending && !signal.aborted) schedule();
+			}
+		}
+		function schedule() {
+			if (running) pending = true;
+			else timer ??= setTimeout(() => { timer = undefined; void update(); }, 600);
+		}
+		const unsubscribe = client.subscribe(change => {
+			if (!change?.projectId || change.projectId === project) schedule();
+		});
+		void update();
+		return () => { controller.abort(); clearTimeout(timer); unsubscribe(); };
+	}, [client, project, key, attempt]);
+	return { ...(snapshot.key === key ? snapshot : {}), refresh: () => retry(n => n + 1) };
+}
+
+export function valid(row: Session) {
+	return row && typeof row.id === "string" && !!row.id && typeof row.createdAt === "string" &&
+		!!row.createdAt && typeof row.updatedAt === "string" && typeof row.kind === "string" &&
+		Array.isArray(row.prs) && row.prs.every(pr => pr && typeof pr.number === "number" && typeof pr.review === "string") &&
+		(!row.artifactFiles || Array.isArray(row.artifactFiles) && row.artifactFiles.every(f => f && typeof f.size === "number"));
+}
+
+export interface Page { rows: Session[]; cursor: string; pages: number; version: number; generation: string }
+export async function sessions(client: PairedClient, signal: AbortSignal, project: string,
+	history: boolean, pages: number, previous?: Page, orchestrator = false): Promise<Page> {
+	const rows = new Map<string, Session>();
+	const cursors = new Set<string>();
+	const { generation } = client.scope;
+	const version = client.version;
+	// Load more can continue a settled snapshot. An invalidation or a fresh
+	// connection requires new cursors even if the filter did not change.
+	const append = previous && previous.generation === generation && previous.version === version &&
+		previous.pages < pages && previous.cursor;
+	let cursor = append ? previous.cursor : "";
+	let count = append ? previous.pages : 0;
+	if (append) {
+		cursors.add(cursor);
+		for (const row of previous.rows) rows.set(instance(row), row);
+	}
+	// Cursor positions change with activity. Refresh the visible range from
+	// the head, preserving relative order of rows the user is reading.
+	do {
+		const { body } = await client.read("listSessions", { project, active: !history, kind: orchestrator ? "orchestrator" : "worker",
+			limit: orchestrator ? 1 : 40, cursor }, signal);
+		if (!Array.isArray(body.sessions) || !body.sessions.every(valid)) throw new HostError("listSessions");
+		for (const row of body.sessions) {
+			if ((row.projectId ?? "") !== project || row.taskParentId || archived(row) !== history ||
+				(row.kind === "orchestrator") !== orchestrator || (!project && row.mode !== "chat")) continue;
+			rows.set(instance(row), row);
+		}
+		cursor = body.nextCursor ?? "";
+		if (typeof cursor !== "string" || cursors.has(cursor)) throw new HostError("listSessions");
+		cursors.add(cursor);
+		count++;
+	} while (cursor && count < pages);
+	const ordered: Session[] = [];
+	for (const old of previous?.rows ?? []) {
+		const row = rows.get(instance(old));
+		if (row) { ordered.push(row); rows.delete(instance(old)); }
+	}
+	return { rows: ordered.concat([...rows.values()]), cursor, pages: count, generation, version };
+}

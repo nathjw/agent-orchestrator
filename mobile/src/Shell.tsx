@@ -8,14 +8,16 @@ import type { Host } from "./hosts";
 
 const destinations = ["Inbox", "Tasks", "Queue", "More"] as const;
 type Destination = typeof destinations[number];
-type TaskTab = "Chat" | "Run" | "Changes" | "Results";
+export type TaskTab = "Summary" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
-	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string }
+	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
+		sessionId: string; agentInstance?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string }
 	| { kind: "settings"; page: string };
 export type Route = { page: Destination; detail?: Detail; compare?: boolean };
 export interface Navigation {
 	route: Route;
+	select: (detail: Detail, row: HTMLElement) => void;
 	open: (detail: Detail) => void;
 	replace: (detail: Detail) => void;
 	compare: () => void;
@@ -42,15 +44,17 @@ export function Frame({ host, project, switchContext, nav, children, dual }: Fra
 	const spanning = dual && size.split;
 	const short = size.short || size.ime;
 	const bar = spanning && !size.horizontal ? size.safe : undefined;
+	const connection = host?.status === "ONLINE" ? "Verified" : host?.status === "STALE" ? "Not checked" :
+		host?.status === "OFFLINE" ? "Offline" : "Check connection";
 	const context = <>
 		<img src={logo} alt="" width="34" height="34" />
 		<span><strong>{project || "Agent Orchestrator"}</strong>{host && <small>
-			{host.label} · {host.status === "ONLINE" ? "Verified" : host.status === "STALE" ? "Not checked" : "Check connection"}
+			<b>{host.label}</b> · {connection}
 		</small>}</span>
 	</>;
-	return <div className={"frame" + (short ? " short" : "") + (size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
+	return <div className={"frame" + (switchContext ? " browsing" : "") + (short ? " short" : "") + (size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
 		<header style={bar}>
-			{switchContext ? <button className="context" onClick={switchContext}>{context}<ChevronIcon direction="down" /></button>
+			{switchContext ? <button className="context" aria-label={"Switch project or host · " + project + " · " + host?.label + " · " + connection} onClick={switchContext}>{context}<ChevronIcon direction="down" /></button>
 				: <div className="context">{context}</div>}
 			<button className="ghost" aria-label="Appearance" onClick={() => setAppearance(true)}>
 				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -76,9 +80,9 @@ const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon, More: MoreHorizon
 	Queue: () => <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
 		<path d="M3 5h3m3 0h12M3 12h3m3 0h12M3 19h3m3 0h12" /></svg> };
 
-export function Shell({ host, project, screens, switchContext, needsAttention }: {
+export function Shell({ host, project, screens, switchContext, needsAttention, onExit, banner }: {
 	host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
-	switchContext?: () => void; needsAttention?: boolean;
+	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
 	const scope = { project: project.id };
 	const available = destinations.filter(page => screens[page]);
@@ -86,7 +90,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention }:
 	const [home] = useState<Destination>(() => needsAttention && screens.Inbox ? "Inbox" : screens.Tasks ? "Tasks" : available[0]);
 	const [history, save] = useView<Route[]>(scope, "history", [{ page: home }]);
 	const [collapsed, collapse] = useView(scope, "collapsed", false);
-	const route = history.at(-1)!;
+	const route = history.at(-1) ?? { page: home };
 	const screen = screens[route.page] ?? screens[home]!;
 	const detail = route.detail;
 	const compare = !!(route.compare && screen.beside);
@@ -99,12 +103,19 @@ export function Shell({ host, project, screens, switchContext, needsAttention }:
 	function back() {
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
 		else if (before.length) save(before);
-		else return false;
+		else return onExit?.() ?? false;
 		return true;
 	}
 	useBack(back);
 	const navigation: Navigation = {
 		route, back,
+		// A master-list selection starts a new detail stack, even when the
+		// other pane is several levels deep in a previous task.
+		select: (next, row) => {
+			trigger.current = row;
+			setEditing(false);
+			save([{ page: route.page }, { page: route.page, detail: next }]);
+		},
 		open: next => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
 			save([...history, { page: route.page, detail: next }]);
@@ -128,7 +139,10 @@ export function Shell({ host, project, screens, switchContext, needsAttention }:
 	const previous = useRef(route);
 	useLayoutEffect(() => {
 		if (previous.current === route) return;
-		const changed = previous.current.page !== route.page || !!previous.current.detail !== !!detail ||
+		const prior = previous.current.detail;
+		const changed = previous.current.page !== route.page || prior?.kind !== detail?.kind ||
+			(prior?.kind === "task" && detail?.kind === "task" &&
+				(prior.instance !== detail.instance || prior.agent !== detail.agent)) ||
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
@@ -146,26 +160,31 @@ export function Shell({ host, project, screens, switchContext, needsAttention }:
 			return <button key={page} aria-current={route.page === page ? "page" : undefined}
 				onClick={() => { trigger.current = null; save([{ page }]); }}><Icon />{page}</button>;
 		})}>
-		<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
-			style={dual ? size.grid : undefined}>
-			<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
-				{screen.list(navigation)}
-			</div>
-			<div className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
-				onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
-				onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
-				{showSide && !dual && <button className="ghost" onClick={back}>Back to evidence</button>}
-				{compare && detail && screen.beside?.(detail, navigation)}
-			</div>
-			<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
-				{detail && <>
-					<div className="bar">
-						<button className="ghost" onClick={back}><ChevronIcon direction="right" />Back</button>
-						{size.split && !compare && <button className="ghost" onClick={() => collapse(!collapsed)}>
-							{collapsed ? "Show list" : "Hide list"}</button>}
-					</div>
-					{screen.detail?.(detail, navigation)}
-				</>}
+		<div className="workspace">
+			{/* Keep the split grid aligned with the physical hinge. */}
+			{!dual && banner}
+			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
+				style={dual ? size.grid : undefined}>
+				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
+					{screen.list(navigation)}
+				</div>
+				<div className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
+					onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
+					onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
+					{showSide && !dual && <button className="ghost" onClick={back}>Back to evidence</button>}
+					{compare && detail && screen.beside?.(detail, navigation)}
+				</div>
+				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
+					{dual && banner}
+					{detail && <>
+						<div className="bar">
+							<button className="ghost" onClick={back}><ChevronIcon direction="right" />Back</button>
+							{size.split && !compare && <button className="ghost" onClick={() => collapse(!collapsed)}>
+								{collapsed ? "Show list" : "Hide list"}</button>}
+						</div>
+						{screen.detail?.(detail, navigation)}
+					</>}
+				</div>
 			</div>
 		</div>
 	</Frame>;
