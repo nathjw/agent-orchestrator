@@ -86,15 +86,14 @@ export function TaskList({ project, client, nav }: Props) {
 	function refresh() {
 		client?.invalidate();
 	}
-	function open(row: Session) {
+	function open(row: Session, trigger: HTMLButtonElement) {
 		const id = readKey(row);
 		const updated = Date.parse(row.updatedAt);
 		if (Number.isFinite(updated)) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		if (nav.route.detail) nav.replace(taskRoute(row));
-		else nav.open(taskRoute(row));
+		nav.select(taskRoute(row), trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
@@ -149,7 +148,7 @@ export function TaskList({ project, client, nav }: Props) {
 			{visible.map(row => {
 				const id = instance(row);
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
-				return <button className="task-row" key={id} data-anchor={id} onClick={() => open(row)}
+				return <button className="task-row" key={id} data-anchor={id} onClick={event => open(row, event.currentTarget)}
 					aria-pressed={selected?.kind === "task" && selected.instance === id}>
 					<span className="task-copy">
 						<strong>{title(row)}</strong>

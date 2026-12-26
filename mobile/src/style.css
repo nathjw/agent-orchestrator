@@ -127,7 +127,7 @@ nav :focus-visible, .tabs :focus-visible, .pane:focus-visible, .reading:focus-vi
 .frame.ime { --bar: 0px; }
 .ime > header, .ime > nav { display: none; }
 .short > nav button { flex-direction: row; padding-block: 0; }
-.short > .workspace, .short > .hosts { grid-row: 2; }
+.short > .workspace, .short > .hosts, .short > .catalog { grid-row: 2; }
 .short > nav { grid-row: 3; }
 .short .hosts { padding: .375rem var(--pad); }
 .panes { display: grid; grid-template-rows: minmax(0, 1fr); }

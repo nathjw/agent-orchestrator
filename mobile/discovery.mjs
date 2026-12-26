@@ -57,6 +57,7 @@ try {
 			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
 			if (op === "cancel") return;
 			if (op === "events") {
+				window.disconnect = () => reply({ failure: "OFFLINE" });
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
 					tasks[0].updatedAt = "2099-01-01T00:00:00Z";
@@ -80,6 +81,11 @@ try {
 		} };
 	});
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
+	const metrics = (ime, hinge = null) => page.evaluate(async value => {
+		window.aoWindow = value;
+		window.dispatchEvent(new Event("ao-window"));
+		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+	}, { scale: 1, ime, hinge });
 	const cover = () => page.setViewportSize({ width: 390, height: 810 });
 	const unfold = () => page.setViewportSize({ width: 920, height: 780 });
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
@@ -91,7 +97,16 @@ try {
 		await capture("before-expanded");
 	} else {
 		const projects = page.getByLabel("Search projects");
+		await projects.focus();
+		await page.setViewportSize({ width: 390, height: 360 });
+		await metrics(true);
 		await projects.fill("lab-59");
+		const catalog = await page.getByRole("region", { name: "Projects" }).boundingBox();
+		assert.equal(catalog.height, 360);
+		const result = await button(/Project 59/).boundingBox();
+		assert.ok(result.y >= 0 && result.y + result.height <= 360);
+		await metrics(false);
+		await cover();
 		assert.equal(await page.locator(".task-row").count(), 1);
 		await projects.fill("river");
 		await button(/River Atlas/).press("Enter");
@@ -168,6 +183,17 @@ try {
 		await page.getByLabel("Compact spacing").check();
 		await page.keyboard.press("Escape");
 		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+		await button("Tasks").click();
+		await unfold();
+		await metrics(false, { vertical: false, start: 370, end: 410 });
+		await button(/A very long title/).click();
+		await page.getByText("Interface").waitFor();
+		await page.evaluate(() => window.disconnect());
+		await page.getByText(/Last known data/).waitFor();
+		const detail = await page.getByRole("region", { name: "Detail", exact: true }).boundingBox();
+		const master = await page.getByRole("region", { name: "Tasks", exact: true }).boundingBox();
+		assert.ok(detail.y + detail.height <= 370);
+		assert.ok(master.y >= 410);
 		assert.deepEqual(errors, []);
 		console.log("Production discovery, paging, live anchors and fold recovery passed");
 	}

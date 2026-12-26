@@ -48,7 +48,10 @@ async function readTask(api: PairedClient, signal: AbortSignal, project: string,
 		try {
 			const { body } = await api.read("listTaskAgents", { sessionId }, signal);
 			agents = body.agents.filter(row => valid(row) && row.taskParentId === sessionId && (row.projectId ?? "") === project);
-		} catch { unavailable = true; }
+		} catch (error) {
+			if (target.agent !== sessionId) throw error;
+			unavailable = true;
+		}
 	}
 	const row = target.agent === sessionId ? session :
 		agents.find(a => a.id === target.agent && instance(a) === target.agentInstance);

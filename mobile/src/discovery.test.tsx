@@ -174,3 +174,60 @@ it("separates human input from routine automation, unknown activity and closed w
 	expect(presentation({ ...task, status: "ci_failed", displayStatus: "Fixing CI failures" }).needs).toBe(false);
 	expect(presentation({ ...task, hasActiveTaskAgent: true }).label).toBe("Agent working");
 });
+
+const child = { ...task, id: "research", taskParentId: task.id, displayName: "Research agent" };
+const second = { ...task, id: "same-2", displayName: "Second plan" };
+
+async function openAgent() {
+	const { respond, view } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task, second] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", { agents: [child] });
+	fireEvent.click(button(/Research agent/));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", { agents: [child] });
+	expect(screen.getByRole("heading", { name: "Research agent" })).toBeVisible();
+	return respond;
+}
+
+it.each([task, second])("returns directly to the selected row after switching from an agent to $id and folding", async selected => {
+	const width = window.innerWidth;
+	try {
+		window.innerWidth = 920;
+		const respond = await openAgent();
+		const row = button(new RegExp(selected.displayName!));
+		row.focus();
+		fireEvent.click(row);
+		await respond("getSession", { session: selected });
+		await respond("listTaskAgents", { agents: [] });
+		window.innerWidth = 390;
+		fireEvent(window, new Event("resize"));
+		expect(row).not.toBeVisible();
+		back();
+		expect(row).toBeVisible();
+		expect(row).toHaveFocus();
+	} finally {
+		window.innerWidth = width;
+	}
+});
+
+it("retains a child after a roster error, drops it after confirmed absence and tolerates a partial parent", async () => {
+	const respond = await openAgent();
+	fireEvent.click(button("Refresh details"));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", {}, 500);
+	expect(screen.getByRole("heading", { name: "Research agent" })).toBeVisible();
+	expect(screen.getByRole("alert")).toHaveTextContent("Last synced");
+	fireEvent.click(button("Refresh details"));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", { agents: [] });
+	expect(screen.getByText(/no longer available/)).toBeVisible();
+	back();
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", {}, 500);
+	expect(screen.getByRole("heading", { name: "Site plan" })).toBeVisible();
+	expect(screen.getByText("Task agents unavailable.")).toBeVisible();
+});

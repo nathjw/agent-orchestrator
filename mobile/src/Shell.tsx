@@ -17,6 +17,7 @@ export type Detail =
 export type Route = { page: Destination; detail?: Detail; compare?: boolean };
 export interface Navigation {
 	route: Route;
+	select: (detail: Detail, row: HTMLElement) => void;
 	open: (detail: Detail) => void;
 	replace: (detail: Detail) => void;
 	compare: () => void;
@@ -108,6 +109,13 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	useBack(back);
 	const navigation: Navigation = {
 		route, back,
+		// A master-list selection starts a new detail stack, even when the
+		// other pane is several levels deep in a previous task.
+		select: (next, row) => {
+			trigger.current = row;
+			setEditing(false);
+			save([{ page: route.page }, { page: route.page, detail: next }]);
+		},
 		open: next => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
 			save([...history, { page: route.page, detail: next }]);
@@ -153,7 +161,8 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 				onClick={() => { trigger.current = null; save([{ page }]); }}><Icon />{page}</button>;
 		})}>
 		<div className="workspace">
-			{banner}
+			{/* Keep the split grid aligned with the physical hinge. */}
+			{!dual && banner}
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
 				style={dual ? size.grid : undefined}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
@@ -166,6 +175,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 					{compare && detail && screen.beside?.(detail, navigation)}
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
+					{dual && banner}
 					{detail && <>
 						<div className="bar">
 							<button className="ghost" onClick={back}><ChevronIcon direction="right" />Back</button>
