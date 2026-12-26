@@ -1,4 +1,4 @@
-import { parseResult, type Result } from "./hosts";
+import { parseResult, workspaceLimit, type Result } from "./hosts";
 
 export interface NativePort {
 	postMessage(data: string): void;
@@ -20,7 +20,7 @@ export type Command =
 let sequence = 0;
 
 export function checkpoint(port: NativePort, handle: string, workspace: string) {
-	if (workspace.length > 131072) throw new Error("Workspace full");
+	if (workspace.length > workspaceLimit) throw new Error("Workspace full");
 	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "checkpoint", handle, workspace }));
 }
 
@@ -38,7 +38,7 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 		if (!port || port.onmessage || signal.aborted) return reject(new Error("Bridge unavailable"));
 		const id = String(++sequence);
 		const payload = typeof command === "string" ? { op: command } : command;
-		if (typeof command !== "string" && command.op === "commitCheckpoint" && command.workspace.length > 131072)
+		if (typeof command !== "string" && command.op === "commitCheckpoint" && command.workspace.length > workspaceLimit)
 			return reject(new Error("Workspace full"));
 		function finish(result?: Result) {
 			clearTimeout(timeout);

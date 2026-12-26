@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { parseUnifiedDiff } from "../../packages/shared/files/diff-parser";
-import { checkRows, diffPage, manifest, providerPage, prStatus, quoteDiff, readFile, rounds, same,
+import { checkRows, diffPage, manifest, providerPage, prStatus, quoteDiff, readFile, rounds, same, unthreadedFindings,
 	type FileDetail, type PR, type Review } from "./changeModel";
 import type { PairedClient } from "./client";
 
@@ -22,6 +22,19 @@ it("requires distinct host readiness and provider merge facts, including after a
 		failingChecks: [{ name: "Build", status: "cancelled", conclusion: "cancelled" }] } };
 	expect(checkRows(mixed).map(c => c.status)).toEqual(["passed", "queued", "cancelled"]);
 	expect(prStatus(mixed, true)).toBe("Open");
+});
+
+it("keeps unmatched findings and only consumes each thread comment once without URLs", () => {
+	const comment = { id: "old", author: "Ari", body: "Check this", isBot: false };
+	const thread = { id: "one", path: "a.ts", line: 3, comments: [comment], resolved: true };
+	const link = { file: "a.ts", line: 3, body: comment.body, autoInjectReview: false };
+	const group = { reviewerId: "Ari", count: 1, links: [link] };
+	const review = { ...pr.review, unresolvedBy: [group] };
+	expect(unthreadedFindings({ ...pr, threads: [thread], review })).toEqual([group]);
+	const threads = [{ ...thread, resolved: false }];
+	expect(unthreadedFindings({ ...pr, threads, review })).toEqual([]);
+	expect(unthreadedFindings({ ...pr, threads, review: { ...review,
+		unresolvedBy: [{ ...group, count: 2, links: [link, link] }] } })).toEqual([group]);
 });
 
 it("correlates supporting reports across a multi-PR batch without moving them to another head", () => {

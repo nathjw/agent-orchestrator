@@ -18,16 +18,24 @@ export function changesHost() {
 	];
 	const checks = ["passed", "failed", "in_progress", "queued", "skipped", "cancelled"].map((status, i) =>
 		({ name: ["Unit tests", "Layout", "Integration", "Accessibility", "Documentation", "Preview"][i], status }));
+	const question = "How does the filter handle an empty list?";
+	const commentUrl = url + "34#discussion_r1";
 	const prs = [34, 35].map((number, i) => ({
 		url: url + number, number, title: i ? "Route labels" : "Trail search filters", provider: "github", repo: "example/atlas",
 		headSha: head, state: "open", sourceBranch: i ? "route-labels" : "trail-filters", targetBranch: i ? "trail-filters" : "main",
 		ci: { state: "failing", checks }, ciObservedAt: at, reviewObservedAt: at, mergeability: { state: "blocked", reasons: [] },
-		review: { decision: "approved", unresolvedThreadCount: 1, unresolvedBy: [] },
+		review: { decision: "approved", unresolvedThreadCount: 1, unresolvedBy: [{ reviewerId: "Ari", count: 2, links: [
+			{ url: commentUrl, file: "src/trails/filter.ts", line: 27, body: question },
+			{ file: "legacy.ts", line: 4, body: "Keep older trails searchable." },
+		] }] },
 		threads: [{ id: "unresolved", path: "src/trails/filter.ts", line: 27, resolved: false,
-			comments: [{ author: "Ari", id: "one", body: "How does the filter handle an empty list?" }] }],
+			comments: [{ author: "Ari", id: "one", url: commentUrl, body: question }] },
+			{ id: "resolved", path: "old.ts", line: 2, resolved: true,
+				comments: [{ author: "Ari", id: "two", body: "Remove unused label." }] }],
 	}));
 	const run = { sessionId, prUrl: url + 34, createdAt: at, targetSha: head, harness: "codex", verdict: "approved", status: "complete" };
 	const runs = [
+		{ sessionId, prUrl: url + 34, targetSha: head, id: "cancelled", status: "cancelled", harness: "codex", createdAt: "2026-11-03T08:00:00Z" },
 		{ ...run, id: "first", targetSha: old, verdict: "changes_requested", status: "delivered", githubReviewId: "1",
 			deliveredAt: at, body: "Include trails exactly at the distance limit." },
 		{ ...run, id: "second", batchId: "batch", githubReviewId: "2", createdAt: "2026-11-02T08:00:00Z", body: "Boundary case covered." },
@@ -41,7 +49,7 @@ export function changesHost() {
 		window.observed.push(op);
 		sessionStorage.setItem("observed", JSON.stringify(window.observed));
 		const task = tasks.find(t => t.id === sessionId);
-		Object.assign(task, { status: "idle", activity: { state: "idle" }, branch: "trail-filters",
+		Object.assign(task, { autoReviewEnabled: true, status: "idle", activity: { state: "idle" }, branch: "trail-filters",
 			displayName: "Trail search filters", prs: prs.map(p => ({ number: p.number, url: p.url, state: "open", ci: "failing", review: "approved" })) });
 		const manifest = { sessionId, files, summary: { files: files.length, additions: 1500004, deletions: 3 }, truncated: true };
 		let body;
@@ -66,10 +74,10 @@ export function changesHost() {
 				(args.expectedTipSha === next ? "\n+new revision" : "");
 			body = { ...file, sessionId, diff: !args.prNumber && window.edited ? diff.replace("maxDistance", "limitInMile") : diff, diffTruncated: large, size: 234, historical: !!args.prNumber,
 				compareBaseSha: args.expectedBaseSha, fileFingerprint: args.expectedTipSha || (window.edited ? "edit" : "work") };
-		} else if (op === "listReviews") body = { runs, reviews: [] };
+		} else if (op === "listReviews") body = { runs, reviews: [{ prUrl: url + 34, targetSha: head, status: "needs_review" }] };
 		else if (op === "getSessionConversation") body = { sessionId, controller: "ready", mode: "chat", conversationId: "field",
 			activities: [], turns: [], messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
-				text: "Both filters are in place. I opened the pull request and sent it for review." }] };
+				text: "Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
 		else if (op === "openPullRequest") { window.pageArgs = args; body = {}; }
 		else return false;
 		reply({ status: 200, body });
@@ -100,6 +108,13 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await editor.waitFor();
 	assert.equal(await editor.inputValue(), "Please check the limit.");
 	await capture("changes-expanded");
+	await button("Field report").click();
+	await page.getByText(/Revision 3/).waitFor();
+	await page.getByRole("dialog", { name: "File preview" }).waitFor();
+	await back();
+	await page.getByText(/Revision 3/).waitFor({ state: "hidden" });
+	assert.ok(await editor.isVisible() && await diff.isVisible());
+	assert.equal(await editor.inputValue(), "Please check the limit.");
 	await editor.focus();
 	await editor.press("Shift+ArrowLeft");
 	await cover();
@@ -118,6 +133,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.getByText("Delivered to lead").waitFor();
 	await page.getByText(/Unresolved · src/).waitFor();
 	await capture("changes-reviews");
+	await page.getByText("Primary · codex · cancelled").waitFor();
+	await page.getByText("AO review · needs review").waitFor();
+	await page.getByText(/legacy.ts 4 · Keep older trails searchable/).waitFor();
+	assert.equal(await page.getByText(/How does the filter handle an empty list/).count(), 1);
 	await button("Files").click();
 	await source.click();
 	await capture("changes-stack");
@@ -162,10 +181,20 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await choose.click();
 	await page.getByRole("searchbox", { name: "Find changed file" }).fill("filter");
 	await button(/src\/trails\/filter.ts/).click();
+	const stackReads = () => page.evaluate(() => window.observed.filter(op => op === "getPRStack").length);
+	const previous = await stackReads();
+	const reads = await page.evaluate(() => window.observed.filter(op => op === "getSessionWorkspaceCommitSelection").length);
+	await page.evaluate(() => window.change());
+	await page.waitForFunction(n => window.observed.filter(op => op === "getSessionWorkspaceCommitSelection").length > n, reads);
+	assert.equal(await stackReads(), previous);
+	await page.locator(".changes").getByRole("button", { name: "Refresh", exact: true }).click();
+	await page.waitForFunction(n => window.observed.filter(op => op === "getPRStack").length > n, previous);
+	assert.equal(await stackReads(), previous + 1);
 	await page.evaluate(() => window.advance());
 	await page.getByText(/New PR revision available/).waitFor();
 	assert.equal(await diff.getByText("new revision").count(), 0);
 	await capture("changes-new-head");
+	assert.equal(await stackReads(), previous + 1);
 	await diff.getByText(/trail.km/).evaluate(el => {
 		const node = el.firstChild;
 		window.getSelection().setBaseAndExtent(node, node.textContent.indexOf("trail"), node, node.length);
@@ -199,11 +228,22 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.getByText(/maxDistance/).waitFor();
 	await button("Refresh file").click();
 	await diff.getByText(/limitInMile/).waitFor();
+	// Simulate a cache eviction. Recreation returns the original workspace
+	// contents from the fixture, so the selected file must report a change.
+	await page.evaluate(() => {
+		const view = JSON.parse(sessionStorage.getItem("view"));
+		view.entries = view.entries.filter(([key]) => !key.includes('"fingerprint"'));
+		sessionStorage.setItem("view", JSON.stringify(view));
+	});
+	await page.reload();
+	await page.getByText(/Earlier content unavailable/).waitFor();
+	await button("Refresh file").click();
+	await diff.getByText(/maxDistance/).waitFor();
 	await page.evaluate(() => { window.offlineProvider = true; });
 	await button("Refresh").last().click();
 	await page.getByText(/Couldn’t load pull requests/).waitFor();
-	await diff.getByText(/limitInMile/).waitFor();
-	const allowed = ["listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation",
+	await diff.getByText(/maxDistance/).waitFor();
+	const allowed = ["listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];
 	assert.deepEqual(await page.evaluate(ops => window.observed.filter(op => !ops.includes(op)), allowed), []);

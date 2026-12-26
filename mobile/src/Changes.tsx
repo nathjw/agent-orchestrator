@@ -58,7 +58,12 @@ function FileList({ list, scope, current, choose }: {
 function FileView({ lead, source, client, nav, scope, revision, path, epoch, notice, refresh, full, close }: Context & {
 	revision: Revision; path: string; full: boolean; close: () => void; notice: string; refresh: () => void;
 }) {
-	const [fingerprint, pin] = useView(scope, "fingerprint", "");
+	const [recent, pin] = useView(scope, "fingerprint", "");
+	// A long patch can outlive its cached positions. Keep the selected
+	// mutable file pinned even when its earliest pages have been evicted.
+	const [active, protect] = useView<{ version: string; fingerprint: string } | undefined>(
+		{ ...scope, version: undefined }, "workspace-file", undefined);
+	const fingerprint = active && active.version === scope.version ? active.fingerprint : recent;
 	const [held, hold] = useState<FileDetail>();
 	const query = useLive(client, scope.project, JSON.stringify([scope, path]),
 		(api, signal) => readFile(api, signal, lead.id, source, revision, path), { epoch, watch: !source.url });
@@ -70,12 +75,14 @@ function FileView({ lead, source, client, nav, scope, revision, path, epoch, not
 		if (!file || workspaceMoved) return;
 		hold(file);
 		pin(file.fileFingerprint);
+		if (!source.url && scope.version && (active?.version !== scope.version || active.fingerprint !== file.fileFingerprint))
+			protect({ version: scope.version, fingerprint: file.fileFingerprint });
 	}, [file, workspaceMoved]);
 	const content = <div className="diff-reader">
 		<QueryState query={query} name="this patch" />
 		{query.error && <button className="secondary" disabled={!client} onClick={query.refresh}>Retry patch</button>}
 		{changed && !workspaceMoved && <p role="status">File changed. {held ? "Showing the saved comparison." : "Earlier content unavailable."}
-			<button className="ghost" onClick={() => { pin(undefined); refresh(); }}>Refresh file</button></p>}
+			<button className="ghost" onClick={() => { pin(undefined); protect(undefined); refresh(); }}>Refresh file</button></p>}
 		{workspaceMoved && !held && <p role="status">Load the latest workspace to inspect this file.</p>}
 		{file && <Diff {...{ file, lead, source, revision, nav, full, client, notice }}
 			scope={{ ...scope, version: JSON.stringify([scope.version, file.fileFingerprint]) }} />}
@@ -96,7 +103,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 	const query = useLive(client, scope.project, JSON.stringify([scope, source, head]),
 		(api, signal) => manifest(api, signal, sessionId, source, head), { epoch });
 	const stack = useLive(source.url && pr?.provider === "github" ? client : undefined, scope.project, source.url,
-		async (api, signal) => (await api.read("getPRStack", { id: String(source.number), prUrl: source.url }, signal)).body, { epoch });
+		async (api, signal) => (await api.read("getPRStack", { id: String(source.number), prUrl: source.url }, signal)).body, { epoch, watch: false });
 	const latest = query.value;
 	const mismatch = !!pr?.headSha && !!latest && pr.headSha !== latest.head;
 	const headOnly = !!source.url && !!pin && !pin.base;
@@ -267,7 +274,9 @@ export function Changes(props: Props) {
 		{pane && createPortal(<div className="chat"
 			onFocusCapture={e => { editing.current = e.target.matches("textarea"); }}
 			onBlurCapture={e => { if (e.relatedTarget) editing.current = false; }}>
-			<Chat row={lead} lead={lead} handle={handle} nav={nav} client={client} stale={stale} />
+			<Companion.Provider value={undefined}>
+				<Chat row={lead} lead={lead} handle={handle} nav={nav} client={client} stale={stale} />
+			</Companion.Provider>
 		</div>, pane)}
 	</div>;
 }

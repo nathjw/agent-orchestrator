@@ -71,6 +71,33 @@ export function prStatus(pr: PR, ready: boolean) {
 	return "Open";
 }
 
+// Reviewer summaries also include legacy comments without thread IDs.
+// Match individual comments, never an entire reviewer or review ID.
+export function unthreadedFindings(pr: PR) {
+	const represented = new Map<string, number>();
+	function key(url: string | undefined, author: string, file?: string, line?: number, body?: string) {
+		return url || JSON.stringify([author.trim() || "unknown", file, line, body]);
+	}
+	for (const thread of pr.threads ?? []) {
+		for (const comment of thread.comments ?? []) {
+			if (comment.isBot || thread.resolved && !comment.url) continue;
+			const id = key(comment.url, comment.author, thread.path, thread.line, comment.body);
+			represented.set(id, (represented.get(id) ?? 0) + 1);
+		}
+	}
+	return (pr.review.unresolvedBy ?? []).flatMap(group => {
+		const links = (group.links ?? []).filter(link => {
+			const id = key(link.url, group.reviewerId, link.file, link.line, link.body);
+			const count = represented.get(id);
+			if (!count) return true;
+			represented.set(id, count - 1);
+			return false;
+		});
+		const count = links.length + Math.max(0, group.count - (group.links?.length ?? 0));
+		return count ? [{ ...group, count, links }] : [];
+	});
+}
+
 // A supporting run points to the first primary of the batch, possibly a sibling PR.
 export function rounds(runs: Review[], url: string) {
 	const roots = runs.filter(r => !r.parentRunId);

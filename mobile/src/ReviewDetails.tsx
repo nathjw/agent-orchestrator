@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { CheckStateIcon } from "../../packages/product-ui/src/icons";
 import { projectRun } from "../../frontend/src/renderer/lib/workflow-run";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
-import { checkRows, rounds, short, type PR, type Review } from "./changeModel";
+import { checkRows, rounds, short, unthreadedFindings, type PR, type Review } from "./changeModel";
 import type { PairedClient, Session } from "./client";
 import { instance, useLive } from "./discovery";
 import { inspect } from "./run";
@@ -64,8 +64,7 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 				<small>Workflow feedback delivered for {short(head)}. Delivery can combine multiple reviews.</small>}
 		</div>}
 		<QueryState query={query} name="review rounds" />
-		{state && <strong>AO review · {state.status === "needs_review" && lead.autoReviewEnabled ?
-			"Waiting for automatic review" : words(state.status)}</strong>}
+		{state && <strong>AO review · {words(state.status)}</strong>}
 		{!review && <p>Provider findings unavailable for this revision.</p>}
 		{query.value && !reports.length && <p>No recorded review rounds for this PR.</p>}
 		{reports.map(({ primary, supporting }, i) => {
@@ -97,8 +96,8 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 				<strong>{t.resolved ? "Resolved" : "Unresolved"} · {t.path} {t.line}</strong>
 				{t.comments?.map(c => <div className="vote" key={c.id}><small>{c.author}</small><p>{c.body}</p></div>)}
 			</section>)}
-			{!threads.length && review.unresolvedBy?.map(r => <div className="vote" key={r.reviewerId}>
-				<strong>{r.reviewerId} · {r.count} unresolved comments</strong>
+			{unthreadedFindings(pr).map(r => <div className="vote" key={r.reviewerId}>
+				<strong>{r.reviewerId} · {r.count} unresolved {r.count === 1 ? "comment" : "comments"}</strong>
 				{r.links?.map((l, i) => <p key={i}>{l.file} {l.line} · {l.body || "Comment unavailable"}</p>)}
 			</div>)}
 			{review.reviews?.map((r, i) => <div key={i} className="vote">
