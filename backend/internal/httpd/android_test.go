@@ -144,7 +144,7 @@ func (*androidSessions) TaskAgentTerminalHistory(context.Context, domain.Session
 
 // Run from AndroidTransportTest with private pipes and a temporary directory.
 // Only project, group, session, chat, artifact and CDC sources are substituted. No public bind,
-// primary listener, real profiles, queue service or executor.
+// primary listener, real profiles or executor. The queue uses temporary SQLite.
 func TestAndroidSecondaryFixture(t *testing.T) {
 	dir := os.Getenv("AO_ANDROID_TEST_DIR")
 	if dir == "" {
@@ -159,9 +159,10 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	bridge := &controllers.BridgeService{HostID: "test-android", Devices: devices, Codes: codes}
 	projects := &androidProjects{}
 	live := &fakeEventSubscriber{}
+	queue, _ := androidQueue(t)
 	tasks := &androidSessions{files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	lan := NewMobileLAN(router, bridge.HostID, 0, discardLogger())

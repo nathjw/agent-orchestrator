@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+
+// Isolated data port for the production bundle. No credentials or daemon.
+export function queueHost() {
+	const projectId = "lab-0";
+	const lanes = ["Build", "Research", "Design"].map((name, position) => ({
+		id: "lane-" + position, name, projectId, position, paused: position === 1, maxConcurrency: position ? 2 : 1,
+	}));
+	const queue = { projectId, running: true, revision: 1 };
+	const make = (id, title, extra = {}) => ({
+		id, title, projectId, revision: 3, laneId: "lane-0", position: 1, createdAt: "2026-01-01T00:00:00Z",
+		taskType: "implementation", category: "feature", state: "pending", phase: "pending", promptPreview: title, ...extra,
+	});
+	const active = make("crossings", "Survey creek crossings", { leadSessionId: "river-200", category: "chore",
+		parallelisable: true, state: "in_progress", phase: "running", taskType: "planning" });
+	const waiting = make("licences", "Verify trail permissions", { laneId: "lane-1", dependencies: [active] });
+	const cancelled = make("export", "Publish route files", { state: "completed", phase: "completed", outcome: "cancelled", laneId: "archive" });
+	const items = [active, make("tiles", "Cache offline map tiles"), waiting, make("contrast", "Improve contour contrast", { draft: true }),
+		make("labels", "Localise map labels", { laneId: "lane-1", dependencies: [cancelled] }), cancelled,
+		...Array.from({ length: 960 }, (_, i) => make("old-" + i, "Review survey " + i, {
+			state: "completed", phase: "completed", outcome: "completed", laneId: "archive", promptPreview: "Trail notes ".repeat(32),
+			...(i === 959 ? { autoMerge: true, canCancelFollowup: true, leadSessionId: "river-199" } : {}),
+		}))];
+	window.fillHistory = () => {
+		queue.error = "Queue needs attention";
+		queue.revision++;
+		items.splice(6, 0, ...Array.from({ length: 35 }, (_, i) => ({
+			...items[6], id: "recent-" + i, title: "New survey " + i,
+		})));
+	};
+	window.queueReply = (op, args, reply) => {
+		let body = { ok: true };
+		const lane = lanes.find(l => l.id === args.laneId);
+		if (op === "getProjectWorkQueue") body = { queue, items: items.slice(0, 1000), lanes, hasMore: items.length > 1000 };
+		else if (op === "getWorkQueueItem") {
+			const row = items.find(i => i.id === args.itemId);
+			body = { item: { ...row, settings: { taskType: row.taskType, workflowRef: "field.research@2", autoReview: false, mode: "chat",
+				lead: { agent: "codex", agentConfig: { effort: "high" } }, maxCostUsd: 25 },
+				prompt: "Check each crossing against the field notes. Flag seasonal closures and return a short report with the safest route.",
+				attachments: [{ name: "Crossings.csv", bytes: 4532, mimeType: "text/csv", path: "crossings" }],
+				dependents: row === active ? [waiting] : [] } };
+		} else if (op === "createWorkQueueLane") {
+			const created = { id: "added", position: 4, paused: false, projectId, ...args.body };
+			lanes.push(created);
+			body = { lane: created };
+		} else if (["renameWorkQueueLane", "setWorkQueueLaneConcurrency", "setWorkQueueLanePaused"].includes(op)) {
+			Object.assign(lane, args.body);
+		} else if (op === "deleteWorkQueueLane") lanes.splice(lanes.indexOf(lane), 1);
+		else if (op === "setProjectWorkQueueRunning") {
+			queue.revision++;
+			queue.running = args.body.running;
+			active.phase = queue.running ? "running" : "stopping";
+			body = { queue };
+		} else return false;
+		window.finishStop = () => { active.phase = "paused"; };
+		reply({ status: 200, body });
+		return true;
+	};
+}
+
+export async function checkQueue({ page, button, before, back, capture, cover, unfold }) {
+	await button(/River Atlas/).click();
+	await button("Queue").click();
+	const row = page.locator('[data-anchor="crossings"]');
+	await row.waitFor();
+	if (before) {
+		await capture("before-queue-cover");
+		await row.click();
+		await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
+		await unfold();
+		await capture("before-queue-expanded");
+		return;
+	}
+	await capture("queue-cover");
+	await row.focus();
+	await page.keyboard.press("Enter");
+	await button(/Open lead task/).waitFor();
+	await capture("queue-detail");
+	await unfold();
+	await capture("queue-expanded");
+	await button(/Open lead task/).click();
+	await page.getByLabel("Message", { exact: true }).waitFor();
+	await button("Results").click();
+	await button(/View queue item/).click();
+	await button(/Open lead task/).waitFor();
+	await back();
+	await button(/View queue item/).waitFor();
+	await back();
+	await button(/Open lead task/).waitFor();
+	await button(/Verify trail permissions/).last().click();
+	await page.getByText("Prerequisites", { exact: true }).waitFor();
+	await back();
+	await button(/Open lead task/).waitFor();
+	await back();
+	await page.getByRole("heading", { name: "Lane overview" }).waitFor();
+	await capture("queue-overview");
+	await cover();
+	await button("Manage lanes").click();
+	await page.getByRole("dialog").getByRole("button", { name: "New lane" }).click();
+	const label = page.getByLabel("Lane name", { exact: true });
+	await label.fill("Checks");
+	await label.press("Home");
+	await label.press("ArrowRight");
+	for (let i = 0; i < 3; i++) await label.press("Shift+ArrowRight");
+	await page.waitForFunction(() => sessionStorage.view?.includes("[1,4]"));
+	await unfold();
+	await page.reload();
+	await label.waitFor();
+	assert.equal(await label.inputValue(), "Checks");
+	assert.deepEqual(await label.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]), [true, 1, 4]);
+	const limit = page.getByLabel("Max concurrency", { exact: true });
+	await limit.fill("101");
+	assert(await button("Create lane").isDisabled());
+	await limit.fill("3");
+	await button("Create lane").click();
+	await page.getByRole("dialog").getByText("Checks", { exact: true }).click();
+	await label.fill("Verification");
+	await limit.fill("4");
+	await button("Save changes").click();
+	await page.getByRole("dialog").getByText("Verification", { exact: true }).waitFor();
+	await back();
+	await cover();
+	const options = button("Verification lane options");
+	await options.click();
+	await button("Pause lane").click();
+	await options.click();
+	await button("Resume lane").click();
+	await options.click();
+	await button("Delete lane").click();
+	await back();
+	await button("Delete lane").click();
+	await page.getByRole("dialog", { name: "Delete Verification?" }).getByRole("button", { name: "Delete lane" }).click();
+	await options.waitFor({ state: "detached" });
+	await button("Build lane options").click();
+	assert(await button("Delete lane").isDisabled());
+	await capture("queue-lane");
+	await page.keyboard.press("Escape");
+	await button("History").click();
+	await button(/Publish route files/).waitFor();
+	await capture("queue-history");
+	const anchor = page.locator('[data-anchor="old-14"]');
+	await anchor.evaluate(el => el.scrollIntoView({ block: "center" }));
+	await page.waitForFunction(() => sessionStorage.view?.includes("old-"));
+	const top = (await anchor.boundingBox()).y;
+	await button("Refresh queue").click();
+	await unfold();
+	await cover();
+	await page.waitForFunction(y => Math.abs(document.querySelector('[data-anchor="old-14"]').getBoundingClientRect().y - y) < 3, top);
+	await page.getByLabel("Search history").scrollIntoViewIfNeeded();
+	assert(await page.locator(".queue-row").count() <= 30);
+	await page.getByLabel("Search history").fill("959");
+	await button(/Review survey 959/).click();
+	await page.getByText("Completed · Revision 3").waitFor();
+	assert.equal(await button("Save draft").count(), 0);
+	await back();
+	await button("Lanes").click();
+	await button(/Needs you/).click();
+	await button(/Prerequisite cancelled/).click();
+	await page.getByText("Prerequisites", { exact: true }).waitFor();
+	await back();
+	await button("Lanes").click();
+	await button("Stop queue").click();
+	await page.getByRole("dialog").getByText(/Review survey 959 · river-199/).waitFor();
+	await capture("queue-stop");
+	await page.getByRole("dialog").getByRole("button", { name: "Stop queue" }).click();
+	await page.getByText("Stopping", { exact: true }).first().waitFor();
+	assert(await button("Start queue").isDisabled());
+	await page.evaluate(() => window.finishStop());
+	await button("Refresh queue").click();
+	await page.getByText("Stop unconfirmed", { exact: true }).waitFor();
+	await button("Start queue").click();
+	await page.getByRole("dialog").getByRole("button", { name: "Start queue" }).click();
+	await button("Stop queue").waitFor();
+	await page.evaluate(() => window.fillHistory());
+	await button("Refresh queue").click();
+	await button("Retry queue").click();
+	const retry = page.getByRole("dialog");
+	await retry.getByText(/Unlisted follow-up teams may be affected/).waitFor();
+	assert.match(await retry.innerText(), /can start eligible work/);
+	await capture("queue-retry");
+	await back();
+	await page.evaluate(() => { window.aoWindow = { scale: 1.5, ime: false }; window.dispatchEvent(new Event("ao-window")); });
+	await page.waitForFunction(() => document.documentElement.style.fontSize === "150%");
+	assert.equal(await page.locator(".master").evaluate(el => el.scrollWidth > el.clientWidth), false);
+	assert(await button("Research lane options").evaluate(el => el.offsetHeight >= 48));
+	console.log("Queue navigation, history, CRUD, draft recreation, keyboard, Back and shutdown passed");
+}

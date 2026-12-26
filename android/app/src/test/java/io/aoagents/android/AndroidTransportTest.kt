@@ -67,6 +67,36 @@ class AndroidTransportTest {
                 send("1", "events")
                 assertEquals("0", (next("1")["event"] as Map<*, *>)["seq"])
                 projects("2", "Lab 0")
+                var queueID = 100
+                fun queue(op: String, args: Map<String, Any>, status: Int = 200): Map<*, *> {
+                    val id = (++queueID).toString()
+                    send(id, op, args + ("projectId" to "lab"))
+                    val result = next(id)
+                    assertEquals(status.toDouble(), result["status"])
+                    return result["body"] as Map<*, *>
+                }
+                fun view() = queue("getProjectWorkQueue", emptyMap())
+                val original = ((view()["lanes"] as List<*>).single() as Map<*, *>)["id"] as String
+                queue("deleteWorkQueueLane", mapOf("laneId" to original), 409)
+                val created = queue("createWorkQueueLane",
+                    mapOf("body" to mapOf("name" to "Survey", "maxConcurrency" to 2)), 201)
+                val lane = mapOf("laneId" to ((created["lane"] as Map<*, *>)["id"] as String))
+                queue("renameWorkQueueLane", lane + ("body" to mapOf("name" to "Field")))
+                queue("setWorkQueueLaneConcurrency", lane + ("body" to mapOf("maxConcurrency" to 4)))
+                queue("setWorkQueueLanePaused", lane + ("body" to mapOf("paused" to true)))
+                for (running in listOf(true, false)) {
+                    val revision = (view()["queue"] as Map<*, *>)["revision"]!!
+                    queue("setProjectWorkQueueRunning", mapOf("body" to mapOf("revision" to revision, "running" to running)), 202)
+                    val snapshot = view()
+                    assertEquals(running, (snapshot["queue"] as Map<*, *>)["running"])
+                    val savedLane = (snapshot["lanes"] as List<*>).last() as Map<*, *>
+                    assertEquals(true, savedLane["paused"])
+                    assertEquals(4.0, savedLane["maxConcurrency"])
+                    assertEquals("Field", savedLane["name"])
+                }
+                queue("setWorkQueueLanePaused", lane + ("body" to mapOf("paused" to false)))
+                queue("deleteWorkQueueLane", lane)
+                assertEquals(1, (view()["lanes"] as List<*>).size)
                 send("7", "listTaskGroups", mapOf("projectId" to "lab"))
                 val groups = (next("7")["body"] as Map<*, *>)["groups"] as List<*>
                 assertEquals("Parks", (groups.single() as Map<*, *>)["name"])

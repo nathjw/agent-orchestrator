@@ -53,7 +53,8 @@ export interface Query<T> {
 // Keep the last snapshot visible during recovery. Only a mounted reader on
 // the current connection can publish, even when the response raced cancel.
 export function useLive<T>(client: PairedClient | undefined, project: string, key: string,
-	read: (client: PairedClient, signal: AbortSignal, previous?: T) => Promise<T>) {
+	read: (client: PairedClient, signal: AbortSignal, previous?: T) => Promise<T>,
+	{ projectEventsOnly = false, epoch = 0 }: { projectEventsOnly?: boolean; epoch?: number } = {}) {
 	const [snapshot, set] = useState<Query<T> & { key: string }>({ key });
 	const [attempt, retry] = useState(0);
 	const latest = useRef(read);
@@ -92,11 +93,11 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			else timer ??= setTimeout(() => { timer = undefined; void update(); }, 600);
 		}
 		const unsubscribe = client.subscribe(change => {
-			if (!change?.projectId || change.projectId === project) schedule();
+			if (!change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
 		});
 		void update();
 		return () => { controller.abort(); clearTimeout(timer); unsubscribe(); };
-	}, [client, project, key, attempt]);
+	}, [client, project, key, attempt, projectEventsOnly, epoch]);
 	return { ...(snapshot.key === key ? snapshot : {}), refresh: () => retry(n => n + 1) };
 }
 

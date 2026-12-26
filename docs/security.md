@@ -138,7 +138,7 @@ network transitions retire the binding. ACCESS_NETWORK_STATE observes
 default network changes. The WebView still cannot open connections.
 
 Messages are limited to 262144 UTF-16 units, decompressed JSON responses
-to 512 KiB and change frames to 64 KiB. The document picker is a separate trusted-frame listener so a system selection
+to 512 KiB and change frames to 64 KiB. Only a successful project queue list can use up to 3 MiB (1,000 summaries, no paging). The document picker is a separate trusted-frame listener so a system selection
 can complete across foreground recovery. It accepts the selected pairing
 and a project, owner, instance, draft and revision scope. Only explicit
 OPEN_DOCUMENT content URIs are read. No persistable grant or storage permission

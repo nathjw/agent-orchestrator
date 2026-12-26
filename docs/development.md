@@ -113,8 +113,10 @@ node mobile/discovery.mjs --files
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
+node mobile/discovery.mjs --queue
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle)$')
+(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(AndroidQueuePausedLaneRestart|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -206,6 +208,25 @@ up to five pages at a time. Use **Load more** to continue. General Chat uses
 the unscoped worker query and retains only projectless Chat sessions. The
 production browser check uses an isolated native port fixture with 60 projects,
 163 tasks, live reordering, an archived PR and a cold reload.
+
+#### Android Queue
+
+Open **Queue** inside a project. The list follows project changes and keeps
+items with occupied slots first. **History** includes completed and cancelled
+items outside the editable lanes. Search covers the host snapshot of up to
+1,000 items, including title, ID and the brief preview. **Needs you** in Tasks
+also lists failed items and cancelled prerequisites for the selected project.
+
+Use **Manage lanes** or a lane’s options to change its name, concurrency or
+pause state. Rename and concurrency are separate host writes with no lane
+revision. The phone checks the current lane before each write, reports partial
+results and refreshes after an uncertain response. A change between that
+check and the host write can still race. Only the host admits or stops work.
+
+Run `node mobile/discovery.mjs --queue` after the production build for both
+layouts, selection recovery, keyboard and Back navigation, and the lane and
+queue actions. The Go route test uses two disposable device credentials and
+an isolated SQLite store. The JVM fixture also exercises the Kotlin bridge.
 
 #### Android New task
 

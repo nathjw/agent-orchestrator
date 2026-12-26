@@ -21,7 +21,7 @@ function references(refs: Reference[], handle: string, open: (target: Artifact) 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client }: Props) {
+export function Results({ row, host, client, nav }: Props & { nav?: Navigation }) {
 	const project = row.projectId ?? "";
 	const scope = { project, instance: instance(row), form: "results" };
 	const { open, viewer } = useEvidence(scope, client);
@@ -37,6 +37,11 @@ export function Results({ row, host, client }: Props) {
 			<small>{result.current ? "Current" : "Previous"} delivery</small>
 			<p>{result.summary}</p>
 			{references(result.references, host.handle, open)}
+			{nav && result.references.flatMap(r => [r, ...r.supporting ?? []]).filter(r =>
+				r.kind === "proposal" && r.projectId === project).map(ref =>
+				<button key={ref.reference} className="secondary"
+					onClick={() => nav.open({ kind: "item", item: ref.reference, revision: "" })}>
+					Review proposal in Queue · {ref.caption || ref.reference}</button>)}
 		</section>)}
 		{!row.artifactFiles?.length && !results.loading && !results.value?.length && <p>No files listed.</p>}
 		{row.artifactFiles?.map(file => <button key={file.path} data-anchor={file.path} className="secondary result-file"
@@ -95,40 +100,4 @@ export function WorkflowFiles({ row, host, client }: Props) {
 type QueueEdit = { item: string; instance: string; revision: string };
 export function useQueueEdits(project: string) {
 	return useView<QueueEdit[]>({ project, form: "queue-edit" }, "edits", []);
-}
-
-export function QueueFiles({ nav, project, client }: { nav: Navigation; project: string; client?: PairedClient }) {
-	const query = useLive(client, project, "drafts", async (api, signal) =>
-		(await api.read("getProjectWorkQueue", { projectId: project }, signal)).body);
-	const queue = query.value;
-	const [edits] = useQueueEdits(project);
-	const lanes = queue?.lanes.filter(lane => lane.projectId === project) ?? [];
-	const laneIds = new Set(lanes.map(lane => lane.id));
-	const items = queue?.items.filter(item => item.projectId === project && laneIds.has(item.laneId)) ?? [];
-	const listed = new Set(items.map(item => item.id));
-	const missing = queue && !query.error ? edits.filter(edit => !listed.has(edit.item)) : [];
-	return <ReadingPane scope={{ project, form: "queue-files" }} label="Queue briefs">
-		<section><h1>Queue</h1>
-			<QueryState query={query} name="queue briefs" />
-			{missing.length > 0 && <section>
-				<h2>Unsaved on this phone</h2>
-				{missing.map(edit => <button className="task-row" data-anchor={edit.item} key={edit.item} disabled={!client}
-					onClick={e => nav.select({ kind: "item", item: edit.item, revision: edit.revision }, e.currentTarget)}>
-					<span>Open phone copy · {edit.item}<small>Revision {edit.revision}</small></span>
-				</button>)}
-			</section>}
-			{lanes.map(lane => <section key={lane.id}>
-				<h2>{lane.name}</h2>
-				<button className="secondary" onClick={() => nav.open({ kind: "brief", lane: lane.id })}>New draft</button>
-				{items.filter(item => item.laneId === lane.id).map(item =>
-					<button className="task-row" data-anchor={item.id} key={item.id}
-						onClick={e => nav.select({ kind: "item", item: item.id, revision: String(item.revision) }, e.currentTarget)}>
-						<span>{item.title || item.id}<small>{item.draft ? "Draft" : item.phase} · Revision {item.revision}</small></span>
-					</button>)}
-			</section>)}
-			{queue && !queue.items.length && <p>No briefs in this queue.</p>}
-			{queue?.hasMore && <p>Partial list. See all work on Desktop.</p>}
-			<button className="secondary" disabled={!client} onClick={query.refresh}>Refresh queue</button>
-		</section>
-	</ReadingPane>;
 }

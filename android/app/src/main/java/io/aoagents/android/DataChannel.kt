@@ -58,7 +58,12 @@ internal class DataChannel(
         val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.
         fun deliver(message: Map<String, Any>, terminal: Boolean, revoked: Boolean = false) {
             val encoded = json.toJson(envelope + message)
-            val safe = if (encoded.contains(host.token)) json.toJson(envelope + ("failure" to "IDENTITY")) else encoded
+            val safe = when {
+                encoded.contains(host.token) -> json.toJson(envelope + ("failure" to "IDENTITY"))
+                encoded.length > (if (name == "getProjectWorkQueue") 3500000 else 1100000) ->
+                    json.toJson(envelope + ("failure" to "LIMIT"))
+                else -> encoded
+            }
             enqueue {
                 if (!terminal) slots.release()
                 if (jobs[id] !== work) return@enqueue

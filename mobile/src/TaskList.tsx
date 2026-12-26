@@ -3,6 +3,8 @@ import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { agent, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
+import { useQueue } from "./useQueue";
+import { QueueRow } from "./QueueRow";
 import { Sheet } from "./Surface";
 import type { Navigation } from "./Shell";
 
@@ -53,6 +55,11 @@ export function TaskList({ project, client, nav }: Props) {
 		const { body } = await api.read("listTaskGroups", { projectId: project }, signal);
 		return new Map(body.groups.filter(g => g.projectId === project).map(g => [g.id, g.name]));
 	});
+	const needsQueue = !!project && filters.status === "Needs you";
+	const queue = useQueue(needsQueue);
+	const alerts = needsQueue ? queue?.state?.alerts.filter(i =>
+		(!filters.type || i.taskType === filters.type) && (!filters.group || i.taskGroupId === filters.group) &&
+		[i.title, i.id, i.promptPreview, i.leadSessionId].some(s => s?.toLowerCase().includes(filters.search.trim().toLowerCase()))) : [];
 	const history = filters.status === "Archived";
 	const listScope = { project, form: history ? "archive" : "current" };
 	const [pages, setPages] = useView(listScope, "pages", 1);
@@ -143,6 +150,9 @@ export function TaskList({ project, client, nav }: Props) {
 		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label="Task list">
 			<QueryState query={query} name="tasks" />
 			{!client && !query.value && <p>Reconnect to load this list.</p>}
+			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
+			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
+			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
 			{query.value && !visible.length && !query.loading && !query.error &&
 				<p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
 					project ? "No tasks in this project." : "No general Chat sessions."}</p>}

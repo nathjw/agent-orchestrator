@@ -1,3 +1,4 @@
+import { workQueuePhase, orderedQueueItems } from "@aoagents/product-ui";
 import { WorkflowEnding } from "../../renderer/components/WorkflowEnding";
 import { useWorkflowRun } from "../../renderer/hooks/useTaskWorkflow";
 import { projectRun } from "../../renderer/lib/workflow-run";
@@ -41,19 +42,7 @@ const attachmentKey=(host:string,project:string,request:string)=>JSON.stringify(
 type Lane = components["schemas"]["WorkQueueLane"];
 type LaneEditorState = {id?: string; name: string; maxConcurrency: string; originalName?: string; originalMaxConcurrency?: number};
 export const workQueueKey = (host: string, project: string) => ["project-work-queue", host, project] as const;
-export function workQueuePhase(item: Summary, running: boolean) {
- if (item.cancelRequested && item.state !== "completed") return "Cancelling";
- if (item.outcome === "cancelled") return "Cancelled";
- if (item.error) return "Needs attention";
- if (item.state === "completed" && item.workflowRef) return "Queue received the result";
- if (item.state === "completed") return item.taskType === "planning" ? "Plan accepted" : item.taskType === "pr_review" ? "Review completed" : item.autoMerge ? "Merged" : "Ready to merge";
- if (item.state === "pending") return item.draft ? "Draft" : item.dependencies?.some(dependency=>dependency.state!=="completed"||dependency.outcome!=="completed") ? "Waiting for dependencies" : "Pending";
- if (!running && item.phase !== "paused") return "Stopping";
- return ({starting:"Starting",running:"Working",paused:"Paused",stopping:"Stopping",blocked:"Needs attention"} as Record<string,string>)[item.phase] ?? item.phase;
-}
-export function orderedQueueItems(items: Summary[], lane: string) {
- return items.filter(item => item.laneId === lane).sort((a,b) => Number(b.state === "in_progress") - Number(a.state === "in_progress") || a.position - b.position || a.id.localeCompare(b.id));
-}
+export { workQueuePhase, orderedQueueItems };
 function laneConcurrencyValid(value: string) {
  const parsed=Number(value);
  return Number.isInteger(parsed)&&parsed>=1&&parsed<=100;
