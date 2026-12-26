@@ -62,7 +62,7 @@ jobs:
       - run: scripts/workflow-acceptance.sh journeys
 
   android:
-    name: Android debug APK and offline launch
+    name: Android debug APK, offline launch and pairing
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -80,7 +80,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
       - name: Build mobile assets, lint, unit test and assemble debug APK
         run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
-      - name: Launch the APK offline
+      - name: Launch offline and test pairing against an isolated secondary fixture
         run: |
           sudo chown "$USER" /dev/kvm
           bash android/emulator-smoke.sh

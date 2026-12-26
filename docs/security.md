@@ -65,19 +65,44 @@ hosts must not adopt cached bytes or credentials from the previous host. Saved
 versions never silently fall back to live bytes. Keep transient capability URLs
 out of agent-authored prose. Visibility does not prove completion or acceptance.
 
-## Android startup
+## Android connections
 
-The Android bootstrap APK has no Internet permission. Kotlin serves only the
-bundled entry document and hashed JS, CSS and AO logo from
+Kotlin serves only the bundled entry, hashed scripts, CSS and AO logo from
 `https://appassets.androidplatform.net`. The WebView blocks network loads,
 file and content access, navigation and new windows. CSP denies connections,
-frames, forms and inline code. Only debug builds enable WebView inspection.
+frames, forms and inline code. Inspection stays disabled even for debug builds.
+The versioned AndroidX message listener accepts bounded operations from the
+trusted main frame only. React receives local handles, display names, origins,
+selection and fixed status values. No general HTTP, header or route interface
+is exposed. Pairing code entry and paste use a native password dialog with
+screen capture, view saving, keyboard learning and autofill disabled or
+discouraged. Use a trusted keyboard and clear any copied code.
 
-The AndroidX message listener accepts version 1 string requests from the main
-app frame only. A single numeric string ID correlates each bounded startup
-request. `bootstrap` reports the unpaired state, `ready` acknowledges the mounted
-screen and `cancel` discards pending work. Destroying the view closes the channel.
-The bridge carries no credentials, host addresses, paths or arbitrary requests.
-Future pairing belongs in Kotlin and must use a separate device pairing on the
-reachable authenticated secondary listener. Desktop loopback forwards are
-local to the desktop.
+Native requests require INTERNET. At target SDK 36 Android grants ordinary
+LAN access implicitly. Do not request ACCESS_LOCAL_NETWORK until targeting
+37. Revisit runtime gating before that upgrade using the
+[Android permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
+A device or VPN policy can still deny access. TCP timeouts can look like a
+missing route. Check Settings → Apps → AO → Permissions and network access,
+restore access where restricted and reconnect explicitly.
+
+HTTPS uses platform certificate and name verification. The manifest allows
+cleartext for user-supplied secondary origins. Kotlin requires explicit trust
+for each new HTTP destination, including an omitted scheme. HTTP exposes
+credentials to anyone able to observe the route. Use an authenticated tunnel
+or trusted private network. An opaque ID detects accidental reassignment,
+but cannot stop active impersonation on plaintext. No proxy discovery,
+credential replay, redirect following or automatic TLS downgrade.
+
+Each transaction checks the exact identity route and API v1, then requires
+the unauthenticated health challenge on the same connection to distinguish
+the secondary listener from the primary. A changed socket fails closed.
+Registration and authenticated health include the expected host ID.
+A saved token is committed before the first health check. The registry
+uses AES-GCM with a fresh IV and Android Keystore key, atomic writes under
+noBackupFilesDir and backup disabled. Codes are never saved. No wire
+exceptions, credentials or response bodies are returned as diagnostics.
+Revocation invalidates access on the phone. Forgetting removes local state
+and cancels work without revoking the device on the host. The device has
+normal paired authority on the daemon. UI restrictions do not create a
+restricted server role.

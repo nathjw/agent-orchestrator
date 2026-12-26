@@ -4,8 +4,8 @@ The Electron client is a remote supervisor. The Go daemon owns execution, storag
 
 | Location | Responsibility |
 | --- | --- |
-| `android` | Kotlin launcher, bundled WebView assets and restricted startup messages |
-| `mobile` | Android React entry and mobile build boundary. Shares product-ui, brand assets and CSS tokens with Desktop |
+| `android` | Kotlin launcher, bundled WebView assets, restricted messages, verified secondary transport and encrypted device registry |
+| `mobile` | Android React entry, pairing, host selection and mobile build boundary. Shares product-ui, brand assets and CSS tokens with Desktop |
 | `frontend/src/thin-client` | Electron entry/preload, remote transport integration, thin shell and routes |
 | `frontend/src/renderer` | Shared UI components and host-qualified API consumers |
 | `packages/product-ui` | Shared presentation models, formatters and React components; callers own API, routing, persistence and platform policy |

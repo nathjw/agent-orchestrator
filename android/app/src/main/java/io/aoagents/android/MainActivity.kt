@@ -2,7 +2,10 @@ package io.aoagents.android
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -20,6 +23,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.IOException
+import java.util.concurrent.Executors
 
 private const val PORT = "aoBootstrap"
 private val headers = mapOf(
@@ -30,6 +34,7 @@ private val headers = mapOf(
 )
 
 class MainActivity : Activity() {
+    private var dialog: AlertDialog? = null
     private lateinit var root: FrameLayout
     private var browser: WebView? = null
     private var bridge: Bootstrap? = null
@@ -39,7 +44,59 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         root = FrameLayout(this).apply { fitsSystemWindows = true }
         setContentView(root)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+        }
         launch()
+    }
+
+    @SuppressLint("GestureBackNavigation") // API 28–32 only. API 33+ uses the dispatcher above.
+    @Deprecated("Legacy Android Back")
+    override fun onBackPressed() = back()
+
+    private fun back() {
+        val view = browser ?: return finish()
+        view.evaluateJavascript("window.aoBack?.()") {
+            if (browser === view && it != "true") moveTaskToBack(true)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        browser?.settings?.textZoom = (100 * newConfig.fontScale).toInt()
+    }
+
+    override fun onRetainNonConfigurationInstance(): Any? = bridge?.view
+
+    private fun dispatch(command: Command, work: Work, reply: (String) -> Unit) {
+        fun submit(code: String) {
+            val context = applicationContext
+            worker.execute {
+                val result = try {
+                    val registry = hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
+                    registry.run(command, work, code)
+                } catch (_: Exception) {
+                    // Never serialize an exception, body or request into a diagnostic.
+                    """{"error":"STORAGE"}"""
+                }
+                runOnUiThread { reply(result) }
+            }
+        }
+        if (command.op != "pair") return submit("")
+        val url = try {
+            destination(command.address, command.trusted)
+        } catch (failure: Failure) {
+            return reply("""{"error":"${failure.status.name}"}""")
+        }
+        dialog = promptCode(url.toString().trimEnd('/')) { code ->
+            dialog = null
+            if (code == null) reply("""{"error":"CANCELLED"}""") else submit(code)
+        }
+    }
+
+    private companion object {
+        val worker = Executors.newSingleThreadExecutor()
+        var hosts: HostRegistry? = null
     }
 
     @SuppressLint("SetJavaScriptEnabled") // Only packaged scripts on the app origin.
@@ -51,9 +108,12 @@ class MainActivity : Activity() {
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
             ) return showError()
 
-            WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+            WebView.setWebContentsDebuggingEnabled(false)
             val view = WebView(this)
             browser = view
+            view.isSaveEnabled = false
+            view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            view.settings.textZoom = (100 * resources.configuration.fontScale).toInt()
             view.setBackgroundColor(Color.rgb(21, 22, 24))
             view.settings.apply {
                 allowFileAccess = false
@@ -66,7 +126,8 @@ class MainActivity : Activity() {
                 javaScriptEnabled = true
             }
             view.webViewClient = LocalClient()
-            val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) })
+            val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) }, ::dispatch,
+                lastNonConfigurationInstance as? String ?: "")
             bridge = channel
             WebViewCompat.addWebMessageListener(view, PORT, setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && message.type == WebMessageCompat.TYPE_STRING) {
@@ -112,6 +173,8 @@ class MainActivity : Activity() {
 
     private fun dispose() {
         root.removeCallbacks(timeout)
+        dialog?.dismiss()
+        dialog = null
         bridge?.close()
         bridge = null
         val view = browser ?: return

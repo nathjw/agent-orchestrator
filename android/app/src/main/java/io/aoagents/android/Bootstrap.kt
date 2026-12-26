@@ -14,51 +14,55 @@ internal fun assetPath(url: String, mainFrame: Boolean, method: String): String?
     return url.removePrefix("$ORIGIN/").takeIf(bundleFile::matches)
 }
 
-private enum class Operation { BOOTSTRAP, READY, CANCEL }
-private data class Request(val id: String, val operation: Operation)
+private class Request(val id: String, val command: Command, val view: String)
 private val validId = Regex("[1-9][0-9]{0,15}")
+private val operations = mapOf(
+    "bootstrap" to emptySet(), "ready" to emptySet(), "cancel" to emptySet(), "hosts" to emptySet(),
+    "remember" to setOf("view"),
+    "pair" to setOf("label", "address", "trusted"),
+    "save" to setOf("handle", "label", "address", "trusted"),
+    "select" to setOf("handle"), "reconnect" to setOf("handle"), "forget" to setOf("handle"),
+)
 
 private fun parse(raw: String): Request? {
-    if (raw.length > 512) return null
+    if (raw.length > 4096) return null
     val reader = JsonReader.of(Buffer().writeUtf8(raw))
-    var id: String? = null
-    var op: Operation? = null
-    var version = false
+    val fields = mutableMapOf<String, String>()
     reader.beginObject()
     while (reader.hasNext()) {
-        when (reader.nextName()) {
-            "v" -> {
-                if (version || reader.peek() != JsonReader.Token.NUMBER || reader.nextString() != "1") return null
-                version = true
-            }
-            "id" -> {
-                if (id != null || reader.peek() != JsonReader.Token.STRING) return null
-                id = reader.nextString().takeIf(validId::matches) ?: return null
-            }
-            "op" -> {
-                if (op != null || reader.peek() != JsonReader.Token.STRING) return null
-                op = when (reader.nextString()) {
-                    "bootstrap" -> Operation.BOOTSTRAP
-                    "ready" -> Operation.READY
-                    "cancel" -> Operation.CANCEL
-                    else -> return null
-                }
-            }
+        val key = reader.nextName()
+        if (key in fields) return null
+        fields[key] = when (key) {
+            "v" -> if (reader.peek() == JsonReader.Token.NUMBER && reader.nextString() == "1") "1" else return null
+            "trusted" -> reader.nextBoolean().toString()
+            "id", "op", "label", "address", "handle", "view" ->
+                if (reader.peek() == JsonReader.Token.STRING) reader.nextString() else return null
             else -> return null
         }
     }
     reader.endObject()
-    if (!version || reader.peek() != JsonReader.Token.END_DOCUMENT) return null
-    return Request(id ?: return null, op ?: return null)
+    if (reader.peek() != JsonReader.Token.END_DOCUMENT || fields.remove("v") == null) return null
+    val id = fields.remove("id")?.takeIf(validId::matches) ?: return null
+    val op = fields.remove("op") ?: return null
+    if (fields.keys != operations[op] || op != "remember" && raw.length > 512) return null
+    val label = fields["label"]?.trim().orEmpty()
+    val address = fields["address"].orEmpty()
+    val handle = fields["handle"].orEmpty()
+    if (address.length > 300 || handle.length > 36) return null
+    return Request(id, Command(op, handle, label, address, fields["trusted"] == "true"), fields["view"].orEmpty())
 }
 
-// Confined to the UI thread. Only one tiny request may be outstanding per WebView.
+// Confined to the UI thread. One cancellable operation per trusted frame.
 internal class Bootstrap(
     private val enqueue: (() -> Unit) -> Unit,
     private val ready: () -> Unit,
+    private val dispatch: (Command, Work, (String) -> Unit) -> Unit = { _, _, _ -> },
+    var view: String = "",
 ) {
-    private var pending: Request? = null
+    private var pending: Work? = null
+    private var pendingId = ""
     private var started = false
+    private var mounted = false
     private var closed = false
 
     fun receive(origin: String, mainFrame: Boolean, raw: String, reply: (String) -> Unit) {
@@ -75,31 +79,64 @@ internal class Bootstrap(
             return
         }
         val id = request.id
-        if (request.operation == Operation.CANCEL) {
-            if (pending?.id == id) pending = null
+        val op = request.command.op
+        if (op == "cancel") {
+            if (pendingId == id) cancel()
             return
         }
-        if (pending != null || (request.operation == Operation.READY && !started)) {
+        if (op == "remember" && mounted) {
+            view = request.view
+            return
+        }
+        if (pending != null || !mounted && op != "bootstrap" && !(started && op == "ready")) {
             reply("""{"v":1,"id":"$id","error":"unavailable"}""")
             return
         }
-        pending = request
-        enqueue {
-            if (pending !== request) return@enqueue
-            pending = null
-            val result = if (request.operation == Operation.BOOTSTRAP) {
-                started = true
-                "unpaired"
-            } else {
-                ready()
-                "ready"
-            }
-            reply("""{"v":1,"id":"$id","result":"$result"}""")
+        // The envelope is valid. Correlate field errors so the form can retry
+        // without opening a code prompt or waiting for a network deadline.
+        val label = request.command.label
+        if ((op == "pair" || op == "save") &&
+            (label.isBlank() || label.length > 50 || label.any { it.isISOControl() })
+        ) {
+            reply("""{"v":1,"id":"$id","result":{"error":"LABEL"}}""")
+            return
         }
+        val work = Work()
+        pending = work
+        pendingId = id
+        enqueue {
+            if (pending !== work) return@enqueue
+            fun finish(result: String) {
+                if (pending !== work) return
+                pending = null
+                val extra = if (op == "hosts") ""","view":${json.toJson(view)}""" else ""
+                reply("""{"v":1,"id":"$id","result":$result$extra}""")
+            }
+            when (op) {
+                "bootstrap" -> {
+                    started = true
+                    finish("\"started\"")
+                }
+                "ready" -> {
+                    mounted = true
+                    ready()
+                    finish("\"ready\"")
+                }
+                else -> dispatch(request.command, work) {
+                    if (op == "forget") view = ""
+                    finish(it)
+                }
+            }
+        }
+    }
+
+    private fun cancel() {
+        pending?.cancel()
+        pending = null
     }
 
     fun close() {
         closed = true
-        pending = null
+        cancel()
     }
 }

@@ -44,7 +44,7 @@ class BootstrapTest {
         assertEquals("""{"v":1,"id":"13","error":"unavailable"}""", replies.single())
         send(boot)
         tasks.removeAt(0)()
-        assertEquals("""{"v":1,"id":"12","result":"unpaired"}""", replies.last())
+        assertEquals("""{"v":1,"id":"12","result":"started"}""", replies.last())
         assertFalse(ready)
         send(mounted)
         tasks.removeAt(0)()
@@ -64,6 +64,34 @@ class BootstrapTest {
             assertEquals(raw, """{"v":1,"error":"invalid"}""", replies.removeAt(0))
         }
         assertTrue(tasks.isEmpty())
+    }
+
+    @Test fun invalidHostLabelGetsACorrelatedReplyAndCanBeCorrected() {
+        send(boot)
+        tasks.removeAt(0)()
+        send(boot.replace("bootstrap", "ready"))
+        tasks.removeAt(0)()
+        val pair = """{"v":1,"id":"3","op":"pair","label":"Home\tLab","address":"host","trusted":true}"""
+        send(pair)
+        assertEquals("""{"v":1,"id":"3","result":{"error":"LABEL"}}""", replies.last())
+        assertTrue(tasks.isEmpty())
+        send(pair.replace("\\t", " ").replace("3", "4"))
+        assertEquals(1, tasks.size)
+    }
+
+    @Test fun rejectsCredentialsAndArbitraryRoutesEvenAfterStartup() {
+        send(boot)
+        tasks.removeAt(0)()
+        send(boot.replace("bootstrap", "ready"))
+        tasks.removeAt(0)()
+        val pair = """{"v":1,"id":"3","op":"pair","label":"Lab","address":"host","trusted":true}"""
+        for (field in listOf("url", "path", "headers", "token", "code", "method")) {
+            send(pair.replace("}", ""","$field":"private"}"""))
+            assertEquals("""{"v":1,"error":"invalid"}""", replies.last())
+            assertTrue(tasks.isEmpty())
+        }
+        send(pair)
+        assertEquals(1, tasks.size)
     }
 
     @Test fun boundsConcurrencyCancelsAndDropsWorkAfterTeardown() {

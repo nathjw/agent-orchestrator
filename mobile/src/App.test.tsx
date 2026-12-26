@@ -7,28 +7,25 @@ import { request, type NativePort } from "./bridge";
 function adapter() {
 	const sent: { v: number; op: string; id: string }[] = [];
 	const port: NativePort = { postMessage: data => sent.push(JSON.parse(data)), onmessage: null };
-	const reply = (result: string, id = sent.at(-1)!.id) =>
+	const reply = (result: unknown, id = sent.at(-1)!.id) =>
 		port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id, result }) }));
 	return { sent, port, reply };
 }
 
 afterEach(() => vi.useRealTimers());
 
-it("renders the shared pairing entry only after a matching bootstrap reply", async () => {
+it("waits for a matching reply before allowing pairing", async () => {
 	const { sent, port, reply } = adapter();
 	render(<App port={port} />);
 	expect(sent[0]).toEqual({ v: 1, op: "bootstrap", id: expect.any(String) });
-	await act(async () => { reply("unpaired", "stale"); });
+	await act(async () => { reply("started", "stale"); });
 	expect(screen.getByRole("status")).toHaveTextContent("Starting");
-	await act(async () => { reply("unpaired"); });
-	expect(screen.getByRole("heading", { name: "Pair a host" })).toBeVisible();
-	expect(screen.getByRole("status")).toHaveTextContent("Starting");
-	for (const label of ["Address", "Host name", "Pairing code"]) {
-		expect(screen.getByLabelText(label)).toBeDisabled();
-	}
-	expect(screen.getByRole("button", { name: "Pair host" })).toBeDisabled();
+	await act(async () => { reply("started"); });
 	expect(sent[1].op).toBe("ready");
 	await act(async () => { reply("ready"); });
+	expect(sent[2].op).toBe("hosts");
+	await act(async () => { reply({ hosts: [], active: "", error: "" }); });
+	expect(screen.getByRole("heading", { name: "Pair a host" })).toBeVisible();
 	expect(screen.getByRole("status")).toHaveTextContent("No host paired");
 	expect(port.onmessage).toBeNull();
 });

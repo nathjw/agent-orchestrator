@@ -34,7 +34,9 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.squareup.moshi:moshi:1.15.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 
 // Always rebuild from source, even when only a shared token or component changed.

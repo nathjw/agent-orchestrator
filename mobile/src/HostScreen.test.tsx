@@ -1,0 +1,231 @@
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { HostScreen } from "./HostScreen";
+import type { NativePort } from "./bridge";
+import { HostScopes, parseResult, type Host, type Snapshot } from "./hosts";
+
+const lab: Host = { label: "Lab", handle: "a".repeat(36), address: "https://lab.invalid", status: "ONLINE" };
+const other: Host = { label: "Home", handle: "b".repeat(36), address: "https://home.invalid", status: "ONLINE" };
+const empty = { hosts: [], active: "" };
+const one = { hosts: [lab], active: lab.handle };
+
+function setup(initial: Snapshot = empty, view?: string) {
+	const sent: Record<string, string>[] = [];
+	const port: NativePort = { postMessage: data => sent.push(JSON.parse(data)), onmessage: null };
+	const app = render(<HostScreen port={port} initial={initial} view={view} />);
+	const latest = () => sent.filter(x => x.op !== "remember").at(-1)!;
+	const reply = async (snapshot: Snapshot, error = "") => act(async () => {
+		port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: latest().id, result: { ...snapshot, error } }) }));
+	});
+	return { app, latest, reply, sent, port };
+}
+
+function fill(name: string, value: string) {
+	fireEvent.change(screen.getByLabelText(name), { target: { value } });
+}
+
+it("shows the destination, requires fresh HTTP consent and leaves all code entry to Android", async () => {
+	const { latest, reply, sent } = setup();
+	fill("Host name", "Lab");
+	fill("Address", "lab.invalid:3011");
+	expect(screen.getByText("http://lab.invalid:3011")).toBeVisible();
+	const button = screen.getByRole("button", { name: /Continue/ });
+	expect(button).toBeDisabled();
+	fireEvent.click(button);
+	expect(latest()).toBeUndefined();
+	fireEvent.click(screen.getByRole("checkbox"));
+	expect(button).toBeEnabled();
+	fill("Address", "lab.invalid:3012");
+	expect(screen.getByRole("checkbox")).not.toBeChecked();
+	expect(button).toBeDisabled();
+	fireEvent.click(screen.getByRole("checkbox"));
+	fireEvent.click(button);
+	expect(latest()).toEqual({ v: 1, id: expect.any(String), op: "pair", label: "Lab", address: "lab.invalid:3012", trusted: true });
+	expect(document.querySelector('[type="password"]')).toBeNull();
+	expect(button).toBeDisabled();
+	await reply(empty, "DENIED");
+	expect(screen.getByRole("alert")).toHaveTextContent("Access denied");
+	fireEvent.click(button);
+	await reply(empty, "INVALID_CODE");
+	expect(screen.getByRole("alert")).toHaveTextContent("already used");
+	fireEvent.click(button);
+	await reply({ ...one, hosts: [{ ...lab, status: "OFFLINE" }] }, "OFFLINE");
+	expect(screen.getByRole("status")).toHaveTextContent("Pairing saved");
+	fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+	expect(latest().op).toBe("reconnect");
+	await reply(one);
+	expect(sent.filter(x => x.op === "pair")).toHaveLength(3);
+});
+
+it("restores editing position and reacts to Back without sending on recreation or refresh", async () => {
+	const { sent, app, reply } = setup(one);
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Lab" }));
+	fill("Host name", "Working copy");
+	const name = screen.getByLabelText("Host name") as HTMLInputElement;
+	name.focus();
+	name.setSelectionRange(2, 5);
+	fireEvent(document, new Event("selectionchange"));
+	await reply(one);
+	expect(name).toHaveFocus();
+	const saved = sent.filter(x => x.op === "remember").at(-1)!.view;
+	app.unmount();
+	const restored = setup(one, saved);
+	const input = screen.getByLabelText("Host name") as HTMLInputElement;
+	expect(input).toHaveFocus();
+	expect(input).toHaveValue("Working copy");
+	expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5]);
+	await restored.reply(one);
+	fireEvent.click(screen.getByText("Forget host"));
+	act(() => { expect(window.aoBack?.()).toBe(true); });
+	expect(screen.getByLabelText("Host name")).toHaveValue("Working copy");
+	fireEvent.keyDown(window, { key: "Escape" });
+	expect(screen.queryByLabelText("Host name")).toBeNull();
+	expect(restored.sent.filter(x => x.op !== "remember").map(x => x.op)).toEqual(["reconnect"]);
+});
+
+it("switches, renames, handles revoked access and forgets the last host while reconnecting", async () => {
+	const two = { hosts: [lab, other], active: lab.handle };
+	const { latest, reply, sent } = setup(two);
+	await reply(two);
+	fireEvent.click(screen.getByRole("button", { name: /Home Verified/ }));
+	expect(latest()).toMatchObject({ op: "select", handle: other.handle });
+	await reply({ ...two, active: other.handle });
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Home" }));
+	fill("Host name", "New");
+	fireEvent.click(screen.getByText("Save changes"));
+	expect(latest()).toMatchObject({ op: "save", label: "New" });
+	await reply({ hosts: [lab, { ...other, label: "New" }], active: other.handle });
+	fireEvent.click(screen.getByText("Reconnect"));
+	await reply({ hosts: [lab, { ...other, label: "New", status: "REVOKED" }], active: other.handle }, "REVOKED");
+	expect(screen.getByRole("alert")).toHaveTextContent("revoked");
+	for (const [label, next] of [["New", one], ["Lab", empty]] as const) {
+		fireEvent.click(screen.getByRole("button", { name: "Settings for " + label }));
+		if (label === "Lab") fireEvent.click(screen.getByText("Reconnect to saved address"));
+		fireEvent.click(screen.getByText("Forget host"));
+		expect(screen.getByText(/won’t revoke/)).toBeVisible();
+		fireEvent.click(screen.getByText("Forget on this phone"));
+		expect(latest().op).toBe("forget");
+		await reply(next);
+	}
+	expect(sent.some(x => x.op === "cancel")).toBe(true);
+	expect(screen.getByLabelText("Host name")).toHaveValue("");
+});
+
+it("keeps same-ID projects isolated and invalidates scopes on revocation and removal", () => {
+	const scopes = new HostScopes();
+	scopes.sync({ ...one, hosts: [lab, other] });
+	const first = scopes.get(lab.handle)!;
+	const second = scopes.get(other.handle)!;
+	for (const [scope, text] of [[first, "one"], [second, "two"]] as const) {
+		scope.drafts.set("project", text);
+		scope.cache.set("project", text);
+	}
+	scopes.sync(one);
+	expect(second.signal.aborted).toBe(true);
+	expect(second.cache.size + second.drafts.size).toBe(0);
+	expect(first.drafts.get("project")).toBe("one");
+	scopes.sync({ ...one, hosts: [{ ...lab, status: "REVOKED" }] });
+	expect(first.signal.aborted).toBe(true);
+	expect(scopes.get(lab.handle)).toBeUndefined();
+});
+
+it("rejects unexpected metadata and status strings", () => {
+	for (const extra of [{ token: "fixture" }, { status: "unexpected" }]) {
+		expect(() => parseResult({ ...one, error: "", hosts: [{ ...lab, ...extra }] })).toThrow();
+	}
+});
+
+it("accepts a corrected host label after native validation without restarting", async () => {
+	const { latest, reply } = setup();
+	fill("Host name", "Home\tLab");
+	fill("Address", lab.address);
+	const button = screen.getByRole("button", { name: /Continue/ });
+	fireEvent.click(button);
+	await reply(empty, "LABEL");
+	expect(screen.getByRole("alert")).toHaveTextContent("host name");
+	expect(button).toBeEnabled();
+	fill("Host name", "Lab");
+	fireEvent.click(button);
+	expect(latest()).toMatchObject({ op: "pair", label: "Lab" });
+	await reply(one);
+	expect(screen.getByText("Phone paired and verified.")).toBeVisible();
+});
+
+it("releases pairing when a malformed envelope is rejected without an ID", async () => {
+	const { port } = setup();
+	fill("Host name", "Lab");
+	fill("Address", lab.address);
+	const button = screen.getByRole("button", { name: /Continue/ });
+	fireEvent.click(button);
+	await act(async () => { port.onmessage!(new MessageEvent("message", { data: '{"v":1,"error":"invalid"}' })); });
+	expect(button).toBeEnabled();
+	expect(port.onmessage).toBeNull();
+});
+
+it.each(["lost", "malformed"])("warns in the picker when a host switch reply is %s", async failure => {
+	const two = { ...one, hosts: [lab, other] };
+	const { latest, reply, port } = setup(two);
+	await reply(two);
+	const home = screen.getByRole("button", { name: /Home Verified/ });
+	vi.useFakeTimers();
+	try {
+		fireEvent.click(home);
+		expect(latest()).toMatchObject({ op: "select", handle: other.handle });
+		await act(async () => {
+			if (failure === "lost") await vi.advanceTimersByTimeAsync(35000);
+			else port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: latest().id, result: {} }) }));
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(screen.getByRole("alert")).toHaveTextContent("Connection interrupted");
+	expect(screen.getByRole("button", { name: /Lab Selected/ })).toHaveAttribute("aria-pressed", "true");
+	expect(home).toBeEnabled();
+	fireEvent.click(home);
+	await reply({ ...two, active: other.handle });
+	expect(home).toHaveAttribute("aria-pressed", "true");
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps a delayed reconnect error out of another host’s settings", async () => {
+	const two = { ...one, hosts: [lab, other] };
+	const { reply, latest } = setup(two);
+	await reply(two);
+	fireEvent.click(screen.getByText("Reconnect"));
+	expect(latest()).toMatchObject({ op: "reconnect", handle: lab.handle });
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Home" }));
+	await reply({ ...two, hosts: [{ ...lab, status: "REVOKED" }, other] }, "REVOKED");
+	expect(screen.getByLabelText("Host name")).toHaveValue("Home");
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(screen.queryByText(/This phone was revoked/)).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Paired hosts" }));
+	expect(screen.getByText(/This phone was revoked/)).toBeVisible();
+});
+
+it("surfaces a storage failure on a refresh that also revoked the device", async () => {
+	const { reply } = setup(one);
+	await reply({ ...one, hosts: [{ ...lab, status: "REVOKED" }] }, "STORAGE");
+	expect(screen.getByRole("alert")).toHaveTextContent("Secure storage");
+	expect(screen.getByText(/Selected · Revoked/)).toBeVisible();
+	expect(screen.queryByText("Reconnect")).toBeNull();
+});
+
+it("clears an obsolete reconnect alert after refresh but preserves host form validation", async () => {
+	const { reply } = setup(one);
+	await reply(one);
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Lab" }));
+	fireEvent.click(screen.getByText("Reconnect to saved address"));
+	await reply({ ...one, hosts: [{ ...lab, status: "OFFLINE" }] }, "OFFLINE");
+	expect(screen.getByRole("alert")).toHaveTextContent("Host unreachable");
+	fireEvent(document, new Event("visibilitychange"));
+	await reply(one);
+	expect(screen.queryByRole("alert")).toBeNull();
+
+	fill("Host name", "My\tLab");
+	fireEvent.click(screen.getByText("Save changes"));
+	await reply(one, "LABEL");
+	fireEvent(document, new Event("visibilitychange"));
+	await reply(one);
+	expect(screen.getByRole("alert")).toHaveTextContent("host name");
+});

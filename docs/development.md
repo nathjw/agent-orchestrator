@@ -86,8 +86,7 @@ depends on the build, test matrix, journeys and Android jobs. A skipped, cancell
 
 ### Android debug client
 
-The first Android build opens **Pair a host** offline. It cannot accept codes or
-connect yet. Use Android 9 (API 28) or later with an up-to-date Android System
+The Android app opens **Pair a host** offline. Use Android 9 (API 28) or later with an up-to-date Android System
 WebView (Chromium 115 minimum for the bundled JS and CSS). Kotlin checks for
 the origin-scoped message listener at launch. If startup fails, update the
 system provider and tap **Try again**.
@@ -120,11 +119,44 @@ testing only. An APK built with a different debug key requires a fresh install.
 For the PR launch test, use Linux x86_64 with access to KVM and a free emulator
 port 5554. The script creates a temporary Pixel 6 emulator, disables radios,
 cold-starts the APK, checks the WebView accessibility tree and removes the AVD.
+Python 3 serves a loopback-only fixture over adb reverse. It verifies Android
+registration and one-time exchange, fails the first health check and expects
+a verified reconnect after process restart. Use only disposable AVDs.
 
 ```sh
 sdkmanager emulator "system-images;android-35;google_apis;x86_64"
 bash android/emulator-smoke.sh
 ```
+
+#### Phone pairing and two-device check
+
+Use an isolated Linux user and scratch AO data with an existing authenticated
+secondary endpoint. Keep the primary local. Use a disposable Windows Desktop
+profile and test phone. Do not photograph the prompt or capture logs containing
+codes, headers or response bodies.
+
+1. Confirm the **secondary** port with `ao remote-host status` on Linux.
+   Pair Desktop normally with its own fresh code. Check `ao remote-host devices`.
+2. Obtain a **different** code using `ao remote-host pair`. On Android enter a
+   label and a reachable origin such as `https://lab.example.invalid` (replace
+   with the real TLS endpoint) or `http://192.168.1.42:3011` on a trusted LAN.
+   A VPN name or IP also works. A Windows SSH forward on 127.0.0.1 belongs to
+   Windows. Use a separate forward ending on the phone for a loopback-only host.
+   Avoid a public bind. See [permissions and HTTP trust](security.md#android-connections).
+3. Confirm the displayed origin. Continue and type or paste the eight
+   case-sensitive letters and digits within ten minutes. Verify separate
+   Windows and Android records. Close Desktop, keep the route up and reopen AO
+   on the phone. Expect **Verified**. Disconnect the route and reconnect to
+   check offline recovery. Reconnect uses the saved device, never the code.
+4. Try a replacement daemon at the saved address. Expect identity refusal.
+   Restore the original route. On Linux run `ao remote-host devices revoke ID`
+   with only the disposable Android ID. Check that reconnect reports revocation
+   while Desktop can still connect. Forget the last host locally and verify
+   the pairing form returns.
+5. On cover and expanded windows try large text, keyboard Tab/Enter, TalkBack,
+   Android Back, folding and rotation while editing. Check name, address,
+   cursor, scroll and the active host survive. A closed code prompt requires
+   fresh input. Check that Back cancels confirmation before leaving settings.
 
 ### Backend race tests
 
