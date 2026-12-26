@@ -19,6 +19,28 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
+// One upgraded WebSocket carries every HTTP/2 stream. A pooled Transport
+// may dial again even for consecutive requests, but there is no second
+// connection to give it and the first must not receive another preface.
+func newTunnelClient(t *testing.T, conn net.Conn) *http.ClientConn {
+	t.Helper()
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{
+		Protocols:          protocols,
+		DisableCompression: true,
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return conn, nil
+		},
+	}
+	client, err := transport.NewClientConn(t.Context(), "http", "tunnel:80")
+	if err != nil {
+		conn.Close()
+		t.Fatalf("open HTTP/2 tunnel client: %v", err)
+	}
+	return client
+}
+
 func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, r.Proto+" "+r.URL.Path)
@@ -26,7 +48,7 @@ func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(inner, st, 0, slog.Default())
-	port, err := m.Start(0)
+	port, err := m.StartLoopback(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -44,26 +66,14 @@ func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 		t.Fatalf("upgrade: %v", err)
 	}
 	conn := websocket.NetConn(context.Background(), ws, websocket.MessageBinary)
-	defer conn.Close()
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	dialed := false
-	client := &http.Client{Transport: &http.Transport{
-		Protocols: protocols,
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			if dialed {
-				return nil, fmt.Errorf("tunnel already in use")
-			}
-			dialed = true
-			return conn, nil
-		},
-	}}
+	client := newTunnelClient(t, conn)
+	defer client.Close()
 	get := func(auth string) (int, string) {
 		req, _ := http.NewRequest(http.MethodGet, "http://tunnel/anything", nil)
 		if auth != "" {
 			req.Header.Set("Authorization", auth)
 		}
-		resp, err := client.Do(req)
+		resp, err := client.RoundTrip(req)
 		if err != nil {
 			t.Fatalf("request through the tunnel: %v", err)
 		}
@@ -100,20 +110,15 @@ func TestLANTunnelLocksOutTheTunnelsClient(t *testing.T) {
 			t.Fatalf("upgrade: %v", err)
 		}
 		conn := websocket.NetConn(context.Background(), ws, websocket.MessageBinary)
-		t.Cleanup(func() { conn.Close() })
-		protocols := new(http.Protocols)
-		protocols.SetUnencryptedHTTP2(true)
-		client := &http.Client{Transport: &http.Transport{
-			Protocols:   protocols,
-			DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
-		}}
+		client := newTunnelClient(t, conn)
+		t.Cleanup(func() { client.Close() })
 		return func(password, claimed string) int {
 			req, _ := http.NewRequest(http.MethodGet, "http://tunnel/anything", nil)
 			req.Header.Set("Authorization", "Bearer "+password)
 			if claimed != "" {
 				req.Header.Set("CF-Connecting-IP", claimed)
 			}
-			resp, err := client.Do(req)
+			resp, err := client.RoundTrip(req)
 			if err != nil {
 				t.Fatalf("request through the tunnel: %v", err)
 			}
@@ -139,7 +144,7 @@ func TestLANTunnelClosesWhenThePasswordRotates(t *testing.T) {
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), st, 0, slog.Default())
-	port, err := m.Start(0)
+	port, err := m.StartLoopback(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -168,7 +173,7 @@ func TestLANTunnelCarriesMessagesOverOneMiB(t *testing.T) {
 	m := NewLANManager(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
 	}), st, 0, slog.Default())
-	port, err := m.Start(0)
+	port, err := m.StartLoopback(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -182,16 +187,11 @@ func TestLANTunnelCarriesMessagesOverOneMiB(t *testing.T) {
 		t.Fatalf("upgrade: %v", err)
 	}
 	conn := &paddedOpening{Conn: websocket.NetConn(ctx, ws, websocket.MessageBinary)}
-	defer conn.Close()
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	client := &http.Client{Transport: &http.Transport{
-		Protocols:   protocols,
-		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
-	}}
+	client := newTunnelClient(t, conn)
+	defer client.Close()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://tunnel/anything", nil)
 	req.Header.Set("Authorization", "Bearer secret12")
-	resp, err := client.Do(req)
+	resp, err := client.RoundTrip(req)
 	if err != nil {
 		t.Fatalf("request after a %d-byte message: %v", conn.sent.Load(), err)
 	}
