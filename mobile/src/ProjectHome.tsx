@@ -34,6 +34,7 @@ function More({ project, client, nav, switchProject, general }: {
 				{row && <button className="secondary" onClick={() => nav.open(taskRoute(row))}>
 					<BotIcon />Project orchestrator</button>}
 				{lead.value && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
+				<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "usage" })}>Usage &amp; limits</button>
 				<button className="secondary" onClick={general}><MessageSquareIcon />General Chat</button>
 			</>}
 			<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "preferences" })}>Settings</button>

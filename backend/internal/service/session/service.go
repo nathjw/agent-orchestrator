@@ -805,9 +805,26 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // ResumeAgent relaunches an exited agent without restoring a terminated
 // session or recreating its workspace.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	return s.resumeAgent(ctx, id, nil)
+}
+
+// ResumeOpenTask must not fall through to Desktop's explicit reopen path.
+func (s *Service) ResumeOpenTask(ctx context.Context, id domain.SessionID, revision int64) (ResumeAgentOutcome, error) {
+	return s.resumeAgent(ctx, id, &revision)
+}
+
+func (s *Service) resumeAgent(ctx context.Context, id domain.SessionID, expected *int64) (ResumeAgentOutcome, error) {
 	var res sessionmanager.RestoreResult
 	var err error
-	if tasks, ok := s.manager.(interface {
+	if expected != nil {
+		guarded, ok := s.manager.(interface {
+			ResumeOpenTaskWithMode(context.Context, domain.SessionID, int64) (sessionmanager.RestoreResult, error)
+		})
+		if !ok {
+			return ResumeAgentOutcome{}, apierr.Conflict("GUARDED_RESUME_UNAVAILABLE", "Revision-checked resume is unavailable", nil)
+		}
+		res, err = guarded.ResumeOpenTaskWithMode(ctx, id, *expected)
+	} else if tasks, ok := s.manager.(interface {
 		ResumeTaskWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error)
 	}); ok {
 		res, err = tasks.ResumeTaskWithMode(ctx, id)
@@ -2073,6 +2090,13 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	forkSources, err := s.store.ListSessionForkSources(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("list fork sources: %w", err)
+	}
+	if reader, ok := s.store.(interface {
+		InteractionState(context.Context, domain.SessionRecord) (string, error)
+	}); ok {
+		if state, readErr := reader.InteractionState(ctx, rec); readErr == nil {
+			sess.InteractionState = state
+		}
 	}
 	sess.ForkSourceSessionID = forkSources[rec.ID]
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])

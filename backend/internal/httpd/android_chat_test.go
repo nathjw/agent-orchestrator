@@ -39,6 +39,17 @@ func (a *androidChat) Snapshot(_ context.Context, id domain.SessionID) (chat.Sna
 	return s, nil
 }
 
+func (a *androidChat) ResolveReviewed(_ context.Context, id domain.SessionID, request string, expected chat.InteractionReference, decision string, input *ports.ChatInputResponse) error {
+	if id != "lab-1" || expected.ConversationID != "thread" || expected.ActivityID != "first" || expected.Revision != 2 {
+		return ports.ErrChatRequestNotPending
+	}
+	if request == "acp:1" && input != nil && input.Action == "accept" && input.Content["trail"] == "north" ||
+		request == "2" && input == nil && decision == "deny" {
+		return nil
+	}
+	return ports.ErrChatDecisionNotOffered
+}
+
 func (a *androidChat) running() bool {
 	return len(a.turns) > 0 && a.turns[len(a.turns)-1].State == domain.TurnStateRunning
 }
@@ -101,6 +112,9 @@ func TestAndroidChatTwoClients(t *testing.T) {
 		}
 	}
 	phone, desktop := client("phone"), client("desktop")
+	phone("/inputs/acp%3A1/resolve", `{"expected":{"conversationId":"thread","activityId":"first","revision":2},"action":"accept","content":{"trail":"north"}}`, 204)
+	phone("/approvals/2/resolve", `{"expected":{"conversationId":"thread","activityId":"first","revision":2},"decisionId":"deny"}`, 204)
+	phone("/approvals/2/resolve", `{"expected":{"conversationId":"thread","activityId":"first","revision":1},"decisionId":"deny"}`, 409)
 	const reply = `{"text":"Check both","clientMessageId":"one"}`
 	const steer = `{"text":"North first","clientMessageId":"two"}`
 	phone("/steer", steer, 409)
@@ -119,5 +133,18 @@ func TestAndroidChatTwoClients(t *testing.T) {
 	var snapshot controllers.ConversationSnapshotResponse
 	if json.Unmarshal(desktop("", "", 200).Body.Bytes(), &snapshot) != nil || len(snapshot.Turns) != 2 || snapshot.Turns[0].State != "interrupted" || snapshot.Turns[1].State != "running" {
 		t.Fatal("expected interrupted turn and follow-up")
+	}
+}
+
+func TestAndroidGuardedResume(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Sessions: &androidSessions{}}, ControlDeps{})
+	for query, want := range map[string]int{"": 200, "?expectedOpenRevision=3": 200, "?expectedOpenRevision=2": 409, "?expectedOpenRevision=": 400, "?expectedOpenRevision=-1": 400, "?expectedOpenRevision=3&expectedOpenRevision=2": 400} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/lab-1/resume-agent"+query, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("resume %q: %d want %d", query, rec.Code, want)
+		}
 	}
 }

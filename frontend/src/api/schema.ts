@@ -6596,6 +6596,12 @@ export interface components {
             snapshot?: string;
             url?: string;
         };
+        ChatInteractionReference: {
+            activityId: string;
+            conversationId: string;
+            /** Format: int64 */
+            revision: number;
+        };
         ChatMarkdownSelection: {
             /** @enum {string} */
             captureMode: "exact" | "block";
@@ -7077,6 +7083,10 @@ export interface components {
             /** @description The worker session this reviewer reviews, not the reviewer's own identity. */
             sessionId: string;
         };
+        ControllersSessionApprovalRequest: {
+            decisionId: string;
+            expected?: components["schemas"]["ChatInteractionReference"];
+        };
         ControllersSessionForkOptionsResponse: {
             allowed: boolean;
             anyTurn?: boolean;
@@ -7108,6 +7118,14 @@ export interface components {
             sessionId: string;
             title: string;
         };
+        ControllersSessionInputRequest: {
+            /** @enum {string} */
+            action: "accept" | "decline" | "cancel";
+            content?: {
+                [key: string]: unknown;
+            };
+            expected?: components["schemas"]["ChatInteractionReference"];
+        };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
             artifactFiles?: components["schemas"]["SessionArtifact"][];
@@ -7129,6 +7147,11 @@ export interface components {
             /** Format: date-time */
             hibernatedAt?: null | string;
             id: string;
+            /**
+             * @description Additional input fences on session detail and task agent reads. Absence means unknown. Check lifecycle and controller readiness separately.
+             * @enum {string}
+             */
+            interactionState?: "available" | "blocked" | "queue_hold" | "checkpoint" | "transition" | "workflow";
             isPinned: boolean;
             isTerminated: boolean;
             issueId?: string;
@@ -7155,6 +7178,7 @@ export interface components {
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
             prs: components["schemas"]["SessionPRFacts"][];
+            queueOwned?: boolean;
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             reviewerConfig?: components["schemas"]["AgentConfig"];
@@ -24656,7 +24680,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveConversationApprovalRequest"];
+                "application/json": components["schemas"]["ControllersSessionApprovalRequest"];
             };
         };
         responses: {
@@ -25035,7 +25059,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveConversationInputRequest"];
+                "application/json": components["schemas"]["ControllersSessionInputRequest"];
             };
         };
         responses: {
@@ -28959,7 +28983,10 @@ export interface operations {
     };
     resumeAgent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Resume only this revision of an open task. Never reopen completed work or release queue holds. */
+                expectedOpenRevision?: number;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -28976,6 +29003,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResumeAgentResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */

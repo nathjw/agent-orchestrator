@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { toSessionActivity, toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { getAgentActivityView, getSessionStatusView } from "../../packages/product-ui/src/session-presentation";
 import { HostError, type PairedClient, type Session } from "./client";
 import type { Detail } from "./Shell";
+
+const offline = () => () => {};
+export function useWriteState(client?: PairedClient) {
+	return useSyncExternalStore(client?.observeReadiness ?? offline, () =>
+		!client || client.signal.aborted ? "offline" : client.writable ? "ready" : "reconciling");
+}
 
 export const instance = (row: Session) => JSON.stringify([row.id, row.createdAt]);
 export const title = (row: Session) => row.kind === "orchestrator" ? "Project orchestrator" :
@@ -32,7 +38,7 @@ export function presentation(row: Session) {
 }
 
 export type Task = Extract<Detail, { kind: "task" }>;
-export function taskRoute(row: Session, target?: Partial<Pick<Task, "tab" | "messageId" | "runId" | "stepId" | "version">>, child?: Session): Task {
+export function taskRoute(row: Session, target?: Partial<Pick<Task, "tab" | "turnId" | "messageId" | "runId" | "stepId" | "version">>, child?: Session): Task {
 	return { kind: "task", sessionId: row.id, instance: instance(row), agent: child?.id ?? row.id,
 		agentInstance: child && instance(child), tab: "Summary", ...target };
 }

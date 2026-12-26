@@ -66,7 +66,7 @@ export function mergeHistory(older: Conversation, newer: Conversation): Conversa
 
 // Only one ordered reader per visible conversation. Coalesce foreground
 // changes and also sample active text revisions that don't advance sequence.
-export function useConversation(api: PairedClient | undefined, scope: FileScope, anchor?: string, sequence?: number) {
+export function useConversation(api: PairedClient | undefined, scope: FileScope, anchor?: string, sequence?: number, turnId?: string) {
 	const earlier = useRef(false);
 	const query = useLive(api, scope.project, scope.instance, async (client, signal, previous?: Conversation) => {
 		const page = (before?: number) => readPage(client, scope.owner, signal, before);
@@ -87,12 +87,25 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 		if (same) {
 			while (remaining && next.hasMoreBefore && next.oldestSequence! > previous.latestSequence + 1)
 				await prepend();
-			if (next.oldestSequence! <= previous.latestSequence + 1) next = mergeHistory(previous, next);
+			if (next.oldestSequence! <= previous.latestSequence + 1) {
+				const boundary = next.oldestSequence;
+				next = mergeHistory(previous, next);
+				// A resolution updates the old sequence in place. Refresh retained
+				// gates even when newer queued messages own the entire live page.
+				const retained = next.activities.filter(a => boundary && a.sequence < boundary &&
+					a.status === "pending" && (a.activityKind === "user_input" || a.activityKind === "approval"));
+				for (const item of retained.slice(0, remaining)) {
+					const refreshed = await page(item.sequence + 1);
+					if (identity(refreshed) !== identity(next)) throw new HostError("getSessionConversation", 409);
+					const current = refreshed.activities.filter(a => a.sequence === item.sequence);
+					next.activities = next.activities.flatMap(a => a === item ? current : [a]);
+				}
+			}
 		}
 		if (requested && next.hasMoreBefore) await prepend();
-		while (remaining > 0 && next.hasMoreBefore && anchor &&
+		while (remaining > 0 && next.hasMoreBefore && (anchor || turnId) &&
 			(!previous || sequence && next.oldestSequence! > sequence) &&
-			!next.messages.some(m => m.id === anchor) && !next.activities.some(a => a.id === anchor))
+			!next.messages.some(m => m.id === anchor || !!turnId && m.turnId === turnId) && !next.activities.some(a => a.id === anchor))
 			await prepend();
 		return next;
 	});
@@ -106,8 +119,21 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 	return { ...query, earlier: () => { earlier.current = true; query.refresh(); } };
 }
 
+export function restriction(row: Session) {
+	if (row.taskAgentLocked) return "Agent locked";
+	if (row.taskAgentStopPending || row.taskOperationId) return "Task operation in progress";
+	if (row.interactionState === "checkpoint") return "Checkpoint pause · Only the requester can release it";
+	if (row.interactionState === "workflow") return "Workflow assignment · History only";
+	if (row.interactionState === "transition") return "Interface change in progress";
+	if (row.interactionState === "queue_hold") return "Stopped by the queue · Check Queue";
+	if (row.taskCostLimitReached || presentation(row).closed) return presentation(row).label;
+	if (row.interactionState === "blocked") return "Input blocked by host";
+	if (row.interactionState !== "available") return "Input permission unavailable · Check the host version";
+	return undefined;
+}
+
 export function canReply(session: Session) {
-	return session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
+	return !restriction(session) && session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
 		!session.taskAgentLocked && !session.taskAgentStopPending && !session.taskCostLimitReached &&
 		!session.needsResume && session.provisionState !== "failed" && session.status !== "exited";
 }
@@ -115,14 +141,15 @@ export function canReply(session: Session) {
 export const acceptsMessages = (chat: Conversation) => ["ready", "busy", "hibernated"].includes(chat.controller) &&
 	chat.threadState?.status !== "closed" && !chat.threadState?.archivedAt && !chat.threadState?.closedAt;
 
-export async function checkDestination(api: PairedClient, scope: FileScope, signal: AbortSignal, expected?: Conversation) {
+export async function checkDestination(api: PairedClient, scope: FileScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session) {
 	const sessionId = scope.owner;
 	const stale = new HostError("getSessionConversation", 409);
 	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
 	if (instance(session) !== scope.instance || (session.projectId ?? "") !== scope.project || !canReply(session)) throw stale;
+	if (expectedLead && (session.taskParentId ?? session.id) !== expectedLead.id) throw stale;
 	if (session.taskParentId) {
 		const { body: { session: lead } } = await api.read("getSession", { sessionId: session.taskParentId }, signal);
-		if (lead.id !== session.taskParentId || presentation(lead).closed || lead.taskCostLimitReached) throw stale;
+		if (lead.id !== session.taskParentId || expectedLead && instance(lead) !== instance(expectedLead) || restriction(lead) || (lead.projectId ?? "") !== scope.project) throw stale;
 	}
 	const current = await readPage(api, sessionId, signal);
 	if (expected && identity(current) !== identity(expected)) throw stale;

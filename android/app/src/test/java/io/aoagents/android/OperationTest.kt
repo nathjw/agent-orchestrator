@@ -56,6 +56,54 @@ class OperationTest {
         assertTrue(operation("interruptSessionConversationTurn", """{"sessionId":"task"}""").noContent)
     }
 
+    @Test fun taskOperationsStayNarrow() {
+        val id = """{"sessionId":"task"}"""
+        val hold = """{"sessionId":"task","command":"hold","requestId":"one","expectedRevision":2}"""
+        assertTrue(operation("applyTaskCommand", hold).url.encodedPath.endsWith("/workflow"))
+        assertTrue(operation("applyTaskCommand", hold.replace("hold", "release_hold")).post!!.contains("release_hold"))
+        for (bad in listOf(hold.replace("hold", "archive"), hold.replace(":2", ":-1"), hold.replace("task", ".."))) {
+            assertThrows(Exception::class.java) { operation("applyTaskCommand", bad) }
+        }
+        val scope = """"sessionId":"task","requestId":"acp:1","expected":{"conversationId":"c","activityId":"a","revision":1}"""
+        val answer = """{$scope,"content":{"routes":["one","two"],"note":"north"}}"""
+        val approval = """{$scope,"decisionId":"opaque"}"""
+        val input = "resolveSessionConversationInput"
+        val decision = "resolveSessionConversationApproval"
+        assertTrue(operation(input, answer).post!!.contains("accept"))
+        assertTrue(operation(decision, approval).noContent)
+        assertThrows(Exception::class.java) { operation(input, approval) }
+        assertThrows(Exception::class.java) { operation(decision, answer) }
+        assertThrows(Exception::class.java) { operation(input, answer.replace("acp:1", "..")) }
+        assertThrows(Exception::class.java) { operation(decision, approval.replace("revision", "other")) }
+        val resume = """{"sessionId":"task","expectedOpenRevision":3}"""
+        assertEquals("3", operation("resumeAgent", resume).url.queryParameter("expectedOpenRevision"))
+        assertTrue(operation("resumeAgent", resume).taskLifecycle)
+        assertTrue(operation("applyTaskCommand", hold).taskLifecycle)
+        assertThrows(Exception::class.java) { operation("resumeAgent", id) }
+        assertThrows(Exception::class.java) { operation("resumeAgent", resume.replace(":3", ":-1")) }
+        assertNull(operation("getTaskCostLimit", id).post)
+        assertThrows(Exception::class.java) { operation("getTaskCostLimit", hold) }
+        for (op in listOf("listCoordinationWork", "listReports", "listTaskGroupCosts", "getTaskUsage")) {
+            val key = if (op == "listCoordinationWork") "callerSessionId" else "projectId"
+            assertNull(operation(op, id.replace("sessionId", key)).post)
+            assertThrows(Exception::class.java) { operation(op, id) }
+        }
+    }
+
+    @Test fun slowTaskLifecycleResponseSurvivesOrdinaryCallAndReadDeadlines() {
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val origin = server.url("/")
+            val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
+            server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+            server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+            server.enqueue(MockResponse().setBody("""{"ok":true}""").setBodyDelay(11, java.util.concurrent.TimeUnit.SECONDS))
+            val op = Operation.from(origin, "resumeAgent", mapOf("sessionId" to "task", "expectedOpenRevision" to 3.0))
+            Daemon(origin, Work()).use { assertEquals(200, it.execute(host, op) {}["status"]) }
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun fixedRoutesBodiesAndBoundedFiles() {
         assertEquals("/api/v1/projects/lab/work-queue/items", operation("createDraft", draft).url.encodedPath)
         assertTrue(operation("createDraft", draft).post!!.contains(file))

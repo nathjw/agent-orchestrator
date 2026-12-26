@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileComposer, type Echo } from "./Attachments";
+import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
-import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, useConversation, type Activity, type Message, type Turn } from "./conversation";
-import { agent, instance, presentation, taskRoute, title, valid } from "./discovery";
+import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, restriction, useConversation, type Activity, type Message, type Turn } from "./conversation";
+import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
 import type { Navigation } from "./Shell";
@@ -21,6 +22,7 @@ interface Props {
 	row: Session;
 	lead: Session;
 	messageId?: string;
+	turnId?: string;
 	nav: Navigation;
 	stale: boolean;
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
@@ -125,9 +127,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const { open, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
 	const turn = activeTurn(chat);
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
-	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => !!client?.writable);
-	const closed = !canReply(row) || presentation(lead).closed || lead.taskCostLimitReached || !acceptsMessages(chat);
-	const enabled = !closed && !stale && writable;
+	const readiness = useWriteState(client);
+	const closed = !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
+	const eligible = !closed && !stale && readiness !== "offline";
+	const enabled = eligible && readiness === "ready";
 	const [posting, setPosting] = useState(false);
 	const [acknowledged, acknowledge] = useState<string>();
 	const locked = !!stopping && turn?.id === stopping;
@@ -193,6 +196,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			if (!client.signal.aborted) client.invalidate();
 		}
 	}
+	const answers = useAnswers(lead, row, chat);
 	const rows = useMemo(() => timeline(chat), [chat]);
 	const ended = chat.turns.at(-1);
 	const name = agent(row);
@@ -218,21 +222,21 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 					return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>
 						<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
 							item.activityKind.replace("_", " ") + " · " + item.status}</small>
-						{decision && inputCard?.(item, chat) || <>
+						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
+							client={eligible ? client : undefined} row={row} lead={lead} enabled={enabled} scope={scope} answers={answers} /> : <>
 							<ChatMarkdown text={text} open={visit} />
-							{decision && item.status === "pending" && <p>Review this request on Desktop.</p>}
 						</>}
 					</article>;
 				})}
+				{answers.previous}
 				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <p>Turn {ended.state} · {ended.errorMessage}</p>}
 				{echo && !sent && <article className="human" data-anchor={echo.id}>
 					<small>You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
 				</article>}
 			</ReadingPane>
 		</div>
-		{closed && <small>{title(row)} · Read-only · {row.taskAgentLocked ? "Agent locked" : row.taskAgentStopPending ?
-			"Stopping" : row.needsResume ? "Resume on Desktop" : presentation(lead).closed ?
-				presentation(lead).label : presentation(row).label + " · " + chat.controller}. Check task details on Desktop.</small>}
+		{closed && <small>{title(row)} · Read-only · {restriction(lead) || restriction(row) ||
+			(row.needsResume ? "Resume from task details" : presentation(row).label + " · " + chat.controller)}</small>}
 		{waiting && <p role="status">Waiting for the turn to stop…</p>}
 		{problem && <p role="alert">{problem}</p>}
 		<EarlierDraft scope={{ ...view, version: "1" }} />
@@ -254,23 +258,25 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	</>;
 }
 
-const offline = () => () => {};
 const readingScope = (scope: FileScope): Scope => ({ project: scope.project, instance: scope.instance, form: "conversation" });
 
 export function Chat(props: Props) {
-	const { row, client, messageId } = props;
+	const { row, client, turnId } = props;
 	const scope: FileScope = { project: row.projectId ?? "", owner: row.id, instance: instance(row),
 		kind: "chat", draft: "reply", version: "1" };
 	const anchor = useReadingAnchor(readingScope(scope));
-	const query = useConversation(client, scope, messageId || anchor?.item, messageId ? undefined : anchor?.sequence);
+	const query = useConversation(client, scope, props.messageId || (!turnId ? anchor?.item : undefined),
+		props.messageId || turnId ? undefined : anchor?.sequence, turnId);
 	const chat = query.value;
+	const messageId = props.messageId ?? (turnId ? chat?.messages.find(m => m.turnId === turnId)?.id : undefined);
 	return <div className="chat">
 		<QueryState query={query} name="conversation" />
 		{query.error && <button disabled={!client} onClick={query.refresh}>Refresh conversation</button>}
 		{chat && <>
-			{messageId && !chat.messages.some(m => m.id === messageId) && <p>Message {messageId} isn’t in this page.</p>}
+			{turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
+			{messageId && !chat.messages.some(m => m.id === messageId) && !chat.activities.some(a => a.id === messageId) && <p>Message {messageId} isn’t in this page.</p>}
 			<Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
-				onClick={query.earlier}>Earlier messages</button>} {...props} key={identity(chat)} chat={chat} stale={props.stale || !!query.error}
+				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={identity(chat)} chat={chat} stale={props.stale || !!query.error}
 				scope={{ ...scope, version: identity(chat) }} />
 		</>}
 	</div>;

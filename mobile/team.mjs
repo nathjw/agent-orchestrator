@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+
+// All data stays inside the isolated browser fixture.
+export function teamHost() {
+	let lifecycle = "open", revision = 1, stopping = false, exited = false;
+	const writes = [];
+	window.teamWrites = writes;
+	window.finishStop = () => { lifecycle = "on_hold"; stopping = false; revision++; };
+	let answered = false, permitted = false;
+	window.teamReply = (op, args, row) => {
+		const lead = { ...row, status: answered ? "idle" : "needs_input", taskLifecycle: lifecycle, needsResume: exited,
+			interactionState: lifecycle === "on_hold" ? "blocked" : "available" };
+		const agent = { ...lead, id: "field", displayName: "Survey assistant", taskParentId: lead.id, status: permitted ? "idle" : "needs_input" };
+		const worker = { ...agent, id: "reader", displayName: "Map reader", status: "idle", interactionState: "workflow" };
+		const turn = { id: "survey-1", state: "running", requestedAt: "2026-10-14T10:00:00Z" };
+		const question = { kind: "activity", activityKind: "user_input", sequence: 2, turnId: turn.id, revision: 1,
+			id: "input", requestId: "q1", status: answered ? "resolved" : "pending", summary: "Which crossing should I mark?",
+			detail: { inputMode: "form", schema: { type: "object", properties: {
+				path: { title: "Crossing", type: "string", oneOf: [
+					{ const: "bridge", title: "Footbridge" }, { const: "ford", title: "Lower ford" }] },
+				note: { title: "Field notes", type: "string" } }, required: ["path"] } } };
+		const permission = { ...question, id: "permit", activityKind: "approval", requestId: "2",
+			summary: "Check trail markers", status: permitted ? "resolved" : "pending",
+			detail: { method: "item/commandExecution/requestApproval", commandScopeComplete: true,
+				rawCommand: "node verify.mjs markers.json", cwd: "/work/river  atlas",
+				decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }] } };
+		const task = { taskId: lead.id, lifecycle, revision, operation: stopping ? { command: "hold", phase: "recovery_required" } : undefined };
+		switch (op) {
+			case "getSession": return { session: [lead, agent, worker].find(s => s.id === args.sessionId) };
+			case "listTaskAgents": return { agents: [agent, worker] };
+			case "listCoordinationWork": return { requests: [{ callerSessionId: lead.id, id: "request",
+				targetSessionId: worker.id, phase: "finished", operation: "survey", outcome: "completed", turnId: turn.id }] };
+			case "listReports": return { reports: [{ id: "r", state: "done", projectId: lead.projectId,
+				sessionId: agent.id, note: "Checked the northern approach.", createdAt: turn.requestedAt },
+				{ id: "refs", projectId: lead.projectId, sessionId: agent.id, createdAt: turn.requestedAt, outputs: [
+					{ kind: "artifact", label: "Survey log", reference: "survey.md" },
+					{ kind: "pr_created", label: "Crossings", reference: "https://example.invalid/pull/8" },
+				] }] };
+			case "getSessionConversation": return { sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
+				mode: "chat", controller: "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
+				activities: args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
+					id: "survey", kind: "message", turnId: turn.id, sequence: 1, role: "assistant",
+					text: args.sessionId === lead.id ? "Both routes are mapped." : "I found the old survey markers." }] };
+			case "resolveSessionConversationInput": writes.push(op); answered = true; return {};
+			case "resolveSessionConversationApproval":
+				if (args.sessionId !== agent.id || args.decisionId !== "accept" || args.expected.activityId !== "permit" ||
+					args.expected.conversationId !== "field-chat") throw new Error("Wrong approval");
+				writes.push("allow"); permitted = true; row.status = "idle"; return {};
+			case "getTaskWorkflow": return { task };
+			case "getTaskCostLimit": return { taskId: lead.id, reportedCostUsd: 4.52, maxCostUsd: 12, stopPending: !!window.overBudget, groupReached: !!window.overBudget, reached: false };
+			case "listTaskGroupCosts": return { projectId: lead.projectId, groups: [{ groupId: "park",
+				reportedCostUsd: 16.71, maxCostUsd: 40, taskCount: 4, reportingTaskCount: 3 }] };
+			case "getTaskUsage": return { tasks: [{ sessionId: lead.id, tokens: 35600, cost: 4.52 }] };
+			case "applyTaskCommand":
+				if (args.expectedRevision !== revision) throw new Error("Wrong revision");
+				writes.push(args.command);
+				if (args.command === "hold") stopping = true;
+				else { lifecycle = "open"; exited = true; revision++; }
+				return { task };
+			case "resumeAgent":
+				if (args.expectedOpenRevision !== revision) throw new Error("Wrong resume revision");
+				writes.push(op); exited = false; return { ok: true, sessionId: lead.id };
+		}
+	};
+}
+
+export async function checkTeam({ page, button, before, capture, back, cover, unfold }) {
+	await button(/River Atlas/).click();
+	await button(/Survey creek/).click();
+	await button("Chat").click();
+	const message = page.getByRole("textbox", { name: "Message", exact: true });
+	await message.fill("Keep this lead draft");
+	if (before) {
+		await capture("before-compact");
+		await unfold();
+		await capture("before-expanded");
+		return;
+	}
+	await page.getByRole("radio", { name: "Footbridge" }).check();
+	const note = page.getByRole("textbox", { name: "Field notes" });
+	await note.fill("Check trail access");
+	await note.evaluate(el => el.setSelectionRange(2, 7));
+	await page.waitForFunction(() => sessionStorage.getItem("view")?.includes("[2,7]"));
+	await page.getByText("Which crossing should I mark?").evaluate(el => el.scrollIntoView({ block: "start" }));
+	await capture("question-compact");
+	await unfold();
+	await capture("question-expanded");
+	await page.reload();
+	await note.waitFor();
+	assert.deepEqual(await note.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.value]),
+		[true, 2, 7, "Check trail access"]);
+	assert.ok(await page.getByLabel("Footbridge").isChecked());
+	await page.evaluate(() => { window.aoWindow = { scale: 1.45, ime: true }; window.dispatchEvent(new Event("ao-window")); });
+	await cover();
+	await page.setViewportSize({ width: 365, height: 410 });
+	await note.focus();
+	assert.ok(await note.evaluate(el => el.getBoundingClientRect().width <= 365));
+	await cover();
+	await page.evaluate(() => { window.aoWindow = { scale: 1, ime: false }; window.dispatchEvent(new Event("ao-window")); });
+	await note.press("Tab");
+	assert.equal(await button("Send answer").evaluate(el => el === document.activeElement), true);
+	await button("Send answer").press("Enter");
+	await page.getByText(/user input · resolved/).waitFor();
+	await button("Team").click();
+	await page.getByText("Checked the northern approach.").waitFor();
+	for (const text of ["Survey log", "survey.md", "Crossings", "https://example.invalid/pull/8"])
+		await page.getByText(text, { exact: true }).waitFor();
+	await page.getByText("Survey log", { exact: true }).evaluate(el => el.closest(".team-member").scrollIntoView({ block: "start" }));
+	await capture("team-compact");
+	await unfold();
+	await capture("team-expanded");
+	await button(/Assigned turn/).click();
+	await page.getByText(/Workflow assignment · History only/).waitFor();
+	await page.getByText("I found the old survey markers.").waitFor();
+	assert.equal(await message.count(), 0);
+	await back();
+	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await button("Team").click();
+	await button(/Review permission · Check trail markers/).click();
+	await message.fill("Agent draft");
+	await cover();
+	const directory = "/work/river  atlas";
+	assert.equal(await page.locator(".request.pending code").innerText(), directory);
+	await button("Allow once").click();
+	assert.equal(await page.getByRole("dialog").locator("code").innerText(), directory);
+	await page.getByRole("dialog").getByText("node verify.mjs markers.json").waitFor();
+	for (const value of ["node verify.mjs markers.json", directory]) {
+		assert.ok(await page.getByRole("dialog").getByText(value).evaluate(el => {
+			const bounds = el.closest(".sheet-body").getBoundingClientRect(), text = el.getBoundingClientRect();
+			return bounds.top <= text.top && bounds.bottom >= text.bottom && bounds.right >= text.right;
+		}));
+	}
+	await capture("permission-compact");
+	await back();
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
+	await button("Allow once").click();
+	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Allow once" }).click();
+	await page.getByText(/approval · resolved/).waitFor();
+	await unfold();
+	await back();
+	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await button("Team").click();
+	await button(/Open conversation · Survey assistant/).click();
+	assert.equal(await message.inputValue(), "Agent draft");
+	await back();
+	await page.evaluate(() => { window.overBudget = true; });
+	await button("Details").click();
+	await page.getByText(/Group budget stop/).waitFor();
+	assert.equal(await button("Put on hold").count(), 0);
+	assert.equal(await button("Resume agent").count(), 0);
+	await page.evaluate(() => { window.overBudget = false; });
+	await button("Check task state").click();
+	await button("Put on hold").click();
+	await back();
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow"]);
+	await button("Put on hold").click();
+	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Put on hold" }).click();
+	await page.getByText(/recovery required/).waitFor();
+	assert.equal(await button("Move to active").count(), 0);
+	await capture("stopping-expanded");
+	await page.evaluate(() => window.finishStop());
+	await button("Check task state").click();
+	await button("Move to active").click();
+	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Move to active" }).click();
+	await button("Resume agent").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold"]);
+	await button("Resume agent").click();
+	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Resume agent" }).click();
+	await button("Put on hold").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold", "resumeAgent"]);
+	await button("More").click();
+	await button("Usage & limits").click();
+	await page.getByText(/3 of 4 tasks reporting/).waitFor();
+	await button(/35,600 tokens/).waitFor();
+	await cover();
+	await capture("usage-compact");
+}

@@ -3875,11 +3875,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			return nil
 		}
 		detail, _ := json.Marshal(map[string]any{
-			"inputMode":     event.Input.Mode,
-			"message":       event.Input.Message,
-			"schema":        event.Input.Schema,
-			"url":           event.Input.URL,
-			"elicitationId": event.Input.ElicitationID,
+			"interactionToken": event.InteractionToken,
+			"inputMode":        event.Input.Mode,
+			"message":          event.Input.Message,
+			"schema":           event.Input.Schema,
+			"url":              event.Input.URL,
+			"elicitationId":    event.Input.ElicitationID,
 		})
 		return c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
@@ -4529,6 +4530,7 @@ func mergeApprovalDetail(event ports.ChatEvent) []byte {
 		}
 		decisions = append(decisions, decision)
 	}
+	merged["interactionToken"] = event.InteractionToken
 	merged["decisions"] = decisions
 	encoded, err := json.Marshal(merged)
 	if err != nil {

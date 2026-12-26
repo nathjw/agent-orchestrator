@@ -139,6 +139,10 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         }
         val transport = if (operation.stream) client.newBuilder()
             .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
+        // Native history restore can take ten minutes. Hold drains agents sequentially.
+        // Keep this below the bridge deadline, with room for the identity probes.
+        else if (operation.taskLifecycle) client.newBuilder()
+            .callTimeout(11, TimeUnit.MINUTES).readTimeout(11, TimeUnit.MINUTES).build()
         else if (operation.upload != null || operation.preview != null)
             client.newBuilder().callTimeout(120, TimeUnit.SECONDS).build() else client
         val call = transport.newCall(request.build())

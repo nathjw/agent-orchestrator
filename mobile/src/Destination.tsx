@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { FileComposer } from "./Attachments";
 import { ArtifactLinks, useEvidence } from "./Evidence";
+import { Team } from "./Team";
+import { TaskControls, Usage } from "./TaskControls";
 import { Chat } from "./Chat";
 import { Results, useQueueEdits, WorkflowFiles } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
@@ -148,29 +150,36 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	</ReadingPane>;
 	const tabs: TaskTab[] = ["Summary"];
 	if (row.mode === "chat") tabs.push("Chat");
+	if (query.value?.lead.kind === "worker") tabs.push("Team", "Details");
 	if (row.workflowRef) tabs.push("Run");
 	if (row.prs.length || row.branchState) tabs.push("Changes");
 	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
+	const heading = target.tab === "Team" || target.tab === "Details" ? query.value!.lead : row;
 	const fullView = (!target.messageId || target.tab === "Chat") && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
-			select={tab => nav.replace({ ...target, tab, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
+			select={tab => (tab === "Team" || tab === "Details" ? nav.open : nav.replace)({ ...target, tab, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
 		{fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
 			<Chat key={key} row={row} lead={query.value!.lead} handle={host.handle} client={client} stale={!!query.error}
-				nav={nav} messageId={target.messageId} />
+				nav={nav} messageId={target.messageId} turnId={target.turnId} />
 		</> : <ReadingPane scope={scope} label="Task details">
 			<section className="summary">
 				<QueryState query={query} name="task details" />
 				<div data-anchor="title">
-					<small>{row.id} · {row.taskParentId ? "Task agent" : !project ? "General Chat" :
-						row.kind === "orchestrator" ? "Orchestrator" : types[row.taskType]}</small>
-					<h2>{title(row)}</h2>
-					<TaskStatus row={row} />
+					<small>{heading.id} · {heading.taskParentId ? "Task agent" : !project ? "General Chat" :
+						heading.kind === "orchestrator" ? "Orchestrator" : types[heading.taskType]}</small>
+					<h2>{title(heading)}</h2>
+					{target.tab !== "Details" && target.tab !== "Team" && <TaskStatus row={row} />}
 				</div>
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
+					target.tab === "Team" ? query.value?.unavailable ? <p role="alert">Task agents unavailable.</p> :
+						<Team lead={query.value!.lead} agents={query.value!.agents} nav={nav} client={client} /> :
+					target.tab === "Details" ? <TaskControls key={target.instance} lead={query.value!.lead} client={client} stale={!!query.error} /> :
 					target.tab === "Summary" ? <>
 						<Summary row={row} />
+						{row.mode === "chat" && row.status === "needs_input" && <button onClick={() =>
+							nav.open(taskRoute(query.value!.lead, { tab: "Chat" }, row.taskParentId ? row : undefined))}>Review request in Chat</button>}
 						{!row.taskParentId && query.value?.agents.map(child =>
 							<button className="secondary" key={instance(child)} data-anchor={instance(child)}
 								onClick={() => nav.open(taskRoute(row, {}, child))}>
@@ -212,6 +221,9 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 		</ReadingPane>;
 	}
 	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
+	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage" }} label="Usage & limits">
+		<Usage client={context.client} project={context.project} nav={nav} />
+	</ReadingPane>;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>
 			<h2>Settings</h2>

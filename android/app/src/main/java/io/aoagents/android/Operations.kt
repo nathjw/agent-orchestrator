@@ -20,6 +20,7 @@ internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
     val stream: Boolean = false,
+    val taskLifecycle: Boolean = false,
     val noContent: Boolean = false,
     val upload: Upload? = null,
     val edit: Boolean = false,
@@ -59,6 +60,67 @@ internal class Operation private constructor(
                     fields("sessionId")
                     val suffix = if (name == "getWorkflowRun") "/run" else ""
                     Operation(route("sessions/${args.identifier("sessionId")}/workflow$suffix"))
+                }
+                "listTaskGroupCosts", "listReports", "getTaskUsage" -> {
+                    fields("projectId")
+                    val project = args.identifier("projectId")
+                    if (name == "listTaskGroupCosts") Operation(route("projects/$project/task-groups/costs"))
+                    else {
+                        val path = if (name == "listReports") "reports" else "usage/tasks"
+                        Operation(route(path).newBuilder().addQueryParameter("projectId", project).build())
+                    }
+                }
+                "listCoordinationWork" -> {
+                    fields("callerSessionId")
+                    Operation(route("work-requests").newBuilder()
+                        .addQueryParameter("callerSessionId", args.identifier("callerSessionId"))
+                        .addQueryParameter("limit", "100").build())
+                }
+                "getTaskCostLimit" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/cost-limit"))
+                }
+                "resumeAgent" -> {
+                    fields("sessionId", "expectedOpenRevision")
+                    val revision = if (args["expectedOpenRevision"] == 0.0) 0L else args.positive("expectedOpenRevision")
+                    val url = route("sessions/${args.identifier("sessionId")}/resume-agent").newBuilder()
+                        .addQueryParameter("expectedOpenRevision", revision.toString()).build()
+                    Operation(url, "", taskLifecycle = true)
+                }
+                "applyTaskCommand" -> {
+                    fields("sessionId", "command", "expectedRevision", "requestId")
+                    require(args.text("command") in setOf("hold", "release_hold"))
+                    require(creationId.matches(args.text("requestId")))
+                    val revision = if (args["expectedRevision"] == 0.0) 0L else args.positive("expectedRevision")
+                    val body = args.filterKeys { it != "sessionId" } + ("expectedRevision" to revision)
+                    Operation(route("sessions/${args.identifier("sessionId")}/workflow"), json.toJson(body), taskLifecycle = true)
+                }
+                "resolveSessionConversationInput", "resolveSessionConversationApproval" -> {
+                    val approval = name == "resolveSessionConversationApproval"
+                    fields("sessionId", "requestId", "expected", if (approval) "decisionId" else "content")
+                    val ref = args["expected"] as Map<*, *>
+                    require(ref.keys == setOf("conversationId", "activityId", "revision"))
+                    for (key in listOf("conversationId", "activityId")) require(ref.text(key).length in 1..512)
+                    val revision = if (ref["revision"] == 0.0) 0L else ref.positive("revision")
+                    val body = mutableMapOf<String, Any>("expected" to (ref + ("revision" to revision)))
+                    if (approval) {
+                        body["decisionId"] = args.text("decisionId").also { require(it.isNotBlank() && it.length <= 512) }
+                    } else {
+                        val content = args["content"] as Map<*, *>
+                        require(content.size in 1..64 && content.all { (key, value) ->
+                            key is String && key.length in 1..256 && (value is Boolean || value is String ||
+                                value is List<*> && value.size <= 128 && value.all { it is String })
+                        })
+                        body["action"] = "accept"
+                        body["content"] = content
+                    }
+                    val request = args.text("requestId")
+                    require(request.length in 1..512 && request !in setOf(".", "..") &&
+                        request.none { it.isISOControl() || it == '\\' })
+                    val path = if (approval) "approvals" else "inputs"
+                    val url = route("sessions/${args.identifier("sessionId")}/conversation/$path")
+                        .newBuilder().addPathSegment(request).addPathSegment("resolve").build()
+                    Operation(url, json.toJson(body), noContent = true)
                 }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })

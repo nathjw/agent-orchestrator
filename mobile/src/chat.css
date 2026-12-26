@@ -45,3 +45,24 @@
 .ime .primary:has(.chat) > :is(.tabs,.bar) { display: none; }
 .ime .chat { min-height: 11rem; }
 .ime .reply { max-height: 65%; }
+.request, .team-member, .usage-panel {
+	background: var(--card); padding: .875rem; border: 1px solid var(--border);
+	border-radius: .875rem; display: grid; gap: .625rem; overflow-wrap: anywhere;
+}
+.request.pending { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); }
+.working-directory { white-space: break-spaces; overflow-wrap: anywhere; user-select: text; }
+.request fieldset { margin: 0; padding: .5rem; }
+.request .answer-fields { display: grid; gap: .75rem; padding: 0; border: none; }
+.request .choice { padding: .375rem; }
+.request .choice:has(:checked) { background: var(--selected); border-radius: var(--radius); }
+.request .choice input { flex: none; padding: 0; min-height: 1.4rem; height: 1.4rem; }
+.request .choice small { display: block; }
+.request textarea { min-height: 5rem; }
+.request pre, .sheet-body pre, .team-member pre {
+	margin: 0; background: var(--background); white-space: pre-wrap; overflow-wrap: anywhere;
+	padding: .75rem; border-radius: .5rem; user-select: text;
+}
+.request [role="alert"] { color: var(--red); }
+
+.ime .chat:has(.answer-fields textarea:focus) .reply { display: none; }
+.usage-panel progress { width: 100%; accent-color: var(--blue); }

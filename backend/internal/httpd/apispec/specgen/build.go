@@ -1619,7 +1619,7 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", id: "resolveSessionConversationApproval", tag: "conversations",
 			summary:    "Answer a pending approval in a chat session",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.ConversationRequestIDParam{}},
-			reqBody:    controllers.ResolveConversationApprovalRequest{},
+			reqBody:    controllers.SessionApprovalRequest{},
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -1633,7 +1633,7 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", id: "resolveSessionConversationInput", tag: "conversations",
 			summary:    "Answer a structured input request in a chat session",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.ConversationRequestIDParam{}},
-			reqBody:    controllers.ResolveConversationInputRequest{},
+			reqBody:    controllers.SessionInputRequest{},
 			resps: []respUnit{
 				{http.StatusNoContent, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -3769,8 +3769,9 @@ func sessionOperations() []operation {
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/resume-agent", id: "resumeAgent", tag: "sessions",
 			summary:    "Resume an exited agent in its existing session",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ResumeAgentQuery{}},
 			resps: []respUnit{
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusOK, controllers.ResumeAgentResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},

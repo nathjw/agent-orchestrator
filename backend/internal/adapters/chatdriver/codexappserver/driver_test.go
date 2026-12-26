@@ -594,7 +594,13 @@ func TestApprovalIsParkedUntilResolved(t *testing.T) {
 	}
 	srv.mu.Unlock()
 
-	if err := conv.ResolveRequest(context.Background(), "0", ports.ChatDecision{ID: "accept"}); err != nil {
+	if ev.InteractionToken == "" {
+		t.Fatal("missing callback identity")
+	}
+	if err := conv.ResolveRequest(t.Context(), ev.RequestID, ports.ChatDecision{ID: "accept", InteractionToken: "prior"}); !errors.Is(err, ports.ErrChatRequestNotPending) {
+		t.Fatalf("stale token consumed approval: %v", err)
+	}
+	if err := conv.ResolveRequest(context.Background(), "0", ports.ChatDecision{ID: "accept", InteractionToken: ev.InteractionToken}); err != nil {
 		t.Fatalf("ResolveRequest: %v", err)
 	}
 
@@ -1946,5 +1952,25 @@ func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
 	}
 	if tier, ok := params["serviceTier"]; ok {
 		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
+	}
+}
+
+func TestAndroidCommandScope(t *testing.T) {
+	for _, tc := range []struct {
+		fields   string
+		complete bool
+	}{
+		{`"availableDecisions":["accept","acceptForSession","decline"]`, true},
+		{`"availableDecisions":[{"accept":{"extended":true}}]`, false},
+		{`"networkApprovalContext":{"host":"example.invalid"}`, false},
+		{`"additionalPermissions":{"network":true}`, false},
+		{`"newProviderScope":true`, false},
+	} {
+		params := json.RawMessage(`{"command":"pwd","cwd":"/work",` + tc.fields + `}`)
+		_, _, raw, _ := parseApproval("item/commandExecution/requestApproval", params)
+		var detail map[string]any
+		if err := json.Unmarshal(raw, &detail); err != nil || (detail["commandScopeComplete"] == true) != tc.complete {
+			t.Fatalf("%s: %s", tc.fields, raw)
+		}
 	}
 }

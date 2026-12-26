@@ -257,3 +257,20 @@ it("drops cancelled and stale queued operations without posting them or using th
 	await Promise.allSettled([...reads, next, stream]);
 	expect(f.ops().filter(op => op === "cancel")).toHaveLength(5);
 });
+
+it.each(["resumeAgent", "applyTaskCommand"] as const)("keeps a slow %s alive for the daemon budget", async op => {
+	vi.useFakeTimers();
+	const f = fixture(), lost = vi.fn();
+	const client = new PairedClient(f.port, a, lost);
+	client.reconciled(0);
+	const pending = op === "resumeAgent" ?
+		client.write(op, { sessionId: "task", expectedOpenRevision: 2 }, 0) :
+		client.write(op, { sessionId: "task", expectedRevision: 2, command: "hold", requestId: "hold" }, 0);
+	const received = expect(pending).resolves.toMatchObject({ status: 200 });
+	vi.advanceTimersByTime(600000);
+	f.reply({ ok: true });
+	await received;
+	expect(lost).not.toHaveBeenCalled();
+	expect(f.ops()).toEqual([op]);
+	client.close();
+});

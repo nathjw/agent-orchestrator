@@ -5555,3 +5555,50 @@ func TestModelAdmissionRejectsUnadvertisedAlias(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidACPParkedInteraction(t *testing.T) {
+	c := &conversation{events: make(chan ports.ChatEvent, 4), pending: map[string]*parkedPermission{}, pendingInputs: map[string]*parkedInput{}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	for _, form := range []bool{false, true} {
+		go func() {
+			var err error
+			if form {
+				_, err = c.requestInput(ctx, "id", ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Schema: map[string]any{"properties": map[string]any{"note": map[string]any{"type": "string"}}}})
+			} else {
+				_, err = c.requestApproval(ctx, "id", ClientApprovalRequest{Decisions: []ports.ChatDecisionOption{{ID: "ok", Kind: ports.ChatDecisionAllowOnce}}})
+			}
+			done <- err
+		}()
+		var ev ports.ChatEvent
+		select {
+		case ev = <-c.events:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if ev.InteractionToken == "" {
+			t.Fatal("missing callback identity")
+		}
+		answer := func(token string) error {
+			if form {
+				return c.ResolveInput(ctx, ev.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"note": "here"}, InteractionToken: token})
+			}
+			return c.ResolveRequest(ctx, ev.RequestID, ports.ChatDecision{ID: "ok", InteractionToken: token})
+		}
+		if err := answer("old"); !errors.Is(err, ports.ErrChatRequestNotPending) {
+			t.Fatalf("stale token: %v", err)
+		}
+		if err := answer(ev.InteractionToken); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-c.events: // Resolution
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}

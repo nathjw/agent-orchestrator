@@ -93,7 +93,9 @@ jobs:
           node mobile/discovery.mjs
           node mobile/discovery.mjs --files
           node mobile/discovery.mjs --chat
-          (cd backend && go test ./internal/httpd -run ^TestAndroidChatTwoClients$)
+          node mobile/discovery.mjs --team
+          (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+          (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume)$')
           if grep -Rq "Compare tile providers" mobile/dist; then exit 1; fi
       - name: Launch offline and test pairing, resize, recreation and Android Back
         run: |

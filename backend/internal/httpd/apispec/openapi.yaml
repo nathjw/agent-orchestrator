@@ -10031,7 +10031,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ResolveConversationApprovalRequest'
+              $ref: '#/components/schemas/ControllersSessionApprovalRequest'
         required: true
       responses:
         "204":
@@ -10346,7 +10346,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ResolveConversationInputRequest'
+              $ref: '#/components/schemas/ControllersSessionInputRequest'
         required: true
       responses:
         "204":
@@ -13759,6 +13759,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Resume only this revision of an open task. Never reopen completed
+          work or release queue holds.
+        in: query
+        name: expectedOpenRevision
+        schema:
+          description: Resume only this revision of an open task. Never reopen completed
+            work or release queue holds.
+          format: int64
+          minimum: 0
+          type: integer
       responses:
         "200":
           content:
@@ -13766,6 +13776,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ResumeAgentResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -20028,6 +20044,20 @@ components:
       required:
       - kind
       type: object
+    ChatInteractionReference:
+      properties:
+        activityId:
+          type: string
+        conversationId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+      required:
+      - conversationId
+      - activityId
+      - revision
+      type: object
     ChatMarkdownSelection:
       properties:
         captureMode:
@@ -21258,6 +21288,15 @@ components:
       - harness
       - memory
       type: object
+    ControllersSessionApprovalRequest:
+      properties:
+        decisionId:
+          type: string
+        expected:
+          $ref: '#/components/schemas/ChatInteractionReference'
+      required:
+      - decisionId
+      type: object
     ControllersSessionForkOptionsResponse:
       properties:
         allowed:
@@ -21337,6 +21376,22 @@ components:
       - title
       - exists
       type: object
+    ControllersSessionInputRequest:
+      properties:
+        action:
+          enum:
+          - accept
+          - decline
+          - cancel
+          type: string
+        content:
+          additionalProperties: {}
+          type: object
+        expected:
+          $ref: '#/components/schemas/ChatInteractionReference'
+      required:
+      - action
+      type: object
     ControllersSessionView:
       properties:
         activity:
@@ -21404,6 +21459,17 @@ components:
           - "null"
           - string
         id:
+          type: string
+        interactionState:
+          description: Additional input fences on session detail and task agent reads.
+            Absence means unknown. Check lifecycle and controller readiness separately.
+          enum:
+          - available
+          - blocked
+          - queue_hold
+          - checkpoint
+          - transition
+          - workflow
           type: string
         isPinned:
           type: boolean
@@ -21473,6 +21539,8 @@ components:
           items:
             $ref: '#/components/schemas/SessionPRFacts'
           type: array
+        queueOwned:
+          type: boolean
         requestedOutput:
           enum:
           - artifact

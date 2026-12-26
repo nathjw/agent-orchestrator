@@ -851,6 +851,10 @@ func (c *conversation) ResolveRequest(ctx context.Context, requestID string, dec
 		// required: a stale card must never resolve a newer request.
 		return fmt.Errorf("%w: %q", ports.ErrChatRequestNotPending, requestID)
 	}
+	if decision.InteractionToken != "" && decision.InteractionToken != parked.token {
+		c.mu.Unlock()
+		return ports.ErrChatRequestNotPending
+	}
 	reply, err := parked.reply(decision)
 	if err != nil {
 		c.mu.Unlock()
@@ -875,6 +879,7 @@ func (c *conversation) ResolveRequest(ctx context.Context, requestID string, dec
 // (acceptWithExecpolicyAmendment), and a client that only knows the id cannot
 // reconstruct them. AO echoes what the provider sent rather than rebuilding it.
 type parkedRequest struct {
+	token   string
 	ch      chan ports.ChatDecision
 	offered map[string]json.RawMessage
 }
@@ -947,19 +952,21 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		c.mu.Unlock()
 		return nil, errors.New("server request id is already pending")
 	}
-	c.pending[requestID] = &parkedRequest{ch: ch, offered: offered}
+	token := uuid.NewString()
+	c.pending[requestID] = &parkedRequest{token: token, ch: ch, offered: offered}
 	c.mu.Unlock()
 
 	c.emit(ports.ChatEvent{
-		Kind:           ports.ChatEventApprovalRequested,
-		ProviderTurnID: turnID,
-		ProviderItemID: requestID,
-		RequestID:      requestID,
-		ActivityKind:   kind,
-		ActivityStatus: domain.ActivityStatusPending,
-		Summary:        summary,
-		Detail:         detail,
-		Decisions:      decisions,
+		Kind:             ports.ChatEventApprovalRequested,
+		InteractionToken: token,
+		ProviderTurnID:   turnID,
+		ProviderItemID:   requestID,
+		RequestID:        requestID,
+		ActivityKind:     kind,
+		ActivityStatus:   domain.ActivityStatusPending,
+		Summary:          summary,
+		Detail:           detail,
+		Decisions:        decisions,
 	})
 
 	select {
@@ -1193,6 +1200,35 @@ type approvalPayload struct {
 	AvailableDecisions []json.RawMessage `json:"availableDecisions"`
 }
 
+// A command and cwd alone do not describe network access, additional
+// permissions or a provider extension. Only mark the simple form reviewable.
+// Desktop still receives the original offered options, including amendments.
+func plainCommandScope(params json.RawMessage, options []ports.ChatDecisionOption) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(params, &keys) != nil {
+		return false
+	}
+	for key, value := range keys {
+		switch key {
+		case "threadId", "turnId", "itemId", "command", "cwd", "reason", "commandActions",
+			"startedAtMs", "availableDecisions", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments":
+		default:
+			if string(value) != "null" {
+				return false
+			}
+		}
+	}
+	for _, option := range options {
+		if option.Kind == ports.ChatDecisionAllowOnce || option.Kind == ports.ChatDecisionRejectOnce {
+			var plain string
+			if json.Unmarshal(option.Raw, &plain) != nil || option.ID != plain {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // parseApproval extracts the decisions, label, and neutral detail for a request.
 func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionOption, string, []byte, string) {
 	var p approvalPayload
@@ -1218,6 +1254,9 @@ func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionO
 	}
 
 	detail := map[string]any{"method": method}
+	if method == "item/commandExecution/requestApproval" && p.Command != "" && p.Cwd != "" && plainCommandScope(params, options) {
+		detail["commandScopeComplete"] = true
+	}
 	if p.Command != "" {
 		detail["command"] = commanddetail.UnwrapShell(p.Command)
 		detail["rawCommand"] = p.Command

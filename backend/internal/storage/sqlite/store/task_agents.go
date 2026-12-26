@@ -106,3 +106,43 @@ func (s *Store) SetTaskAgentStopPending(ctx context.Context, id domain.SessionID
 	})
 	return err
 }
+
+// InteractionState is a read-only projection for session details and the
+// agent roster. Ordinary session lists do not need these extra reads.
+func (s *Store) InteractionState(ctx context.Context, rec domain.SessionRecord) (string, error) {
+	if rec.WorkQueueHeld {
+		return "queue_hold", nil
+	}
+	if rec.TaskParentID != "" {
+		owned, err := s.qr.WorkflowConversationOwned(ctx, gen.WorkflowConversationOwnedParams{
+			CallerSessionID: string(rec.TaskParentID), TargetSessionID: string(rec.ID),
+		})
+		if err != nil || owned {
+			return "workflow", err
+		}
+	}
+	for _, id := range []domain.SessionID{rec.ID, rec.TaskParentID} {
+		if id != "" {
+			if paused, err := s.CooperativePauseActive(ctx, id); err != nil || paused {
+				return "checkpoint", err
+			}
+		}
+	}
+	if _, active, err := s.GetActiveSessionInterfaceTransition(ctx, rec.ID); err != nil || active {
+		return "transition", err
+	}
+	if rec.ExecutionBlocked() || rec.IsTerminated {
+		return "blocked", nil
+	}
+	return "available", nil
+}
+
+func (s *Store) PendingInteraction(ctx context.Context, conversation, request string) (domain.ConversationActivity, error) {
+	row, err := s.qr.SelectConversationActivityByRequest(ctx, gen.SelectConversationActivityByRequestParams{
+		ConversationID: conversation, RequestID: request,
+	})
+	if err == sql.ErrNoRows {
+		return domain.ConversationActivity{}, nil
+	}
+	return activityToDomain(row), err
+}

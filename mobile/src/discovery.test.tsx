@@ -1,17 +1,20 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
 import { ProjectHome } from "./ProjectHome";
+import { Team } from "./Team";
+import { TaskControls } from "./TaskControls";
+import { canReply } from "./conversation";
 import { Workspace } from "./Workspace";
 import { presentation, taskRoute } from "./discovery";
 import { Destination } from "./Destination";
-import { Shell, type Detail } from "./Shell";
+import { Shell, type Detail, type Navigation } from "./Shell";
 
 const button = (name: RegExp | string) => screen.getByRole("button", { name });
 const back = () => act(() => { expect(window.aoBack?.()).toBe(true); });
 const task: Session = { id: "same-1", projectId: "same", kind: "worker", mode: "chat", status: "idle", taskType: "planning",
-	statusReadiness: "ready", displayName: "Site plan", harness: "codex", prs: [],
+	interactionState: "available", statusReadiness: "ready", displayName: "Site plan", harness: "codex", prs: [],
 	createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
 	activity: { state: "idle", lastActivityAt: "" }, autoInjectCI: false, autoInjectReview: false, autoReviewEnabled: false,
 	chatProviderPreserved: false, displayStatus: "Idle", isPinned: false, isTerminated: false, kanbanColumn: "building",
@@ -522,4 +525,93 @@ it("limits delayed reads on live invalidation with a saved preview open in proje
 	expect(calls.slice(start).map(c => c.op).sort()).toEqual([...Object.keys(replies), "getSession", "getSession"].sort());
 	expect(screen.getByText("Pinned evidence")).toBeVisible();
 	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("requires positive host input eligibility for an ordinary agent reply", () => {
+	const child = { ...task, id: "field", taskParentId: task.id };
+	expect(canReply(child)).toBe(true);
+	for (const patch of [
+		{ taskAgentArchived: true }, { taskAgentLocked: true }, { taskAgentStopPending: true },
+		{ taskCostLimitReached: true }, { taskLifecycle: "on_hold" }, { taskOperationId: "stopping" },
+		{ interactionState: "checkpoint" }, { interactionState: "workflow" },
+		{ interactionState: "transition" }, { interactionState: "queue_hold" }, { interactionState: undefined },
+	] as Partial<Session>[]) expect(canReply({ ...child, ...patch })).toBe(false);
+});
+
+it("rechecks the task revision, prevents offline holds and keeps incompatible host errors visible", async () => {
+	const { client, port, calls, respond } = paired();
+	const lead: Session = { ...task, taskLifecycle: "open" };
+	const view = (online: boolean) => <Workspace port={port} handle="Home">
+		<TaskControls client={online ? client : undefined} lead={lead} stale={false} />
+	</Workspace>;
+	const read = async (revision: number, reached = false) => {
+		await respond("getSession", { session: lead });
+		await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", revision } });
+		await respond("getTaskCostLimit", { taskId: lead.id, reached, stopPending: false });
+	};
+	client.reconciled(0);
+	const app = render(view(true));
+	await read(1, true);
+	expect(screen.getByText(/Task budget stop/)).toBeVisible();
+	expect(screen.queryByText("Put on hold")).toBeNull();
+	fireEvent.click(button("Check task state"));
+	await read(1);
+	const hold = () => fireEvent.click(screen.getAllByRole("button", { name: "Put on hold" }).at(-1)!);
+	hold();
+	const dialog = screen.getByRole("dialog");
+	expect(dialog).toHaveTextContent("lane slot");
+	const confirm = within(dialog).getByRole("button", { name: "Put on hold" });
+	act(() => client.invalidate({ projectId: "elsewhere", sessionId: "other", type: "session_updated", seq: "1" }));
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeDisabled();
+	fireEvent.click(confirm);
+	expect(calls.some(c => c.op === "applyTaskCommand")).toBe(false);
+	act(() => client.reconciled(client.version));
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeEnabled();
+	app.rerender(view(false));
+	expect(button("Put on hold")).toBeDisabled();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	hold();
+	app.rerender(view(true));
+	await read(1);
+	hold();
+	hold();
+	await read(2);
+	expect(screen.getByRole("alert")).toHaveTextContent("latest task state");
+	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(0);
+	await read(2);
+	act(() => client.reconciled(client.version));
+	hold();
+	hold();
+	await read(2);
+	await respond("applyTaskCommand", {}, 501);
+	await read(2);
+	expect(screen.getByRole("alert")).toHaveTextContent("Put on hold unavailable");
+	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(1);
+});
+
+it("removes answered request links when the roster becomes idle before the conversation refresh", async () => {
+	vi.useFakeTimers();
+	const { client, respond, calls } = paired();
+	const agent: Session = { ...task, id: "member", taskParentId: task.id, status: "needs_input" };
+	const view = (row: Session) => <Team lead={task} agents={[row]} client={client} nav={{} as Navigation} />;
+	const app = render(view(agent));
+	const pending = { mode: "chat", sessionId: agent.id, conversationId: "chat", messages: [], turns: [],
+		activities: [{ id: "q", kind: "activity", activityKind: "user_input", status: "pending", summary: "Pick a route" }] };
+	await respond("getSessionConversation", pending);
+	await respond("listCoordinationWork", { requests: [] });
+	await respond("listReports", { reports: [] });
+	expect(button(/Answer question/)).toBeVisible();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	const reads = calls.filter(c => c.op === "getSessionConversation");
+	expect(reads).toHaveLength(2);
+	app.rerender(view({ ...agent, status: "idle" }));
+	expect(screen.queryByText(/Answer question/)).toBeNull();
+	expect(screen.queryByText(/pending requests/)).toBeNull();
+	await act(async () => reads[1].reply(pending));
+	expect(screen.queryByText(/Answer question/)).toBeNull();
+	app.rerender(view(agent));
+	expect(screen.getByText(/Loading pending requests/)).toBeVisible();
+	expect(screen.queryByText(/Answer question/)).toBeNull();
 });

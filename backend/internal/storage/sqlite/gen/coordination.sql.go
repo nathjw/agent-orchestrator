@@ -700,6 +700,29 @@ func (q *Queries) WorkflowConversationBusy(ctx context.Context, arg WorkflowConv
 	return column_1, err
 }
 
+const workflowConversationOwned = `-- name: WorkflowConversationOwned :one
+SELECT EXISTS (
+    SELECT 1 FROM coordination_work_requests w
+    JOIN workflow_commands c ON c.agent_request = w.id
+    WHERE w.target_session_id = ?1
+      AND w.caller_session_id = ?2 AND w.wake_suppressed
+)
+`
+
+type WorkflowConversationOwnedParams struct {
+	TargetSessionID string
+	CallerSessionID string
+}
+
+// A workflow can reuse an agent after a turn ends. Its recorded assignment
+// remains workflow history even while no provider call is in flight.
+func (q *Queries) WorkflowConversationOwned(ctx context.Context, arg WorkflowConversationOwnedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowConversationOwned, arg.TargetSessionID, arg.CallerSessionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const workflowTurnInHistory = `-- name: WorkflowTurnInHistory :one
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT active_branch_id, latest_sequence FROM conversations
