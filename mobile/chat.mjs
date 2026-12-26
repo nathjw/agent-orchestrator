@@ -114,6 +114,13 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await pane.locator('[data-anchor="m48"]').waitFor();
 	assert.deepEqual(await anchor(), position);
 	await button(/Latest/).click();
+	const quote = pane.locator('[data-anchor="m177"]').getByText("Quote");
+	await page.evaluate(() => window.getSelection().removeAllRanges());
+	await quote.click();
+	assert.equal((await page.locator(".quoted blockquote").textContent()).replace(/\s+/g, " "),
+		"The northern footbridge is open. The lower ford is still underwater. " +
+		"const route = crossings.filter(point => point.status === 'open'); Read the field report");
+	await button("Remove quote").click();
 	await pane.getByText("northern footbridge", { exact: true }).evaluate(el => {
 		const range = new Range();
 		range.selectNodeContents(el);
@@ -122,7 +129,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	});
 	const activeQuote = pane.locator('[data-anchor="m179"]').getByText("Quote");
 	assert.equal(await activeQuote.count(), 0);
-	await pane.locator('[data-anchor="m177"]').getByText("Quote").click();
+	await quote.click();
 	assert.equal(await page.locator(".quoted blockquote").textContent(), "northern footbridge");
 	await button("Attach files").click();
 	await button(/Preview Field report/).waitFor();

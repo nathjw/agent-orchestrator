@@ -116,7 +116,32 @@ it("restores the quote and unsent text on recreation and never replays a lost re
 	expect(calls).toHaveLength(1);
 });
 
-it("checks uncertain steering with the original receipt only and never falls through to queue", async () => {
+it("sends the rendered excerpt when tapping Quote without selecting text", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [{ ...running, state: "completed" }];
+	state.chat.messages = [{ ...message(1, "Use **bold** text"), turnId: running.id }];
+	render(view(connect()));
+	await screen.findByText("bold");
+	window.getSelection()?.removeAllRanges();
+	fireEvent.click(button("Quote"));
+	text("How?");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({
+		excerpts: [{ conversationId: "main", messageId: "1", revision: 1, text: "Use bold text" }],
+	});
+	await act(async () => calls[0].respond(202, { duplicate: false, state: "running" }));
+});
+
+const guardRefusals = [
+	{ status: 409, code: "TASK_AGENT_READ_ONLY" },
+	{ status: 503, code: "UPDATE_IN_PROGRESS" },
+];
+
+it.each([
+	...guardRefusals, { status: 503, code: "CHAT_CONTROLLER_NOT_READY" },
+])("keeps uncertain guidance receipt-only when lookup returns $code", async ({ status, code }) => {
 	const { state, calls, view, connect } = fixture();
 	state.chat.turns = [running];
 	state.chat.capabilities = ["steer"];
@@ -136,7 +161,7 @@ it("checks uncertain steering with the original receipt only and never falls thr
 	await waitFor(() => expect(calls).toHaveLength(2));
 	expect(calls.map(c => c.op)).toEqual(["steerSessionConversationTurn", "steerSessionConversationTurn"]);
 	expect(calls[1].args).toEqual({ sessionId: row.id, clientMessageId: calls[0].args.clientMessageId, text: "", recoverOnly: true });
-	await act(async () => calls[1].respond(503, { code: "CHAT_CONTROLLER_NOT_READY" }));
+	await act(async () => calls[1].respond(status, { code }));
 	act(() => client.reconciled(client.version));
 	expect(button("Queue message")).toBeDisabled();
 	fireEvent.click(button("Check guidance receipt"));
@@ -251,14 +276,17 @@ it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", 
 	expect(button("Retry · Send message")).toBeEnabled();
 });
 
-it("unlocks corrected guidance after a definitive reset command refusal", async () => {
+it.each([
+	...guardRefusals, { status: 400, code: "CHAT_RESET_COMMAND_BLOCKED" },
+])("unlocks guidance after $code on initial dispatch", async ({ status, code }) => {
 	const { state, calls, view, connect } = fixture();
 	state.chat.turns = [running];
 	state.chat.capabilities = ["steer"];
 	const client = connect();
 	render(view(client));
 	await screen.findByText("First reply");
-	text("/clear");
+	const draft = code === "CHAT_RESET_COMMAND_BLOCKED" ? "/clear" : "Go west";
+	text(draft);
 	const steer = async () => {
 		await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
 		fireEvent.click(button("Steer current turn"));
@@ -266,9 +294,9 @@ it("unlocks corrected guidance after a definitive reset command refusal", async 
 	};
 	await steer();
 	await waitFor(() => expect(calls).toHaveLength(1));
-	await act(async () => calls[0].respond(400, { code: "CHAT_RESET_COMMAND_BLOCKED" }));
+	await act(async () => calls[0].respond(status, { code }));
 	act(() => client.reconciled(client.version));
-	expect(screen.getByLabelText("Message")).toHaveValue("/clear");
+	expect(screen.getByLabelText("Message")).toHaveValue(draft);
 	expect(screen.queryByText("Check guidance receipt")).toBeNull();
 	text("Go west");
 	await steer();

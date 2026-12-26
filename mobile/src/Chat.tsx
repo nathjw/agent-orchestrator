@@ -77,7 +77,13 @@ function Bubble({ message, turn, name, quote, open, handle, preview }: {
 			{message.streaming && <small>Writing…</small>}
 			{human && turn?.state === "queued" && <small>Queued</small>}
 			{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
-				onClick={e => { quote(selected() || (e.detail && picked.current) || body); picked.current = ""; }}>Quote</button>}
+				onClick={e => {
+					// The host matches visible words. innerText preserves boundaries between rendered blocks.
+					const node = content.current;
+					const text = selected() || (e.detail && picked.current) || (node?.innerText ?? node?.textContent)?.trim();
+					picked.current = "";
+					if (text) quote(text);
+				}}>Quote</button>}
 		</div>
 		{message.content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
 			<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>)}

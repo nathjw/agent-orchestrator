@@ -20,13 +20,18 @@ function steerRefused(error: HostError, recovery: boolean) {
 	if (["CHAT_NO_ACTIVE_TURN", "CHAT_INTERFACE_TRANSITION", "CHAT_TURN_NOT_STEERABLE",
 		"CHAT_STEER_UNSUPPORTED", "CHAT_UNSUPPORTED_STEER_CONTENT", "CHAT_PROVIDER_REFUSED"].includes(code)) return true;
 	return !recovery && (error.failure === "STALE" || ["CHAT_RESET_COMMAND_BLOCKED", "CHAT_STEER_TEXT_REQUIRED",
-		"SESSION_MODE_MISMATCH", "CHAT_CONTROLLER_NOT_READY", "CHAT_AUTH_REQUIRED"].includes(code));
+		"TASK_AGENT_READ_ONLY", "UPDATE_IN_PROGRESS", "SESSION_MODE_MISMATCH", "CHAT_CONTROLLER_NOT_READY",
+		"CHAT_AUTH_REQUIRED"].includes(code));
 }
 
 function failure(error: unknown) {
 	if (error instanceof Error && error.message === "STALE_QUOTE" ||
 		error instanceof HostError && error.body?.code === "CHAT_EXCERPT_STALE")
 		return "The quoted reply changed or is unavailable. Remove the quote or select it again.";
+	if (error instanceof HostError && error.body?.code === "TASK_AGENT_READ_ONLY")
+		return "This agent is read-only. Check its status before trying again.";
+	if (error instanceof HostError && error.body?.code === "UPDATE_IN_PROGRESS")
+		return "The host is updating. Try again when the update finishes.";
 	if (error instanceof HostError && error.body?.code === "CHAT_RESET_COMMAND_BLOCKED")
 		return "Reset commands can’t be sent in chat. Edit your draft and try again.";
 	if (error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN")
