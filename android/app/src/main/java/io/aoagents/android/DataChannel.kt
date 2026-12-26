@@ -1,0 +1,102 @@
+package io.aoagents.android
+
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+// The trusted frame has one foreground subscription and four short operations.
+// All ownership changes and deliveries happen on the Activity thread.
+internal class DataChannel(
+    private val enqueue: (() -> Unit) -> Unit,
+    private val revoke: (Host) -> Unit,
+) : AutoCloseable {
+    private val workers = ThreadPoolExecutor(5, 5, 30, TimeUnit.SECONDS, ArrayBlockingQueue(5))
+    private val jobs = mutableMapOf<String, Work>()
+    private var stream: Work? = null
+    private var bound: Host? = null
+    var generation = ""
+        private set
+
+    fun bind(host: Host?) {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        stream = null
+        bound = host?.takeIf { it.status == Status.ONLINE && it.token.isNotEmpty() }
+        generation = if (bound == null) "" else UUID.randomUUID().toString()
+    }
+
+    fun receive(origin: String, main: Boolean, raw: String, reply: (String) -> Unit) {
+        if (origin != ORIGIN || !main || raw.length > 262144) return
+        val msg = try { json.fromJson(raw) as? Map<*, *> } catch (_: Exception) { null } ?: return
+        val id = (msg["id"] as? String)?.takeIf { Regex("[1-9][0-9]{0,15}").matches(it) } ?: return
+        val host = bound ?: return
+        if (msg["v"] != 1.0 || msg["handle"] != host.handle || msg["generation"] != generation) return
+        val envelope = mapOf("v" to 1, "handle" to host.handle, "generation" to generation, "id" to id)
+        fun reject() = reply(json.toJson(envelope + ("failure" to "CANCELLED")))
+        if (msg.keys != envelope.keys + setOf("op", "args")) return reject()
+        val name = msg["op"] as? String ?: return reject()
+        val args = msg["args"] as? Map<*, *> ?: return reject()
+        if (name == "cancel" && args.isEmpty()) {
+            val old = jobs.remove(id)
+            old?.cancel()
+            if (stream === old) stream = null
+            return
+        }
+        if (id in jobs) return
+        val events = name == "events"
+        val activeRequests = jobs.size - if (stream == null) 0 else 1
+        if (events && stream != null || !events && activeRequests >= 4) return reject()
+        val work = Work()
+        jobs[id] = work
+        if (events) stream = work
+        val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.
+        fun deliver(message: Map<String, Any>, terminal: Boolean, revoked: Boolean = false) {
+            val encoded = json.toJson(envelope + message)
+            val safe = if (encoded.contains(host.token)) json.toJson(envelope + ("failure" to "IDENTITY")) else encoded
+            enqueue {
+                if (!terminal) slots.release()
+                if (jobs[id] !== work) return@enqueue
+                if (terminal) {
+                    jobs.remove(id)
+                    if (stream === work) stream = null
+                }
+                if (revoked) bind(null)
+                reply(safe)
+            }
+        }
+        try {
+            workers.execute {
+                try {
+                    work.check()
+                    val url = destination(host.address, true)
+                    val operation = try { Operation.from(url, name, args) } catch (_: Exception) { fail(Status.CANCELLED) }
+                    val response = Daemon(url, work).use { daemon ->
+                        daemon.execute(host, operation) { frame ->
+                            if (!slots.tryAcquire(1, TimeUnit.SECONDS)) fail(Status.OFFLINE)
+                            work.check()
+                            deliver(mapOf("event" to frame), false)
+                        }
+                    }
+                    val revoked = response["status"] == 401 && (response["body"] as? Map<*, *>)?.get("code") == "DEVICE_REVOKED"
+                    if (revoked) revoke(host)
+                    deliver(response, true, revoked)
+                } catch (error: Exception) {
+                    val reason = (error as? Failure)?.status ?: Status.OFFLINE
+                    deliver(mapOf("failure" to reason.name), true, reason == Status.STORAGE)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            jobs.remove(id)
+            if (stream === work) stream = null
+            reject()
+        }
+    }
+
+    override fun close() {
+        bind(null)
+        workers.shutdownNow()
+    }
+}

@@ -1,0 +1,107 @@
+package io.aoagents.android
+
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class OperationTest {
+    private val url = destination("https://example.invalid", false)
+    private fun operation(name: String, args: String = "{}") = Operation.from(url, name, json.fromJson(args) as Map<*, *>)
+    private val file = """{"name":"note.txt","mimeType":"text/plain","data":"YWJj"}"""
+    private val draft = """{"projectId":"lab","body":{"title":"Title","prompt":"Try","laneId":"one","clientRequestId":"abc","draft":true,"attachments":[$file]}}"""
+    private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
+    private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
+
+    @Test fun fixedRoutesBodiesAndBoundedFiles() {
+        assertEquals("/api/v1/projects/lab/work-queue/items", operation("createDraft", draft).url.encodedPath)
+        assertTrue(operation("createDraft", draft).post!!.contains(file))
+        assertEquals("""{"revision":3,"laneId":"one"}""", operation("moveWorkQueueItem", move).post)
+        val saved = operation("getSessionArtifactVersion", download)
+        assertEquals("/api/v1/sessions/task/artifact-versions/2", saved.url.encodedPath)
+        assertEquals("results/a.txt", saved.url.queryParameter("path"))
+        assertNull(saved.post)
+        for (op in listOf("shutdown", "revokeDevice", "https://example.invalid", "/api/v1/mobile", "POST")) {
+            assertThrows(Exception::class.java) { operation(op) }
+        }
+        for (key in listOf("url", "headers", "method", "token", "body")) {
+            assertThrows(Exception::class.java) { operation("listProjects", """{"$key":"override"}""") }
+        }
+        for (id in listOf("..", "a/b", "%2f", "a?x", "#", "x:y", ".", "a".repeat(129))) {
+            assertThrows(Exception::class.java) { operation("moveWorkQueueItem", move.replace("lab", id)) }
+            assertThrows(Exception::class.java) { operation("getSessionArtifactVersion", download.replace("results", id.replace("/", "/../"))) }
+        }
+        for (body in listOf(draft.replace("true", "false"), draft.replace("data", "path"),
+            draft.replace("YWJj", "A".repeat(131076)), draft.replace("YWJj", "-"), draft.replace(file, "$file,$file"))) {
+            assertThrows(Exception::class.java) { operation("createDraft", body) }
+        }
+        assertThrows(Exception::class.java) { operation("moveWorkQueueItem", move.replace("3", "1.5")) }
+    }
+
+    @Test fun onlyTrustedCurrentScopeDispatchesAndRebindDropsQueuedResults() {
+        val host = Host("a".repeat(36), "Lab", "https://example.invalid", "id", "not-used", Status.ONLINE)
+        val tasks = java.util.concurrent.LinkedBlockingQueue<() -> Unit>()
+        val replies = mutableListOf<String>()
+        DataChannel({ tasks.add(it) }, {}).use { channel ->
+            channel.bind(host)
+            val msg = """{"v":1,"id":"1","handle":"${host.handle}","generation":"${channel.generation}","op":"unknown","args":{}}"""
+            fun receive(raw: String, origin: String = ORIGIN, main: Boolean = true) {
+                channel.receive(origin, main, raw) { replies.add(it) }
+            }
+            receive(msg, main = false)
+            receive(msg, origin = "null")
+            receive(msg.replace(channel.generation, "stale"))
+            receive(msg.replace(host.handle, "b".repeat(36)))
+            receive(msg + " ".repeat(262144))
+            receive(msg)
+            val result = tasks.poll(2, java.util.concurrent.TimeUnit.SECONDS)!!
+            channel.bind(host)
+            result()
+            assertTrue(tasks.isEmpty() && replies.isEmpty())
+        }
+    }
+
+    @Test fun boundedFramesAndNoPayloadForwarding() {
+        val frames = mutableListOf<Map<String, Any>>()
+        val raw = "id: 1\nevent: cursor\ndata: {}\n\nevent: heartbeat\ndata: {}\n\n" +
+            "id: 2\nevent: session_updated\ndata: " +
+            """{"seq":2,"type":"session_updated","projectId":"same","payload":"private"}""" + "\n\n"
+        assertThrows(java.io.IOException::class.java) { readChanges(Buffer().writeUtf8(raw)) { frames.add(it) } }
+        assertEquals(3, frames.size)
+        assertFalse(frames.toString().contains("private"))
+        assertThrows(java.io.IOException::class.java) { readChanges(Buffer().writeUtf8("x".repeat(65538))) {} }
+    }
+
+    @Test fun verifiedSinglePostPreservesEnvelopeAndBoundsChunkedOrReflectedResponses() {
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val origin = server.url("/")
+            val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
+            fun invoke(response: MockResponse): Map<String, Any> {
+                server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+                server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+                server.enqueue(response)
+                return Daemon(origin, Work()).use {
+                    it.execute(host, Operation.from(origin, "createDraft", json.fromJson(draft) as Map<*, *>)) {}
+                }
+            }
+            val result = invoke(MockResponse().setResponseCode(409).setBody(
+                """{"code":"CONFLICT","message":"Changed","requestId":"trace","details":{"revision":2}}"""))
+            assertEquals(409, result["status"])
+            assertEquals("trace", result["requestId"])
+            assertTrue((result["body"] as Map<*, *>)["details"] is Map<*, *>)
+            repeat(2) { assertNull(server.takeRequest().getHeader("Authorization")) }
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("lab", request.getHeader("X-AO-Expected-Host-ID"))
+            assertTrue(request.getHeader("Authorization") == "Bearer ${host.token}")
+            assertTrue(request.body.readUtf8().contains("clientRequestId"))
+            val tooBig = assertThrows(Failure::class.java) { invoke(MockResponse().setChunkedBody("x".repeat(524289), 4096)) }
+            assertEquals(Status.LIMIT, tooBig.status)
+            assertThrows(Failure::class.java) { invoke(MockResponse().setBody("""{"leak":"${host.token}"}""")) }
+            assertThrows(Failure::class.java) { invoke(MockResponse().setResponseCode(307).addHeader("Location", "/shutdown")) }
+            assertEquals(12, server.requestCount)
+        }
+    }
+}

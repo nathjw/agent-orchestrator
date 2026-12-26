@@ -102,6 +102,8 @@ repository root, run the Android job locally with the following commands.
 npm ci --ignore-scripts
 npm --prefix mobile run typecheck
 npm --prefix mobile test
+export AO_ANDROID_FIXTURE="$(mktemp -d)/android-secondary"
+(cd backend && go test -c -o "$AO_ANDROID_FIXTURE" ./internal/httpd)
 sdkmanager "platforms;android-36" "build-tools;35.0.0" platform-tools
 android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
 npx playwright install --with-deps --only-shell chromium
@@ -123,7 +125,8 @@ port 5554. The script creates a temporary Pixel 6 emulator, disables radios,
 cold-starts the APK, checks the WebView accessibility tree and removes the AVD.
 Python 3 serves a loopback-only fixture over adb reverse. It verifies Android
 registration and one-time exchange, fails the first health check and expects
-a verified reconnect after process restart. Use only disposable AVDs.
+a verified reconnect after process restart. It also checks a visible project
+change delivered by one foreground stream. Use only disposable AVDs.
 
 ```sh
 sdkmanager emulator "system-images;android-35;google_apis;x86_64"
@@ -140,6 +143,45 @@ The Pixel AVD uses injected separating bounds. Check physical posture changes
 and TalkBack on hardware too. For a browser-only run, build the same entry with
 `npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture`
 before running the Playwright commands above.
+
+#### Mobile requests and foreground recovery
+
+Run the Go fixture build above, then
+`android/gradlew -p android testDebugUnitTest --tests '*AndroidTransportTest' --rerun-tasks`.
+Without `AO_ANDROID_FIXTURE` this one JVM test skips. The Android PR job sets
+it. The test runs the real router and authenticated secondary on ephemeral
+loopback with a temporary device registry, pairing code, catalog and event
+source. Its private control pipe advances the catalog during streaming and
+while disconnected, checks unsubscribe and revokes the test phone. No SDK
+device, Desktop or existing daemon is needed for this check.
+
+1. Start with the generated operation in `frontend/src/api/schema.ts`. Add
+   the narrow arguments in `mobile/src/client.ts`. Keep the operation name
+   identical where possible. Use a distinct name for a limited subset such
+   as `createDraft`. Follow [contract generation](#generated-contracts) for
+   any new daemon operation.
+2. Map it in Android's `Operations.kt` with an exact field set, validated
+   path segments, fixed verb and bounded body. Keep the credential, route
+   and headers native. Add a positive and a rejection case in
+   `OperationTest.kt`. Extend `android_test.go` with a disposable service
+   dependency for new HTTP fixture data, then drive it in
+   `AndroidTransportTest.kt`. Never print messages, codes or headers.
+3. Use `useHosts().client` for reads, e.g. `client.read("listProjects", {}, signal)`.
+   Use `client.key("projects")` for cache identity. Subscribe once per
+   mounted consumer with `client.subscribe(callback)` and return its cleanup.
+   An absent change means invalidate the whole scope. Replace subscriptions
+   with the client. The shared foreground feed opens at the current cursor,
+   coalesces changes, refreshes on gaps and checks for quiet changes every
+   90 seconds. No delivery is promised while backgrounded.
+4. Gate submission on `useHosts().writable` and current feature eligibility.
+   Keep one `WriteAttempt` per reviewed intent and call `submit(client)`
+   only from a user action. Generate a creation ID once with
+   `crypto.randomUUID()`. On uncertain delivery use `reconcile(client)` to
+   inspect current state. Only a separate explicit retry of the same
+   draft can use `submit(client, true)` after a missing receipt. Inspect
+   recorded or conflicting items before preparing any new intent. Keep
+   only editable fields in the encrypted workspace. Add duplicate tap,
+   conflict and interrupted response cases to `client.test.ts`.
 
 #### Adding an Android destination
 

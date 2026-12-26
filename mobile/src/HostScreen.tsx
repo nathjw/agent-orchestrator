@@ -1,5 +1,7 @@
 import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useProjects, ProjectList } from "./useProjects";
+import type { PairedClient } from "./client";
 import { Frame } from "./Shell";
 import { Workspace } from "./Workspace";
 import { Confirmation, useBack } from "./Surface";
@@ -81,7 +83,7 @@ function HostFields({ draft, original, update, disabled }: {
 
 // Screens inside the shell consume the latest selection and its cancellation
 // signal together. A revoked or forgotten handle cannot create another scope.
-const Connections = createContext<{ snapshot: Snapshot; scopes: HostScopes } | undefined>(undefined);
+const Connections = createContext<{ snapshot: Snapshot; scopes: HostScopes; client?: PairedClient; writable: boolean } | undefined>(undefined);
 
 export function useHosts() {
 	const context = useContext(Connections);
@@ -137,8 +139,13 @@ export function HostScreen({ port, initial, view }: Props) {
 		setNotice("");
 	}
 
-	async function run(command: Command, refresh = false) {
+	const feed = useProjects(selected, busy, () => {
+		if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
+	}, storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
+
+	async function run(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
 		if (pending.current && command.op !== "forget") return;
+		feed.pause();
 		pending.current?.abort();
 		const handle = "handle" in command ? command.handle : undefined;
 		function reportFailure(message: string, next?: Snapshot) {
@@ -153,6 +160,7 @@ export function HostScreen({ port, initial, view }: Props) {
 		try {
 			const result = await request(port, command, controller.signal);
 			if (controller.signal.aborted) return;
+			feed.bind(result.generation);
 			const next = result.snapshot;
 			if (next) {
 				scopes.sync(next);
@@ -160,7 +168,9 @@ export function HostScreen({ port, initial, view }: Props) {
 			}
 			if (refresh) {
 				if (!showing) setNotice("");
-				if (!next || result.error === "STORAGE") reportFailure(messages.STORAGE, next);
+				if (refresh === "revocationStorageFailure") {
+					reportFailure("Secure storage couldn’t save the revocation. The old pairing and drafts may return after restart.", next);
+				} else if (!next || result.error === "STORAGE") reportFailure(messages.STORAGE, next);
 				else if (!showing) setFailure(undefined);
 				else if (!result.error) {
 					setFailure(previous => previous?.op === "reconnect" && previous.handle === handle ? undefined : previous);
@@ -202,17 +212,10 @@ export function HostScreen({ port, initial, view }: Props) {
 	}, [initial, scopes]);
 
 	useEffect(() => {
-		const refresh = () => {
-			if (document.visibilityState === "visible" && active && selected?.status !== "REVOKED") {
-				void run({ op: "reconnect", handle: active }, true);
-			}
-		};
-		if (needsRefresh.current) {
+		if (needsRefresh.current && document.visibilityState === "visible") {
 			needsRefresh.current = false;
-			refresh();
+			if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
 		}
-		document.addEventListener("visibilitychange", refresh);
-		return () => document.removeEventListener("visibilitychange", refresh);
 	}, [active, selected?.status, showing]);
 
 	function back() {
@@ -300,6 +303,8 @@ export function HostScreen({ port, initial, view }: Props) {
 		};
 	}, [draft, dirty, editing, showing, spansFold, port, active]);
 
+	const disconnected = feed.failure && selected?.status === "ONLINE";
+	const displayed = disconnected ? { ...selected, status: "OFFLINE" as const } : selected;
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
 	const canSubmit = !!fields.label && !!recoverableAddress(fields.address) && (fields.trusted || !requiresTrust(fields.address, editing));
 	const progress = busy === "pair" ? "Pairing and checking access…" :
@@ -317,7 +322,7 @@ export function HostScreen({ port, initial, view }: Props) {
 					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
 						onClick={() => run({ op: "select", handle: host.handle })}>
 						<Icon name="server" /><span>{host.label}{" "}
-							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.status)}</small></span>
+							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.handle === active && disconnected ? "OFFLINE" : host.status)}</small></span>
 					</button>
 					<button className="ghost" disabled={editingLocked}
 						aria-label={"Settings for " + host.label} onClick={() => navigate(host)}>
@@ -359,19 +364,20 @@ export function HostScreen({ port, initial, view }: Props) {
 				</> : selected && <>
 					<h1 tabIndex={-1}>{selected.label}</h1>
 					<p>{selected.address}</p>
-					{!busy && !error && !notice && <p className={selected.status === "ONLINE" ? "verified" : "hint"}>
+					{!busy && !error && !notice && !disconnected && <p className={selected.status === "ONLINE" ? "verified" : "hint"}>
 						<Icon name="shield" />{messages[selected.status]}
 					</p>}
 					{status}
 					{selected.status !== "REVOKED" && <button disabled={!!busy} onClick={() => run({ op: "reconnect", handle: active })}>Reconnect</button>}
+					{selected.status !== "REVOKED" && <ProjectList feed={feed} />}
 				</>}
 			</section>
 		</div>
 	);
 
-	return <Connections.Provider value={{ snapshot, scopes }}>
+	return <Connections.Provider value={{ snapshot, scopes, client: feed.client, writable: feed.writable }}>
 		<Workspace handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
-			<Frame host={selected} dual={wide}>
+			<Frame host={displayed} dual={wide}>
 				<main ref={scroll} className={spansFold ? "hosts folded" : "hosts"}>
 					{layout}
 				</main>

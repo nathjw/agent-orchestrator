@@ -69,6 +69,17 @@ internal class RegistryWorker : AutoCloseable {
 internal class HostRegistry(private val store: HostStore) {
     @Volatile private var state = store.read()
 
+    fun selected() = state.let { snapshot -> snapshot.hosts.find { it.handle == snapshot.active } }
+
+    fun revoke(host: Host) = failed(host, Status.REVOKED)
+
+    @Synchronized private fun failed(host: Host, status: Status) {
+        state = RegistryState(state.hosts.map {
+            if (it.handle == host.handle && it.token.isNotEmpty()) it.updated(status = status) else it
+        }, state.active, state.editor)
+        if (status == Status.REVOKED) persist(state)
+    }
+
     private fun persist(next: RegistryState) {
         try {
             store.write(next)
@@ -88,11 +99,10 @@ internal class HostRegistry(private val store: HostStore) {
 
     private fun host(handle: String) = state.hosts.firstOrNull { it.handle == handle } ?: fail(Status.CANCELLED)
 
-    private fun replace(host: Host, saved: Boolean) = commit {
-        val updated = hosts.map {
-            if (it.handle == host.handle) it.updated(host.label, host.address, host.status) else it
-        }
-        RegistryState(updated, active, editor?.takeUnless { saved && it.handle == host.handle })
+    private fun replace(handle: String, saved: Boolean, change: (Host) -> Host) = commit {
+        val current = host(handle)
+        val updated = hosts.map { if (it === current) change(it) else it }
+        RegistryState(updated, active, editor?.takeUnless { saved && it.handle == handle })
     }
 
     private fun pair(command: Command, code: String, work: Work) {
@@ -119,17 +129,15 @@ internal class HostRegistry(private val store: HostStore) {
                 daemon.health(host.token)
             }
             work.check()
-            replace(edited.updated(status = Status.ONLINE), saved = changed)
+            replace(host.handle, saved = changed) { current ->
+                if (current.token.isEmpty()) fail(Status.REVOKED)
+                current.updated(edited.label, edited.address, Status.ONLINE)
+            }
         } catch (failure: Failure) {
             // A failed edit keeps the previous address. Revocation applies to
             // the whole device and takes effect even if storage is unavailable.
             if (failure.status == Status.REVOKED || (!changed && failure.status != Status.CANCELLED)) {
-                synchronized(this) {
-                    state = RegistryState(state.hosts.map {
-                        if (it.handle == host.handle) it.updated(status = failure.status) else it
-                    }, state.active, state.editor)
-                    if (failure.status == Status.REVOKED) persist(state)
-                }
+                failed(host, failure.status)
             }
             throw failure
         }
@@ -164,11 +172,11 @@ internal class HostRegistry(private val store: HostStore) {
                     val old = host(command.handle)
                     val address = destination(command.address, command.trusted || command.address == old.address)
                         .toString().trimEnd('/')
-                    val edited = old.updated(command.label, address)
-                    if (address == old.address) replace(edited, saved = true)
-                    else {
+                    if (address == old.address) {
+                        replace(old.handle, saved = true) { it.updated(label = command.label) }
+                    } else {
                         if (state.hosts.any { it.address == address }) fail(Status.DUPLICATE)
-                        reconnect(old, work, edited)
+                        reconnect(old, work, old.updated(command.label, address))
                     }
                 }
                 "select", "reconnect" -> {

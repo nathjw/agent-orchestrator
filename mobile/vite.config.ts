@@ -30,7 +30,7 @@ export default defineConfig({
 				if (id.startsWith("\0")) continue;
 				const path = relative(workspace, id).replaceAll("\\", "/");
 				if (/^(mobile\/(src\/|index\.html$)|packages\/product-ui\/src\/)/.test(path)) continue;
-				if (["frontend/assets/ao-logo.svg", "frontend/src/styles/tokens.css"].includes(path)) continue;
+				if (["frontend/assets/ao-logo.svg", "frontend/src/styles/tokens.css", "frontend/src/renderer/lib/sse-backoff.ts"].includes(path)) continue;
 				if (/^node_modules\/(react|react-dom|scheduler|clsx|tailwind-merge)\//.test(path)) continue;
 				this.error("Unexpected mobile dependency: " + path);
 			}

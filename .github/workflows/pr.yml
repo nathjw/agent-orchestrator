@@ -62,7 +62,7 @@ jobs:
       - run: scripts/workflow-acceptance.sh journeys
 
   android:
-    name: Android APK, pairing and adaptive navigation
+    name: Android APK, pairing, live projects and adaptive navigation
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -75,6 +75,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm --prefix mobile run typecheck
       - run: npm --prefix mobile test
+      - *go
+      - name: Build isolated authenticated secondary fixture for Kotlin tests
+        working-directory: backend
+        run: |
+          go test -c -o "$RUNNER_TEMP/android-secondary" ./internal/httpd
+          echo "AO_ANDROID_FIXTURE=$RUNNER_TEMP/android-secondary" >> "$GITHUB_ENV"
       - name: Install Android SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"

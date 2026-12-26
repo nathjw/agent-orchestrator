@@ -72,8 +72,8 @@ Kotlin serves only the bundled entry, hashed scripts, CSS and AO logo from
 file and content access, navigation and new windows. CSP denies connections,
 frames, forms and inline code. Inspection stays disabled even for debug builds.
 The versioned AndroidX message listener accepts bounded operations from the
-trusted main frame only. React receives local handles, display names, origins,
-selection and fixed status values. No general HTTP, header or route interface
+trusted main frame only. Registry messages carry local handles, display names, origins,
+selection, a transient connection generation and fixed status values. No general HTTP, header or route interface
 is exposed. Pairing code entry and paste use a native password dialog with
 screen capture, view saving, keyboard learning and autofill disabled or
 discouraged. Use a trusted keyboard and clear any copied code.
@@ -101,7 +101,7 @@ Registration and authenticated health include the expected host ID.
 A saved token is committed before the first health check. The registry
 uses AES-GCM with a fresh IV and Android Keystore key, atomic writes under
 noBackupFilesDir and backup disabled. Codes are never saved. No wire
-exceptions, credentials or response bodies are returned as diagnostics.
+exceptions, credentials or raw diagnostics reach React.
 Revocation invalidates access on the phone. Forgetting removes local state
 and cancels work without revoking the device on the host. The device has
 normal paired authority on the daemon. UI restrictions do not create a
@@ -123,3 +123,20 @@ failure leaves edits in memory and warns the user. Keep pairing codes, credentia
 action requests and transient confirmations out of checkpoints. No draft uses
 WebView storage. Window callbacks expose only font scale, keyboard visibility
 and separating bounds relative to the inset WebView.
+
+### Foreground Android data
+
+The second trusted-frame listener accepts named operations for the active
+pairing and generation only. Kotlin probes identity and the secondary
+challenge on the same socket before each authorized call. Only bounded
+operation results and error envelopes cross back, correlated by pairing,
+generation and call ID. One change stream projects cursor, heartbeat and
+invalidation keys. Switching, forgetting, revoking, backgrounding and
+network transitions retire the binding. ACCESS_NETWORK_STATE observes
+default network changes. The WebView still cannot open connections.
+
+Messages are limited to 262144 UTF-16 units, decompressed JSON responses
+to 512 KiB and change frames to 64 KiB. The file operations support a
+versioned text artifact and one inline draft attachment up to 96 KiB.
+No filesystem path on the device, arbitrary host path, token or request
+header is accepted. The daemon enforces queue policy and revision checks.

@@ -82,6 +82,7 @@ internal class Bootstrap(
     private val ready: () -> Unit,
     private val dispatch: (Command, Work, (String) -> Unit) -> Unit = { _, _, _ -> },
     var view: String = "",
+    private val generation: () -> String = { "" },
 ) {
     private var pending: Work? = null
     private var pendingId = ""
@@ -140,7 +141,8 @@ internal class Bootstrap(
                 if (pending !== work) return
                 pending = null
                 val extra = if (op == "hosts") ""","view":${json.toJson(view)}""" else ""
-                reply("""{"v":1,"id":"$id","result":$result$extra}""")
+                val scope = generation().takeIf { it.isNotEmpty() }?.let { ""","generation":"$it"""" }.orEmpty()
+                reply("""{"v":1,"id":"$id","result":$result$extra$scope}""")
             }
             when (op) {
                 "bootstrap" -> {

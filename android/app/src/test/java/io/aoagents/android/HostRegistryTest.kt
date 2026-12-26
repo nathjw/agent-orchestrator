@@ -171,6 +171,30 @@ class HostRegistryTest {
         }
     }
 
+    @Test fun revokedPairingCanBeRenamedLocallyWithoutRestoringAccess() {
+        val handle = run(pair)["active"] as String
+        run(Command("checkpoint", handle, workspace = "private draft"))
+        registry.revoke(registry.selected()!!)
+        val before = authenticated
+        run(Command("save", handle, "Retired", address))
+        assertEquals("Retired", registry.selected()?.label)
+        registry = HostRegistry(store)
+        val restored = registry.selected()!!
+        assertEquals("Retired", restored.label)
+        assertEquals(Status.REVOKED, restored.status)
+        assertTrue(restored.token.isEmpty() && restored.workspace.isEmpty())
+        run(Command("reconnect", handle), "REVOKED")
+        assertEquals(before, authenticated)
+    }
+
+    @Test fun successfulProbeCannotUndoConcurrentRevocation() {
+        val handle = run(pair)["active"] as String
+        barrier = { registry.revoke(registry.selected()!!) }
+        run(Command("reconnect", handle), "REVOKED")
+        assertEquals(Status.REVOKED, registry.selected()?.status)
+        assertTrue(store.read().hosts.single().token.isEmpty())
+    }
+
     @Test fun revocationSurvivesStorageFailureInMemory() {
         val handle = run(pair)["active"] as String
         failWrite = true

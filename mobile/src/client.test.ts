@@ -1,0 +1,234 @@
+import { afterEach, expect, it, vi, expectTypeOf } from "vitest";
+import type { components } from "../../frontend/src/api/schema";
+import type { NativePort } from "./bridge";
+import { HostError, PairedClient, type Projects, type Writes } from "./client";
+import { foreground } from "./foreground";
+import { WriteAttempt } from "./writes";
+
+const a = { handle: "a".repeat(36), generation: "1".repeat(36) };
+const b = { handle: "b".repeat(36), generation: "2".repeat(36) };
+const projects = (name: string): Projects => ({
+	projects: [{ id: "same", name, kind: "scratch", path: "", folderMissing: false, sessionPrefix: "lab" }],
+});
+const queue = { lanes: [{ id: "lane", projectId: "same" }] };
+const draft = (): Writes["createDraft"] => ({
+	projectId: "same", body: { laneId: "lane", title: "Title", prompt: "Text", draft: true, clientRequestId: "abc" },
+});
+function fixture() {
+	const sent: { id: string; op: string; handle: string; generation: string; args: unknown }[] = [];
+	const port: NativePort = { onmessage: null, postMessage: raw => sent.push(JSON.parse(raw)) };
+	function deliver(payload: object, request = sent.at(-1)!) {
+		port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ v: 1, ...request, ...payload }) }));
+	}
+	const reply = (body: unknown, status = 200) => deliver({ body, status, requestId: "correlation" });
+	const event = (seq: string, request = sent.find(x => x.op === "events")!) =>
+		deliver({ event: { type: "session_updated", seq, projectId: "same", sessionId: "task" } }, request);
+	const ops = () => sent.map(x => x.op);
+	return { port, sent, reply, deliver, event, ops };
+}
+afterEach(() => vi.useRealTimers());
+
+it("uses the generated operation response, preserves errors, cancels requests and caches only missing capabilities", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	const read = client.read("listProjects", {});
+	expectTypeOf<Awaited<typeof read>["body"]>().toEqualTypeOf<components["schemas"]["ListProjectsResponse"]>();
+	f.deliver({ ...b, status: 200, body: projects("wrong") });
+	f.reply(projects("right"));
+	expect(await read).toEqual({ status: 200, body: projects("right"), requestId: "correlation" });
+	const args = { sessionId: "same", path: "a/test.txt", version: 1 };
+	const abort = new AbortController();
+	const file = client.read("getSessionArtifactVersion", args, abort.signal);
+	abort.abort();
+	await expect(file).rejects.toMatchObject({ name: "AbortError" });
+	expect(f.sent.at(-1)).toMatchObject({ op: "cancel", ...a, id: f.sent[1].id });
+	const unavailable = client.read("getSessionArtifactVersion", args);
+	const error = { code: "ROUTE_NOT_FOUND", message: "Unavailable", error: "not_found", details: { capabilities: ["read"] } };
+	f.reply(error, 404);
+	await expect(unavailable).rejects.toMatchObject({ status: 404, requestId: "correlation", body: error, unsupported: true });
+	await expect(client.read("getSessionArtifactVersion", args)).rejects.toBeInstanceOf(HostError);
+	expect(f.sent).toHaveLength(4);
+	client.close();
+	expect(f.port.onmessage).toBeNull();
+});
+
+it("deduplicates events, reconciles gaps, coalesces bursts and discards late events and reads after a switch", async () => {
+	vi.useFakeTimers();
+	const f = fixture();
+	const update = vi.fn(), lost = vi.fn(), invalidated = vi.fn();
+	const first = foreground(f.port, a, update, lost);
+	first.subscribe(invalidated);
+	expect(first.writable).toBe(false);
+	const stream = f.sent[0];
+	f.deliver({ event: { type: "cursor", seq: "7" } });
+	await vi.advanceTimersByTimeAsync(500);
+	f.reply(projects("A"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(first.writable).toBe(true);
+	f.event("8");
+	f.event("8");
+	f.event("6");
+	expect(invalidated).toHaveBeenCalledTimes(2);
+	expect(invalidated).toHaveBeenLastCalledWith(expect.objectContaining({ seq: "8" }));
+	f.event("12");
+	expect(invalidated).toHaveBeenLastCalledWith(undefined);
+	await vi.advanceTimersByTimeAsync(500);
+	for (let n = 13; n < 90; n++) f.event(String(n));
+	expect(f.ops()).toEqual(["events", "listProjects", "listProjects"]);
+	const late = f.sent.at(-1)!;
+	first.close();
+	expect(f.ops().slice(-2)).toEqual(["cancel", "cancel"]);
+	const second = foreground(f.port, b, update, lost);
+	expect(first.key("same")).not.toEqual(second.key("same"));
+	f.deliver({ event: { type: "cursor", seq: "0" } });
+	f.event("91", stream);
+	await vi.advanceTimersByTimeAsync(500);
+	f.deliver({ status: 200, body: projects("old A") }, late);
+	f.reply(projects("B"));
+	for (let i = 0; i < 3; i++) {
+		f.deliver({ event: { type: "heartbeat" } }, f.sent.find(x => x.op === "events" && x.handle === b.handle));
+		await vi.advanceTimersByTimeAsync(30000);
+	}
+	expect(update).toHaveBeenCalledTimes(2);
+	expect(update.mock.calls.at(-1)![0]).toMatchObject({ ...projects("B"), handle: b.handle });
+	expect(second.writable).toBe(false);
+	await vi.advanceTimersByTimeAsync(500);
+	expect(f.sent.at(-1)).toMatchObject({ op: "listProjects", ...b });
+	second.close();
+	await vi.runAllTimersAsync();
+	expect(lost).not.toHaveBeenCalled();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("publishes each active snapshot during sustained change traffic and gates writes until a quiet read", async () => {
+	vi.useFakeTimers();
+	const f = fixture();
+	const update = vi.fn();
+	const client = foreground(f.port, a, update, vi.fn());
+	f.deliver({ event: { type: "cursor", seq: "0" } });
+	for (let n = 1; n <= 3; n++) {
+		await vi.advanceTimersByTimeAsync(500);
+		expect(f.ops().filter(op => op === "listProjects")).toHaveLength(n);
+		f.event(String(n));
+		f.reply(projects("Lab " + n));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("Lab " + n)));
+		expect(client.writable).toBe(false);
+	}
+	await vi.advanceTimersByTimeAsync(500);
+	f.reply(projects("Current"));
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(update).toHaveBeenCalledTimes(4);
+	expect(client.writable).toBe(true);
+	client.close();
+});
+
+it("coalesces taps, never replays on reconnect and checks the original receipt before an explicit identical retry", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	const args = draft();
+	const attempt = new WriteAttempt(a.handle, { operation: "createDraft", args });
+	expect(() => attempt.submit(client)).toThrow(HostError);
+	client.reconciled(0);
+	const send = attempt.submit(client);
+	expect(attempt.submit(client)).toBe(send);
+	f.reply(queue);
+	await Promise.resolve();
+	expect(f.sent.at(-1)).toMatchObject({ op: "createDraft", args });
+	client.close();
+	expect(await send).toBe("uncertain");
+	const next = new PairedClient(f.port, { ...a, generation: b.generation }, vi.fn());
+	next.reconciled(0);
+	args.body.prompt = "Changed";
+	expect(await attempt.submit(next)).toBe("uncertain");
+	expect(f.ops()).toEqual(["getProjectWorkQueue", "createDraft", "cancel"]);
+	const retry = attempt.submit(next, true);
+	expect(f.sent.at(-1)).toMatchObject({ op: "getWorkQueueItem", args: { itemId: "wq-abc" } });
+	f.reply({ code: "WORK_ITEM_NOT_FOUND" }, 404);
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(f.sent.at(-1)?.op).toBe("getProjectWorkQueue");
+	f.reply(queue);
+	await Promise.resolve();
+	expect(f.sent.at(-1)).toMatchObject({ op: "createDraft", args: draft() });
+	f.reply({ item: { id: "wq-abc", projectId: "same" } }, 201);
+	expect(await retry).toBe("confirmed");
+	next.close();
+});
+
+it("blocks an invalidated preflight and re-reads a conflicting revision without repeating the move", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const attempt = new WriteAttempt(a.handle, { operation: "moveWorkQueueItem",
+		args: { projectId: "same", itemId: "item", body: { revision: 3, laneId: "lane" } } });
+	const stale = attempt.submit(client);
+	client.invalidate();
+	f.reply(queue);
+	await expect(stale).rejects.toThrow(HostError);
+	client.reconciled(1);
+	const move = attempt.submit(client);
+	f.reply(queue);
+	await Promise.resolve();
+	const item = { projectId: "same", id: "item", revision: 3 };
+	f.reply({ item });
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(f.sent.at(-1)?.op).toBe("moveWorkQueueItem");
+	f.reply({ code: "WORK_QUEUE_CONFLICT" }, 409);
+	await Promise.resolve();
+	expect(f.sent.at(-1)?.op).toBe("getWorkQueueItem");
+	f.reply({ item: { ...item, revision: 4 } });
+	expect(await move).toBe("conflict");
+	expect(attempt.current?.revision).toBe(4);
+	client.reconciled(client.version);
+	expect(await attempt.submit(client, true)).toBe("conflict");
+	expect(f.ops().filter(x => x === "moveWorkQueueItem")).toHaveLength(1);
+	client.close();
+});
+
+it("finds a moved draft after the original lane was deleted and refuses cross-host recovery", async () => {
+	const f = fixture();
+	const old = new PairedClient(f.port, a, vi.fn());
+	old.reconciled(0);
+	const attempt = new WriteAttempt(a.handle, { operation: "createDraft", args: draft() });
+	const send = attempt.submit(old);
+	f.reply(queue);
+	await Promise.resolve();
+	old.close();
+	expect(await send).toBe("uncertain");
+	const other = new PairedClient(f.port, b, vi.fn());
+	other.reconciled(0);
+	expect(() => attempt.submit(other, true)).toThrow(HostError);
+	other.close();
+	const next = new PairedClient(f.port, { ...a, generation: "3".repeat(36) }, vi.fn());
+	next.reconciled(0);
+	const retry = attempt.submit(next, true);
+	// Only the destination lane remains. A lane check before the receipt would report conflict.
+	const moved = { projectId: "same", id: "wq-abc", revision: 2, laneId: "destination" };
+	const remainingQueue = { lanes: [{ id: moved.laneId, projectId: moved.projectId }] };
+	f.reply(f.sent.at(-1)?.op === "getProjectWorkQueue" ? remainingQueue : { item: moved });
+	expect(await retry).toBe("recorded");
+	expect(attempt.current).toEqual(moved);
+	expect(f.ops()).toEqual(["getProjectWorkQueue", "createDraft", "cancel", "getWorkQueueItem"]);
+	expect(await attempt.submit(next, true)).toBe("recorded");
+	expect(f.ops().filter(op => op === "createDraft")).toHaveLength(1);
+	next.close();
+});
+
+it("rejects an oversized upload locally and a missing stream capability without enabling writes", async () => {
+	const f = fixture();
+	const lost = vi.fn();
+	const client = foreground(f.port, a, vi.fn(), lost);
+	f.reply({ code: "NOT_IMPLEMENTED" }, 501);
+	await Promise.resolve();
+	expect(lost).toHaveBeenCalledWith(expect.objectContaining({ unsupported: true }));
+	expect(client.writable).toBe(false);
+	const next = new PairedClient(f.port, b, vi.fn());
+	next.reconciled(0);
+	const args = draft();
+	args.body.attachments = [{ name: "test.txt", data: "a".repeat(262144), mimeType: "text/plain" }];
+	await expect(next.write("createDraft", args, 0)).rejects.toMatchObject({ status: 413 });
+	expect(f.ops()).toEqual(["events"]);
+	next.close();
+});

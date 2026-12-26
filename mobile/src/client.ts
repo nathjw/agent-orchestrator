@@ -1,0 +1,170 @@
+import type { components, operations } from "../../frontend/src/api/schema";
+import type { NativePort } from "./bridge";
+
+declare global {
+	interface Window { aoData?: NativePort }
+}
+
+type Schema = components["schemas"];
+type Path<K extends keyof operations> = operations[K]["parameters"]["path"];
+type Input<K extends "createWorkQueueItem" | "moveWorkQueueItem"> =
+	operations[K]["requestBody"]["content"]["application/json"];
+type Output<K extends keyof operations> = operations[K]["responses"] extends
+	{ 200: { content: { "application/json": infer T } } } ? T :
+	operations[K]["responses"] extends { 201: { content: { "application/json": infer T } } } ? T : never;
+
+export type Projects = Output<"listProjects">;
+export type Scope = Readonly<{ handle: string; generation: string }>;
+export type Change = { type: string; seq: string; projectId: string; sessionId: string };
+type Attachment = Required<Pick<Schema["WorkQueueAttachmentInput"], "name" | "mimeType" | "data">>;
+type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "prompt" | "clientRequestId">> &
+	{ draft: true; attachments?: [Attachment] };
+interface Reads {
+	listProjects: Record<string, never>;
+	getProjectWorkQueue: Path<"getProjectWorkQueue">;
+	getWorkQueueItem: Path<"getWorkQueueItem">;
+	getSessionArtifactVersion: Path<"getSessionArtifactVersion"> &
+		Required<NonNullable<operations["getSessionArtifactVersion"]["parameters"]["query"]>>;
+}
+export interface Writes {
+	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
+	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
+}
+type Args = Reads & Writes & { events: Record<string, never> };
+type Reply<K extends keyof Args> = K extends "events" ? never :
+	Output<K extends "createDraft" ? "createWorkQueueItem" : K & keyof operations>;
+type Frame = Change | { type: "cursor"; seq: string } | { type: "heartbeat" };
+interface Response<T> { status: number; requestId: string; body: T }
+
+export class HostError extends Error {
+	constructor(readonly operation: string, readonly status = 0, readonly body?: Schema["APIError"],
+		readonly requestId = body?.requestId, readonly failure?: string) {
+		super(operation + " failed");
+	}
+	get unsupported() {
+		return this.status === 501 || this.status === 405 || this.body?.code === "ROUTE_NOT_FOUND" ||
+			this.status === 404 && (!this.body?.code || ["listProjects", "events"].includes(this.operation)) ||
+			this.failure === "INCOMPATIBLE";
+	}
+}
+
+// Correlate on the native pairing (bound to a verified daemon identity), a
+// fresh connection and a per-frame id. Replies never carry a URL or headers.
+let sequence = 0;
+export class PairedClient {
+	private readonly pending = new Map<string, (message: Record<string, unknown>) => void>();
+	private readonly controller = new AbortController();
+	readonly signal = this.controller.signal;
+	private readonly listeners = new Set<(change?: Change) => void>();
+	private readonly missing = new Set<string>();
+	private ready = false;
+	private readonly readiness = new Set<() => void>();
+	observeReadiness = (listener: () => void) => {
+		this.readiness.add(listener);
+		return () => { this.readiness.delete(listener); };
+	};
+	private setReady(next: boolean) {
+		if (this.ready === next) return;
+		this.ready = next;
+		for (const listener of this.readiness) listener();
+	}
+	private revision = 0;
+	constructor(private readonly port: NativePort, readonly scope: Scope,
+		private readonly lost: (error: HostError) => void) {
+		if (port.onmessage) throw new Error("Connection already active");
+		port.onmessage = ({ data }) => {
+			if (typeof data !== "string" || data.length > 1100000) return;
+			let reply;
+			try { reply = JSON.parse(data); } catch { return; }
+			if (reply?.v !== 1 || reply.handle !== scope.handle || reply.generation !== scope.generation) return;
+			this.pending.get(reply.id)?.(reply);
+		};
+	}
+
+	key(...parts: string[]) { return [this.scope.handle, this.scope.generation, ...parts] as const; }
+	subscribe(listener: (change?: Change) => void) {
+		this.listeners.add(listener);
+		return () => { this.listeners.delete(listener); };
+	}
+	invalidate(change?: Change) {
+		this.setReady(false);
+		this.revision++;
+		for (const listener of this.listeners) listener(change);
+	}
+	get version() { return this.revision; }
+	reconciled(version: number) { this.setReady(version === this.revision && !this.signal.aborted); }
+	get writable() { return this.ready && !this.signal.aborted; }
+
+	close() {
+		if (this.signal.aborted) return;
+		this.controller.abort();
+		this.setReady(false);
+		this.readiness.clear();
+		this.listeners.clear();
+		this.port.onmessage = null;
+	}
+
+	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal) {
+		return this.call(op, args, signal);
+	}
+	stream(consume: (frame: Frame) => void) {
+		return this.call("events", {}, undefined, consume);
+	}
+	write<K extends keyof Writes>(op: K, args: Args[K], checked: number) {
+		if (!this.writable || checked !== this.version) throw new HostError(op, 0, undefined, undefined, "STALE");
+		return this.call(op, args);
+	}
+
+	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal, consume?: (frame: Frame) => void) {
+		return new Promise<Response<Reply<K>>>((resolve, reject) => {
+			if (this.signal.aborted || signal?.aborted) return reject(new DOMException("Cancelled", "AbortError"));
+			if (this.missing.has(op)) return reject(new HostError(op, 501));
+			const id = String(++sequence);
+			const envelope = { v: 1, id, ...this.scope };
+			const payload = JSON.stringify({ ...envelope, op, args });
+			if (payload.length > 262144) return reject(new HostError(op, 413));
+			let timer: ReturnType<typeof setTimeout>;
+			const finish = () => {
+				clearTimeout(timer);
+				this.pending.delete(id);
+				this.signal.removeEventListener("abort", cancel);
+				signal?.removeEventListener("abort", cancel);
+			};
+			const cancel = () => {
+				finish();
+				try { this.port.postMessage(JSON.stringify({ ...envelope, op: "cancel", args: {} })); } catch { /* detached */ }
+				reject(new DOMException("Cancelled", "AbortError"));
+			};
+			const arm = () => {
+				clearTimeout(timer);
+				timer = setTimeout(() => {
+					cancel();
+					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
+				}, consume ? 40000 : 30000);
+			};
+			this.pending.set(id, reply => {
+				if (consume && reply.event) {
+					arm();
+					try { consume(reply.event as Frame); } catch { cancel(); }
+					return;
+				}
+				finish();
+				const status = typeof reply.status === "number" ? reply.status : 0;
+				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
+				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
+					resolve({ status, requestId: requestId ?? "", body: reply.body as Reply<K> });
+					return;
+				}
+				const error = new HostError(op, status, reply.body as Schema["APIError"], requestId,
+					typeof reply.failure === "string" ? reply.failure : undefined);
+				if (error.unsupported) this.missing.add(op);
+				reject(error);
+				if (status === 401 || status === 421 || ["IDENTITY", "STORAGE", "OFFLINE"].includes(error.failure ?? "")) this.lost(error);
+			});
+			this.signal.addEventListener("abort", cancel);
+			signal?.addEventListener("abort", cancel);
+			arm();
+			try { this.port.postMessage(payload); } catch { cancel(); }
+		});
+	}
+}
