@@ -1,0 +1,174 @@
+package workflow
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// InboxEntry is a navigation reference, never authority to submit an action.
+// No transcript, command payload, queue brief or decision answer is returned.
+type InboxEntry struct {
+	Project      string     `json:"project"`
+	Kind         string     `json:"kind" enum:"gate,inspection,planning,approval,user_input,waiting_input,blocked,setup,recovery,item,queue,cost,group_cost,merge,review,ci_pending,ci_failing,ci_passing,automation,active,idle,exited,needs_input,review_completed,review_changes_requested,pr_closed_unmerged,pr_merged,ready_to_merge,work_queue_start_failed,work_queue_failed"`
+	Ref          string     `json:"ref"`
+	Title        string     `json:"title"`
+	Task         string     `json:"task,omitempty"`
+	Created      *time.Time `json:"created,omitempty"`
+	Agent        string     `json:"agent,omitempty"`
+	AgentCreated *time.Time `json:"agentCreated,omitempty"`
+	Chat         bool       `json:"chat,omitempty"`
+	Run          string     `json:"run,omitempty"`
+	Revision     int64      `json:"revision,omitempty"`
+	Evidence     string     `json:"evidence,omitempty"`
+	PRURL        string     `json:"prUrl,omitempty"`
+	Number       int64      `json:"number,omitempty"`
+	Updated      *time.Time `json:"updated,omitempty"`
+	Status       string     `json:"status,omitempty"`
+	Item         string     `json:"item,omitempty"`
+	Group        string     `json:"group,omitempty"`
+}
+
+const inboxSize = 60
+
+// Inbox uses one committed snapshot. Only indexed live command candidates
+// need checkpoint validation. Never replay history or inspect every run.
+func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, page int64) ([]InboxEntry, bool, error) {
+	entries := []InboxEntry{}
+	more := false
+	offset := (page - 1) * inboxSize
+	err := c.Store.WorkflowRead(ctx, func(q *gen.Queries) error {
+		if activity {
+			rows, err := q.InboxActivity(ctx, gen.InboxActivityParams{Project: project, PageLimit: inboxSize + 1, PageOffset: offset, WindowSize: offset + inboxSize + 1})
+			if err != nil {
+				return err
+			}
+			more = len(rows) > inboxSize
+			for _, a := range rows[:min(len(rows), inboxSize)] {
+				entry := InboxEntry{
+					Project: project, Kind: a.Category, Ref: a.Reference, Title: a.Title,
+					Task: a.Task, Agent: a.AgentID, Chat: a.SessionMode == "chat",
+					Updated: &a.Stamp, Status: a.Seen, PRURL: a.PRURL, Number: a.Number,
+				}
+				if a.Created.Valid && a.AgentCreated.Valid {
+					entry.Created = &a.Created.Time
+					entry.AgentCreated = &a.AgentCreated.Time
+				}
+				prefix, id, _ := strings.Cut(a.SourceKey.String, ":")
+				id, _, _ = strings.Cut(id, ":")
+				switch prefix {
+				case "work-queue-start", "work-queue-manual":
+					w, err := q.GetWorkQueueItem(ctx, id)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
+					if err == nil && w.ProjectID == project && !w.CreatedAt.After(a.Stamp) {
+						entry.Item = id
+						entry.Created = &w.CreatedAt
+						entry.Revision = w.Revision
+					}
+				case "group-cost":
+					entry.Group = id
+				}
+				entries = append(entries, entry)
+			}
+			return nil
+		}
+		rows, err := q.InboxAttention(ctx, gen.InboxAttentionParams{PageLimit: inboxSize + 1, PageOffset: offset})
+		if err != nil {
+			return err
+		}
+		more = len(rows) > inboxSize
+		for _, a := range rows[:min(len(rows), inboxSize)] {
+			entry := InboxEntry{
+				Project: a.Project, Kind: a.Category, Ref: a.Reference, Title: a.Title,
+				Task: string(a.Task), Created: &a.Created, Agent: string(a.AgentID), AgentCreated: &a.AgentCreated,
+				Chat: a.SessionMode == "chat", Revision: a.Revision, Run: a.RunID,
+			}
+			switch a.Category {
+			case "planning":
+				if !a.DeliveredAt.Valid || a.DeliveryAfter.Valid && !a.DeliveredAt.Time.After(a.DeliveryAfter.Time) {
+					continue
+				}
+				held, err := q.PlanningDeliveryHeld(ctx, a.Task)
+				if err != nil {
+					return err
+				}
+				if !held.Valid || held.Bool {
+					continue
+				}
+			case "gate", "inspection":
+				evidence, err := c.inboxEvidence(ctx, q, a)
+				if err != nil {
+					return err
+				}
+				if evidence == "" {
+					continue
+				}
+				entry.Evidence = evidence
+			case "merge", "review":
+				entry.PRURL, entry.Number, entry.Revision = a.Reference, a.Revision, 0
+			}
+			entries = append(entries, entry)
+		}
+		blockers, err := q.InboxBlockers(ctx, gen.InboxBlockersParams{PageLimit: inboxSize + 1, PageOffset: offset})
+		if err != nil {
+			return err
+		}
+		more = more || len(blockers) > inboxSize
+		for _, b := range blockers[:min(len(blockers), inboxSize)] {
+			entry := InboxEntry{Project: b.ProjectID, Kind: b.Category, Ref: b.ID, Title: b.Title, Revision: b.Revision}
+			if b.Category == "item" {
+				entry.Item = b.ID
+				entry.Created = &b.CreatedAt
+			}
+			if b.Category == "group_cost" {
+				entry.Group = b.ID
+			}
+			entries = append(entries, entry)
+		}
+		return nil
+	})
+	return entries, more, err
+}
+
+func (c *Coordinator) inboxEvidence(ctx context.Context, q *gen.Queries, a gen.InboxAttentionRow) (string, error) {
+	row, err := q.CurrentWorkflowRun(ctx, a.RunID)
+	if err != nil {
+		return "", err
+	}
+	state, err := checkpoint(row)
+	if err != nil {
+		return "", err
+	}
+	if state.Hold != "" || state.Outcome != "" {
+		return "", nil
+	}
+	cmd, err := q.WorkflowCommand(ctx, a.Reference)
+	if err != nil {
+		return "", err
+	}
+	effect, err := request(cmd)
+	if err != nil {
+		return "", err
+	}
+	if cmd.Status == "inspection" {
+		return inspectionEvidence(cmd), nil
+	}
+	if effect.Kind != "human" || !effect.MatchesEvidence() || !state.GateSourceCurrent(effect) {
+		return "", nil
+	}
+	err = checkPRHeads(ctx, q, domain.SessionID(row.Root), effect.Subjects)
+	if err == nil {
+		err = allowed(ctx, q, row, state, effect, c.now())
+	}
+	if errors.Is(err, ErrStale) || errors.Is(err, errRevoked) || errors.Is(err, domain.ErrTaskExecutionClosed) {
+		return "", nil
+	}
+	return effect.Evidence, err
+}

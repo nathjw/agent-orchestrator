@@ -29,6 +29,11 @@ export function runHost(inspections) {
 			({ ...lead, id, taskParentId: lead.id, workflowRef: undefined, displayName: "Field analyst" }));
 		let body;
 		switch (op) {
+			case "getInbox":
+				lab.indexReads = (lab.indexReads ?? 0) + 1;
+				body = { hasMore: false, entries: gate() && !lab.held ? [{ project: lead.projectId, task: id, agent: id, created: lead.createdAt,
+					agentCreated: lead.createdAt, title: lead.displayName, kind: "gate", ref: gate()?.key, evidence: gate()?.evidence, revision: gate()?.revision, run: run.run }] : [] };
+				break;
 			case "listSessions":
 				if (lab.checking) lead.statusReadiness = "checking";
 				if (lab.delayList && args.kind === "worker") {
@@ -94,12 +99,13 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
 		await button("Needs you").click();
-		await page.waitForFunction(() => window.runLab.reads > 0);
+		await page.waitForFunction(() => window.runLab.indexReads > 0);
 		await page.getByText("No matching tasks.").waitFor();
 		// Let attention finish against the checking row before the same refresh returns the ready row.
-		await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, reads: 0 }); });
+		await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
 		await button("Refresh tasks").click();
-		await page.waitForFunction(() => window.runLab.reads > 0 && !!window.runLab.finishList);
+		await page.waitForFunction(() => window.runLab.indexReads > 0 && !!window.runLab.finishList);
+		assert.equal(await page.evaluate(() => window.runLab.reads), 0);
 		await page.evaluate(() => { window.runLab.delayList = false; window.runLab.finishList(); });
 	}
 	await button(before ? /Review offline storage/ : /Review in Run/).press("Enter");

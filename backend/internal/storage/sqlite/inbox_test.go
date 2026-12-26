@@ -1,0 +1,79 @@
+package sqlite
+
+import (
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/stretchr/testify/require"
+)
+
+func TestInboxIndexesUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "task", "codex", 1)
+	forkExec(t, db, `UPDATE sessions SET session_mode='chat',activity_state='waiting_input'`)
+	forkExec(t, db, `INSERT INTO conversations(id,scope,session_id,current_session_id,created_at,updated_at)
+ VALUES('c','session','task','task',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO conversation_activities(id,conversation_id,sequence,kind,status,request_id,created_at,updated_at)
+ VALUES('input','c',1,'user_input','pending','one',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('approval','c',2,'approval','pending','two',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	require.NoError(t, migrate(db))
+	q := gen.New(db)
+	read := func() []gen.InboxAttentionRow {
+		rows, err := q.InboxAttention(t.Context(), gen.InboxAttentionParams{PageLimit: 61})
+		require.NoError(t, err)
+		return rows
+	}
+	require.Len(t, read(), 2)
+	forkExec(t, db, `UPDATE task_workflows SET lifecycle='on_hold'`)
+	require.Empty(t, read())
+	forkExec(t, db, `UPDATE task_workflows SET lifecycle='open'`)
+	forkExec(t, db, `UPDATE conversation_activities SET status='resolved' WHERE id='approval'`)
+	rows := read()
+	require.Len(t, rows, 1)
+	require.Equal(t, "input", rows[0].Reference)
+	forkExec(t, db, `INSERT INTO notifications(id,project_id,type,source_key,title,created_at) VALUES('notice','p','work_queue_failed','work-queue-manual:item:1','Failed',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO conversation_messages(id,conversation_id,role,origin,sequence,created_at,updated_at)
+ VALUES('auto','c','user','automation',3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	activity, err := q.InboxActivity(t.Context(), gen.InboxActivityParams{Project: "p", PageLimit: 60, WindowSize: 60})
+	require.NoError(t, err)
+	require.Len(t, activity, 3)
+	require.Equal(t, "automation", activity[0].Category)
+}
+
+func TestInboxBlockersAndActivity(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "task", "codex", 1)
+	require.NoError(t, migrate(db))
+	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,created_at,updated_at,error)
+ VALUES('failed','p','lane',1,'brief','{}','hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'failure'),
+ ('retrying','p','lane',2,'brief','{}','hash2',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'transient')`)
+	forkExec(t, db, `UPDATE work_queue_items SET state='in_progress',phase='stopping',runtime_failures=1 WHERE id='retrying'`)
+	q := gen.New(db)
+	blockers, err := q.InboxBlockers(t.Context(), gen.InboxBlockersParams{PageLimit: 61})
+	require.NoError(t, err)
+	require.Len(t, blockers, 1)
+	require.Equal(t, "failed", blockers[0].ID)
+	forkExec(t, db, `INSERT INTO pr(url,session_id,number,ci_state,updated_at,review_decision) VALUES('pr','task',3,'failing',CURRENT_TIMESTAMP,'changes_requested')`)
+	forkExec(t, db, `UPDATE sessions SET auto_inject_review=1 WHERE id='task'`)
+	activity, err := q.InboxActivity(t.Context(), gen.InboxActivityParams{Project: "p", PageLimit: 60, WindowSize: 60})
+	require.NoError(t, err)
+	require.Len(t, activity, 2)
+	require.Equal(t, "ci_failing", activity[0].Category)
+	require.Equal(t, int64(3), activity[0].Number)
+	read := func() []gen.InboxAttentionRow {
+		rows, err := q.InboxAttention(t.Context(), gen.InboxAttentionParams{PageLimit: 61})
+		require.NoError(t, err)
+		return rows
+	}
+	require.Empty(t, read())
+	forkExec(t, db, `UPDATE sessions SET auto_inject_review=0 WHERE id='task'`)
+	require.Equal(t, "review", read()[0].Category)
+	forkExec(t, db, `INSERT OR REPLACE INTO task_cost_limits(task_id,reached) VALUES('task',1)`)
+	held := read()
+	require.Len(t, held, 1)
+	require.Equal(t, "cost", held[0].Category)
+}

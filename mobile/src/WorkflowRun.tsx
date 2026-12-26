@@ -104,7 +104,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	const { run, task } = inspection;
 	const project = lead.projectId ?? "";
 	const base = { project, instance: instance(lead), form: "run" };
-	const scope = { ...base, version: JSON.stringify([run.run, run.epoch, run.snapshot]) };
+	const scope = { ...base, version: JSON.stringify([run.run, run.epoch, run.snapshot, ...(target.evidence ? [target.stepId, target.evidence] : [])]) };
 	const [tab, select] = useView<Tab>(scope, "tab", "Current");
 	const [side, show] = useView(scope, "beside", "");
 	const [zoom, enlarge] = useView(scope, "enlarged", "");
@@ -124,11 +124,14 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	useEffect(() => {
 		pin(old => tab === "Current" ? undefined : old ?? run);
 	}, [tab, run]);
-	const actions = current.actions.filter(c => !current.partial && permitted(lead, task, run, c.step!));
+	const eligible = current.actions.filter(c => !current.partial && permitted(lead, task, run, c.step!));
+	// An Inbox selection must never silently retarget a replacement gate.
+	const actions = target.evidence ? eligible.filter(c => target.runId === run.run &&
+		c.step?.key === target.stepId && c.step?.evidence === target.evidence && c.step?.revision === target.gateRevision) : eligible;
 	const slot = useContext(Companion);
 	const compared = actions.find(c => gateId(run, c.step!) === side);
 	const chat = side === "chat" && lead.mode === "chat";
-	const pinned = target.runId || target.stepId || target.version;
+	const pinned = !target.evidence && (target.runId || target.stepId || target.version);
 	const pane = !pinned && tab === "Current" && (compared || chat) && slot?.pane;
 	useLayoutEffect(() => {
 		if (!pane || !slot) return;
@@ -186,13 +189,17 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 		<ReadingPane scope={{ ...scope, form: "run/" + tab }} label="Workflow run">
 			<section className="run-view">
 				{tab === "Current" && heading}
+				{target.evidence && !actions.length && <div className="run-card">
+					<p role="status">This decision is no longer available. Check the recorded outcome or current work.</p>
+					<button onClick={() => nav.replace(taskRoute(lead, { tab: "Run" }))}>Open latest run</button>
+				</div>}
 				{message && <p role="status">{message}</p>}
 				{historyOnly && <p role="alert">History only · The pinned workflow map is unavailable or incomplete. Review on Desktop.</p>}
 				{cursor && <button className="secondary" disabled={loading || !client} onClick={earlier}>
 					{loading ? "Loading…" : history.gapBefore || history.refreshBefore ? "Load missing history" : "Load earlier history"}</button>}
 				{error && <p role="alert">Earlier history unavailable. Try again on the original host.</p>}
 				{tab !== "Current" ? <History {...props} scope={{ ...scope, form: tab }} tab={tab} view={view} /> : <>
-					<OldNotes scope={base} inspection={{ task, run: history.run }} active={actions.map(c => gateId(run, c.step!))} />
+					<OldNotes scope={base} inspection={{ task, run: history.run }} active={eligible.map(c => gateId(run, c.step!))} />
 					{actions.map(({ step: s }) => {
 						const step = s!;
 						const id = gateId(run, step);
@@ -222,7 +229,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 							<RunDecision key={id} {...{ inspection, client, lead, step, stale, refresh, report }} scope={base} />
 						</section>;
 					})}
-					{!historyOnly && current.actions.length > actions.length && <p role="alert">A current request cannot be verified on this phone. Review on Desktop.</p>}
+					{!historyOnly && current.actions.length > eligible.length && <p role="alert">A current request cannot be verified on this phone. Review on Desktop.</p>}
 					{!actions.length && current.current?.step && <RecordDetails card={current.current} {...props} />}
 					{run.blockers?.map((b, i) => <p key={i}>{b}</p>)}
 					{run.problems?.map((p, i) => <p key={i}>{p.reason}</p>)}

@@ -119,8 +119,9 @@ node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --management
 node mobile/discovery.mjs --results
 export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
-(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow -run '^Test(AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
 node mobile/discovery.mjs --run
+node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
 (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
 (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
@@ -262,9 +263,25 @@ the guard. Desktop requests that omit it keep their existing behaviour.
 Run `node mobile/discovery.mjs --management` to exercise these actions with
 isolated data at both widths.
 
+#### Android Inbox
+
+On a cold start, the selected host opens **Needs you** for an active project
+with requests, or **Tasks** when clear. A warm return keeps the current view.
+The Inbox shows the project count separately from links to other projects on
+that host. **Activity** tracks recent updates for the current project. Opening
+an update marks that version seen on this device. Only the host can resolve
+an outstanding request.
+
+The paired client reads `GET /api/v1/inbox` on connection and refreshes on
+coalesced changes and foreground reconciliation. Each page covers up to 60
+candidates per source. Load more explicitly to extend the window. Refresh
+reads at most three pages per view, independent of task count. A plus marks
+a partial count and a question mark means the count is unconfirmed. An older
+daemon without the endpoint needs an update for Inbox discovery.
+
 #### Android workflow runs
 
-Open **Tasks → Needs you** to check the selected project's loaded tasks for
+Open **Inbox → Needs you** to check the selected project for
 current decisions and receipt checks. **Run** follows the host inspection.
 **Activity** keeps journal order, and **Agents** opens the recorded assignment
 turn. **Follow current work** returns to the live controls. Compare pinned
@@ -283,7 +300,7 @@ two independent secondary credentials. Neither test needs a running daemon.
 
 #### Android Planning results
 
-In **Tasks → Needs you**, check open Planning leads on the loaded pages for
+In **Inbox → Needs you**, check open Planning leads for
 explicit deliveries. Open **Results** to inspect the current cycle and earlier
 output. Queue proposals open the existing item editor. **Request changes**
 appends an unsent draft to the lead conversation. For unversioned files,

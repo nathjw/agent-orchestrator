@@ -67,6 +67,9 @@ class AndroidTransportTest {
                 send("1", "events")
                 assertEquals("0", (next("1")["event"] as Map<*, *>)["seq"])
                 projects("2", "Lab 0")
+                send("700", "getInbox", mapOf("view" to "attention", "project" to "", "page" to 1))
+                val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
+                assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })
                 val changeSession = mapOf("sessionId" to "lab-1")
                 val pr = changeSession + mapOf("prNumber" to 34, "sourceUrl" to "https://github.com/example/river/pull/34")
                 send("701", "listSessionPRs", changeSession)

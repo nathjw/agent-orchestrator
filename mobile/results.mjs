@@ -32,6 +32,11 @@ export function resultsHost() {
 			taskAgentArchived: true, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
 		let body;
 		switch (op) {
+			case "getInbox":
+				lab.indexReads = (lab.indexReads ?? 0) + 1;
+				body = { hasMore: false, entries: task.lifecycle === "open" ? [{ project: lead.projectId, task: id, agent: id, created: lead.createdAt,
+					agentCreated: lead.createdAt, title: lead.displayName, kind: "planning", ref: result.id, revision: task.revision }] : [] };
+				break;
 			case "listProjects": lab.syncs++; return false;
 			case "listSessions": body = { sessions: [lead] }; break;
 			case "getSession":

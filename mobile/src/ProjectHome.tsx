@@ -1,7 +1,10 @@
+import { useLayoutEffect, useState } from "react";
+import { Inbox } from "./Inbox";
+import { useInbox, type Entry } from "./inboxModel";
 import { QueueList, LaneOverview } from "./QueueList";
 import { QueueProvider } from "./useQueue";
 import { BotIcon, ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { Frame, Shell, type Navigation, type Detail } from "./Shell";
+import { Frame, Shell, type Navigation, type Detail, type Route } from "./Shell";
 import { Sheet, useBack } from "./Surface";
 import { ReadingPane, useView } from "./Workspace";
 import { sessions, taskRoute, useLive } from "./discovery";
@@ -12,6 +15,8 @@ import type { SnapshotData } from "./foreground";
 import type { Host } from "./hosts";
 
 interface Props {
+	cold?: boolean;
+	started?: () => void;
 	host: Host;
 	data: SnapshotData;
 	client?: PairedClient;
@@ -45,10 +50,14 @@ function More({ project, client, nav, switchProject, general }: {
 	</ReadingPane>;
 }
 
-function Projects({ host, data, selected, choose, manage, refresh }: Pick<Props, "data" | "host" | "manage"> & {
-	selected?: string; choose: (project: string) => void; refresh: () => void;
+function Projects({ host, data, selected, choose, manage, refresh, entries }: Pick<Props, "data" | "host" | "manage"> & {
+	entries: Entry[]; selected?: string; choose: (project: string) => void; refresh: () => void;
 }) {
 	const [search, set] = useView({ project: "" }, "project-search", "");
+	function attention(id: string) {
+		const count = entries.filter(e => e.project === id).length;
+		return count ? <span className="task-status attention"> · {count} open</span> : null;
+	}
 	const active = data.projects.filter(p => !p.archivedAt);
 	const matches = active.filter(p => (p.name + " " + p.id).toLowerCase().includes(search.trim().toLowerCase()));
 	return <div className="projects">
@@ -59,16 +68,16 @@ function Projects({ host, data, selected, choose, manage, refresh }: Pick<Props,
 				autoComplete="off" value={search} onChange={e => set(e.target.value)} />
 			<button onClick={refresh} className="secondary">Refresh</button>
 		</div>
-		{!search && <button className="secondary" onClick={() => choose("")}><MessageSquareIcon />General Chat</button>}
+		{!search && <button className="secondary" onClick={() => choose("")}><MessageSquareIcon />General Chat{attention("")}</button>}
 		{!matches.length && <p role="status">{active.length ? "No matching projects." : "No active projects on this host."}</p>}
 		{matches.map(p => <button key={p.id} data-anchor={p.id} className="task-row" aria-pressed={p.id === selected} onClick={() => { set(undefined); choose(p.id); }}>
-			<span><strong>{p.name || p.id}</strong><small>{p.id}{p.folderMissing ? " · Folder missing" : ""}</small></span>
+			<span><strong>{p.name || p.id}</strong><small>{p.id}{attention(p.id)}{p.folderMissing ? " · Folder missing" : ""}</small></span>
 			<ChevronIcon direction="right" />
 		</button>)}
 	</div>;
 }
 
-export function ProjectHome({ host, data, client, manage, reconnect, warning }: Props) {
+export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started }: Props) {
 	// Undefined is the chooser. The daemon uses the empty project for standalone sessions.
 	const [destination, save] = useView<{ id: string; from?: string } | undefined>({ project: "" }, "destination", undefined);
 	const [switching, show] = useView({ project: "" }, "switch-project", false);
@@ -76,10 +85,32 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning }: 
 	const current = data.projects.find(p => p.id === id && !p.archivedAt);
 	const label = id === "" ? "General Chat" : current?.name || current?.id;
 	const live = client?.scope.generation === data.generation && client.scope.handle === host.handle ? client : undefined;
+	const [launch, launching] = useState(!!cold);
+	const inbox = useInbox(live);
+	const entries = inbox.value?.rows ?? [];
+	const own = entries.filter(e => e.project === id);
+	const counts = new Map<string, number>();
+	for (const e of entries) if (e.project !== id) counts.set(e.project, (counts.get(e.project) ?? 0) + 1);
+	const other = Array.from(counts, ([key, count]) => ({ id: key, count,
+		label: key ? data.projects.find(p => p.id === key && !p.archivedAt)?.name || key : "General Chat" }));
+	const first = (label && own[0] || undefined) ?? entries.find(e => !e.project || data.projects.some(p => !p.archivedAt && p.id === e.project));
+	const initial = first?.project ?? (label ? id : data.projects.find(p => !p.archivedAt)?.id) ?? "";
+	const [, history] = useView<Route[]>({ project: initial }, "history", []);
+	const [, activity] = useView({ project: initial, form: "inbox" }, "activity", false);
+	useLayoutEffect(() => {
+		if (!launch || live && !inbox.value && !inbox.error) return;
+		history([{ page: first || inbox.value?.more ? "Inbox" : "Tasks" }]);
+		if (first || inbox.value?.more) activity(false);
+		show(false);
+		save({ id: initial });
+		launching(false);
+		started?.();
+	}, [launch, live, inbox.value, inbox.error]);
 	const landing = id === undefined || !label;
 	useBack(() => false, landing);
 	const refresh = () => live ? live.invalidate() : reconnect();
-	const projects = <Projects host={host} data={data} manage={() => { show(false); manage(); }} selected={id} refresh={refresh}
+	if (launch) return <Frame host={host}><main className="startup"><p role="status">Checking Inbox…</p></main></Frame>;
+	const projects = <Projects entries={entries} host={host} data={data} manage={() => { show(false); manage(); }} selected={id} refresh={refresh}
 		choose={next => { show(false); save({ id: next }); }} />;
 	const banner = (!live || warning) && <div className="offline" role="status">
 		<span>{warning} Last known data · {new Date(data.synced).toLocaleString()}</span>
@@ -99,10 +130,13 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning }: 
 	const switchProject = () => show(true);
 	return <>
 		<QueueProvider key={id} project={id} client={live}>
-			<Shell host={host} project={{ id, label }} banner={banner} switchContext={switchProject}
-				onExit={() => { save(destination?.from ? { id: destination.from } : undefined); return true; }}
+			<Shell host={host} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
+				incomplete={inbox.stale || !!inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
+				onExit={() => { save(destination?.from !== undefined ? { id: destination.from } : undefined); return true; }}
 				screens={{
-					Tasks: { list: nav => <TaskList nav={nav} project={id} client={live} />, detail },
+					Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
+						other={other} switchProject={next => save({ id: next, from: id })} />, detail },
+					Tasks: { list: nav => <TaskList attention={inbox} nav={nav} project={id} client={live} />, detail },
 					Queue: id ? { list: nav => <QueueList nav={nav} />, overview: () => <LaneOverview />, detail } : undefined,
 					More: { list: nav => <More nav={nav} project={id} client={live} switchProject={switchProject}
 						general={() => save({ id: "", from: id })} />, detail },

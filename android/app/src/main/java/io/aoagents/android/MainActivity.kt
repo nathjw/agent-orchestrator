@@ -72,8 +72,11 @@ class MainActivity : Activity() {
         browser?.evaluateJavascript("window.dispatchEvent(new Event('$name'))", null)
     }
 
+    private var coldLaunch = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        coldLaunch = savedInstanceState == null && lastNonConfigurationInstance == null
         root = FrameLayout(this)
         geometry = WindowGeometry(this, root)
         setContentView(root)
@@ -258,7 +261,8 @@ class MainActivity : Activity() {
                 }
             }
             val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) }, ::dispatch,
-                retained?.view.orEmpty()) { operations.generation }
+                retained?.view.orEmpty(), coldLaunch) { operations.generation }
+            coldLaunch = false
             bridge = channel
             WebViewCompat.addWebMessageListener(view, PORT, setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && message.type == WebMessageCompat.TYPE_STRING) {

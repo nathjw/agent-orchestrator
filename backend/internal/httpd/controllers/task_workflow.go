@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -145,4 +146,24 @@ func (c *SessionsController) switchToImplementation(w http.ResponseWriter, r *ht
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}
+
+func (c *SessionsController) inbox(w http.ResponseWriter, r *http.Request) {
+	if c.Workflows == nil || c.Workflows.Store == nil {
+		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "INBOX_UNAVAILABLE", "Inbox unavailable", nil)
+		return
+	}
+	q := r.URL.Query()
+	view, project := q.Get("view"), q.Get("project")
+	page, err := strconv.ParseInt(q.Get("page"), 10, 32)
+	if err != nil || page < 1 || page > 1000 || len(project) > 256 || view != "activity" && (view != "attention" || project != "") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_QUERY", "Invalid inbox view, project or page", nil)
+		return
+	}
+	entries, more, err := c.Workflows.Inbox(r.Context(), view == "activity", project, page)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, InboxResponse{Entries: entries, HasMore: more})
 }

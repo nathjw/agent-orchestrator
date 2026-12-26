@@ -3,8 +3,7 @@ import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { agent, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
-import { decisionReady, permitted } from "./run";
-import { ready, readRun, workflow } from "./planning";
+import type { InboxQuery } from "./inboxModel";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
 import { Sheet } from "./Surface";
@@ -40,8 +39,8 @@ function matches(row: Session, filters: Filters, delivered = false) {
 			.some(value => value?.toLowerCase().includes(term)));
 }
 
-interface Props { project: string; client?: PairedClient; nav: Navigation }
-export function TaskList({ project, client, nav }: Props) {
+interface Props { attention: InboxQuery; project: string; client?: PairedClient; nav: Navigation }
+export function TaskList({ project, client, nav, attention }: Props) {
 	const scope = { project, form: "tasks" };
 	const [filters, save] = useView(scope, "filters", defaults);
 	const [sheet, show] = useView(scope, "sheet", false);
@@ -73,34 +72,11 @@ export function TaskList({ project, client, nav }: Props) {
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
 	const rows = query.value?.rows ?? [];
-	// Session status and unread activity cannot establish delivery. Inspect
-	// open Planning and published workflow leads in bounded batches.
-	const [limit, increase] = useState(40);
-	const candidates = filters.status === "Needs you" ? rows.filter(row => (row.taskType === "planning" || row.workflowRef) &&
-		!presentation(row).closed && matches(row, filters, true)) : [];
-	const batchRows = candidates.slice(0, limit);
-	// Session readiness can change while the same refresh is scanning the previous rows.
-	const scan = batchRows.map(row => [instance(row), row.taskType, row.workflowRef, decisionReady(row)]);
-	const attention = useLive(batchRows.length ? client : undefined, project, JSON.stringify(scan),
-		async (api, signal) => {
-			const delivered = new Set<string>();
-			const decisions = new Set<string>();
-			let missing = false;
-			for (const row of batchRows) {
-				signal.throwIfAborted();
-				try {
-					const task = await workflow(api, row, signal);
-					if (ready(task)) delivered.add(instance(row));
-					if (row.workflowRef && task.workflowRun && task.lifecycle === "open") {
-						const run = await readRun(api, task, signal);
-						if (run.steps.some(s => permitted(row, task, run, s))) decisions.add(instance(row));
-					}
-				} catch { missing = true; }
-			}
-			return { delivered, decisions, missing };
-		});
-	const decision = (row: Session) => !!attention.value?.decisions.has(instance(row));
-	const delivered = (row: Session) => !!attention.value?.delivered.has(instance(row));
+	const pending = filters.status === "Needs you" ? attention.value?.rows.filter(e => e.project === project) : [];
+	const needs = (row: Session, kinds: string[]) => !presentation(row).closed && row.statusReadiness === "ready" &&
+		!!pending?.some(e => e.task === row.id && e.created === row.createdAt && kinds.includes(e.kind));
+	const decision = (row: Session) => needs(row, ["gate", "inspection"]);
+	const delivered = (row: Session) => needs(row, ["planning"]);
 	const visible = rows.filter(row => matches(row, filters, decision(row) || delivered(row)));
 	const more = !!query.value?.cursor;
 	const active = filters.type || filters.group || filters.search || filters.status !== "All";
@@ -112,10 +88,10 @@ export function TaskList({ project, client, nav }: Props) {
 	// Sparse results (especially general sessions on a busy host) should
 	// not look empty. Bound automatic lookahead and offer another batch.
 	useEffect(() => {
-		if (!client || !more || visible.length || attention.loading || candidates.length > limit || query.loading || query.error || pages >= batch + 5) return;
+		if (!client || !more || visible.length || query.loading || query.error || pages >= batch + 5) return;
 		const timer = setTimeout(loadMore, 250);
 		return () => clearTimeout(timer);
-	}, [client, more, visible.length, attention.loading, candidates.length, limit, query.loading, query.error, pages, batch, filters]);
+	}, [client, more, visible.length, query.loading, query.error, pages, batch, filters]);
 	function update(patch: Partial<Filters>) {
 		if (!patch.status || (patch.status === "Archived") === history) resetAnchor(undefined);
 		save({ ...filters, ...patch });
@@ -183,10 +159,10 @@ export function TaskList({ project, client, nav }: Props) {
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
-			{attention.loading && <p role="status">Checking decisions and Planning deliveries…</p>}
-			{attention.value?.missing && <p role="alert">Some workflow or Planning results couldn’t be checked. Refresh tasks.</p>}
-			{candidates.length > limit && <button className="secondary" onClick={() => increase(limit + 40)}>Check more tasks</button>}
-			{query.value && !visible.length && !attention.loading && candidates.length <= limit && !query.loading && !query.error &&
+			{filters.status === "Needs you" && <QueryState query={attention} name="Inbox" />}
+			{filters.status === "Needs you" && attention.previous && <button className="secondary" onClick={attention.previous}>Earlier requests</button>}
+			{filters.status === "Needs you" && attention.value?.more && <button className="secondary" onClick={attention.more}>Check more requests</button>}
+			{query.value && !visible.length && (filters.status !== "Needs you" || attention.value && !attention.stale && !attention.loading && !attention.value.more) && !query.loading && !query.error &&
 				<p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
 					project ? "No tasks in this project." : "No general Chat sessions."}</p>}
 			{visible.map(row => {

@@ -54,7 +54,7 @@ export interface Query<T> {
 // the current connection can publish, even when the response raced cancel.
 export function useLive<T>(client: PairedClient | undefined, project: string, key: string,
 	read: (client: PairedClient, signal: AbortSignal, previous?: T) => Promise<T>,
-	{ projectEventsOnly = false, epoch = 0, watch = true }: { projectEventsOnly?: boolean; epoch?: number; watch?: boolean } = {}) {
+	{ projectEventsOnly = false, epoch = 0, watch = true, hostWide = false }: { hostWide?: boolean; projectEventsOnly?: boolean; epoch?: number; watch?: boolean } = {}) {
 	const [snapshot, set] = useState<Query<T> & { key: string }>({ key });
 	const [attempt, retry] = useState(0);
 	const latest = useRef(read);
@@ -93,11 +93,11 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			else timer ??= setTimeout(() => { timer = undefined; void update(); }, 600);
 		}
 		const unsubscribe = watch && client.subscribe(change => {
-			if (!change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
+			if (hostWide || !change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
 		});
 		void update();
 		return () => { controller.abort(); clearTimeout(timer); if (unsubscribe) unsubscribe(); };
-	}, [client, project, key, attempt, projectEventsOnly, epoch, watch]);
+	}, [client, project, key, attempt, projectEventsOnly, epoch, watch, hostWide]);
 	return { ...(snapshot.key === key ? snapshot : {}), refresh: () => retry(n => n + 1) };
 }
 

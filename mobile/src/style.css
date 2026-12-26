@@ -287,3 +287,21 @@ select {
 .result-actions button { padding-inline: .375rem; font-size: .875rem; }
 .result-accepted { color: var(--green); }
 [data-anchor="result-state"] small, .acceptance small { display: block; }
+
+.nav-icon { display: flex; position: relative; }
+.nav-icon b {
+	position: absolute;
+	top: -.4rem;
+	left: 70%;
+	font-size: .75rem;
+	line-height: 1.25;
+	min-width: 1.1rem;
+	padding-inline: .25rem;
+	border-radius: 1rem;
+	background: var(--amber);
+	color: var(--background);
+}
+.inbox-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.inbox-row .task-status { font-size: .8125rem; }
+.inbox-other { color: var(--blue); width: 100%; }
+.inbox-empty { padding: 2rem var(--pad); text-align: center; }

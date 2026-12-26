@@ -243,7 +243,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Refresh").last().click();
 	await page.getByText(/Couldn’t load pull requests/).waitFor();
 	await diff.getByText(/maxDistance/).waitFor();
-	const allowed = ["listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation",
+	const allowed = ["getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];
 	assert.deepEqual(await page.evaluate(ops => window.observed.filter(op => !ops.includes(op)), allowed), []);

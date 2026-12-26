@@ -11,10 +11,11 @@ type Destination = typeof destinations[number];
 export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
+		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
 		sessionId: string; agentInstance?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean }
 	| { kind: "brief"; lane?: string; origin?: string }
-	| { kind: "settings"; page: string };
+	| { kind: "settings"; page: string; group?: string };
 export type Route = { page: Destination; detail?: Detail; compare?: boolean };
 export interface Navigation {
 	route: Route;
@@ -86,8 +87,9 @@ export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
 } | undefined>(undefined);
 
-export function Shell({ host, project, screens, switchContext, needsAttention, onExit, banner }: {
+export function Shell({ host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete }: {
 	host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
+	attentionCount?: number; otherCount?: number; incomplete?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
 	const scope = { project: project.id };
@@ -165,13 +167,19 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		}
 	}, [route, detail, showDetail]);
 
+	const count = attentionCount === undefined ? incomplete ? "count unavailable" : "" :
+		attentionCount + " open in " + project.label + (otherCount ? ", " + otherCount + " in other projects" : "") +
+		(incomplete ? ", count unconfirmed" : "");
 	return <Frame host={host} project={project.label} switchContext={switchContext} dual={dual}
 		nav={available.map(page => {
 			const Icon = icons[page];
-			return <button key={page} aria-current={route.page === page ? "page" : undefined}
-				onClick={() => { trigger.current = null; save([{ page }]); }}><Icon />{page}</button>;
+			return <button key={page} aria-label={page === "Inbox" && count ? "Inbox · " + count : undefined} aria-current={route.page === page ? "page" : undefined}
+				onClick={() => { trigger.current = null; save([{ page }]); }}><span className="nav-icon"><Icon />
+					{page === "Inbox" && (attentionCount || otherCount || incomplete) ? <b aria-hidden="true">
+						{incomplete ? "?" : attentionCount || "•"}</b> : null}</span>{page}</button>;
 		})}>
 		<div className="workspace">
+			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{count}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}

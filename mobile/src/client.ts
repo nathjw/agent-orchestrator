@@ -83,6 +83,7 @@ interface TaskWrites {
 }
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
+	getInbox: Required<NonNullable<operations["getInbox"]["parameters"]["query"]>>;
 	listSessionPRs: Path<"listSessionPRs">;
 	listReviews: Path<"listReviews">;
 	getPRStack: Path<"getPRStack"> & operations["getPRStack"]["parameters"]["query"];

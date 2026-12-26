@@ -148,6 +148,8 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props
 	const query = useLive(client, project, scope.instance, (api, signal) => workflow(api, lead, signal));
 	const task = query.value;
 	const actual = task ? current(task) : [];
+	const pin = nav.route.detail?.kind === "task" ? nav.route.detail.result : undefined;
+	const changed = pin && (pin.revision !== task?.revision || !actual.some(result => result.id === pin.id));
 	const earlier = task?.planningResults?.filter(r => !actual.includes(r)).reverse() ?? [];
 	const run = useLive(task?.workflowRun ? client : undefined, project, JSON.stringify([task?.workflowRun, task?.epoch]),
 		(api, signal) => readRun(api, task!, signal));
@@ -189,7 +191,8 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props
 				return <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} checks={checks.value?.slice(start, offset) ?? []} />;
 			})}
 			{checks.loading && <p role="status">Checking delivery evidence…</p>}
-			{actual.length > 0 && !accepted && (blocked && !run.loading ? <p>Check the current workflow run on Desktop before accepting.</p> :
+			{changed && !accepted && <p role="status">The linked delivery changed. Open Results again to review the current revision.</p>}
+			{actual.length > 0 && !accepted && !changed && (blocked && !run.loading ? <p>Check the current workflow run on Desktop before accepting.</p> :
 				<AcceptPlanning lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={refresh}
 					stale={!!(stale || blocked || waiting || query.error || checks.error || run.error)} />)}
 			{earlier.map(result => <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} />)}

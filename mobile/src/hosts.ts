@@ -23,7 +23,7 @@ export const messages = {
 export type Status = keyof typeof messages;
 export interface Host { handle: string; label: string; address: string; status: Status }
 export interface Snapshot { hosts: Host[]; active: string; workspace?: string; editor?: string }
-export interface Result { generation?: string; snapshot?: Snapshot; error: Status | ""; view?: string }
+export interface Result { coldLaunch?: boolean; generation?: string; snapshot?: Snapshot; error: Status | ""; view?: string }
 
 export function parseResult(value: unknown): Result {
 	const invalid = new Error("Invalid host response");
