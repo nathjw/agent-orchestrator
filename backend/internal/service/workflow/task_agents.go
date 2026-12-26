@@ -205,24 +205,13 @@ func (c *Coordinator) AdmitAgent(ctx context.Context, w domain.CoordinationWork)
 			return agentProofError(err)
 		}
 		project = *parent.ProjectID
-		if cmd.AgentPrevious != "" {
-			id, err := priorAgent(ctx, q, run, p, e, cmd.AgentPrevious)
-			if err != nil || w.Operation != "send" || id != w.TargetSessionID {
-				return agentProofError(err)
+		if err := checkAgentTarget(ctx, q, run, cmd, p, e, saved); err != nil {
+			if err == ErrStale {
+				return coordination.ErrDeliveryDeferred
 			}
-		} else if w.Operation != "spawn" {
-			return errRevoked
+			return err
 		}
 		if w.TargetSessionID != "" {
-			if err := activeAgent(ctx, q, run, cmd, saved); err != nil {
-				if err == ErrStale {
-					return coordination.ErrDeliveryDeferred
-				}
-				return err
-			}
-			if err := checkAgentSettings(ctx, q, w.TargetSessionID, role); err != nil {
-				return err
-			}
 			busy, err := q.WorkflowConversationBusy(ctx, gen.WorkflowConversationBusyParams{TargetSessionID: saved.TargetSessionID, RequestID: w.ID})
 			if err != nil {
 				return err

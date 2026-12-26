@@ -326,7 +326,7 @@ func (m *uncertainAgentMessenger) Submit(context.Context, domain.SessionID, stri
 }
 
 func TestWorkflowFollowupFences(t *testing.T) {
-	for _, scenario := range []string{"unknown", "cancel", "locked", "stopping", "paused", "queued", "target changed", "ordinary", "wrong parent", "claim changed", "dispatch restart"} {
+	for _, scenario := range []string{"unknown", "cancel", "locked", "stopping", "paused", "queued", "queued cancel", "queued superseded", "queued effort", "effort", "rollback", "branch", "branch after", "target changed", "ordinary", "wrong parent", "claim changed", "dispatch restart"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, a, first := claimedReader(t)
 			testReaders(t, func(string, assignment) string { return `{"content":"draft"}` })
@@ -360,8 +360,29 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				must(t, err)
 			case "stopping":
 				must(t, h.Store.SetTaskAgentStopPending(h.ctx, id, true))
-			case "queued":
+			case "queued", "queued cancel", "queued superseded", "queued effort":
 				agents.queueOnly = true
+			case "effort", "rollback", "branch", "branch after":
+				conv, err := h.Store.ConversationForSession(h.ctx, id)
+				must(t, err)
+				switch scenario {
+				case "effort":
+					conv.Settings.ReasoningEffort = "high"
+					must(t, h.Store.SetConversationSettings(h.ctx, conv.ID, conv.Settings, h.now))
+				case "rollback":
+					n, err := h.Store.RollbackTurns(h.ctx, conv.ID, before.TargetTurnID, h.now)
+					must(t, err)
+					require.Equal(t, 1, n)
+				case "branch", "branch after":
+					branch := domain.ConversationBranch{ID: "fork", ConversationID: conv.ID, ParentBranchID: conv.ActiveBranchID, ProviderConversationID: "new-thread"}
+					if scenario == "branch after" {
+						branch.ForkAfterTurnID, branch.ForkAfterSequence = before.TargetTurnID, conv.LatestSequence
+					} else {
+						branch.ReplacedTurnID = before.TargetTurnID
+					}
+					must(t, h.Store.CreateAndActivateConversationBranch(h.ctx, id, branch, "fork-gen", h.now))
+				}
+				require.Equal(t, "completed", h.delivery(first).Outcome)
 			case "locked":
 				must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
 			case "ordinary":
@@ -399,6 +420,34 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				must(t, svc.Process(h.ctx, w.ID))
 			}
 			got := h.delivery(second)
+			if strings.HasPrefix(scenario, "queued ") {
+				require.Equal(t, "running", got.Phase)
+				conv, err := h.Store.ConversationForSession(h.ctx, id)
+				must(t, err)
+				switch scenario {
+				case "queued cancel":
+					h.observe(Observation{Source: "cancel", Stop: "cancelled"})
+				case "queued superseded":
+					must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+						return q.RetireWorkflowCommand(h.ctx, second.Effect.Key)
+					}))
+				case "queued effort":
+					conv.Settings.ReasoningEffort = "high"
+					must(t, h.Store.SetConversationSettings(h.ctx, conv.ID, conv.Settings, h.now))
+				}
+				h.restart()
+				batch, err := h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
+				require.ErrorIs(t, err, domain.ErrNoQueuedTurn)
+				require.Empty(t, batch)
+				turn, err := h.Store.TurnByID(h.ctx, got.TargetTurnID)
+				must(t, err)
+				require.Equal(t, domain.TurnStateCancelled, turn.State)
+				require.Empty(t, turn.ProviderInputText)
+				require.Empty(t, turn.ProviderTurnID)
+				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, got.ID))
+				require.Equal(t, "cancelled", h.delivery(second).Outcome)
+				return
+			}
 			if scenario == "queued" {
 				// A queued assignment is already correlated, but cannot act
 				// or be steered into another turn. Human input waits separately.
@@ -416,9 +465,18 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				must(t, err)
 				require.Len(t, batch, 1)
 				require.Equal(t, got.TargetTurnID, batch[0].TurnID)
+				msg := ports.ChatUserMessage{Text: batch[0].Text, ClientMessageID: batch[0].ClientMessageID}
+				// The controller snapshot can differ from durable settings.
+				msg.Settings = ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: "high"}
+				require.ErrorContains(t, h.Store.RecordProviderInput(h.ctx, got.TargetTurnID, msg), "revoked")
+				msg.Settings.Effort = conv.Settings.ReasoningEffort
+				msg.Settings.Model = "changed"
+				require.ErrorContains(t, h.Store.RecordProviderInput(h.ctx, got.TargetTurnID, msg), "revoked")
+				msg.Settings.Model = conv.Settings.Model
+				must(t, h.Store.RecordProviderInput(h.ctx, got.TargetTurnID, msg))
 				return
 			}
-			if scenario == "dispatch restart" {
+			if scenario == "dispatch restart" || scenario == "branch after" {
 				require.Equal(t, "running", got.Phase)
 				require.NotEmpty(t, got.TargetTurnID)
 				return

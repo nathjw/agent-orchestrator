@@ -61,6 +61,15 @@ func (a *workflowChat) Submit(ctx context.Context, id domain.SessionID, prompt, 
 	if err != nil {
 		return err
 	}
+	if conv.ID == key {
+		rec, _, err := a.db.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err = a.db.SetConversationSettings(ctx, conv.ID, domain.ConversationSettings{Model: rec.Metadata.Model, ReasoningEffort: rec.Metadata.Effort}, now); err != nil {
+			return err
+		}
+	}
 	if err = a.db.ClaimChatControllerGeneration(ctx, id, key); err != nil {
 		return err
 	}

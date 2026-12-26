@@ -80,7 +80,7 @@ type Store interface {
 	AppendRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
-	RecordProviderInput(ctx context.Context, turnID, text string) error
+	RecordProviderInput(ctx context.Context, turnID string, msg ports.ChatUserMessage) error
 	RecordDeferredInputReceipt(ctx context.Context, conversationID, providerTurnID string, at time.Time) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -2080,7 +2080,7 @@ func (c *Controller) dispatch(
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(msg)
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
-	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
+	if err := c.store.RecordProviderInput(ctx, turnID, msg); err != nil {
 		if len(followers) > 0 {
 			ids := append([]string{turnID}, followers...)
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, ids,

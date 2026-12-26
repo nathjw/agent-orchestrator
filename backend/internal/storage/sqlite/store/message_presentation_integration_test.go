@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -245,7 +246,7 @@ func TestDeferredReceiptPreservesAnnotationsOnHumanCarrierAndReply(t *testing.T)
 	if _, err := s.ClaimQueuedBatch(ctx, conversation, true, 0, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordProviderInput(ctx, "prompt", "Review this\nCheck this too\nFollow-up"); err != nil {
+	if err := s.RecordProviderInput(ctx, "prompt", ports.ChatUserMessage{Text: "Review this\nCheck this too\nFollow-up"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.BindTurnToProvider(ctx, "prompt", "provider", at); err != nil {

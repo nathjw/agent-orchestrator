@@ -679,3 +679,35 @@ func (q *Queries) WorkflowConversationBusy(ctx context.Context, arg WorkflowConv
 	err := row.Scan(&column_1)
 	return column_1, err
 }
+
+const workflowTurnInHistory = `-- name: WorkflowTurnInHistory :one
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT active_branch_id, latest_sequence FROM conversations
+    WHERE conversations.id=?2
+    UNION ALL
+    SELECT b.parent_branch_id, min(p.max_sequence, b.fork_after_sequence)
+    FROM active_path p JOIN conversation_branches b ON b.id=p.branch_id
+    WHERE b.parent_branch_id IS NOT NULL
+)
+SELECT EXISTS (
+    SELECT 1 FROM conversation_messages m
+    JOIN active_path p ON p.branch_id=m.branch_id AND m.sequence<=p.max_sequence
+    JOIN conversation_turns t ON t.id=m.turn_id
+    WHERE t.id=?1 AND t.conversation_id=?2
+      AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND m.role='user'
+)
+`
+
+type WorkflowTurnInHistoryParams struct {
+	TurnID         string
+	ConversationID string
+}
+
+// Historical receipts survive rollbacks and branch changes. A continuation
+// additionally needs the predecessor on the live path through every fork.
+func (q *Queries) WorkflowTurnInHistory(ctx context.Context, arg WorkflowTurnInHistoryParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowTurnInHistory, arg.TurnID, arg.ConversationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}

@@ -8,6 +8,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -57,7 +59,8 @@ func priorAgent(ctx context.Context, q *gen.Queries, run Run, p flow.Plan, e flo
 	if err != nil || state != domain.TurnStateCompleted {
 		return "", agentProofError(err)
 	}
-	return domain.SessionID(w.TargetSessionID), nil
+	id := domain.SessionID(w.TargetSessionID)
+	return id, checkAgentConversation(ctx, q, id, w.TargetTurnID, p.EffectRole(e))
 }
 
 func agentTurn(ctx context.Context, q *gen.Queries, w gen.CoordinationWorkRequest) (domain.TurnState, error) {
@@ -155,6 +158,85 @@ func checkAgentSettings(ctx context.Context, q *gen.Queries, id domain.SessionID
 		if account != role.Agent.AccountID {
 			return errRevoked
 		}
+	}
+	return nil
+}
+
+// Session metadata records the launch defaults. Chat may have different
+// next-turn choices, even when the model hasn't changed.
+func checkAgentConversation(ctx context.Context, q *gen.Queries, id domain.SessionID, turn string, role flow.Role) error {
+	conv, err := q.SelectConversationBySession(ctx, &id)
+	if err != nil || role.Agent == nil || conv.Model.String != role.Agent.Model || conv.ReasoningEffort.String != role.Agent.Effort {
+		return agentProofError(err)
+	}
+	visible, err := q.WorkflowTurnInHistory(ctx, gen.WorkflowTurnInHistoryParams{ConversationID: conv.ID, TurnID: turn})
+	if err != nil || !visible {
+		return agentProofError(err)
+	}
+	return nil
+}
+
+func checkAgentTarget(ctx context.Context, q *gen.Queries, run Run, cmd gen.WorkflowCommand, p flow.Plan, e flow.Effect, w gen.CoordinationWorkRequest) error {
+	id := domain.SessionID(w.TargetSessionID)
+	if cmd.AgentPrevious != "" {
+		previous, err := priorAgent(ctx, q, run, p, e, cmd.AgentPrevious)
+		if err != nil || w.Operation != "send" || previous != id {
+			return agentProofError(err)
+		}
+	} else if w.Operation != "spawn" {
+		return errRevoked
+	}
+	if id == "" {
+		return nil // The first spawn has not yet created its child.
+	}
+	if err := activeAgent(ctx, q, run, cmd, w); err != nil {
+		return err
+	}
+	return checkAgentSettings(ctx, q, id, p.EffectRole(e))
+}
+
+// AdmitAgentTurn runs in Chat's writer transaction at queue claim and again
+// when recording the exact input and settings for the provider. A definitive
+// revocation consumes the queued turn. Lookup failures leave it unclaimed.
+func (c *Coordinator) AdmitAgentTurn(ctx context.Context, q *gen.Queries, requestID, turn string, settings *ports.ChatTurnSettings) (bool, error) {
+	err := c.checkAgentTurn(ctx, q, requestID, turn, settings)
+	if errors.Is(err, coordination.ErrAssignmentRevoked) || errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (c *Coordinator) checkAgentTurn(ctx context.Context, q *gen.Queries, requestID, turn string, settings *ports.ChatTurnSettings) error {
+	w, err := q.GetCoordinationWork(ctx, requestID)
+	if err != nil || w.Phase != "running" || w.TargetMode != "chat" || w.TargetTurnID != turn || w.Outcome != "" {
+		return agentProofError(err)
+	}
+	state, err := agentTurn(ctx, q, w)
+	if err != nil || state != domain.TurnStateQueued && (settings == nil || state != domain.TurnStateRunning) {
+		return agentProofError(err)
+	}
+	root := domain.SessionID(w.CallerSessionID)
+	cmd, e, err := c.assignment(ctx, q, root, requestID)
+	if err != nil {
+		return err
+	}
+	r, err := q.GetWorkflowRun(ctx, cmd.RunID)
+	if err != nil {
+		return err
+	}
+	p, err := plan(ctx, q, r.Snapshot)
+	if err != nil {
+		return err
+	}
+	if err := checkAgentTarget(ctx, q, Run{Root: root, ID: cmd.RunID}, cmd, p, e, w); err != nil {
+		return err
+	}
+	role := p.EffectRole(e)
+	if err := checkAgentConversation(ctx, q, domain.SessionID(w.TargetSessionID), turn, role); err != nil {
+		return err
+	}
+	if settings != nil && (settings.Model != role.Agent.Model || settings.Effort != role.Agent.Effort) {
+		return errRevoked
 	}
 	return nil
 }

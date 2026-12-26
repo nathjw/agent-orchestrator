@@ -49,6 +49,7 @@ func (h *harness) restart() {
 	must(h.T, err)
 	db.SetWorkflowAgentResolver(testAgentSettings)
 	h.Coordinator = &Coordinator{Agents: &controlledAgents{harness: h}, Store: db, Clock: func() time.Time { return h.now }, Human: func(context.Context, Run) (string, error) { return "operator", nil }}
+	db.SetWorkflowTurnAdmission(h.AdmitAgentTurn)
 }
 
 const implementation = "ao.implementation@1"

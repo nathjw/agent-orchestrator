@@ -111,6 +111,16 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 	if err != nil {
 		return err
 	}
+	if conv.ID == key {
+		rec, _, err := a.Store.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		conv.Settings = domain.ConversationSettings{Model: rec.Metadata.Model, ReasoningEffort: rec.Metadata.Effort}
+		if err = a.Store.SetConversationSettings(ctx, conv.ID, conv.Settings, a.now); err != nil {
+			return err
+		}
+	}
 	if err = a.Store.ClaimChatControllerGeneration(ctx, id, key); err != nil {
 		return err
 	}
@@ -121,6 +131,10 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 	}
 	if a.queueOnly {
 		return nil
+	}
+	msg := ports.ChatUserMessage{Text: prompt, ClientMessageID: key, Settings: ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: conv.Settings.ReasoningEffort}}
+	if err = a.Store.RecordProviderInput(ctx, turn, msg); err != nil {
+		return err
 	}
 	if err = a.Store.BindTurnToProvider(ctx, turn, turn, a.now); err != nil {
 		return err

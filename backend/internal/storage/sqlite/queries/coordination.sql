@@ -152,3 +152,22 @@ SELECT EXISTS (SELECT 1 FROM coordination_work_requests
  AND (phase<>'finished' OR outcome='delivery_unknown'))
  OR EXISTS (SELECT 1 FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
  WHERE c.current_session_id=sqlc.arg(target_session_id) AND t.state IN ('queued','running'));
+
+-- name: WorkflowTurnInHistory :one
+-- Historical receipts survive rollbacks and branch changes. A continuation
+-- additionally needs the predecessor on the live path through every fork.
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT active_branch_id, latest_sequence FROM conversations
+    WHERE conversations.id=sqlc.arg(conversation_id)
+    UNION ALL
+    SELECT b.parent_branch_id, min(p.max_sequence, b.fork_after_sequence)
+    FROM active_path p JOIN conversation_branches b ON b.id=p.branch_id
+    WHERE b.parent_branch_id IS NOT NULL
+)
+SELECT EXISTS (
+    SELECT 1 FROM conversation_messages m
+    JOIN active_path p ON p.branch_id=m.branch_id AND m.sequence<=p.max_sequence
+    JOIN conversation_turns t ON t.id=m.turn_id
+    WHERE t.id=sqlc.arg(turn_id) AND t.conversation_id=sqlc.arg(conversation_id)
+      AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND m.role='user'
+);

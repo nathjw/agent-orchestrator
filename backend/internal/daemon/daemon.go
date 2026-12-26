@@ -371,6 +371,8 @@ func Run(version, commit string) (retErr error) {
 	// The review and chat services and the hook route start before the SCM
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
+	workflowCoordinator := &workflowsvc.Coordinator{Store: store}
+	store.SetWorkflowTurnAdmission(workflowCoordinator.AdmitAgentTurn)
 	chatSvc := chatsvc.New(chatsvc.Options{
 
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
@@ -757,7 +759,8 @@ func Run(version, commit string) (retErr error) {
 	if workflowGitHub != nil {
 		store.SetWorkflowPublisherResolver(workflowGitHub.WorkflowPublisher)
 	}
-	workflowCoordinator := &workflowsvc.Coordinator{Store: store, ReviewProvider: workflowGitHub, Reviewers: workflowReview.TaskReviewerSettings}
+	workflowCoordinator.ReviewProvider = workflowGitHub
+	workflowCoordinator.Reviewers = workflowReview.TaskReviewerSettings
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		AdmitWorkflowAgent: workflowCoordinator.AdmitAgent,
 		Store:              store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
