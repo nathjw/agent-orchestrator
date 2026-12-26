@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FileComposer } from "./Attachments";
 import { ArtifactLinks, useEvidence } from "./Evidence";
-import { ChatFiles, Results, WorkflowFiles } from "./FileScreens";
+import { ChatFiles, Results, useQueueEdits, WorkflowFiles } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, instance, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
@@ -35,10 +35,8 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			throw error;
 		}
 	});
-	// Store only the pointer here. The protected fields and file handles
-	// remain scoped to the instance and revision where editing began.
-	const [editing, remember] = useView<{ instance: string; revision: string } | undefined>(
-		{ project, form: "queue-edit", instance: target.item }, "edit", undefined);
+	const [edits, setEdits] = useQueueEdits(project);
+	const editing = edits.find(edit => edit.item === target.item);
 	const [savedRevision, setSavedRevision] = useState<string>();
 	const latest = query.value;
 	const deleted = latest === null;
@@ -50,15 +48,21 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const item = !replaced && (revision === target.revision || conflict) ? latest : undefined;
 	const scope = { project, form: "item", instance: target.item, version: target.revision };
 	const { open, viewer } = useEvidence(scope, client);
+	function setDirty(dirty: boolean) {
+		if (dirty === !!editing) return;
+		const next = dirty ? [...edits, { item: target.item, instance: owner, revision: target.revision }] :
+			edits.filter(edit => edit.item !== target.item);
+		setEdits(next.length ? next : undefined);
+	}
 	function advance(next: number, saved: boolean) {
-		remember(undefined);
+		setDirty(false);
 		setSavedRevision(saved ? String(next) : undefined);
 		nav.replace({ ...target, revision: String(next) });
 	}
 	function discard() {
 		if (item) advance(item.revision, false);
 		else {
-			remember(undefined);
+			setDirty(false);
 			nav.back();
 		}
 	}
@@ -81,9 +85,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			{(editable || conflict) && <FileComposer client={client} handle={context.host.handle} item={item ?? undefined}
 				scope={{ project, kind: "queue", owner: target.item, instance: editing?.instance ?? owner,
 					draft: "edit", version: editing?.revision ?? target.revision }}
-				disabled={!!query.error} onEdit={conflict ? undefined : dirty => {
-					if (dirty !== !!editing) remember(dirty ? { instance: owner, revision: target.revision } : undefined);
-				}}
+				disabled={!!query.error} onEdit={conflict ? undefined : setDirty}
 				onSaved={next => advance(next, true)} onDiscard={conflict ? discard : undefined} />}
 		</section> : !query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
 	</ReadingPane>;

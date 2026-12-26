@@ -235,21 +235,19 @@ it("retains a child after a roster error, drops it after confirmed absence and t
 const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", createdAt: "start",
 	title: "Plan", prompt: "Original", draft: true, state: "pending" };
 
+const queue = { lanes: [{ projectId: project.id, id: "lane", name: "Main lane" }], items: [] };
+
 async function editQueue() {
 	const api = paired();
-	const { host, port, client, respond } = api;
-	client.reconciled(0);
-	render(<Workspace handle={host.handle} port={port}>
-		<Shell host={host} project={{ id: "same", label: "Atlas" }} screens={{ Inbox: {
-			list: nav => [7, 8].map(revision => <button key={revision}
-				onClick={() => nav.open({ kind: "item", item: draft.id, revision: String(revision) })}>Edit {revision}</button>),
-			detail: (target, nav) => <Destination project="same" target={target} nav={nav} host={host} client={client} manage={vi.fn()} />,
-		} }} />
-	</Workspace>);
-	fireEvent.click(button("Edit 7"));
-	await respond("getWorkQueueItem", { item: draft });
+	api.client.reconciled(0);
+	const app = render(api.view());
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await api.respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	fireEvent.click(button(/Plan.*Revision 7/));
+	await api.respond("getWorkQueueItem", { item: draft });
 	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Local edits" } });
-	return api;
+	return { ...api, app };
 }
 
 function attach() {
@@ -273,6 +271,7 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	const latest = { ...draft, title: "Remote title", prompt: "Remote edits", revision: 8 };
 	vi.useFakeTimers();
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getProjectWorkQueue", { ...queue, items: [latest] });
 	await respond("getWorkQueueItem", { item: latest });
 	act(() => client.reconciled(client.version));
 	function checkRecovery() {
@@ -284,7 +283,8 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	}
 	checkRecovery();
 	back();
-	fireEvent.click(button("Edit 8"));
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	fireEvent.click(button(/Remote title.*Revision 8/));
 	await respond("getWorkQueueItem", { item: latest });
 	checkRecovery();
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
@@ -308,6 +308,7 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	await screen.findByText("plan.md");
 	vi.useFakeTimers();
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getProjectWorkQueue", queue);
 	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
 	act(() => client.reconciled(client.version));
 	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
@@ -319,9 +320,14 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	expect(button(/Remove plan.md/)).toBeEnabled();
 	expect(screen.queryByText("Attach files")).toBeNull();
 	back();
-	fireEvent.click(button("Edit 7"));
+	expect(screen.queryByRole("button", { name: /Plan.*Revision 7/ })).toBeNull();
+	fireEvent.click(button(/Open phone copy.*brief.*Revision 7/));
+	expect(calls.at(-1)).toMatchObject({ op: "getWorkQueueItem", args: { projectId: project.id, itemId: draft.id } });
+	expect(screen.queryByLabelText("Brief")).toBeNull();
 	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
 	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	expect(button("Save draft")).toBeDisabled();
+	expect(button(/Remove plan.md/)).toBeEnabled();
 	fireEvent.click(button("Discard phone copy"));
 	fireEvent.click(button("Discard"));
 	const messages = vi.mocked(port.postMessage).mock.calls.map(([raw]) => JSON.parse(raw));
@@ -330,7 +336,59 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	})]);
 	expect(screen.queryByText("plan.md")).toBeNull();
 	expect(screen.queryByLabelText("Brief")).toBeNull();
-	expect(calls.every(c => c.op === "getWorkQueueItem")).toBe(true);
+	expect(button("Refresh queue")).toBeVisible();
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it("keeps other missing phone copies when one is discarded", async () => {
+	const { respond } = await editQueue();
+	back();
+	const second = { ...draft, id: "second", title: "Another" };
+	fireEvent.click(button("Refresh queue"));
+	await respond("getProjectWorkQueue", { ...queue, items: [draft, second] });
+	fireEvent.click(button(/Another.*Revision 7/));
+	await respond("getWorkQueueItem", { item: second });
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Second edit" } });
+	back();
+	fireEvent.click(button("Refresh queue"));
+	await respond("getProjectWorkQueue", queue);
+	fireEvent.click(button(/Open phone copy.*second/));
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Second edit");
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	expect(screen.getAllByRole("button", { name: /Open phone copy/ })).toHaveLength(1);
+	fireEvent.click(button(/Open phone copy.*brief/));
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+});
+
+it("scopes missing queue edits by project and host and checks access again after restoration", async () => {
+	const home = await editQueue();
+	back();
+	const elsewhere = { ...project, id: "other", name: "Other" };
+	home.app.rerender(home.view([project, elsewhere]));
+	fireEvent.click(button(/Switch project or host/));
+	fireEvent.click(button(/Other/));
+	fireEvent.click(button("Queue"));
+	await home.respond("getProjectWorkQueue", { lanes: [], items: [] });
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	fireEvent.click(button(/Switch project or host/));
+	fireEvent.click(button(/^Atlas/));
+	const office = paired("Office");
+	home.app.rerender(office.view());
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await office.respond("getProjectWorkQueue", queue);
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	home.app.rerender(home.view());
+	await home.respond("getProjectWorkQueue", queue);
+	fireEvent.click(button(/Open phone copy/));
+	await home.respond("getWorkQueueItem", { code: "FORBIDDEN" }, 403);
+	expect(screen.getByText("Access denied.")).toBeVisible();
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	expect(screen.queryByText("Discard phone copy")).toBeNull();
 });
 
 it("does not treat lost queue access as deletion", async () => {
