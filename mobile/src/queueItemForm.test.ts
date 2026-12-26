@@ -1,0 +1,89 @@
+import { expect, it, vi } from "vitest";
+import { HostError, type PairedClient } from "./client";
+import type { Address } from "./files";
+import type { Item, Queue } from "./queue";
+import { bodyFor, consequence, cycleTargets, formFor, queueIssue, queueProblem, reviewedBody,
+	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
+import type { WorkOptions } from "./workSettings";
+
+const settings: Item["settings"] = {
+	lead: { agent: "codex", agentConfig: { permissions: "accept-edits", model: "lab", effort: "high" } },
+	taskAgents: [{ name: "Reader", harness: "codex", agentConfig: { model: "other" }, useMemories: false }],
+	mode: "chat", useMemories: true, maxCostUsd: 0, taskType: "implementation",
+	autoReview: true, autoMerge: true, reviewer: { harness: "codex", agentConfig: { useMemories: false } },
+	additionalReviewers: [{ harness: "claude-code", agentConfig: { model: "review", useMemories: true } }],
+	workflowRef: "lab.review@2",
+};
+const file = { name: "test.txt", path: "attachment-" + "a".repeat(64) + ".txt", bytes: 12, mimeType: "text/plain" };
+const item: Item = {
+	id: "base", laneId: "a", title: "Proposed", settings, position: 3, taskGroupId: "one", projectId: "p",
+	createdAt: "start", updatedAt: "then", phase: "pending", state: "pending", cancelRequested: false,
+	draft: true, category: "feature", parallelisable: true, revision: 7, attachments: [file], prompt: "Full\nbrief",
+	dependencyIds: ["old"], raisedByAgent: { name: "Planner", sessionId: "task" },
+};
+const view = { defaults: settings, queue: { running: true, projectId: "p", revision: 3 }, lanes: [
+	{ id: "a", projectId: "p", maxConcurrency: 2, name: "Field", paused: false },
+	{ id: "b", projectId: "p", maxConcurrency: 1, name: "Lab", paused: true },
+], items: [item, { id: "old", laneId: "b", title: "Old", state: "completed", outcome: "cancelled" },
+	{ id: "next", laneId: "b", dependencies: [{ id: "base" }] },
+	{ id: "last", laneId: "a", dependencies: [{ id: "next" }] }] } as unknown as Queue;
+const address: Address = { handle: "phone", scope: { kind: "queue", project: "p", instance: JSON.stringify(["base", "start"]),
+	owner: "base", draft: "edit", version: "7" } };
+const options = { groups: [{ id: "one", revision: 3 }, { id: "two", revision: 9 }],
+	defaults: { worker: "codex", config: { model: "different" } } } as WorkOptions;
+const signal = new AbortController().signal;
+const form = formFor(view, "b", item)!;
+const brief = { title: "Retitled", prompt: item.prompt, files: [file], settings: workFields(form) };
+const body = bodyFor(form, brief, options, item);
+
+it("round trips proposal settings, file references and group on a title-only edit", async () => {
+	expect(body.settings).toEqual(settings);
+	expect(body.taskGroup).toBeUndefined();
+	expect(body).toMatchObject({ draft: true, dependencyIds: ["old"], parallelisable: true, category: "feature",
+		title: "Retitled", prompt: item.prompt, laneId: "a" });
+	const write = vi.fn(async () => ({ body: { item: { ...item, revision: 8 } } }));
+	const client = { scope: { handle: "phone" }, write } as unknown as PairedClient;
+	await writeQueueItem(client, address, [file], body, 1, signal, item);
+	expect(write).toHaveBeenCalledWith("editWorkQueueItem", { body: { ...body, revision: 7 }, ids: [],
+		scope: address.scope, retained: [{ bytes: 12, path: file.path }] }, 1, signal);
+	for (const replacement of [{ revision: 8 }, { createdAt: "replacement" }, { draft: false }, { state: "in_progress" as const }]) {
+		await expect(writeQueueItem(client, address, [file], body, 1, signal, { ...item, ...replacement })).rejects.toMatchObject({ status: 409 });
+	}
+	await expect(writeQueueItem(client, address, [file], body, 1, signal, undefined, "id")).rejects.toMatchObject({ status: 409 });
+	expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("uses explicit queue defaults, current group references and safe Planning automation", () => {
+	expect(formFor(view, "b")).toMatchObject({ laneId: "b", settings, draft: true });
+	expect(bodyFor({ ...form, group: "two" }, brief, options, item).taskGroup).toEqual({ id: "two", revision: 9 });
+	expect(bodyFor({ ...form, group: "" }, brief, options, item).taskGroup).toEqual({ id: "", revision: 0 });
+	const plan = updateFields(form, { ...brief.settings, taskType: "planning", workflowRef: "plan@4", output: "artifact" });
+	expect(plan.settings).toMatchObject({ requestedOutput: "artifact", workflowRef: "plan@4", autoReview: false, autoMerge: false });
+	expect(formFor(view, "", { ...item, settings: { ...settings, mode: "tui" } })).toBeUndefined();
+	const future = { ...settings, unsupportedField: true };
+	expect(formFor(view, "", { ...item, settings: future })).toBeUndefined();
+});
+
+it("detects indirect cycles, shows waits and removes the last cancelled or missing link explicitly", () => {
+	expect([...cycleTargets(view, "base")]).toEqual(["base", "next", "last"]);
+	expect(queueIssue({ ...form, dependencyIds: ["last"] }, view, item)).toMatch(/cycle/);
+	expect(queueIssue({ ...form, dependencyIds: ["missing"] }, view, item)).toMatch(/missing/);
+	expect(consequence(view, form, item)).toMatch(/Old · Lab · cancelled/);
+	const cleared = { ...form, dependencyIds: [] };
+	expect(bodyFor(cleared, brief, options, item).dependencyIds).toEqual([]);
+	expect(consequence(view, cleared, item)).toMatch(/immediately/);
+	expect(consequence(view, { ...cleared, laneId: "b" })).toMatch(/paused/);
+	expect(queueProblem(new HostError("editWorkQueueItem", 400, { code: "INVALID_WORK_QUEUE",
+		message: "Link would create a cycle", error: "bad_request" }))).toMatch(/cycle/);
+});
+
+it("requires current publisher consent for pending, and never carries it into a separate draft", () => {
+	const publisher = { id: 4, login: "test" };
+	const prior = { ...settings, workflowPanelKey: "old", workflowPublisher: publisher, workflowSnapshot: "graph" };
+	expect(formFor(view, "", { ...item, settings: prior })!.settings).toEqual(settings);
+	const review = { body: { ...body, draft: false }, identity: "new", issues: [], options, brief, lane: "Field", dependencies: [], effect: "",
+		preview: { panel: { active: true, key: "new-panel" }, workflowPublisher: publisher } } as unknown as QueueReview;
+	expect(() => reviewedBody(review, "old")).toThrow();
+	expect(reviewedBody(review, "new").settings.workflowPublisher).toEqual(publisher);
+	expect(reviewedBody({ ...review, body }, "").settings.workflowPublisher).toBeUndefined();
+});

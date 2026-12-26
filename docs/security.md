@@ -117,7 +117,7 @@ process death. Both the renderer and the native bridge restrict saved addresses
 to partial host and port input with an optional HTTP or HTTPS scheme. Userinfo,
 paths, queries and fragments stay out of the draft. Local writes continue during
 network probes. Registry commits preserve newer checkpoints when probes finish.
-Direct Android launches wait for a correlated acknowledgement of the saved
+Direct Android launches and queue creates wait for a correlated acknowledgement of the saved
 recovery ID and hashes. An oversized workspace or failed write prevents launch.
 Saving or discarding clears the draft. Forget and revocation
 erase the corresponding workspace and editor together. A storage
@@ -146,7 +146,7 @@ is used. Kotlin snapshots up to eight files (50 MiB each, 100 MiB total) in
 private descriptors unlinked before writing. At most 32 files and 200 MiB
 can be held across drafts. Removal, successful submission, pairing changes
 and final activity destruction release those descriptors. A configuration
-recreation in the same process transfers Chat and New task descriptors to the replacement
+recreation in the same process transfers Chat, New task and queue draft descriptors to the replacement
 Activity with the same scope checks. After process death, saved metadata
 requires a fresh selection. Only handles cross into upload requests.
 Kotlin streams the endpoint-specific JSON body to the verified connection.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
+import { useCreations } from "./QueueEditor";
 import { useQueueEdits } from "./FileScreens";
 import { LaneSheets, QueueFeedback, useLaneEditor } from "./LaneEditor";
 import { Confirmation } from "./Surface";
@@ -78,6 +79,7 @@ function QueueControl({ view }: { view: Queue }) {
 export function QueueList({ nav }: { nav: Navigation }) {
 	const { project, client, query, state, view, refresh, busy, incompatible } = useQueue(true)!;
 	const { edit, show } = useLaneEditor();
+	const [creations] = useCreations(project);
 	const [edits] = useQueueEdits(project);
 	const [tab, select] = useView({ project, form: "queue" }, "tab", "Lanes");
 	const scope = { project, form: "queue-" + tab };
@@ -111,6 +113,11 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				<QueueFeedback />
 				{view && state && <>
 					<QueueControl view={view} />
+					<button disabled={incompatible} onClick={() => nav.open({ kind: "brief", lane: "" })}><PlusIcon />Work item</button>
+					{creations.map(c => <button key={c.draft} className="secondary"
+						onClick={() => nav.open({ kind: "brief", lane: c.lane, origin: c.draft })}>
+						Continue phone draft · {view.lanes.find(l => l.id === c.lane)?.name || (c.draft === "orchestrator" ? "Orchestrator" : project)}
+					</button>)}
 					<small>{state.active.length} active · {state.pending} pending · {state.drafts} draft</small>
 					{view.hasMore && <small>Showing the first {view.items.length} items from the host. Counts and search cover these items only.</small>}
 					<div className="tabs" role="group" aria-label="Queue view">
@@ -120,7 +127,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 					<TextField key={tab} scope={scope} label={tab === "Needs you" ? "Search alerts" : "Search " + tab.toLowerCase()} placeholder="Title, ID, category or brief"
 						maxLength={160} value={search} change={s => { reset(undefined); more(undefined); find(s); }} />
 					{missing.map(e => <button className="secondary" key={e.item} disabled={!client}
-						onClick={event => nav.select({ kind: "item", item: e.item, revision: e.revision }, event.currentTarget)}>
+						onClick={event => nav.select({ kind: "item", item: e.item, revision: e.revision, edit: true }, event.currentTarget)}>
 						Open phone copy · {e.item} · Revision {e.revision}</button>)}
 					{tab === "Lanes" ? <>
 						{state.lanes.map(({ lane, items, active }) => {

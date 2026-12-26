@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
 import { FileTextIcon, PaperclipIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
-import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type QueueItem } from "./files";
+import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, recorded } from "./conversation";
 import { Confirmation } from "./Surface";
@@ -125,27 +125,21 @@ export async function digest(payload: string) {
 
 interface Props {
 	controls?: ChatControls;
-	client?: PairedClient; handle: string; scope: FileScope; item?: QueueItem; lane?: string;
+	client?: PairedClient; handle: string; scope: FileScope;
 	disabled?: boolean;
 	closed?: boolean;
-	onEdit?: (dirty: boolean) => void;
-	onSaved?: (revision: number) => void;
-	onDiscard?: () => void;
 }
 
 export function FileComposer(props: Props) {
 	return <Composer key={JSON.stringify([props.handle, props.scope])} {...props} />;
 }
 
-function Composer({ controls, client, handle, scope, item, lane, disabled, closed, onEdit, onSaved, onDiscard }: Props) {
+function Composer({ controls, client, handle, scope, disabled, closed }: Props) {
 	const address = { handle, scope };
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
 		version: scope.version, form: scope.kind + "/" + scope.draft };
-	const [draft, setDraft] = useDraft(view, item?.prompt);
-	const [title, rename] = useView(view, "title", item?.title ?? "");
-	// Keep the hash compatible with saved Chat and queue upload attempts.
-	const taskType = "planning";
-	const [files, change] = useView<FileEntry[]>(view, "files", item?.attachments ?? []);
+	const [draft, setDraft] = useDraft(view);
+	const [files, change] = useView<FileEntry[]>(view, "files", []);
 	const [attempt, save] = useView<{ id: string; hash: string; steer?: boolean } | undefined>(view, "intentId", undefined);
 	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
 	const [pending, picking] = useState(false);
@@ -165,39 +159,22 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 		return () => { live = false; };
 	}, [signature, client]);
 	useEffect(() => () => active.current?.abort(), []);
-	const chat = scope.kind === "chat";
-	const queue = scope.kind === "queue";
-	const laneId = lane ?? item?.laneId ?? "";
 	const prompt = draft.text;
 	const quote = controls?.quote;
 	const running = controls && activeTurn(controls.snapshot);
 	const steerable = running && controls.snapshot.capabilities?.includes("steer");
 	const busy = running || controls?.snapshot.controller === "busy";
-	const label = chat ? busy ? "Queue message" : "Send message" : "Save draft";
-	// Capture unchanged fields too. On recovery the host may already be
-	// showing a different revision, so its defaults no longer apply.
-	useLayoutEffect(() => {
-		if (!item || !onEdit || sending) return;
-		const dirty = pending || prompt !== item.prompt || title !== (item.title ?? "") ||
-			signature !== JSON.stringify(item.attachments ?? []);
-		if (dirty) {
-			setDraft(draft);
-			rename(title);
-			change(files);
-		}
-		onEdit(dirty);
-	}, [onEdit, item, pending, sending, prompt, title, signature]);
-
+	const label = busy ? "Queue message" : "Send message";
 	function clear() {
 		dispose(address, files);
 		change(undefined);
 		save(undefined);
 		setDraft(undefined);
-		rename(undefined);
 		controls?.removeQuote();
 	}
 	const selection = files.map(f => local(f) ? f.id : f.path);
-	const payload = JSON.stringify([scope, prompt, title, taskType, laneId, selection, ...(quote ? [quote] : [])]);
+	// Keep the hash compatible with saved Chat attempts.
+	const payload = JSON.stringify([scope, prompt, "", "planning", "", selection, ...(quote ? [quote] : [])]);
 	const current = useRef(payload);
 	current.current = payload;
 	// A receipt can arrive through history after cancellation or recreation.
@@ -216,10 +193,10 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 		return () => { live = false; };
 	}, [controls?.snapshot, sending, attempt, payload]);
 	if (closed && !quote && !prompt && !files.length && !pending && !sending) return null;
-	const readOnly = !!closed || !!onDiscard;
-	const oversized = tooLong(prompt, chat, files);
+	const readOnly = !!closed;
+	const oversized = tooLong(prompt, true, files);
 	const blocked = oversized || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
-		!prompt.trim() && !(chat && files.length) || (queue && (!laneId || !item && !title.trim()));
+		!prompt.trim() && !files.length;
 	async function send(steer = false) {
 		const recovery = !!attempt?.steer;
 		if (!client || active.current || (recovery ? !writable || !steer : blocked)) return;
@@ -249,18 +226,16 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 			const requestId = retry ? attempt.id : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, steer };
 			const remember = () => save({ hash, id: requestId, steer });
-			if (!chat) remember();
 			controls?.echo({ ...echo, status: "Sending…" });
-			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt, title, laneId,
-				chat: controls?.snapshot, quote, steer, beforeDelivery: remember, requestId, retry, edit: !!item }, entries => {
+			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt,
+				chat: controls?.snapshot, quote, steer, beforeDelivery: remember, requestId }, entries => {
 					if (!controller.signal.aborted) change(entries);
 				}, controller.signal);
 			if (controller.signal.aborted) return;
-			if (!chat || current.current === payload) clear();
+			if (current.current === payload) clear();
 			else save(undefined);
 			controls?.echo({ ...echo, status: result.notice, activityId: result.activityId, turnId: result.turnId });
-			if (result.revision !== undefined) onSaved?.(result.revision);
-			else inform(result.notice);
+			inform(result.notice);
 		} catch (error) {
 			if (controller.signal.aborted) {
 				controls?.echo();
@@ -279,14 +254,12 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 	}
 	return <section className={"composer" + (controls ? " reply" : "")}>
 		<fieldset disabled={sending && !controls}>
-			{!controls && <legend>{chat ? "Reply" : "Queue draft"}</legend>}
+			{!controls && <legend>Reply</legend>}
 			{closed && <p role="status">Chat is closed. Select unsent text to copy it or remove files below.</p>}
-			<small className="recipient">{controls ? controls.target : scope.project || "General Chat"}{chat && " / " + scope.owner}
-				{(item || onDiscard) && " · Revision " + scope.version}</small>
-			{queue && <label>Title<input value={title} readOnly={readOnly} maxLength={120} onChange={e => rename(e.target.value)} /></label>}
+			<small className="recipient">{controls ? controls.target : scope.project || "General Chat"} / {scope.owner}</small>
 			{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
 				<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
-			<DraftField scope={view} editor={controls?.editor} submit={controls && (() => send())} readOnly={readOnly} original={item?.prompt} label={chat ? "Message" : "Brief"} />
+			<DraftField scope={view} editor={controls?.editor} submit={controls && (() => send())} readOnly={readOnly} label="Message" />
 			<AttachmentList address={address} files={files} preview={open} allowPick={!readOnly} disabled={sending} pending={pending} status={picking}
 				checking={state === "checking"} expired={state === "expired"} change={next => { change(next); report(""); }} />
 		</fieldset>
@@ -299,11 +272,11 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 			}}>
 			Send this draft and any eligible queued messages, including those from Desktop or other devices, to the running agent now.
 		</Confirmation>}
-		{oversized && <p role="alert">{chat ? chatLengthError : "Shorten the text to 100 KiB or less."}</p>}
+		{oversized && <p role="alert">{chatLengthError}</p>}
 		{(readOnly || attempt?.steer) && <>
 			<button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>
 			{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}
-				confirm={() => { clear(); confirmDiscard(false); onDiscard?.(); }}>
+				confirm={() => { clear(); confirmDiscard(false); }}>
 				Your unsaved edits and file selections will be lost. {attempt?.steer && "Guidance already delivered will stay on the host."}
 			</Confirmation>}
 		</>}

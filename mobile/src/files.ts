@@ -11,7 +11,6 @@ declare global {
 export type Saved = components["schemas"]["WorkQueueAttachment"];
 export type Selected = Omit<Saved, "path"> & { id: string; staged?: string };
 export type FileEntry = Selected | Saved;
-export type QueueItem = components["schemas"]["WorkQueueItem"];
 export type Address = { handle: string; scope: FileScope };
 export const local = (file: FileEntry): file is Selected => "id" in file;
 
@@ -83,25 +82,23 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 
 export interface Submission extends Address {
 	chat?: Conversation; quote?: Excerpt; steer?: boolean; beforeDelivery?: () => void;
-	files: FileEntry[]; prompt: string; title: string; laneId: string;
-	edit: boolean; requestId: string; retry: boolean;
+	files: FileEntry[]; prompt: string; requestId: string;
 }
 
 // No operation starts from render or reconnect. Callers lock the reviewed
 // selection during submission. Recheck the owner and revision at the host.
 export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal):
-	Promise<{ notice: string; revision?: number; activityId?: string; turnId?: string }> {
-	const { files, scope, handle, prompt, requestId, title, laneId, edit } = input;
-	const { project: projectId, owner: sessionId } = scope;
+	Promise<{ notice: string; activityId?: string; turnId?: string }> {
+	const { files, scope, handle, prompt, requestId } = input;
+	const { owner: sessionId } = scope;
 	const checked = api.version;
 	const stale = new HostError("files", 409);
 	if (!api.writable || handle !== api.scope.handle) throw stale;
 	if (tooLong(prompt, scope.kind === "chat", files)) throw new Error("LENGTH");
 	await validateSelection({ handle, scope }, files);
 	const selected = files.filter(local);
-	const ids = selected.map(file => file.id);
 	const retained = files.flatMap(f => "path" in f ? [{ path: f.path, bytes: f.bytes }] : []);
-	if (retained.length && (!edit || scope.kind !== "queue")) throw stale;
+	if (retained.length) throw stale;
 	if (scope.kind === "chat") {
 		const current = await checkDestination(api, scope, signal, input.chat);
 		if (recorded(current, requestId)) return { notice: "Message recorded" };
@@ -143,29 +140,6 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
 		return { turnId: body.turnId, notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
 	}
-	// Direct launches require the separate review and receipt flow.
-	if (scope.kind !== "queue") throw stale;
-	const itemId = edit ? scope.owner : "wq-" + requestId;
-	if (input.retry || edit) {
-		try {
-			const { body: { item } } = await api.read("getWorkQueueItem", { projectId, itemId }, signal);
-			if (item.id !== itemId || item.projectId !== projectId) throw stale;
-			if (!edit) return { notice: "Draft already recorded · " + item.id };
-			if (JSON.stringify([item.id, item.createdAt]) !== scope.instance ||
-				String(item.revision) !== scope.version || !item.draft || item.state !== "pending" ||
-				retained.some(ref => !item.attachments?.some(f => f.path === ref.path && f.bytes === ref.bytes))) throw stale;
-		} catch (error) {
-			if (edit || !(error instanceof HostError) || error.status !== 404 || error.body?.code !== "WORK_ITEM_NOT_FOUND") throw error;
-		}
-	}
-	const { body } = await api.read("getProjectWorkQueue", { projectId }, signal);
-	if (!body.lanes.some(l => l.projectId === projectId && l.id === laneId)) throw stale;
-	const brief = { title, prompt, laneId };
-	const result = edit ? await api.write("editFileDraft", { scope, ids, retained,
-		body: { ...brief, revision: Number(scope.version) } }, checked, signal) :
-		await api.write("createFileDraft", { scope, ids, retained, body: { ...brief, clientRequestId: requestId } }, checked, signal);
-	if (result.body.item.id !== itemId || result.body.item.projectId !== projectId || !result.body.item.draft) throw stale;
-	const { revision } = result.body.item;
-	if (edit && (!Number.isSafeInteger(revision) || revision <= Number(scope.version))) throw stale;
-	return { notice: "Draft saved · " + itemId, revision: edit ? revision : undefined };
+	// Work items and direct launches require their own review and receipt paths.
+	throw stale;
 }

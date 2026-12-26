@@ -1,0 +1,40 @@
+.sheet-body:has(> [aria-label="Work item editor"]) {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	min-height: 0;
+	gap: 0;
+	container-type: inline-size;
+}
+.sheet-body > [aria-label="Work item editor"] { min-height: 0; }
+.sheet-body:has(> [aria-label="Work item editor"]) > p {
+	padding: .5rem var(--pad);
+	flex: none;
+	max-height: 15dvh;
+	overflow: auto;
+	background: var(--sidebar);
+}
+.queue-editor { max-width: 58rem; margin: auto; gap: .875rem; }
+.queue-editor fieldset { display: grid; gap: .875rem; padding: 0; border: 0; margin: 0; }
+.queue-editor .queue-bar strong { color: var(--blue); font-size: .875rem; }
+.queue-editor .work-fields textarea { height: clamp(7rem, 22dvh, 16rem); line-height: 1.5; }
+.queue-editor .options-toggle { justify-content: space-between; }
+.queue-editor .options-toggle span { font-size: 1.3rem; }
+.prerequisites, .queue-conflict { padding: .75rem; gap: .5rem; background: var(--sidebar); border-radius: var(--radius); }
+.prerequisites .row { padding-left: .625rem; justify-content: space-between; }
+.prerequisites .row span { font-size: .875rem; }
+.dependency { border-bottom: 1px solid var(--border); }
+.dependency small { display: block; margin-top: .25rem; }
+.queue-conflict .queue-brief { max-height: 25dvh; overflow: auto; }
+@container (min-width: 43rem) {
+	.queue-editor fieldset { grid-template-columns: 1fr 1fr; grid-template-rows: max-content 1fr; column-gap: 1.5rem; align-items: start; }
+	.queue-editor fieldset > .work-grid { grid-column: 1; }
+	.queue-editor .work-fields:last-child { grid-column: 2; grid-row: 1 / span 2; }
+	.queue-editor .work-fields textarea { height: clamp(12rem, 32dvh, 22rem); }
+}
+
+.compare-edits { flex: none; }
+@media (max-height: 460px) {
+	.sheet-content:has(.queue-editor) > .actions { padding-block: .25rem; flex-wrap: nowrap; }
+	.sheet-content:has(.queue-editor) > .actions button { flex: 1; padding: .25rem; }
+}

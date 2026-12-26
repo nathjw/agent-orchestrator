@@ -14,6 +14,7 @@ import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
+import { queueScope } from "./QueueEditor";
 import "./chat.css";
 
 interface Props {
@@ -58,8 +59,8 @@ function timeline(chat: Conversation) {
 	return rows;
 }
 
-function Bubble({ message, turn, name, quote, open, handle, preview }: {
-	message: Message; turn?: Turn; name: string; quote?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, turn, name, quote, open, handle, preview, capture }: {
+	message: Message; turn?: Turn; name: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -86,6 +87,8 @@ function Bubble({ message, turn, name, quote, open, handle, preview }: {
 					picked.current = "";
 					if (text) quote(text);
 				}}>Quote</button>}
+			{capture && assistant && !message.streaming && !!body.trim() &&
+				<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
 		</div>
 		{message.content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
 			<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>)}
@@ -117,6 +120,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
 		form: "chat/" + scope.draft, version: scope.version };
+	const origin = "orchestrator";
+	const [work, seed] = useDraft(queueScope(scope.project, origin));
 	const [quote, setQuote] = useView<Excerpt | undefined>(view, "quote", undefined);
 	const [echo, show] = useState<Echo>();
 	const [link, inspect] = useState("");
@@ -209,7 +214,12 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				{rows.map(item => {
 					if (Array.isArray(item)) return <Diagnostics key={item[0].id} rows={item} />;
 					if (item.kind === "message") return <Bubble key={item.id} message={item} name={name}
-						turn={turns.get(item.turnId ?? "")} open={visit} preview={open} handle={handle}
+						turn={turns.get(item.turnId ?? "")} open={visit}
+						capture={nav && row.kind === "orchestrator" && scope.project ? text => {
+							if (work.text) { report("Finish your earlier orchestrator draft in Queue before capturing another."); return; }
+							seed({ ...work, text });
+							nav.open({ kind: "brief", lane: "", origin });
+						} : undefined} preview={open} handle={handle}
 						quote={closed ? undefined : text => {
 							if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
 							report("");

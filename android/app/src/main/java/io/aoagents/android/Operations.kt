@@ -58,6 +58,90 @@ private fun launchFields(body: Map<*, *>): Map<*, *> {
     return fields
 }
 
+private fun checkConfig(config: Map<*, *>) {
+    for ((key, value) in config) {
+        if (key == "useMemories") require(value is Boolean)
+        else require(key in setOf("model", "effort", "mode", "permissions") && value is String && value.length <= 512)
+    }
+}
+
+private fun checkReviewers(rows: List<*>) {
+    require(rows.size <= 9)
+    for (entry in rows) {
+        val row = entry as Map<*, *>
+        require(row.keys.all { it == "harness" || it == "agentConfig" })
+        require(row.text("harness") in chatAgents || row.text("harness").isEmpty())
+        if ("agentConfig" in row) checkConfig(row["agentConfig"] as Map<*, *>)
+    }
+}
+
+private fun queueSettings(settings: Map<*, *>, draft: Boolean): Map<*, *> {
+    require(settings.keys.all { it in setOf("taskType", "workflowRef", "requestedOutput", "mode", "useMemories",
+        "autoReview", "autoMerge", "reviewer", "additionalReviewers", "taskAgents", "lead", "maxCostUsd",
+        "workflowPanelKey", "workflowPublisher") })
+    val type = settings["taskType"] ?: "implementation"
+    require(type in taskKinds && settings["mode"] == "chat")
+    require(settings["autoReview"] is Boolean && (settings["autoMerge"] ?: false) is Boolean)
+    require(type == "implementation" || (settings["autoReview"] == false && settings["autoMerge"] != true))
+    if ("useMemories" in settings) require(settings["useMemories"] is Boolean)
+    if ("requestedOutput" in settings) require(type == "planning" &&
+        settings.text("requestedOutput") in setOf("plan", "exploration", "work_proposals", "artifact"))
+    if ("workflowRef" in settings) settings.workflowRef()
+    val lead = settings["lead"] as Map<*, *>
+    require(lead.keys == setOf("agent", "agentConfig") && lead.text("agent") in chatAgents)
+    checkConfig(lead["agentConfig"] as Map<*, *>)
+    val additional = if ("additionalReviewers" in settings) settings["additionalReviewers"] as List<*> else emptyList<Any>()
+    checkReviewers(listOf(settings["reviewer"]) + additional)
+    val presets = settings["taskAgents"] as List<*>
+    require(presets.size <= 100)
+    for (entry in presets) {
+        val row = entry as Map<*, *>
+        require(row.keys.all { it in setOf("name", "harness", "agentConfig", "useMemories") })
+        require(row.text("name").length <= 100 && row.text("harness") in chatAgents)
+        if ("useMemories" in row) require(row["useMemories"] is Boolean)
+        checkConfig(row["agentConfig"] as Map<*, *>)
+    }
+    val fields = settings.toMutableMap()
+    if ("maxCostUsd" in settings) fields["maxCostUsd"] = if (settings["maxCostUsd"] == 0.0) 0L
+        else settings.positive("maxCostUsd").also { require(it <= 1000000000) }
+    if ("workflowPanelKey" in settings || "workflowPublisher" in settings) {
+        require("workflowRef" in settings && settings["autoReview"] == true && settings.text("workflowPanelKey").length in 1..256)
+        require(draft == ("workflowPublisher" !in settings))
+        if (!draft) {
+            val publisher = settings["workflowPublisher"] as Map<*, *>
+            require(publisher.keys == setOf("login", "id") && publisher.text("login").length in 1..128)
+            fields["workflowPublisher"] = publisher + ("id" to publisher.positive("id"))
+        }
+    }
+    return fields
+}
+
+private fun queueFields(body: Map<*, *>, scope: FileScope, edit: Boolean): Map<*, *> {
+    val expected = setOf("title", "prompt", "category", "laneId", "parallelisable", "dependencyIds", "settings",
+        "draft", if (edit) "revision" else "clientRequestId")
+    require(body.keys - "taskGroup" == expected && scope.kind == "queue")
+    val draft = body["draft"] as Boolean
+    // A separate draft after conflict can retain the original local file handles.
+    // It cannot retain any remote references or submit an executable create.
+    if (!edit) require(draft && (scope.owner == scope.project || scope.draft == "edit"))
+    body.identifier("laneId")
+    require(body.text("title").length <= 120 && body["parallelisable"] is Boolean)
+    require(body.text("category") in setOf("feature", "bug", "chore", "other"))
+    val ids = body["dependencyIds"] as List<*>
+    require(ids.size <= 1000 && ids.distinct() == ids && ids.all { it is String && segment.matches(it) && (!edit || it != scope.owner) })
+    val fields = body.toMutableMap()
+    fields["settings"] = queueSettings(body["settings"] as Map<*, *>, draft)
+    if ("taskGroup" in body) {
+        val group = body["taskGroup"] as Map<*, *>
+        require(group.keys == setOf("id", "revision"))
+        fields["taskGroup"] = if (edit && group["id"] == "" && group["revision"] == 0.0)
+            mapOf("id" to "", "revision" to 0)
+        else mapOf("id" to group.identifier("id"), "revision" to group.positive("revision"))
+    }
+    if (edit) fields["revision"] = body.positive("revision").also { require(it.toString() == scope.version) }
+    return fields
+}
+
 // Only this table can construct a daemon destination. In particular, an
 // attachment is content, never a path on the phone or the host.
 internal class Operation private constructor(
@@ -119,13 +203,24 @@ internal class Operation private constructor(
                         .addQueryParameter("launchOnly", "true").build())
                 }
                 "previewWorkflow" -> {
-                    fields("projectId", "workflowRef", "worker", "taskType", "fileCount", "promptProvided")
+                    val queue = args["queue"] as? Map<*, *>
+                    val keys = setOf("projectId", "workflowRef", "worker", "taskType", "fileCount", "promptProvided")
+                    require(args.keys == if (queue == null) keys else keys + "queue")
+                    val review = mutableMapOf<String, Any>("worker" to args.text("worker"))
+                    if (queue != null) {
+                        require(queue.keys == setOf("autoReview", "autoMerge", "draft", "reviewers"))
+                        checkReviewers(queue["reviewers"] as List<*>)
+                        review["autoReview"] = queue["autoReview"] as Boolean
+                        review["reviewers"] = queue["reviewers"] as List<*>
+                    }
                     val count = if (args["fileCount"] == 0.0) 0L else args.positive("fileCount")
                     require(count <= 8 && args.text("taskType") in taskKinds && args.text("worker") in chatAgents)
                     val launch = mapOf("fileCount" to count, "promptProvided" to (args["promptProvided"] as Boolean),
-                        "taskType" to args.text("taskType"), "queued" to false, "autoMerge" to false, "draft" to false)
+                        "taskType" to args.text("taskType"), "queued" to (queue != null),
+                        "autoMerge" to (queue?.get("autoMerge") ?: false) as Boolean,
+                        "draft" to (queue?.get("draft") ?: false) as Boolean)
                     val body = mapOf("operation" to "preview", "definition" to mapOf("ref" to args.workflowRef()),
-                        "review" to mapOf("worker" to args.text("worker")), "launch" to launch)
+                        "review" to review, "launch" to launch)
                     Operation(route("projects/${args.identifier("projectId")}/workflows"), json.toJson(body))
                 }
                 "listProjects" -> {
@@ -316,7 +411,7 @@ internal class Operation private constructor(
                     val payload = body + ("revision" to body.positive("revision"))
                     Operation(route("${item()}/move"), json.toJson(payload))
                 }
-                "stageSessionAttachments", "spawnSession", "createFileDraft", "editFileDraft" -> {
+                "stageSessionAttachments", "spawnSession", "createFileDraft", "editWorkQueueItem" -> {
                     fields("scope", "ids", "retained", "body")
                     val scope = FileScope.parse(host, args["scope"])
                     val body = args["body"] as Map<*, *>
@@ -327,7 +422,7 @@ internal class Operation private constructor(
                     var total = selected.sumOf { it.bytes.toLong() }
                     val retained = old.map {
                         val ref = it as Map<*, *>
-                        require(name == "editFileDraft" && ref.keys == setOf("path", "bytes"))
+                        require(name == "editWorkQueueItem" && ref.keys == setOf("path", "bytes"))
                         total += ref.positive("bytes").also { size -> require(size <= FILE_LIMIT) }
                         ref.text("path").also { path ->
                             require(Regex("attachment-[a-f0-9]{64}[.][a-zA-Z0-9_.-]{1,179}").matches(path) &&
@@ -341,23 +436,15 @@ internal class Operation private constructor(
                             upload = Upload(body, selected, retained, false))
                     }
                     require(segment.matches(scope.project))
-                    require(body.text("prompt").toByteArray().size in 1..102400)
-                    if (name != "editFileDraft") require(creationId.matches(body.text("clientRequestId")))
+                    require(body.text("prompt").toByteArray().size in (if (body["draft"] == true) 0 else 1)..102400)
+                    if (name != "editWorkQueueItem") require(creationId.matches(body.text("clientRequestId")))
                     if (name == "spawnSession") {
                         require(scope.kind == "launch" && scope.owner == scope.project)
                         return Operation(route("sessions"), upload = Upload(launchFields(body) + mapOf("projectId" to scope.project,
                             "mode" to "chat", "kind" to "worker", "async" to true), selected, retained, false))
                     }
-                    val edit = name == "editFileDraft"
-                    require(scope.kind == "queue" && (edit || scope.owner == scope.project))
-                    require(body.keys == setOf("title", "laneId", "prompt", if (edit) "revision" else "clientRequestId"))
-                    body.identifier("laneId")
-                    require(body.text("title").length <= 120)
-                    val payload = if (edit) {
-                        val revision = body.positive("revision")
-                        require(revision.toString() == scope.version)
-                        body + ("revision" to revision)
-                    } else body + ("draft" to true)
+                    val edit = name == "editWorkQueueItem"
+                    val payload = queueFields(body, scope, edit)
                     val suffix = if (edit) "/${scope.owner}" else ""
                     Operation(route("projects/${scope.project}/work-queue/items$suffix"),
                         upload = Upload(payload, selected, retained, true), edit = edit)

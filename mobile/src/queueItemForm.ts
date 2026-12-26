@@ -1,0 +1,217 @@
+import { HostError, type PairedClient, type QueueBody } from "./client";
+import { local, validateSelection, type Address, type FileEntry } from "./files";
+import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
+import { reviewLaunch, type LaunchReview } from "./taskLaunch";
+import { initialSettings, known, supported, type Brief, type WorkOptions, type WorkSettings } from "./workSettings";
+
+type Settings = Item["settings"];
+export interface QueueForm {
+	laneId: string;
+	category: NonNullable<Item["category"]>;
+	dependencyIds: string[];
+	parallelisable: boolean;
+	settings: Settings;
+	group: string;
+	budget: string;
+	draft: boolean;
+	copy?: boolean;
+}
+
+const settingsKeys = new Set<keyof Settings>(["lead", "mode", "taskType", "workflowRef", "taskAgents", "maxCostUsd",
+	"autoReview", "autoMerge", "reviewer", "additionalReviewers", "requestedOutput", "useMemories",
+	"workflowSnapshot", "workflowPublisher", "workflowPanelKey"]);
+
+export function formFor(view: Queue, lane: string, item?: Item): QueueForm | undefined {
+	const source = item ? item.settings : view.defaults;
+	if (!source || Object.keys(source).some(k => !settingsKeys.has(k as keyof Settings)) ||
+		source.mode !== "chat" || !supported(source.taskType ?? "implementation") || source.review ||
+		!known(source.lead?.agent ?? "") || !source.lead.agentConfig || !source.reviewer ||
+		source.taskAgents != null && !Array.isArray(source.taskAgents) ||
+		source.additionalReviewers != null && !Array.isArray(source.additionalReviewers) ||
+		item?.category && !["feature", "bug", "chore", "other"].includes(item.category) ||
+		typeof source.autoReview !== "boolean" || !("taskAgents" in source)) return;
+	// The daemon derives the graph and binds a new panel on every edit.
+	// Never put prior publisher consent in the encrypted workspace.
+	const { workflowPublisher, workflowPanelKey, workflowSnapshot, ...settings } = source;
+	return {
+		laneId: item?.laneId ?? (lane || view.lanes[0]?.id || ""), category: item?.category ?? "other",
+		parallelisable: !!item?.parallelisable, group: item?.taskGroupId ?? "", draft: !item || !!item.draft,
+		dependencyIds: item?.dependencyIds ?? item?.dependencies?.map(d => d.id) ?? [],
+		settings: { ...settings, taskAgents: settings.taskAgents ?? [] }, budget: String(settings.maxCostUsd ?? ""),
+	};
+}
+
+export function workFields(form: QueueForm): WorkSettings {
+	const { settings: q, budget, group } = form;
+	const config = q.lead.agentConfig;
+	const worker = q.lead.agent ?? "";
+	return { ...initialSettings, taskType: supported(q.taskType) ? q.taskType : "implementation",
+		worker: known(worker) ? worker : "",
+		model: config?.model ?? "", effort: config?.effort ?? "", workflowRef: q.workflowRef ?? "",
+		output: q.requestedOutput ?? "", budget, group };
+}
+
+export function updateFields(form: QueueForm, next: WorkSettings): QueueForm {
+	const q = form.settings;
+	const previous = workFields(form);
+	const same = previous.worker === next.worker;
+	const lead = same && previous.model === next.model && previous.effort === next.effort ? q.lead :
+		{ agent: next.worker, agentConfig: { ...(same && q.lead.agentConfig), model: next.model || undefined,
+			effort: next.effort || undefined } };
+	return { ...form, group: next.group, budget: next.budget, settings: {
+		...q, lead, taskType: next.taskType, workflowRef: next.workflowRef || undefined,
+		requestedOutput: next.output || undefined, maxCostUsd: next.budget ? Number(next.budget) : undefined,
+		...(next.taskType === "planning" && { autoReview: false, autoMerge: false }),
+	} };
+}
+
+// Walk the reverse edges once for all choices, including across lanes.
+export function cycleTargets(view: Queue, self?: string) {
+	const blocked = new Set<string>();
+	if (!self) return blocked;
+	const reverse = new Map<string, string[]>();
+	for (const item of view.items) {
+		for (const d of item.dependencies ?? []) {
+			if (!reverse.has(d.id)) reverse.set(d.id, []);
+			reverse.get(d.id)!.push(item.id);
+		}
+	}
+	blocked.add(self);
+	for (const id of blocked) for (const next of reverse.get(id) ?? []) blocked.add(next);
+	return blocked;
+}
+
+export function dependencyLabel(view: Queue, id: string, item?: Item) {
+	const row = view.items.find(i => i.id === id) ?? item?.dependencies?.find(i => i.id === id);
+	const lane = view.lanes.find(l => l.id === row?.laneId);
+	return row ? [row.title || id, lane?.name ?? "History", row.draft ? "Draft" : row.outcome ?? row.state.replace("_", " ")].join(" · ") :
+		id + (view.hasMore ? " · Outside loaded queue" : " · Missing");
+}
+
+export function queueIssue(form: QueueForm, view: Queue, item?: Item) {
+	if (!view.lanes.some(l => l.id === form.laneId)) return "Choose an available lane.";
+	const blocked = cycleTargets(view, item?.id);
+	const ids = form.dependencyIds;
+	if (ids.length > 1000 || new Set(ids).size !== ids.length) return "Choose up to 1,000 distinct prerequisites.";
+	if (ids.some(id => blocked.has(id))) return "This would create a dependency cycle. Remove the linked item.";
+	if (!view.hasMore && ids.some(id => !view.items.some(i => i.id === id))) return "Remove missing prerequisites before saving.";
+	if (form.settings.autoReview && !form.settings.reviewer.harness) return "Choose a primary reviewer.";
+	if (form.settings.additionalReviewers?.some(row => !known(row.harness)))
+		return "Choose a supporting reviewer or remove the empty slot.";
+	return undefined;
+}
+
+export function consequence(view: Queue, form: QueueForm, item?: Item) {
+	const lane = view.lanes.find(l => l.id === form.laneId);
+	const waiting = form.dependencyIds.filter(id => {
+		const row = view.items.find(i => i.id === id) ?? item?.dependencies?.find(i => i.id === id);
+		return row?.outcome !== "completed";
+	});
+	const active = lane && laneState(view, lane).active;
+	const reasons = [
+		!view.queue.running && "queue stopped", lane?.paused && "lane paused",
+		lane && active && active.length >= lane.maxConcurrency && "lane full",
+		active && !form.parallelisable && active.some(i => !i.parallelisable) && "serial work active",
+		waiting.length && waiting.map(id => dependencyLabel(view, id, item)).join(", "),
+	].filter(Boolean);
+	return reasons.length ? "Pending work will wait · " + reasons.join(" · ") : "Pending work may start immediately.";
+}
+
+export function bodyFor(form: QueueForm, brief: Brief, options: WorkOptions, item?: Item): QueueBody {
+	const { laneId, category, parallelisable, draft, dependencyIds } = form;
+	const settings = structuredClone(form.settings);
+	const selected = options.groups.find(g => g.id === form.group);
+	const group = selected ? { id: selected.id, revision: selected.revision } : { id: "", revision: 0 };
+	if (form.group && !selected) throw new HostError("listTaskGroups", 409);
+	const config = settings.lead.agentConfig ?? {};
+	const defaults = options.defaults;
+	if (settings.lead.agent && settings.lead.agent !== defaults.worker) throw new HostError("getTaskLaunch", 409);
+	const model = config.model || defaults.config.model || options.models.find(m => m.isDefault)?.id;
+	settings.lead = { ...settings.lead, agent: settings.lead.agent || defaults.worker, agentConfig: {
+		...config, model: config.mode ? config.model : model, permissions: config.permissions || defaults.config.permissions,
+	} };
+	if ((!settings.lead.agentConfig?.model && !config.mode) || !settings.lead.agentConfig?.permissions)
+		throw new Error("CONFIG");
+	return { laneId, category, parallelisable, draft, dependencyIds, settings, title: brief.title.trim(), prompt: brief.prompt,
+		taskGroup: form.group === (item?.taskGroupId ?? "") ? undefined : group };
+}
+
+export interface QueueReview extends LaunchReview {
+	body: QueueBody;
+	brief: Brief;
+	lane: string;
+	dependencies: string[];
+	effect: string;
+}
+
+// Also used for reviewing a new pending intent or a promotion. Only callers
+// holding a current, explicit confirmation may request an executable payload.
+export async function reviewQueue(api: PairedClient, address: Address, form: QueueForm, brief: Brief,
+	options: WorkOptions, signal: AbortSignal, item?: Item): Promise<QueueReview> {
+	const { project } = address.scope;
+	const body = bodyFor(form, brief, options, item);
+	const [view, current, review] = await Promise.all([
+		readQueue(api, project, signal),
+		item && readItem(api, project, item.id, signal),
+		reviewLaunch(api, address, brief, signal, body),
+	]);
+	if (item && (!current || current.createdAt !== item.createdAt || !eligibility(current).editable ||
+		current.revision !== item.revision || !!current.draft !== !!item.draft ||
+		brief.files.some(f => !local(f) && !current.attachments?.some(a => a.path === f.path && a.bytes === f.bytes))))
+		throw new HostError("getWorkQueueItem", 409);
+	const group = review.options.groups.find(g => g.id === form.group);
+	if (group && body.taskGroup && group.revision !== body.taskGroup.revision)
+		throw new HostError("listTaskGroups", 409);
+	const invalid = queueIssue(form, view, current ?? undefined);
+	if (invalid) review.issues.push(invalid);
+	const lane = view.lanes.find(l => l.id === form.laneId);
+	const dependencies = form.dependencyIds.map(id => dependencyLabel(view, id, item));
+	const effect = consequence(view, form, item);
+	const identity = JSON.stringify([review.identity, body, current?.revision, lane, dependencies, effect]);
+	return { ...review, body, brief, identity, dependencies, lane: lane?.name ?? "", effect };
+}
+
+export function reviewedBody(review: QueueReview, consent: string) {
+	const { body, issues, preview, identity } = review;
+	if (issues.length || !identity || (!body.draft && preview?.panel?.active && consent !== identity))
+		throw new HostError("previewWorkflow", 409);
+	return { ...body, settings: { ...body.settings, ...(preview?.panel?.active && {
+		workflowPanelKey: preview.panel.key, workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
+	}) } };
+}
+
+export async function writeQueueItem(api: PairedClient, address: Address, files: FileEntry[], body: QueueBody,
+	version: number, signal: AbortSignal, item?: Item, requestId?: string) {
+	const { scope } = address;
+	const stale = new HostError("editWorkQueueItem", 409);
+	if (scope.kind !== "queue" || api.scope.handle !== address.handle || (item ?
+		scope.owner !== item.id || scope.instance !== JSON.stringify([item.id, item.createdAt]) ||
+		String(item.revision) !== scope.version || item.projectId !== scope.project || !eligibility(item).editable ||
+		body.draft !== !!item.draft : !requestId || !body.draft || files.some(f => !local(f)))) throw stale;
+	await validateSelection(address, files);
+	const upload = { scope, ids: files.filter(local).map(f => f.id),
+		retained: files.flatMap(f => local(f) ? [] : [{ path: f.path, bytes: f.bytes }]) };
+	const response = item ? await api.write("editWorkQueueItem", { ...upload, body: { ...body, revision: item.revision } }, version, signal) :
+		await api.write("createFileDraft", { ...upload, body: { ...body, draft: true, clientRequestId: requestId! } }, version, signal);
+	const saved = response.body.item;
+	if (saved?.id !== (item?.id ?? "wq-" + requestId) || saved.projectId !== scope.project ||
+		!Number.isSafeInteger(saved.revision) || saved.revision <= (item?.revision ?? 0) ||
+		!!saved.draft !== body.draft || item && saved.createdAt !== item.createdAt) throw new Error("RECEIPT");
+	return saved;
+}
+
+export function queueProblem(error: unknown) {
+	if (error instanceof HostError) {
+		if (error.unsupported) return "Update AO on the host to support " + error.operation + ".";
+		if (error.status === 403) return "Access denied. Check this device’s pairing.";
+		if (error.failure === "CANCELLED") return "Check the saved agent settings and attachments on Desktop. This phone couldn’t submit them.";
+		if (error.body?.code === "TASK_GROUP_CHANGED") return "The task group changed. Check the group and try again.";
+		if (error.body?.code === "TASK_GROUP_BUDGET") return "Check the group cost limit and release any stop on Desktop.";
+		if (error.status === 400 && error.body?.message) return error.body.message;
+		if (error.status === 409 || error.failure === "STALE") return "The host or item changed. Refresh and review again.";
+		if (error.status === 413 || error.failure === "LIMIT") return "Reduce the brief or attachments before saving.";
+	}
+	if (error instanceof Error && error.message === "CONFIG") return "Choose a lead model and check permissions on Desktop.";
+	if (error instanceof Error && error.message === "STALE") return "Select unavailable files again.";
+	return "Couldn’t confirm the save. Check the host before retrying. Your phone copy is here.";
+}

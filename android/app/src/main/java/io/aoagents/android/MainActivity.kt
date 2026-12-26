@@ -127,7 +127,6 @@ class MainActivity : Activity() {
         picker?.detach()
         picker = null
         val retained = Retained(bridge?.view.orEmpty(), files)
-        files?.retainConversationDrafts()
         files = null
         return retained
     }
