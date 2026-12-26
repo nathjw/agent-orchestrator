@@ -10,8 +10,7 @@ export async function inspections() {
 		[name, JSON.parse(await readFile(join(dir, name + ".json"), "utf8"))])));
 }
 
-export function runHost(inspections) {
-	const id = "river-200";
+export function runHost(inspections, id = "river-200") {
 	const run = inspections["draft-two"];
 	const lab = window.runLab = { run, writes: [], inspections, reads: 0 };
 	const gate = () => lab.run.steps.find(s => s.control);
@@ -148,11 +147,26 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button("Beside chat").click();
 	await page.getByText("Check how storage limits affect saved maps.").waitFor();
 	await capture("run-chat");
+	// An active reply alongside a decision stays in front across a fold.
+	const reply = page.getByRole("textbox", { name: "Message", exact: true });
+	await reply.fill("Preserve this reply");
+	await reply.press("Shift+ArrowLeft");
+	await cover();
+	await page.waitForFunction(() => !document.querySelector(".dual"));
+	await page.locator(".primary .reply textarea").waitFor();
+	assert.deepEqual(await reply.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
+		[true, "Preserve this reply", 18, 19]);
+	await back();
+	assert.equal(await notes.inputValue(), draft);
+	assert.equal(await compare.getByText("Changes").getAttribute("aria-pressed"), "true");
+	await unfold();
+	await page.locator(".companion .reply textarea").waitFor();
 	await back();
 	await cover();
 	await button("Open comparison").click();
 	await page.getByRole("dialog").getByText("Previous", { exact: true }).click();
 	await back();
+	assert.equal(await compare.getByText("Previous").getAttribute("aria-pressed"), "true");
 	assert.equal(await notes.inputValue(), draft);
 	await notes.focus();
 	await notes.press("Home");

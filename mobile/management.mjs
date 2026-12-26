@@ -88,6 +88,9 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await field("Place before").selectOption("labels");
 		await tap("Move item");
 		await status(/Research · contrast/);
+		await back();
+		assert.ok(await row("contrast").evaluate(el => el === document.activeElement));
+		await row("contrast").press("Enter");
 		await tap("Move down");
 		await tap("Move item");
 		await status(/Revision 6/);

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
@@ -10,7 +11,7 @@ import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, iden
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
-import type { Navigation } from "./Shell";
+import { Companion, type Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
@@ -209,7 +210,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const canInterrupt = turn && !closed;
 	return <>
 		<div className="thread">
-			<ReadingPane scope={readingScope(scope)} label="Conversation" follow messageId={messageId}>
+			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map(item => {
@@ -294,4 +295,23 @@ export function Chat(props: Props) {
 				scope={{ ...scope, version: identity(chat) }} />
 		</>}
 	</div>;
+}
+
+// Folding while editing must leave the reply in front. Back returns to
+// the original evidence route, including its selected version and anchor.
+export function CompanionChat({ pane, ...props }: Omit<Props, "row"> & { pane: HTMLDivElement | null }) {
+	const editing = useRef(false);
+	useLayoutEffect(() => {
+		if (!pane && editing.current) {
+			editing.current = false;
+			props.nav.open(taskRoute(props.lead, { tab: "Chat" }));
+		}
+	}, [pane]);
+	return pane && createPortal(<div className="chat"
+		onFocusCapture={e => { editing.current = e.target.matches("textarea,input"); }}
+		onBlurCapture={e => { if (e.relatedTarget) editing.current = false; }}>
+		<Companion.Provider value={undefined}>
+			<Chat row={props.lead} {...props} />
+		</Companion.Provider>
+	</div>, pane);
 }

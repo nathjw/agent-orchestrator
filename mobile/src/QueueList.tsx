@@ -106,7 +106,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
 					<path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></svg></button>
 		</div>
-		<ReadingPane scope={scope} label="Queue briefs">
+		<ReadingPane scope={scope} ordered label="Queue briefs">
 			<section className="queue-list">
 				<QueryState query={query} name="the work queue" />
 				{!client && !view && <p>Reconnect to load the work queue.</p>}

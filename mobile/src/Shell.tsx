@@ -159,6 +159,13 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
+		// Moving a queue item to another lane remounts its button. Restore
+		// focus by item identity when the original opener no longer exists.
+		if (!detail && prior?.kind === "item" && route.page === "Queue" && !trigger.current?.isConnected) {
+			const rows = content.current?.querySelectorAll<HTMLElement>(".master .queue-row");
+			trigger.current = Array.from(rows ?? []).find(row => row.dataset.anchor === prior.item) ?? null;
+			trigger.current?.scrollIntoView?.({ block: "nearest" });
+		}
 		if (!detail && trigger.current?.isConnected && trigger.current !== document.body) {
 			trigger.current.focus({ preventScroll: true });
 			trigger.current = null;

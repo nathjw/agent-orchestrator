@@ -4,7 +4,7 @@ import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons"
 import { stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { projectRun, type Card, type Run, type RunView } from "../../frontend/src/renderer/lib/workflow-run";
 import { withHistory, type HistoryPage } from "../../frontend/src/renderer/lib/workflow-history";
-import { Chat } from "./Chat";
+import { CompanionChat } from "./Chat";
 import type { PairedClient, Session } from "./client";
 import { instance, taskRoute, title, useLive, type Task } from "./discovery";
 import { WorkflowFiles } from "./FileScreens";
@@ -258,7 +258,8 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 		</ReadingPane>
 		{slot && tab === "Current" && lead.mode === "chat" && <button className="ghost" onClick={() => show(chat ? "" : "chat")}>
 			<MessageSquareIcon />{chat ? "Show tasks" : "Beside chat"}</button>}
-		{pane && chat && createPortal(<Chat row={lead} lead={lead} client={client} handle={host.handle} stale={stale} nav={nav} />, pane)}
+		{chat && !pinned && tab === "Current" && <CompanionChat pane={pane || null} lead={lead} client={client}
+			handle={host.handle} stale={stale} nav={nav} />}
 	</>;
 }
 

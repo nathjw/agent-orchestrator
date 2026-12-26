@@ -1,9 +1,8 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ArrowUpRightIcon, ChevronIcon, FileCodeIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { Chat } from "./Chat";
+import { CompanionChat } from "./Chat";
 import { HostError, type PairedClient, type Session } from "./client";
-import { instance, presentation, taskRoute, useLive } from "./discovery";
+import { instance, presentation, useLive } from "./discovery";
 import { manifest, providerPage, prStatus, readFile, same, short, type FileDetail, type FileSummary, type Manifest, type PR, type Revision, type Source } from "./changeModel";
 import { Diff, Pages } from "./Diff";
 import { Checks, Reviews } from "./ReviewDetails";
@@ -252,15 +251,6 @@ export function Changes(props: Props) {
 	const [epoch, advance] = useState(0);
 	const slot = useContext(Companion);
 	const pane = beside && lead.mode === "chat" && slot?.pane;
-	const editing = useRef(false);
-	useLayoutEffect(() => {
-		// Folding while typing keeps the composer in front. Back returns
-		// to the same pinned evidence, including the selected hunk.
-		if (!pane && beside && editing.current) {
-			editing.current = false;
-			nav.open(taskRoute(lead, { tab: "Chat" }));
-		}
-	}, [pane, beside]);
 	useLayoutEffect(() => {
 		if (!pane || !slot) return;
 		slot.show(() => () => show(false));
@@ -294,12 +284,6 @@ export function Changes(props: Props) {
 			scope={{ ...scope, form: "changes/" + source.url }} epoch={epoch} refresh={refresh} />}
 		{slot && lead.mode === "chat" && <button className="ghost" onClick={() => show(!beside)}>
 			<MessageSquareIcon />{beside ? "Show tasks" : "Beside chat"}</button>}
-		{pane && createPortal(<div className="chat"
-			onFocusCapture={e => { editing.current = e.target.matches("textarea"); }}
-			onBlurCapture={e => { if (e.relatedTarget) editing.current = false; }}>
-			<Companion.Provider value={undefined}>
-				<Chat row={lead} lead={lead} handle={handle} nav={nav} client={client} stale={stale} />
-			</Companion.Provider>
-		</div>, pane)}
+		{beside && <CompanionChat pane={pane || null} lead={lead} handle={handle} nav={nav} client={client} stale={stale} />}
 	</div>;
 }

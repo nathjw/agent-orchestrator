@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 
-export function changesHost() {
-	const sessionId = "river-199";
+export function changesHost(sessionId = "river-199") {
 	const url = "https://github.com/example/atlas/pull/";
 	const base = "a".repeat(40);
 	const head = "4a7cd623".repeat(5);
@@ -203,7 +202,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Next").click();
 	await diff.getByText("Route 120", { exact: true }).waitFor();
 	await button("Full screen").click();
-	await diff.evaluate(el => { el.scrollTop = 580; });
+	await diff.evaluate(el => new Promise(resolve => {
+		el.addEventListener("scroll", () => resolve(), { once: true });
+		el.scrollTop = 580;
+	}));
 	const anchor = () => diff.evaluate(el => [...el.querySelectorAll("[data-anchor]")].find(r =>
 		r.getBoundingClientRect().bottom > el.getBoundingClientRect().top + 2)?.textContent);
 	const saved = await anchor();

@@ -43,8 +43,6 @@
 .beside-reader .reader { display: flex; height: auto; min-height: 0; flex: 1; }
 .beside-reader .reader > .reading { border-top: 1px solid var(--border); border-left: none; min-height: 5rem; }
 .ime .primary:has(.chat) > :is(.tabs,.bar) { display: none; }
-.ime .chat { min-height: 11rem; }
-.ime .reply { max-height: 65%; }
 .request, .team-member, .usage-panel {
 	background: var(--card); padding: .875rem; border: 1px solid var(--border);
 	border-radius: .875rem; display: grid; gap: .625rem; overflow-wrap: anywhere;
@@ -66,3 +64,13 @@
 
 .ime .chat:has(.answer-fields textarea:focus) .reply { display: none; }
 .usage-panel progress { width: 100%; accent-color: var(--blue); }
+
+/* Keep the primary action beside the attachment control in a narrow pane,
+   even when Android's keyboard and large text leave little height. */
+.reply .attachments > .secondary { align-self: start; }
+
+.ime .chat { min-height: 0; }
+.ime .reply { flex: none; max-height: calc(100% - .5rem); margin-block: .25rem; padding-block: .25rem; gap: .25rem; }
+.ime .reply .draft textarea { min-height: max(48px, 2rem); padding-block: .25rem; }
+.ime .reply :is(.send-actions > button, .attachments > .secondary) { min-height: 48px; padding-block: .25rem; }
+.ime .reply .send-actions { gap: .25rem; }
