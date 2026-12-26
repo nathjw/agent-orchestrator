@@ -1,7 +1,10 @@
+import base64
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +14,7 @@ from types import SimpleNamespace
 import zipfile
 
 import android_release as apk
+import release
 from release_feed import version_key
 
 
@@ -48,6 +52,33 @@ class AndroidReleaseTest(unittest.TestCase):
             self.assertEqual(info["sourceCommit"], "a"*40)
             with self.assertRaisesRegex(ValueError, "required"):
                 apk.sign(None, info, None, None)
+
+    def test_signing_failure_cleans_private_store_and_redacts_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            unsigned = Path(tmp) / "candidate"
+            unsigned.write_bytes(b"fixture")
+            info = apk.production_identity("v1.2.3", 0, "a" * 40)
+            args = SimpleNamespace(unsigned=unsigned, unsigned_sha256=apk.digest(unsigned),
+                                   certificate="b" * 64)
+            stores = []
+            def listing(command, **kwargs):
+                store = command[command.index("-keystore") + 1]
+                stores.append(store)
+                self.assertEqual(store.read_bytes(), b"fixture")
+                if os.name == "posix":
+                    self.assertEqual(store.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn("private-password", str(command))
+                self.assertNotIn(apk.ENCODED_STORE, kwargs["env"])
+                raise subprocess.CalledProcessError(1, command, stderr=b"private-password")
+            with patch.object(apk, "check_unsigned"), patch.object(apk, "sdk", return_value="zipalign"), \
+                    patch.object(apk, "run") as tools, patch.object(apk, "output", side_effect=listing):
+                for encoded in ("malformed!", base64.b64encode(b"fixture").decode()):
+                    with self.assertRaises(ValueError) as failure:
+                        apk.sign(args, info, None, "private-password", encoded)
+                    self.assertNotIn("private-password", str(failure.exception))
+                self.assertEqual(len(stores), 1)
+                self.assertFalse(stores[0].parent.exists())
+                self.assertTrue(all(call.args[0][0] == "zipalign" for call in tools.call_args_list))
 
     def test_debug_test_multiple_and_unpinned_signers_fail(self):
         pin = "a" * 64
@@ -98,6 +129,39 @@ class SignedAPKTest(unittest.TestCase):
         self.path, = self.folder.glob("*.apk")
         self.info = apk.identity("v1.2.3", 100200361, True)
         self.cert = json.loads(self.path.with_suffix(".apk.json").read_bytes())["certificateSha256"]
+
+    def test_production_package_with_disposable_signing_identity(self):
+        # Exercise the real production ID, launcher and publisher verifier without
+        # creating a Git ref or uploading a production-shaped test APK.
+        root = Path(self.temp.name)
+        info = apk.production_identity("v1.2.3", 100200361, self.info["sourceCommit"])
+        apk.build(root, info)
+        signed = root / "output"
+        signed.mkdir()
+        store = root / "temporary.p12"
+        password = secrets.token_hex(24)
+        env = dict(os.environ, AO_ANDROID_STORE_PASSWORD=password)
+        apk.run(["keytool", "-genkeypair", "-alias", "ao", "-keyalg", "RSA", "-keysize", "2048",
+                 "-validity", "2", "-dname", "CN=Ephemeral APK Test", "-keystore", store,
+                 "-storetype", "PKCS12", "-storepass:env", apk.PASSWORD], env=env)
+        der = apk.run(["keytool", "-exportcert", "-keystore", store, "-alias", "ao",
+                       "-storepass:env", apk.PASSWORD], capture_output=True, env=env).stdout
+        pin = hashlib.sha256(der).hexdigest()
+        encoded = base64.b64encode(store.read_bytes()).decode()
+        unsigned = root / "unsigned.apk"
+        args = SimpleNamespace(unsigned=unsigned, unsigned_sha256=apk.digest(unsigned),
+                               directory=signed, certificate="0" * 64)
+        with self.assertRaisesRegex(ValueError, "expected certificate"):
+            apk.sign(args, info, None, password, encoded)
+        self.assertFalse(list(signed.iterdir()))
+        args.certificate = pin
+        apk.sign(args, info, None, password, encoded)
+        source = dict(info, sourceDate="fixture", schemaCompatibility="ao-sqlite-" + "b"*40)
+        with patch.object(release, "source_info", return_value=source), patch.dict(os.environ, {apk.PIN: pin}):
+            manifest, = release.verify(signed, info["tag"], ["android"])
+        self.assertEqual(manifest["file"], "ao-android-v1.2.3-universal.apk")
+        self.assertEqual(manifest["applicationId"], "io.aoagents.android")
+        self.assertFalse(manifest["testOnly"])
 
     def test_checksum_manifest_extra_file_and_changed_source(self):
         for suffix in (".apk.sha256", ".apk.json"):

@@ -1,4 +1,4 @@
-name: Tag and release client and daemon
+name: Tag and release Desktop, daemon and Android
 run-name: Release ${{ inputs.tag || github.ref_name }} · ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'tag push' }}
 
 on:
@@ -39,6 +39,7 @@ jobs:
       actions: read
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
+      previous: ${{ steps.android.outputs.previous }}
     steps:
       - name: Require deployment restrictions on the release environment
         env:
@@ -58,6 +59,20 @@ jobs:
         run: |
           matrix=$(python3 scripts/release.py matrix --tag "$RELEASE_TAG" --targets "$RELEASE_TARGETS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - id: android
+        name: Check Android configuration and published versions before tagging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_STORE: ${{ secrets.AO_ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.AO_ANDROID_STORE_PASSWORD != '' }}
+          AO_ANDROID_CERTIFICATE_SHA256: ${{ vars.AO_ANDROID_CERTIFICATE_SHA256 }}
+        run: |
+          if [[ "$HAS_STORE" != true || "$HAS_PASSWORD" != true ]]; then
+            echo "::error::Set AO_ANDROID_KEYSTORE_BASE64 and AO_ANDROID_STORE_PASSWORD in the release environment"
+            exit 1
+          fi
+          previous=$(python3 scripts/release.py android-previous --tag "$RELEASE_TAG")
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
       # A tag created with GITHUB_TOKEN does not trigger another push workflow.
       # Continue directly into the same build used by manually pushed tags.
       - name: Tag the selected branch commit
@@ -81,6 +96,8 @@ jobs:
     needs: prepare
     permissions:
       contents: read
+    outputs:
+      unsigned_sha256: ${{ steps.android.outputs.sha256 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -112,7 +129,23 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
       - name: Test release tooling
         run: python -m unittest discover -s scripts -p 'test_release*.py'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17.0.16+8'
+      - id: android
+        name: Build and inspect unsigned production APK
+        if: matrix.target == 'android'
+        env:
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          python scripts/android_release.py build --tag "$RELEASE_TAG" --previous-code "$PREVIOUS" --directory "$RUNNER_TEMP/release"
+          sha256=$(sha256sum "$RUNNER_TEMP/release/unsigned.apk" | cut -d' ' -f1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
       - name: Build tagged source and verify archive
+        if: matrix.target != 'android'
         run: |
           python scripts/release.py build --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release" --linux-client-builder native
           python scripts/release.py verify --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release"
@@ -124,15 +157,76 @@ jobs:
         run: python scripts/releases/smoke-native.py "$RUNNER_TEMP"/release/*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: release-${{ matrix.target }}
+          name: ${{ matrix.target == 'android' && 'unsigned-android' || format('release-{0}', matrix.target) }}
           path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  sign:
+    name: Sign Android APK
+    needs: [prepare, build]
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
+    steps:
+      - name: Require deployment restrictions on the release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" |
+            jq -e '.deployment_branch_policy | .custom_branch_policies or .protected_branches' >/dev/null
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17.0.16+8'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-android
+          path: ${{ runner.temp }}/candidate
+      - name: Verify the event, protected source and candidate without credentials
+        run: |
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          git merge-base --is-ancestor "$GITHUB_SHA^{commit}" HEAD
+          python3 scripts/android_release.py check --tag "$RELEASE_TAG" --previous-code "$PREVIOUS" \
+            --unsigned "$RUNNER_TEMP/candidate/unsigned.apk" --unsigned-sha256 "$UNSIGNED_SHA256"
+      - name: Sign with the pinned Android release identity
+        env:
+          AO_ANDROID_KEYSTORE_BASE64: ${{ secrets.AO_ANDROID_KEYSTORE_BASE64 }}
+          AO_ANDROID_STORE_PASSWORD: ${{ secrets.AO_ANDROID_STORE_PASSWORD }}
+          AO_ANDROID_CERTIFICATE_SHA256: ${{ vars.AO_ANDROID_CERTIFICATE_SHA256 }}
+        run: |
+          umask 077
+          python3 scripts/android_release.py sign --tag "$RELEASE_TAG" --previous-code "$PREVIOUS" \
+            --unsigned "$RUNNER_TEMP/candidate/unsigned.apk" --unsigned-sha256 "$UNSIGNED_SHA256" \
+            --certificate "$AO_ANDROID_CERTIFICATE_SHA256" --directory "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-android
+          path: ${{ runner.temp }}/signed/
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
 
   publish:
     name: Publish GitHub release
-    needs: build
+    needs: [prepare, build, sign]
+    # Stable and preview share one Android version sequence across tags.
+    concurrency:
+      group: publish-android
+      cancel-in-progress: false
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -157,15 +251,34 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17.0.16+8'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: release-*
           path: ${{ runner.temp }}/release
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-android
+          path: ${{ runner.temp }}/signed
+      - name: Independently verify signed APK before combining assets
+        env:
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+          AO_ANDROID_CERTIFICATE_SHA256: ${{ vars.AO_ANDROID_CERTIFICATE_SHA256 }}
+        run: |
+          python scripts/android_release.py verify --tag "$RELEASE_TAG" --previous-code "$PREVIOUS" \
+            --certificate "$AO_ANDROID_CERTIFICATE_SHA256" --directory "$RUNNER_TEMP/signed"
+          mv -n "$RUNNER_TEMP"/signed/* "$RUNNER_TEMP/release/"
+          rmdir "$RUNNER_TEMP/signed"
       - name: Verify builds and stage tagged installers and feeds
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
+          AO_ANDROID_CERTIFICATE_SHA256: ${{ vars.AO_ANDROID_CERTIFICATE_SHA256 }}
         run: |
           test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets "$RELEASE_TARGETS")
@@ -189,6 +302,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
+          AO_ANDROID_CERTIFICATE_SHA256: ${{ vars.AO_ANDROID_CERTIFICATE_SHA256 }}
         run: |
           args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets "$RELEASE_TARGETS")
           python scripts/release.py publish "${args[@]}"

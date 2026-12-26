@@ -1,6 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
@@ -50,10 +53,13 @@ describe("release workflow", () => {
   it("uses one pipeline for a pushed tag and an on-demand branch release", async () => {
     const workflow = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
     const [prepare, rest] = workflow.split("\n  build:\n");
-    const [build, finalJobs] = rest.split("\n  publish:\n");
+    const [build, protectedJobs] = rest.split("\n  sign:\n");
+    const [sign, finalJobs] = protectedJobs.split("\n  publish:\n");
     const [publish, verify] = finalJobs.split("\n  verify:\n");
-    expect(workflow).not.toMatch(/pull_request|AO_RELEASE_|secrets\./);
-    expect(prepare).toContain("name: Tag and release client and daemon");
+    expect(workflow).not.toMatch(/pull_request|AO_RELEASE_/);
+    expect(build + publish + verify).not.toMatch(/secrets\./);
+    expect(sign).not.toMatch(/: write|npm |gradlew|cache:|refs\/tags\/\$\{\{/);
+    expect(prepare).toContain("name: Tag and release Desktop, daemon and Android");
     expect(prepare).toContain("github.ref_protected");
     expect(prepare).toContain("github.ref == 'refs/heads/main'");
     expect(prepare).toContain("git merge-base --is-ancestor");
@@ -93,11 +99,92 @@ describe("release workflow", () => {
     expect(build).toContain("actions/upload-artifact@");
     expect(publish).toContain("actions/download-artifact@");
     expect(publish).not.toContain("gh release download");
-    expect(publish).toContain("needs: build");
+    expect(publish).toContain("needs: [prepare, build, sign]");
+    expect(publish).toContain("group: publish-android");
+    expect(publish).toContain("subject-path: ${{ runner.temp }}/release/*");
+    expect(publish).toContain("printf '%s\\0' \"$RUNNER_TEMP/release\"/*");
     expect(publish).toContain("ref: refs/heads/main");
     const commands = publish.replace(/\s+/g, " ");
     expect(commands).toContain('--targets "$RELEASE_TARGETS") python scripts/release.py upload "${args[@]}"');
     expect(commands).toContain('--targets "$RELEASE_TARGETS") python scripts/release.py publish "${args[@]}"');
+  });
+
+  it("isolates Android signing and keeps the unsigned artifact out of publication", async () => {
+    type Step = { id?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, string> };
+    type Job = { permissions: unknown; needs: string[]; environment?: string; steps: Step[] };
+    const source = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
+    const { prepare, build, sign, publish } = (load(source) as { jobs: Record<string, Job> }).jobs;
+    const check = prepare.steps.find(step => step.id === "android")!;
+    expect(prepare.steps.indexOf(check)).toBeLessThan(prepare.steps.findIndex(step => step.run?.includes("POST")));
+    expect(check.env?.HAS_STORE).toBe("${{ secrets.AO_ANDROID_KEYSTORE_BASE64 != '' }}");
+    expect(check.env?.HAS_PASSWORD).toBe("${{ secrets.AO_ANDROID_STORE_PASSWORD != '' }}");
+    expect(check.run).toContain("release.py android-previous");
+    if (process.platform === "linux") {
+      for (const missing of ["HAS_STORE", "HAS_PASSWORD"]) {
+        const result = spawnSync("bash", ["-ec", check.run!], {
+          env: { HAS_STORE: "true", HAS_PASSWORD: "true", [missing]: "false" }, encoding: "utf8",
+        });
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain("::error::Set AO_ANDROID_KEYSTORE_BASE64");
+      }
+    }
+    expect(build.permissions).toEqual({ contents: "read" });
+    expect(build.environment).toBeUndefined();
+    expect(build.steps.find(step => step.id === "android")?.run).toContain("android_release.py build");
+    expect(build.steps.at(-1)?.with?.name).toContain("'unsigned-android'");
+    expect(sign.environment).toBe("release");
+    expect(sign.needs).toEqual(["prepare", "build"]);
+    expect(sign.permissions).toEqual({ contents: "read", actions: "read" });
+    expect(sign.steps.find(step => step.uses?.startsWith("actions/checkout"))?.with).toMatchObject({
+      ref: "refs/heads/main", "persist-credentials": false,
+    });
+    const signing = sign.steps.find(step => step.run?.includes("android_release.py sign"))!;
+    expect(sign.steps.filter(step => JSON.stringify(step).includes("secrets."))).toEqual([signing]);
+    expect(signing.env).toEqual({
+      AO_ANDROID_KEYSTORE_BASE64: "${{ secrets.AO_ANDROID_KEYSTORE_BASE64 }}",
+      AO_ANDROID_STORE_PASSWORD: "${{ secrets.AO_ANDROID_STORE_PASSWORD }}",
+      AO_ANDROID_CERTIFICATE_SHA256: "${{ vars.AO_ANDROID_CERTIFICATE_SHA256 }}",
+    });
+    expect(sign.steps[sign.steps.indexOf(signing) - 1].run).toMatch(/GITHUB_SHA[\s\S]*android_release.py check/);
+    expect(signing.run).toContain('--unsigned-sha256 "$UNSIGNED_SHA256"');
+    expect(sign.steps.at(-1)?.with).toMatchObject({ name: "signed-android", path: "${{ runner.temp }}/signed/" });
+    expect(publish.steps.filter(step => step.uses?.includes("download-artifact"))
+      .map(step => step.with?.pattern ?? step.with?.name)).toEqual(["release-*", "signed-android"]);
+    expect(publish.steps.map(step => step.run).join("\n")).toMatch(/android_release.py verify[\s\S]*release.py upload/);
+    expect(source).not.toContain("--test-only");
+  });
+
+  it.runIf(process.platform === "linux")("verifies each Android file against the event and propagates failure", async () => {
+    const source = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
+    const { jobs } = load(source) as { jobs: { publish: { steps: { run?: string }[] } } };
+    const command = jobs.publish.steps.find(step => step.run?.includes("gh attestation verify"))!.run!;
+    const temp = await mkdtemp(path.join(tmpdir(), "release fixture-"));
+    try {
+      const directory = path.join(temp, "release");
+      await mkdir(directory);
+      const files = [".apk", ".apk.json", ".apk.sha256"].map(ext => "ao-android-v1.2.3-universal" + ext);
+      for (const file of files) await writeFile(path.join(directory, file), "fixture");
+      await writeFile(path.join(temp, "gh"), [
+        "#!/bin/bash",
+        'echo "${3##*/}"',
+        '[[ "$*" == *"--source-ref $GITHUB_REF --source-digest $GITHUB_SHA" && "${3##*/}" != "$FAIL_FILE" ]]',
+      ].join("\n"), { mode: 0o755 });
+      for (const ref of ["refs/heads/main", "refs/tags/v1.2.3"]) {
+        for (const fail of ["", ...files]) {
+          const result = spawnSync("bash", ["-ec", command], {
+            env: {
+              RUNNER_TEMP: temp, PATH: temp + ":/usr/bin:/bin", FAIL_FILE: fail,
+              GITHUB_REF: ref, GITHUB_SHA: "a".repeat(40), GITHUB_REPOSITORY: "fixture/repo", BUNDLE: "bundle",
+            },
+            encoding: "utf8",
+          });
+          expect(result.stdout.trim().split("\n").sort()).toEqual(files);
+          expect(result.status).toBe(fail ? 123 : 0);
+        }
+      }
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
   });
 
   it("checks shared archive sizes and hashes with Node crypto", async () => {

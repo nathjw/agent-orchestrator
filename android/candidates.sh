@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:?Specify a fresh output directory}
-[[ ! -v AO_ANDROID_KEYSTORE && ! -v AO_ANDROID_STORE_PASSWORD ]]
+[[ ! -v AO_ANDROID_KEYSTORE_BASE64 && ! -v AO_ANDROID_KEYSTORE && ! -v AO_ANDROID_STORE_PASSWORD ]]
 mkdir "$out"
 keys=$(mktemp -d)
 trap 'rm -rf "$keys"' EXIT
@@ -20,10 +20,12 @@ make_key() {
 sign_and_verify() {
   local source=$1 destination=$2 key=$3 cert=$4
   shift 4
-  local apk=$out/$source/unsigned.apk
+  local apk=$out/$source/unsigned.apk digest
+  digest=$(sha256sum "$apk" | cut -d' ' -f1)
+  "${release[@]}" check --test-only "$@" --unsigned "$apk" --unsigned-sha256 "$digest"
   local args=(--test-only "$@" --directory "$out/$destination" --certificate "$cert")
-  AO_ANDROID_KEYSTORE="$keys/$key.p12" AO_ANDROID_STORE_PASSWORD="$password" \
-    "${release[@]}" sign "${args[@]}" --unsigned "$apk" --unsigned-sha256 "$(sha256sum "$apk" | cut -d' ' -f1)"
+  AO_ANDROID_KEYSTORE_BASE64="$(base64 -w0 "$keys/$key.p12")" AO_ANDROID_STORE_PASSWORD="$password" \
+    "${release[@]}" sign "${args[@]}" --unsigned "$apk" --unsigned-sha256 "$digest"
   "${release[@]}" verify "${args[@]}"
 }
 

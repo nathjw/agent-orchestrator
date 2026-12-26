@@ -18,10 +18,14 @@ import tempfile
 from urllib.parse import quote
 import zipfile
 
-from release_feed import (COMPONENTS, LINUX_TARGETS, PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
+from release_feed import (COMPONENTS, LINUX_TARGETS, PUBLISHER, RUNNERS as ARCHIVE_RUNNERS, TAG,
+                          TARGETS as ARCHIVE_TARGETS, archive_name, basename,
                           feed_name, feeds, verify_daemon_layout, verify_daemon_runtime, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
+# Android is a standalone install, never an updater target.
+RUNNERS = {**ARCHIVE_RUNNERS, "android": "ubuntu-24.04"}
+TARGETS = tuple(RUNNERS)
 RELEASE_TARGETS = {
     "all": TARGETS,
     "no-macos": tuple(t for t in TARGETS if "-macos-" not in t),
@@ -352,7 +356,7 @@ def verify(directory, tag, targets=None):
     for path in sorted(directory.glob("*.manifest.json")):
         item = json.loads(path.read_text(encoding="utf-8"))
         target = item.get("target")
-        if (item.get("formatVersion") != 1 or target not in TARGETS or item.get("tag") != tag
+        if (item.get("formatVersion") != 1 or target not in ARCHIVE_TARGETS or item.get("tag") != tag
                 or item.get("version") != tag[1:]
                 or not re.fullmatch(r"[0-9a-f]{40}", item.get("sourceCommit", ""))
                 or not re.fullmatch(r"ao-sqlite-[0-9a-f]{40}", item.get("schemaCompatibility", ""))
@@ -376,13 +380,23 @@ def verify(directory, tag, targets=None):
                ("formatVersion", "tag", "version", "sourceCommit", "sourceDate", "schemaCompatibility", "target")):
             raise ValueError("Embedded build identity differs from manifest")
         manifests.append(item)
+    expected = {name for m in manifests for name in
+                (m["archive"], m["archive"] + ".sha256", basename(m, m["target"]) + ".manifest.json")}
+    if any(directory.glob("*.apk")):
+        import android_release as apk
+        source = source_info(tag)
+        identity = apk.production_identity(tag, 0, source["sourceCommit"])
+        name = apk.filename(identity)
+        if [p.name for p in directory.glob("*.apk")] != [name]:
+            raise ValueError(f"Expected only the signed production APK {name}")
+        data = apk.verify_files(directory, identity, apk.certificate_pin())
+        expected.update(name + suffix for suffix in ("", ".sha256", ".json"))
+        manifests.append({**source, **data, "target": "android"})
     if not manifests or len({(m["sourceCommit"], m["schemaCompatibility"], m["sourceDate"]) for m in manifests}) != 1:
         raise ValueError("Expected release manifests from exactly one source commit")
     found = [m["target"] for m in manifests]
     if len(set(found)) != len(found) or (targets is not None and set(found) != set(targets)):
         raise ValueError(f"Target set mismatch: found {found}, expected {targets}")
-    expected = {name for m in manifests for name in
-                (m["archive"], m["archive"] + ".sha256", basename(m, m["target"]) + ".manifest.json")}
     # Builders produce archives and sidecars. Upload adds one feed per component.
     if any((directory / feed_name(c)).exists() for c in COMPONENTS):
         for wanted in feeds(manifests):
@@ -411,6 +425,45 @@ def check_source(manifests, tag):
 
 def gh_json(*args):
     return json.loads(output(["gh", *args]))
+
+
+def published_android_code(tag):
+    """Both channels share one package. Read the latest immutable APK manifest."""
+    import android_release as apk
+    pin = apk.certificate_pin()
+    pages = gh_json("api", "--paginate", "--slurp", f"repos/{PUBLISHER}/releases?per_page=100")
+    previous = 0
+    latest = None
+    for page in pages:
+        for release in page:
+            if release["draft"]:
+                continue
+            assets = {a["name"]: a for a in release["assets"] if a["name"].startswith("ao-android-")}
+            if not assets:  # Prior to Android support.
+                continue
+            prior = release["tag_name"]
+            code = apk.version_code(prior, 0)
+            name = apk.filename({"tag": prior, "testOnly": False})
+            if (release.get("immutable") is not True or set(assets) != {name, name + ".json", name + ".sha256"}
+                    or any(a["state"] != "uploaded" for a in assets.values())):
+                raise ValueError(f"Expected a complete immutable Android release for {prior}")
+            if code > previous:
+                previous = code
+                latest = prior, assets[name], assets[name + ".json"]
+    if latest:
+        prior, binary, manifest = latest
+        raw = run(["gh", "api", "-H", "Accept: application/octet-stream",
+                   f"repos/{PUBLISHER}/releases/assets/{manifest['id']}"], capture_output=True).stdout
+        if manifest.get("digest") != "sha256:" + hashlib.sha256(raw).hexdigest():
+            raise ValueError("Published Android manifest digest mismatch")
+        data = json.loads(raw)
+        if (data["formatVersion"] != 1 or data["tag"] != prior or data["version"] != prior[1:]
+                or data["versionCode"] != previous or data["file"] != binary["name"]
+                or data["applicationId"] != apk.APP or data["testOnly"] is not False
+                or data["certificateSha256"] != pin or "sha256:" + data["sha256"] != binary["digest"]):
+            raise ValueError("Published Android version, signing certificate or APK digest mismatch")
+    apk.version_code(tag, previous)
+    return previous
 
 
 def remote_release(repo, tag):
@@ -443,12 +496,21 @@ def publish(args):
             write_json(path, feed)
         if not path.is_file():
             raise ValueError(f"Missing release feed: {path.name}")
-        notes += f"## {feed['component'].title()}\n\n"
+        title = "Desktop" if feed["component"] == "client" else feed["component"].title()
+        notes += f"## {title}\n\n"
         notes += "".join(f"- `{entry['target']}`\n" for entry in feed["targets"]) + "\n"
+    if "android" in args.target:
+        android = next(m for m in manifests if m["target"] == "android")
+        notes += (f"## Android\n\nInstall `{android['file']}` on Android 9 or later. "
+                  f"[Verify, install and pair](https://github.com/{args.repo}/blob/{args.tag}/docs/android-release.md)\n\n"
+                  f"APK SHA-256 `{android['sha256']}`  \nSigner SHA-256 `{android['certificateSha256']}`\n\n")
     notes += f"[Install Agent Orchestrator](https://github.com/{args.repo}/blob/{args.tag}/README.md)\n"
     remote = gh_json("api", f"repos/{args.repo}/commits/{quote('refs/tags/' + args.tag, safe='')}")
     if remote["sha"] != info["sourceCommit"]:
         raise ValueError("Local tag, remote tag and built source must match")
+    if "android" in args.target:
+        # Refresh under the cross-tag publish lock, on both upload and finalization.
+        published_android_code(args.tag)
     release = remote_release(args.repo, args.tag)
     if release is not None and not release["draft"]:
         raise ValueError("Release is already published; use a new tag, never replace published assets")
@@ -492,6 +554,8 @@ def publish(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    previous = sub.add_parser("android-previous", help="check Android pin and published version before tagging")
+    previous.add_argument("--tag", required=True)
     matrix = sub.add_parser("matrix", help="select native Actions runners")
     targets_help = "all, no-macos or comma-separated targets"
     matrix.add_argument("--targets", required=True, help=targets_help)
@@ -515,6 +579,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if sys.version_info < (3, 12) and args.command != "_client":
         parser.error("Python 3.12 or later is required")
+    if args.command == "android-previous":
+        print(published_android_code(args.tag))
+        return
     if args.command != "_client":
         if args.targets is not None:
             if args.targets in RELEASE_TARGETS:
@@ -527,10 +594,18 @@ def main(argv=None):
             parser.error("Specify each target only once")
         if not TAG.fullmatch(args.tag):
             parser.error("Use a version tag such as v1.2.3 or v1.2.3-rc.1")
+        if args.command in ("upload", "publish") and not any(
+                set(args.target) == set(group) for group in RELEASE_TARGETS.values()):
+            parser.error("Publication requires all or no-macos, including Android")
         if args.command == "matrix":
+            if "android" in args.target:
+                import android_release as apk
+                apk.version_code(args.tag, 0)
             print(json.dumps({"include": [{"target": t, "os": RUNNERS[t]} for t in args.target]}))
             return
     if args.command == "build":
+        if args.target and "android" in args.target:
+            parser.error("Use scripts/android_release.py build for the isolated unsigned Android build")
         build(args, snapshot=args.snapshot)
     elif args.command == "verify":
         manifests = verify(args.directory, args.tag, args.target)

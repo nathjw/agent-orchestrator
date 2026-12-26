@@ -1,11 +1,60 @@
-# Android APK candidates
+# Install Agent Orchestrator on Android
 
-Install the single universal APK with Android's package installer. Open a later
-verified APK on the same device and choose **Update**. Keep the app installed
-to preserve the Android Keystore pairing and scoped settings. Check **More →
-Settings → About** for the version and source commit. A fresh install opens
-pairing. Use a separate code and the [authenticated secondary address](security.md#android-connections).
-Desktop can be closed. Android 9+ (API 28) and System WebView 115+ are required.
+Use Android 9+ (API 28) and Android System WebView 115 or newer. The phone
+runs the client. Your existing host keeps the daemon, Git, agents and queue.
+
+## Download and verify
+
+Open the same [GitHub release](https://github.com/nathjw/agent-orchestrator/releases)
+as Desktop and the daemon. Choose a stable release unless you intend to test
+a preview. Under **Assets**, download `ao-android-<tag>-universal.apk`,
+`.apk.sha256` and `.apk.json` for that tag. Older releases may have no APK.
+Only the APK goes on the phone.
+
+Check the signed bytes against the release digest and sidecar. On Windows
+use `Get-FileHash .\ao-android-v1.2.3-universal.apk -Algorithm SHA256` in
+PowerShell. With Bash, GitHub CLI and Android SDK Build Tools on PATH, run
+these commands in the download directory, substituting the selected tag.
+
+```bash
+tag=v1.2.3
+apk="ao-android-$tag-universal.apk"
+repo=nathjw/agent-orchestrator
+sha256sum -c "$apk.sha256"
+gh release verify-asset "$tag" "$apk" -R "$repo"
+gh attestation verify "$apk" -R "$repo" --signer-workflow "$repo/.github/workflows/releases.yml"
+apksigner verify --verbose --print-certs "$apk"
+```
+
+Require successful verification with v3 and one signer. Compare **Signer #1
+certificate SHA-256 digest** to the publisher's independently recorded pin.
+Check the manifest's `certificateSha256`, `sha256`, tag, source commit and
+`applicationId` (`io.aoagents.android`). Stop on any discrepancy.
+
+## Install, pair and update
+
+1. Open the verified APK in Files or your browser. If prompted, allow that
+   app to install unknown apps, tap **Install**, then revoke the permission.
+   You can transfer a verified download from your computer by USB.
+2. On Linux run `~/.ao/local-host/ao remote-host status` and
+   `~/.ao/local-host/ao remote-host pair`. Keep the authenticated secondary
+   listener reachable from the phone via a trusted private route or HTTPS.
+   A Windows loopback tunnel only serves Windows. Keep the primary local.
+3. Open **Pair a host**, enter a label and the reachable secondary origin,
+   confirm it and enter the fresh eight-character code within ten minutes.
+   Use a separate code for each device. See [connection security](security.md#android-connections)
+   before trusting HTTP. Check **Verified** and `ao remote-host devices`.
+   Close Desktop and reopen AO on the phone with the daemon and route running.
+4. For upgrades open a verified higher-version APK with the same signer and
+   tap **Update**. Leave app data intact to retain the encrypted pairing and
+   drafts. Check **More → Settings → About** for version and source commit.
+
+Debug and candidate installs have separate IDs. Install the release alongside
+them and pair it independently. If an older local build used the production
+ID with another key, verify the conflict before saving drafts elsewhere,
+revoking its device on the host and uninstalling it. Uninstalling destroys
+local credentials and drafts. For a downgrade, including a return from preview,
+wait for a higher release. Never bypass signer or downgrade checks.
 
 ## Identity and order
 
@@ -21,7 +70,7 @@ separate suffixes `.debug`, `.fixture` and `.candidate`.
 The exact Git tag supplies versionName without its leading `v`. Android
 accepts `vM.m.p` with an optional `-alpha.N`, `-beta.N` or `-rc.N`.
 Use canonical decimal integers, M from 0 to 20, m and p from 0 to 999,
-N from 1 to 30. Other SemVer tags remain available to Desktop and daemon.
+N from 1 to 30. The combined workflow rejects other tag forms before manual tag creation.
 No aliases, truncation or hashing.
 
 ```text
@@ -35,10 +84,10 @@ maps to 100200361 and `v1.2.3` to 100200400. See
 
 Pass the highest **published** Android versionCode across both channels as
 `--previous-code`, zero only for the first release. A retry before publication
-keeps its code. All three commands reject collisions and descending codes.
-The publisher must serialize Android publication, refresh this value from
-trusted published manifests under that lock and verify again immediately
-before upload. Skip late builds overtaken by another release. Ship changed
+keeps its code. All four commands reject collisions and descending codes.
+The [release workflow](releases.md) serializes publication across tags and
+checks the newest immutable Android manifest before upload and again before
+publication. Late builds overtaken by another release fail. Ship changed
 bytes under a new higher tag. Never move a tag or replace a published APK.
 
 ## Local dry run
@@ -72,7 +121,9 @@ bash android/emulator-smoke.sh
 
 The cold WebView pairs once with the loopback fixture. Android must reject
 the foreign signer, then accept an in-place upgrade and reuse the credential,
-project filter and compact spacing. The required Android PR job uploads nothing.
+project filter and compact spacing. The required Android PR job retains only synthetic journey reports and images.
+The Python suite also builds the production package ID with a short-lived test
+key and verifies the complete signed directory, then discards it.
 
 ## Publisher interface
 
@@ -104,7 +155,9 @@ python3 scripts/android_release.py verify --tag "$TAG" --previous-code "$PREVIOU
   --certificate "$PIN" --directory signed
 ```
 
-For **sign** only, provision a private temporary file outside checkout, caches
+The workflow supplies a single-line base64 PKCS12 store as described in
+[owner setup](releases.md#configure-github-once). For offline **sign** only,
+you can instead provision a private temporary file outside checkout, caches
 and artifacts. Inject its path as `AO_ANDROID_KEYSTORE` and the common store
 and key password as `AO_ANDROID_STORE_PASSWORD` via the protected environment.
 Disable shell tracing, remove the store on exit and discard the worker. Use no
