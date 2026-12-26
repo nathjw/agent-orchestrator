@@ -293,7 +293,7 @@ export function TurnCost({ hostId, sessionId, turnId, settled }: {
 	hostId?: string; sessionId: string; turnId: string; settled: boolean;
 }) {
 	const { data } = useQuery({
-		// A live turn can have partial readings. Fetch again when its receipt arrives.
+		// An unknown receipt can already have a timestamp. Refresh partial costs only on settlement.
 		queryKey: ["workflow-turn-costs", hostId, sessionId, turnId, settled],
 		retry: false,
 		queryFn: async ({ signal }) => {

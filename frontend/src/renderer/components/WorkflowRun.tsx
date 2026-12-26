@@ -151,7 +151,8 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{card.exit?.location.handler && <WorkflowEnding {...card.exit} />}
 		<AgentDetails card={card} choose={choose} />
 		{step?.agentTurn && step.agentSession && step.conversation && <TurnCost hostId={hostId}
-			sessionId={step.agentSession} turnId={step.agentTurn} settled={step.status === "settled" || !!step.receivedAt} />}
+			sessionId={step.agentSession} turnId={step.agentTurn}
+			settled={step.status === "settled" || step.receipt === "accepted" || step.receipt === "failed" || step.receipt === "unapplied"} />}
 		{step && <InputEvidence step={step} />}
 		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code>
 			{step?.conversation && <>

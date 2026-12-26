@@ -425,11 +425,13 @@ function reader(data: unknown) {
 	};
 }
 
-it("refreshes the selected turn estimate when a running assignment settles in place", async () => {
+it.each([false, true])("refreshes the selected turn estimate on settlement (timestamped unknown receipt: %s)", async unknown => {
 	const panel = (settled: boolean) => {
 		const run = panelRun("pass", settled);
 		return { ...run, steps: run.steps.map(step => step.location.branch === "security" ? {
 			...step, status: settled ? "settled" : "running", agentSession: "reviewer", agentTurn: "second",
+			receipt: settled ? "accepted" : unknown ? "unknown" : undefined,
+			receivedAt: settled ? 1700000002000 : unknown ? 1700000001000 : undefined,
 			conversation: { policy: "reuse", state: "continued", scope: "panel", basis: "subject" },
 		} : step) };
 	};
@@ -439,7 +441,7 @@ it("refreshes the selected turn estimate when a running assignment settles in pl
 	host.GET.mockImplementation(async path => ({ data: path.endsWith("/chat-costs")
 		? { turns: [{ turnId: "first", amount: 1 }, { turnId: "second", amount }] } : running }));
 	const overview = await screen.findByRole("region", { name: "Run overview" });
-	await user.click(within(overview).getByRole("button", { name: /Security.*Reviewing/ }));
+	await user.click(within(overview).getByRole("button", { name: unknown ? /Security.*Outcome unknown/ : /Security.*Reviewing/ }));
 	await user.click(screen.getByRole("button", { name: "Open Run" }));
 	const details = within(screen.getByLabelText("Step details"));
 	await details.findByText("Turn estimate · $0.01");
