@@ -17,8 +17,32 @@ export const labels: Record<Entry["kind"], string> = {
 	work_queue_start_failed: "Queue launch failed", work_queue_failed: "Queue failure",
 };
 
-export const entryKey = (e: Entry) => JSON.stringify([e.project, e.task, e.created, e.agent, e.agentCreated,
-	e.kind, e.run, e.ref, e.evidence, e.revision]);
+export const entryKey = (e: Entry) => e.status ? JSON.stringify([e.project, "notice", e.ref]) :
+	JSON.stringify([e.project, e.task, e.created, e.agent, e.agentCreated, e.kind, e.run, e.ref, e.evidence, e.revision]);
+
+// The workspace already scopes marks to the host and project. Notification IDs
+// survive edits and deletion of the destination. Other activity uses the
+// owning session instance and source reference, with updated as its version.
+export const readKey = (e: Entry) => e.status ? "notice:" + e.ref :
+	JSON.stringify([e.kind, e.ref, e.agent, e.agentCreated]);
+
+const windowPages = 3;
+const maxMarks = windowPages * 60;
+export function markRead(seen: Record<string, string>, events: Entry[], entry: Entry) {
+	if (!entry.updated) return seen;
+	const key = readKey(entry);
+	const marks = new Map(Object.entries(seen));
+	marks.delete(key);
+	marks.set(key, entry.updated);
+	if (marks.size > maxMarks) {
+		const visible = new Set(events.map(readKey));
+		for (const id of marks.keys()) {
+			if (!visible.has(id)) marks.delete(id);
+			if (marks.size <= maxMarks) break;
+		}
+	}
+	return Object.fromEntries([...marks].slice(-maxMarks));
+}
 
 export function destination(e: Entry): Detail | undefined {
 	if (e.item && e.revision && e.created) return { kind: "item", item: e.item, revision: String(e.revision), createdAt: e.created };
@@ -55,7 +79,7 @@ export function useInbox(client?: PairedClient, project?: string) {
 	const activity = project !== undefined;
 	// Cap automatic refresh even after paging deeply through history.
 	const [pages, set] = useState(1);
-	const first = pages - (pages - 1) % 3;
+	const first = pages - (pages - 1) % windowPages;
 	const query = useLive(client, project ?? "", JSON.stringify(["inbox", project]), async (api, signal) => {
 		const rows = new Map<string, Entry>();
 		let more = true;

@@ -59,7 +59,7 @@ export function changesHost() {
 		}
 		if (op === "getInbox") body = { hasMore: false, entries: args.view === "attention" ? [] : [
 			{ kind: "ci_failing", ref: prs[0].url, project: task.projectId, task: sessionId, agent: sessionId, created: at, agentCreated: at,
-				title: prs[0].title, prUrl: prs[0].url, number: 34, updated: at },
+				title: prs[0].title, prUrl: prs[0].url, number: 34, updated: prs[0].headSha === next ? "2026-11-03T08:00:00Z" : at },
 		] };
 		else if (op === "listSessionPRs") body = { sessionId, prs, linkedPrs: [] };
 		else if (op === "getPRStack") body = { stack: { number: 12, baseBranch: "main", open: true,
@@ -114,8 +114,21 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await source.waitFor();
 		assert.match(await source.getAttribute("aria-label"), /#34/);
 		assert.equal(await button("Checks").getAttribute("aria-pressed"), "true");
+		await page.getByText("in progress").waitFor();
+		await page.evaluate(() => window.advance());
+		await page.getByText(/New PR revision available/).waitFor();
+		await page.reload();
+		await button(/Load 7e9812ef/).waitFor();
+		assert.match(await source.getAttribute("aria-label"), /4a7cd623/);
+		await back();
+		await checks.click();
+		await source.waitFor();
+		assert.match(await source.getAttribute("aria-label"), /7e9812ef/);
+		await page.getByText("in progress").waitFor();
 		await back();
 		await button("Tasks").click();
+		await page.evaluate(() => sessionStorage.removeItem("advanced"));
+		await page.reload();
 	}
 	await button(/Trail search filters/).press("Enter");
 	await button("Chat").click();

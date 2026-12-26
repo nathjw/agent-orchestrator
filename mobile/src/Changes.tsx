@@ -237,6 +237,7 @@ export function useOpenComparison() {
 		const scope = comparisonScope(project, detail.agentInstance ?? detail.instance, detail.pr);
 		clear(scope, "source");
 		const target = { ...scope, form: "changes/" + detail.pr.url };
+		clear(target, "revision");
 		clear(target, "tab");
 		clear(target, "sheet");
 	};

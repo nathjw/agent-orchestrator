@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
-import { destination, entryKey, labels, useInbox, type Entry, type InboxQuery } from "./inboxModel";
+import { destination, entryKey, labels, markRead, readKey, useInbox, type Entry, type InboxQuery } from "./inboxModel";
 import type { Navigation, Route } from "./Shell";
 import { ReadingPane, useView } from "./Workspace";
 import { QueryState } from "./TaskList";
@@ -39,7 +39,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const [seen, mark] = useView<Record<string, string>>(scope, "seen", {});
 	const [since, start] = useView(scope, "since", Date.now());
 	useEffect(() => { start(since); }, []);
-	const unread = (e: Entry) => e.updated && seen[entryKey(e)] !== e.updated &&
+	const unread = (e: Entry) => e.updated && seen[readKey(e)] !== e.updated &&
 		(e.status ? e.status === "unread" : Date.parse(e.updated) > since);
 	const requests = attention.value?.rows.filter(e => e.project === project) ?? [];
 	const events = updates.value?.rows ?? [];
@@ -54,7 +54,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	// An unrelated pending request must never supply its message pin.
 	function open(e: Entry, button: HTMLButtonElement) {
 		const detail = destination(e);
-		if (activity && e.updated) mark({ ...Object.fromEntries(Object.entries(seen).slice(-99)), [entryKey(e)]: e.updated });
+		if (activity) mark(markRead(seen, events, e));
 		if (detail) {
 			prepareComparison(project, detail);
 			nav.select(detail, button);
