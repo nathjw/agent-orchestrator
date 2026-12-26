@@ -117,6 +117,9 @@ export function QueueReviewSummary({ review, host }: { review: QueueReview; host
 	return <>
 		<strong>{review.lane} · {body.category} · {body.parallelisable ? "Parallelisable" : "Serial"}</strong>
 		<p>{review.effect}</p>
+		{!review.dependencies.length && <small>No prerequisites</small>}
+		{s.taskType !== "planning" && <p>The lead can push changes and open or update a pull request.
+			{s.autoMerge && " The host can merge it when checks pass."}</p>}
 		{review.dependencies.map((d, i) => <p key={i}>Requires {d}</p>)}
 		<WorkSummary brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
 			autoMerge={!!s.autoMerge} autoReview={s.autoReview} reviewers={options.defaults.reviewers} />

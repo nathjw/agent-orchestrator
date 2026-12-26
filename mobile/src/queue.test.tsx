@@ -357,3 +357,63 @@ it("requires a new confirmation if the latest snapshot is truncated", async () =
 	await reply();
 	expect(writes).toEqual([]);
 });
+
+it("checks the whole position again when the scheduler admits the neighbour during a move", async () => {
+	const { snapshot, reply, calls } = fixture();
+	const item = { ...row, prompt: "Go north" };
+	const neighbour = { ...row, id: "second", title: "Second", position: 3 };
+	snapshot.items.push(neighbour);
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	fireEvent.click(button("Move down"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/may start immediately/);
+	fireEvent.click(button("Move item"));
+	await reply({ item });
+	snapshot.items[1] = { ...neighbour, state: "in_progress", revision: 5 };
+	await reply();
+	expect(calls).not.toContain("moveWorkQueueItem");
+	expect(screen.getAllByText(/order changed/).length).toBeGreaterThan(0);
+});
+
+it("disables item writes offline and refuses deletion when the host admitted it first", async () => {
+	const { reply, calls, client } = fixture();
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: { ...row, prompt: "Go north" } });
+	act(() => client.invalidate());
+	for (const action of ["Return to draft", "Move", "Delete work item"]) expect(button(action)).toBeDisabled();
+	act(() => client.reconciled(client.version));
+	fireEvent.click(button("Delete work item"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(row.title!);
+	fireEvent.click(button("Delete item"));
+	await reply({ item: { ...row, revision: 5, state: "in_progress", phase: "starting" } });
+	expect(calls).not.toContain("deleteWorkQueueItem");
+	expect(screen.getAllByText(/admitted or changed/).length).toBeGreaterThan(0);
+});
+
+it("reconciles a lost cancellation receipt without repeating the request or deleting history", async () => {
+	const { snapshot, reply, calls, client } = fixture();
+	const running = { ...active, prompt: "Go north" };
+	snapshot.items = [running];
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: running });
+	fireEvent.click(button("Cancel work"));
+	const dialog = within(screen.getByRole("dialog"));
+	expect(dialog.getByText(/task agents and reviewers/)).toBeVisible();
+	const confirm = dialog.getByRole("button", { name: "Cancel work" });
+	fireEvent.click(confirm);
+	fireEvent.click(confirm);
+	await reply({ item: running });
+	await reply({}, 504);
+	const stopping = { ...running, cancelRequested: true, phase: "stopping" as const, revision: 5 };
+	snapshot.items = [stopping];
+	await reply({ item: stopping }, 200, "getWorkQueueItem");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	act(() => client.reconciled(client.version));
+	expect(screen.getByText(/Stopping the team/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Cancel work" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Delete work item" })).toBeNull();
+	expect(calls.filter(op => op === "cancelWorkQueueItem")).toHaveLength(1);
+});

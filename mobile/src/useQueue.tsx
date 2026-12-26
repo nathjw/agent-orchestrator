@@ -32,6 +32,7 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		const outcome = await applyChange(client, project, change, controller.signal);
 		if (controller.signal.aborted) return false;
 		setResult(outcome);
+		if ("item" in change || change.kind === "retry") client.invalidate();
 		if (outcome.unsupported) setMissing(client);
 		// Never repeat an uncertain request. Only a subsequent successful
 		// read on this connection can release the write gate.

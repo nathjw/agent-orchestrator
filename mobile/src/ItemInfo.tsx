@@ -5,6 +5,7 @@ import type { Navigation } from "./Shell";
 import { Confirmation } from "./Surface";
 import { useQueue } from "./useQueue";
 import { describe, eligibility, itemTitle, type Item } from "./queue";
+import { ItemActions } from "./ItemActions";
 import { QueueFeedback } from "./LaneEditor";
 import { taskRoute, types, useLive, valid } from "./discovery";
 import { QueryState, TaskStatus } from "./TaskList";
@@ -32,8 +33,8 @@ function settingsLabel(agent?: string, config?: components["schemas"]["AgentConf
 	return [agent || "Default", config?.model, config?.effort, config?.permissions].filter(Boolean).join(" · ");
 }
 
-export function ItemInfo({ item, nav, showBrief, stale }: {
-	item: Item; nav: Navigation; showBrief: boolean; stale: boolean;
+export function ItemInfo({ item, nav, showBrief, stale, review }: {
+	item: Item; nav: Navigation; showBrief: boolean; stale: boolean; review: () => void;
 }) {
 	const queue = useQueue();
 	const group = queue?.state?.lanes.find(g => g.lane.id === item.laneId);
@@ -66,6 +67,7 @@ export function ItemInfo({ item, nav, showBrief, stale }: {
 				void queue.submit({ kind: "retry", id: item.id, revision: retry });
 			}}>Ask the host to retry {itemTitle(item)} at revision {retry}. This can restart work or continue shutdown.</Confirmation>}
 		{queue && <QueueFeedback />}
+		{queue?.view && <ItemActions key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} review={review} />}
 		{showBrief && <p className="queue-brief" data-anchor="brief">{item.prompt}</p>}
 		{item.attachments?.map(file => <div className="hint" key={file.path} data-anchor={file.path}>
 			<PaperclipIcon /><span>{file.name}<br /><small>{file.mimeType} · {file.bytes} bytes · Saved on host</small></span>

@@ -37,6 +37,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 		readItem(api, project, target.item, signal), { epoch: queue?.epoch });
 	const [edits] = useQueueEdits(project);
 	const editing = edits.find(edit => edit.item === target.item);
+	const [review, requestReview] = useState<number>();
 	const [savedRevision, setSavedRevision] = useState<string>();
 	const latest = query.value;
 	const deleted = latest === null;
@@ -61,12 +62,13 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	return <ReadingPane scope={scope} label="Work item">
 		<QueryState query={query} name="this work item" />
 		{query.error && <button disabled={!client} onClick={queue?.refresh ?? query.refresh}>Refresh item</button>}
-		{savedRevision === target.revision && revision === savedRevision && <p role="status">{latest?.draft ? "Draft" : "Pending item"} saved · Revision {target.revision}</p>}
+		{editable && savedRevision === target.revision && revision === savedRevision && <p role="status">{latest?.draft ? "Draft" : "Pending item"} saved · Revision {target.revision}</p>}
 		{item || deleted || replaced ? <section className="summary">
-			{(editable && item || editing) && <button onClick={() => nav.replace({ ...target, edit: true })}>
+			{(editable && item || editing) && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>
 				{editing ? "Continue phone edits" : "Edit work item"}</button>}
 			{item && <>
-				<ItemInfo item={item} nav={nav} stale={!!query.error || !!conflict} showBrief />
+				<ItemInfo item={item} nav={nav} stale={!!query.error || !!query.loading || !!conflict} showBrief
+					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
 				{viewer}
 			</>}
@@ -74,10 +76,14 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 				{deleted ? "This item was deleted on the host." : replaced ? "The host replaced this item." : "The host item changed."}
 				{conflict && " Your unsaved phone copy is still available."}
 			</p>}
-			{edit && <QueueEditor key={version} host={context.host} latest={latest} stale={!!query.error || !!query.loading}
+			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!!query.error || !!query.loading}
 				address={{ handle: context.host.handle, scope: { project, kind: "queue", owner: target.item,
 					instance: editing?.instance ?? owner, draft: "edit", version } }}
-				close={() => latest ? nav.replace({ ...target, edit: false, revision: String(latest.revision), createdAt: latest.createdAt }) : nav.back()}
+				close={() => {
+					requestReview(undefined);
+					if (latest) nav.replace({ ...target, edit: false, revision: String(latest.revision), createdAt: latest.createdAt });
+					else nav.back();
+				}}
 				reload={() => latest && advance(latest, false)} saved={row => advance(row, true)} />}
 		</section> : !query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
 	</ReadingPane>;

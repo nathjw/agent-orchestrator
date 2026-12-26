@@ -41,6 +41,32 @@ class OperationTest {
         assertThrows(Exception::class.java) { operation("previewWorkflow", preview.replace("autoMerge", "other")) }
     }
 
+    @Test fun queueManagementOnlyUsesRevisionedProjectItems() {
+        val path = "/api/v1/projects/lab/work-queue/items/item"
+        val item = """"projectId":"lab","itemId":"item""""
+        val deletion = """{$item,"revision":3}"""
+        val cancel = """{$item,"body":{"revision":3}}"""
+        val draft = """{$item,"body":{"revision":3,"draft":true,"title":"Keep","prompt":"Try","laneId":"one"}}"""
+        val down = move.replace("one", """one","afterId":"two""")
+        val removed = operation("deleteWorkQueueItem", deletion)
+        assertTrue(removed.delete)
+        assertEquals(path, removed.url.encodedPath)
+        assertEquals("revision=3", removed.url.query)
+        assertEquals("$path/cancel", operation("cancelWorkQueueItem", cancel).url.encodedPath)
+        assertTrue(operation("returnWorkQueueDraft", draft).put)
+        assertEquals(path, operation("returnWorkQueueDraft", draft).url.encodedPath)
+        assertTrue(operation("moveWorkQueueItem", down).post!!.contains("afterId"))
+        for ((op, args) in listOf("deleteWorkQueueItem" to deletion, "cancelWorkQueueItem" to cancel,
+            "returnWorkQueueDraft" to draft, "moveWorkQueueItem" to down)) {
+            for (bad in listOf(args.replace("3", "0"), args.replace("3", "1.5"), args.replace("lab", ".."),
+                args.replaceFirst("{", """{"actor":"agent","""))) {
+                assertThrows(Exception::class.java) { operation(op, bad) }
+            }
+        }
+        assertThrows(Exception::class.java) { operation("returnWorkQueueDraft", draft.replace("true","false")) }
+        assertThrows(Exception::class.java) { operation("moveWorkQueueItem", down.replace("two","../")) }
+    }
+
     @Test fun scopedSessionReadsRejectExtraFieldsAndInvalidArguments() {
         val list = """{"project":"lab","kind":"worker","active":false,"limit":40,"cursor":"page_2"}"""
         val url = operation("listSessions", list).url

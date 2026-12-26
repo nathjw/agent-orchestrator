@@ -1,5 +1,5 @@
 import { HostError, type PairedClient, type QueueBody } from "./client";
-import { local, validateSelection, type Address, type FileEntry } from "./files";
+import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
 import { initialSettings, known, supported, type Brief, type WorkOptions, type WorkSettings } from "./workSettings";
@@ -109,7 +109,7 @@ export function queueIssue(form: QueueForm, view: Queue, item?: Item) {
 	return undefined;
 }
 
-export function consequence(view: Queue, form: QueueForm, item?: Item) {
+export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "dependencyIds" | "parallelisable">, item?: Item) {
 	const lane = view.lanes.find(l => l.id === form.laneId);
 	const waiting = form.dependencyIds.filter(id => {
 		const row = view.items.find(i => i.id === id) ?? item?.dependencies?.find(i => i.id === id);
@@ -173,8 +173,11 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 	const invalid = queueIssue(form, view, current ?? undefined);
 	if (invalid) review.issues.push(invalid);
 	const lane = view.lanes.find(l => l.id === form.laneId);
-	const dependencies = form.dependencyIds.map(id => dependencyLabel(view, id, item));
-	const effect = consequence(view, form, item);
+	const dependencies = form.dependencyIds.map(id => {
+		const revision = view.items.find(row => row.id === id)?.revision;
+		return dependencyLabel(view, id, current ?? undefined) + " · " + id + (revision ? " · Revision " + revision : "");
+	});
+	const effect = consequence(view, form, current ?? undefined);
 	const identity = JSON.stringify([review.identity, body, current?.revision, lane, dependencies, effect]);
 	return { ...review, body, brief, identity, dependencies, lane: lane?.name ?? "", effect };
 }
@@ -188,18 +191,31 @@ export function reviewedBody(review: QueueReview, consent: string) {
 	}) } };
 }
 
-export async function writeQueueItem(api: PairedClient, address: Address, files: FileEntry[], body: QueueBody,
-	version: number, signal: AbortSignal, item?: Item, requestId?: string) {
+interface QueueSubmission {
+	review: QueueReview;
+	confirmedIdentity?: string;
+	consent: string;
+	item?: Item;
+	requestId?: string;
+}
+
+export async function writeQueueItem(api: PairedClient, address: Address, submission: QueueSubmission,
+	version: number, signal: AbortSignal) {
 	const { scope } = address;
+	const { review, item, requestId, consent, confirmedIdentity } = submission;
+	const { files } = review.brief;
 	const stale = new HostError("editWorkQueueItem", 409);
+	if (!review.body.draft && confirmedIdentity !== review.identity) throw stale;
+	const body = reviewedBody(review, consent);
 	if (scope.kind !== "queue" || api.scope.handle !== address.handle || (item ?
 		scope.owner !== item.id || scope.instance !== JSON.stringify([item.id, item.createdAt]) ||
 		String(item.revision) !== scope.version || item.projectId !== scope.project || !eligibility(item).editable ||
-		body.draft !== !!item.draft : !requestId || !body.draft || files.some(f => !local(f)))) throw stale;
+		body.draft && !item.draft : !requestId || files.some(f => !local(f)) || !body.draft && scope.owner !== scope.project)) throw stale;
 	await validateSelection(address, files);
 	const upload = { scope, ids: files.filter(local).map(f => f.id),
 		retained: files.flatMap(f => local(f) ? [] : [{ path: f.path, bytes: f.bytes }]) };
 	const response = item ? await api.write("editWorkQueueItem", { ...upload, body: { ...body, revision: item.revision } }, version, signal) :
+		!body.draft ? await api.write("createPendingItem", { ...upload, body: { ...body, draft: false, clientRequestId: requestId! } }, version, signal) :
 		await api.write("createFileDraft", { ...upload, body: { ...body, draft: true, clientRequestId: requestId! } }, version, signal);
 	const saved = response.body.item;
 	if (saved?.id !== (item?.id ?? "wq-" + requestId) || saved.projectId !== scope.project ||
