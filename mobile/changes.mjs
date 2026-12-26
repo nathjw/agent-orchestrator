@@ -78,8 +78,9 @@ export function changesHost(sessionId = "river-199") {
 			body = { ...file, sessionId, diff: !args.prNumber && window.edited ? diff.replace("maxDistance", "limitInMile") : diff, diffTruncated: large, size: 234, historical: !!args.prNumber,
 				compareBaseSha: args.expectedBaseSha, fileFingerprint: args.expectedTipSha || (window.edited ? "edit" : "work") };
 		} else if (op === "listReviews") body = { runs, reviews: [{ prUrl: url + 34, targetSha: head, status: "needs_review" }] };
-		else if (op === "getSessionConversation") body = { sessionId, controller: "ready", mode: "chat", conversationId: "field",
-			activities: [], turns: [], messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
+		else if (op === "getSessionConversation") body = { sessionId, controller: window.busy ? "busy" : "ready", mode: "chat", conversationId: "field",
+			activities: [], capabilities: ["steer"], turns: window.busy ? [{ id: "live", state: "running", requestedAt: at }] : [],
+			messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
 				text: "Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
 		else if (op === "openPullRequest") { window.pageArgs = args; body = {}; }
 		else return false;
@@ -88,7 +89,7 @@ export function changesHost(sessionId = "river-199") {
 	};
 }
 
-export async function checkChanges({ page, button, before, capture, back, cover, unfold }) {
+export async function checkChanges({ page, button, before, capture, back, cover, unfold, metrics }) {
 	const editor = page.getByRole("textbox", { name: "Message", exact: true });
 	const diff = page.getByRole("region", { name: "Unified diff" });
 	const choose = button(/Choose changed file/);
@@ -142,6 +143,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	await capture("changes-cover");
 	await unfold();
+	await page.evaluate(() => { window.busy = true; });
 	await button("Beside chat").click();
 	await editor.waitFor();
 	assert.equal(await editor.inputValue(), "Please check the limit.");
@@ -155,11 +157,42 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await editor.inputValue(), "Please check the limit.");
 	await editor.focus();
 	await editor.press("Shift+ArrowLeft");
+	const selection = () => editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]);
+	await page.setViewportSize({ width: 360, height: 275 });
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1.4, ime: true };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	await page.waitForFunction(() => !document.querySelector(".dual") && document.querySelector(".ime"));
+	await button("Steer current turn").waitFor();
+	await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+	await capture("companion-keyboard");
+	for (const control of [editor, button("Queue message")]) {
+		const bounds = await control.evaluate(el => {
+			const box = el.getBoundingClientRect(), pane = el.closest(".reply").getBoundingClientRect();
+			return { height: box.height, above: box.top - Math.max(0, pane.top), below: Math.min(innerHeight, pane.bottom) - box.bottom };
+		});
+		assert.ok(bounds.height >= 48 && bounds.above >= 0 && bounds.below >= 0, JSON.stringify(bounds));
+	}
+	assert.deepEqual(await selection(), [true, 22, 23]);
+	await metrics(false);
 	await cover();
-	await page.waitForFunction(() => !document.querySelector(".dual"));
+	await button("Back to evidence").waitFor();
+	// While the Activity is gone the host completes the turn and advances the PR.
+	await page.evaluate(() => sessionStorage.setItem("advanced", "yes"));
+	await page.reload();
 	await button("Send message").waitFor();
-	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 22, 23]);
+	assert.equal(await editor.inputValue(), "Please check the limit.");
+	assert.deepEqual(await selection(), [true, 22, 23]);
+	await capture("reply-recreated");
 	await back();
+	await diff.waitFor();
+	await button(/Load 7e9812ef/).waitFor();
+	assert.match(await source.getAttribute("aria-label"), /4a7cd623/);
+	await page.evaluate(() => sessionStorage.removeItem("advanced"));
+	await page.reload();
+	await diff.waitFor();
+	assert.equal(await editor.isVisible(), false);
 	await unfold();
 	await diff.waitFor();
 	await button("Checks").press("Enter");

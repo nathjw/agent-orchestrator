@@ -42,7 +42,8 @@
 .beside-reader { display: flex; flex-direction: column; height: 100%; }
 .beside-reader .reader { display: flex; height: auto; min-height: 0; flex: 1; }
 .beside-reader .reader > .reading { border-top: 1px solid var(--border); border-left: none; min-height: 5rem; }
-.ime .primary:has(.chat) > :is(.tabs,.bar) { display: none; }
+.ime .primary:has(.chat) > :is(.tabs,.bar),
+.ime .companion:has(.chat) > .back-to-evidence { display: none; }
 .request, .team-member, .usage-panel {
 	background: var(--card); padding: .875rem; border: 1px solid var(--border);
 	border-radius: .875rem; display: grid; gap: .625rem; overflow-wrap: anywhere;

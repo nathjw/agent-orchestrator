@@ -127,8 +127,15 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				}
 			}
 		}
-		target.current?.scrollIntoView?.({ block: "nearest" });
-		target.current?.focus({ preventScroll: true });
+		if (target.current) {
+			const pane = target.current.closest(".reading");
+			const top = pane?.scrollTop;
+			target.current.scrollIntoView?.({ block: "nearest" });
+			// The page mutation observer runs before the next scroll event.
+			// Retire the old anchor only if revealing the row moved the list.
+			if (pane?.scrollTop !== top) reset(undefined);
+			target.current.focus({ preventScroll: true });
+		}
 		setReturnTo(undefined);
 	});
 	function isTarget(item: Summary) {

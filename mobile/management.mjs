@@ -9,7 +9,16 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	const confirm = (name, action) => dialog(name).getByRole("button", { name: action, exact: true }).tap();
 	const detail = page.getByLabel("Work item", { exact: true });
 	const status = pattern => detail.getByText(pattern).first().waitFor();
-	const enter = async () => { await tap(/River Atlas/); await tap("Queue"); await row("contrast").tap(); await status(/Draft · Revision/); };
+	const enter = async (scroll = false) => {
+		await tap(/River Atlas/);
+		await tap("Queue");
+		if (scroll) {
+			await row("crossings").evaluate(el => el.scrollIntoView({ block: "start" }));
+			await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("view"))?.entries.some(([, v]) => v?.item === "crossings" && v.top > 0));
+		}
+		await row("contrast").tap();
+		await status(/Draft · Revision/);
+	};
 	await enter();
 	for (const [size, resize] of [["compact", cover], ["expanded", unfold]]) {
 		await resize();
@@ -78,7 +87,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 				for (let i = 0; i < 28; i++) lab.items.push({ ...template, id: "label-" + i, position: 2 + i });
 			} else lab.delayMove = true;
 		}, scenario);
-		await enter();
+		await enter(scenario === "page two");
 		await tap("Move");
 		await field("Destination lane").selectOption("lane-1");
 		await tap("Move item");
@@ -89,6 +98,8 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		if (scenario !== "page two") await page.evaluate(() => window.editorLab.release());
 		const moved = page.locator(".queue-lane").filter({ hasText: "Research" }).locator('[data-anchor="contrast"]');
 		await moved.waitFor();
+		// Let the reading pane's mutation and resize observers restore any saved anchor.
+		await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 		if (scenario === "moved on") {
 			assert.ok(await field("Search lanes").evaluate(el => el === document.activeElement));
 		} else {
