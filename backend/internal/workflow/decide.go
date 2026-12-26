@@ -529,7 +529,11 @@ func (r *round) observe(in RecordedInput) error {
 	// Retain superseded explanations only in their journal entries.
 	for path, exit := range s.HandlerExits {
 		obs, ok := s.Facts[exit.Location.Occurrence]
-		if !ok || obs.OpenedHeadRetired(s.Subjects) {
+		binding := s.OpenedBindings[path]
+		head := binding.WatchHead
+		changed := head.Version > 0 && (s.Subjects[head.Scope] != head || s.openedBase(head) != binding.WatchBase)
+		if !ok || changed || obs.OpenedHeadRetired(s.Subjects) {
+			delete(s.OpenedBindings, path)
 			delete(s.HandlerExits, path)
 			delete(s.Failures, path)
 		}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -180,19 +179,25 @@ func (c *Coordinator) Artifact(ctx context.Context, id Run, ref string) ([]byte,
 
 // The occurrence is optional journal metadata for an unannotated end.
 // Compare every stored occurrence and require one for any authored text.
-// Never infer missing history or change the replayed decision.
-func verifyTransitions(recorded string, actual []flow.Transition) bool {
+// Carry only recorded evidence into later revisions. A failure without
+// an occurrence still blocks on its original waits, never a new PR binding.
+func replayTransitions(recorded string, d *flow.Decision) bool {
 	var journal []flow.Transition
-	if json.Unmarshal([]byte(recorded), &journal) != nil || len(journal) != len(actual) {
+	if json.Unmarshal([]byte(recorded), &journal) != nil || len(journal) != len(d.Transitions) {
 		return false
 	}
-	check := slices.Clone(actual)
-	for i, change := range check {
+	for i, change := range d.Transitions {
 		if journal[i].Exit == nil && change.Exit != nil && change.Exit.Reason == "" {
-			check[i].Exit = nil
+			d.Transitions[i].Exit = nil
+			if change.Path == "$" {
+				d.State.Exit = nil
+			} else {
+				delete(d.State.HandlerExits, change.Path)
+				delete(d.State.OpenedBindings, change.Path)
+			}
 		}
 	}
-	raw, err := json.Marshal(check)
+	raw, err := json.Marshal(d.Transitions)
 	return err == nil && string(raw) == recorded
 }
 
@@ -242,7 +247,7 @@ func (c *Coordinator) Replay(ctx context.Context, id Run) ([]flow.Decision, erro
 		if err != nil {
 			return nil, err
 		}
-		if !verifyTransitions(row.Transitions, d.Transitions) || string(waits) != row.Waits {
+		if !replayTransitions(row.Transitions, &d) || string(waits) != row.Waits {
 			return nil, fmt.Errorf("replay diverged at revision %d", row.Revision)
 		}
 		decisions = append(decisions, d)

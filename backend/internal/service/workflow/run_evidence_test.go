@@ -680,19 +680,22 @@ func TestWorkflowEndingJournal(t *testing.T) {
 	exit := &flow.ExitEvidence{Workflow: "team.inventory@1", Outcome: "rejected", Location: flow.Location{Node: "$/1"}}
 	changes := []flow.Transition{{Path: "$", Reason: exit.Outcome, Exit: exit}}
 	const withoutOccurrence = `[{"Path":"$","Reason":"rejected","Key":""}]`
-	require.True(t, verifyTransitions(withoutOccurrence, changes))
-	require.Same(t, exit, changes[0].Exit)
+	d := flow.Decision{Transitions: slices.Clone(changes), State: flow.RunState{Exit: exit}}
+	require.True(t, replayTransitions(withoutOccurrence, &d))
+	require.Nil(t, d.State.Exit)
+	require.Nil(t, d.Transitions[0].Exit)
+	d = flow.Decision{Transitions: changes, State: flow.RunState{Exit: exit}}
 	raw, err := json.Marshal(changes)
 	must(t, err)
-	require.True(t, verifyTransitions(string(raw), changes))
+	require.True(t, replayTransitions(string(raw), &d))
 	exit.Location.Node = "$/2"
-	require.False(t, verifyTransitions(string(raw), changes))
+	require.False(t, replayTransitions(string(raw), &d))
 	exit.Reason = "Order declined."
-	require.False(t, verifyTransitions(withoutOccurrence, changes))
+	require.False(t, replayTransitions(withoutOccurrence, &d))
 	raw, err = json.Marshal(changes)
 	must(t, err)
 	exit.Reason = "Order approved."
-	require.False(t, verifyTransitions(string(raw), changes))
+	require.False(t, replayTransitions(string(raw), &d))
 }
 
 func TestWorkflowPinnedEndings(t *testing.T) {
@@ -755,6 +758,125 @@ steps:
 			must(t, err)
 			require.Equal(t, view.Exit, replay[len(replay)-1].State.Exit)
 			recordInspection(t, "shipping-"+tc.prompt, view)
+		})
+	}
+}
+
+func TestWorkflowHandlerEndingReplay(t *testing.T) {
+	const root = `apiVersion: ao/v1
+id: team.watch@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {result: Settlement}
+watch:
+  - id: review
+    event: ao.prOpened
+    steps:
+      - {id: check, call: team.check@1, with: {base: $event.base}}
+steps:
+  - {id: done, wait: ao.taskCompleted}
+  - end: {result: $done}
+`
+	const child = `apiVersion: ao/v1
+id: team.check@1
+inputs: {base: Text}
+outputs: {}
+steps:
+  - {id: gate, human: Check, with: {base: $in.base}, choices: [accept, reject]}
+  - if: {eq: [$gate.choice, reject]}
+    then:
+      - end: rejected
+        reason: Comparison declined.
+  - end: {}
+`
+	for _, tc := range []struct {
+		name, head, base string
+		reason           string
+		unrecorded       bool
+	}{
+		{"retarget", "A", "other", "Comparison declined.", false},
+		{"changed head", "B", "base", "Comparison declined.", false},
+		{"unannotated", "B", "base", "", false},
+		{"without occurrence", "B", "base", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			source := child
+			if tc.reason == "" {
+				source = strings.Replace(source, "        reason: Comparison declined.\n", "", 1)
+			}
+			plan, err := flow.Compile("team.watch@1", map[string]string{"team.watch@1": root, "team.check@1": source}, flow.SimulationRegistry())
+			must(t, err)
+			h.launch.Plan = plan
+			h.start()
+			cycle := flow.Revision(nil, "cycle", "one")
+			open := func(head, base string) {
+				h.observe(Observation{
+					Source:   head + "/" + base,
+					Subjects: []flow.Subject{cycle, flow.HeadSubject(h.view().State.Subjects, "url", head)},
+					Facts:    []flow.Fact{flow.Opened(cycle, "url", head, base)},
+				})
+			}
+			open("A", "base")
+			first := h.gate("reject")
+			must(t, h.Decide(h.ctx, h.id, first))
+			v := h.view()
+			require.Len(t, v.State.HandlerExits, 1)
+			path := "$/watch/review/" + flow.Opened(cycle, "url", "A", "base").Key()
+			require.Equal(t, "rejected", v.State.Failures[path])
+			if tc.unrecorded {
+				// Reproduce a journal and checkpoint that only recorded the failure.
+				v.State.HandlerExits = nil
+				delete(v.State.OpenedBindings, path)
+				raw, err := encode(v.State)
+				must(t, err)
+				db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+				must(t, err)
+				_, err = db.ExecContext(h.ctx, "UPDATE workflow_runs SET checkpoint=? WHERE id=?", raw, h.id.ID)
+				must(t, err)
+				_, err = db.ExecContext(h.ctx, "UPDATE workflow_history SET transitions=json_remove(transitions, '$[#-1].Exit') WHERE run_id=? AND revision=?", h.id.ID, v.Version.Revision)
+				must(t, err)
+				must(t, db.Close())
+			}
+			h.restart()
+			h.observe(Observation{Source: "unchanged"})
+			require.Equal(t, "rejected", h.view().State.Failures[path])
+			open(tc.head, tc.base)
+			after := h.view().State
+			require.Empty(t, after.HandlerExits)
+			require.Nil(t, after.Exit)
+			if tc.unrecorded {
+				require.Equal(t, "rejected", after.Failures[path])
+				require.Empty(t, after.Pending)
+			} else {
+				require.Empty(t, after.Failures)
+				next := h.gate("accept")
+				require.NotEqual(t, first.Key, next.Key)
+				for _, e := range after.Pending {
+					require.Equal(t, tc.base, e.Inputs["base"])
+				}
+				must(t, h.Decide(h.ctx, h.id, next))
+			}
+			replay, err := h.Replay(h.ctx, h.id)
+			must(t, err)
+			current := h.view()
+			history := Inspection{Run: h.id.ID, Revision: current.Version.Revision}
+			must(t, h.Store.WorkflowRead(h.ctx, func(q *gen.Queries) error {
+				return history.history(h.ctx, q, plan, current.State, 0)
+			}))
+			rejected := replay[v.Version.Revision-1]
+			last := history.Events[v.Version.Revision-1].Changes
+			require.Equal(t, rejected.State.HandlerExits[path], last[len(last)-1].Exit)
+			if tc.unrecorded {
+				require.Empty(t, rejected.State.HandlerExits)
+				require.Equal(t, "rejected", replay[len(replay)-1].State.Failures[path])
+				require.True(t, slices.ContainsFunc(replay[len(replay)-1].Waits, func(w flow.Transition) bool {
+					return w.Path == path && w.Reason == "rejected"
+				}))
+			} else {
+				require.NotNil(t, rejected.State.HandlerExits[path])
+				require.Equal(t, tc.reason, rejected.State.HandlerExits[path].Reason)
+				require.Empty(t, replay[len(replay)-1].State.HandlerExits)
+			}
 		})
 	}
 }

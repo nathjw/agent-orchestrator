@@ -120,12 +120,11 @@ func (f invocation) run(fn *program, inputs Record) result {
 			}
 			// The occurrence marker bypasses every step on replay. It must
 			// expire with the evidence that settled or rejected the handler.
-			if len(res.waits) > 0 {
-				f.State.WaitSubjects[path] = res.waits
-			}
 			if res.end != "" {
-				// Version 1 tracks only the child's waits for terminal outcomes.
-				// Attribute the failure for cleanup without adding event waits.
+				// The opened occurrence spans a cycle, but a rejection belongs
+				// to one comparison even when the child had no explicit wait.
+				head, _ := obs.openedHead(f.State.Subjects)
+				handler.remember(path, res.waits, head)
 				if f.State.HandlerExits == nil {
 					f.State.HandlerExits = map[string]*ExitEvidence{}
 				}
@@ -133,6 +132,9 @@ func (f invocation) run(fn *program, inputs Record) result {
 				handler.recordFailure(path, res.end)
 				active = true
 				continue
+			}
+			if len(res.waits) > 0 {
+				f.State.WaitSubjects[path] = res.waits
 			}
 			f.State.Results[path] = true
 			f.change(path, "handled", obs.Key())
