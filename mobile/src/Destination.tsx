@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { FileComposer } from "./Attachments";
+import { ArtifactLinks, useEvidence } from "./Evidence";
+import { ChatFiles, Results, useQueueEdits, WorkflowFiles } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, instance, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
@@ -18,20 +22,72 @@ export function Reference({ host, project, target, reason }: Context & { target?
 	</section>;
 }
 
-function QueueItem({ target, ...context }: Context & { target: Extract<Detail, { kind: "item" }> }) {
+function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; target: Extract<Detail, { kind: "item" }> }) {
 	const { project, client } = context;
 	const query = useLive(client, project, JSON.stringify([target.item, target.revision]), async (api, signal) => {
-		const { body: { item } } = await api.read("getWorkQueueItem", { projectId: project, itemId: target.item }, signal);
-		if (item.id !== target.item || item.projectId !== project || String(item.revision) !== target.revision)
-			throw new HostError("getWorkQueueItem", 404);
-		return item;
+		try {
+			const { body: { item } } = await api.read("getWorkQueueItem", { projectId: project, itemId: target.item }, signal);
+			if (item.id !== target.item || item.projectId !== project)
+				throw new HostError("getWorkQueueItem", 404);
+			return item;
+		} catch (error) {
+			if (error instanceof HostError && error.status === 404 && error.body?.code === "WORK_ITEM_NOT_FOUND") return null;
+			throw error;
+		}
 	});
-	const item = query.value;
-	return <ReadingPane scope={{ project, form: "item", instance: target.item, version: target.revision }} label="Work item">
+	const [edits, setEdits] = useQueueEdits(project);
+	const editing = edits.find(edit => edit.item === target.item);
+	const [savedRevision, setSavedRevision] = useState<string>();
+	const latest = query.value;
+	const deleted = latest === null;
+	const owner = JSON.stringify([target.item, latest?.createdAt]);
+	const revision = latest && String(latest.revision);
+	const editable = latest?.draft && latest.state === "pending";
+	const replaced = !!latest && !!editing && editing.instance !== owner;
+	const conflict = !!editing && latest !== undefined && (replaced || editing.revision !== revision || !editable);
+	const item = !replaced && (revision === target.revision || conflict) ? latest : undefined;
+	const scope = { project, form: "item", instance: target.item, version: target.revision };
+	const { open, viewer } = useEvidence(scope, client);
+	function setDirty(dirty: boolean) {
+		if (dirty === !!editing) return;
+		const next = dirty ? [...edits, { item: target.item, instance: owner, revision: target.revision }] :
+			edits.filter(edit => edit.item !== target.item);
+		setEdits(next.length ? next : undefined);
+	}
+	function advance(next: number, saved: boolean) {
+		setDirty(false);
+		setSavedRevision(saved ? String(next) : undefined);
+		nav.replace({ ...target, revision: String(next) });
+	}
+	function discard() {
+		if (item) advance(item.revision, false);
+		else {
+			setDirty(false);
+			nav.back();
+		}
+	}
+	return <ReadingPane scope={scope} label="Work item">
 		<QueryState query={query} name="this work item" />
-		{item ? <section><h2>{item.title || item.id}</h2><p>{item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</p>
-			<p>{item.prompt}</p></section> :
-			!query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
+		{savedRevision === target.revision && <p role="status">Draft saved · Revision {target.revision}</p>}
+		{item || deleted || replaced ? <section>
+			{item && <>
+				<h2>{item.title || item.id}</h2><p>{item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</p>
+				<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
+				{viewer}
+				{(!editable || conflict) && <>
+					<p>{item.prompt}</p>{item.attachments?.map(file => <p key={file.path}>{file.name} · {file.bytes} bytes · Saved on host</p>)}
+				</>}
+			</>}
+			{(deleted || conflict) && <p role="alert">
+				{deleted ? "This item was deleted on the host." : replaced ? "The host replaced this item." : "The host item changed."}
+				{conflict && <> Copy any edits you want to keep from revision {editing.revision} below, then discard the phone copy.</>}
+			</p>}
+			{(editable || conflict) && <FileComposer client={client} handle={context.host.handle} item={item ?? undefined}
+				scope={{ project, kind: "queue", owner: target.item, instance: editing?.instance ?? owner,
+					draft: "edit", version: editing?.revision ?? target.revision }}
+				disabled={!!query.error} onEdit={conflict ? undefined : setDirty}
+				onSaved={next => advance(next, true)} onDiscard={conflict ? discard : undefined} />}
+		</section> : !query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
 	</ReadingPane>;
 }
 
@@ -90,9 +146,10 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		</>}
 	</ReadingPane>;
 	const tabs: TaskTab[] = ["Summary"];
+	if (row.mode === "chat") tabs.push("Chat");
 	if (row.workflowRef) tabs.push("Run");
 	if (row.prs.length || row.branchState) tabs.push("Changes");
-	if (row.artifactFiles?.length) tabs.push("Results");
+	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
 	const fullView = !target.messageId && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
@@ -116,12 +173,12 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 							</button>)}
 						{query.value?.unavailable && <p>Task agents unavailable.</p>}
 						<Reference host={host} project={project} target={target} reason={row.mode === "chat" ?
-							"Open Desktop to read or reply to this conversation." : "Use Desktop to interact with the terminal."} />
-					</> : target.tab === "Run" ? <>
+							"Open Chat to see recent messages and files." : "Use Desktop to interact with the terminal."} />
+					</> : target.tab === "Chat" ? <ChatFiles row={row} host={host} client={client} /> :
+					target.tab === "Run" ? <>
 						<h2>Workflow</h2><p>{row.workflowRef}</p>
-						<Reference {...context} target={target} reason="Inspect run steps and decisions on Desktop." />
-					</> : target.tab === "Results" ? row.artifactFiles?.map(file =>
-						<p data-anchor={file.path} key={file.path}>{file.path} · {file.size.toLocaleString()} bytes</p>) : <>
+						<WorkflowFiles row={row} host={host} client={client} />
+					</> : target.tab === "Results" ? <Results row={row} host={host} client={client} /> : <>
 						{row.branchState && <p>{row.branch} · {row.branchState.commits} commits · {row.branchState.behind} behind</p>}
 						{row.prs.map(pr => <div key={pr.url} data-anchor={pr.url}>
 							<strong className={pr.state === "merged" ? "merged" : ""}>PR #{pr.number} · {pr.state}</strong>
@@ -139,7 +196,17 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 }) {
 	const [, appearance] = useView({ project: "" }, "appearance", false);
 	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
-	if (target.kind === "item") return <QueueItem {...context} target={target} />;
+	if (target.kind === "brief") {
+		const project = context.project;
+		const kind = target.lane ? "queue" : "launch";
+		const scope = { project, instance: project, form: kind, version: "1" };
+		return <ReadingPane scope={scope} label={target.lane ? "New draft" : "New task"}>
+			{target.lane && <small>Lane · {target.lane}</small>}
+			<FileComposer client={context.client} handle={context.host.handle} lane={target.lane}
+				scope={{ project, instance: project, kind, owner: project, draft: target.lane ?? "new", version: "1" }} />
+		</ReadingPane>;
+	}
+	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>
 			<h2>Settings</h2>

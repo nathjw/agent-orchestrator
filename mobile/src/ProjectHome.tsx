@@ -1,3 +1,4 @@
+import { QueueFiles } from "./FileScreens";
 import { BotIcon, ChevronIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { Frame, Shell, type Navigation, type Detail } from "./Shell";
 import { Sheet, useBack } from "./Surface";
@@ -97,6 +98,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning }: 
 			onExit={() => { save(destination?.from ? { id: destination.from } : undefined); return true; }}
 			screens={{
 				Tasks: { list: nav => <TaskList nav={nav} project={id} client={live} />, detail },
+				Queue: id ? { list: nav => <QueueFiles nav={nav} project={id} client={live} />, detail } : undefined,
 				More: { list: nav => <More nav={nav} project={id} client={live} switchProject={switchProject}
 					general={() => save({ id: "", from: id })} />, detail },
 			}} />

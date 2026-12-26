@@ -109,6 +109,7 @@ android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFix
 npx playwright install --with-deps --only-shell chromium
 node mobile/adaptive.mjs
 node mobile/discovery.mjs
+node mobile/discovery.mjs --files
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -200,6 +201,23 @@ up to five pages at a time. Use **Load more** to continue. General Chat uses
 the unscoped worker query and retains only projectless Chat sessions. The
 production browser check uses an isolated native port fixture with 60 projects,
 163 tasks, live reordering, an archived PR and a cold reload.
+
+#### Android files
+
+The production browser check with `--files` uses only synthetic picker and
+paired-port replies. It checks version selection, reading anchors, Back,
+folds, large text and keyboard focus across Chat, launch and queue drafts.
+The secondary fixture sends scratch bytes to the real staging controller and
+checks a versioned download, bad fingerprint and pruned version. The emulator
+also exercises the picker contract, one disposable MediaStore URI and the
+isolated PNG/PDF renderer.
+
+Use `FileComposer` with a stable draft scope and `useEvidence` with the
+originating host handle. A saved result carries its artifact ID, version and
+fingerprint separately from the canonical link. Keep approvals outside the
+reader. Do not infer complete review from displaying a preview. Staging has
+no remote undo or receipt lookup. Removing a file drops its message reference.
+After an interrupted upload the host may retain unreferenced bytes.
 
 #### Adding an Android destination
 

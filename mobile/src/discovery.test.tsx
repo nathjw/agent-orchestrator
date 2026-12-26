@@ -231,3 +231,291 @@ it("retains a child after a roster error, drops it after confirmed absence and t
 	expect(screen.getByRole("heading", { name: "Site plan" })).toBeVisible();
 	expect(screen.getByText("Task agents unavailable.")).toBeVisible();
 });
+
+const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", createdAt: "start",
+	title: "Plan", prompt: "Original", draft: true, state: "pending" };
+
+const queue = { lanes: [{ projectId: project.id, id: "lane", name: "Main lane" }], items: [] };
+
+async function editQueue() {
+	const api = paired();
+	api.client.reconciled(0);
+	const app = render(api.view());
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await api.respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	fireEvent.click(button(/Plan.*Revision 7/));
+	await api.respond("getWorkQueueItem", { item: draft });
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Local edits" } });
+	return { ...api, app };
+}
+
+function attach() {
+	const file = { id: "one", name: "plan.md", mimeType: "text/markdown", bytes: 12 };
+	const port: import("./bridge").NativePort = { onmessage: null, postMessage: vi.fn((raw: string) => {
+		const msg = JSON.parse(raw);
+		if (msg.op === "remove") return;
+		const result = msg.op === "pick" ? [file] : file;
+		port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, result }) }));
+	}) };
+	window.aoDocuments = port;
+	fireEvent.click(button("Attach files"));
+	return port;
+}
+afterEach(() => { delete window.aoDocuments; });
+
+it("keeps a conflicted phone draft and files accessible across Back until explicit discard", async () => {
+	const { client, respond, calls } = await editQueue();
+	const port = attach();
+	await screen.findByText("plan.md");
+	const latest = { ...draft, title: "Remote title", prompt: "Remote edits", revision: 8 };
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getProjectWorkQueue", { ...queue, items: [latest] });
+	await respond("getWorkQueueItem", { item: latest });
+	act(() => client.reconciled(client.version));
+	function checkRecovery() {
+		expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+		expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+		expect(screen.getByText("Remote edits")).toBeVisible();
+		expect(button(/Remove plan.md/)).toBeEnabled();
+		expect(button("Save draft")).toBeDisabled();
+	}
+	checkRecovery();
+	back();
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	fireEvent.click(button(/Remote title.*Revision 8/));
+	await respond("getWorkQueueItem", { item: latest });
+	checkRecovery();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getWorkQueueItem", { item: { ...latest, revision: 9 } });
+	checkRecovery();
+	fireEvent.click(button("Discard phone copy"));
+	back();
+	checkRecovery();
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	expect(port.postMessage).toHaveBeenCalledWith(expect.stringContaining('"op":"remove"'));
+	await respond("getWorkQueueItem", { item: { ...latest, revision: 9 } });
+	expect(screen.queryByText("plan.md")).toBeNull();
+	expect(screen.getByLabelText("Brief")).toHaveValue("Remote edits");
+	expect(calls.some(c => c.op === "editFileDraft")).toBe(false);
+});
+
+it("recovers a deleted queue edit under the original file scope and releases it on discard", async () => {
+	const { client, respond, calls } = await editQueue();
+	const port = attach();
+	await screen.findByText("plan.md");
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getProjectWorkQueue", queue);
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	act(() => client.reconciled(client.version));
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+	expect(screen.getByText(/deleted on the host/)).toBeVisible();
+	expect(screen.getByLabelText("Brief")).toHaveAttribute("readonly");
+	expect(screen.getByLabelText("Brief")).toBeEnabled();
+	expect(button("Save draft")).toBeDisabled();
+	expect(button(/Remove plan.md/)).toBeEnabled();
+	expect(screen.queryByText("Attach files")).toBeNull();
+	back();
+	expect(screen.queryByRole("button", { name: /Plan.*Revision 7/ })).toBeNull();
+	fireEvent.click(button(/Open phone copy.*brief.*Revision 7/));
+	expect(calls.at(-1)).toMatchObject({ op: "getWorkQueueItem", args: { projectId: project.id, itemId: draft.id } });
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	expect(button("Save draft")).toBeDisabled();
+	expect(button(/Remove plan.md/)).toBeEnabled();
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	const messages = vi.mocked(port.postMessage).mock.calls.map(([raw]) => JSON.parse(raw));
+	expect(messages.filter(m => m.op === "remove")).toEqual([expect.objectContaining({
+		file: "one", scope: messages.find(m => m.op === "pick").scope,
+	})]);
+	expect(screen.queryByText("plan.md")).toBeNull();
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	expect(button("Refresh queue")).toBeVisible();
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it("keeps other missing phone copies when one is discarded", async () => {
+	const { respond } = await editQueue();
+	back();
+	const second = { ...draft, id: "second", title: "Another" };
+	fireEvent.click(button("Refresh queue"));
+	await respond("getProjectWorkQueue", { ...queue, items: [draft, second] });
+	fireEvent.click(button(/Another.*Revision 7/));
+	await respond("getWorkQueueItem", { item: second });
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Second edit" } });
+	back();
+	fireEvent.click(button("Refresh queue"));
+	await respond("getProjectWorkQueue", queue);
+	fireEvent.click(button(/Open phone copy.*second/));
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Second edit");
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	expect(screen.getAllByRole("button", { name: /Open phone copy/ })).toHaveLength(1);
+	fireEvent.click(button(/Open phone copy.*brief/));
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+});
+
+it("scopes missing queue edits by project and host and checks access again after restoration", async () => {
+	const home = await editQueue();
+	back();
+	const elsewhere = { ...project, id: "other", name: "Other" };
+	home.app.rerender(home.view([project, elsewhere]));
+	fireEvent.click(button(/Switch project or host/));
+	fireEvent.click(button(/Other/));
+	fireEvent.click(button("Queue"));
+	await home.respond("getProjectWorkQueue", { lanes: [], items: [] });
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	fireEvent.click(button(/Switch project or host/));
+	fireEvent.click(button(/^Atlas/));
+	const office = paired("Office");
+	home.app.rerender(office.view());
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await office.respond("getProjectWorkQueue", queue);
+	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	home.app.rerender(home.view());
+	await home.respond("getProjectWorkQueue", queue);
+	fireEvent.click(button(/Open phone copy/));
+	await home.respond("getWorkQueueItem", { code: "FORBIDDEN" }, 403);
+	expect(screen.getByText("Access denied.")).toBeVisible();
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	expect(screen.queryByText("Discard phone copy")).toBeNull();
+});
+
+it("does not treat lost queue access as deletion", async () => {
+	const { client, respond } = await editQueue();
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getWorkQueueItem", { code: "FORBIDDEN" }, 403);
+	expect(screen.getByText("Access denied.")).toBeVisible();
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	expect(screen.queryByText("Discard phone copy")).toBeNull();
+});
+
+it("advances to the saved revision and keeps the confirmation through the live refetch", async () => {
+	const { respond, calls } = await editQueue();
+	fireEvent.click(button("Save draft"));
+	await vi.waitFor(() => expect(calls.filter(c => c.op === "getWorkQueueItem")).toHaveLength(2));
+	await respond("getWorkQueueItem", { item: draft });
+	await respond("getProjectWorkQueue", { lanes: [{ projectId: "same", id: "lane" }] });
+	const item = { ...draft, revision: 8, prompt: "Local edits" };
+	vi.useFakeTimers();
+	await respond("editFileDraft", { item });
+	await act(() => vi.advanceTimersByTimeAsync(600));
+	expect(calls.filter(c => c.op === "getWorkQueueItem")).toHaveLength(3);
+	await respond("getWorkQueueItem", { item });
+	expect(screen.getByText(/Draft saved/)).toBeVisible();
+	expect(screen.getByText("Draft · Revision 8")).toBeVisible();
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	expect(screen.queryByText(/revision is unavailable/)).toBeNull();
+});
+
+async function openChat() {
+	const api = paired();
+	const { view, respond, client } = api;
+	client.reconciled(0);
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listTaskGroups", { groups: [] });
+	await respond("listSessions", { sessions: [task] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", { agents: [] });
+	fireEvent.click(button("Chat"));
+	return api;
+}
+
+it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable files when Chat becomes %s", async taskLifecycle => {
+	const { respond, calls, client } = await openChat();
+	const chat = { sessionId: task.id, controller: "ready", messages: [] };
+	await respond("getSessionConversation", chat);
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Unsent reply" } });
+	const port = attach();
+	await screen.findByText("plan.md");
+	expect(button("Send message")).toBeEnabled();
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("listTaskGroups", { groups: [] });
+	await respond("listSessions", { sessions: [] });
+	await respond("getSession", { session: { ...task, taskLifecycle } });
+	await respond("listTaskAgents", { agents: [] });
+	await respond("getSessionConversation", chat);
+	act(() => client.reconciled(client.version));
+	const message = screen.getByLabelText("Message");
+	expect(message).toHaveValue("Unsent reply");
+	expect(message).toHaveAttribute("readonly");
+	expect(message).toBeEnabled();
+	expect(button("Send message")).toBeDisabled();
+	fireEvent.click(button("Send message"));
+	expect(screen.queryByText("Attach files")).toBeNull();
+	fireEvent.click(button(/Remove plan.md/));
+	expect(port.postMessage).toHaveBeenCalledWith(expect.stringContaining('"op":"remove"'));
+	expect(screen.queryByText("plan.md")).toBeNull();
+	expect(message).toHaveValue("Unsent reply");
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	expect(screen.queryByLabelText("Message")).toBeNull();
+	expect(calls.some(c => /stageSessionAttachments|sendSessionConversationMessage/.test(c.op))).toBe(false);
+});
+
+it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
+	const { respond, calls, client } = await openChat();
+	const chat = { sessionId: task.id, controller: "hibernated", messages: [] };
+	await respond("getSessionConversation", chat);
+	attach();
+	await screen.findByText("plan.md");
+	expect(button("Send message")).toBeEnabled();
+	fireEvent.click(button("Send message"));
+	await vi.waitFor(() => expect(calls.at(-1)?.op).toBe("getSession"));
+	await respond("getSession", { session: { ...task, taskAgentLocked: true } });
+	expect(calls.some(c => c.op === "stageSessionAttachments")).toBe(false);
+	act(() => client.reconciled(client.version));
+	fireEvent.click(button(/Retry · Send message/));
+	await vi.waitFor(() => expect(calls.filter(c => c.op === "getSession")).toHaveLength(3));
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
+	await respond("stageSessionAttachments", { sessionId: task.id, paths: [".ao/attachments/attachment-ab.md"] });
+	expect(calls.at(-1)?.args.text).toContain(".ao/attachments/attachment-ab.md");
+	await respond("sendSessionConversationMessage", { duplicate: false });
+	expect(screen.getByText("Message recorded")).toBeVisible();
+});
+
+it("limits delayed reads on live invalidation with a saved preview open in project Chat", async () => {
+	const { respond, calls, client } = await openChat();
+	const chat = { sessionId: task.id, controller: "ready", messages: [
+		{ id: "1", text: "ao://sessions/same/archived/artifacts/a.md" }] };
+	await respond("getSessionConversation", chat);
+	fireEvent.click(button(/archived · a.md/));
+	const owner = { projectId: "same", id: "archived", createdAt: "one", artifactFiles: [{ path: "a.md" }] };
+	const history = { path: "a.md", versions: [{ version: 2, fileFingerprint: "a".repeat(64), size: 10 }] };
+	for (let i = 0; i < 2; i++) {
+		await respond("getSession", { session: owner });
+		await respond("listSessionArtifactVersions", history);
+	}
+	await respond("previewVersion", { kind: "text", text: "Pinned evidence", truncated: false });
+	expect(screen.getByText("Pinned evidence")).toBeVisible();
+	const start = calls.length;
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	expect(calls.length - start).toBe(4);
+	const replies: Record<string, object> = { listTaskGroups: { groups: [] }, listSessions: { sessions: [task] },
+		listTaskAgents: { agents: [] }, getSessionConversation: chat, listSessionArtifactVersions: history };
+	for (let i = start; i < calls.length; i++) {
+		expect(calls.length - i).toBeLessThanOrEqual(4);
+		const call = calls[i];
+		await act(async () => call.reply(call.op === "getSession" ?
+			{ session: call.args.sessionId === task.id ? task : owner } : replies[call.op]));
+	}
+	expect(calls.slice(start).map(c => c.op).sort()).toEqual([...Object.keys(replies), "getSession", "getSession"].sort());
+	expect(screen.getByText("Pinned evidence")).toBeVisible();
+	expect(screen.queryByRole("alert")).toBeNull();
+});

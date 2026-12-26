@@ -20,9 +20,12 @@ internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
     val stream: Boolean = false,
+    val upload: Upload? = null,
+    val edit: Boolean = false,
+    val preview: Preview? = null,
 ) {
     companion object {
-        fun from(origin: HttpUrl, name: String, args: Map<*, *>): Operation {
+        fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
             fun fields(vararg keys: String) = require(args.keys == keys.toSet())
             fun queue() = "projects/${args.identifier("projectId")}/work-queue"
@@ -50,6 +53,16 @@ internal class Operation private constructor(
                     if (project.isNotEmpty()) url.addQueryParameter("project", project)
                     if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
                     Operation(url.build())
+                }
+                "getTaskWorkflow", "getWorkflowRun" -> {
+                    fields("sessionId")
+                    val suffix = if (name == "getWorkflowRun") "/run" else ""
+                    Operation(route("sessions/${args.identifier("sessionId")}/workflow$suffix"))
+                }
+                "getSessionConversation" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation").newBuilder()
+                        .addQueryParameter("limit", "12").addQueryParameter("outputLimit", "1024").build())
                 }
                 "getSession", "listTaskAgents" -> {
                     fields("sessionId")
@@ -97,6 +110,83 @@ internal class Operation private constructor(
                     if ("beforeId" in body) body.identifier("beforeId")
                     val payload = body + ("revision" to body.positive("revision"))
                     Operation(route("${item()}/move"), json.toJson(payload))
+                }
+                "stageSessionAttachments", "spawnSession", "createFileDraft", "editFileDraft" -> {
+                    fields("scope", "ids", "retained", "body")
+                    val scope = FileScope.parse(host, args["scope"])
+                    val body = args["body"] as Map<*, *>
+                    val ids = args["ids"] as List<*>
+                    val old = args["retained"] as List<*>
+                    require(ids.size + old.size <= 8 && ids.distinct() == ids && old.distinct() == old)
+                    val selected = ids.map { requireNotNull(files).get(scope, it as String) }
+                    var total = selected.sumOf { it.bytes.toLong() }
+                    val retained = old.map {
+                        val ref = it as Map<*, *>
+                        require(name == "editFileDraft" && ref.keys == setOf("path", "bytes"))
+                        total += ref.positive("bytes").also { size -> require(size <= FILE_LIMIT) }
+                        ref.text("path").also { path ->
+                            require(Regex("attachment-[a-f0-9]{64}[.][a-zA-Z0-9_.-]{1,179}").matches(path) &&
+                                ".." !in path && !path.endsWith("."))
+                        }
+                    }
+                    require(total <= TOTAL_LIMIT && segment.matches(scope.owner))
+                    if (name == "stageSessionAttachments") {
+                        require(scope.kind == "chat" && body.isEmpty() && selected.isNotEmpty())
+                        return Operation(route("sessions/${scope.owner}/attachments"),
+                            upload = Upload(body, selected, retained, false))
+                    }
+                    require(segment.matches(scope.project))
+                    require(body.text("prompt").toByteArray().size in 1..102400)
+                    if (name != "editFileDraft") require(creationId.matches(body.text("clientRequestId")))
+                    if (name == "spawnSession") {
+                        require(scope.kind == "launch" && scope.owner == scope.project)
+                        require(body.keys == setOf("prompt", "taskType", "clientRequestId"))
+                        require(body.text("taskType") in setOf("planning", "implementation"))
+                        return Operation(route("sessions"), upload = Upload(body + mapOf("projectId" to scope.project,
+                            "mode" to "chat", "kind" to "worker", "async" to true), selected, retained, false))
+                    }
+                    val edit = name == "editFileDraft"
+                    require(scope.kind == "queue" && (edit || scope.owner == scope.project))
+                    require(body.keys == setOf("title", "laneId", "prompt", if (edit) "revision" else "clientRequestId"))
+                    body.identifier("laneId")
+                    require(body.text("title").length <= 120)
+                    val payload = if (edit) {
+                        val revision = body.positive("revision")
+                        require(revision.toString() == scope.version)
+                        body + ("revision" to revision)
+                    } else body + ("draft" to true)
+                    val suffix = if (edit) "/${scope.owner}" else ""
+                    Operation(route("projects/${scope.project}/work-queue/items$suffix"),
+                        upload = Upload(payload, selected, retained, true), edit = edit)
+                }
+                "sendSessionConversationMessage" -> {
+                    fields("sessionId", "text", "clientMessageId")
+                    require(args.text("text").toByteArray().size in 1..102400 && creationId.matches(args.text("clientMessageId")))
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/messages"),
+                        json.toJson(args.filterKeys { it != "sessionId" }))
+                }
+                "listSessionArtifactVersions", "previewVersion" -> {
+                    val path = args.text("path")
+                    require(path.length in 1..1024 && path.split('/').all {
+                        it.isNotBlank() && it != "." && it != ".." && it.none { c -> c.isISOControl() || c == '\\' }
+                    })
+                    val session = "sessions/${args.identifier("sessionId")}"
+                    if (name == "listSessionArtifactVersions") {
+                        fields("sessionId", "path")
+                        return Operation(route("$session/artifact-versions").newBuilder().addQueryParameter("path", path).build())
+                    }
+                    fields("sessionId", "path", "version", "page", "size", "fingerprint")
+                    val size = args["size"] as Double
+                    if (size !in 0.0..PREVIEW_LIMIT.toDouble() || size % 1 != 0.0) fail(Status.LIMIT)
+                    val hash = args.text("fingerprint")
+                    require(Regex("[0-9a-f]{64}").matches(hash))
+                    val page = args.positive("page")
+                    require(page <= 2000)
+                    val url = route("$session/preview/files").newBuilder()
+                    path.split('/').forEach { url.addPathSegment(it) }
+                    url.addQueryParameter("source", "artifact").addQueryParameter("raw", "true")
+                        .addQueryParameter("artifactVersion", args.positive("version").toString())
+                    Operation(url.build(), preview = Preview(path, page.toInt() - 1, hash, size.toInt()))
                 }
                 "getSessionArtifactVersion" -> {
                     fields("sessionId", "version", "path")

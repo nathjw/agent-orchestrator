@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit
 internal class DataChannel(
     private val enqueue: (() -> Unit) -> Unit,
     private val revoke: (Host) -> Unit,
+    private val files: Documents? = null,
+    private val previews: Previews? = null,
 ) : AutoCloseable {
     private val workers = ThreadPoolExecutor(5, 5, 30, TimeUnit.SECONDS, ArrayBlockingQueue(5))
     private val jobs = mutableMapOf<String, Work>()
@@ -23,6 +25,7 @@ internal class DataChannel(
     fun bind(host: Host?) {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
+        previews?.clear()
         stream = null
         bound = host?.takeIf { it.status == Status.ONLINE && it.token.isNotEmpty() }
         generation = if (bound == null) "" else UUID.randomUUID().toString()
@@ -72,9 +75,23 @@ internal class DataChannel(
                 try {
                     work.check()
                     val url = destination(host.address, true)
-                    val operation = try { Operation.from(url, name, args) } catch (_: Exception) { fail(Status.CANCELLED) }
+                    if (name == "previewLocal") {
+                        val (doc, page) = try {
+                            require(args.keys == setOf("scope", "file", "page"))
+                            val scope = FileScope.parse(host.handle, args["scope"])
+                            val page = args["page"] as Double
+                            require(page in 1.0..2000.0 && page % 1 == 0.0)
+                            requireNotNull(files).get(scope, args["file"] as String) to page.toInt()
+                        } catch (_: Exception) { fail(Status.STALE) }
+                        val body = try { requireNotNull(previews).render(doc.file, doc.name, page - 1, work) }
+                            catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.STALE) }
+                        deliver(mapOf("status" to 200, "body" to body), true)
+                        return@execute
+                    }
+                    val operation = try { Operation.from(url, name, args, host.handle, files) }
+                        catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.CANCELLED) }
                     val response = Daemon(url, work).use { daemon ->
-                        daemon.execute(host, operation) { frame ->
+                        daemon.execute(host, operation, previews) { frame ->
                             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) fail(Status.OFFLINE)
                             work.check()
                             deliver(mapOf("event" to frame), false)

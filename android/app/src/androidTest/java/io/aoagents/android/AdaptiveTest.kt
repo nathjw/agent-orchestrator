@@ -1,6 +1,13 @@
 package io.aoagents.android
 
+import android.content.ContentValues
 import android.content.Intent
+import android.provider.MediaStore
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfDocument
+import java.io.ByteArrayOutputStream
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -35,6 +42,75 @@ class AdaptiveTest {
     private fun resize(size: String) {
         device.executeShellCommand("wm size $size")
         device.waitForIdle()
+    }
+
+    @Test fun isolatedFilePreviews() {
+        val context = test.targetContext
+        val files = Documents(context.cacheDir)
+        val picker = DocumentPicker(context, Documents(context.cacheDir), { "fixture" }) { intent ->
+            check(intent.action == Intent.ACTION_OPEN_DOCUMENT && intent.hasCategory(Intent.CATEGORY_OPENABLE))
+            check(intent.flags == Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            check(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        }
+        val request = """{"v":1,"id":"1","op":"pick","handle":"fixture","scope":{"project":"test","owner":"owner","instance":"instance","draft":"draft","version":"1","kind":"chat"}}"""
+        var reply = ""
+        picker.receive(request) { reply = it }
+        check(reply.isEmpty())
+        picker.result(false, null)
+        check(reply.contains("CANCELLED"))
+        // A single synthetic, app-owned content URI on the disposable API 35 AVD.
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val resolver = context.contentResolver
+            val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "fixture.txt")
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }))
+            try {
+                requireNotNull(resolver.openOutputStream(uri)).use { it.write("survey".toByteArray()) }
+                val replies = LinkedBlockingQueue<String>()
+                test.runOnMainSync {
+                    picker.receive(request) { replies.add(it) }
+                    picker.result(true, Intent().setData(uri))
+                }
+                val result = json.fromJson(requireNotNull(replies.poll(5, TimeUnit.SECONDS))) as Map<*, *>
+                val doc = (result["result"] as List<*>).single() as Map<*, *>
+                check(doc.keys == setOf("name", "mimeType", "id", "bytes") && doc["bytes"] == 6.0)
+            } finally { resolver.delete(uri, null, null) }
+        }
+        picker.close()
+        val previews = Previews(files, IsolatedRenderer(context)::raster)
+        val scope = FileScope("fixture", "test", "owner", "instance", "draft", "1", "chat")
+        fun render(name: String, bytes: ByteArray): Map<String, Any> {
+            val doc = files.import(scope, name, null, bytes.inputStream(), Work())
+            return previews.render(doc.file, name, 0, Work())
+        }
+        val pdf = ByteArrayOutputStream()
+        val writer = PdfDocument()
+        try {
+            val page = writer.startPage(PdfDocument.PageInfo.Builder(200, 300, 1).create())
+            writer.finishPage(page)
+            writer.writeTo(pdf)
+        } finally { writer.close() }
+        val png = ByteArrayOutputStream()
+        Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply {
+            compress(Bitmap.CompressFormat.PNG, 100, png)
+            recycle()
+        }
+        try {
+            for ((name, bytes) in listOf("page.pdf" to pdf.toByteArray(), "image.png" to png.toByteArray())) {
+                val result = render(name, bytes)
+                check(result["pages"] == 1)
+                val src = result["src"] as String
+                check(previews.take(src + "?wrong") == null)
+                requireNotNull(previews.take(src)).data.use { check(it.read() == 137) }
+                check(previews.take(src) == null)
+            }
+            check(runCatching { render("bad.pdf", "%PDF-invalid".toByteArray()) }.exceptionOrNull() is Failure)
+        } finally {
+            previews.clear()
+            files.close()
+        }
     }
 
     @Test fun editAcrossFolds() {

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.ConnectivityManager
@@ -42,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var geometry: WindowGeometry
     private var browser: WebView? = null
     private var bridge: Bootstrap? = null
+    private var picker: DocumentPicker? = null
+    private var files: Documents? = null
     private var data: DataChannel? = null
     private val timeout = Runnable { showError() }
     private var foreground = false
@@ -92,6 +95,12 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Activity result callback for the system document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_DOCUMENTS) picker?.result(resultCode == RESULT_OK, data)
+    }
+
     override fun onStart() {
         super.onStart()
         foreground = true
@@ -121,6 +130,10 @@ class MainActivity : Activity() {
         val channel = data
         val local = command.local
         if (!local) channel?.bind(null)
+        if (command.op in setOf("select", "forget", "save", "pair")) {
+            picker?.cancel()
+            files?.retain(null)
+        }
         if (local) {
             if (command.op == lastLocalOp) lastCheckpoint?.cancel()
             lastLocalOp = command.op
@@ -144,6 +157,7 @@ class MainActivity : Activity() {
                             browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
                         }
                     } else if (!work.cancelled && channel === data) {
+                        if (registry(context).selected()?.status == Status.REVOKED) files?.retain(null)
                         if (foreground && result != STORAGE_ERROR) channel?.bind(registry(context).selected())
                         reply(result)
                     }
@@ -198,8 +212,24 @@ class MainActivity : Activity() {
                 setSupportMultipleWindows(true)
                 javaScriptEnabled = true
             }
-            view.webViewClient = LocalClient()
-            val operations = DataChannel({ root.post(it) }) { registry(applicationContext).revoke(it) }
+            val docs = Documents(cacheDir)
+            files = docs
+            val previews = Previews(docs, IsolatedRenderer(applicationContext)::raster)
+            val documents = DocumentPicker(applicationContext, docs, current = {
+                registry(applicationContext).selected()?.takeUnless { it.status == Status.REVOKED }?.handle
+            }) { intent -> startActivityForResult(intent, PICK_DOCUMENTS) }
+            picker = documents
+            view.webViewClient = LocalClient(previews)
+            WebViewCompat.addWebMessageListener(view, "aoDocuments", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
+                if (sender === browser && foreground && main && origin.toString() == ORIGIN &&
+                    message.type == WebMessageCompat.TYPE_STRING) {
+                    documents.receive(message.data.orEmpty()) { proxy.postMessage(it) }
+                }
+            }
+            val operations = DataChannel({ root.post(it) }, {
+                docs.retain(null)
+                registry(applicationContext).revoke(it)
+            }, docs, previews)
             data = operations
             WebViewCompat.addWebMessageListener(view, "aoData", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && foreground && message.type == WebMessageCompat.TYPE_STRING) {
@@ -224,13 +254,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private inner class LocalClient : WebViewClient() {
+    private inner class LocalClient(private val previews: Previews) : WebViewClient() {
         override fun onPageFinished(view: WebView, url: String) = geometry.publish()
 
         // Only launch() initiates navigation. Reject even same-origin links and redirects.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+            if (!request.isForMainFrame && request.method == "GET") {
+                previews.take(request.url.toString())?.let { return it }
+            }
             val path = assetPath(request.url.toString(), request.isForMainFrame, request.method)
             val mime = when (path?.substringAfterLast('.')) {
                 "html" -> "text/html"
@@ -260,6 +293,9 @@ class MainActivity : Activity() {
         dialog = null
         data?.close()
         data = null
+        picker?.close()
+        picker = null
+        files = null
         bridge?.close()
         bridge = null
         val view = browser ?: return

@@ -1,0 +1,170 @@
+package io.aoagents.android
+
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.InputStream
+import java.util.Base64
+
+class DocumentsTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val scope = FileScope("a", "lab", "task", "task/1", "reply", "1", "chat")
+    private val url = destination("https://example.invalid", false)
+    private fun stream(length: Int) = object : InputStream() {
+        var remaining = length
+        override fun read(): Int = error("expected bounded chunks")
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            assertTrue(len in 1..32768)
+            if (remaining == 0) return -1
+            val n = minOf(len, remaining)
+            remaining -= n
+            return n
+        }
+    }
+
+    @Test fun exactLimitsAndCancellationReleaseUnnamedFiles() {
+        val files = Documents(temp.root)
+        val cancelled = Work().also { it.cancel() }
+        assertThrows(Failure::class.java) { files.import(scope, "empty", null, stream(0), Work()) }
+        assertThrows(Failure::class.java) { files.import(scope, "cancel", null, stream(50), cancelled) }
+        assertThrows(Failure::class.java) { files.import(scope, "large", null, stream(FILE_LIMIT + 1), Work()) }
+        val first = files.import(scope, "large", null, stream(FILE_LIMIT), Work())
+        val second = files.import(scope, "large", null, stream(FILE_LIMIT), Work())
+        assertNotEquals(first.id, second.id)
+        assertThrows(Failure::class.java) { files.import(scope, "extra", null, stream(1), Work()) }
+        assertEquals(0, temp.root.list()!!.size)
+        files.close()
+        assertFalse(first.file.channel.isOpen || second.file.channel.isOpen)
+    }
+
+    @Test fun repeatedNamesAreNotHandlesAndCannotSurviveRecreationOrRebinding() {
+        val files = Documents(temp.root)
+        val first = files.import(scope, "../folder/a.txt", "text/plain", "first".byteInputStream(), Work())
+        val next = files.import(scope, "a.txt", "text/plain", "next".byteInputStream(), Work())
+        assertEquals(first.name, next.name)
+        for (other in listOf(scope.copy(host = "b"), scope.copy(project = "x"), scope.copy(instance = "new"),
+            scope.copy(version = "2"), scope.copy(owner = "other"), scope.copy(draft = "new"))) {
+            assertThrows(Failure::class.java) { files.get(other, first.id) }
+        }
+        files.remove(scope, first.id)
+        assertThrows(Failure::class.java) { files.get(scope, first.id) }
+        assertEquals(next, files.get(scope, next.id))
+        files.retain("b")
+        assertFalse(next.file.channel.isOpen)
+        assertThrows(Failure::class.java) { Documents(temp.root).get(scope, next.id) }
+        assertEquals("safe_.md", safeName("C:\\private\\safe\u202e.md"))
+    }
+
+    @Test fun boundedTextAndContentDetectionRejectSpoofedTypesAndHugeImages() {
+        for ((name, type, body) in listOf(Triple("note.txt", "image/jpeg", "not JPEG"),
+            Triple("x.png", "text/plain", "not PNG"), Triple("renamed.txt", "text/plain", "<SVG onload='x'>"),
+            Triple("invoice.pdf", "application/pdf", "<html>"), Triple("x.svg", "", "xml"))) {
+            assertThrows(Failure::class.java) { checkedMime(name, type, body.toByteArray()) }
+        }
+        assertEquals("application/pdf", checkedMime("file.pdf", null, "%PDF-1.4".toByteArray()))
+        assertThrows(IllegalArgumentException::class.java) { dimensions(10000, 10000) }
+        assertThrows(IllegalArgumentException::class.java) { dimensions(Int.MAX_VALUE, Int.MAX_VALUE) }
+        assertEquals(800 to 1600, dimensions(2000, 4000))
+        assertThrows(Failure::class.java) { textPreview(byteArrayOf(0), false) }
+        assertThrows(Failure::class.java) { textPreview(byteArrayOf(-1), false) }
+        val prefix = textPreview(byteArrayOf(65, -30), true)
+        assertEquals(true, prefix["truncated"])
+        assertEquals("A", prefix["text"])
+    }
+
+    @Test fun streamedBodiesHaveEndpointSpecificFieldsAndExactBytes() {
+        Documents(temp.root).use { files ->
+            val bytes = "a".repeat(65537).toByteArray()
+            val note = files.import(scope, "a.txt", "text/plain", bytes.inputStream(), Work())
+            fun body(queue: Boolean): Map<*, *> {
+                val sink = Buffer()
+                Upload(mapOf("prompt" to "Brief"), listOf(note), if (queue) listOf("old") else emptyList(), queue).writeTo(sink)
+                return json.fromJson(sink.readUtf8()) as Map<*, *>
+            }
+            for (queue in listOf(false, true)) {
+                val list = body(queue)["attachments"] as List<*>
+                val file = list.last() as Map<*, *>
+                assertArrayEquals(bytes, Base64.getDecoder().decode(file["data"] as String))
+                if (queue) {
+                    assertEquals(mapOf("path" to "old"), list.first())
+                    assertEquals("a.txt", file["name"])
+                } else assertEquals(setOf("mimeType", "data"), file.keys)
+            }
+        }
+    }
+
+    @Test fun rendererCannotChangeSelectedUpload() {
+        Documents(temp.root).use { files ->
+            val bytes = "%PDF-1.4 original".toByteArray()
+            val doc = files.import(scope, "a.pdf", "application/pdf", bytes.inputStream(), Work())
+            lateinit var descriptor: java.io.RandomAccessFile
+            val previews = Previews(files) { input, output, _, _ ->
+                descriptor = input
+                input.seek(0)
+                input.write("%PDF-1.4 modified".toByteArray())
+                output.write(1)
+                1
+            }
+            previews.render(doc.file, doc.name, 0, Work())
+            previews.clear()
+            val sink = Buffer()
+            Upload(emptyMap<String, String>(), listOf(doc), emptyList(), false).writeTo(sink)
+            val body = json.fromJson(sink.readUtf8()) as Map<*, *>
+            val upload = (body["attachments"] as List<*>).single() as Map<*, *>
+            assertArrayEquals(bytes, Base64.getDecoder().decode(upload["data"] as String))
+            assertFalse(descriptor.channel.isOpen)
+            assertEquals(0, temp.root.list()!!.size)
+        }
+    }
+
+    @Test fun previewEncodesOnceAndAlwaysPinsVersion() {
+        val args = mapOf("sessionId" to "archived", "path" to "maps/a #100%.png", "version" to 3.0,
+            "fingerprint" to "a".repeat(64), "size" to 11.0, "page" to 1.0)
+        val op = Operation.from(url, "previewVersion", args)
+        assertEquals("/api/v1/sessions/archived/preview/files/maps/a%20%23100%25.png", op.url.encodedPath)
+        assertEquals("3", op.url.queryParameter("artifactVersion"))
+        assertEquals("artifact", op.url.queryParameter("source"))
+        for (bad in listOf(args - "version", args + ("path" to "a/../b"), args + ("size" to 1e9),
+            args + ("url" to "file:///x"), args + ("fingerprint" to ""))) {
+            assertThrows(Exception::class.java) { Operation.from(url, "previewVersion", bad) }
+        }
+        assertEquals("maps/a #100%.png", Operation.from(url, "listSessionArtifactVersions",
+            args.filterKeys { it in setOf("path", "sessionId") }).url.queryParameter("path"))
+    }
+
+    @Test fun restrictedRoutesSendNoPolicyOrRawPaths() {
+        fun read(name: String, suffix: String) {
+            val fields = mapOf("sessionId" to "task")
+            assertEquals("/api/v1/sessions/task/$suffix", Operation.from(url, name, fields).url.encodedPath)
+            assertThrows(Exception::class.java) { Operation.from(url, name, fields + ("path" to "x")) }
+        }
+        read("getWorkflowRun", "workflow/run")
+        read("getTaskWorkflow", "workflow")
+        read("getSessionConversation", "conversation")
+        val send = mapOf("sessionId" to "task", "text" to "sample", "clientMessageId" to "request")
+        assertEquals("/api/v1/sessions/task/conversation/messages", Operation.from(url, "sendSessionConversationMessage", send).url.encodedPath)
+        assertThrows(Exception::class.java) { Operation.from(url, "sendSessionConversationMessage", send + ("url" to "x")) }
+        val boundary = "é".repeat(51200)
+        Operation.from(url, "sendSessionConversationMessage", send + ("text" to boundary))
+        assertThrows(Exception::class.java) {
+            Operation.from(url, "sendSessionConversationMessage", send + ("text" to boundary + "a"))
+        }
+        val scope = mapOf("kind" to "queue", "project" to "lab", "owner" to "lab",
+            "instance" to "lab", "draft" to "brief", "version" to "1")
+        val brief = mapOf("prompt" to "Check", "laneId" to "one", "title" to "Files")
+        val create = mapOf("scope" to scope, "ids" to emptyList<String>(), "retained" to emptyList<String>(),
+            "body" to brief + ("clientRequestId" to "abc"))
+        val edit = create + ("scope" to scope + ("owner" to "item")) + ("body" to brief + ("revision" to 1.0))
+        val launch = create + ("scope" to scope + ("kind" to "launch")) +
+            ("body" to mapOf("prompt" to "Check", "taskType" to "planning", "clientRequestId" to "abc"))
+        for ((name, input) in listOf("createFileDraft" to create, "editFileDraft" to edit, "spawnSession" to launch)) {
+            val op = Operation.from(url, name, input)
+            assertNotNull(op.upload)
+            assertEquals(name == "editFileDraft", op.edit)
+            assertThrows(Exception::class.java) { Operation.from(url, name, input + ("autoMerge" to true)) }
+            assertThrows(Exception::class.java) { Operation.from(url, name, input + ("retained" to listOf("/file"))) }
+        }
+    }
+}

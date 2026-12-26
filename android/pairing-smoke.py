@@ -146,7 +146,7 @@ if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("sh
 def check_adaptive():
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
-    for phase in ("editAcrossFolds", "restoreAndNavigate"):
+    for phase in ("editAcrossFolds", "restoreAndNavigate", "isolatedFilePreviews"):
         adb("shell", "am", "force-stop", package)
         result = subprocess.check_output([
             "adb", "shell", "am", "instrument", "-w", "-e", "class",

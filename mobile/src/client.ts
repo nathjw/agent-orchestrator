@@ -22,7 +22,32 @@ type Attachment = Required<Pick<Schema["WorkQueueAttachmentInput"], "name" | "mi
 type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "prompt" | "clientRequestId">> &
 	{ draft: true; attachments?: [Attachment] };
 type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"]>;
+export interface FileScope {
+	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "launch" | "queue";
+}
+export type Preview = { kind: "text"; text: string; truncated: boolean } |
+	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean };
+interface Upload {
+	scope: FileScope;
+	ids: string[];
+	retained: Pick<Schema["WorkQueueAttachment"], "bytes" | "path">[];
+}
+type Brief = Required<Pick<Schema["WorkQueueItemRequest"], "laneId" | "title" | "prompt">>;
+interface FileWrites {
+	stageSessionAttachments: Upload & { body: Record<string, never> };
+	spawnSession: Upload & { body: Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "taskType">> };
+	sendSessionConversationMessage: Path<"sendSessionConversationMessage"> &
+		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">>;
+	createFileDraft: Upload & { body: Brief & { clientRequestId: string } };
+	editFileDraft: Upload & { body: Brief & { revision: number } };
+}
 interface Reads {
+	getTaskWorkflow: Path<"getTaskWorkflow">;
+	getWorkflowRun: Path<"getWorkflowRun">;
+	getSessionConversation: Path<"getSessionConversation">;
+	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
+	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
+	previewLocal: { scope: FileScope; file: string; page: number };
 	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & { active: boolean };
 	getSession: Path<"getSession">;
 	listTaskAgents: Path<"listTaskAgents">;
@@ -37,9 +62,12 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Args = Reads & Writes & { events: Record<string, never> };
+type Args = Reads & Writes & FileWrites & { events: Record<string, never> };
 type Reply<K extends keyof Args> = K extends "events" ? never :
-	Output<K extends "createDraft" ? "createWorkQueueItem" : K & keyof operations>;
+	K extends "previewVersion" | "previewLocal" ? Preview :
+	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
+	Output<K extends "createDraft" | "createFileDraft" ? "createWorkQueueItem" :
+		K extends "editFileDraft" ? "editWorkQueueItem" : K & keyof operations>;
 type Frame = Change | { type: "cursor"; seq: string } | { type: "heartbeat" };
 interface Response<T> { status: number; requestId: string; body: T }
 
@@ -60,6 +88,15 @@ export class HostError extends Error {
 let sequence = 0;
 export class PairedClient {
 	private readonly pending = new Map<string, (message: Record<string, unknown>) => void>();
+	// DataChannel accepts one event stream plus four concurrent operations.
+	private active = 0;
+	private readonly waiting = new Set<() => void>();
+	private drain = () => {
+		for (const start of this.waiting) {
+			if (this.active >= 4 || this.signal.aborted) break;
+			start();
+		}
+	};
 	private readonly controller = new AbortController();
 	readonly signal = this.controller.signal;
 	private readonly listeners = new Set<(change?: Change) => void>();
@@ -117,12 +154,13 @@ export class PairedClient {
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, consume);
 	}
-	write<K extends keyof Writes>(op: K, args: Args[K], checked: number) {
+	write<K extends keyof (Writes & FileWrites)>(op: K, args: Args[K], checked: number, signal?: AbortSignal) {
 		if (!this.writable || checked !== this.version) throw new HostError(op, 0, undefined, undefined, "STALE");
-		return this.call(op, args);
+		return this.call(op, args, signal, undefined, checked);
 	}
 
-	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal, consume?: (frame: Frame) => void) {
+	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal, consume?: (frame: Frame) => void,
+		checked?: number) {
 		return new Promise<Response<Reply<K>>>((resolve, reject) => {
 			if (this.signal.aborted || signal?.aborted) return reject(new DOMException("Cancelled", "AbortError"));
 			if (this.missing.has(op)) return reject(new HostError(op, 501));
@@ -133,13 +171,21 @@ export class PairedClient {
 			let timer: ReturnType<typeof setTimeout>;
 			const finish = () => {
 				clearTimeout(timer);
-				this.pending.delete(id);
+				this.waiting.delete(start);
+				if (this.pending.delete(id) && !consume) {
+					this.active--;
+					// Finish cancellation or connection loss before filling the slot.
+					queueMicrotask(this.drain);
+				}
 				this.signal.removeEventListener("abort", cancel);
 				signal?.removeEventListener("abort", cancel);
 			};
 			const cancel = () => {
+				const sent = this.pending.has(id);
 				finish();
-				try { this.port.postMessage(JSON.stringify({ ...envelope, op: "cancel", args: {} })); } catch { /* detached */ }
+				if (sent) {
+					try { this.port.postMessage(JSON.stringify({ ...envelope, op: "cancel", args: {} })); } catch { /* detached */ }
+				}
 				reject(new DOMException("Cancelled", "AbortError"));
 			};
 			const arm = () => {
@@ -147,9 +193,9 @@ export class PairedClient {
 				timer = setTimeout(() => {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
-				}, consume ? 40000 : 30000);
+				}, consume ? 40000 : ["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "editFileDraft"].includes(op) ? 140000 : 30000);
 			};
-			this.pending.set(id, reply => {
+			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {
 					arm();
 					try { consume(reply.event as Frame); } catch { cancel(); }
@@ -167,11 +213,29 @@ export class PairedClient {
 				if (error.unsupported) this.missing.add(op);
 				reject(error);
 				if (status === 401 || status === 421 || ["IDENTITY", "STORAGE", "OFFLINE"].includes(error.failure ?? "")) this.lost(error);
-			});
+			};
+			const start = () => {
+				this.waiting.delete(start);
+				if (this.missing.has(op)) {
+					finish();
+					return reject(new HostError(op, 501));
+				}
+				if (checked !== undefined && (!this.writable || checked !== this.version)) {
+					finish();
+					return reject(new HostError(op, 0, undefined, undefined, "STALE"));
+				}
+				if (!consume) this.active++;
+				this.pending.set(id, receive);
+				arm();
+				try { this.port.postMessage(payload); } catch { cancel(); }
+			};
 			this.signal.addEventListener("abort", cancel);
 			signal?.addEventListener("abort", cancel);
-			arm();
-			try { this.port.postMessage(payload); } catch { cancel(); }
+			if (consume) start();
+			else {
+				this.waiting.add(start);
+				this.drain();
+			}
 		});
 	}
 }

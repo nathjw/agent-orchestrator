@@ -232,3 +232,28 @@ it("rejects an oversized upload locally and a missing stream capability without 
 	expect(f.ops()).toEqual(["events"]);
 	next.close();
 });
+
+it("drops cancelled and stale queued operations without posting them or using the stream slot", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const reads = Array.from({ length: 4 }, () => client.read("listProjects", {}));
+	const stream = client.stream(vi.fn()).catch(e => e);
+	const controller = new AbortController();
+	const cancelled = client.read("getSession", { sessionId: "task" }, controller.signal);
+	const write = client.write("createDraft", draft(), 0);
+	const next = client.read("getSession", { sessionId: "next" });
+	controller.abort();
+	await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+	expect(f.ops()).toEqual([...Array(4).fill("listProjects"), "events"]);
+	client.invalidate();
+	f.deliver({ body: projects("lab"), status: 200 }, f.sent[0]);
+	await expect(write).rejects.toMatchObject({ failure: "STALE" });
+	expect(f.ops().slice(5)).toEqual(["getSession"]);
+	expect(f.sent.at(-1)?.args).toEqual({ sessionId: "next" });
+	const waiting = client.read("listProjects", {});
+	client.close();
+	await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+	await Promise.allSettled([...reads, next, stream]);
+	expect(f.ops().filter(op => op === "cancel")).toHaveLength(5);
+});

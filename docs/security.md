@@ -136,7 +136,22 @@ network transitions retire the binding. ACCESS_NETWORK_STATE observes
 default network changes. The WebView still cannot open connections.
 
 Messages are limited to 262144 UTF-16 units, decompressed JSON responses
-to 512 KiB and change frames to 64 KiB. The file operations support a
-versioned text artifact and one inline draft attachment up to 96 KiB.
+to 512 KiB and change frames to 64 KiB. The document picker is a separate trusted-frame listener so a system selection
+can complete across foreground recovery. It accepts the selected pairing
+and a project, owner, instance, draft and revision scope. Only explicit
+OPEN_DOCUMENT content URIs are read. No persistable grant or storage permission
+is used. Kotlin snapshots up to eight files (50 MiB each, 100 MiB total) in
+private descriptors unlinked before writing. At most 32 files and 200 MiB
+can be held across drafts. Removal, successful submission, pairing changes
+and activity destruction release those descriptors. After recreation, saved
+metadata requires a fresh selection. Only handles cross into upload requests.
+Kotlin streams the endpoint-specific JSON body to the verified connection.
+
+Saved previews verify the exact version, size and SHA-256. Downloads stop at
+16 MiB. UTF-8 text is limited to 96 KiB with explicit truncation. React renders
+a text-only Markdown subset. HTML stays source. Raster and PDF decoders run
+in an isolated service with no app permissions. Only a bounded rasterized PNG
+is served once to an image element from a random same-origin path. No document
+can supply a WebView URL or run script. No external open or export is enabled.
 No filesystem path on the device, arbitrary host path, token or request
 header is accepted. The daemon enforces queue policy and revision checks.
