@@ -34,7 +34,7 @@ function useGroupCosts(projectId: string, client?: PairedClient) {
 	});
 }
 
-export function Usage({ project, client, nav }: { project: string; client?: PairedClient; nav: Navigation }) {
+export function Usage({ project, client, nav, group }: { group?: string; project: string; client?: PairedClient; nav: Navigation }) {
 	const groups = useGroupCosts(project, client);
 	const usage = useLive(client, project, project, async (api, signal) =>
 		(await api.read("getTaskUsage", { projectId: project }, signal)).body.tasks);
@@ -56,7 +56,8 @@ export function Usage({ project, client, nav }: { project: string; client?: Pair
 		<h2>Usage &amp; limits</h2>
 		<p>Reported USD. Running calls can exceed a limit. Manage shared limits on Desktop.</p>
 		<QueryState query={groups} name="group costs" />
-		{groups.value?.map(g => <Spend key={g.value.groupId} {...g} />)}
+		{group && groups.value && !groups.value.some(g => g.value.groupId === group) && <p>Group {group} is no longer available.</p>}
+		{groups.value?.filter(g => !group || g.value.groupId === group).map(g => <Spend key={g.value.groupId} {...g} />)}
 		{groups.value?.length === 0 && <p>No groups.</p>}
 		<h3>Task estimates</h3>
 		<p>Includes archived agents and reviewers. + marks a partial total. Open a task for its budget.</p>

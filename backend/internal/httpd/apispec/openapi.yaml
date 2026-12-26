@@ -3527,6 +3527,57 @@ paths:
       summary: Validate a selected folder for project import onboarding
       tags:
       - import
+  /api/v1/inbox:
+    get:
+      operationId: getInbox
+      parameters:
+      - in: query
+        name: view
+        schema:
+          enum:
+          - attention
+          - activity
+          type: string
+      - description: Activity project ID. Empty selects General Chat.
+        in: query
+        name: project
+        schema:
+          description: Activity project ID. Empty selects General Chat.
+          type: string
+      - in: query
+        name: page
+        schema:
+          maximum: 1000
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboxResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List current human requirements or recent project activity
+      tags:
+      - sessions
   /api/v1/link-preview:
     get:
       operationId: getLinkPreview
@@ -24759,6 +24810,104 @@ components:
       - blockingErrors
       - root
       - nextStep
+      type: object
+    InboxEntry:
+      properties:
+        agent:
+          type: string
+        agentCreated:
+          format: date-time
+          type:
+          - "null"
+          - string
+        chat:
+          type: boolean
+        created:
+          format: date-time
+          type:
+          - "null"
+          - string
+        evidence:
+          type: string
+        group:
+          type: string
+        item:
+          type: string
+        kind:
+          enum:
+          - gate
+          - inspection
+          - planning
+          - approval
+          - user_input
+          - waiting_input
+          - blocked
+          - setup
+          - recovery
+          - item
+          - queue
+          - cost
+          - group_cost
+          - merge
+          - review
+          - ci_pending
+          - ci_failing
+          - ci_passing
+          - automation
+          - active
+          - idle
+          - exited
+          - needs_input
+          - review_completed
+          - review_changes_requested
+          - pr_closed_unmerged
+          - pr_merged
+          - ready_to_merge
+          - work_queue_start_failed
+          - work_queue_failed
+          type: string
+        number:
+          format: int64
+          type: integer
+        prUrl:
+          type: string
+        project:
+          type: string
+        ref:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        run:
+          type: string
+        status:
+          type: string
+        task:
+          type: string
+        title:
+          type: string
+        updated:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - project
+      - kind
+      - ref
+      - title
+      type: object
+    InboxResponse:
+      properties:
+        entries:
+          items:
+            $ref: '#/components/schemas/InboxEntry'
+          type: array
+        hasMore:
+          type: boolean
+      required:
+      - entries
+      - hasMore
       type: object
     InitializeRepositoryInput:
       properties:

@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessioninsights"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 
@@ -4967,4 +4968,16 @@ type ResumeGroupRequest struct {
 }
 type TaskGroupActionResponse struct {
 	OK bool `json:"ok"`
+}
+
+// InboxQuery selects host-wide requirements or one project's recent activity.
+type InboxQuery struct {
+	View    string `query:"view" enum:"attention,activity"`
+	Project string `query:"project,omitempty" description:"Activity project ID. Empty selects General Chat."`
+	Page    int    `query:"page" minimum:"1" maximum:"1000"`
+}
+
+type InboxResponse struct {
+	Entries []workflowsvc.InboxEntry `json:"entries"`
+	HasMore bool                     `json:"hasMore"`
 }

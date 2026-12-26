@@ -33,6 +33,12 @@ function paired(label = "Home", editor = false, saved = "") {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { saved = request.workspace; return; }
 		if (request.op === "cancel") return;
+		if (request.op === "getInbox") {
+			queueMicrotask(() => clientPort.onmessage?.(new MessageEvent("message", { data: JSON.stringify({
+				...request, status: 200, body: { entries: [], hasMore: false },
+			}) })));
+			return;
+		}
 		const receiver = clientPort.onmessage!;
 		if (editor) {
 			const options: Record<string, object> = {

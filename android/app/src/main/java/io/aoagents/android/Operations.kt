@@ -226,6 +226,16 @@ internal class Operation private constructor(
                         "review" to review, "launch" to launch)
                     Operation(route("projects/${args.identifier("projectId")}/workflows"), json.toJson(body))
                 }
+                "getInbox" -> {
+                    fields("view", "project", "page")
+                    val view = args.text("view")
+                    val project = args.text("project")
+                    val page = args.positive("page")
+                    require(page <= 1000 && (view == "activity" || view == "attention" && project.isEmpty()))
+                    require(project.isEmpty() || segment.matches(project))
+                    Operation(route("inbox").newBuilder().addQueryParameter("view", view)
+                        .addQueryParameter("project", project).addQueryParameter("page", page.toString()).build())
+                }
                 "listProjects" -> {
                     fields()
                     Operation(route("projects"))

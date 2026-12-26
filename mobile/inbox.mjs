@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+
+// Compose the real inspection fixtures with the existing Chat and Team ports.
+// Suspended changes deliberately never enter the event stream.
+export function inboxHost() {
+	const updated = new Date(Date.now() + 10000).toISOString();
+	const state = window.inbox = { calls: [], failed: false, accepted: false };
+	window.inboxReply = (op, args, tasks, reply) => {
+		state.calls.push(op);
+		window.grow = () => {
+			while (tasks.length < 10000) tasks.push({ ...tasks[0], id: "extra-" + tasks.length });
+			return tasks.length;
+		};
+		const lead = tasks.find(t => t.id === "river-200");
+		const question = tasks.find(t => t.id === "river-199");
+		const project = lead.projectId;
+		const task = (row, kind, ref, title) => ({ task: row.id, created: row.createdAt, agent: row.id, agentCreated: row.createdAt,
+			chat: true, title, project, kind, ref });
+		const gate = window.runLab.run.steps.find(s => s.control);
+		const input = task(question, "user_input", "input", "Choose a creek crossing");
+		const item = { id: "maps", title: "Retry interrupted downloads", projectId: project, laneId: "survey", state: "pending",
+			phase: "pending", revision: 3, createdAt: lead.createdAt, error: "Launch failed", prompt: "Check downloads.", settings: {} };
+		if (op === "getInbox") {
+			if (state.failed && args.view === "attention") return reply({ status: 503, body: {} }), true;
+			const activity = [
+				{ ...task(question, "ci_passing", "checks", "Add elevation profiles"), prUrl: "https://github.com/example/river/pull/34", number: 34 },
+				{ ...task(lead, "review_completed", "review", "Automatic review complete"), status: "unread" },
+				{ ...task(question, "active", "fix", "Fix route export on older phones") },
+				{ ...input, kind: "needs_input", ref: "resolved-notice", status: "unread" },
+			].map(e => ({ ...e, updated }));
+			const entries = [
+				gate && { ...task(lead, "gate", gate.key, "Review offline storage limits"), evidence: gate.evidence,
+					run: window.runLab.run.run, revision: gate.revision },
+				!window.teamWrites.length && input, !window.teamWrites.length && input,
+				state.replacement && task(question, "approval", "new-approval", "Another request"),
+				{ ...task(question, "approval", "permit", "Verify trail markers"), agent: "field" },
+				!state.accepted && { ...task(tasks[4], "planning", "result", "Compare tile providers"), revision: 8 },
+				{ project, title: item.title, created: item.createdAt, kind: "item", ref: item.id, item: item.id, revision: 3 },
+				task(tasks[6], "cost", tasks[6].id, "Photo storage audit"),
+				{ ...task(lead, "cost", "cost", "API budget"), project: "lab-1" },
+			].filter(Boolean);
+			reply({ status: 200, body: { entries: args.view === "attention" ? entries : [...activity, activity[0]], hasMore: false } });
+			return true;
+		}
+		if (op === "getWorkQueueItem") {
+			if (args.itemId !== item.id) throw new Error("Wrong queue item");
+			reply({ status: 200, body: { item } });
+			return true;
+		}
+		if (args.sessionId === question.id || args.sessionId === "field" || op === "listTaskGroupCosts") {
+			const body = window.teamReply(op, args, question);
+			if (body) return reply({ status: 200, body }), true;
+		}
+		if (op === "listSessions") {
+			reply({ status: 200, body: { sessions: tasks.slice(0, 40) } });
+			return true;
+		}
+		return false;
+	};
+}
+
+export async function checkInbox({ page, button, before, capture, back, cover, unfold }) {
+	const needs = n => button("Needs you · " + n);
+	const calls = () => page.evaluate(() => window.inbox.calls);
+	if (before) {
+		await button(/River Atlas/).click();
+		await button(/Survey creek/).waitFor();
+		await capture("before-inbox-cover");
+		await button(/Survey creek/).click();
+		await unfold();
+		await page.getByRole("heading", { name: "Review offline storage limits" }).waitFor();
+		await capture("before-inbox-expanded");
+		return;
+	}
+	await needs(6).waitFor();
+	await button("Activity · 4 unread").waitFor();
+	assert.deepEqual(await calls(), ["listProjects", "getInbox", "getInbox"]);
+	await capture("inbox-cover");
+	const channel = page.locator(".inbox-announce");
+	assert.equal(await channel.getAttribute("aria-live"), "polite");
+	await channel.evaluate(el => {
+		window.speech = [];
+		new MutationObserver(() => window.speech.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+	});
+	assert.equal(await page.evaluate(() => window.grow()), 10000);
+	await page.evaluate(() => { window.duplicate(); window.duplicate(); });
+	await page.waitForFunction(() => window.inbox.calls.filter(op => op === "getInbox").length === 4);
+	assert.deepEqual((await calls()).slice(3).sort(), ["getInbox", "getInbox", "listProjects"]);
+	assert.deepEqual(await page.evaluate(() => window.speech), []);
+	await button("Activity · 4 unread").press("Enter");
+	await capture("inbox-activity");
+	await button(/Input requested/).click();
+	await page.getByText("Which crossing should I mark?").waitFor();
+	await back();
+	await button("Activity · 3 unread").waitFor();
+	await needs(6).click();
+	await button(/Review tool request/).press("Enter");
+	await page.getByText("node verify.mjs markers.json").waitFor();
+	await back();
+	await button(/Queue blocked/).click();
+	await page.getByText("Launch failed", { exact: true }).waitFor();
+	await back();
+	await button(/Workflow decision/).press("Enter");
+	await unfold();
+	const notes = page.getByLabel(/Decision notes/);
+	await notes.waitFor();
+	await capture("inbox-expanded");
+	await notes.fill("Keep this note");
+	await notes.evaluate(el => el.setSelectionRange(2, 6));
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1.3, ime: false };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	assert.deepEqual(await notes.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 2, 6]);
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+	await page.getByText(/Last known data/).waitFor();
+	await page.evaluate(() => {
+		window.inbox.accepted = true;
+		window.runLab.run = window.runLab.inspections["draft-three"];
+		window.dispatchEvent(new Event("ao-network"));
+	});
+	await needs(5).waitFor();
+	await page.getByText(/decision is no longer available/).waitFor();
+	assert.equal(await page.getByLabel("Phone notes · select to copy").inputValue(), "Keep this note");
+	assert.equal(await page.evaluate(() => window.speech.filter(text => text.startsWith("5 open")).length), 1);
+	await back();
+	await cover();
+	await page.evaluate(() => {
+		window.inbox.failed = true;
+		window.aoWindow = { scale: 1, ime: false };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	await button("Refresh Inbox").click();
+	await page.getByText(/Couldn’t load human requests/).waitFor();
+	await needs("5?").waitFor();
+	assert.equal(await page.getByText("All caught up").count(), 0);
+	await page.evaluate(() => window.inbox.failed = false);
+	await button("Refresh Inbox").click();
+	await needs(5).waitFor();
+	await button(/Answer question/).click();
+	await page.getByRole("radio", { name: "Footbridge" }).check();
+	await button("Send answer").dblclick();
+	await page.getByText(/user input · resolved/).waitFor();
+	await back();
+	await needs(4).waitFor();
+	assert.deepEqual(await page.evaluate(() => [window.teamWrites, window.runLab.writes]), [["resolveSessionConversationInput"], []]);
+	await button("Project 1 · 1 open").click();
+	await needs(1).waitFor();
+	await button(/API budget/).waitFor();
+	await back();
+	await needs(4).waitFor();
+	// Reopen the old notice after answering. The newer approval is unrelated
+	// and outside this transcript page. It must not become the message target.
+	await page.evaluate(() => window.inbox.replacement = true);
+	await button("Refresh Inbox").click();
+	await button(/Another request/).waitFor();
+	await button("Activity · 3 unread").click();
+	await button(/Input requested/).click();
+	await page.getByText(/user input · resolved/).waitFor();
+	assert.equal(await page.getByText(/Message new-approval/).count(), 0);
+	await back();
+	assert.equal((await calls()).includes("listSessions"), false);
+}

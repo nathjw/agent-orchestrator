@@ -1391,6 +1391,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List current human requirements or recent project activity */
+        get: operations["getInbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/link-preview": {
         parameters: {
             query?: never;
@@ -8393,6 +8410,36 @@ export interface components {
             nextStep: "error" | "choose_import_kind" | "prepare_git" | "continue";
             root: components["schemas"]["RepoGitStatus"];
             warning?: string;
+        };
+        InboxEntry: {
+            agent?: string;
+            /** Format: date-time */
+            agentCreated?: null | string;
+            chat?: boolean;
+            /** Format: date-time */
+            created?: null | string;
+            evidence?: string;
+            group?: string;
+            item?: string;
+            /** @enum {string} */
+            kind: "gate" | "inspection" | "planning" | "approval" | "user_input" | "waiting_input" | "blocked" | "setup" | "recovery" | "item" | "queue" | "cost" | "group_cost" | "merge" | "review" | "ci_pending" | "ci_failing" | "ci_passing" | "automation" | "active" | "idle" | "exited" | "needs_input" | "review_completed" | "review_changes_requested" | "pr_closed_unmerged" | "pr_merged" | "ready_to_merge" | "work_queue_start_failed" | "work_queue_failed";
+            /** Format: int64 */
+            number?: number;
+            prUrl?: string;
+            project: string;
+            ref: string;
+            /** Format: int64 */
+            revision?: number;
+            run?: string;
+            status?: string;
+            task?: string;
+            title: string;
+            /** Format: date-time */
+            updated?: null | string;
+        };
+        InboxResponse: {
+            entries: components["schemas"]["InboxEntry"][];
+            hasMore: boolean;
         };
         InitializeRepositoryInput: {
             create?: boolean;
@@ -16678,6 +16725,58 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getInbox: {
+        parameters: {
+            query?: {
+                view?: "attention" | "activity";
+                /** @description Activity project ID. Empty selects General Chat. */
+                project?: string;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

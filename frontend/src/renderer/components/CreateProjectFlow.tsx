@@ -133,7 +133,17 @@ export function CreateProjectFlow({
 	const [projectApprovedActions, setProjectApprovedActions] = useState<string[]>([]);
 	const [projectRemoteUrl, setProjectRemoteUrl] = useState("");
 	const [projectGitHubRepo, setProjectGitHubRepo] = useState<ProjectGitHubRepository | null>(null);
-	const [projectImportShake, setProjectImportShake] = useState(false);
+	const [shakePhase, setShakePhase] = useState<"pending" | "active" | null>(null);
+	const projectImportShake = shakePhase === "active";
+	useEffect(() => {
+		if (shakePhase === null) return;
+		if (shakePhase === "pending") {
+			const frame = window.requestAnimationFrame(() => setShakePhase("active"));
+			return () => window.cancelAnimationFrame(frame);
+		}
+		const timer = window.setTimeout(() => setShakePhase(null), 320);
+		return () => window.clearTimeout(timer);
+	}, [shakePhase]);
 	const [isChoosingPath, setIsChoosingPath] = useState(false);
 	const [isCreating, setIsCreating] = useState(false);
 	const [isInitializing, setIsInitializing] = useState(false);
@@ -181,15 +191,13 @@ export function CreateProjectFlow({
 		setProjectApprovedActions([]);
 		setProjectRemoteUrl("");
 		setProjectGitHubRepo(null);
-		setProjectImportShake(false);
+		setShakePhase(null);
 	};
 
 	const reportProjectError = (message: string) => {
 		setError(message);
 		showGlobalToast("Project setup failed", message, "error");
-		setProjectImportShake(false);
-		window.requestAnimationFrame(() => setProjectImportShake(true));
-		window.setTimeout(() => setProjectImportShake(false), 320);
+		setShakePhase("pending");
 	};
 
 	const abandonPreparedClone = async (): Promise<boolean> => {

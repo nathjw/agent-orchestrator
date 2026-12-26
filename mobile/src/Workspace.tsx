@@ -14,12 +14,14 @@ function key(scope: Scope, name: string) {
 	return JSON.stringify([scope.project, scope.instance, scope.agent, scope.form, scope.version, name]);
 }
 
-// Only versioned reading state is expendable. Keep comparison pins, the
-// selected file, drafts and other screens outside this cache.
-function readingPosition(name: string) {
-	if (!name.startsWith("[")) return false;
-	const [, , , form, version] = JSON.parse(name);
-	return version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form);
+// Read marks and versioned reading positions share a host-wide budget.
+// Drafts, decisions and other navigation state stay outside this cache.
+function cacheKind(name: string) {
+	if (!name.startsWith("[")) return;
+	const [, , , form, version, field] = JSON.parse(name);
+	if (form === "inbox" && field === "seen") return "marks";
+	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
+	return undefined;
 }
 
 // The native handle is bound to a verified identity for its entire lifetime.
@@ -28,6 +30,7 @@ class ViewStore {
 	private values = new Map<string, unknown>();
 	private recent = new Map<string, number>();
 	private recentSize = 0;
+	private activeMarks?: string;
 	private listeners = new Set<() => void>();
 
 	constructor(private handle: string, initial: string | undefined, private port: NativePort) {
@@ -47,18 +50,30 @@ class ViewStore {
 
 	get = (name: string) => this.values.get(name);
 
+	// Reopening an older project can change which window to retain even
+	// when all its activity has already been read.
+	activateMarks(name: string) {
+		this.activeMarks = name;
+	}
+
 	private write(name: string, value: unknown) {
 		this.values.delete(name);
 		if (value !== undefined) this.values.set(name, value);
-		if (!readingPosition(name)) return;
+		const kind = cacheKind(name);
+		if (!kind) return;
+		if (kind === "marks") this.activeMarks = name;
 		this.recentSize -= this.recent.get(name) ?? 0;
 		this.recent.delete(name);
 		if (value === undefined) return;
 		const size = JSON.stringify([name, value]).length + 1;
 		this.recent.set(name, size);
 		this.recentSize += size;
+		// Keep one active window in addition to the shared cache. Long PR
+		// references in that window must not crowd out every diff position.
+		const activeSize = this.activeMarks ? this.recent.get(this.activeMarks) ?? 0 : 0;
 		for (const [id, length] of this.recent) {
-			if (this.recentSize <= workspaceLimit / 4) break;
+			if (this.recentSize - activeSize <= workspaceLimit / 4) break;
+			if (id === this.activeMarks) continue;
 			this.recentSize -= length;
 			this.recent.delete(id);
 			this.values.delete(id);
@@ -69,15 +84,17 @@ class ViewStore {
 		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
 		const full = encode([...this.values]);
 		if (full.length <= workspaceLimit || !this.recent.size) return full;
-		// A large draft can temporarily need the cache's space. Omit the
-		// oldest positions on disk without disturbing the active reader.
+		// Reclaim cache space for drafts and receipts without disturbing
+		// the live reader. Omit the active window only as a last resort.
 		let length = full.length;
 		const saved = new Map(this.values);
 		for (const [id, size] of this.recent) {
+			if (id === this.activeMarks) continue;
 			saved.delete(id);
 			length -= size;
 			if (length <= workspaceLimit) break;
 		}
+		if (length > workspaceLimit && this.activeMarks) saved.delete(this.activeMarks);
 		return encode([...saved]);
 	}
 
@@ -129,6 +146,19 @@ export function useView<T>(scope: Scope, name: string, fallback: T) {
 	const saved = useSyncExternalStore(store.subscribe, () => store.get(id));
 	return [saved === undefined ? fallback : saved as T, (value: T | undefined) => store.set(id, value),
 		() => (store.get(id) as T | undefined) ?? fallback] as const;
+}
+
+export function useActivityMarks(project: string) {
+	const store = useStore();
+	const scope = { project, form: "inbox" };
+	const id = key(scope, "seen");
+	useLayoutEffect(() => store.activateMarks(id), [store, id]);
+	return useView<Record<string, string>>(scope, "seen", {});
+}
+
+export function useClearView() {
+	const store = useStore();
+	return (scope: Scope, name: string) => store.set(key(scope, name), undefined);
 }
 
 export function useCommitView<T>(scope: Scope, name: string) {

@@ -202,19 +202,24 @@ func TestFailedQueuedTurnRetryPreservesProviderInput(t *testing.T) {
 	caps := productionCaps()
 	caps[ports.ChatCapabilityEmbeddedContext] = true
 	h.conv.setCapabilities(caps)
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "queued", ClientMessageID: "retry-queued", Origin: domain.MessageOriginHuman,
 		Content: []ports.ChatContent{
 			{Type: "text", Text: "verified context", Internal: true},
 			{Type: "resource", URI: "file:///worktree/context.txt", Name: "context.txt"},
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 		ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
-	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
-	original := h.conv.sentMessages()[1]
+	h.awaitTurnDispatch(t, queued.ID)
+	sent := h.conv.sentMessages()
+	if len(sent) != 2 {
+		t.Fatalf("provider calls = %d, want 2", len(sent))
+	}
+	original := sent[1]
 	if !strings.Contains(original.Text, "verified context") || len(original.Content) != 1 {
 		t.Fatalf("original provider input = %+v", original)
 	}

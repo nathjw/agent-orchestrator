@@ -8,6 +8,7 @@ import { launchHost, checkLaunch } from "./new-task.mjs";
 import { checkManagement } from "./management.mjs";
 import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
+import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
 import { checkResults, resultsHost } from "./results.mjs";
 import { checkFiles } from "./files.mjs";
@@ -21,21 +22,23 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	const origin = "https://appassets.androidplatform.net";
+	const inbox = process.argv.includes("--inbox");
+	if (inbox) await page.addInitScript(inboxHost);
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
 	const chat = process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
-	if (team) await page.addInitScript(teamHost);
+	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
 	const run = process.argv.includes("--run");
-	if (run) await page.addInitScript(runHost, await inspections());
+	if (run || inbox) await page.addInitScript(runHost, await inspections());
 	const results = process.argv.includes("--results");
 	if (results) await page.addInitScript(resultsHost);
 	const management = process.argv.includes("--management");
 	const editor = management || process.argv.includes("--editor");
 	const queue = editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
-	const files = changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
@@ -66,7 +69,7 @@ try {
 			if (op === "remember") return;
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
-			const data = JSON.stringify({ v: 1, id, result, generation: "b".repeat(36) });
+			const data = JSON.stringify({ v: 1, id, result, coldLaunch: !!window.inbox && !sessionStorage.getItem("view"), generation: "b".repeat(36) });
 			queueMicrotask(() => this.onmessage({ data }));
 		} };
 		const projects = Array.from({ length: 60 }, (_, i) => ({ id: "lab-" + i, name: i === 0 ? "River Atlas" : "Project " + i }));
@@ -102,6 +105,7 @@ try {
 			if (op === "events") {
 				window.disconnect = () => reply({ failure: "OFFLINE" });
 				let sequence = 0;
+				window.duplicate = () => reply({ event: { type: "session_updated", projectId: "lab-0", seq: "1" } });
 				window.unrelated = () => reply({ event: { type: "session_updated", projectId: "lab-1", seq: String(++sequence) } });
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
@@ -111,11 +115,13 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
+			if (window.inboxReply?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
 			if (window.runReply?.(op, args, tasks, reply)) return;
 			if (window.resultsReply?.(op, args, tasks, reply)) return;
 			if (window.queueReply?.(op, args, reply)) return;
 			if (window.launchReply?.(op, args, tasks, reply)) return;
+			if (op === "getInbox") return reply({ status: 200, body: { entries: [], hasMore: false } });
 			let body = window.teamReply?.(op, args, tasks[0]);
 			if (body) return reply({ status: 200, body });
 			if (op === "listProjects") body = { projects };
@@ -158,7 +164,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

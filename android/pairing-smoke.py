@@ -112,6 +112,10 @@ class Listener(BaseHTTPRequestHandler):
                     createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
                     statusReadiness="ready", status="idle", prs=[], harness="codex",
                     displayName="Survey creek crossings", taskGroupId="park")
+        if self.path.startswith("/api/v1/inbox?"):
+            pending = dict(project="lab", kind="planning", ref="report", task=task["id"], agent=task["id"],
+                           title=task["displayName"], created=task["createdAt"], agentCreated=task["createdAt"], revision=2)
+            return self.reply(200, entries=[pending] if "view=attention" in self.path else [], hasMore=False)
         if self.path == "/api/v1/projects/lab/task-groups":
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
@@ -211,7 +215,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         if registrations != 1 or health_checks < 2:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
-        tap(text("Changed project"))
+        text("Needs you · 1")
+        text("Review Planning result")
+        tap(text("Tasks"))
         tap(text("Survey creek crossings"))
         text("Interface")
         key("BACK")

@@ -33,6 +33,7 @@ function setup() {
 		await act(() => vi.advanceTimersByTimeAsync(500));
 		expect(operations.at(-1)?.op).toBe("listProjects");
 		await respond(api, { ...operations.at(-1), status: 200, body: { projects: [{ name: label, id: "same" }] } });
+		await respond(api, { ...operations.at(-1), status: 200, body: { entries: [], hasMore: false } });
 	}
 	return { host, initial, port, api, app, probes, respond, connected, operations, control };
 }
@@ -40,7 +41,7 @@ function setup() {
 it("keeps a revocation storage warning after a successful in-memory host refresh", async () => {
 	const { host, initial, port, api, probes, respond, connected, operations } = setup();
 	await connected("First");
-	await respond(api, { ...operations.at(-2), failure: "STORAGE" });
+	await respond(api, { ...operations.findLast(op => op.op === "events"), failure: "STORAGE" });
 	expect(probes().at(-1)?.op).toBe("hosts");
 	await respond(port, { id: probes().at(-1)!.id,
 		result: { ...initial, hosts: [{ ...host, status: "REVOKED" }], error: "" } });
@@ -75,7 +76,7 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(control.some(command => command.op === "save")).toBe(false);
 	fireEvent(window, new Event("ao-network"));
 	await connected("Fourth");
-	await respond(api, { ...operations.at(-2), status: 401, body: { code: "DEVICE_REVOKED" } });
+	await respond(api, { ...operations.findLast(op => op.op === "events"), status: 401, body: { code: "DEVICE_REVOKED" } });
 	expect(probes().at(-1)?.op).toBe("hosts");
 	await respond(port, { id: probes().at(-1)!.id,
 		result: { ...initial, hosts: [{ ...host, status: "REVOKED" }], error: "" } });

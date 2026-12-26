@@ -7,10 +7,10 @@ import { instance, presentation, taskRoute, useLive } from "./discovery";
 import { manifest, providerPage, prStatus, readFile, same, short, type FileDetail, type FileSummary, type Manifest, type PR, type Revision, type Source } from "./changeModel";
 import { Diff, Pages } from "./Diff";
 import { Checks, Reviews } from "./ReviewDetails";
-import { Companion, type Navigation } from "./Shell";
+import { Companion, type Detail, type Navigation } from "./Shell";
 import { Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
-import { ReadingPane, useView, type Scope } from "./Workspace";
+import { ReadingPane, useClearView, useView, type Scope } from "./Workspace";
 import "./changes.css";
 
 type Props = { lead: Session; client?: PairedClient; handle: string; stale: boolean; nav: Navigation; refreshTask: () => void };
@@ -93,7 +93,9 @@ function FileView({ lead, source, client, nav, scope, revision, path, epoch, not
 function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Source) => void; refresh: () => void }) {
 	const { client, lead, scope, source, pr, prs, choose, epoch, refresh } = props;
 	const sessionId = lead.id;
-	const [tab, select] = useView<typeof tabs[number]>(scope, "tab", "Files");
+	const linked = props.nav.route.detail?.kind === "task" ? props.nav.route.detail.pr : undefined;
+	const [tab, select] = useView<typeof tabs[number]>(scope, "tab", linked?.url === source.url ?
+		linked.checks ? "Checks" : "Reviews" : "Files");
 	const [sheet, show] = useView(scope, "sheet", "");
 	const [pin, save] = useView<Revision | undefined>(scope, "revision", undefined);
 	const [path, setPath] = useView(scope, "path", "");
@@ -221,9 +223,30 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 	</>;
 }
 
+type LinkedPR = Extract<Detail, { kind: "task" }>["pr"];
+function comparisonScope(project: string, instance: string, linked: LinkedPR) {
+	return { project, instance, form: "changes", version: linked && JSON.stringify(linked) };
+}
+
+// Reset only on an explicit Inbox selection. Remounts within the visit
+// (including Android recreation) keep the user's chosen comparison and tab.
+export function useOpenComparison() {
+	const clear = useClearView();
+	return (project: string, detail: Detail) => {
+		if (detail.kind !== "task" || !detail.pr) return;
+		const scope = comparisonScope(project, detail.agentInstance ?? detail.instance, detail.pr);
+		clear(scope, "source");
+		const target = { ...scope, form: "changes/" + detail.pr.url };
+		clear(target, "revision");
+		clear(target, "tab");
+		clear(target, "sheet");
+	};
+}
+
 export function Changes(props: Props) {
 	const { client, lead, handle, stale, nav, refreshTask } = props;
-	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "changes" };
+	const linked = nav.route.detail?.kind === "task" ? nav.route.detail.pr : undefined;
+	const scope = comparisonScope(lead.projectId ?? "", instance(lead), linked);
 	const [source, choose] = useView<Source | undefined>(scope, "source", undefined);
 	const [beside, show] = useView(scope, "beside", false);
 	const [epoch, advance] = useState(0);
@@ -252,7 +275,7 @@ export function Changes(props: Props) {
 	const first = prs.find(p => p.state === "open") ?? prs[0] ?? lead.prs.find(p => p.url);
 	useEffect(() => {
 		if (source || !query.value && !query.error) return;
-		choose(first ? { url: first.url, number: first.number } : workspace);
+		choose(linked ?? (first ? { url: first.url, number: first.number } : workspace));
 	}, [source, query.value, query.error]);
 	const pr = prs.find(p => p.url === source?.url && p.number === source.number);
 	function refresh() { refreshTask(); advance(n => n + 1); }

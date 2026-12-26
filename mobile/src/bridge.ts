@@ -69,6 +69,7 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 				if (payload.op === "commitCheckpoint") return finish(reply.result?.error === "" ? { error: "" } : undefined);
 				const result = parseResult(reply.result);
 				if (typeof reply.generation === "string" && /^[a-f0-9-]{36}$/.test(reply.generation)) result.generation = reply.generation;
+				if (payload.op === "hosts" && reply.coldLaunch === true) result.coldLaunch = true;
 				if (payload.op === "hosts" && typeof reply.view === "string") result.view = reply.view;
 				finish(result);
 			} catch {

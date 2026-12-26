@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	svc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
@@ -101,4 +103,74 @@ func TestAndroidWorkflowDecisionRace(t *testing.T) {
 	require.NotNil(t, answered.Decision)
 	require.Equal(t, winner.Choice, answered.Decision.Choice)
 	require.Equal(t, "daemon-control", answered.Decision.Actor)
+}
+
+func TestAndroidInbox(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	ctx := t.Context()
+	_, st := androidQueue(t)
+	coordinator := androidRun(t, st)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{HostID: "lab", Workflows: coordinator}, ControlDeps{})
+	read := func(query string, status int) []svc.InboxEntry {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/inbox?"+query, nil))
+		require.Equal(t, status, rr.Code, rr.Body.String())
+		if status != 200 {
+			return nil
+		}
+		var page struct {
+			Entries []svc.InboxEntry
+			HasMore bool
+		}
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &page))
+		require.NotNil(t, page.Entries)
+		require.False(t, page.HasMore)
+		return page.Entries
+	}
+	read("view=attention&page=0", 400)
+	read("view=attention&page=1&project=lab", 400)
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "survey", Path: t.TempDir(), RegisteredAt: time.Now()}))
+	now := time.Now().UTC()
+	plan, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "survey", Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	_, _, err = st.AddSessionArtifacts(ctx, plan.ID, []domain.SessionArtifactRegistration{{Path: "plan.md"}}, now)
+	require.NoError(t, err)
+	wf, _, err := st.GetTaskWorkflow(ctx, plan.ID)
+	require.NoError(t, err)
+	for _, id := range []string{"first", "second"} {
+		wf, err = st.DeliverPlanningResult(ctx, plan.ID, domain.PlanningDelivery{ExpectedRevision: wf.Revision, RequestID: id, Summary: "Ready", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
+		require.NoError(t, err)
+	}
+	const attention = "view=attention&page=1"
+	rows := read(attention, 200)
+	require.Len(t, rows, 2)
+	gate := rows[0]
+	require.Equal(t, "gate", gate.Kind)
+	require.Equal(t, "routes", gate.Run)
+	require.Equal(t, "planning", rows[1].Kind)
+	require.Equal(t, "survey", rows[1].Project)
+	require.Equal(t, wf.Revision, rows[1].Revision)
+	require.Equal(t, wf.PlanningResults[1].ID, rows[1].Ref)
+	activity := read("view=activity&project=survey&page=1", 200)
+	require.Len(t, activity, 1)
+	require.Equal(t, string(plan.ID), activity[0].Task)
+	coordinator.Human = func(context.Context, svc.Run) (string, error) { return "desktop", nil }
+	require.NoError(t, coordinator.Decide(ctx, svc.Run{Root: "lab-1", ID: gate.Run}, svc.Decision{Choice: "north", Key: gate.Ref, Revision: gate.Revision, Evidence: gate.Evidence, RequestID: "desktop"}))
+	require.Len(t, read(attention, 200), 1)
+	_, err = taskworkflow.New(st, inboxEffects{}).Run(ctx, taskworkflow.Request{
+		TaskID: plan.ID, RequestID: "desktop-accept", Command: domain.TaskComplete, Reason: "accepted", ExpectedRevision: wf.Revision,
+	})
+	require.NoError(t, err)
+	require.Empty(t, read(attention, 200))
+}
+
+type inboxEffects struct{}
+
+func (inboxEffects) Prepare(context.Context, domain.TaskWorkflow, domain.TaskCommand) (func(), error) {
+	return func() {}, nil
+}
+
+func (inboxEffects) StopMember(context.Context, domain.TaskOperation, domain.TaskStoppedMember) error {
+	return nil
 }

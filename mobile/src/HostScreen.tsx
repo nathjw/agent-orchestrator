@@ -92,8 +92,9 @@ export function useHosts() {
 	return context;
 }
 
-type Props = { port: NativePort; initial: Snapshot; view?: string };
-export function HostScreen({ port, initial, view }: Props) {
+type Props = { port: NativePort; initial: Snapshot; view?: string; coldLaunch?: boolean };
+export function HostScreen({ port, initial, view, coldLaunch }: Props) {
+	const firstHost = useRef(coldLaunch && !initial.editor ? initial.active : undefined);
 	const size = useWindow();
 	const [managing, manage] = useState(!!initial.editor);
 	const [discard, setDiscard] = useState(false);
@@ -385,7 +386,7 @@ export function HostScreen({ port, initial, view }: Props) {
 
 	return <Connections.Provider value={{ snapshot, scopes, client: feed.client, writable: feed.writable }}>
 		<Workspace handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
-			{browse && displayed && feed.data ? <ProjectHome host={displayed} data={feed.data}
+			{browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} manage={() => manage(true)}
 				reconnect={() => run({ op: "reconnect", handle: active })}
 				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :

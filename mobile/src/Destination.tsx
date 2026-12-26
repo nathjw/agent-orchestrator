@@ -1,3 +1,4 @@
+import { QueueList } from "./QueueList";
 import { useQueue } from "./useQueue";
 import { describe, eligibility, readItem } from "./queue";
 import { itemRoute } from "./QueueRow";
@@ -162,7 +163,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const fullView = (!target.messageId || target.tab === "Chat") && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
-			select={tab => (tab === "Team" || tab === "Details" || tab === "Changes" && target.tab === "Chat" ? nav.open : nav.replace)({ ...target, tab, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
+			select={tab => (tab === "Team" || tab === "Details" || tab === "Changes" && target.tab === "Chat" ? nav.open : nav.replace)({ ...target, tab, gateRevision: undefined, evidence: undefined, pr: undefined, result: undefined, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
 			<Changes key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!!query.error} refreshTask={query.refresh} />
@@ -172,7 +173,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				target={target} refreshTask={query.refresh} stale={!!query.error || !!query.loading} />
 		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
-			<Chat key={key} row={row} lead={query.value!.lead} handle={host.handle} client={client} stale={!!query.error}
+			<Chat key={JSON.stringify([key, target.messageId, target.turnId])} row={row} lead={query.value!.lead} handle={host.handle} client={client} stale={!!query.error}
 				nav={nav} messageId={target.messageId} turnId={target.turnId} />
 		</> : <ReadingPane scope={scope} label="Task details">
 			<section className="summary">
@@ -229,9 +230,10 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 			saved={row => nav.replace({ kind: "item", item: row.id, createdAt: row.createdAt, revision: String(row.revision) })} />;
 	}
 	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
+	if (target.page === "queue") return <QueueList nav={nav} />;
 	if (target.page === "workflows") return <PublishedWorkflows {...context} nav={nav} />;
-	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage" }} label="Usage & limits">
-		<Usage client={context.client} project={context.project} nav={nav} />
+	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage", version: target.group }} label="Usage & limits">
+		<Usage group={target.group} client={context.client} project={context.project} nav={nav} />
 	</ReadingPane>;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>

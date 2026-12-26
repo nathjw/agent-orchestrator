@@ -14,6 +14,18 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun inboxIsBoundedAndReadOnly() {
+        val args = """{"view":"activity","project":"lab","page":1}"""
+        val read = operation("getInbox", args)
+        assertNull(read.post)
+        assertEquals("/api/v1/inbox", read.url.encodedPath)
+        assertEquals("lab", read.url.queryParameter("project"))
+        for (bad in listOf(args.replace("lab", "../lab"), args.replace("activity", "attention"),
+            args.replace("1", "0"), args.replace("1", "1001"), args.replace("}", ""","resolve":true}"""))) {
+            assertThrows(Exception::class.java) { operation("getInbox", bad) }
+        }
+    }
+
     @Test fun changesAreReadOnlyAndPrFileRequiresBothPins() {
         val session = """"sessionId":"lab-1""""
         val source = """"prNumber":34,"sourceUrl":"https://github.com/example/river/pull/34""""

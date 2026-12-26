@@ -1,0 +1,102 @@
+import { useState } from "react";
+import type { components } from "../../frontend/src/api/schema";
+import { HostError, type PairedClient } from "./client";
+import { useLive } from "./discovery";
+import type { Detail, TaskTab } from "./Shell";
+
+export type Entry = components["schemas"]["InboxEntry"];
+export const labels: Record<Entry["kind"], string> = {
+	gate: "Workflow decision", inspection: "Check original receipt", planning: "Review Planning result",
+	approval: "Review tool request", user_input: "Answer question", waiting_input: "Input needed", blocked: "Agent blocked",
+	setup: "Setup failed", recovery: "Recovery required", item: "Queue blocked", queue: "Check queue",
+	cost: "Task budget stop", group_cost: "Group budget stop", merge: "Manual merge", review: "Review changes requested",
+	ci_pending: "Checks running", ci_failing: "Checks failing", ci_passing: "Checks passed",
+	automation: "Automated instruction", active: "Working", idle: "Idle", exited: "Agent exited", needs_input: "Input requested",
+	review_completed: "Review completed", review_changes_requested: "Review changes requested",
+	pr_closed_unmerged: "PR closed", pr_merged: "PR merged", ready_to_merge: "Ready to merge",
+	work_queue_start_failed: "Queue launch failed", work_queue_failed: "Queue failure",
+};
+
+export const entryKey = (e: Entry) => e.status ? JSON.stringify([e.project, "notice", e.ref]) :
+	JSON.stringify([e.project, e.task, e.created, e.agent, e.agentCreated, e.kind, e.run, e.ref, e.evidence, e.revision]);
+
+// The workspace already scopes marks to the host and project. Notification IDs
+// survive edits and deletion of the destination. Other activity uses the
+// owning session instance and source reference, with updated as its version.
+export const readKey = (e: Entry) => e.status ? "notice:" + e.ref :
+	JSON.stringify([e.kind, e.ref, e.agent, e.agentCreated]);
+
+const windowPages = 3;
+const maxMarks = windowPages * 60;
+export function markRead(seen: Record<string, string>, events: Entry[], entry: Entry) {
+	if (!entry.updated) return seen;
+	const key = readKey(entry);
+	const marks = new Map(Object.entries(seen));
+	marks.delete(key);
+	marks.set(key, entry.updated);
+	if (marks.size > maxMarks) {
+		const visible = new Set(events.map(readKey));
+		for (const id of marks.keys()) {
+			if (!visible.has(id)) marks.delete(id);
+			if (marks.size <= maxMarks) break;
+		}
+	}
+	return Object.fromEntries([...marks].slice(-maxMarks));
+}
+
+export function destination(e: Entry): Detail | undefined {
+	if (e.item && e.revision && e.created) return { kind: "item", item: e.item, revision: String(e.revision), createdAt: e.created };
+	if (e.group) return { kind: "settings", page: "usage", group: e.group };
+	if (e.kind === "queue") return { kind: "settings", page: "queue" };
+	if (!e.task || !e.created || !e.agent || !e.agentCreated) return;
+	const gate = e.kind === "gate" || e.kind === "inspection";
+	const pr = e.prUrl && e.number ? { url: e.prUrl, number: e.number, checks: e.kind.startsWith("ci_") } : undefined;
+	const tab: TaskTab = gate ? "Run" : e.kind === "planning" ? "Results" : pr ? "Changes" :
+		["cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Summary";
+	return { kind: "task", sessionId: e.task, instance: JSON.stringify([e.task, e.created]), agent: e.agent,
+		agentInstance: e.agent !== e.task ? JSON.stringify([e.agent, e.agentCreated]) : undefined, tab, pr,
+		messageId: ["user_input", "approval", "automation"].includes(e.kind) ? e.ref : undefined,
+		runId: e.run, gateRevision: gate ? e.revision : undefined, stepId: gate ? e.ref : undefined, evidence: e.evidence,
+		result: e.kind === "planning" ? { id: e.ref, revision: e.revision! } : undefined };
+}
+
+function valid(entry: Entry, activity: boolean, project: string) {
+	if (!entry || typeof entry.kind !== "string" || typeof entry.project !== "string" || typeof entry.title !== "string" || !entry.ref ||
+		typeof entry.ref !== "string" || !Object.hasOwn(labels, entry.kind)) return false;
+	if (entry.task && (typeof entry.task !== "string" || !entry.agent || typeof entry.agent !== "string" ||
+		!entry.created || !entry.agentCreated || !Number.isFinite(Date.parse(entry.created)) || !Number.isFinite(Date.parse(entry.agentCreated)))) return false;
+	if (activity) return entry.project === project && !!entry.updated && Number.isFinite(Date.parse(entry.updated));
+	if (["gate", "inspection"].includes(entry.kind) && (!entry.run || !entry.evidence || !entry.revision)) return false;
+	if (entry.kind === "planning" && !entry.revision) return false;
+	if (["approval", "user_input"].includes(entry.kind) && !entry.chat) return false;
+	if (["merge", "review"].includes(entry.kind) && (!entry.prUrl || !entry.number)) return false;
+	return !!destination(entry);
+}
+
+// The first request covers all projects, including projects without a loaded
+// session page. Only an explicit request for more can extend the window.
+export function useInbox(client?: PairedClient, project?: string) {
+	const activity = project !== undefined;
+	// Cap automatic refresh even after paging deeply through history.
+	const [pages, set] = useState(1);
+	const first = pages - (pages - 1) % windowPages;
+	const query = useLive(client, project ?? "", JSON.stringify(["inbox", project]), async (api, signal) => {
+		const rows = new Map<string, Entry>();
+		let more = true;
+		for (let page = first; more && page <= pages; page++) {
+			const { body } = await api.read("getInbox", { view: activity ? "activity" : "attention", project: project ?? "", page }, signal);
+			if (!Array.isArray(body?.entries) || typeof body.hasMore !== "boolean" ||
+				!body.entries.every(e => valid(e, activity, project ?? "")))
+				throw new HostError("getInbox", 0, undefined, undefined, "INCOMPATIBLE");
+			for (const entry of body.entries) rows.set(entryKey(entry), entry);
+			more = body.hasMore;
+		}
+		return { rows: [...rows.values()], more: more && pages < 1000, generation: api.scope.generation };
+	}, { hostWide: !activity });
+	function move(to: number) { set(to); query.refresh(); }
+	const value = query.value;
+	return { ...query, stale: !client || !!query.error || value?.generation !== client.scope.generation || first > 1,
+		previous: first > 1 ? () => move(first - 1) : undefined, more: () => move(pages + 1) };
+}
+
+export type InboxQuery = ReturnType<typeof useInbox>;
