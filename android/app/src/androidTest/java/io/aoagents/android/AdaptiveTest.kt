@@ -179,16 +179,21 @@ class AdaptiveTest {
         device.executeShellCommand("settings put system font_scale 1.0")
         text("Offline map coverage")
         awaitReply("CheckRoute", 9, "before recreation")
-        // Destruction can precede the replacement window and its accessibility
-        // tree. Observe that window before asking Android for a fresh selection.
         val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
         test.runOnMainSync { activity.recreate() }
         val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10_000))
         check(replacement !== activity && activity.isDestroyed)
-        device.waitForIdle()
-        text("Offline map coverage")
-        node(reply(), "recreated draft")
-        node(reply().focused(true), "recreated focus")
+        // Activity creation and an idle event queue can both precede WebView
+        // startup. Require both panes in the focused replacement window and
+        // discard any cached virtual nodes from the destroyed WebView.
+        val restored = Condition<UiDevice, Boolean> { screen ->
+            var focused = false
+            test.runOnMainSync { focused = replacement.hasWindowFocus() }
+            if (focused && Build.VERSION.SDK_INT >= 34) test.uiAutomation.clearCache()
+            focused && screen.hasObject(By.textContains("Offline map coverage")) &&
+                screen.hasObject(reply().focused(true))
+        }
+        check(device.wait(restored, 15_000)) { "Recreated evidence and focused draft did not appear together" }
         awaitReply("CheckRoute", 9, "after recreation")
         device.unfreezeRotation()
     }
